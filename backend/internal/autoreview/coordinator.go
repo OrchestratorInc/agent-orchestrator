@@ -29,7 +29,7 @@ const (
 // the coordinator.
 type Store interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
-	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(context.Context) ([]domain.SessionRecord, error)
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
 	ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error)
 	ListReviewRunsBySession(context.Context, domain.SessionID) ([]domain.ReviewRun, error)
@@ -411,25 +411,12 @@ func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string
 	return ""
 }
 
-// botGetter is the optional bot read boundary. A store without bots has no
-// bot workers.
-type botGetter interface {
-	GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, error)
-}
-
 // reviewerConfig is the reviewer config a worker's review resolves from: its
-// project's, or for a bot's worker, its bot's.
+// project's, or an empty config for standalone workers so explicit session
+// reviewer settings still apply.
 func (c *Coordinator) reviewerConfig(ctx context.Context, session domain.SessionRecord) (domain.ProjectConfig, bool, error) {
-	if session.ProjectID == "" && session.BotID != "" {
-		bots, ok := c.store.(botGetter)
-		if !ok {
-			return domain.ProjectConfig{}, false, nil
-		}
-		bot, found, err := bots.GetBot(ctx, session.BotID)
-		if err != nil || !found {
-			return domain.ProjectConfig{}, false, err
-		}
-		return bot.Settings.ReviewerConfig(), true, nil
+	if session.ProjectID == "" {
+		return domain.ProjectConfig{}, true, nil
 	}
 	project, found, err := c.store.GetProject(ctx, string(session.ProjectID))
 	if err != nil || !found {
@@ -485,9 +472,9 @@ func sessionGate(session domain.SessionRecord, now time.Time, threshold time.Dur
 	return ""
 }
 
-// Sweep evaluates every known session, isolating per-session failures.
+// Sweep evaluates every live session, isolating per-session failures.
 func (c *Coordinator) Sweep(ctx context.Context) error {
-	sessions, err := c.store.ListAllSessions(ctx)
+	sessions, err := c.store.ListLiveSessions(ctx)
 	if err != nil {
 		return err
 	}

@@ -19,8 +19,17 @@ UPDATE app_settings SET claude_in_chrome = ?, updated_at = ? WHERE id = 1;
 -- name: SetCommitAttribution :exec
 UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetMoreArtifacts :exec
+UPDATE app_settings SET more_artifacts = ?, updated_at = ? WHERE id = 1;
+
 -- name: SetSkillSharing :exec
 UPDATE app_settings SET skill_sharing = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetBrowserScripts :exec
+UPDATE app_settings SET browser_scripts = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetBackgroundCI :exec
+UPDATE app_settings SET background_ci = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetCanvas :exec
 UPDATE app_settings SET canvas = ?, updated_at = ? WHERE id = 1;
@@ -49,11 +58,19 @@ WHERE id = 1;
 -- name: SetAccountHandoff :exec
 UPDATE app_settings SET account_handoff = ?, updated_at = ? WHERE id = 1;
 
--- name: SetBotsExperience :exec
-UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1;
-
 -- name: SetOrchestratorMode :exec
 UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetArchiveOnMerge :exec
 UPDATE app_settings SET archive_on_merge = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetStandaloneDefault :exec
+UPDATE app_settings SET standalone_default = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetNotificationsRevamp :exec
+UPDATE app_settings SET notifications_revamp = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetOrchestratorNotifications :exec
+UPDATE app_settings
+SET orchestrator_needs_you_notifications = ?, orchestrator_routine_notifications = ?, updated_at = ?
+WHERE id = 1;

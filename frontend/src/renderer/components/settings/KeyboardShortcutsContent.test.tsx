@@ -5,6 +5,9 @@ import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { TooltipProvider } from "../ui/tooltip";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
 
+vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
+vi.mock("../../lib/left-sidebar-v2", () => ({ useLeftSidebarV2Enabled: () => true }));
+
 const originalResetAll = useKeybindingsStore.getState().resetAll;
 
 function renderContent() {
@@ -25,6 +28,13 @@ describe("KeyboardShortcutsContent", () => {
 
 	afterEach(() => {
 		useKeybindingsStore.setState({ resetAll: originalResetAll });
+	});
+
+	it("finds the fixed V2 shortcut by its orchestrator label", async () => {
+		const user = userEvent.setup();
+		renderContent();
+		await user.type(screen.getByRole("searchbox"), "orchestrator");
+		expect(screen.getByText("Jump to orchestrator 1–9")).toBeInTheDocument();
 	});
 
 	// Enter confirms a confirm dialog, and a failed reset keeps the dialog open

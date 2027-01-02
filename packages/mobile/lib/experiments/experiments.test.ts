@@ -36,7 +36,7 @@ async function storeOn(phone: Phone = {}) {
 		setItem: phone.setItem ?? (async () => {}),
 	} }));
 	vi.doMock("react-native", () => ({ NativeModules: {}, Platform: { OS: phone.os ?? "android" } }));
-	vi.doMock("expo-modules-core", () => ({
+	vi.doMock("expo", () => ({
 		requireOptionalNativeModule: (name: string) => (phone.nativeModules?.includes(name) ? {} : null),
 	}));
 	const experiments = [A, B, IOS_ONLY, NATIVE, DEV];
@@ -58,16 +58,6 @@ const release: ExperimentEnvironment = { platform: "android", dev: false, hasNat
 const ids = [A.id, B.id];
 
 describe("experiments", () => {
-	it("lists the model picker in release builds on both platforms, running only under the master switch", () => {
-		for (const platform of ["ios", "android"] as const) {
-			const listed = availableExperiments(EXPERIMENTS, { ...release, platform });
-			expect(listed.map((experiment) => experiment.id)).toContain("model-picker");
-			const chosen = withExperiment(INITIAL_EXPERIMENTS, "model-picker", true);
-			expect(isExperimentOn(chosen, "model-picker", listed)).toBe(false);
-			expect(isExperimentOn(withMasterSwitch(chosen, true), "model-picker", listed)).toBe(true);
-		}
-	});
-
 	it("are all off until the master switch and the experiment are both turned on", () => {
 		expect(isExperimentOn(INITIAL_EXPERIMENTS, A.id, [A, B])).toBe(false);
 		const chosen = withExperiment(INITIAL_EXPERIMENTS, A.id, true);

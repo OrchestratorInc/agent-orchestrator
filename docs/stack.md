@@ -12,7 +12,7 @@ invariants.
 - Keep the backend daemon boring: explicit process control, explicit SQL,
   narrow adapters, and observable failure modes.
 - Shell out where AO needs the user's real developer-machine behavior, especially
-  for Git and terminal multiplexers.
+  for Git.
 - Keep high-volume terminal output out of SQLite; store structured state in the
   database and stream/log payload-heavy data separately.
 
@@ -20,10 +20,10 @@ invariants.
 
 | Area               | Decision                                                                                        | Status                 | Rationale                                                                                                                           |
 | ------------------ | ----------------------------------------------------------------------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Backend language   | Go 1.27.4                                                                                       | Implemented            | Matches `backend/go.mod`; small daemon, strong stdlib, easy local distribution.                                                     |
+| Backend language   | Go 1.27.5                                                                                       | Implemented            | Matches `backend/go.mod`; small daemon, strong stdlib, easy local distribution.                                                     |
 | Backend core       | Go stdlib                                                                                       | Implemented            | Domain, lifecycle, session, and adapter contracts should stay dependency-light.                                                     |
 | Frontend shell     | Electron + TypeScript                                                                           | Implemented            | Local desktop control plane paired with the daemon.                                                                                 |
-| Runtime adapter    | Native detached PTY host for new macOS/Linux sessions, `tmux` for legacy handles and startup fallback, ConPTY host on Windows | Implemented            | `runtimeselect` creates new macOS/Linux sessions on the native PTY host, routes persisted legacy handles to tmux, and falls back to tmux if the host cannot start. |
+| Runtime adapter    | Native detached PTY host on macOS/Linux, ConPTY host on Windows | Implemented            | `runtimeselect` builds it for the platform; one detached host per session. |
 | Terminal PTY       | `github.com/creack/pty`                                                                         | Implemented            | PTY-backed terminal sessions with resize/input/output control.                                                                      |
 | Terminal viewport  | `github.com/unixshells/vt-go`                                                                   | Implemented            | Gives detached PTY hosts a rendered current-screen model for safety checks; the ring remains historical attach replay only.          |
 | Git/worktrees      | `git` CLI via `os/exec`                                                                         | Implemented            | Uses real repo behavior, credentials, hooks, LFS, submodules, and user config.                                                      |
@@ -38,8 +38,7 @@ invariants.
 | Logging            | `log/slog`                                                                                      | Implemented            | Stdlib structured logging before adding another logging dependency.                                                                 |
 | OpenAPI generation | `github.com/swaggest/openapi-go`, `github.com/swaggest/jsonschema-go`, `gopkg.in/yaml.v3`       | Implemented            | Generated OpenAPI keeps route contracts close to Go DTOs.                                                                           |
 | Testing            | stdlib `testing`                                                                                | Implemented            | Keep pure domain logic and adapter contracts easy to test.                                                                          |
-| Test assertions    | `github.com/stretchr/testify/require`                                                           | Planned if needed      | Concise assertions for higher-level adapter and integration tests; do not add unless tests benefit.                                 |
-| Packaging          | `github.com/goreleaser/goreleaser`                                                              | Planned                | Cross-platform release automation, checksums, and future Homebrew support.                                                          |
+| Packaging          | Electron Forge (`frontend/forge.config.ts`)                                                     | Implemented            | Desktop installers with the daemon bundled. See `frontend/docs/desktop-release.md`.                                                 |
 
 ## Pending decisions
 
@@ -61,10 +60,15 @@ PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
 PRAGMA synchronous = NORMAL;
 PRAGMA journal_size_limit = 33554432; -- 32 MiB
+PRAGMA wal_autocheckpoint = 8000; -- pages, about 31 MiB
 ```
 
 `journal_size_limit` is per connection: the writer cuts the `-wal` file back to
 that size when it resets the log.
+
+A background connection checkpoints the log once 1000 pages are waiting, so a
+slow disk does not stall writes. The writer checkpoints only when the log
+reaches `wal_autocheckpoint`.
 
 ### Config model
 
@@ -93,7 +97,7 @@ Go daemon
   github.com/coder/websocket
   github.com/creack/pty
   github.com/unixshells/vt-go (ConPTY rendered viewport)
-  native detached PTY host on macOS/Linux, with tmux for legacy handles and startup fallback
+  native detached PTY host on macOS/Linux
   ConPTY host on Windows, selected by runtimeselect
   git worktree adapter via git CLI
   SQLite via database/sql + modernc.org/sqlite

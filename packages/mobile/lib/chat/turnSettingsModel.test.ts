@@ -44,6 +44,20 @@ const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapsho
 });
 
 describe("turnSettingsRows", () => {
+	it("shows Grok's Auto as the picked model, not the catalog's default", () => {
+		const models = [
+			{ id: "default", displayName: "Auto", default: false },
+			{ id: "grok-4.7", displayName: "Grok 4.7", default: true, efforts: ["low", "high"], defaultEffort: "high" },
+		] as ChatModel[];
+		const picked = (model?: string) => {
+			const rows = turnSettingsRows(snapshot({ harness: "grok", capabilities: [], settings: { model } }), models, []);
+			const row = rows.find((item) => item.id === "model");
+			return [row?.value, row?.choices.filter((choice) => choice.selected).map((choice) => choice.value), rows.some((item) => item.id === "effort")];
+		};
+		expect(picked("default")).toEqual(["Auto", ["default"], false]);
+		expect(picked()).toEqual(["Grok 4.7", ["grok-4.7"], true]);
+	});
+
 	it("offers fast mode as an on/off for a model that has one, and none for one that does not", () => {
 		const models = [
 			{ id: "opus", displayName: "Opus", default: true, supportsFast: true },
@@ -913,5 +927,26 @@ describe("AGY model variants", () => {
 		expect(turnSettingWrite(cloud.settings, effort, "gemini-4-carbon-low")).toEqual({ kind: "settings", settings: { model: "gemini-4-carbon-low", reasoningEffort: undefined } });
 		expect(turnSettingsParts(cloud, catalog, [])).toMatchObject({ model: "Gemini 4 Carbon", effort: "High" });
 		expect(turnSettingsParts({ ...cloud, settings: { model: "retired-agy-model" } }, catalog, []).model).toBe("retired-agy-model");
+	});
+
+	describe("a Cloud chat whose catalog defaults to another model", () => {
+		const catalog = [
+			...modelOption("").choices.map((choice) => ({ id: choice.value, displayName: choice.name, default: false })),
+			{ id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)", default: true },
+			{ id: "gemini-4-hydrogen-low", displayName: "Gemini 4 Hydrogen (Low)", default: false },
+		];
+		const cloud = (settings: { model?: string; reasoningEffort?: string }) => ({ ...agy, capabilities: [], settings });
+
+		it("names a model saved without its level by that model", () => {
+			expect(turnSettingsParts(cloud({ model: "gemini-4-neon", reasoningEffort: "high" }), catalog, [])).toMatchObject({ model: "Gemini 4 Neon", effort: "High" });
+		});
+
+		it("names a saved model the catalog lacks as saved, not the default", () => {
+			expect(turnSettingsParts(cloud({ model: "retired-agy-model" }), catalog, []).model).toBe("retired-agy-model");
+		});
+
+		it("names the default when nothing is saved", () => {
+			expect(turnSettingsParts(cloud({}), catalog, []).model).toBe("Gemini 4 Hydrogen");
+		});
 	});
 });

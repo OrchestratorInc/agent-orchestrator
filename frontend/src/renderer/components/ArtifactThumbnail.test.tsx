@@ -256,6 +256,12 @@ describe("cloud artifact thumbnails", () => {
 		expect(screen.getByTestId("pdf-thumbnail")).toHaveAttribute("data-src", `${ROOT}report.pdf?v=${encodeURIComponent(VERSION)}`);
 	});
 
+	it("streams a cloud video's first frame from its signed link, as a local one", async () => {
+		const { container } = renderThumbnails([artifact("demo.mp4")]);
+		await waitFor(() => expect(container.querySelector("video")).toHaveAttribute("src", `${ROOT}demo.mp4?v=${encodeURIComponent(VERSION)}`));
+		expect(container.querySelector("video")).toHaveAttribute("preload", "metadata");
+	});
+
 	it("takes one fresh link for a failed cloud PDF card, then shows the placeholder", async () => {
 		renderThumbnails([artifact("report.pdf")]);
 		const fresh = "https://cp.test/api/cloud/v1/artifact-files/fresh/";

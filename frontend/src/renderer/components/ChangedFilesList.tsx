@@ -15,15 +15,35 @@ const statusMark: Record<WorkspaceFileSummary["status"], { letter: string; class
 	unmodified: { letter: "M", className: "text-passive", key: "modified" },
 };
 
+export function ChangeCountDescription({ additions, deletions }: { additions: number; deletions: number }) {
+	const { t } = useTranslation();
+	const counts = [
+		additions > 0 && t("inspector.git.linesAdded", { count: additions }),
+		deletions > 0 && t("inspector.git.linesDeleted", { count: deletions }),
+	];
+	return <span className="sr-only">{counts.filter(Boolean).join(", ")}</span>;
+}
+
 /** +/− for a file or row, leaving out a side with nothing on it. */
 export function ChangeCounts({ additions, deletions, className }: { additions: number; deletions: number; className?: string }) {
 	if (additions === 0 && deletions === 0) return null;
 	return (
 		<span className={cn("inline-flex shrink-0 gap-1 font-mono tabular-nums", className)}>
-			{additions > 0 ? <span className="text-success">+{additions}</span> : null}
-			{deletions > 0 ? <span className="text-error">−{deletions}</span> : null}
+			{additions > 0 ? <span aria-hidden="true" className="text-success">+{additions}</span> : null}
+			{deletions > 0 ? <span aria-hidden="true" className="text-error">−{deletions}</span> : null}
+			<ChangeCountDescription additions={additions} deletions={deletions} />
 		</span>
 	);
+}
+
+/** A changed file's status letter, coloured, and its status read out. */
+export function ChangedFileMark({ status }: { status: WorkspaceFileSummary["status"] }) {
+	const { t } = useTranslation();
+	const mark = statusMark[status] ?? statusMark.modified;
+	return <>
+		<span aria-hidden="true" className={cn("w-3 shrink-0 text-center font-mono text-caption font-semibold", mark.className)}>{mark.letter}</span>
+		<span className="sr-only">, {t(`inspector.git.fileStatus.${mark.key}`)}</span>
+	</>;
 }
 
 /** Keep the first path segment and filename readable while middle folders give way. */
@@ -60,7 +80,6 @@ export function ChangedFilesList({ files, id, onOpenAll, onOpenFile }: {
 	return (
 		<ul aria-label={t("inspector.git.changedFiles")} className="m-0 flex min-w-0 list-none flex-col p-0 pb-1" data-testid="changed-files-list" id={id}>
 			{shown.map((file) => {
-				const mark = statusMark[file.status] ?? statusMark.modified;
 				const name = file.path.slice(file.path.lastIndexOf("/") + 1);
 				return (
 					<li className="min-w-0" key={file.path}>
@@ -75,8 +94,7 @@ export function ChangedFilesList({ files, id, onOpenAll, onOpenFile }: {
 								<WorkspacePathSegments path={file.path} />
 							</span>
 							<ChangeCounts additions={file.additions ?? 0} deletions={file.deletions ?? 0} className="text-caption" />
-							<span aria-hidden="true" className={cn("w-3 shrink-0 text-center font-mono text-caption font-semibold", mark.className)}>{mark.letter}</span>
-							<span className="sr-only">, {t(`inspector.git.fileStatus.${mark.key}`)}</span>
+							<ChangedFileMark status={file.status} />
 						</Pressable>
 					</li>
 				);

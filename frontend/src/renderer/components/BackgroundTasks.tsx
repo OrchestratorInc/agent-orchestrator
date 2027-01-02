@@ -193,7 +193,7 @@ export function resetStopsInFlightForTest(): void {
 }
 
 /** Stop requests in flight, per task (shared by every control for this session), and the one that last failed here. */
-export function useTaskStops(sessionId: string, liveIds: string, hostId?: string) {
+export function useTaskStops(sessionId: string, liveIds: string, hostId?: string, stopTask?: (taskId: string) => Promise<unknown>) {
 	const mutation = useStopBackgroundTask(sessionId, hostId);
 	const stopsFor = sessionUiKey(sessionId, hostId);
 	const keys = useStopsInFlight((state) => state.keys);
@@ -223,7 +223,7 @@ export function useTaskStops(sessionId: string, liveIds: string, hostId?: string
 		const key = stopKey(stopsFor, id);
 		const request = takeStop(key);
 		started.current.set(id, request);
-		void mutation.mutateAsync(id).catch(() => {
+		void (stopTask ? stopTask(id) : mutation.mutateAsync(id)).catch(() => {
 			releaseStop(key, request);
 			setFailed(id);
 		});
@@ -240,14 +240,18 @@ export function SessionBackgroundTasks({ session, hostId, onOpenTask }: { sessio
 	return <ComposerBackgroundTasks sessionId={session.id} hostId={hostId} reading={query.isError ? undefined : query.data} onOpenTask={onOpenTask} seenFailures={seenFailures} />;
 }
 
-/** `onOpenTask` opens a task in the side panel; without it, tasks are not clickable. */
-export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask, seenFailures }: {
+/**
+ * `onOpenTask` opens a task in the side panel; without it, tasks are not clickable.
+ * `stopTask` stops one where the daemon does not run the session (AO Cloud).
+ */
+export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask, seenFailures, stopTask }: {
 	sessionId: string;
 	hostId?: string;
 	reading?: BackgroundTaskReading;
 	onOpenTask?: (task: BackgroundTask) => void;
 	/** Failed runs already shown in their tab (`failedTaskKey`), left out of the strip. */
 	seenFailures?: readonly string[];
+	stopTask?: (taskId: string) => Promise<unknown>;
 }) {
 	const { t } = useTranslation();
 	const listId = useId();
@@ -258,7 +262,7 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 	const live = tasks.filter(isLive);
 	const failedCount = tasks.length - live.length;
 	const now = useNow(tasks);
-	const { stopping, failed, stop } = useTaskStops(sessionId, live.map((task) => task.id).join("\n"), hostId);
+	const { stopping, failed, stop } = useTaskStops(sessionId, live.map((task) => task.id).join("\n"), hostId, stopTask);
 	const [open, setOpen] = useState(false);
 	const several = tasks.length > 1;
 	// Back to one line, the list has nothing to hold: start closed next time.

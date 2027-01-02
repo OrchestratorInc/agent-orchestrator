@@ -46,9 +46,8 @@ var installID atomic.Pointer[string]
 // (frontend/src/shared/sentry-config.ts installInErrorSample).
 var sampled atomic.Bool
 
-// fullRate is set for nightly builds: every install sends non-fatal errors,
-// tagged at rate 1, through the nightly key's daily rate limit
-// (frontend/src/shared/sentry-config.ts NIGHTLY_DAEMON_SENTRY_DSN).
+// fullRate: nightly and stable (and RC) installs all send non-fatal errors at
+// rate 1, within the per-install daily caps.
 var fullRate atomic.Bool
 
 // plan is the install's AO Cloud plan, as the desktop last reported it
@@ -56,7 +55,7 @@ var fullRate atomic.Bool
 // paid plan sends non-fatal errors outside the sample; budgets still apply.
 var plan atomic.Pointer[string]
 
-var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "enterprise": {}, "none": {}, "unknown": {}}
+var cloudPlans = map[string]struct{}{"free": {}, "starter": {}, "pro": {}, "scale": {}, "enterprise": {}, "none": {}, "unknown": {}}
 
 // SetPlan records the plan; a value outside the vocabulary is "unknown".
 func SetPlan(value string) {
@@ -75,7 +74,7 @@ func currentPlan() string {
 
 func isPaidPlan(p string) bool {
 	switch p {
-	case "starter", "pro", "enterprise":
+	case "starter", "pro", "scale", "enterprise":
 		return true
 	}
 	return false
@@ -195,10 +194,12 @@ var relaunchSteps = map[string]struct{}{
 // error code stays out of Sentry until it is deliberately added to this list.
 // Each is a fixed string in AO's source, never text from a request or an error.
 var safeErrorCodes = map[string]struct{}{
+	"ACTIVE_WORKERS_CHECK_FAILED":               {},
 	"AGENT_RESUME_FAILED":                       {},
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
 	"AGENT_AUTH_TERMINAL_UNAVAILABLE":           {},
 	"AGENT_AUTH_WORKSPACE_UNAVAILABLE":          {},
+	"AGENT_CONNECT_HOME_UNAVAILABLE":            {},
 	"AUTOMATION_CREATE_FAILED":                  {},
 	"AUTOMATION_DELETE_FAILED":                  {},
 	"AUTOMATION_LIST_FAILED":                    {},
@@ -212,6 +213,8 @@ var safeErrorCodes = map[string]struct{}{
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},
 	"CODEX_RESET_CREDIT_UNSUPPORTED":            {},
 	"COMPUTER_USE_TIMELINE_UNREADABLE":          {},
+	"GITHUB_AUTH_CHECK_FAILED":                  {},
+	"GITHUB_AUTH_CHECK_UNAVAILABLE":             {},
 	"GITHUB_AUTH_TERMINAL_UNAVAILABLE":          {},
 	"HOOKS_UNAVAILABLE":                         {},
 	"HOOK_CALL_FAILED":                          {},
@@ -219,7 +222,11 @@ var safeErrorCodes = map[string]struct{}{
 	"INTERNAL_ERROR":                            {},
 	"MEMORY_UNSUPPORTED":                        {},
 	"MODEL_DISCOVERY_UNAVAILABLE":               {},
+	"MODEL_EFFORT_PROBE_FAILED":                 {},
+	"MODEL_EFFORT_PROBE_UNAVAILABLE":            {},
+	"NEEDS_YOU_LIST_FAILED":                     {},
 	"NOT_IMPLEMENTED":                           {},
+	"OBJECTIVE_SUGGESTION_UNAVAILABLE":          {},
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
 	"PROJECT_REPO_ADD_FAILED":                   {},
@@ -228,6 +235,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECT_ROOT_CREATE_FAILED":                {},
 	"PROJECT_ROOT_UNAVAILABLE":                  {},
 	"ORCHESTRATOR_ENSURE_CHAT_FAILED":           {},
+	"ORCHESTRATOR_MODE_UNREADABLE":              {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
 	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
@@ -242,16 +250,17 @@ var safeErrorCodes = map[string]struct{}{
 	"ROUTINE_LIST_FAILED":                       {},
 	"ROUTINE_PAUSE_FAILED":                      {},
 	"ROUTINE_UPDATE_FAILED":                     {},
-	"WAKE_DONE_FAILED":                          {},
 	"REVIEW_OPERATION_FAILED":                   {},
 	"CHAT_DELIVERY_FAILED":                      {},
 	"CONVERSATION_READ_FAILED":                  {},
 	"ORCHESTRATOR_SPAWN_FAILED":                 {},
 	"RUNTIME_CREATE_FAILED":                     {},
+	"SHELL_TERMINAL_NO_AGENT_LOOKUP":            {},
 	"SHELL_TERMINAL_NO_PROJECT_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SESSION_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SHELL":                   {},
 	"SHELL_TERMINAL_NO_WORKING_DIR":             {},
+	"SLACK_SEND_FAILED":                         {},
 	"SPAWN_BROWSER_CAPABILITY_FAILED":           {},
 	"SPAWN_COMMIT_FAILED":                       {},
 	"SPAWN_CREATE_FAILED":                       {},
@@ -278,6 +287,7 @@ var safeErrorCodes = map[string]struct{}{
 	"APPROVAL_AUDIT_UNREADABLE":           {},
 	"APPROVAL_DECISION_FAILED":            {},
 	"APPROVAL_POLICY_UNWRITABLE":          {},
+	"ATTACHMENT_FAILED":                   {},
 	"ATTACHMENT_LEASE_FAILED":             {},
 	"AWAKE":                               {},
 	"BOT_CREATE_INCOMPLETE":               {},
@@ -302,6 +312,7 @@ var safeErrorCodes = map[string]struct{}{
 	"MOBILE_REGEN":                        {},
 	"MOBILE_REMOTE_ACCESS":                {},
 	"MOBILE_REQUIRE_DEVICE_CREDENTIALS":   {},
+	"MOBILE_VIEW_ONLY":                    {},
 	"MOBILE_SECURE_PAIRING":               {},
 	"MOBILE_TAILSCALE":                    {},
 	"MOVE_GIT_FAILED":                     {},
@@ -313,11 +324,13 @@ var safeErrorCodes = map[string]struct{}{
 	"PR_OPERATION_FAILED":                 {},
 	"PROJECT_MOVE_UNAVAILABLE":            {},
 	"PR_PREVIEW_FETCH_FAILED":             {},
+	"PR_SUBSCRIPTIONS_UNAVAILABLE":        {},
 	"PUSH_REGISTER":                       {},
 	"PUSH_UNREGISTER":                     {},
 	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
 	"SCM_UNSUPPORTED":                     {},
 	"SESSION_DELETE_UNSUPPORTED":          {},
+	"SESSION_FOLDERS_FAILED":              {},
 	"SESSION_FORK_FAILED":                 {},
 	"SESSION_IMPORT_RESUME_FAILED":        {},
 	"SSE_UNSUPPORTED":                     {},
@@ -326,6 +339,7 @@ var safeErrorCodes = map[string]struct{}{
 	"TELEMETRY_IDENTITY_NOT_PERSISTED":    {},
 	"TRANSFER_FAILED":                     {},
 	"TRANSFER_UNAVAILABLE":                {},
+	"VIEW_ONLY_UNAVAILABLE":               {},
 }
 
 // Config configures the daemon Sentry client.
@@ -360,7 +374,7 @@ func Init(cfg Config) error {
 	}
 	release.Store(&version)
 	environment.Store(&channel)
-	fullRate.Store(channel == "nightly")
+	fullRate.Store(channel == "nightly" || channel == "stable")
 	sampled.Store(fullRate.Load() || InstallInErrorSample(cfg.InstallID))
 	if cfg.DSN == "" {
 		return nil
@@ -602,6 +616,10 @@ func safeSentryTag(key, value string) bool {
 		return telemetrymeta.IsSpawnFailureCause(value)
 	case "request_id":
 		return safeRequestID.MatchString(value)
+	case "exit_code":
+		// A helper's child exit code: a bare number, -1 for a signal.
+		code, err := strconv.ParseInt(value, 10, 64)
+		return err == nil && code >= -1 && code < 1<<32
 	}
 	if ok, handled := safeBackgroundTag(key, value); handled {
 		return ok

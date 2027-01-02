@@ -12,7 +12,7 @@ import { Button } from "../ui/button";
 /** Someone picked in a people field: a team, or a person by email. */
 export type Recipient =
 	| { kind: "team"; teamId: string; name: string; memberCount: number; memberNames?: string[] }
-	| { kind: "person"; email: string; name?: string };
+	| { kind: "person"; email: string; name?: string; avatarUrl?: string };
 
 export function recipientKey(recipient: Recipient): string {
 	return recipient.kind === "team" ? `team:${recipient.teamId}` : `email:${recipient.email.toLowerCase()}`;
@@ -189,7 +189,7 @@ export function PeopleField({
 			option.kind === "team"
 				? { kind: "team", teamId: option.candidate.teamId!, name: option.candidate.name, memberCount: option.candidate.memberCount ?? 0, memberNames: option.candidate.memberNames }
 				: option.kind === "person"
-					? { kind: "person", email: option.candidate.email!.toLowerCase(), name: option.candidate.name || undefined }
+					? { kind: "person", email: option.candidate.email!.toLowerCase(), name: option.candidate.name || undefined, avatarUrl: option.candidate.avatarUrl }
 					: { kind: "person", email: option.email };
 		onChange([...value, next]);
 		setText("");
@@ -291,7 +291,7 @@ export function PeopleField({
 								)}
 								data-people-token={recipient.kind}
 							>
-								{recipient.kind === "team" ? <TeamTile name={recipient.name} size="sm" /> : <PersonAvatar name={recipient.name} email={recipient.email} size="xs" />}
+								{recipient.kind === "team" ? <TeamTile name={recipient.name} size="sm" /> : <PersonAvatar avatarUrl={recipient.avatarUrl} name={recipient.name} email={recipient.email} size="xs" />}
 								<span className="min-w-0 truncate">{recipient.kind === "team" ? recipient.name : recipient.name || recipient.email}</span>
 								<Button
 									type="button"
@@ -393,7 +393,7 @@ export function PeopleField({
 										</>
 									) : option.kind === "person" ? (
 										<>
-											<PersonAvatar name={option.candidate.name} email={option.candidate.email} />
+											<PersonAvatar avatarUrl={option.candidate.avatarUrl} name={option.candidate.name} email={option.candidate.email} />
 											<span className="min-w-0 flex-1">
 												<span className="block truncate">{option.candidate.name || option.candidate.email}</span>
 												{option.candidate.name ? <span className="block truncate text-xs text-muted-foreground">{option.candidate.email}</span> : null}

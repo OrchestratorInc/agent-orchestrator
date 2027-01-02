@@ -200,7 +200,7 @@ export function steps({ platform = process.platform, arch = process.arch } = {})
 		darwin && {
 			name: "wake-helper",
 			outDir: "wake-helper",
-			sentinels: ["ao-wake", "THIRD_PARTY_NOTICES.md"],
+			sentinels: ["ao-wake"],
 			command: ["scripts/build-wake-helper.mjs", "--if-supported"],
 			inputs() {
 				const files = gitSourceFiles(repoRoot, ["frontend/native/wake-helper"]);

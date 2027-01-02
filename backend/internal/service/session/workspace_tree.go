@@ -85,7 +85,9 @@ func (s *Service) ListWorkspaceTree(ctx context.Context, id domain.SessionID, ra
 		return WorkspaceTree{SessionID: id, Path: dir, Entries: entries, Truncated: truncated}, nil
 	}
 	if projectKind == domain.ProjectKindWorkspace {
-		return s.listWorkspaceProjectTree(ctx, rec, project, dir)
+		tree, err := s.listWorkspaceProjectTree(ctx, rec, project, dir)
+		tree.SessionID = id
+		return tree, err
 	}
 	prs, err := s.workspaceComparePRs(ctx, rec.ID)
 	if err != nil {

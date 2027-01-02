@@ -23,7 +23,7 @@ it("reports a non-API query error once across cache, route and React StrictMode 
 	await expect(queryClient.fetchQuery({ queryKey: ["private-project-id"], retry: false, queryFn: () => { throw error; } })).rejects.toBe(error);
 	const view = render(<StrictMode><RouteErrorCapture error={error} reset={() => {}} /></StrictMode>);
 	await waitFor(() => expect(capture).toHaveBeenCalledOnce());
-	expect(capture.mock.calls[0][0]).toMatchObject({ kind: "exception", message: error.message, tags: { operation: "query" } });
+	expect(capture.mock.calls[0][0]).toMatchObject({ kind: "exception", message: error.message, tags: { operation: "query", query_key_hash: "7259d8aa" } });
 	expect(JSON.stringify(capture.mock.calls)).not.toMatch(/private-project-id/);
 	view.unmount();
 });

@@ -27,15 +27,63 @@ func TestPRMergePostsToDaemon(t *testing.T) {
 	var request struct {
 		PRURL           string `json:"prUrl"`
 		ExpectedHeadSHA string `json:"expectedHeadSha"`
+		Admin           bool   `json:"admin"`
 	}
 	if err := json.Unmarshal([]byte(capture.body), &request); err != nil {
 		t.Fatalf("decode merge request: %v", err)
 	}
-	if request.PRURL != prMergeTestURL || request.ExpectedHeadSHA != prMergeTestHeadSHA {
+	if request.Admin || request.PRURL != prMergeTestURL || request.ExpectedHeadSHA != prMergeTestHeadSHA {
 		t.Fatalf("merge request = %#v, want the supplied PR URL and reviewed head SHA", request)
 	}
 	if !strings.Contains(out, "merged PR #42 using squash") {
 		t.Fatalf("stdout = %q", out)
+	}
+}
+
+func TestPRAdminMergeRequiresConfirmedAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		allowed bool
+	}{
+		{"allowed", http.StatusOK, true},
+		{"denied", http.StatusOK, false},
+		{"unavailable", http.StatusForbidden, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			var merged atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case cliInvokedRequest:
+					w.WriteHeader(http.StatusNoContent)
+				case "GET /api/v1/prs/42/merge-access":
+					if r.URL.Query().Get("prUrl") != prMergeTestURL {
+						t.Errorf("unexpected access query: %s", r.URL.RawQuery)
+					}
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(map[string]bool{"canMergeAsAdmin": tc.allowed})
+				case "POST /api/v1/prs/42/merge":
+					merged.Store(true)
+					var req mergePRRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Admin || req.PRURL != prMergeTestURL || req.ExpectedHeadSHA != prMergeTestHeadSHA {
+						t.Errorf("unexpected merge request: %+v, err=%v", req, err)
+					}
+					_, _ = w.Write([]byte(`{"ok":true,"prNumber":42}`))
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+
+			_, _, err := executeCLI(t, aliveDeps(), "pr", "merge", "42", "--admin", "--url", prMergeTestURL, "--expected-head-sha", prMergeTestHeadSHA)
+			if (err == nil) != tc.allowed || merged.Load() != tc.allowed {
+				t.Fatalf("allowed=%t, merge sent=%t, err=%v", tc.allowed, merged.Load(), err)
+			}
+		})
 	}
 }
 
@@ -227,5 +275,77 @@ func TestPRResolveCommentsRequiresPRNumber(t *testing.T) {
 	_, _, err := executeCLI(t, aliveDeps(), "pr", "resolve-comments")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2; err=%v", got, err)
+	}
+}
+
+func TestPRWatchCreateListAndCancel(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "ao-9")
+	var lastMethod, lastPath, lastBody, lastQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method+" "+r.URL.Path == cliInvokedRequest {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		lastMethod, lastPath, lastQuery = r.Method, r.URL.Path, r.URL.RawQuery
+		var raw map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		if b, err := json.Marshal(raw); err == nil {
+			lastBody = string(b)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "POST /api/v1/sessions/ao-9/pr/subscriptions":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"subscription":{"id":"sub_42","sessionId":"ao-9","prUrl":"https://github.com/acme/widgets/pull/42","prNumber":42,"events":["ci_passed","approved"],"note":"Merge once green","status":"active"},"currentState":{"ci":"pending","review":"none","mergeability":"unknown"},"next":"Subscription active. End your turn now."}`))
+		case "GET /api/v1/sessions/ao-9/pr/subscriptions":
+			_, _ = w.Write([]byte(`{"subscriptions":[{"id":"sub_42","sessionId":"ao-9","prUrl":"https://github.com/acme/widgets/pull/42","prNumber":42,"events":["ci_passed","approved"],"note":"Merge once green","status":"active"}]}`))
+		case "DELETE /api/v1/sessions/ao-9/pr/subscriptions/sub_42":
+			_, _ = w.Write([]byte(`{"subscription":{"id":"sub_42","sessionId":"ao-9","prUrl":"https://github.com/acme/widgets/pull/42","prNumber":42,"events":["ci_passed","approved"],"status":"canceled"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "pr", "watch", "--on", "ci_passed,approved", "--pr", "42", "--note", "Merge once green")
+	if err != nil {
+		t.Fatalf("pr watch error: %v stderr=%s", err, errOut)
+	}
+	if lastMethod != http.MethodPost || lastPath != "/api/v1/sessions/ao-9/pr/subscriptions" {
+		t.Fatalf("watch request = %s %s", lastMethod, lastPath)
+	}
+	if !strings.Contains(lastBody, `"ci_passed"`) || !strings.Contains(lastBody, `"approved"`) || !strings.Contains(out, "sub_42") {
+		t.Fatalf("body=%s stdout=%q", lastBody, out)
+	}
+
+	out, errOut, err = executeCLI(t, aliveDeps(), "pr", "watch", "ls", "--all")
+	if err != nil {
+		t.Fatalf("pr watch ls error: %v stderr=%s", err, errOut)
+	}
+	if lastMethod != http.MethodGet || lastQuery != "all=true" || !strings.Contains(out, "sub_42") {
+		t.Fatalf("ls method=%s query=%q stdout=%q", lastMethod, lastQuery, out)
+	}
+
+	out, errOut, err = executeCLI(t, aliveDeps(), "pr", "watch", "cancel", "sub_42")
+	if err != nil {
+		t.Fatalf("pr watch cancel error: %v stderr=%s", err, errOut)
+	}
+	if lastMethod != http.MethodDelete || lastPath != "/api/v1/sessions/ao-9/pr/subscriptions/sub_42" || !strings.Contains(out, "canceled PR watch sub_42") {
+		t.Fatalf("cancel method=%s path=%s stdout=%q", lastMethod, lastPath, out)
+	}
+}
+
+func TestPRWatchRefusesCloud(t *testing.T) {
+	setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "ao-9")
+	for _, args := range [][]string{{"pr", "watch", "--on", "ci_finished"}, {"pr", "watch", "ls"}, {"pr", "watch", "cancel", "sub_1"}} {
+		if _, _, err := executeCLI(t, aliveDeps(), append(args, "--host", "cloud")...); ExitCode(err) != 2 || !strings.Contains(err.Error(), "not available for Orchestrator Cloud") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if _, _, err := executeCLI(t, aliveDeps(), "pr", "watch", "--session", "ao-9", "--on", "CI_PASSED,ci_pas"); ExitCode(err) != 2 || !strings.Contains(err.Error(), `"ci_pas"`) {
+		t.Fatalf("unknown event: %v", err)
 	}
 }

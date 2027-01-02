@@ -10,7 +10,7 @@ export function EnglishArticleNotice() {
   const { i18n } = useLingui();
   if (i18n.locale === DEFAULT_LOCALE) return null;
   return (
-    <p className="-mt-2 text-sm text-fd-muted-foreground">
+    <p className="mt-3 text-[13px] text-muted-foreground">
       {i18n._(msg`This page is not translated yet, so it is shown in English.`)}
     </p>
   );

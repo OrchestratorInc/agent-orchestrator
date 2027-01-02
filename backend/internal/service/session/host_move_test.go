@@ -18,15 +18,19 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 // moveFixture is a session here and another computer's daemon.
 type moveFixture struct {
-	t        *testing.T
-	mu       sync.Mutex
-	calls    []string
-	activity domain.ActivityState
-	archive  string
+	t          *testing.T
+	mu         sync.Mutex
+	calls      []string
+	activity   domain.ActivityState
+	midTurn    bool
+	queued     []domain.SessionTransferMessage
+	archive    string
+	prepareErr error
 
 	hostID   string // what the other computer answers as
 	signedIn bool
@@ -144,13 +148,22 @@ func (f *moveFixture) Get(context.Context, domain.SessionID) (domain.Session, er
 	return domain.Session{Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: f.activity}}, nil
 }
 
+func (f *moveFixture) MidTurnForMove(context.Context, domain.SessionID) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.midTurn, nil
+}
+
 func (f *moveFixture) PrepareTransfer(_ context.Context, id domain.SessionID, transferID, _ string, dest domain.SessionTransferDestination, _ bool) (domain.SessionTransfer, error) {
+	if f.prepareErr != nil {
+		return domain.SessionTransfer{}, transferError(f.prepareErr)
+	}
 	if f.live != nil {
 		f.note("move " + string(id))
 	} else {
 		f.note("prepare " + dest.HostID + " " + string(dest.ProjectID))
 	}
-	return domain.SessionTransfer{TransferID: transferID, Source: domain.SessionTransferSource{SessionID: id}, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}}, nil
+	return domain.SessionTransfer{TransferID: transferID, Source: domain.SessionTransferSource{SessionID: id}, Branch: "ao/web-1", HeadSHA: "abc", Archive: &domain.SessionTransferArchive{Size: 23}, QueuedMessages: f.queued}, nil
 }
 
 func (f *moveFixture) TransferArchivePath(domain.SessionID, string) (string, error) {
@@ -162,7 +175,7 @@ func (f *moveFixture) CancelTransfer(context.Context, domain.SessionID, string) 
 	return nil
 }
 
-func (f *moveFixture) ResumeAgent(context.Context, domain.SessionID) (ResumeAgentOutcome, error) {
+func (f *moveFixture) ResumeAgentQuietly(context.Context, domain.SessionID) (ResumeAgentOutcome, error) {
 	f.note("resume")
 	return ResumeAgentOutcome{}, nil
 }
@@ -236,6 +249,49 @@ func TestHostMoveRunsTheAppsStepsWithTheTokenForThatComputer(t *testing.T) {
 	}
 }
 
+type pendingMoveSource struct {
+	*moveFixture
+	pending domain.ProjectID
+}
+
+func (s *pendingMoveSource) PrepareTransfer(ctx context.Context, id domain.SessionID, tid, label string, dest domain.SessionTransferDestination, stop bool) (domain.SessionTransfer, error) {
+	if s.pending != "" && s.pending != dest.ProjectID {
+		return domain.SessionTransfer{}, transferError(sessionmanager.ErrTransferDestinationConflict)
+	}
+	s.pending = dest.ProjectID
+	return s.moveFixture.PrepareTransfer(ctx, id, tid, label, dest, stop)
+}
+
+func TestHostMoveConflictingRetryKeepsSourceStopped(t *testing.T) {
+	f := newMoveFixture(t)
+	f.receive = func(int) (int, string) { return http.StatusBadGateway, "reply lost" }
+	source := &pendingMoveSource{moveFixture: f}
+	in := HostMoveRequest{Destination: hostcall.Host{HostID: f.hostID, URL: f.server.URL}, TransferID: newTransferID()}
+	move := func(project domain.ProjectID) HostMoveStatus {
+		in.ProjectID = project
+		run := &hostMoveRun{status: HostMoveStatus{State: "moving", TransferID: in.TransferID}}
+		runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), "1", in, run)
+		return run.get()
+	}
+
+	if st := move("first"); st.Code != "RECEIVE_UNCONFIRMED" || f.receives == 0 || st.SourceRunning {
+		t.Fatalf("expected unconfirmed receive, got %+v", st)
+	}
+	st := move("second")
+	if st.Code != "TRANSFER_PENDING" || st.SourceRunning || slices.Contains(f.calls, "cancel") || slices.Contains(f.calls, "resume") {
+		t.Fatalf("retry code = %s, source running = %v, calls = %q", st.Code, st.SourceRunning, f.calls)
+	}
+}
+
+func TestHostMoveRetriesRollbackAfterLocalPreparationFails(t *testing.T) {
+	f := newMoveFixture(t)
+	f.prepareErr = sessionmanager.ErrTransferPending
+	st := f.run(HostMoveRequest{})
+	if st.Code != "TRANSFER_PENDING" || !st.SourceRunning || !slices.Equal(f.calls, []string{"cancel", "resume"}) || f.receives != 0 {
+		t.Fatalf("code = %s, source running = %v, calls = %q, receives = %d", st.Code, st.SourceRunning, f.calls, f.receives)
+	}
+}
+
 func TestHostMoveRefusesBeforeTheAgentHereStops(t *testing.T) {
 	for _, tc := range []struct {
 		name, code, message string
@@ -306,7 +362,7 @@ func TestHostMoveKeepsSourceStoppedWhenCopyRecoveryIsUnconfirmed(t *testing.T) {
 
 func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 	f := newMoveFixture(t)
-	f.activity = domain.ActivityActive
+	f.midTurn = true
 	done := make(chan HostMoveStatus)
 	go func() { done <- f.run(HostMoveRequest{AfterTurn: true}) }()
 	time.Sleep(20 * time.Millisecond)
@@ -314,14 +370,14 @@ func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 		t.Fatalf("moved during the turn: %q", f.calls)
 	}
 	f.mu.Lock()
-	f.activity = domain.ActivityIdle
+	f.midTurn = false
 	f.mu.Unlock()
 	if st := <-done; st.State != "done" {
 		t.Fatalf("status = %+v", st)
 	}
 
 	f = newMoveFixture(t)
-	f.activity = domain.ActivityActive
+	f.midTurn = true
 	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
 	finished := make(chan struct{})
 	go func() {
@@ -332,5 +388,86 @@ func TestHostMoveAfterTheTurnWaitsAndCanBeCancelled(t *testing.T) {
 	<-finished
 	if len(f.calls) != 0 {
 		t.Fatalf("calls = %q, want none", f.calls)
+	}
+}
+
+type cancelOnIdleRead struct {
+	*moveFixture
+	cancel func()
+}
+
+func (s *cancelOnIdleRead) MidTurnForMove(ctx context.Context, id domain.SessionID) (bool, error) {
+	busy, err := s.moveFixture.MidTurnForMove(ctx, id)
+	if s.cancel != nil {
+		s.cancel()
+		s.cancel = nil
+	}
+	return busy, err
+}
+
+func TestHostMoveHonorsCancellationDuringIdleRead(t *testing.T) {
+	f := newMoveFixture(t)
+	var svc Service
+	const id domain.SessionID = "1"
+	run := &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting"}}
+	svc.hostMoves.Store(id, run)
+	source := &cancelOnIdleRead{moveFixture: f, cancel: func() {
+		if err := svc.CancelHostMove(t.Context(), id, ""); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	in := HostMoveRequest{AfterTurn: true, Destination: hostcall.Host{HostID: f.hostID, URL: f.server.URL}, ProjectID: "p", TransferID: newTransferID()}
+	runHostMove(t.Context(), source, slog.New(slog.DiscardHandler), id, in, run)
+	if st := run.get(); st.State != "failed" || st.Code != "MOVE_CANCELLED" || len(f.calls) != 0 || f.receives != 0 {
+		t.Fatalf("state = %s, code = %s, calls = %q, receives = %d", st.State, st.Code, f.calls, f.receives)
+	}
+}
+
+func TestHostMoveJoinsAMoveToTheSameComputerAndNamesTheOtherOne(t *testing.T) {
+	f := newMoveFixture(t)
+	f.midTurn = true
+	f.queued = []domain.SessionTransferMessage{{Text: "please keep this"}}
+	host := hostcall.Host{HostID: "host-b", Label: "MacBook B", URL: f.server.URL, Token: "tok"}
+	in := HostMoveRequest{AfterTurn: true, Destination: host, ProjectID: "web-b", TransferID: "tr0123456789"}
+	run := &hostMoveRun{cancel: make(chan struct{}), stopTurn: make(chan struct{}), status: HostMoveStatus{
+		State: "waiting", TransferID: in.TransferID, Destination: domain.SessionTransferDestination{HostID: "host-b", Label: "MacBook B", ProjectID: "web-b"},
+	}}
+	finished := make(chan struct{})
+	go func() {
+		runHostMove(context.Background(), f, slog.New(slog.DiscardHandler), "web-1", in, run)
+		close(finished)
+	}()
+
+	if st, running, err := run.join(HostMoveRequest{AfterTurn: true, Destination: host, ProjectID: "web-b"}); err != nil || !running || st.State != "waiting" || st.TransferID != in.TransferID {
+		t.Fatalf("same computer: status = %+v, running = %v, err = %v", st, running, err)
+	}
+	_, running, err := run.join(HostMoveRequest{Destination: hostcall.Host{HostID: "host-c", Label: "Mini"}, ProjectID: "web-c", StopTurn: true})
+	if !running || apiCode(err) != "SESSION_MOVING" || !strings.Contains(err.Error(), "MacBook B") {
+		t.Fatalf("other computer: running = %v, err = %v", running, err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if st := run.get(); st.State != "waiting" {
+		t.Fatalf("a refused request changed the move: %+v", st)
+	}
+	for range 2 {
+		if _, _, err := run.join(HostMoveRequest{StopTurn: true, Destination: host, ProjectID: "web-b"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-finished
+	svc := &Service{}
+	svc.hostMoves.Store(domain.SessionID("web-1"), &hostMoveRun{cancel: make(chan struct{}), status: HostMoveStatus{State: "waiting", TransferID: "trreplacement"}})
+	if err := svc.CancelHostMove(t.Context(), "web-1", in.TransferID); apiCode(err) != "NO_MOVE" {
+		t.Fatalf("cancelling an ended move: %v", err)
+	}
+	if st, _ := svc.HostMove("web-1"); st.State != "waiting" {
+		t.Fatalf("cancelled the move that replaced it: %+v", st)
+	}
+	st := run.get()
+	if st.State != "done" || f.receives != 1 {
+		t.Fatalf("status = %+v, receives = %d", st, f.receives)
+	}
+	if !strings.Contains(strings.Join(st.Warnings, "\n"), "please keep this") {
+		t.Fatalf("an older destination dropped a queued message silently: %q", st.Warnings)
 	}
 }

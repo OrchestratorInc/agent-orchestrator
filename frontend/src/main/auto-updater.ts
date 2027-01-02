@@ -1,11 +1,13 @@
 import { autoUpdater as stockAutoUpdater } from "electron-updater";
 import { NoReleaseCandidateProvider, StableGitHubProvider } from "./stable-github-provider";
 import { MacDifferentialV2Updater } from "./mac-differential-v2-updater";
+import { VerifiedNsisUpdater } from "./verified-nsis-updater";
 import macV2TrustedKeys from "../../scripts/mac-differential-v2-trust.json";
 import macDifferentialRollout from "../../scripts/mac-differential-rollout.json";
 import { CancellationToken } from "builder-util-runtime";
 import { app, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
-import { startMacUpdateProgress } from "./mac-update-progress";
+import { localOnly } from "./local-only";
+import { hasInFlightMacUpdateRestart, startMacUpdateProgress } from "./mac-update-progress";
 import { markUpdateRelaunch } from "./update-relaunch-flag";
 import { createUpdateDiagnostics } from "./update-diagnostics";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
@@ -27,6 +29,7 @@ import {
   type UpdateInstallResult,
 } from "./update-settings";
 import { reconcileFeaturePin } from "./feature-builds";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { captureMainError, type MainErrorReason } from "./main-error-capture";
 import { evaluateEscalation } from "./escalation-evaluator";
 import {
@@ -53,7 +56,7 @@ import {
 // selects the v2 subclass; old clients never learn its metadata or map URLs.
 const autoUpdater = process.platform === "darwin" && macDifferentialRollout.enabled === true
   ? new MacDifferentialV2Updater({ trustedKeys: macV2TrustedKeys })
-  : stockAutoUpdater;
+  : process.platform === "win32" ? new VerifiedNsisUpdater() : stockAutoUpdater;
 
 const FAIL_CLOSED_UPDATE_SETTINGS: UpdateSettings = {
   enabled: false,
@@ -167,10 +170,12 @@ export function promotedRcReturnChannel(
 async function returnFromPromotedRc(
   stateDir: string,
   settings: UpdateSettings,
+  signal?: AbortSignal,
 ): Promise<UpdateSettings> {
   if (settings.channel !== "rc" || settings.feature || semver.prerelease(app.getVersion())?.[0] !== "rc") return settings;
   const coordinates = readAppUpdateYml();
-  const releases = coordinates && await fetchPublishedReleases(coordinates.owner, coordinates.repo);
+  const releases = coordinates && await fetchPublishedReleases(coordinates.owner, coordinates.repo, signal);
+  if (signal?.aborted) return settings;
   const channel = releases && promotedRcReturnChannel(settings, app.getVersion(), releases);
   if (!channel) return settings;
   let moved = false;
@@ -191,12 +196,14 @@ async function returnFromPromotedRc(
 async function reconcileAndPersist(
   stateDir: string,
   settings: UpdateSettings,
+  signal?: AbortSignal,
 ): Promise<UpdateSettings> {
   const checkedPr = settings.feature?.pr;
-  const rec = await reconcileFeaturePin(settings);
+  const rec = await reconcileFeaturePin(settings, signal);
+  if (signal?.aborted) return settings;
   // Only RC can be promoted; other channels keep their exact check timing.
   if (!rec.cleared || checkedPr === undefined) {
-    return rec.settings.channel === "rc" ? returnFromPromotedRc(stateDir, rec.settings) : rec.settings;
+    return rec.settings.channel === "rc" ? returnFromPromotedRc(stateDir, rec.settings, signal) : rec.settings;
   }
 
   let cleared = false;
@@ -210,7 +217,7 @@ async function reconcileAndPersist(
       "[feature-builds] pinned PR retired; cleared pin, falling back to home channel",
     );
   }
-  return latest.channel === "rc" ? returnFromPromotedRc(stateDir, latest) : latest;
+  return latest.channel === "rc" ? returnFromPromotedRc(stateDir, latest, signal) : latest;
 }
 
 // configureFeed sets the update channel on electron-updater. The repo/owner
@@ -275,6 +282,7 @@ let stagedReleaseNotes: string | undefined;
 // MacUpdater has no native feed/server after relaunch until it downloads again.
 let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
+let suppressFallbackCheckError: { emitted: boolean } | undefined;
 let updateRestartRequested = false;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
@@ -691,6 +699,7 @@ const AUTOMATIC_UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const AUTOMATIC_UPDATE_RETRY_CAP_MS = 4 * 60 * 60 * 1000;
 let automaticRetryFailures = 0;
 let automaticUpdateTimer: ReturnType<typeof setInterval> | undefined;
+let deferredStartupCheckTimer: ReturnType<typeof setTimeout> | undefined;
 let automaticUpdateTimerIntervalMs: number | undefined;
 type UpdaterOperation =
   | "automatic-check"
@@ -851,6 +860,12 @@ function broadcast(
   status: UpdateStatus,
   owner: "independent" | "automatic-operation" = "independent",
 ): void {
+  if (activeUpdaterOperation === "manual-download" && manualDownloadPending) {
+    if (status.state === "checking") status = { ...status, state: "downloading" };
+    if (status.state === "error" && status.errorInfo?.phase === "check") {
+      status = { ...status, errorInfo: { ...status.errorInfo, phase: "download" } };
+    }
+  }
   // Error paths rewrite their failure before broadcasting it. This catches one
   // that builds its own message from updater text, so Settings never gets a
   // dump (#5755).
@@ -1015,11 +1030,10 @@ export function selectFeedRelease(
  * through GitHub's API. electron-updater's GitHub provider discovers
  * prereleases through releases.atom, which can lag
  * behind a just-published release even when the release and manifest are ready.
- * Failures fall back to the channel's configured provider (for RC, one that
- * offers nothing) so API rate limits or an outage never break update checks.
+ * Nightly and feature discovery failures fall back to the configured provider.
+ * RC has no alternate discovery source, so its failures must reach the caller.
  */
-/** The public releases list, revalidated with its ETag; undefined on any failure. */
-async function fetchPublishedReleases(owner: string, repo: string): Promise<GitHubReleaseSummary[] | undefined> {
+async function fetchPublishedReleases(owner: string, repo: string, signal?: AbortSignal, strict = false): Promise<GitHubReleaseSummary[] | undefined> {
   try {
     const url = `https://api.github.com/repos/${owner}/${repo}/releases?per_page=100`;
     const cached = releaseDiscoveryCache?.url === url ? releaseDiscoveryCache : undefined;
@@ -1033,18 +1047,28 @@ async function fetchPublishedReleases(owner: string, repo: string): Promise<GitH
           "User-Agent": `ao-desktop/${app.getVersion()}`,
           ...(cached ? { "If-None-Match": cached.etag } : {}),
         },
-        signal: AbortSignal.timeout(10000),
+        signal: signal ?? AbortSignal.timeout(10000),
       },
     );
-    if (response.status !== 304 && !response.ok) return undefined;
-    const releases = response.status === 304 ? cached?.releases : (await response.json()) as GitHubReleaseSummary[];
-    if (!Array.isArray(releases)) return undefined;
+    if (response.status !== 304 && !response.ok) throw Object.assign(new Error(`Release discovery failed: HTTP ${response.status}`), { statusCode: response.status });
+    const releases = response.status === 304 ? cached?.releases : (await response.json().catch((err: unknown) => {
+      if (err instanceof SyntaxError) throw Object.assign(err, { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
+      throw err;
+    })) as GitHubReleaseSummary[];
+    if (!Array.isArray(releases)) throw Object.assign(new Error("Release discovery returned an invalid releases list"), { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
     if (response.status !== 304) {
       const etag = response.headers.get("etag");
       releaseDiscoveryCache = etag ? { url, etag, releases } : undefined;
     }
     return releases;
-  } catch {
+  } catch (err) {
+    if (strict) {
+      if (err instanceof TypeError && err.cause instanceof Error) {
+        const code = "code" in err.cause ? String(err.cause.code) : "";
+        throw new AoError("UPDATE_DISCOVERY_NETWORK", `${err.message}: ${code} ${err.cause.message}`, { cause: err });
+      }
+      throw err;
+    }
     return undefined;
   }
 }
@@ -1053,9 +1077,10 @@ async function fetchLatestCompletedPrereleaseTag(
   owner: string,
   repo: string,
   channel: string,
+  signal?: AbortSignal,
 ): Promise<{ tag: string; body?: string; feedChannel: string } | undefined> {
   try {
-    const releases = await fetchPublishedReleases(owner, repo);
+    const releases = await fetchPublishedReleases(owner, repo, signal, channel === "rc");
     if (releases === undefined) return undefined;
     const newest = selectFeedRelease(releases, channel);
     if (newest === undefined) return undefined;
@@ -1070,7 +1095,8 @@ async function fetchLatestCompletedPrereleaseTag(
       feedChannel: newest.feedChannel,
       ...(typeof newest.release.body === "string" ? { body: newest.release.body } : {}),
     };
-  } catch {
+  } catch (err) {
+    if (channel === "rc") throw err;
     return undefined;
   }
 }
@@ -1095,6 +1121,7 @@ function directPrereleaseChannel(
  */
 async function configureDirectPrereleaseFeed(
   settings: UpdateSettings,
+  signal?: AbortSignal,
 ): Promise<(() => void) | undefined> {
   // Cleared up front so a discovery that finds nothing newer (or bails below)
   // never leaves a stale build from a previous check readable by the caller.
@@ -1107,8 +1134,9 @@ async function configureDirectPrereleaseFeed(
     coordinates.owner,
     coordinates.repo,
     channel,
+    signal,
   );
-  if (!release) return undefined;
+  if (signal?.aborted || !release) return undefined;
   const { tag, feedChannel } = release;
   const runningVersion = app.getVersion();
   if (
@@ -1527,14 +1555,16 @@ function hasStagedBuild(): boolean {
   return stagedAtMs !== undefined && stagedVersion !== undefined;
 }
 
-/** The feed is offering something other than what is already staged. */
+/** The feed is offering a newer build than what is already staged. */
 function supersedesStagedBuild(version: string | undefined): boolean {
-  return hasStagedBuild() && version !== undefined && version !== stagedVersion;
+  if (!hasStagedBuild() || version === undefined || version === stagedVersion) return false;
+  return semver.valid(version) && semver.valid(stagedVersion!) ? semver.gt(version, stagedVersion!) : true;
 }
 
 type UpdateCheckOutcome = Awaited<ReturnType<typeof autoUpdater.checkForUpdates>>;
 
 const UPDATE_CHECK_TIMEOUT_MS = 60_000;
+const PRE_RESTART_CHECK_TIMEOUT_MS = 10_000;
 const UPDATE_CHECK_TIMEOUT_MESSAGE = "Update check timed out. The update service did not respond in time. Try again.";
 
 // electron-updater owns this executor but omits it from its public declarations.
@@ -1576,19 +1606,29 @@ function withdrawIncompatibleOffer(): void {
   broadcast(hasStagedBuild() ? stagedDownloadedStatus() : { state: "idle" });
 }
 
-async function checkForUpdatesWithDeadline(): Promise<UpdateCheckOutcome> {
+async function checkForUpdatesWithDeadline(
+  timeoutMs = UPDATE_CHECK_TIMEOUT_MS,
+): Promise<UpdateCheckOutcome> {
   const executor = (autoUpdater as typeof autoUpdater & { httpExecutor: UpdateMetadataExecutor }).httpExecutor;
   const request = executor.request;
   const tokens = new Set<CancellationToken>();
+  let manifestError: unknown;
   let timedOut = false;
   // A check that never settled must not keep suppressing later checks' failures.
   checkDeadlineHit = false;
   executor.request = async (options, parent, data) => {
+    const manifestRequest = /\.yml(?:\?|$)/.test(options.path ?? "");
+    if (manifestRequest && manifestError !== undefined) throw manifestError;
     const token = new CancellationToken(parent);
     tokens.add(token);
     if (timedOut) token.cancel();
     try {
       return await request.call(executor, options, token, data);
+    } catch (err) {
+      if (manifestRequest && !(err !== null && typeof err === "object" && "statusCode" in err && err.statusCode === 404)) {
+        manifestError = err;
+      }
+      throw err;
     } finally {
       tokens.delete(token);
       token.dispose();
@@ -1604,13 +1644,13 @@ async function checkForUpdatesWithDeadline(): Promise<UpdateCheckOutcome> {
     // still routes an automatic timeout through the suppression + failing-checks
     // nudge path. Manual and return-home checks are user-initiated, so they still
     // get the error immediately at the deadline.
-    if (activeUpdaterOperation !== "automatic-check") {
+    if (activeUpdaterOperation !== "automatic-check" && !suppressFallbackCheckError) {
       broadcast(withActiveRequest({ state: "error", message: UPDATE_CHECK_TIMEOUT_MESSAGE }));
     }
     // Cancellation aborts the request AND rejects its promise. Do not race the
     // check: electron-updater must clear its cached promise before AO retries.
     for (const token of tokens) token.cancel();
-  }, UPDATE_CHECK_TIMEOUT_MS);
+  }, timeoutMs);
   timer.unref?.();
   try {
     const channel = autoUpdater.channel ?? undefined;
@@ -1650,7 +1690,7 @@ function broadcastAvailable(version: string | undefined): void {
  */
 function settleCheckStatus(result: UpdateCheckOutcome): void {
   refreshStagedReleaseNotes(result?.updateInfo?.version, result?.updateInfo?.releaseNotes);
-  if (lastStatus.state !== "checking") return;
+  if (lastStatus.state !== "checking" && !(activeUpdaterOperation === "manual-download" && activeUpdaterPhase === "check" && lastStatus.state === "downloading")) return;
   const version = result?.updateInfo?.version;
   if (result?.isUpdateAvailable === true && version !== undefined) {
     broadcastAvailable(version);
@@ -1715,9 +1755,9 @@ async function runEscalationCheck(): Promise<void> {
     stopEscalationTimer();
     return;
   }
-  if (escalationStateDir === undefined) return;
+  if (escalationStateDir === undefined || localOnly) return;
   // A newer build is being pulled; let its progress own the status stream.
-  if (lastStatus.state === "downloading" || lastStatus.state === "preparing" || nativePreparationBlocked || stagingDiskShortfall) return;
+  if (manualDownloadPending || lastStatus.state === "downloading" || lastStatus.state === "preparing" || nativePreparationBlocked || stagingDiskShortfall) return;
   const evaluatedVersion = stagedVersion;
   const evaluatedAt = stagedAtMs;
   try {
@@ -1735,7 +1775,7 @@ async function runEscalationCheck(): Promise<void> {
           : Promise.resolve(false),
       ]);
     }
-    if (["downloading", "preparing"].includes(lastStatus.state) || stagedVersion !== evaluatedVersion || stagedAtMs !== evaluatedAt) return;
+    if (manualDownloadPending || ["downloading", "preparing"].includes(lastStatus.state) || stagedVersion !== evaluatedVersion || stagedAtMs !== evaluatedAt) return;
     stagedEscalated = evaluateEscalation({
       channel: settings.channel,
       stagedAt: stagedAtMs,
@@ -1744,7 +1784,7 @@ async function runEscalationCheck(): Promise<void> {
       runningVersion: app.getVersion(),
       latestStableVersion,
     });
-    broadcast(stagedDownloadedStatus());
+    broadcast(lastStatus.state === "error" ? lastStatus : stagedDownloadedStatus());
   } catch (err) {
     console.debug("escalation check skipped:", err);
   }
@@ -1804,6 +1844,7 @@ async function runSerializedUpdaterOperation(
       throw err;
     } finally {
       recordUpdateDiagnostic("operation-finished");
+      suppressFallbackCheckError = undefined;
       rejectNativeOperation = undefined;
       activeUpdaterOperation = undefined;
       activeUpdaterRequestId = undefined;
@@ -1940,6 +1981,8 @@ function clearUnrecoverableRememberedBuild(): void {
   stagedReleaseNotes = undefined;
   stagedEscalated = false;
   stagedRequestId = undefined;
+  const { staged: _staged, ...status } = lastStatus;
+  lastStatus = status;
   stopEscalationTimer();
 }
 
@@ -2345,7 +2388,13 @@ function wireUpdaterEvents(): void {
     // (autoDownload is off on that path). It is still in cache and installs on
     // quit, so keep the richer downloaded status instead of hiding the row.
     refreshStagedReleaseNotes(info?.version, info?.releaseNotes);
-    if (stagedAtMs !== undefined && info?.version === stagedVersion) {
+    if (
+      stagedAtMs !== undefined &&
+      (info?.version === stagedVersion ||
+        (hasStagedBuild() && !supersedesStagedBuild(info?.version)))
+    ) {
+      // electron-updater emits update-available synchronously before reading autoDownload (AppUpdater.doCheckForUpdates).
+      if (hasStagedBuild() && info?.version !== stagedVersion) autoUpdater.autoDownload = false;
       // The feed answered, so the check succeeded even if staging is refused.
       broadcastCompletedCheck(stagedDownloadedStatus(), true);
       return;
@@ -2508,6 +2557,14 @@ function wireUpdaterEvents(): void {
       // failed. Reporting it would replace a true status with a native string
       // the user cannot act on.
       console.info("native staging already in progress; request refused:", err);
+      return;
+    }
+    if (suppressFallbackCheckError && activeUpdaterPhase === "check") {
+      // Pre-restart freshness check failed while a valid build for the current
+      // channel is already staged in-process; keep telemetry, suppress UI error.
+      emitUpdateFailure(err);
+      suppressFallbackCheckError.emitted = true;
+      console.warn("pre-restart update check failed; falling back to staged build:", err);
       return;
     }
     // Never crash on update failure (offline, unsigned macOS, etc.).
@@ -2758,10 +2815,11 @@ async function runAutomaticUpdateCheck(
         (settings.enabled && !hasStagedBuild() && !automaticRecoveryExhausted()));
       applyInstallOnQuitPolicy();
       // Stable configuration is synchronous so check events retain their ordering.
-      const restoreFeed = directPrereleaseChannel(settings)
-        ? await configureDirectPrereleaseFeed(settings)
-        : undefined;
+      let restoreFeed: (() => void) | undefined;
       try {
+        restoreFeed = directPrereleaseChannel(settings)
+          ? await configureDirectPrereleaseFeed(settings)
+          : undefined;
         const result = await checkForUpdatesWithDeadline();
         settleCheckStatus(result);
         if (result?.downloadPromise) {
@@ -2825,6 +2883,7 @@ function schedulePeriodicAutomaticUpdateCheck(
   stateDir: string,
   intervalMs: number,
 ): void {
+  if (localOnly) return;
   if (
     automaticUpdateTimer !== undefined &&
     automaticUpdateTimerIntervalMs === intervalMs
@@ -2878,14 +2937,43 @@ async function requestAutomaticUpdateCheck(
 // Channel controls discovery; enabled controls whether a discovered build is
 // downloaded automatically. Both preferences come from update-settings.
 // Caller guards on app.isPackaged.
+const SHIPIT_ACTIVE_RECHECK_DELAY_MS = 15_000;
+
+async function isMacShipItRestartInFlight(stateDir: string): Promise<boolean> {
+  if (process.platform !== "darwin") return false;
+  const bundle = path.resolve(process.execPath, "..", "..", "..");
+  const shipItDir = macShipItDir();
+  return hasInFlightMacUpdateRestart({
+    stateDir,
+    appPath: bundle,
+    version: app.getVersion(),
+    shipItLogPath: shipItDir ? path.join(shipItDir, "ShipIt_stderr.log") : undefined,
+  });
+}
+
+async function runStartupAutomaticCheck(stateDir: string): Promise<void> {
+  if (process.platform === "darwin" && (await isMacShipItRestartInFlight(stateDir))) {
+    recordUpdateDiagnostic("startup-check-deferred-shipit-active", { stagedVersion });
+    if (deferredStartupCheckTimer !== undefined) clearTimeout(deferredStartupCheckTimer);
+    deferredStartupCheckTimer = setTimeout(() => {
+      deferredStartupCheckTimer = undefined;
+      void runStartupAutomaticCheck(stateDir);
+    }, SHIPIT_ACTIVE_RECHECK_DELAY_MS);
+    deferredStartupCheckTimer.unref?.();
+    return;
+  }
+  const intervalMs = await requestAutomaticUpdateCheck(stateDir);
+  if (intervalMs !== undefined)
+    schedulePeriodicAutomaticUpdateCheck(stateDir, intervalMs);
+}
+
 export async function startAutoUpdates(stateDir: string): Promise<void> {
   escalationStateDir = stateDir;
   restoreStagedBuild(stateDir);
   recordUpdateDiagnostic("automatic-updates-started", { stagedVersion, stagedAtMs });
+  if (localOnly) return;
   startRetirementPollTimer(stateDir);
-  const intervalMs = await requestAutomaticUpdateCheck(stateDir);
-  if (intervalMs !== undefined)
-    schedulePeriodicAutomaticUpdateCheck(stateDir, intervalMs);
+  await runStartupAutomaticCheck(stateDir);
 }
 
 // The mirror belongs to Developer Mode IPC. A stale settings form must not
@@ -3126,10 +3214,9 @@ export async function returnToHome(
   }
 }
 
-// downloadUpdateNow starts downloading the update found by checkForUpdatesNow.
+// downloadUpdateNow refreshes the selected feed before downloading its offer.
 export async function downloadUpdateNow(requestId?: string): Promise<void> {
   if (manualDownloadPending || lastStatus.state === "downloading" || lastStatus.state === "preparing") return;
-  const version = lastStatus.version;
   wireUpdaterEvents();
   forgetInstallRejections();
 	if (!app.isPackaged) {
@@ -3150,27 +3237,53 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
     broadcast({ state: "error", message: LEFT_CHANNEL_OFFER_MESSAGE, requestId });
     return;
   }
+  let transferCompleted = false;
+  let operationSucceeded = false;
   manualDownloadPending = true;
-  broadcast({ state: "downloading", version, requestId });
+  const failed: { phase: UpdatePhase } = { phase: "check" };
+  broadcast({ state: "downloading", version: lastStatus.version, requestId });
   try {
     await runSerializedUpdaterOperation(
       "manual-download",
       async () => {
-        // Manual downloads get no provider token, so make one: without it the
-        // watchdog could report a stall but never release the request.
-        const token = new CancellationToken();
         if (lastStatus.state === "downloaded" || lastStatus.state === "preparing") return;
         if (stagingDiskShortfall) throw stagingDiskShortfall.error;
-        pendingUpdateVersion = lastStatus.version ?? version;
-        broadcastUpdaterStatus({ state: "downloading", version: pendingUpdateVersion });
-        activeDownloadCancellation = token;
-        applyUpdaterPolicy(lastAppliedUpdateSettings);
-        transferObservation = { eligible: differentialEligible, attemptedDifferential: false, fallback: false, transferred: undefined };
-        armDownloadStallWatchdog();
-        await autoUpdater.downloadUpdate(token);
+        activeUpdaterPhase = "check";
+        const settings = escalationStateDir
+          ? await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir), AbortSignal.timeout(10_000))
+          : lastAppliedUpdateSettings;
+        applyUpdaterPolicy(settings);
+        configureFeed(settings);
+        if (stagedBuildIsStale(settings)) discardStagedBuild();
+        autoUpdater.autoDownload = false;
+        applyInstallOnQuitPolicy();
+        broadcastUpdaterStatus({ state: "checking" });
+        const restoreFeed = await configureDirectPrereleaseFeed(settings);
+        try {
+          const result = await checkForUpdatesWithDeadline();
+          settleCheckStatus(result);
+          if (!result?.isUpdateAvailable || !result.updateInfo?.version) return;
+          if (hasStagedBuild() && result.updateInfo.version !== stagedVersion && !supersedesStagedBuild(result.updateInfo.version)) {
+            broadcastUpdaterStatus(stagedDownloadedStatus());
+            return;
+          }
+          failed.phase = "download";
+          activeUpdaterPhase = "download";
+          pendingUpdateVersion = result.updateInfo.version;
+          broadcastUpdaterStatus({ state: "downloading", version: pendingUpdateVersion });
+          const token = new CancellationToken();
+          activeDownloadCancellation = token;
+          transferObservation = { eligible: differentialEligible, attemptedDifferential: false, fallback: false, transferred: undefined };
+          armDownloadStallWatchdog();
+          await autoUpdater.downloadUpdate(token);
+          transferCompleted = true;
+        } finally {
+          restoreFeed?.();
+        }
       },
       requestId,
     );
+    operationSucceeded = true;
   } catch (err) {
     if (lastStatus.state === "error" && lastStatus.message === "Download stopped responding. Try again.") return;
     if (isNativeStagingBusyError(err)) {
@@ -3179,7 +3292,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
       return;
     }
     console.error("update download failed:", err);
-    reportUpdateFailure(err, "download");
+    reportUpdateFailure(err, failed.phase);
     broadcast({
       state: "error",
       ...updateErrorFields(err, "download"),
@@ -3188,6 +3301,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
   } finally {
     manualDownloadPending = false;
     clearDownloadStallWatchdog();
+    if (transferCompleted && operationSucceeded && lastStatus.state !== "error") void runEscalationCheck();
   }
 }
 
@@ -3329,7 +3443,8 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     throw new Error("A valid confirmed update version is required.");
   }
   if (!app.isPackaged) return;
-  if (awaitingStagedReplacement) {
+  const allowConfirmedReplacement = awaitingStagedReplacement && confirmedVersion !== undefined;
+  if (awaitingStagedReplacement && !allowConfirmedReplacement) {
     throw new Error("Check for updates and download an update before restarting to install.");
   }
   const blocker = getMacInstallBlocker();
@@ -3337,37 +3452,53 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     throw new Error(blocker);
   }
   if (process.platform !== "darwin") {
-    if (!hasStagedBuild() || lastStatus.state === "downloading" || lastStatus.state === "preparing") {
+    if ((!hasStagedBuild() && !allowConfirmedReplacement) || lastStatus.state === "downloading" || lastStatus.state === "preparing") {
       throw new Error("The update is not ready to install. Check for updates again.");
     }
-    if (!stagedInCurrentProcess) {
-      try {
-        await runSerializedUpdaterOperation("manual-install", async () => {
-          await prepareRememberedNonDarwinUpdate();
-        });
-      } catch (err) {
-        console.error("failed to prepare update for restart:", err);
-        reportUpdateFailure(err, "install", "restart_prep");
-        throw userFacingInstallError(err);
+    const prepared: { confirmation?: UpdateInstallResult } = {};
+    try {
+      await runSerializedUpdaterOperation("manual-install", async () => {
+        prepared.confirmation = await prepareUpdateForRestart(confirmedVersion);
+        if (prepared.confirmation) return;
+        const staleSelection =
+          (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) ||
+          (configuredFeedSettings && stagedBuildIsStale(configuredFeedSettings));
+        if (!stagedInCurrentProcess || !stagedVersion || staleSelection) {
+          throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
+        }
+        if (confirmedVersion !== undefined && confirmedVersion !== stagedVersion) {
+          prepared.confirmation = {
+            state: "confirmation-required",
+            version: stagedVersion,
+            releaseNotes: stagedReleaseNotes ?? (lastStatus.state === "downloaded" && lastStatus.version === stagedVersion ? lastStatus.releaseNotes : undefined),
+          };
+          return;
+        }
+        // Signal the next boot that it is a post-update relaunch so the startup loader
+        // shows "Updating / Restarting" copy. Kept inside manual-install so no
+        // channel write or check can interleave before quitAndInstall below.
+        if (escalationStateDir && stagedVersion) {
+          await Promise.race([
+            markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion }).catch((err) => {
+              console.warn("failed to write post-update relaunch marker:", err);
+            }),
+            new Promise<void>((resolve) => setTimeout(resolve, 750)),
+          ]);
+        }
+        if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
+          throw new AoError("UPDATE_NOT_READY", "The update is no longer ready to install. Check for updates again.");
+        }
+      });
+    } catch (err) {
+      console.error("failed to prepare update for restart:", err);
+      reportUpdateFailure(err, "install", "restart_prep");
+      const failure = describeUpdateFailure(err, "install");
+      if (lastStatus.state !== "error" || lastStatus.message !== failure.message) {
+        broadcast({ state: "error", ...failureFields(failure) });
       }
+      throw userFacingInstallError(err);
     }
-    if (confirmedVersion !== undefined && stagedVersion && confirmedVersion !== stagedVersion) {
-      return { state: "confirmation-required", version: stagedVersion,
-        releaseNotes: lastStatus.state === "downloaded" && lastStatus.version === stagedVersion ? lastStatus.releaseNotes : undefined };
-    }
-    // Signal the next boot that it is a post-update relaunch so the startup loader
-    // shows "Updating / Restarting" copy. macOS gets this via the same marker on
-    // its own path below; here it is the only such signal (no native helper).
-    if (escalationStateDir && stagedVersion) {
-      // Best-effort and time-bounded: a hung state-dir write must never delay the
-      // install. The marker only drives startup-loader copy.
-      await Promise.race([
-        markUpdateRelaunch({ stateDir: escalationStateDir, version: stagedVersion }).catch((err) => {
-          console.warn("failed to write post-update relaunch marker:", err);
-        }),
-        new Promise<void>((resolve) => setTimeout(resolve, 750)),
-      ]);
-    }
+    if (prepared.confirmation) return prepared.confirmation;
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
     updateRestartRequested = true;
     try {
@@ -3393,20 +3524,26 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     const assertInstallActive = () => {
       if (installAbandoned) throw new Error("Update preparation cancelled. Confirm installation again.");
       if (nativePreparationError && nativePreparationError !== previousPreparationError) throw nativePreparationError;
+      if (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings)) {
+        throw new AoError("UPDATE_TARGET_UNAVAILABLE", "The update is no longer ready to install on the selected channel. Check for updates again.");
+      }
     };
     let progress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
     try {
-      if (!escalationStateDir || !hasStagedBuild()) {
+      if (!escalationStateDir || (!hasStagedBuild() && !allowConfirmedReplacement)) {
         throw new Error("Check for updates and download an update before restarting to install.");
       }
-      if (!stagedInCurrentProcess) {
-        confirmation = await prepareRememberedMacUpdate(confirmedVersion);
-        assertInstallActive();
-        if (confirmation) return;
-      }
+      confirmation = await prepareUpdateForRestart(confirmedVersion);
+      assertInstallActive();
+      if (confirmation) return;
       if (confirmedVersion !== undefined && stagedVersion && confirmedVersion !== stagedVersion) {
-        confirmation = { state: "confirmation-required", version: stagedVersion,
-          releaseNotes: lastStatus.state === "downloaded" && lastStatus.version === stagedVersion ? lastStatus.releaseNotes : undefined };
+        confirmation = {
+          state: "confirmation-required",
+          version: stagedVersion,
+          releaseNotes:
+            stagedReleaseNotes ??
+            (lastStatus.state === "downloaded" && lastStatus.version === stagedVersion ? lastStatus.releaseNotes : undefined),
+        };
         return;
       }
       const version = stagedVersion;
@@ -3481,62 +3618,140 @@ async function waitForNativePreparation(version: string): Promise<void> {
   }
 }
 
-async function prepareRememberedMacUpdate(confirmedVersion?: string): Promise<UpdateInstallResult> {
-  if (!escalationStateDir) throw new Error("Check for updates before restarting to install.");
-  const settings = await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir));
-  configureFeed(settings);
-  autoUpdater.autoDownload = false;
-  applyInstallOnQuitPolicy();
-  broadcastUpdaterStatus({ state: "checking" });
-  const restoreFeed = await configureDirectPrereleaseFeed(settings);
-  try {
-    const result = await checkForUpdatesWithDeadline();
-    if (result?.isUpdateAvailable !== true) {
-      throw new Error("The remembered update is no longer available on the selected channel. Check for updates and try again.");
-    }
-    // A remembered stamp is not permission to install a different release.
-    // Stop before downloading/arming it so cancelling the new confirmation
-    // cannot install the unconfirmed target on a later ordinary quit.
-    if (confirmedVersion !== undefined && result.updateInfo.version !== confirmedVersion) {
-      return {
-        state: "confirmation-required",
-        version: result.updateInfo.version,
-        releaseNotes: normalizeReleaseNotes(result.updateInfo.releaseNotes) ?? directFeedReleaseNotes,
-      };
-    }
-    activeUpdaterPhase = "download";
-    pendingUpdateVersion = result.updateInfo.version;
-    const token = new CancellationToken();
-    activeDownloadCancellation = token;
-    // A cache hit re-establishes the native feed. The download promise is not
-    // native readiness: waitForNativePreparation separately gates the quit.
-    await autoUpdater.downloadUpdate(token);
-  } finally {
-    restoreFeed?.();
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.reject(new AoError("UPDATE_CHECK_TIMEOUT", UPDATE_CHECK_TIMEOUT_MESSAGE));
   }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new AoError("UPDATE_CHECK_TIMEOUT", UPDATE_CHECK_TIMEOUT_MESSAGE));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (err) => { signal.removeEventListener("abort", onAbort); reject(err); },
+    );
+  });
 }
 
-// On Windows and Linux, a remembered staged build has no installer file in
-// electron-updater's in-memory state (downloadedUpdateHelper is null). Calling
-// quitAndInstall against that throws "No update filepath provided." Re-download
-// the build so the installer exe/AppImage is present before requesting install.
-async function prepareRememberedNonDarwinUpdate(): Promise<void> {
+// Re-check the active channel before restarting so an update restart lands on
+// the latest nightly (on Nightly) or latest stable (on Stable). Falls back to
+// an already-staged same-channel build if the check fails offline, unless the
+// user explicitly confirmed a newer unstaged target.
+async function prepareUpdateForRestart(confirmedVersion?: string): Promise<UpdateInstallResult> {
   if (!escalationStateDir) throw new Error("Check for updates before restarting to install.");
-  const settings = await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir));
-  configureFeed(settings);
-  autoUpdater.autoDownload = false;
+  const storedSettings = await readUpdateSettings(escalationStateDir);
+  const fallbackEligible =
+    stagedInCurrentProcess &&
+    hasStagedBuild() &&
+    !stagedBuildIsStale(storedSettings) &&
+    !(confirmedVersion !== undefined && supersedesStagedBuild(confirmedVersion));
+
   broadcastUpdaterStatus({ state: "checking" });
-  const restoreFeed = await configureDirectPrereleaseFeed(settings);
+
+  const freshnessController = fallbackEligible ? new AbortController() : undefined;
+  const freshnessDeadlineAt = fallbackEligible ? Date.now() + PRE_RESTART_CHECK_TIMEOUT_MS : undefined;
+  const freshnessTimer = freshnessController
+    ? setTimeout(() => freshnessController.abort(), PRE_RESTART_CHECK_TIMEOUT_MS)
+    : undefined;
+  freshnessTimer?.unref?.();
+
+  let restoreFeed: (() => void) | undefined;
+  let canReuseStaged = false;
+  let canFallbackToStaged = fallbackEligible;
+  const fallbackSuppression = { emitted: false };
   try {
-    const result = await checkForUpdatesWithDeadline();
-    if (result?.isUpdateAvailable !== true) {
-      throw new Error("The remembered update is no longer available. Check for updates and try again.");
+    let result: UpdateCheckOutcome;
+    try {
+      const settings = await raceWithAbort(
+        reconcileAndPersist(escalationStateDir, storedSettings, freshnessController?.signal),
+        freshnessController?.signal,
+      );
+      applyUpdaterPolicy(settings);
+      configureFeed(settings);
+      const staleStaged = stagedBuildIsStale(settings);
+      if (staleStaged) discardStagedBuild();
+      canReuseStaged = stagedInCurrentProcess && hasStagedBuild() && !staleStaged;
+      canFallbackToStaged = canReuseStaged && !(confirmedVersion !== undefined && supersedesStagedBuild(confirmedVersion));
+      if (!canFallbackToStaged) clearTimeout(freshnessTimer);
+      autoUpdater.autoDownload = false;
+      applyInstallOnQuitPolicy();
+
+      const discoverySignal = canFallbackToStaged ? freshnessController?.signal : undefined;
+      restoreFeed = await raceWithAbort(
+        configureDirectPrereleaseFeed(settings, discoverySignal),
+        discoverySignal,
+      );
+      const checkTimeoutMs = canFallbackToStaged && freshnessDeadlineAt !== undefined
+        ? freshnessDeadlineAt - Date.now()
+        : UPDATE_CHECK_TIMEOUT_MS;
+      if (canFallbackToStaged && (discoverySignal?.aborted || checkTimeoutMs <= 0)) {
+        throw new AoError("UPDATE_CHECK_TIMEOUT", UPDATE_CHECK_TIMEOUT_MESSAGE);
+      }
+      suppressFallbackCheckError = canFallbackToStaged ? fallbackSuppression : undefined;
+      result = await checkForUpdatesWithDeadline(checkTimeoutMs);
+    } catch (err) {
+      if (!canFallbackToStaged) throw err;
+      if (!fallbackSuppression.emitted) emitUpdateFailure(err);
+      recordUpdateDiagnostic("restart-check-fallback", { stagedVersion }, err);
+      broadcast(stagedDownloadedStatus());
+      return undefined;
+    } finally {
+      clearTimeout(freshnessTimer);
+      suppressFallbackCheckError = undefined;
     }
-    activeUpdaterPhase = "download";
-    pendingUpdateVersion = result.updateInfo.version;
-    const token = new CancellationToken();
-    activeDownloadCancellation = token;
-    await autoUpdater.downloadUpdate(token);
+
+    if (result?.isUpdateAvailable === true && result.updateInfo?.version) {
+      const latestVersion = result.updateInfo.version;
+      const latestNotes = normalizeReleaseNotes(result.updateInfo.releaseNotes) ?? directFeedReleaseNotes;
+      const olderThanStaged =
+        hasStagedBuild() && stagedVersion !== undefined &&
+        semver.valid(latestVersion) !== null && semver.valid(stagedVersion) !== null &&
+        semver.lt(latestVersion, stagedVersion);
+      if (olderThanStaged && !canReuseStaged) {
+        throw new AoError("UPDATE_TARGET_UNAVAILABLE", "The update is no longer available on the selected channel. Check for updates and try again.");
+      }
+      if (!canReuseStaged || supersedesStagedBuild(latestVersion)) {
+        if (confirmedVersion !== undefined && latestVersion !== confirmedVersion) {
+          offeredReleaseNotes = latestNotes ?? offeredReleaseNotes;
+          broadcastAvailable(latestVersion);
+          return { state: "confirmation-required", version: latestVersion, releaseNotes: latestNotes };
+        }
+        if (stagingDiskShortfall) throw stagingDiskShortfall.error;
+        activeUpdaterPhase = "download";
+        pendingUpdateVersion = latestVersion;
+        const token = new CancellationToken();
+        activeDownloadCancellation = token;
+        broadcastUpdaterStatus({ state: "downloading", version: latestVersion });
+        armDownloadStallWatchdog();
+        try {
+          await autoUpdater.downloadUpdate(token);
+        } catch (err) {
+          stagedInCurrentProcess = false;
+          nativeReadyVersion = undefined;
+          if (downloadStalled || (lastStatus.state === "error" && lastStatus.message === "Download stopped responding. Try again.")) {
+            downloadStalled = false;
+            throw new AoError("UPDATE_DOWNLOAD_STALLED", "Download stopped responding. Try again.");
+          }
+          throw err;
+        } finally {
+          clearDownloadStallWatchdog();
+        }
+        if (
+          !stagedInCurrentProcess ||
+          stagedVersion !== latestVersion ||
+          (requestedChannelChange && stagedBuildIsStale(requestedChannelChange.settings))
+        ) {
+          throw new AoError("UPDATE_TARGET_UNAVAILABLE", "The update is no longer ready to install on the selected channel. Check for updates again.");
+        }
+        return undefined;
+      }
+      refreshStagedReleaseNotes(latestVersion, result.updateInfo.releaseNotes);
+    } else if (!canFallbackToStaged) {
+      throw new AoError("UPDATE_TARGET_UNAVAILABLE", "The update is no longer available on the selected channel. Check for updates and try again.");
+    }
+    if (lastStatus.state === "checking") broadcastCompletedCheck(stagedDownloadedStatus(), true);
+    return undefined;
   } finally {
     restoreFeed?.();
   }

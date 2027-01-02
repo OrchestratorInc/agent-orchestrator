@@ -414,13 +414,13 @@ function taskItem(value: string): { text: string; checked?: boolean } {
 }
 
 /** GFM delimiter row: one `-+` cell per header column, colons set alignment. */
-function tableDivider(value: string, columns: number): TableAlign[] | null {
+export function tableDivider(value: string, columns: number): TableAlign[] | null {
 	const cells = tableCells(value);
 	if (cells.length !== columns || !cells.every((cell) => /^:?-+:?$/.test(cell))) return null;
 	return cells.map((cell) => cell.endsWith(":") ? (cell.startsWith(":") ? "center" : "right") : cell.startsWith(":") ? "left" : undefined);
 }
 
-function tableCells(value: string): string[] {
+export function tableCells(value: string): string[] {
 	// `\|` is a literal pipe inside a cell, including inside inline code.
 	return value.trim().replace(/\\\|/g, "\u0000").replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim().replace(/\u0000/g, "|"));
 }

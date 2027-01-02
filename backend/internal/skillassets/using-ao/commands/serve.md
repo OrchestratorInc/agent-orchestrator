@@ -18,6 +18,7 @@ ao serve [flags]
 | `--foreground` | Run the daemon in this process, or watch the one already running, until no daemon is left | - |
 | `--port int` | Loopback port for a new daemon; ignored, with a warning, when one is already running | `AO_PORT`, else `3001` |
 | `--timeout duration` | How long to wait for a background or still-booting daemon to become ready. A `--foreground` daemon run in this process starts without this limit | `2m` |
+| `--local-only` | Keep Orchestrator's own traffic to the AI providers, the Git host and the user's devices over Tailscale: no analytics, Cloud, tunnel or update checks. Saved for this data directory until `--local-only=false`. If a daemon already runs with the other setting, the choice is saved and the command exits 1; run `ao stop`, then `ao serve` | saved choice |
 | `--json` | Output the result as JSON | - |
 
 ## JSON output

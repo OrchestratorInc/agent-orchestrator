@@ -1,3 +1,5 @@
+import { MAX_ARTIFACT_SOURCE_BYTES, MAX_ARTIFACT_TEXT_BYTES } from "../lib/artifacts";
+import { MAX_TEXT_PREVIEW_BYTES } from "../../../../packages/shared/files/file-formats";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,14 +8,16 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
-import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSelection, isLegacyManifest, workspaceSelectionKey } from "../lib/files-review-selection";
 import { clientForSessionHost } from "../lib/host-clients";
-import { sessionUiKey } from "../lib/hosts";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
+import { manifestFailedPolls, manifestPollInterval, manifestPollingStopped } from "../lib/workspace-manifest-poll";
 import { fileMediaKind } from "../lib/file-media";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { officeKind } from "../lib/office-files";
 import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE } from "../lib/workspace-review";
 import { useUiStore } from "../stores/ui-store";
 import {
@@ -29,7 +33,6 @@ export type WorkspaceFileSummary = Omit<components["schemas"]["WorkspaceFileSumm
 	previousPath?: string;
 	fileFingerprint?: string;
 };
-export type WorkspaceFileSections = components["schemas"]["WorkspaceFileSections"];
 export type WorkspaceCommitSummary = components["schemas"]["WorkspaceCommitSummary"];
 export type WorkspaceViewInfo = components["schemas"]["WorkspaceViewResponse"];
 export type WorkspaceHistoryResponse = Omit<components["schemas"]["WorkspaceHistoryResponse"], "view"> & {
@@ -88,7 +91,7 @@ export type FilesSource =
 	 * `cloud` fetches rawUrl through the cloud control-plane bridge;
 	 * `artifactRoot` is the URL relative links resolve against.
 	 */
-	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; /** Offers no feedback to the worker, as for an archived session's files. */ noFeedback?: boolean; cloud?: boolean; artifactRoot?: string; onAccessRefused?: () => void; save?: ArtifactSave; savedVersion?: number };
+	| { kind: "artifact"; rawUrl?: string; readOnly?: boolean; /** Takes no new comments, as a file not registered as an artifact. */ noFeedback?: boolean; cloud?: boolean; artifactRoot?: string; onAccessRefused?: () => void; save?: ArtifactSave; savedVersion?: number };
 
 /** Saves an edit of an artifact file somewhere other than the local daemon, as a cloud session's control plane. */
 export type ArtifactSave = (input: { path: string; content: string; expectedFileFingerprint: string }) => Promise<{ fileFingerprint: string; size: number }>;
@@ -244,13 +247,12 @@ export function recordWorkspaceResult(sessionId: string, hostId: string | undefi
  */
 export function retryWorkspaceRead(failureCount: number, error: Error): boolean {
 	const status = error instanceof WorkspaceRequestError ? error.status : undefined;
-	return failureCount < 3 && !(status !== undefined && status >= 400 && status < 500);
+	return failureCount < 3 && !(status !== undefined && status >= 400 && status < 500 && status !== 429);
 }
 
 export const sessionWorkspaceFilesQueryKey = (sessionId: string, hostId?: string) =>
 	hostId ? ["session-workspace-files", hostId, sessionId] as const : ["session-workspace-files", sessionId] as const;
 const WORKSPACE_FILES_DEGRADED_REFETCH_MS = 30_000;
-const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
 
 async function fetchSessionWorkspaceFiles(sessionId: string, errorMessage: string, hostId?: string, signal?: AbortSignal): Promise<WorkspaceFilesResponse> {
 	const missing = knownMissingWorkspace(sessionId, hostId);
@@ -347,10 +349,10 @@ export const sessionWorkspaceFileQueryKey = (sessionId: string, path: string, sc
 		: ["session-workspace-file", sessionId, scope, commitSha ?? "", path] as const;
 
 async function fetchSessionWorkspaceFile(sessionId: string, path: string, scope: WorkspaceDiffScope, errorMessage: string, commitSha?: string, hostId?: string): Promise<WorkspaceFileDetail> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/file", {
+	const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/file", {
 		params: { path: { sessionId }, query: { path, section: scope === "combined" ? undefined : scope, commitSha } },
 	});
-	if (error) throw apiErrorException(error, errorMessage);
+	if (error) throw workspaceRequestError(error, response, errorMessage);
 	if (!data) throw new Error(errorMessage);
 	return data as WorkspaceFileDetail;
 }
@@ -418,7 +420,7 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 			? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
 			: await readArtifactTextResponse(response));
 	// Only a complete text file can be edited: the save sends it back whole.
-	const editable = !binary && !truncated;
+	const editable = !binary && !truncated && size <= MAX_ARTIFACT_TEXT_BYTES;
 	return {
 		additions: 0,
 		binary,
@@ -431,7 +433,7 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		editable,
 		fileFingerprint: editable ? await artifactFingerprint(bytes) : "",
 		imageMediaType: media === "image" ? response.headers.get("content-type") ?? "image" : undefined,
-		mediaVersion: media ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
+		mediaVersion: media || officeKind(path) ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
 		path,
 		sessionId,
 		size,
@@ -454,7 +456,7 @@ async function probeLocalMedia(url: string): Promise<Response> {
  * kept as text when they are UTF-8; undefined leaves it binary.
  */
 async function cloudArtifactText(url: string, size: number): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean } | undefined> {
-	if (size <= 0 || size > MAX_ARTIFACT_TEXT_BYTES) return undefined;
+	if (size <= 0 || size > MAX_TEXT_PREVIEW_BYTES) return undefined;
 	let bytes: Uint8Array;
 	try {
 		bytes = await aoBridge.cloudArtifact.fetch(url);
@@ -466,13 +468,24 @@ async function cloudArtifactText(url: string, size: number): Promise<{ binary: b
 }
 
 async function readArtifactTextResponse(response: Response): Promise<{ binary: boolean; bytes: Uint8Array; content: string; size: number; truncated: boolean }> {
-	const headerSize = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-	if (!response.body && Number.isFinite(headerSize) && headerSize > MAX_ARTIFACT_TEXT_BYTES) {
-		return { binary: false, bytes: new Uint8Array(), content: "", size: headerSize, truncated: true };
-	}
-	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_TEXT_BYTES);
+	const { bytes, size, truncated } = await readBoundedResponseBytes(response, MAX_TEXT_PREVIEW_BYTES);
 	const decoded = decodeArtifactText(bytes, truncated);
-	return { ...decoded, bytes, size, truncated };
+	// A cut read stops before the end, so only the server knows the whole size; 0 when it does not say.
+	const headerSize = Number(response.headers.get("content-length")) || 0;
+	return { ...decoded, bytes, size: !truncated ? size : headerSize > MAX_TEXT_PREVIEW_BYTES ? headerSize : 0, truncated };
+}
+
+export type ArtifactSource = { content: string; fingerprint: string };
+
+/** A local text artifact's whole content as it is now, past what the file view shows, with the fingerprint a save must name. */
+export async function fetchArtifactSource(sessionId: string, path: string, rawUrl: string | undefined, errorMessage: string): Promise<ArtifactSource> {
+	const url = artifactContentUrl(sessionId, path, rawUrl);
+	const response = url ? await fetch(url, { cache: "no-store" }) : undefined;
+	if (!response?.ok) throw new Error(errorMessage);
+	const { bytes, truncated } = await readBoundedResponseBytes(response, MAX_ARTIFACT_SOURCE_BYTES);
+	const { binary, content } = decodeArtifactText(bytes, truncated);
+	if (binary || truncated) throw new Error(errorMessage);
+	return { content, fingerprint: await artifactFingerprint(bytes) };
 }
 
 /** The hex SHA-256 of an artifact's bytes, the fingerprint its write endpoint checks. */
@@ -481,7 +494,7 @@ async function artifactFingerprint(bytes: Uint8Array): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
+export async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
 	if (!response.body) {
 		const buffer = await response.arrayBuffer();
 		const bytes = new Uint8Array(buffer);
@@ -552,6 +565,7 @@ export function sessionWorkspaceFileQueryOptions(sessionId: string, path: string
 	return {
 		queryKey: sessionWorkspaceFileQueryKey(sessionId, path, scope, commitSha, hostId),
 		queryFn: () => fetchSessionWorkspaceFile(sessionId, path, scope, errorMessage, commitSha, hostId),
+		...(cloudHostOrg(hostId) ? { retry: retryWorkspaceRead } : {}),
 		staleTime: 5_000,
 	};
 }
@@ -827,6 +841,7 @@ export function sessionWorkspaceFileRevisionQueryOptions({
 		queryKey: hostId ? ["session-workspace-file-revision", hostId, sessionId, scope, selectionKey, side, path, workspaceVersion ?? ""] as const
 			: ["session-workspace-file-revision", sessionId, scope, selectionKey, side, path, workspaceVersion ?? ""] as const,
 		queryFn: () => fetchWorkspaceFileRevision({ sessionId, path, scope, side, workspaceVersion, commitSha, commitShas, view, hostId }),
+		retry: retryWorkspaceRead,
 	};
 }
 
@@ -862,7 +877,12 @@ export function sessionSourceFileRevisionQueryOptions({
 	hostId?: string;
 }): UseQueryOptions<WorkspaceFileRevision> {
  if(source.kind === "snapshot") return sessionWorkspaceFileRevisionQueryOptions({path,scope:"committed",sessionId,side,view:source.view,commitShas:source.commitShas,hostId});
-	if (source.kind === "workspace") return sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, workspaceVersion, commitSha, hostId });
+	if (source.kind === "workspace") {
+		if (commitSha || !workspaceVersion) return sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, workspaceVersion, commitSha, hostId });
+		// A live file's own version is not the workspace version this read is checked against: it only keeps each version's text apart.
+		const live = sessionWorkspaceFileRevisionQueryOptions({ path, scope, sessionId, side, hostId });
+		return { ...live, queryKey: [...live.queryKey, workspaceVersion] };
+	}
 	if (source.kind === "pull_request") {
 		return {
 			queryKey: hostId ? ["session-source-file-revision", hostId, sessionId, "pull_request", source.url, source.snapshot ?? "", commitSha ?? "", side, path] as const
@@ -956,6 +976,34 @@ export async function updateSessionArtifactFile({
 	return data;
 }
 
+// Chromium refuses a keepalive request once the bodies of those in flight pass 64 KiB.
+const KEEPALIVE_BODY_BYTES = 60_000;
+
+/**
+ * The same save as updateSessionArtifactFile, for a page about to go away:
+ * the request starts before this returns, and with a body that fits
+ * keepalive's limit it also outlives the page.
+ */
+export function saveSessionArtifactFileNow({ content, expectedFileFingerprint, path, sessionId }: {
+	content: string;
+	expectedFileFingerprint: string;
+	path: string;
+	sessionId: string;
+}): Promise<components["schemas"]["ArtifactFileResponse"]> {
+	const body = JSON.stringify({ content, expectedFileFingerprint, path });
+	return fetch(`${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/artifact-files`, {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body,
+		keepalive: new TextEncoder().encode(body).byteLength <= KEEPALIVE_BODY_BYTES,
+	}).then(async (response) => {
+		const data: unknown = await response.json().catch(() => null);
+		if (!response.ok) throw apiErrorException(data, "Unable to save artifact");
+		if (!data) throw new AoError("ARTIFACT_SAVE_EMPTY_RESPONSE", "Unable to save artifact");
+		return data as components["schemas"]["ArtifactFileResponse"];
+	});
+}
+
 /** Deletes one listed file from the session's artifact directory. */
 export async function deleteSessionArtifactFile({ path, sessionId, hostId }: { path: string; sessionId: string; hostId?: string }): Promise<void> {
 	const { error } = await clientForSessionHost(hostId).DELETE("/api/v1/sessions/{sessionId}/artifact-files", {
@@ -993,8 +1041,16 @@ export function sessionWorkspaceFilesQueryOptions(sessionId: string, errorMessag
 		queryFn: ({ signal }: { signal?: AbortSignal } = {}) => fetchSessionWorkspaceFiles(sessionId, errorMessage, hostId, signal),
 		retry: retryWorkspaceRead,
 		refetchOnWindowFocus: false,
+		...(cloudHostOrg(hostId) ? CLOUD_MANIFEST_POLLING : {}),
 	};
 }
+
+// Cloud reports only files a person saved, so the manifest is polled for the agent's edits.
+const CLOUD_MANIFEST_POLLING = {
+	retry: (failureCount: number, error: Error) => !(error instanceof WorkspaceRequestError && error.status === 504) && retryWorkspaceRead(failureCount, error),
+	refetchInterval: (query: Parameters<typeof manifestFailedPolls>[0]) => manifestPollInterval(manifestFailedPolls(query)),
+	refetchOnWindowFocus: manifestPollingStopped,
+};
 
 const historyKeyPrefix = (sessionId: string, hostId?: string) =>
 	hostId ? ["session-workspace-history", hostId, sessionId] as const : ["session-workspace-history", sessionId] as const;
@@ -1098,28 +1154,25 @@ function removeInvalidatedReviewQueries(queryClient: QueryClient, sessionId: str
 	}
 }
 
-export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string): number | undefined {
+export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefined, hostId?: string, prefetchReview = true, enabled = true): number | undefined {
 	const queryClient = useQueryClient();
 	const cleanupTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const query = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId ?? "", "Unable to load workspace files", hostId),
-		enabled: Boolean(sessionId),
-		// Live invalidations keep the inactive tab fresh; polling starts only
-		// when the full Files view is visible.
-		refetchInterval: false,
+		enabled: enabled && Boolean(sessionId),
 		select: (data: WorkspaceFilesResponse) => data.files.filter(isChangedWorkspaceFile).length,
 	});
 	useEffect(() => {
-		if (!sessionId) return;
+		if (!sessionId || !enabled) return;
 		const unsubscribe = subscribeWorkspaceFileChanges(sessionId, queryClient, hostId);
 		return () => {
 			clearTimeout(cleanupTimer.current);
 			cleanupTimer.current = undefined;
 			unsubscribe();
 		};
-	}, [queryClient, sessionId, hostId]);
+	}, [queryClient, sessionId, hostId, enabled]);
 	useEffect(() => {
-		if (!sessionId || query.data === undefined) return;
+		if (!sessionId || !prefetchReview || query.data === undefined || cloudHostOrg(hostId)) return;
 		const key = sessionUiKey(sessionId, hostId);
 		const currentWorkspace = () => {
 			if (!followsDefaultSelection(useUiStore.getState().inspectorSessions[key]?.filesSelection)) return;
@@ -1139,7 +1192,7 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 		}, REVIEW_CLEANUP_INTERVAL_MS);
 		const timer = setTimeout(warm, REVIEW_PREFETCH_QUIET_MS);
 		return () => clearTimeout(timer);
-	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId]);
+	}, [query.data, query.dataUpdatedAt, queryClient, sessionId, hostId, prefetchReview]);
 	return sessionId ? query.data : undefined;
 }
 
@@ -1148,8 +1201,21 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 // last hunk. A mismatch leaves the tab on "Loading diff…".
 const REVIEW_PREFETCH_EOF_MAX = 40;
 const REVIEW_PREFETCH_EOF_MAX_BYTES = 128 * 1024;
-const MAX_PREFETCHED_REVIEW_TARGETS = 64;
-const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string }>>();
+const MAX_PREFETCHED_REVIEW_TARGETS = 4;
+const REVIEW_PREFETCH_GC_MS = 5 * 60 * 1000;
+const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string; sessionId: string; hostId?: string }>>();
+
+function evictInactivePrefetchedReviewQueries(queryClient: QueryClient, sessionId: string, hostId?: string): void {
+	queryClient.removeQueries({
+		predicate: (query) => {
+			if (query.getObserversCount() > 0) return false;
+			const key = query.queryKey;
+			if (!Array.isArray(key) || key.length < 2) return false;
+			if (key[0] !== "session-workspace-diffs" && key[0] !== "files-review-end-of-file") return false;
+			return hostId ? key[1] === hostId && key[2] === sessionId : key[1] === sessionId;
+		},
+	});
+}
 
 function isDeferredReviewFile(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
@@ -1201,12 +1267,15 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 	}
 	if (files.length === 0 && !reviews.has(cacheKey)) return;
 	const previous = reviews.get(cacheKey);
-	let request = previous?.token === token ? previous : { token };
+	let request = previous?.token === token ? previous : { token, sessionId, hostId };
 	reviews.delete(cacheKey);
 	reviews.set(cacheKey, request);
 	if (reviews.size > MAX_PREFETCHED_REVIEW_TARGETS) {
-		const oldest = reviews.keys().next().value;
-		if (oldest !== undefined) reviews.delete(oldest);
+		const oldest = reviews.entries().next().value;
+		if (oldest !== undefined) {
+			reviews.delete(oldest[0]);
+			evictInactivePrefetchedReviewQueries(queryClient, oldest[1].sessionId, oldest[1].hostId);
+		}
 	}
 
 	try {
@@ -1221,7 +1290,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, ignoreWhitespace, target.workspaceVersion, target.selectionKey, hostId));
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
-		request = { token };
+		request = { token, sessionId, hostId };
 		reviews.set(cacheKey, request);
 		removeInvalidatedReviewQueries(queryClient, sessionId, target, hostId);
 		// A speculative read takes one connection at a time. The renderer has
@@ -1244,7 +1313,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 				// A prefetch never retries, as fetchQuery's own default.
 				retry: false,
 				staleTime: Infinity,
-				gcTime: 30 * 60 * 1000,
+				gcTime: REVIEW_PREFETCH_GC_MS,
 			}));
 			if (reviews.get(cacheKey) !== request) return;
 		}
@@ -1288,7 +1357,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 				},
 				retry: false,
 				staleTime: Infinity,
-				gcTime: 30 * 60 * 1000,
+				gcTime: REVIEW_PREFETCH_GC_MS,
 			});
 		}
 	} catch {

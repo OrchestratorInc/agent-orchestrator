@@ -17,6 +17,10 @@ import { useCallback, useSyncExternalStore } from "react";
  */
 export const DOCKABLE_PANELS: ReadonlySet<string> = new Set(["reviews", "artifacts", "canvas", "sideChat", "subagents", "computerUse"]);
 
+export function isDockableView(view: string): boolean {
+	return DOCKABLE_PANELS.has(view) || view.startsWith("session:");
+}
+
 const PANEL_TAB_PREFIX = "panel:";
 
 /** The center tab id of a docked panel. */

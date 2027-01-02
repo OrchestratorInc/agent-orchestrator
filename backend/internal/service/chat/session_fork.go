@@ -98,14 +98,27 @@ func (s *Service) SessionForkSource(ctx context.Context, rec domain.SessionRecor
 	if !ok {
 		return sessionfork.Source{Refusal: sessionfork.CodeNoFinishedTurn}, nil
 	}
+	source := sessionfork.Source{LatestTurnID: turn.ID, ContextMode: domain.ForkContextNativeTurn, AnyTurn: anyTurn}
 	if mode == forkIntoWorkspace {
 		if plan.upToMessage = lastAssistantAPIMessageID(rows, turn.ID); plan.upToMessage == "" {
 			return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
 		}
 	} else if plan.nativeAnchor = codexNativeTurnID(turn.ProviderTurnID); plan.nativeAnchor == "" {
-		return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
+		if rec.Harness != domain.HarnessCodex {
+			return sessionfork.Source{Refusal: sessionfork.CodeNativeMissing}, nil
+		}
+		source.ContextMode = domain.ForkContextTextHandoff
+		source.Handoff = func(ctx context.Context, target ports.ForkTarget) (string, error) {
+			upTo := turn.RequestedAt
+			if turn.CompletedAt != nil {
+				upTo = *turn.CompletedAt
+			}
+			return s.forkHandoffNote(ctx, rec, target, "", upTo, &turn)
+		}
 	}
-	source := sessionfork.Source{LatestTurnID: turn.ID, ContextMode: domain.ForkContextNativeTurn, AnyTurn: anyTurn, PrepareChat: plan.prepare}
+	if source.Handoff == nil {
+		source.PrepareChat = plan.prepare
+	}
 	// Attachments sent after this turn aren't the fork's.
 	source.LimitAttachments, source.AttachmentNames = true, attachmentsUpToTurn(rows, turn.ID)
 	if next.ID != "" {
@@ -133,7 +146,7 @@ func olderForkPoint(rows ConversationRows, turnID string) (turn, next domain.Con
 			return domain.ConversationTurn{}, domain.ConversationTurn{}, false
 		}
 		for _, later := range rows.Turns[i+1:] {
-			if later.RolledBackAt == nil {
+			if later.RolledBackAt == nil && later.State != domain.TurnStateCancelled {
 				return candidate, later, true
 			}
 		}
@@ -370,7 +383,8 @@ func (s *Service) textHandoffForkSource(ctx context.Context, rec domain.SessionR
 var attachmentPath = regexp.MustCompile(`\.ao/attachments/([A-Za-z0-9][A-Za-z0-9._-]*)`)
 
 // attachmentsUpToTurn names the attachments referenced by messages of turnID
-// and the turns before it, sorted. A rolled-back turn's messages don't count.
+// and the turns before it, or by what the provider was sent for them, sorted.
+// A rolled-back turn's messages don't count.
 func attachmentsUpToTurn(rows ConversationRows, turnID string) []string {
 	inPrefix := map[string]bool{}
 	for _, turn := range rows.Turns {
@@ -381,18 +395,29 @@ func attachmentsUpToTurn(rows ConversationRows, turnID string) []string {
 			break
 		}
 	}
+	var texts []string
+	for _, turn := range rows.Turns {
+		if inPrefix[turn.ID] {
+			texts = append(texts, turn.ProviderInputText)
+		}
+	}
+	for _, message := range rows.Messages {
+		if inPrefix[message.TurnID] {
+			texts = append(texts, message.Text, message.DeliveryContentJSON)
+		}
+	}
+	for _, activity := range rows.Activities {
+		if input, ok := steerInput(activity); ok && inPrefix[activity.TurnID] {
+			texts = append(texts, input.text)
+		}
+	}
 	seen := map[string]bool{}
 	var names []string
-	for _, message := range rows.Messages {
-		if !inPrefix[message.TurnID] {
-			continue
-		}
-		for _, text := range []string{message.Text, message.DeliveryContentJSON} {
-			for _, match := range attachmentPath.FindAllStringSubmatch(text, -1) {
-				if name := match[1]; !seen[name] {
-					seen[name] = true
-					names = append(names, name)
-				}
+	for _, text := range texts {
+		for _, match := range attachmentPath.FindAllStringSubmatch(text, -1) {
+			if name := match[1]; !seen[name] {
+				seen[name] = true
+				names = append(names, name)
 			}
 		}
 	}

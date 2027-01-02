@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,6 +63,22 @@ func TestProviderHelper(t *testing.T) {
 			var msg struct{ Params struct{ ThreadID string } }
 			_ = json.Unmarshal(scanner.Bytes(), &msg)
 			_, _ = fmt.Fprintf(os.Stdout, `{"method":"thread/closed","params":{"threadId":%q}}`+"\n", msg.Params.ThreadID)
+			continue
+		case "emit-turn-started":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-child-turn-started":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-turn-completed":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"t-1","turn":{"id":"turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
+			continue
+		case "emit-child-turn-completed":
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"threadId":"child-1","turn":{"id":"child-turn-1"}}}`)
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"ok":true}}`+"\n", frame.ID)
 			continue
 		}
 		if frame.Method == "emit-later" {
@@ -391,6 +408,118 @@ func TestHostReconnectsSameProviderAndReplaysDetachedOutput(t *testing.T) {
 	}
 }
 
+func TestHostPreservesCodexAOMCPURLAndActiveTurnAcrossReconnect(t *testing.T) {
+	dataDir := t.TempDir()
+	workdir := t.TempDir()
+	cfg := Config{
+		SessionID: "codex-ao-mcp",
+		DataDir:   dataDir,
+		Workdir:   workdir,
+		Env:       append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+		Argv:      []string{os.Args[0], "-test.run=TestProviderHelper"},
+	}
+	hostDone := make(chan error, 1)
+	go func() { hostDone <- Run(context.Background(), cfg) }()
+
+	d := awaitDescriptor(t, dataDir, cfg.SessionID)
+	reattach := func() *Transport {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			tr, err := attach(context.Background(), d, true)
+			if err == nil {
+				return tr
+			}
+			if !errors.Is(err, ErrAttached) {
+				t.Fatalf("reattach: %v", err)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("host never released previous controller")
+		return nil
+	}
+
+	first, err := attach(context.Background(), d, false)
+	if err != nil {
+		t.Fatalf("first attach: %v", err)
+	}
+	const wantURL = "http://127.0.0.1:41001/mcp/s/codex-ao-mcp/ao"
+	if _, err := fmt.Fprintf(first.Stdin, `{"id":1,"method":"thread/start","params":{"config":{"mcp_servers":{"ao":{"url":%q}}}}}`+"\n", wantURL); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(first.Stdout)
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(first.Stdin, `{"id":2,"method":"emit-turn-started"}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fmt.Fprintln(first.Stdin, `{"id":3,"method":"emit-child-turn-started"}`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = first.Stdin.Close()
+
+	second := reattach()
+	if second.AOMCPURL != wantURL || !second.ActiveTurn || !slices.Equal(second.ActiveTurnThreads, []string{"child-1", "t-1"}) {
+		t.Fatalf("reattach while busy: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, true, [child-1 t-1]",
+			second.AOMCPURL, second.ActiveTurn, second.ActiveTurnThreads, wantURL)
+	}
+	if _, err := fmt.Fprintln(second.Stdin, `{"id":4,"method":"emit-turn-completed"}`); err != nil {
+		t.Fatal(err)
+	}
+	secondReader := bufio.NewReader(second.Stdout)
+	for range 2 {
+		if _, err := secondReader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = second.Stdin.Close()
+
+	childOnly := reattach()
+	if childOnly.AOMCPURL != wantURL || !childOnly.ActiveTurn || !slices.Equal(childOnly.ActiveTurnThreads, []string{"child-1"}) {
+		t.Fatalf("reattach with child active: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, true, [child-1]",
+			childOnly.AOMCPURL, childOnly.ActiveTurn, childOnly.ActiveTurnThreads, wantURL)
+	}
+	if _, err := fmt.Fprintln(childOnly.Stdin, `{"id":5,"method":"emit-child-turn-completed"}`); err != nil {
+		t.Fatal(err)
+	}
+	childReader := bufio.NewReader(childOnly.Stdout)
+	for range 2 {
+		if _, err := childReader.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = childOnly.Stdin.Close()
+
+	third := reattach()
+	if third.AOMCPURL != wantURL || third.ActiveTurn || len(third.ActiveTurnThreads) != 0 {
+		t.Fatalf("reattach while idle: AOMCPURL=%q ActiveTurn=%v ActiveTurnThreads=%v, want %q, false, []",
+			third.AOMCPURL, third.ActiveTurn, third.ActiveTurnThreads, wantURL)
+	}
+	_ = third.Stdin.Close()
+	if err := Shutdown(context.Background(), dataDir, cfg.SessionID); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	select {
+	case err := <-hostDone:
+		if err != nil {
+			t.Fatalf("host exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("host did not exit after shutdown")
+	}
+}
+
 func TestConnectOrStartLaunchesDetachedHost(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := Config{
@@ -584,6 +713,36 @@ func TestConnectOrStartRejectsChangedProviderOwner(t *testing.T) {
 	if _, err := ConnectOrStart(context.Background(), changed); !errors.Is(err, ErrIncompatible) {
 		t.Fatalf("changed launch error = %v, want ErrIncompatible", err)
 	}
+}
+
+func TestConnectOrStartReplacesDeadHostOfChangedProviderOwner(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := Config{SessionID: "dead-owner", DataDir: dataDir, Workdir: t.TempDir(),
+		Env:  append(os.Environ(), "AO_CHAT_HOST_PROVIDER_HELPER=1"),
+		Argv: []string{os.Args[0], "-test.run=TestProviderHelper"}, OwnershipFingerprint: "owner"}
+	if _, err := ConnectOrStart(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	d, err := readDescriptor(dataDir, cfg.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.FindProcess(d.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); processalive.Alive(d.PID) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cfg.OwnershipFingerprint = "different-owner"
+	if _, err := ConnectOrStart(context.Background(), cfg); err != nil {
+		t.Fatalf("dead host blocked its replacement: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown(context.Background(), dataDir, cfg.SessionID) })
 }
 
 func TestConnectOrStartPreparesOnlyWhenLaunchingProvider(t *testing.T) {
@@ -1426,5 +1585,135 @@ func TestSharedClaudeIsolatesApprovalsAndReconnect(t *testing.T) {
 	open("c")
 	if awaitDescriptor(t, dir, "c").PID == awaitDescriptor(t, dir, "a").PID {
 		t.Fatal("different accounts shared a host")
+	}
+}
+
+func TestCodexHistoryReplyDoesNotCloseBusySession(t *testing.T) {
+	h := &host{shutdown: make(chan struct{})}
+	s := &pooledSession{host: h, ready: make(chan struct{}, 1)}
+	var log bytes.Buffer
+	p := &providerPool{
+		log:     &log,
+		calls:   map[int64]codexCall{1: {session: s, method: "thread/resume", id: json.RawMessage("42")}},
+		threads: map[string]*pooledSession{"thread": s},
+	}
+	s.pool = p
+	usage := []byte(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread"}}` + "\n")
+	goal := []byte(`{"method":"thread/goal/cleared","params":{"threadId":"thread"}}` + "\n")
+	reply := []byte(`{"id":1,"result":"` + strings.Repeat("x", maxDetachedBytes) + `"}`)
+	p.dispatchCodex(reply)
+	p.dispatchCodex(usage)
+	p.dispatchCodex(goal)
+	select {
+	case <-h.shutdown:
+		t.Fatal("history response closed the live controller")
+	default:
+	}
+	if len(s.queue) != 3 || !bytes.HasPrefix(s.queue[0].data, []byte(`{"id":42,"result":`)) || !bytes.Equal(s.queue[1].data, usage) || !bytes.Equal(s.queue[2].data, goal) {
+		t.Fatal("lost or reordered frames")
+	}
+	s.send(make([]byte, maxDetachedBytes-s.queued))
+	p.calls[1] = codexCall{session: s, method: "thread/read", id: json.RawMessage("43")}
+	p.dispatchCodex(reply)
+	if len(s.queue) != 5 || s.queued != maxDetachedBytes {
+		t.Fatal("the full notification queue left no room for a reply error")
+	}
+	var rejected codexFrame
+	if err := json.Unmarshal(s.queue[4].data, &rejected); err != nil || string(rejected.ID) != "43" || len(rejected.Error) == 0 {
+		t.Fatal("overlapping read did not receive its own RPC error")
+	}
+	p.dispatchCodex(usage)
+	select {
+	case <-h.shutdown:
+		if !strings.Contains(log.String(), "backlog limit exceeded") || !strings.Contains(log.String(), "incoming_bytes=") || strings.Contains(log.String(), "threadId") {
+			t.Fatalf("expected backlog diagnostics without frame contents, got %q", log.String())
+		}
+	default:
+		t.Fatal("unbounded notifications")
+	}
+}
+
+func TestCodexHistoryPressurePreservesNotificationsDuringDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		writer, reader := net.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+		h := &host{client: writer, shutdown: make(chan struct{})}
+		provider := new(bytes.Buffer)
+		p := &providerPool{
+			owner: &host{stdin: struct {
+				io.Writer
+				io.Closer
+			}{provider, nil}},
+			calls: make(map[int64]codexCall),
+		}
+		s := &pooledSession{pool: p, host: h, ready: make(chan struct{}, 1)}
+		defer s.Close()
+		p.sessions = map[string]*pooledSession{h.token: s}
+		reply := []byte(`{"id":1,"result":"` + strings.Repeat("x", 24<<20) + `"}`)
+		dispatch := func(method, id string) {
+			p.calls[1] = codexCall{session: s, method: method, id: json.RawMessage(id)}
+			p.dispatchCodex(reply)
+		}
+		dispatch("thread/read", "4")
+		dispatch("thread/items/list", "5")
+		event := []byte(`{"method":"account/rateLimits/updated","params":{"data":"` + strings.Repeat("y", 9<<20) + `"}}` + "\n")
+		p.dispatchCodex(event)
+		select {
+		case <-h.shutdown:
+			t.Fatal("overlapping history replies exhausted the notification budget")
+		default:
+		}
+		go s.run()
+		synctest.Wait()
+		dispatch("thread/turns/list", "6")
+		decoder := json.NewDecoder(reader)
+		for _, want := range []struct {
+			id, method string
+			rejected   bool
+		}{
+			{"4", "", false}, {"5", "", true}, {"", "account/rateLimits/updated", false}, {"6", "", true},
+		} {
+			var f codexFrame
+			if err := decoder.Decode(&f); err != nil || string(f.ID) != want.id || f.Method != want.method || (len(f.Error) > 0) != want.rejected {
+				t.Fatalf("got id=%s method=%q error=%s decode=%v, want %+v", f.ID, f.Method, f.Error, err, want)
+			}
+		}
+		synctest.Wait()
+		if s.historyBytes != 0 || s.historyErrorBytes != 0 || s.queued != 0 {
+			t.Fatal("delivered frames still consume queue space")
+		}
+		if _, err := s.Write([]byte(`{"id":7,"method":"thread/read"}`)); err != nil {
+			t.Fatal(err)
+		}
+		var request codexFrame
+		if err := json.Unmarshal(provider.Bytes(), &request); err != nil {
+			t.Fatal(err)
+		}
+		p.dispatchCodex([]byte(`{"id":` + string(request.ID) + `,"result":{}}`))
+		var next codexFrame
+		if err := decoder.Decode(&next); err != nil || string(next.ID) != "7" || string(next.Result) != "{}" {
+			t.Fatalf("next request failed: %v, %v", next, err)
+		}
+	})
+}
+
+func TestCodexHistoryReplyExceedsRemainingQueueBudget(t *testing.T) {
+	h := &host{shutdown: make(chan struct{})}
+	s := &pooledSession{host: h, ready: make(chan struct{}, 1)}
+	p := &providerPool{calls: map[int64]codexCall{1: {session: s, method: "thread/turns/list", id: json.RawMessage("5")}}}
+	s.send(make([]byte, maxDetachedBytes-8))
+	p.dispatchCodex([]byte(`{"id":1,"result":{"data":[]}}`))
+	select {
+	case <-h.shutdown:
+		t.Fatal("read closed the session when the notification queue was nearly full")
+	default:
+	}
+	if len(s.queue) != 2 {
+		t.Fatal("history response lost")
+	}
+	var reply codexFrame
+	if err := json.Unmarshal(s.queue[1].data, &reply); err != nil || string(reply.ID) != "5" || len(reply.Error) != 0 || string(reply.Result) != `{"data":[]}` {
+		t.Fatalf("expected successful history reply, got %s (decode error %v)", s.queue[1].data, err)
 	}
 }

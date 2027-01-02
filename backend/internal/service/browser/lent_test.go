@@ -99,9 +99,9 @@ func TestClickRoutesDirectlyToActiveBrowser(t *testing.T) {
 	}
 }
 
-func TestLentRefusesCredentialActions(t *testing.T) {
+func TestLentRefusesCredentialActionsAndRun(t *testing.T) {
 	service, token, _, lender := lentService(t, domain.Session{})
-	for _, action := range []string{"fill-secret", "login"} {
+	for _, action := range []string{"fill-secret", "login", "run"} {
 		_, _, err := service.Execute(context.Background(), "s1", token, action, map[string]interface{}{"ref": "@e1"})
 		var ce browserruntime.CommandError
 		if !errors.As(err, &ce) || ce.Code != "LEND_ACTION_REFUSED" || ce.Message != action+" can't run while MacBook Pro lends its browser." {
@@ -110,16 +110,6 @@ func TestLentRefusesCredentialActions(t *testing.T) {
 	}
 	if len(lender.actions) != 0 {
 		t.Fatalf("lender reached: %v", lender.actions)
-	}
-}
-
-func TestAppHighlightStaysLocal(t *testing.T) {
-	service, token, panel, lender := lentService(t, domain.Session{SessionRecord: domain.SessionRecord{RequestedOutput: domain.RequestedOutputOnboarding}})
-	if _, _, err := service.Execute(context.Background(), "s1", token, "app-highlight", map[string]interface{}{"target": "board"}); err != nil {
-		t.Fatal(err)
-	}
-	if panel.action != "app-highlight" || len(lender.actions) != 0 {
-		t.Fatalf("panel=%q lender=%v", panel.action, lender.actions)
 	}
 }
 

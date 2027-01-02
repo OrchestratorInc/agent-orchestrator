@@ -111,3 +111,32 @@ func TestWorktreeIncludeRoutesExclusionToProject(t *testing.T) {
 		t.Fatalf("project file was not copied: %q, %v", got, err)
 	}
 }
+
+func TestRemovedCloudSandboxWorktreeRunsNoProjectScripts(t *testing.T) {
+	project := newManagerGitRepo(t)
+	writeTestFile(t, filepath.Join(project, ".gitignore"), ".env*\n")
+	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), ".env\n")
+	writeTestFile(t, filepath.Join(project, ".env"), "private")
+	writeTestFile(t, filepath.Join(project, ".env.local"), "private")
+	m, st, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	workspace := filepath.Join(m.dataDir, "worktrees", ".orchestrator-sandbox", "mer", "mer-1")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	record := st.projects["mer"]
+	record.Path = project
+	record.Config.Symlinks = []string{".env.local"}
+	record.Config.PostCreate = []string{"echo ran > setup-ran"}
+	record.Config.PreRemove = []string{"echo ran > cleanup-ran"}
+	st.projects["mer"] = record
+	if err := m.provisionWorkspace(context.Background(), record, "", workspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.runPreRemoveContext(context.Background(), mkLive("mer-1"), workspace); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(workspace); err != nil || len(entries) != 0 {
+		t.Fatalf("files in the worktree = %v, err = %v", entries, err)
+	}
+}

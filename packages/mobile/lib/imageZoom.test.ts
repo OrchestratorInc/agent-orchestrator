@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { backdropOpacity, boundTranslation, maxTranslation, shouldDismiss, zoomTranslation } from "./imageZoom";
+import { backdropOpacity, boundTranslation, maxTranslation, pageAfterDrag, shouldDismiss, zoomTranslation } from "./imageZoom";
 
 describe("image zoom", () => {
 	// A point drawn at `focal` sits at (focal - translate) / scale in the image;
@@ -12,6 +12,17 @@ describe("image zoom", () => {
 		const point = (focal - translate) / scale;
 		const next = zoomTranslation(translate, focal, factor);
 		expect(next + point * scale * factor).toBeCloseTo(focal);
+	});
+
+	it("moves on one image after a long drag or a flick, never past the ends", () => {
+		expect(pageAfterDrag(1, 3, -200, 0, 400)).toBe(2);
+		expect(pageAfterDrag(1, 3, 200, 0, 400)).toBe(0);
+		expect(pageAfterDrag(1, 3, -100, 0, 400)).toBe(1);
+		expect(pageAfterDrag(1, 3, -60, -900, 400)).toBe(2);
+		// Flicked back before letting go.
+		expect(pageAfterDrag(1, 3, -200, 900, 400)).toBe(1);
+		expect(pageAfterDrag(2, 3, -300, -900, 400)).toBe(2);
+		expect(pageAfterDrag(0, 3, 300, 900, 400)).toBe(0);
 	});
 
 	it("lets the zoomed image slide only until an edge would come away", () => {

@@ -129,7 +129,7 @@ describe("Project settings › Sharing", () => {
 		wrap(<CloudProjectSharingSettings projectId="proj" cloudOrgId="org" />);
 		const list = await accessList();
 		expect(pane()).toHaveAttribute("data-share-panel", "project");
-		expect(screen.getByText("Includes every session, also ones started later.")).toBeInTheDocument();
+		expect(screen.getByText("Includes every current and future worker. On V2 projects, guests can also open the orchestrator.")).toBeInTheDocument();
 		expect(screen.getByRole("combobox", { name: "Add people or teams" })).toBeInTheDocument();
 		expect(screen.getByRole("heading", { name: "People with access" })).toBeInTheDocument();
 		expect(within(list).getByText("Everyone in your workspace")).toBeInTheDocument();
@@ -156,13 +156,13 @@ describe("Project settings › Sharing", () => {
 		expect(await screen.findByText("They'll find it under Shared with you.")).toBeInTheDocument();
 		expect(screen.queryByRole("region", { name: "General access" })).toBeNull();
 		await userEvent.click(within(field).getByRole("button", { name: /Change access: Can watch/ }));
-		await userEvent.click(await screen.findByRole("menuitem", { name: /Can start sessions/ }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /Can start workers/ }));
 		await userEvent.click(screen.getByRole("button", { name: "Share" }));
 		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "createShareGrants")).toEqual([
 			"createShareGrants", "org", "proj", { subjects: [{ email: "dana@northwind.dev" }], role: "editor", modeCap: "standard" },
 		]));
 		const list = await accessList();
-		await waitFor(() => expect(rowOf(list, "dana@northwind.dev").textContent).toContain("Can start sessions"));
+		await waitFor(() => expect(rowOf(list, "dana@northwind.dev").textContent).toContain("Can start workers"));
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
@@ -170,7 +170,7 @@ describe("Project settings › Sharing", () => {
 		wrap(<CloudProjectSharingSettings projectId="proj" cloudOrgId="org" />);
 		const list = await accessList();
 		await userEvent.click(within(rowOf(list, "Data infra")).getByRole("button", { name: /Change access/ }));
-		await userEvent.click(await screen.findByRole("menuitem", { name: /Can start sessions/ }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: /Can start workers/ }));
 		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "updateShareEntry")).toEqual(["updateShareEntry", "org", "proj", "g-data", { role: "editor", modeCap: "standard" }]));
 
 		await userEvent.click(within(rowOf(list, "Data infra")).getByRole("button", { name: /Change access/ }));
@@ -186,6 +186,19 @@ describe("Project settings › Sharing", () => {
 		expect(useUiStore.getState().globalToasts).toHaveLength(0);
 	});
 
+	it("copies the project's plain link with link access off, which only people with access can open", async () => {
+		const writeText = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
+		wrap(<CloudProjectSharingSettings projectId="proj" cloudOrgId="org" />);
+		await general();
+		await waitFor(() => expect(within(generalSection()).getByRole("button", { name: "Copy link" })).toHaveAttribute("data-share-copy-link", "off"));
+		const copy = within(generalSection()).getByRole("button", { name: "Copy link" });
+		expect(copy).not.toHaveAttribute("aria-disabled");
+		expect(copy).toHaveAccessibleDescription("Only people with access can open this link. People you add above find this project under Shared with you.");
+		await userEvent.click(copy);
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://orchestrator.inc/open/project/proj?host=cloud&org=org"));
+		expect(mocks.calls.filter((call) => call[0] === "createShareLink")).toEqual([]);
+	});
+
 	it("turns link access on and copies the link from General access, and asks before turning it off", async () => {
 		vi.spyOn(aoBridge.sessionShareUrls, "remember").mockResolvedValue(undefined);
 		vi.spyOn(aoBridge.sessionShareUrls, "recall").mockResolvedValue({ [LINK]: SHORT });
@@ -196,7 +209,7 @@ describe("Project settings › Sharing", () => {
 		await waitFor(() => expect(mocks.calls.find((call) => call[0] === "createShareLink")).toEqual([
 			"createShareLink", "org", "proj", { role: "viewer", accessScope: "anyone", interaction: "view", modeCap: "read-only", expiresInHours: 168 },
 		]));
-		await waitFor(async () => expect((await general()).querySelector("[data-general-access-sentence]")?.textContent).toContain("Anyone signed in to Orchestrator.inc with the link can watch every session in this project"));
+		await waitFor(async () => expect((await general()).querySelector("[data-general-access-sentence]")?.textContent).toContain("Anyone signed in to Orchestrator.inc with the link can watch every worker in this project"));
 		const copy = within(generalSection()).getByRole("button", { name: "Copy link" });
 		await waitFor(() => expect(copy).toHaveAttribute("data-share-copy-link", "ready"));
 		await userEvent.click(copy);
@@ -243,7 +256,7 @@ describe("Project settings › Sharing", () => {
 			],
 			access: [
 				"Can watchSee the chat, terminal and files",
-				"Can start sessionsWatch every session and ask the orchestrator for sessions of their own",
+				"Can start workersWatch every worker and ask the orchestrator to start new workers",
 			],
 		});
 	});

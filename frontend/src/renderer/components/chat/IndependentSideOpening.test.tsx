@@ -29,8 +29,9 @@ let snapshot: Snapshot;
 let draft: SideChatDraft;
 let models: ChatModel[];
 let chat: ReturnType<typeof useIndependentSideChats>;
+let mainSettings: { model?: string; reasoningEffort?: string } | undefined;
 function Harness() {
-	chat = useIndependentSideChats("session", models, [], async () => [], true);
+	chat = useIndependentSideChats("session", models, [], async () => [], true, true, undefined, undefined, true, undefined, undefined, undefined, mainSettings);
 	useEffect(() => { chat.show("side"); }, []);
 	return <TooltipProvider>{chat.panel}</TooltipProvider>;
 }
@@ -40,6 +41,7 @@ beforeEach(() => {
 	snapshot = { side: { id: "side", sessionId: "session", mainConversationId: "main", label: "Side", state: "draft", contextMode: "", hasWork: false, createdAt: at, updatedAt: at }, turns: [], messages: [], activities: [], hasMore: false };
 	draft = emptySideChatDraft();
 	models = [];
+	mainSettings = undefined;
 	get.mockImplementation(async (path: string) => {
 		if (path.endsWith("/side-chats")) return { data: { sides: [snapshot.side] } };
 		if (path.endsWith("/draft")) return { data: { contentJson: JSON.stringify(draft) } };
@@ -69,6 +71,87 @@ function mockHandoffDestination() {
 }
 
 describe("deferred side opening", () => {
+	it("keeps a message sent to an idle side chat in the conversation until it runs, never in the queue", async () => {
+		acceptOpening("first", "completed");
+		render(<Harness />);
+		await screen.findByText("My first question");
+		const queuedOnce = vi.fn();
+		const observer = new MutationObserver(() => { if (screen.queryByTestId("queued-message-dock")) queuedOnce(); });
+		observer.observe(document.body, { childList: true, subtree: true });
+		post.mockImplementationOnce(async (_path, options) => {
+			const turn = { id: "follow-up", sideId: "side", clientMessageId: options.body.clientMessageId, text: "Straight in", state: "queued", createdAt: "2026-11-15T00:01:00Z" };
+			snapshot = { ...snapshot, turns: [...snapshot.turns, turn], messages: [...snapshot.messages, { id: "follow-up-user", sideId: "side", turnId: "follow-up", role: "user", text: "Straight in", sequence: 2, revision: 1, streaming: false, createdAt: turn.createdAt, updatedAt: turn.createdAt }] };
+			return { data: { turn } };
+		});
+		await act(async () => { await chat.send("side", "Straight in"); });
+		const log = screen.getByRole("log");
+		await waitFor(() => expect(within(log).getAllByText("Straight in")).toHaveLength(1));
+		snapshot = { ...snapshot, turns: snapshot.turns.map(turn => turn.id === "follow-up" ? { ...turn, state: "running", startedAt: turn.createdAt } : turn) };
+		await new Promise(resolve => setTimeout(resolve, 700));
+		expect(within(log).getAllByText("Straight in")).toHaveLength(1);
+		observer.disconnect();
+		expect(queuedOnce).not.toHaveBeenCalled();
+	});
+
+	it("stops a message that waits for another side chat by cancelling it, as nothing runs yet", async () => {
+		acceptOpening("first");
+		snapshot = { ...snapshot, waitingTurnId: "opening" } as typeof snapshot;
+		render(<Harness />);
+		await userEvent.click(await screen.findByRole("button", { name: "Stop turn" }));
+		const stopped = post.mock.calls.filter(([path]) => /cancel|interrupt/.test(path));
+		expect(stopped).toHaveLength(1);
+		expect(stopped[0][0]).toMatch(/cancel/);
+		expect(stopped[0][1].params.path).toMatchObject({ sideId: "side", turnId: "opening" });
+	});
+
+	it("starts a new side chat on the main chat's current pick, and leaves an existing one's own", async () => {
+		mainSettings = { model: "main-pick", reasoningEffort: "high" };
+		models = ["main-pick", "older"].map(id => ({ id, displayName: id, efforts: ["high", "low"], defaultEffort: "low", default: id === "older" }) as ChatModel);
+		const existing = { ...snapshot.side, id: "existing", model: "older", effort: "low" };
+		const fresh = { ...snapshot.side, id: "fresh", model: "older", effort: "low" };
+		mockHandoffDestination();
+		post.mockImplementation(async (path, options) => path.endsWith("/side-chats") ? { data: { side: options.body.idempotencyKey === "again" ? existing : fresh } } : {});
+		const normal = get.getMockImplementation()!;
+		get.mockImplementation(async (path, options) => path.endsWith("/side-chats") ? { data: { sides: [existing] } }
+			: path.endsWith("/{sideId}") ? { data: { snapshot: { ...snapshot, side: options.params.path.sideId === "fresh" ? fresh : existing } } } : normal(path, options));
+		let saved!: (value: object) => void;
+		patch.mockImplementation(() => new Promise(resolve => { saved = resolve; }));
+		render(<Harness />);
+		await screen.findByRole("combobox", { name: "Side chat question" });
+		await act(async () => { await chat.create(undefined, true, "again"); });
+		expect(patch).not.toHaveBeenCalled();
+		await act(async () => { await chat.create(undefined, true, "new"); });
+		expect(patch).toHaveBeenCalledOnce();
+		expect(patch.mock.calls[0][1]).toMatchObject({ params: { path: { sideId: "fresh" } }, body: { model: "main-pick", effort: "high" } });
+		expect(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" })).toHaveTextContent(/main-pick.*high/i);
+		let sending!: Promise<void>;
+		act(() => { sending = chat.send("fresh", "On the right model"); });
+		await waitFor(() => expect(screen.getByText("On the right model")).toBeInTheDocument());
+		expect(post.mock.calls.filter(([path]) => path.endsWith("/messages"))).toHaveLength(0);
+		await act(async () => { saved({}); await sending; });
+		expect(post.mock.calls.filter(([path]) => path.endsWith("/messages"))).toHaveLength(1);
+	});
+
+	it("shows a loaded side chat at once when its tab is chosen again, and a loading frame with its composer before the first read", async () => {
+		acceptOpening("first", "completed");
+		const other = { ...snapshot.side, id: "other", label: "Other" };
+		const normal = get.getMockImplementation()!;
+		let hold = false;
+		get.mockImplementation((path, options) => {
+			if (path.endsWith("/side-chats")) return Promise.resolve({ data: { sides: [snapshot.side, other] } });
+			if (path.endsWith("/{sideId}") && (hold || options.params.path.sideId === "other")) return new Promise(() => {});
+			return normal(path, options);
+		});
+		render(<Harness />);
+		await screen.findByText("My first question");
+		hold = true;
+		act(() => { chat.show("other"); });
+		expect(await screen.findByText("Opening side chat…")).toHaveClass("sr-only");
+		expect(screen.getByRole("combobox", { name: "Side chat question" })).toBeInTheDocument();
+		act(() => { chat.show("side"); });
+		expect(screen.getByText("My first question")).toBeInTheDocument();
+	});
+
 	it("shows pending follow-ups in the dock and reconciles their row without a duplicate", async () => {
 		acceptOpening("first", "running");
 		render(<Harness />);

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -9,11 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -23,6 +27,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfolder"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
@@ -38,10 +44,11 @@ type Store interface {
 	GetSessionByClientRequestID(ctx context.Context, id string) (domain.SessionRecord, bool, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
+	ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error)
 	AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error)
 	ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error)
 	RemoveSessionArtifact(ctx context.Context, id domain.SessionID, path string) error
-	ClearSessionArtifacts(ctx context.Context, id domain.SessionID) error
+	MarkSessionArtifactSaved(ctx context.Context, id domain.SessionID, saved domain.SessionArtifactRegistration, savedAt time.Time) error
 	RenameSession(ctx context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error)
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
 	SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error)
@@ -49,6 +56,7 @@ type Store interface {
 	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
+	SetSessionAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
 	SetSessionReviewerConfig(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, updatedAt time.Time) (bool, error)
 	SetSessionAutoReview(ctx context.Context, id domain.SessionID, enabled bool, updatedAt time.Time) (bool, error)
@@ -90,8 +98,6 @@ type ListFilter struct {
 	// and has the page report how many sessions match. Empty keeps every
 	// session.
 	PRState domain.PRState
-	// BotID keeps the sessions of one bot, its home session included.
-	BotID domain.BotID
 	// ParentSessionID keeps the sessions that session started.
 	ParentSessionID domain.SessionID
 }
@@ -111,6 +117,7 @@ type commander interface {
 	SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error
 	Cleanup(ctx context.Context, project domain.ProjectID) (sessionmanager.CleanupResult, error)
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (deleted, killed bool, err error)
+	StopUnrecordedAgent(ctx context.Context, id domain.SessionID) error
 	StageAttachments(ctx context.Context, id domain.SessionID, attachments []ports.SpawnAttachment) ([]string, error)
 	PrepareTaskWorkspace(context.Context, domain.ProjectRecord) (domain.TaskPreparationToken, error)
 	CancelTaskPreparation(context.Context, domain.TaskPreparationToken) error
@@ -139,9 +146,17 @@ type taskPreparationRenewer interface {
 	RenewTaskPreparation(domain.TaskPreparationToken)
 }
 
+// taskAgentStarter starts a prepared task's agent before its send. Optional so
+// focused service fakes need not implement it.
+type taskAgentStarter interface {
+	StartTaskAgent(domain.TaskPreparationToken, ports.SpawnConfig)
+	StopTaskAgent(domain.TaskPreparationToken)
+}
+
 // agentAccountCommander keeps account moves optional for focused service fakes.
 type agentAccountCommander interface {
 	StartAccountTransition(context.Context, domain.SessionID, string, domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error)
+	StartAccountTransitionToResume(context.Context, domain.SessionID, string) (domain.SessionInterfaceTransition, error)
 }
 
 // RollbackOutcome reports what happened in a rollback: either the seed row was
@@ -230,13 +245,36 @@ type terminalTitleSource interface {
 // session operations to the internal sessionmanager.Manager and owns read-model
 // assembly, including user-facing display status derivation.
 type Service struct {
+	backgroundCI     func(context.Context) bool
+	orchestratorMode func(context.Context) domain.OrchestratorMode
+	// greetedInV2 holds the projects greeted since V2 was last turned on, so a move to V2 greets once.
+	greetedInV2 sync.Map
+	// greeting holds the projects whose first greeting, which covers a changed objective, is on its way.
+	greeting sync.Map
+	// objectiveReviewReady has the health loop tell a returning orchestrator of its changed objective.
+	objectiveReviewReady atomic.Pointer[func()]
+	// v2MarkMu keeps a move that ends and a page that opens from both writing the "V1 → V2" line.
+	v2MarkMu sync.Mutex
+	// firstFocusFollowed holds the projects whose first question is being followed until it is shown.
+	firstFocusFollowed sync.Map
+	// movedWork holds, for each project whose orchestrator took unfinished work to Chat, the move its note belongs to.
+	movedWork sync.Map
+	// resumingWork holds the projects whose new orchestrator is being handed its predecessor's unfinished request.
+	resumingWork sync.Map
+	// userResumes counts the user's resumes under way by session id: each greets once it succeeds.
+	userResumes   map[domain.SessionID]int
+	userResumesMu sync.Mutex
 	// preferredAgent picks the agent for a project role that names none.
 	preferredAgent func(context.Context) domain.AgentHarness
+	// standaloneAgent is the Settings default agent for a session without a
+	// project whose spawn names none; "" when unset.
+	standaloneAgent func(context.Context) domain.AgentHarness
 	// prMoved tells a live session that another session took its PR.
 	prMoved           PRMovedNotifier
 	usageLimits       UsageLimitAdvisor
 	manager           commander
 	terminalTitles    terminalTitleSource
+	folders           *sessionfolder.Service
 	remoteHandoffNote func(ctx context.Context, rec domain.SessionRecord, source string) (string, error)
 	// hostMoves holds each session's last daemon-run move: domain.SessionID -> *hostMoveRun.
 	hostMoves sync.Map
@@ -245,6 +283,7 @@ type Service struct {
 	projectIntake ProjectIntake
 	// moveRequests holds each session's open ask from its agent to move: domain.SessionID -> MoveRequest.
 	moveRequests        sync.Map
+	cloudMoves          cloudMoves
 	store               Store
 	prClaimer           ports.PRClaimer
 	scm                 scmProvider
@@ -264,7 +303,7 @@ type Service struct {
 	runBackground       func(func())
 	ownerLocks          sync.Map
 	orchestratorLocksMu sync.Mutex
-	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
+	orchestratorLocks   map[domain.ProjectID]chan struct{}
 	workspaceCache      *workspaceCache
 	workspaceManifests  *workspaceManifestIndex
 	// commitSelections caches resolved commit selections. Their keys are
@@ -288,6 +327,10 @@ type Service struct {
 	// was not local at the last reconcile, so an idle pass rechecks it.
 	// Guarded by branchStateMu.
 	branchMissingBases map[domain.SessionID]string
+	// branchUnknownMerges holds when a session's conflict merge last could not
+	// decide, such as objects a partial clone has not fetched, so an idle pass
+	// retries it. Guarded by branchStateMu.
+	branchUnknownMerges map[domain.SessionID]time.Time
 	// conflicts remembers the conflicting files of a PR's head against its base.
 	conflicts conflictCache
 	// createdPRClaims holds the session and URL of each created PR being
@@ -302,10 +345,15 @@ type Service struct {
 	// githubIdentity optionally resolves the operator's authenticated GitHub
 	// account so the handle rides along with product telemetry. Nil disables it
 	// and the emitter degrades to anonymous.
-	githubIdentity         ports.ScopedIdentityResolver
-	titleRefinementSlots   chan struct{}
-	titleRefinementMu      sync.Mutex
-	titleRefinementCancels map[domain.SessionID]context.CancelFunc
+	githubIdentity              ports.ScopedIdentityResolver
+	titleRefinementSlots        chan struct{}
+	titleRefinementDelay        time.Duration
+	titleRefinementQuietWindow  time.Duration
+	titleRefinementMaxQuietWait time.Duration
+	onTitleRefinementDelay      func()
+	lastTaskSpawnAt             atomic.Int64
+	titleRefinementMu           sync.Mutex
+	titleRefinementCancels      map[domain.SessionID]context.CancelFunc
 	// outputTypeReconciler lets ClaimPR persist the pr OutputType immediately
 	// instead of waiting for the next artifact-output poll tick, so raising a
 	// PR on a session that already produced artifacts flips its Kanban
@@ -361,6 +409,12 @@ func (s *Service) SetGitHubRepositoryResolver(r ports.GitHubRepositoryResolver) 
 // then left empty.
 func (s *Service) SetPreferredProjectAgent(pick func(context.Context) domain.AgentHarness) {
 	s.preferredAgent = pick
+}
+
+// SetStandaloneDefaultAgent late-binds the Settings default agent for a
+// session without a project whose spawn names none.
+func (s *Service) SetStandaloneDefaultAgent(pick func(context.Context) domain.AgentHarness) {
+	s.standaloneAgent = pick
 }
 
 // projectRoleAgentFiller fills a project's empty role agents atomically.
@@ -487,6 +541,15 @@ func refuseUnsupportedStartSettings(cfg ports.SpawnConfig, project domain.Projec
 	return nil
 }
 
+func (s *Service) standsInFor(ctx context.Context, harness, saved domain.AgentHarness) bool {
+	if s.agentReadiness == nil || harness == saved || !domain.SameAgent(harness, saved) {
+		return false
+	}
+	saved = ports.SavedOpenCode(ctx, s.agentReadiness, saved)
+	readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(saved), domain.AgentReadinessPurposeLaunch)
+	return err == nil && readiness.ID == string(harness)
+}
+
 // roleHarness is the agent the project names for sessions of kind.
 func roleHarness(project domain.ProjectRecord, kind domain.SessionKind) domain.AgentHarness {
 	if kind == domain.KindOrchestrator {
@@ -571,8 +634,11 @@ func NewWithDeps(d Deps) *Service {
 	if backgroundContext == nil {
 		backgroundContext = context.Background()
 	}
-	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementDelay: defaultDelegatedTaskTitleDelay, titleRefinementQuietWindow: defaultDelegatedTaskTitleQuietWindow, titleRefinementMaxQuietWait: defaultDelegatedTaskTitleMaxQuietWait, titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
+	if folders, ok := d.Store.(sessionfolder.Store); ok {
+		s.folders = sessionfolder.New(folders)
+	}
 	if s.prClaimer == nil {
 		if w, ok := d.Store.(ports.PRClaimer); ok {
 			s.prClaimer = w
@@ -622,19 +688,26 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			cfg.Harness = parent.Harness
 		}
 	}
+	if strings.TrimSpace(cfg.Folder) != "" {
+		if err := s.placeInFolder(ctx, &cfg); err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+	}
 	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
 	}
-	// A bot's home session is the one project-less non-worker, and only the
-	// daemon names a bot: no API input sets BotID.
-	botHome := cfg.Kind == domain.KindBot && cfg.BotID != ""
-	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent && !botHome {
+	if cfg.ProjectID == "" && cfg.Kind != domain.KindWorker && cfg.Kind != domain.KindSubagent {
 		return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_WORKER_REQUIRED", "Standalone sessions must be workers", nil)
 	}
 	if cfg.Kind == domain.KindOrchestrator {
 		cfg.Async = true
-		unlock := s.lockOrchestratorProject(cfg.ProjectID)
-		defer unlock()
+		lock := s.orchestratorLock(cfg.ProjectID)
+		select {
+		case lock <- struct{}{}:
+			defer func() { <-lock }()
+		case <-ctx.Done():
+			return domain.Session{}, 0, 0, toSpawnAPIError(ctx.Err())
+		}
 
 		existing, err := s.activeOrchestrators(ctx, cfg.ProjectID)
 		if err != nil {
@@ -656,12 +729,92 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return newestSession(existing), 0, 0, nil
 		}
 	}
+	if cfg.Admit != nil {
+		if err := cfg.Admit(ctx); err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+	}
 	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
 }
+
+// placeInFolder resolves cfg.Folder in the list that will show the worker: its orchestrator's project when an
+// orchestrator starts it, else its own project or the standalone sessions.
+func (s *Service) placeInFolder(ctx context.Context, cfg *ports.SpawnConfig) error {
+	if cfg.Kind != domain.KindWorker {
+		return apierr.Invalid("SESSION_FOLDER_WORKERS_ONLY", "Only worker sessions go in folders.", nil)
+	}
+	if s.folders == nil {
+		return apierr.Invalid("SESSION_FOLDERS_UNAVAILABLE", "Folders are not available here.", nil)
+	}
+	list := cmp.Or(cfg.ProjectID, domain.StandaloneLinkProject)
+	parentID, err := s.recordedParent(ctx, cfg.ParentSessionID)
+	if err != nil {
+		return err
+	}
+	cfg.ParentSessionID = parentID
+	if parentID != "" {
+		parent, found, err := s.store.GetSession(ctx, parentID)
+		if err != nil {
+			return err
+		}
+		if found && parent.Kind == domain.KindOrchestrator && parent.ProjectID != "" {
+			list = parent.ProjectID
+		}
+	}
+	if grant := access.CallerFrom(ctx).Grant; grant != nil {
+		action, ok := access.ActionByID("session-folder.create")
+		if !ok {
+			return errors.Errorf("session-folder.create is not in the access catalog")
+		}
+		if refusal := grant.Check(action, string(list), true); refusal != nil {
+			return apierr.Forbidden("GRANT_REFUSED", refusal.Message)
+		}
+	}
+	folder, err := s.folders.Placement(ctx, list, cfg.Folder)
+	if err != nil {
+		return err
+	}
+	cfg.FileIn = &folder
+	return nil
+}
+
+// recordedParent is the parent the manager will record: the calling session
+// when it acts for a V2 orchestrator, as in Manager.Spawn, else the named one.
+func (s *Service) recordedParent(ctx context.Context, named domain.SessionID) (domain.SessionID, error) {
+	from := domain.SessionID(caller.From(ctx))
+	if from == "" || from == named || s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return named, nil
+	}
+	seen := map[domain.SessionID]bool{}
+	for id := from; !seen[id]; {
+		seen[id] = true
+		rec, ok, err := s.store.GetSession(ctx, id)
+		if err != nil || !ok {
+			return named, err
+		}
+		if rec.Kind == domain.KindSubagent && rec.ParentSessionID != "" {
+			id = rec.ParentSessionID
+			continue
+		}
+		if rec.Kind == domain.KindOrchestrator {
+			return from, nil
+		}
+		break
+	}
+	return named, nil
+}
+
+// harnessDefaultedKey marks a start whose request named no harness, so its
+// failure reports the agent the daemon picked as defaulted.
+type harnessDefaultedKey struct{}
 
 func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	var project domain.ProjectRecord
 	var err error
+	savedAgent := cfg.Harness == "" || cfg.AutomationRunID != nil
+	if cfg.Harness == "" {
+		ctx = context.WithValue(ctx, harnessDefaultedKey{}, true)
+	}
 	if cfg.ProjectID != "" {
 		project, err = s.requireProject(ctx, cfg.ProjectID)
 		if err != nil {
@@ -678,13 +831,23 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if cfg.IssueID != "" || strings.TrimSpace(cfg.Branch) != "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("STANDALONE_PROJECT_FEATURE_UNSUPPORTED", "Standalone sessions do not support issues or branches", nil)
 		}
-		// A bot session takes its agent from the bot when none is named.
-		if cfg.Harness == "" && !s.isBotSpawn(ctx, cfg) {
+		// A session without a project takes the Settings default agent when
+		// its spawn names none.
+		if cfg.Harness == "" && s.standaloneAgent != nil {
+			cfg.Harness = s.standaloneAgent(ctx)
+		}
+		if cfg.Harness == "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("HARNESS_REQUIRED", "harness is required for a standalone session", nil)
 		}
 	}
 	if err := refuseUnsupportedStartSettings(cfg, project); err != nil {
 		return domain.Session{}, 0, 0, err
+	}
+	if role := roleHarness(project, cfg.Kind); cfg.Harness == "" && domain.OtherOpenCode(role) != "" {
+		cfg.Harness = role
+	}
+	if savedAgent {
+		cfg.Harness = ports.SavedOpenCode(ctx, s.agentReadiness, cfg.Harness)
 	}
 	if s.agentReadiness != nil && cfg.Harness != "" {
 		readiness, err := s.agentReadiness.EnsureAgentReadiness(ctx, string(cfg.Harness), domain.AgentReadinessPurposeLaunch)
@@ -694,6 +857,13 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if readiness.Installation.State == domain.AgentInstallationNotInstalled {
 			return domain.Session{}, 0, 0, apierr.Invalid("AGENT_BINARY_NOT_FOUND", "The selected agent harness is not installed", map[string]any{"agentId": cfg.Harness})
 		}
+		if installed := domain.AgentHarness(readiness.ID); domain.SameAgent(cfg.Harness, installed) {
+			if cfg.Fork != nil && cfg.Fork.Handoff == nil && cfg.Harness != installed {
+				return domain.Session{}, 0, 0, &sessionfork.Refusal{Code: "FORK_NEEDS_RESUME", Message: "Resume this session to fork it."}
+			}
+			cfg.Harness = installed
+		}
+		cfg.StandsInForRole = s.standsInFor(ctx, cfg.Harness, roleHarness(project, cfg.Kind))
 		if cfg.Harness == domain.HarnessCodex &&
 			readiness.Authentication.State == domain.AgentAuthenticationUnauthorized &&
 			readiness.Authentication.Freshness == domain.AgentReadinessFresh &&
@@ -705,11 +875,19 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	rec, promptBytes, systemPromptBytes, err := s.spawnWithTelemetry(ctx, cfg, project)
 	if err != nil {
 		s.invalidateAgentReadinessAfterLaunchFailure(cfg.Harness, err)
-		apiErr := withSpawnClassification(toSpawnAPIError(err), err)
+		apiErr := markTypedModelRefusal(ctx, cfg, withSpawnClassification(toSpawnAPIError(err), err))
 		s.recordSpawnOutcome(ctx, cfg, domain.SessionRecord{}, actionStatusForError(err), apiErr)
 		return domain.Session{}, 0, 0, apiErr
 	}
 	s.recordSpawnOutcome(ctx, cfg, rec, domain.ActivityStatusCompleted, nil)
+	if project.ID == "" && cfg.Kind == domain.KindWorker && !cfg.DisplayNameExplicit && !rec.DisplayNameExplicit &&
+		(s.titleRefinementSlots != nil || s.runBackground != nil) &&
+		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
+		s.refineSessionTitleInBackground(rec.ID, rec.DisplayName, DelegateTaskInput{
+			Brief:       cfg.Prompt,
+			Attachments: cfg.Attachments,
+		})
+	}
 	sess, err := s.toSession(ctx, rec)
 	if err != nil {
 		return domain.Session{}, 0, 0, err
@@ -717,31 +895,15 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	return sess, promptBytes, systemPromptBytes, nil
 }
 
-// isBotSpawn reports a project-less spawn that runs on the bot path: a bot's
-// home session, or a worker a bot's session starts.
-// The session manager resolves its bot and agent; this only lifts the
-// standalone harness requirement.
-func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
-	if cfg.ProjectID != "" {
-		return false
-	}
-	if cfg.BotID != "" {
-		return true
-	}
-	if cfg.ParentSessionID == "" || s.store == nil {
-		return false
-	}
-	parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
-	return err == nil && found && parent.ProjectID == "" && parent.BotID != ""
-}
-
 // spawnWithTelemetry is the only path from the service into manager.Spawn, so
 // every created session emits ao.sessions.spawned or ao.sessions.spawn_failed
 // exactly once. Client-request replays return before reaching it.
 func (s *Service) spawnWithTelemetry(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
+	s.noteTaskSpawnActivity()
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
 	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
-		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {
+		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" &&
+		(strings.TrimSpace(cfg.Prompt) != "" || len(cfg.Attachments) > 0) {
 		cfg.NameFromPrompt = true
 		cfg.KeepDisplayName = cfg.DisplayName != ""
 	}
@@ -842,10 +1004,10 @@ func (s *Service) requireProject(ctx context.Context, id domain.ProjectID) (doma
 }
 
 // claimsFirstSession reports whether a session with this requested output
-// can be the install's first: the first-run onboarding chat's own agent is
-// not (docs/onboarding.md), so it neither takes nor blocks the claim.
+// can be the install's first: a routine worker or a stored session of the
+// removed onboarding chat is not, so it neither takes nor blocks the claim.
 func claimsFirstSession(output domain.RequestedOutput) bool {
-	return output != domain.RequestedOutputOnboarding && output != domain.RequestedOutputRoutine
+	return output != domain.RequestedOutputRoutine && output != domain.RequestedOutputLegacyOnboarding
 }
 
 // finishFirstSession is firstSession.finish for a spawn that takes part in the
@@ -857,9 +1019,20 @@ func (s *Service) finishFirstSession(exempt, eligible, succeeded bool) (first, k
 	return s.firstSession.finish(s.milestones, eligible, succeeded)
 }
 
+type firstSessionExistenceChecker interface {
+	HasClaimingSession(ctx context.Context) (bool, error)
+}
+
 func (s *Service) isFirstSession(ctx context.Context) (bool, error) {
 	if s.store == nil {
 		return false, nil
+	}
+	if checker, ok := s.store.(firstSessionExistenceChecker); ok {
+		hasPrior, err := checker.HasClaimingSession(ctx)
+		if err != nil {
+			return false, err
+		}
+		return !hasPrior, nil
 	}
 	rows, err := s.store.ListAllSessions(ctx)
 	if err != nil {
@@ -932,9 +1105,7 @@ func (s *Service) emitSpawned(rec domain.SessionRecord, durationMs, spawnDuratio
 	if facts.createdBy.Valid() {
 		payload["created_by"] = string(facts.createdBy)
 	}
-	// onboarding marks the first-run chat's own agent, which the chat-first
-	// test must not count as a session the person started. Only the known
-	// kinds are sent: an imported session's stored value is not checked.
+	// Only the known kinds are sent: an imported session's stored value is not checked.
 	if rec.RequestedOutput != "" && rec.RequestedOutput.Valid() {
 		payload["requested_output"] = string(rec.RequestedOutput)
 	}
@@ -1026,14 +1197,20 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	projectID := f.projectID
 	apiErr := toSpawnAPIError(err)
 	errorKind, errorCode := telemetrymeta.ErrorKindAndCode(apiErr)
+	trace := f.facts.trace.Facts()
+	harness, defaulted := f.harness, f.facts.harnessDefaulted
+	if harness == "" && trace.Harness != "" {
+		harness, defaulted = trace.Harness, true
+	}
 	payload := map[string]any{
 		"component":         "session_service",
 		"operation":         "spawn_session",
 		"kind":              telemetrymeta.SessionKind(f.kind, f.projectID),
-		"harness":           string(f.harness),
+		"harness":           string(harness),
+		"harness_defaulted": defaulted,
 		"spawn_duration_ms": nonNegativeMs(spawnDurationMs),
 		"error_kind":        errorKind,
-		"fingerprint":       telemetrymeta.Fingerprint("session_service", "spawn_session", string(f.kind), string(f.harness), errorKind, errorCode),
+		"fingerprint":       telemetrymeta.Fingerprint("session_service", "spawn_session", string(f.kind), string(harness), errorKind, errorCode),
 	}
 	if durationMs >= 0 {
 		payload["duration_ms"] = durationMs
@@ -1047,7 +1224,6 @@ func (s *Service) emitSpawnFailed(f spawnFailure, err error, durationMs, spawnDu
 	if f.facts.surface != "" {
 		payload["surface"] = string(f.facts.surface)
 	}
-	trace := f.facts.trace.Facts()
 	addSpawnLaunchProps(payload, trace, f.mode)
 	payload["failed_step"], payload["cause"] = sessionmanager.ClassifySpawnFailure(err, trace)
 	// A start cancelled on purpose (the client left, the session was killed
@@ -1224,6 +1400,8 @@ func (s *Service) spawnOrchestratorLocked(
 			return newestSession(existing), nil
 		}
 	}
+	// The first orchestrator of a project made in the New orchestrator pop-up opens its chat itself.
+	greet := !clean && s.wantsOrchestratorGreeting(ctx, projectID, project)
 	sess, _, _, err := s.spawn(ctx, ports.SpawnConfig{
 		ProjectID:     projectID,
 		Kind:          domain.KindOrchestrator,
@@ -1239,6 +1417,11 @@ func (s *Service) spawnOrchestratorLocked(
 	}
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
+	}
+	// Only a new orchestrator's first chat is greeted here; a clean start or a
+	// replacement chat already has its objective in the prompt.
+	if greet {
+		s.greetOrchestrator(ctx, project, sess, true)
 	}
 	return sess, nil
 }
@@ -1274,7 +1457,7 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 	if sess.Kind != domain.KindOrchestrator {
 		return orchestratorReplacementUnverified("new session %s has kind %q", sess.ID, sess.Kind)
 	}
-	if expected := project.Config.Orchestrator.Harness; expected != "" && sess.Harness != expected {
+	if expected := project.Config.Orchestrator.Harness; expected != "" && !domain.SameAgent(sess.Harness, expected) {
 		return orchestratorReplacementUnverified("new session %s uses harness %q, want %q", sess.ID, sess.Harness, expected)
 	}
 	expectedBranch := sessionmanager.DefaultOrchestratorBranch(serviceSessionPrefix(project), s.dataDir)
@@ -1338,19 +1521,25 @@ func sessionNewer(a, b domain.SessionRecord) bool {
 }
 
 func (s *Service) lockOrchestratorProject(projectID domain.ProjectID) func() {
-	s.orchestratorLocksMu.Lock()
-	if s.orchestratorLocks == nil {
-		s.orchestratorLocks = make(map[domain.ProjectID]*sync.Mutex)
-	}
-	mu := s.orchestratorLocks[projectID]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		s.orchestratorLocks[projectID] = mu
-	}
-	s.orchestratorLocksMu.Unlock()
+	lock := s.orchestratorLock(projectID)
+	lock <- struct{}{}
+	return func() { <-lock }
+}
 
-	mu.Lock()
-	return mu.Unlock
+// orchestratorLock is held by sending to it and released by receiving, so a
+// wait for it can end with a context.
+func (s *Service) orchestratorLock(projectID domain.ProjectID) chan struct{} {
+	s.orchestratorLocksMu.Lock()
+	defer s.orchestratorLocksMu.Unlock()
+	if s.orchestratorLocks == nil {
+		s.orchestratorLocks = make(map[domain.ProjectID]chan struct{})
+	}
+	lock := s.orchestratorLocks[projectID]
+	if lock == nil {
+		lock = make(chan struct{}, 1)
+		s.orchestratorLocks[projectID] = lock
+	}
+	return lock
 }
 
 // RestoreSettings are the model and effort a restore relaunches on.
@@ -1376,6 +1565,7 @@ func (s *Service) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 		return RestoreOutcome{}, err
 	}
 	s.recordRestored(ctx, id, res.Session, domain.ActivityStatusCompleted, nil)
+	s.greetReturningOrchestrator(ctx, session)
 	return RestoreOutcome{Session: session, Mode: restoreModeView(res.Mode)}, nil
 }
 
@@ -1399,8 +1589,21 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 }
 
 // ResumeAgent relaunches an exited agent without restoring a terminated
-// session or recreating its workspace.
+// session or recreating its workspace. It is the user's resume: an
+// orchestrator coming back this way tells the user what it does.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
+	s.countUserResume(id, 1)
+	defer s.countUserResume(id, -1)
+	out, err := s.ResumeAgentQuietly(ctx, id)
+	if err == nil {
+		s.greetReturningOrchestrator(ctx, out.Session)
+	}
+	return out, err
+}
+
+// ResumeAgentQuietly is ResumeAgent for Orchestrator's own resumes, such as
+// after a host move or to deliver a notice, which add no turn of their own.
+func (s *Service) ResumeAgentQuietly(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
 	res, err := s.manager.ResumeAgentWithMode(ctx, id)
 	if err != nil {
 		// Known conditions (open elsewhere, resume in progress, terminated) keep
@@ -1445,12 +1648,17 @@ func importResumeAPIError(err error) *apierr.Error {
 
 // StartAccountTransition moves the session's agent to another provider account
 // through the durable controller handoff. stopTurn cancels a turn in progress;
-// otherwise the move waits for it to finish.
-func (s *Service) StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, stopTurn bool) (domain.SessionInterfaceTransition, error) {
+// otherwise the move waits for it to finish. resume keeps queued messages behind
+// the usage-limited request the caller resumes after the move.
+func (s *Service) StartAccountTransition(ctx context.Context, id domain.SessionID, accountID string, stopTurn, resume bool) (domain.SessionInterfaceTransition, error) {
 	manager, ok := s.manager.(agentAccountCommander)
 	if !ok {
 		return domain.SessionInterfaceTransition{}, apierr.Conflict(
 			"AGENT_ACCOUNT_UNSUPPORTED", "This build cannot move a session to another account", nil)
+	}
+	if resume {
+		transition, err := manager.StartAccountTransitionToResume(ctx, id, accountID)
+		return transition, toAPIError(err)
 	}
 	policy := domain.SessionInterfaceTransitionDrain
 	if stopTurn {
@@ -1594,6 +1802,7 @@ func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (session
 // production implementation is *artifactversions.Capturer.
 type artifactDeleter interface {
 	DeleteSession(ctx context.Context, id domain.SessionID) error
+	DeleteFiles(ctx context.Context, sess domain.SessionRecord, ids map[string]domain.CountedArtifact) (kept []string, err error)
 }
 
 // artifactTracker lists a session's artifact files from its artifact rows and
@@ -1601,6 +1810,7 @@ type artifactDeleter interface {
 // implementation is *artifactversions.Capturer.
 type artifactTracker interface {
 	Track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error)
+	Scan(ctx context.Context, sess domain.SessionRecord) error
 }
 
 // listArtifacts lists rec's artifact files, with each one's identity when a
@@ -1617,42 +1827,47 @@ func (s *Service) listArtifacts(ctx context.Context, rec domain.SessionRecord, r
 }
 
 // DeleteArtifacts deletes a terminated session's artifact files, version
-// history included, and its version rows, then reconciles its OutputType. The
+// history included, and its artifact rows, then reconciles its OutputType. The
 // directory itself is kept, so a restored session starts with an empty one.
+// Given ids, the artifact ID of each file the archive dialog counted by its
+// path, it deletes only those files and keeps the others, or deletes nothing
+// when one of them changed since. It returns the IDs of those it kept because
+// another file was registered at their path during the delete.
 // Only the user's archive choice calls this; kill, cleanup and the reaper
 // never delete artifacts.
-func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID) error {
+func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return toAPIError(err)
+		return nil, toAPIError(err)
 	}
 	if !ok {
-		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+		return nil, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	if !rec.IsTerminated {
-		return apierr.Conflict("SESSION_NOT_TERMINATED", "Archive the session before deleting its artifacts.", nil)
+		return nil, apierr.Conflict("SESSION_NOT_TERMINATED", "Archive the session before deleting its artifacts.", nil)
 	}
 	if s.artifactDeleter == nil {
-		return errors.Errorf("delete artifacts %s: no artifact deleter", id)
+		return nil, errors.Errorf("delete artifacts %s: no artifact deleter", id)
 	}
 	// The deleter only touches <dataDir>/artifacts/<id>. A row whose files live
 	// elsewhere (written under another data dir) is refused rather than
 	// reported deleted while its files stay where the UI reads them.
 	if stored := rec.Metadata.ArtifactDir; stored != "" && filepath.Clean(stored) != sessionartifacts.Dir(s.dataDir, id) {
-		return errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
+		return nil, errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
 	}
-	err = s.artifactDeleter.DeleteSession(ctx, id)
-	if err == nil {
-		err = s.store.ClearSessionArtifacts(ctx, id)
+	if len(ids) > 0 {
+		kept, err = s.artifactDeleter.DeleteFiles(ctx, rec, ids)
+	} else {
+		err = s.artifactDeleter.DeleteSession(ctx, id)
 	}
 	// Reconcile even after a failure: the files may already be gone while the
-	// version rows were not dropped, and OutputType must follow what is on disk.
+	// artifact rows were not dropped, and OutputType must follow what is on disk.
 	if s.outputTypeReconciler != nil {
 		if reconcileErr := s.outputTypeReconciler.ReconcileSessionOutputType(ctx, id); reconcileErr != nil && s.logger != nil {
 			s.logger.Warn("reconcile output type after deleting artifacts", "session", id, "err", reconcileErr)
 		}
 	}
-	return err
+	return kept, err
 }
 
 // sessionDeleteCommander is optional so focused fakes keep implementing the
@@ -1688,7 +1903,11 @@ type archivedSessionLister interface {
 // DeleteExpired permanently deletes the archived sessions whose worktree is
 // released and that were archived more than days ago. Their artifacts are
 // kept, the way DeleteKeepingArtifacts keeps them: artifacts are deleted only
-// when the person deletes them. The store leaves out sessions with shared history, which the delete
+// when the person deletes them. A session left with only files the lists leave
+// out, such as a .git directory, stays archived: the delete would take them,
+// and nothing would show them once it is gone. So does one with files an
+// interrupted archive set aside, whose saved versions the delete would take
+// before the files are recovered. The store leaves out sessions with shared history, which the delete
 // always refuses. A session the delete refuses for now (an operation running)
 // or that is already gone is left for a later pass.
 func (s *Service) DeleteExpired(ctx context.Context, days int) error {
@@ -1709,7 +1928,13 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 		if sess.ArchivedAt.After(cutoff) {
 			continue
 		}
-		err := s.DeleteKeepingArtifacts(ctx, sess.ID, false)
+		held, err := s.heldFromExpiry(ctx, sess.ID)
+		if held {
+			continue
+		}
+		if err == nil {
+			err = s.DeleteKeepingArtifacts(ctx, sess.ID, false)
+		}
 		var apiErr *apierr.Error
 		if err == nil || errors.As(err, &apiErr) && (apiErr.Kind == apierr.KindConflict || apiErr.Kind == apierr.KindNotFound) {
 			continue
@@ -1717,6 +1942,17 @@ func (s *Service) DeleteExpired(ctx context.Context, days int) error {
 		errs = append(errs, errors.Errorf("delete expired session %s: %w", sess.ID, err))
 	}
 	return errors.Join(errs...)
+}
+
+func (s *Service) heldFromExpiry(ctx context.Context, id domain.SessionID) (bool, error) {
+	if pending, err := sessionartifacts.HasPendingFiles(s.dataDir, id); err != nil || pending {
+		return pending, err
+	}
+	dir := sessionartifacts.Dir(s.dataDir, id)
+	if listed, err := sessionartifacts.HasFiles(ctx, dir); err != nil || listed {
+		return false, err
+	}
+	return sessionartifacts.HasUnlistedFiles(ctx, dir)
 }
 
 // deleteArtifactDir removes a deleted session's artifact directory. Failures
@@ -1762,6 +1998,32 @@ func (s *Service) SendWithOptions(ctx context.Context, id domain.SessionID, mess
 	return toAPIError(s.manager.SendWithOptions(ctx, id, message, attachment, options))
 }
 
+// deliveryStateSender is a commander that reports what it knows about a
+// message's delivery when the send returns.
+type deliveryStateSender interface {
+	SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error)
+}
+
+// SendWithDeliveryState is SendWithOptions that also reports the delivery
+// state. A commander that cannot report one is only known to have accepted it.
+func (s *Service) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
+	if sender, ok := s.manager.(deliveryStateSender); ok {
+		state, err := sender.SendWithDeliveryState(ctx, id, message, attachment, options)
+		if errors.Is(err, domain.ErrClientMessageConflict) {
+			return "", apierr.Conflict("CHAT_MESSAGE_IDEMPOTENCY_CONFLICT", domain.ErrClientMessageConflict.Error(), nil)
+		}
+		if options.ClientMessageID != "" && errors.Is(err, sessionmanager.ErrDeliveryUnconfirmed) {
+			return "", apierr.Conflict("SESSION_DELIVERY_UNCONFIRMED",
+				fmt.Sprintf("File delivery is uncertain. Check the receiving session before sending again. Retry only with the same files, message and --client-message-id %q.", options.ClientMessageID), nil)
+		}
+		return state, toAPIError(err)
+	}
+	if err := s.manager.SendWithOptions(ctx, id, message, attachment, options); err != nil {
+		return "", toAPIError(err)
+	}
+	return ports.MessageDeliveryAccepted, nil
+}
+
 // Rename updates the user-facing session display name.
 //
 // The project orchestrator is refused: the app labels it "Orchestrator" rather
@@ -1785,9 +2047,6 @@ func (s *Service) Rename(ctx context.Context, id domain.SessionID, displayName s
 	}
 	if rec.Kind == domain.KindOrchestrator {
 		return apierr.Invalid("ORCHESTRATOR_RENAME_UNSUPPORTED", "The project orchestrator cannot be renamed", nil)
-	}
-	if rec.Kind == domain.KindBot {
-		return apierr.Invalid("BOT_RENAME_UNSUPPORTED", "Rename the bot instead of its home session", nil)
 	}
 	renamed, err := s.store.RenameSession(ctx, id, displayName, time.Now().UTC())
 	if err != nil {
@@ -1852,6 +2111,14 @@ func (s *Service) lockAutomationOwner(ctx context.Context, id domain.SessionID, 
 
 // ResumeAutomationAgent resumes a scheduled session under its current owner's claim.
 func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID, ownerID string) error {
+	return s.WithAutomationOwner(ctx, id, ownerID, func() error {
+		_, err := s.ResumeAgentQuietly(ctx, id)
+		return err
+	})
+}
+
+// WithAutomationOwner runs change only while the session still belongs to the schedule's bot.
+func (s *Service) WithAutomationOwner(ctx context.Context, id domain.SessionID, ownerID string, change func() error) error {
 	if ownerID != "" {
 		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
 		if err != nil {
@@ -1862,8 +2129,7 @@ func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID
 		}
 		defer unlock()
 	}
-	_, err := s.ResumeAgent(ctx, id)
-	return err
+	return change()
 }
 
 // RequestAutomationKill closes a session only while it still belongs to the schedule's bot.
@@ -1921,12 +2187,25 @@ func (s *Service) SetAutoInjectReview(ctx context.Context, id domain.SessionID, 
 	return s.Get(ctx, id)
 }
 
-// SetAutoInjectCI persists the default automatic CI-failure injection policy
-// for PRs created after this update. Existing PRs keep their captured policy.
+// SetAutoInjectCI persists the CI-failure and merge-conflict policies together
+// for the session and its PRs, for clients that predate SetAutoFix.
 func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error) {
 	updated, err := s.store.SetSessionAutoInjectCI(ctx, id, autoInject, time.Now().UTC())
 	if err != nil {
 		return domain.Session{}, errors.Errorf("set auto-inject CI %s: %w", id, err)
+	}
+	if !updated {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s.Get(ctx, id)
+}
+
+// SetAutoFix persists the named automatic fixing switches for the session and
+// its PRs together.
+func (s *Service) SetAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches) (domain.Session, error) {
+	updated, err := s.store.SetSessionAutoFix(ctx, id, switches, time.Now().UTC())
+	if err != nil {
+		return domain.Session{}, errors.Errorf("set automatic fixing %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -2053,7 +2332,8 @@ func (s *Service) TeardownProject(ctx context.Context, project domain.ProjectID)
 
 // List returns sessions as enriched display models after applying API filters.
 func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session, error) {
-	page, err := s.ListPage(ctx, filter)
+	liveOnly := filter.ProjectID == "" && filter.Active != nil && *filter.Active
+	page, err := s.listPage(ctx, filter, liveOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -2067,6 +2347,14 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session
 // A PR-state filter adds one narrow read of the PR table (session and time
 // only), not the card facts of every candidate.
 func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, error) {
+	return s.listPage(ctx, filter, false)
+}
+
+type orchestratorSessionLister interface {
+	ListOrchestratorSessions(ctx context.Context) ([]domain.SessionRecord, error)
+}
+
+func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool) (ListPage, error) {
 	recoveryRevision := s.statusRecoveryRevision()
 	if filter.Limit < 0 || filter.Limit > MaxListLimit {
 		return ListPage{}, apierr.Invalid("INVALID_SESSION_LIMIT", fmt.Sprintf("Session list limit must be between 1 and %d", MaxListLimit), nil)
@@ -2082,7 +2370,15 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 		}
 		after = &key
 	}
-	recs, err := s.listRecords(ctx, filter.ProjectID)
+	var recs []domain.SessionRecord
+	var err error
+	if liveOnly {
+		recs, err = s.store.ListLiveSessions(ctx)
+	} else if lister, ok := s.store.(orchestratorSessionLister); ok && filter.ProjectID == "" && filter.OrchestratorOnly {
+		recs, err = lister.ListOrchestratorSessions(ctx)
+	} else {
+		recs, err = s.listRecords(ctx, filter.ProjectID)
+	}
 	if err != nil {
 		return ListPage{}, err
 	}
@@ -2151,12 +2447,11 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
 	turnErrors := s.failedLatestTurns(ctx, filtered)
-	subagents := s.subagentActivity(ctx)
+	overlay := s.activityOverlay(ctx, filtered)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
-		rec = withSubagentActivity(rec, subagents)
 		facts, found := cleanupBySession[rec.ID]
-		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found))
+		sess, err := s.toSessionWithFacts(ctx, rec, prsBySession[rec.ID], runsBySession[rec.ID], interrupted[rec.ID], artifactsBySession[rec.ID], currentWorkspaceCleanup(rec, facts, found), overlay)
 		if err != nil {
 			return nil, err
 		}
@@ -2207,7 +2502,7 @@ func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 			return false
 		}
 	case domain.KindWorker:
-		if rec.Kind == domain.KindOrchestrator || rec.Kind == domain.KindBot {
+		if rec.Kind == domain.KindOrchestrator {
 			return false
 		}
 	}
@@ -2215,9 +2510,6 @@ func matchesSessionFilter(rec domain.SessionRecord, filter ListFilter) bool {
 		return false
 	}
 	if filter.Fresh && rec.IsTerminated {
-		return false
-	}
-	if filter.BotID != "" && rec.BotID != filter.BotID {
 		return false
 	}
 	if filter.ParentSessionID != "" && rec.ParentSessionID != filter.ParentSessionID {
@@ -2280,7 +2572,7 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.Session,
 	return sess, nil
 }
 
-func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
+func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactRows []domain.SessionArtifactRecord, cleanup domain.SessionCleanupRecord, overlay map[domain.SessionID]domain.ActivityState) (domain.Session, error) { //nolint:unparam // Every read-model caller propagates this error.
 	// A row created before artifact_dir existed carries it as '' (the
 	// migration's default) even though session_manager always prompts the
 	// agent to write into the deterministic dataDir/artifacts/<id> path.
@@ -2328,6 +2620,14 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}
 	runs = canonicalizeCurrentHeadReviewRuns(prs, runs)
 	prs = clearStaleChangesRequested(deduplicatePRFacts(prs), runs)
+	return s.buildSession(rec, prs, runs, interrupted, artifactFiles, cleanup, overlay), nil
+}
+
+func (s *Service) buildSession(rec domain.SessionRecord, prs []domain.PRFacts, runs []domain.CurrentHeadReviewRun, interrupted bool, artifactFiles []domain.SessionArtifactFile, cleanup domain.SessionCleanupRecord, overlay map[domain.SessionID]domain.ActivityState) domain.Session {
+	workerIdle := rec.Activity.State == domain.ActivityIdle
+	recorded := rec
+	rec = withActivityOverlay(rec, overlay)
+	onlySubagentsActive := workerIdle && rec.Activity.State == domain.ActivityActive
 	// Both derivations read the clock once, from the same instant: they share
 	// the no-signal rule, and two reads could put them either side of its grace
 	// period and have the card contradict its own status.
@@ -2336,12 +2636,12 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	// ReconcileSessionOutputType is the sole writer); it is deliberately not
 	// recomputed here so the API and Kanban see the same durable
 	// classification rather than a value that can differ read to read.
-	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, now, s.harnessSignals(rec.Harness))
+	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, onlySubagentsActive, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
 		SessionStatusReadiness(domain.SessionRecord) string
 	}); ok {
-		readiness = recovery.SessionStatusReadiness(rec)
+		readiness = recovery.SessionStatusReadiness(recorded)
 	}
 	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
 	if s.statusObserver != nil {
@@ -2363,7 +2663,14 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,
-	}, nil
+	}
+}
+
+func (s *Service) toFreshSession(rec domain.SessionRecord) domain.Session {
+	if rec.Metadata.ArtifactDir == "" {
+		rec.Metadata.ArtifactDir = sessionartifacts.Dir(s.dataDir, rec.ID)
+	}
+	return s.buildSession(rec, nil, nil, false, nil, domain.SessionCleanupRecord{}, nil)
 }
 
 // toAPIError maps the session engine's sentinel errors to their REST API
@@ -2401,6 +2708,8 @@ func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
+	var tooOldErr *ports.ChatAgentVersionError
+	var openCodeHistoryErr ports.OpenCodeHistoryError
 	switch {
 	case err == nil:
 		return nil
@@ -2449,6 +2758,10 @@ func mapSessionError(err error) error {
 		// steer-or-send gives, so clients can offer a resume instead of a 500.
 		return apierr.Conflict("CHAT_CONTROLLER_NOT_READY",
 			"the agent controller for this session is not running", nil)
+	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn), errors.Is(err, sessionmanager.ErrResumeTurnChanged):
+		return apierr.Conflict("CHAT_USAGE_LIMIT_NOT_HELD", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrNotChatMode):
+		return apierr.Conflict("SESSION_MODE_MISMATCH", "Only a Chat session can resume a usage-limited request", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMovedToHost):
 		return apierr.Conflict("SESSION_MOVED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrTransferPending):
@@ -2492,27 +2805,12 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrInterfaceProviderHistoryRecoveryUnavailable):
 		return apierr.Conflict("PROVIDER_HISTORY_RECOVERY_UNAVAILABLE",
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
-	case errors.Is(err, sessionmanager.ErrBotChatOnly):
-		return apierr.Conflict("BOT_CHAT_ONLY",
-			"A bot's sessions start in Chat, and its home session stays there; its workers can switch to a terminal", nil)
-	case errors.Is(err, sessionmanager.ErrBotSessionBotDeleted):
-		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
-	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
-		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
+	case errors.Is(err, ports.ErrCloudSandboxRemoved):
+		return apierr.Conflict("CLOUD_SANDBOX_REMOVED", err.Error(), nil)
+	case errors.Is(err, sessionmanager.ErrOrchestratorChatOnly):
+		return apierr.Conflict("ORCHESTRATOR_CHAT_ONLY", "An orchestrator runs in Chat only; its workers can switch to a terminal", nil)
 	case errors.Is(err, sessionmanager.ErrSubagentInvalid):
 		return apierr.Invalid("SUBAGENT_INVALID", strings.TrimPrefix(err.Error(), "spawn: "), nil)
-	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
-		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
-	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):
-		return apierr.Invalid("BOT_AGENT_REQUIRED", err.Error(), nil)
-	case errors.Is(err, sessionmanager.ErrBotSessionUnsupported):
-		return apierr.Conflict("BOT_SESSION_UNSUPPORTED", err.Error(), nil)
-	case errors.Is(err, sessionmanager.ErrBotsUnavailable):
-		return apierr.Unavailable("BOTS_UNAVAILABLE", err.Error())
-	case errors.Is(err, domain.ErrBotNotFound):
-		return apierr.NotFound("BOT_NOT_FOUND", "Bot not found")
-	case errors.Is(err, domain.ErrBotRepoNotOwned):
-		return apierr.Conflict("BOT_REPO_NOT_OWNED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrInterfaceAlreadySelected):
 		return apierr.Conflict("INTERFACE_ALREADY_SELECTED",
 			"The session is already using the requested interface", nil)
@@ -2570,8 +2868,6 @@ func mapSessionError(err error) error {
 		return apierr.Invalid("INVALID_BRANCH", err.Error(), nil)
 	case errors.Is(err, ports.ErrAgentBinaryNotFound):
 		return apierr.Invalid("AGENT_BINARY_NOT_FOUND", err.Error(), nil)
-	case errors.Is(err, ports.ErrRuntimePrerequisite):
-		return apierr.Invalid("RUNTIME_PREREQUISITE_MISSING", err.Error(), nil)
 	case errors.Is(err, ports.ErrRuntimeCommandLineTooLong):
 		return apierr.Invalid("WINDOWS_COMMAND_LINE_TOO_LONG",
 			"The agent launch command exceeds the Windows size limit. Shorten the task or project instructions.", nil)
@@ -2605,6 +2901,10 @@ func mapSessionError(err error) error {
 		// unavailable".
 		return apierr.Conflict("CHAT_RECOVERY_INCONCLUSIVE",
 			"Orchestrator could not safely reconnect to the session's still-running chat process: "+err.Error(), nil)
+	case errors.As(err, &tooOldErr):
+		return apierr.Conflict(ChatAgentUpdateRequiredCode, tooOldErr.Error(), ChatAgentUpdateRequiredDetails(tooOldErr))
+	case errors.As(err, &openCodeHistoryErr):
+		return apierr.Conflict("OPENCODE_HISTORY_NOT_MOVED", openCodeHistoryErr.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		return apierr.Conflict("CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)
 	case errors.Is(err, ports.ErrChatDriverIncompatible):
@@ -2618,16 +2918,21 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("CHAT_USAGE_LIMITED",
 			"The agent's account reached its usage limit. Move the session to another account, or resume it after the limit resets.", nil)
 	case errors.Is(err, ports.ErrChatResumeFailed):
+		if errors.Is(err, context.DeadlineExceeded) {
+			return apierr.Conflict("CHAT_RESUME_FAILED",
+				"The agent timed out while resuming. Your Orchestrator history is still available.", nil)
+		}
 		return apierr.Conflict("CHAT_RESUME_FAILED",
 			"The agent could not resume its saved conversation. Your Orchestrator history is still available.", nil)
 	case errors.Is(err, ports.ErrAgentAuthRequired):
 		return apierr.Conflict("AGENT_AUTH_REQUIRED", "The agent is installed but the project credential was rejected", nil)
 	case errors.Is(err, ports.ErrUnsupportedEffort):
 		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+	case errors.Is(err, ports.ErrStandingInstructionsUnsupported):
+		return apierr.Invalid("STANDING_INSTRUCTIONS_UNSUPPORTED",
+			"This agent has no private channel for Orchestrator's standing instructions, so Orchestrator will not start it.", nil)
 	case errors.Is(err, ports.ErrModelCapabilitiesUnavailable):
 		return apierr.Invalid("MODEL_CAPABILITIES_UNAVAILABLE", err.Error(), nil)
-	case errors.Is(err, ports.ErrRuntimeWorkspaceCwdMismatch):
-		return apierr.Conflict("WORKSPACE_CWD_MISMATCH", err.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspaceLocked):
 		return apierr.Conflict("WORKSPACE_LOCKED", err.Error(), nil)
 	case errors.Is(err, ports.ErrWorkspacePathOccupied):
@@ -2650,6 +2955,26 @@ func mapSessionError(err error) error {
 	default:
 		return err
 	}
+}
+
+// ChatAgentUpdateRequiredCode is the API code for an agent too old for Chat.
+const ChatAgentUpdateRequiredCode = "CHAT_AGENT_UPDATE_REQUIRED"
+
+// ChatAgentUpdateRequiredDetails tells a client which agent to update and to
+// which version, so it can offer the update itself.
+func ChatAgentUpdateRequiredDetails(err *ports.ChatAgentVersionError) map[string]any {
+	details := map[string]any{
+		"agent":          string(err.Harness),
+		"product":        err.Product,
+		"minimumVersion": err.Minimum,
+	}
+	if err.Installed != "" {
+		details["installedVersion"] = err.Installed
+	}
+	if err.UpdateCommand != "" {
+		details["updateCommand"] = err.UpdateCommand
+	}
+	return details
 }
 
 // projectNotARepoError turns git's raw "not a git repository" exit 128 for a
@@ -2760,7 +3085,6 @@ func (s *Service) replayClientRequest(ctx context.Context, id, hash string) (dom
 }
 
 func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (domain.Session, error) {
-	rec = withSubagentActivity(rec, s.subagentActivity(ctx))
 	prs, err := s.store.ListPRFactsForSession(ctx, rec.ID)
 	if err != nil {
 		return domain.Session{}, errors.Errorf("pr facts %s: %w", rec.ID, err)
@@ -2785,7 +3109,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, errors.Errorf("list session artifacts %s: %w", rec.ID, err)
 	}
-	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup)
+	sess, err := s.toSessionWithFacts(ctx, rec, prs, runs, interrupted[rec.ID], artifacts[rec.ID], cleanup, s.activityOverlay(ctx, []domain.SessionRecord{rec}))
 	if err != nil {
 		return domain.Session{}, err
 	}
@@ -2798,27 +3122,36 @@ type liveSubagentLister interface {
 	ListLiveSubagents(ctx context.Context) ([]domain.LiveSubagent, error)
 }
 
-// subagentActivity maps each session with working subagents to active, or to
-// the state of one that needs the user.
-func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]domain.ActivityState {
-	lister, ok := s.store.(liveSubagentLister)
-	if !ok {
-		return nil
-	}
-	rows, err := lister.ListLiveSubagents(ctx)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.Warn("list live subagents", "err", err)
-		}
-		return nil
-	}
+// activityOverlay maps sessions to the state shown over their recorded one:
+// waiting for a chat with an open approval or question, whatever its agent does
+// meanwhile, and otherwise the state of its working subagents. Message delivery,
+// nudges and notifications read the recorded state.
+func (s *Service) activityOverlay(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]domain.ActivityState {
+	rows := s.liveSubagents(ctx)
 	parents := make(map[domain.SessionID]domain.SessionID, len(rows))
+	ids := make([]domain.SessionID, 0, len(rows))
 	for _, row := range rows {
 		parents[row.ID] = row.ParentSessionID
+		ids = append(ids, row.ID)
 	}
+	var own []domain.SessionID
+	for _, rec := range records {
+		if !rec.IsTerminated && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat && canAwaitUser(rec.Activity.State) {
+			own = append(own, rec.ID)
+		}
+	}
+	awaiting := s.sessionsAwaitingUser(ctx, append(ids, own...))
 	out := make(map[domain.SessionID]domain.ActivityState)
+	for _, id := range own {
+		if awaiting[id] {
+			out[id] = domain.ActivityWaitingInput
+		}
+	}
 	for _, row := range rows {
 		state := row.Activity
+		if awaiting[row.ID] && canAwaitUser(state) {
+			state = domain.ActivityWaitingInput
+		}
 		switch provision := row.ProvisionState.WithDefault(); {
 		case provision.IsProvisioning():
 			state = domain.ActivityActive
@@ -2834,15 +3167,53 @@ func (s *Service) subagentActivity(ctx context.Context) map[domain.SessionID]dom
 	return out
 }
 
-// withSubagentActivity shows a chat as working, or as needing the user, while
-// its subagents are.
-func withSubagentActivity(rec domain.SessionRecord, subagents map[domain.SessionID]domain.ActivityState) domain.SessionRecord {
-	state := subagents[rec.ID]
+func (s *Service) liveSubagents(ctx context.Context) []domain.LiveSubagent {
+	lister, ok := s.store.(liveSubagentLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListLiveSubagents(ctx)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list live subagents", "err", err)
+		}
+		return nil
+	}
+	return rows
+}
+
+// canAwaitUser reports a recorded state that an open approval or question overrides.
+func canAwaitUser(state domain.ActivityState) bool {
+	return state == domain.ActivityActive || state == domain.ActivityIdle
+}
+
+func withActivityOverlay(rec domain.SessionRecord, overlay map[domain.SessionID]domain.ActivityState) domain.SessionRecord {
+	state := overlay[rec.ID]
 	if !rec.IsTerminated && state != "" && (rec.Activity.State == domain.ActivityIdle ||
 		(rec.Activity.State == domain.ActivityActive && state.NeedsInput())) {
 		rec.Activity.State = state
 	}
 	return rec
+}
+
+// awaitingUserLister is the optional store read behind activityOverlay.
+type awaitingUserLister interface {
+	ListSessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error)
+}
+
+func (s *Service) sessionsAwaitingUser(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]bool {
+	lister, ok := s.store.(awaitingUserLister)
+	if !ok || len(ids) == 0 {
+		return nil
+	}
+	awaiting, err := lister.ListSessionsAwaitingUser(ctx, ids)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("list sessions awaiting the user", "err", err)
+		}
+		return nil
+	}
+	return awaiting
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.

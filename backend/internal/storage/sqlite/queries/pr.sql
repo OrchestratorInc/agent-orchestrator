@@ -7,10 +7,11 @@ INSERT INTO pr (
     provider_state, provider_mergeable, provider_merge_state_status, html_url,
     created_at_provider, updated_at_provider, merged_at_provider, closed_at_provider,
     metadata_hash, ci_hash, review_hash, observed_at, ci_observed_at, review_observed_at, review_partial,
-    head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_ci
+    head_from_fork, head_is_default_branch, merge_queue_required, merge_queue_entry, auto_inject_ci, auto_inject_conflicts
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     number = excluded.number,
     -- A successful merge is authoritative and irreversible. A poll that
@@ -83,10 +84,11 @@ ON CONFLICT (url) DO UPDATE SET
 -- name: UpsertLegacyPR :exec
 INSERT INTO pr (
     url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at,
-    is_draft, is_merged, is_closed, review_observed_at, review_partial, auto_inject_ci
+    is_draft, is_merged, is_closed, review_observed_at, review_partial, auto_inject_ci, auto_inject_conflicts
 )
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     number = excluded.number,
     -- Keep legacy writers from regressing the same irreversible transition.
@@ -239,8 +241,11 @@ SELECT last_nudge_signature FROM pr WHERE url = ?;
 -- name: UpdatePRLastNudgeSignature :exec
 UPDATE pr SET last_nudge_signature = ? WHERE url = ?;
 
--- name: SetPRAutoInjectCIBySession :exec
-UPDATE pr SET auto_inject_ci = ? WHERE session_id = ?;
+-- name: SetPRAutoFixBySession :exec
+UPDATE pr SET
+    auto_inject_ci = COALESCE(CAST(sqlc.narg(auto_inject_ci) AS BOOLEAN), auto_inject_ci),
+    auto_inject_conflicts = COALESCE(CAST(sqlc.narg(auto_inject_conflicts) AS BOOLEAN), auto_inject_conflicts)
+WHERE session_id = sqlc.arg(session_id);
 
 -- name: GetDisplayPRFactsBySession :one
 SELECT
@@ -360,6 +365,10 @@ SELECT
     pr.state_changed_at,
     pr.ci_observed_at,
     last_review.submitted_at AS last_review_at,
+    pr.title,
+    pr.additions,
+    pr.deletions,
+    pr.changed_files,
     EXISTS (
         SELECT 1
         FROM pr_comment
@@ -450,7 +459,21 @@ SELECT
           AND parent_project.archived_at IS NULL
         ORDER BY parent.updated_at DESC
         LIMIT 1
-    ), 0) AS INTEGER) AS stack_parent_number
+    ), 0) AS INTEGER) AS stack_parent_number,
+    -- An open PR's head-commit checks by where they stand.
+    CAST((
+        SELECT json_object(
+            'passed', COUNT(CASE WHEN pr_checks.status = 'passed' THEN 1 END),
+            'failed', COUNT(CASE WHEN pr_checks.status = 'failed' THEN 1 END),
+            'running', COUNT(CASE WHEN pr_checks.status IN ('unknown', 'queued', 'in_progress') THEN 1 END),
+            'skipped', COUNT(CASE WHEN pr_checks.status = 'skipped' THEN 1 END),
+            'cancelled', COUNT(CASE WHEN pr_checks.status = 'cancelled' THEN 1 END)
+        )
+        FROM pr_checks
+        WHERE pr.pr_state = 'open'
+          AND pr_checks.pr_url = pr.url
+          AND (pr.head_sha = '' OR pr_checks.commit_hash = '' OR pr_checks.commit_hash = pr.head_sha COLLATE NOCASE)
+    ) AS TEXT) AS head_checks
 FROM pr
 LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
     -- The newest review by provider submission time, so re-fetching a review
@@ -550,6 +573,10 @@ SELECT
     pr.state_changed_at,
     pr.ci_observed_at,
     last_review.submitted_at AS last_review_at,
+    pr.title,
+    pr.additions,
+    pr.deletions,
+    pr.changed_files,
     EXISTS (
         SELECT 1
         FROM pr_comment
@@ -641,7 +668,21 @@ SELECT
           AND parent_project.archived_at IS NULL
         ORDER BY parent.updated_at DESC
         LIMIT 1
-    ), 0) AS INTEGER) AS stack_parent_number
+    ), 0) AS INTEGER) AS stack_parent_number,
+    -- An open PR's head-commit checks by where they stand.
+    CAST((
+        SELECT json_object(
+            'passed', COUNT(CASE WHEN pr_checks.status = 'passed' THEN 1 END),
+            'failed', COUNT(CASE WHEN pr_checks.status = 'failed' THEN 1 END),
+            'running', COUNT(CASE WHEN pr_checks.status IN ('unknown', 'queued', 'in_progress') THEN 1 END),
+            'skipped', COUNT(CASE WHEN pr_checks.status = 'skipped' THEN 1 END),
+            'cancelled', COUNT(CASE WHEN pr_checks.status = 'cancelled' THEN 1 END)
+        )
+        FROM pr_checks
+        WHERE pr.pr_state = 'open'
+          AND pr_checks.pr_url = pr.url
+          AND (pr.head_sha = '' OR pr_checks.commit_hash = '' OR pr_checks.commit_hash = pr.head_sha COLLATE NOCASE)
+    ) AS TEXT) AS head_checks
 FROM pr
 JOIN wanted_session ON wanted_session.session_id = pr.session_id
 LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
@@ -659,14 +700,15 @@ LEFT JOIN pr_reviews last_review ON last_review.pr_url = pr.url
 ORDER BY pr.session_id, pr.updated_at DESC;
 
 -- name: ClaimPRForSession :exec
-INSERT INTO pr (url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at, auto_inject_ci)
+INSERT INTO pr (url, session_id, number, pr_state, review_decision, ci_state, mergeability, updated_at, state_changed_at, auto_inject_ci, auto_inject_conflicts)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
-    COALESCE((SELECT auto_inject_ci FROM sessions WHERE id = ?), TRUE))
+    COALESCE((SELECT s.auto_inject_ci FROM sessions AS s WHERE s.id = ?), TRUE),
+    COALESCE((SELECT c.auto_inject_conflicts FROM sessions AS c WHERE c.id = ?), TRUE))
 ON CONFLICT (url) DO UPDATE SET
     session_id = excluded.session_id,
-    -- The PR follows its new owner's "Automatically fix CI failures" switch,
-    -- not the previous owner's.
+    -- The PR follows its new owner's switches, not the previous owner's.
     auto_inject_ci = excluded.auto_inject_ci,
+    auto_inject_conflicts = excluded.auto_inject_conflicts,
     state_changed_at = CASE
         WHEN pr.pr_state != excluded.pr_state THEN excluded.updated_at
         WHEN pr.state_changed_at IS NULL THEN excluded.state_changed_at
@@ -682,6 +724,19 @@ SELECT pr.session_id, sessions.is_terminated
 FROM pr
 JOIN sessions ON sessions.id = pr.session_id
 WHERE pr.url = ?;
+-- name: CountRecentPRReviewUse :one
+-- Reviews an agent started do not count: they say nothing about what the user does.
+SELECT COUNT(*) AS prs, COUNT(reviewed.pr_url) AS reviewed
+FROM pr
+JOIN sessions ON sessions.id = pr.session_id
+LEFT JOIN (
+    SELECT DISTINCT review_run.pr_url FROM review_run
+    WHERE review_run.trigger_source IN ('manual', 'auto') AND review_run.created_at >= sqlc.arg(since)
+) AS reviewed ON reviewed.pr_url = pr.url
+WHERE sessions.kind = 'worker'
+  AND pr.url != sqlc.arg(except_url)
+  AND COALESCE(pr.created_at_provider, pr.updated_at) >= sqlc.arg(since);
+
 -- name: RecordWorkerPRUsage :exec
 -- While export is not allowed, every outcome observed (association, merge,
 -- close) is consumed here, so a later opt-in never exports the off interval.

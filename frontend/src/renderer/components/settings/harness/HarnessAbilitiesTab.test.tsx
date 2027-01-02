@@ -15,9 +15,11 @@ vi.mock("../../../lib/api-client", () => ({
 
 vi.mock("../../../lib/bridge", () => ({ aoBridge: { app: bridgeMocks } }));
 
-const settingsMocks = vi.hoisted(() => ({ update: vi.fn() }));
+const settingsMocks = vi.hoisted(() => ({ update: vi.fn(), updateHarness: vi.fn(async () => undefined), harnessDefaults: {} as Record<string, unknown> }));
 
 vi.mock("../../../hooks/useSettings", () => ({
+	useSettings: () => ({ settings: { harnessDefaults: settingsMocks.harnessDefaults } }),
+	useUpdateHarnessDefault: () => ({ update: settingsMocks.updateHarness, saving: false, error: undefined }),
 	useUpdateClaudeInChrome: () => ({ update: settingsMocks.update, saving: false, error: undefined }),
 }));
 
@@ -52,10 +54,30 @@ beforeEach(() => {
 	apiMocks.get.mockReset();
 	bridgeMocks.openExternal.mockReset();
 	settingsMocks.update.mockReset();
+	settingsMocks.updateHarness.mockClear();
+	settingsMocks.harnessDefaults = {};
 	useUiStore.setState({ settingsModal: null });
 });
 
 describe("Claude Code › Abilities", () => {
+	it("starts on Auto and saves the permissions new sessions start with", async () => {
+		daemon(base);
+		const view = renderSection();
+		const picker = screen.getByRole("button", { name: "Default permissions" });
+		expect(picker).toHaveTextContent("Auto");
+		await userEvent.click(picker);
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+			"Use Claude permissions", "Accept edits", "Auto", "Bypass permissions",
+		]);
+		await userEvent.click(screen.getByRole("menuitem", { name: "Bypass permissions" }));
+		expect(settingsMocks.updateHarness).toHaveBeenCalledWith({ agentId: "claude-code", permissions: "bypass-permissions" });
+
+		view.unmount();
+		settingsMocks.harnessDefaults = { "claude-code": { permissions: "bypass-permissions" } };
+		renderSection();
+		expect(screen.getByRole("button", { name: "Default permissions" })).toHaveTextContent("Bypass permissions");
+	});
+
 	it("says what Follow gives a chat, and links to the extension and each overriding project", async () => {
 		daemon({ ...base, progress: { open: 2, restarting: 0, restarted: 2 }, overrides: [{ projectId: "landing", name: "AO landing", on: true }] });
 		renderSection();

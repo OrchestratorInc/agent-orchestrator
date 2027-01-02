@@ -1,22 +1,38 @@
 ---
 title: Guides
-description: Current AO workflows for agents, parallel sessions, CI, reviews, projects, Chat, Terminal UI, and mobile.
+description: Start in the desktop app with a repository or a saved terminal session.
 ---
 
-These guides follow the current desktop workflow. The desktop app is the main place to manage Orchestrator; use the optional CLI for scripts and agent-driven tasks.
+<div className="docs-guide-directory not-prose">
 
 <Cards>
-	<Card title="Set up with your coding agent" description="Ask an agent to register your project and start its orchestrator." href="/guides/agent-setup" />
-	<Card title="Per-role agents" description="Choose different worker and orchestrator harnesses." href="/guides/per-role-agents" />
-	<Card title="Import existing sessions" description="Continue Claude Code, Codex, and other supported agent conversations from your terminal." href="/guides/import-sessions" />
-	<Card title="Parallel work" description="Run isolated sessions across issues and projects." href="/guides/parallel-issues" />
-	<Card title="CI recovery" description="See how failing checks reach the correct Chat or Terminal UI session." href="/guides/ci-recovery" />
-	<Card title="Review loop" description="Combine GitHub feedback with Orchestrator reviewer-agent runs." href="/guides/review-loop" />
-	<Card title="Handle CI and review feedback" description="Understand built-in deduplication, notifications, and mode-aware delivery." href="/guides/reactions" />
-	<Card title="Multi-project" description="Manage repositories, workspaces, and Scratch from one desktop." href="/guides/multi-project" />
-	<Card title="Cloud sessions" description="Create a remote project when your account has Cloud access." href="/guides/cloud" />
-	<Card title="Bring your own compute" description="Run Cloud sessions in your own compute provider account." href="/guides/byo-compute" />
-	<Card title="Move from Conductor" description="Save Conductor Cloud work before 13 November and set up your repositories in Orchestrator." href="/guides/migrate-from-conductor" />
+	<Card icon="bot" title="Set up your first project" description="Ask your agent to register a repository and start its orchestrator." href="/guides/agent-setup" />
+	<Card icon="terminal" title="Import a session" description="Continue a Claude Code or Codex chat with its saved history." href="/guides/import-sessions" />
 </Cards>
 
-Orchestrator sessions use **Chat** or the agent's **Terminal UI**. Compatible Claude Code and Codex sessions can switch between them without changing the session or worktree. The mobile app connects to the same sessions through **Connect Mobile**.
+## Projects and agents
+
+<Card title="Move from Conductor" description="Bring over repositories, settings, and chats." href="/guides/migrate-from-conductor" />
+<Card title="Manage multiple projects" description="Group related repositories in a workspace." href="/guides/multi-project" />
+<Card title="Choose agents by role" description="Set defaults for workers and orchestrators." href="/guides/per-role-agents" />
+
+## Sessions and files
+
+<Card title="Run tasks in parallel" description="Give each issue its own worker and branch." href="/guides/parallel-issues" />
+<Card title="Fork a session" description="Try another approach from an earlier turn." href="/guides/session-forks" />
+<Card title="Open a side chat" description="Ask a question without interrupting the worker." href="/guides/side-chats" />
+<Card title="Find artifacts" description="Open, restore, or share files from a session." href="/guides/artifacts" />
+
+## CI and code review
+
+<Card title="Trace a failed CI check" description="See which logs reach the worker on your PR." href="/guides/ci-recovery" />
+<Card title="Request a code review" description="Run a reviewer agent on a worker’s PR." href="/guides/review-loop" />
+<Card title="Control automatic fixes" description="Enable CI and review fixes separately." href="/guides/reactions" />
+
+## Cloud and mobile
+
+<Card title="Start a Cloud session" description="Run a remote worker if you have Cloud access." href="/guides/cloud" />
+<Card title="Bring your own compute" description="Use your provider account for Cloud sessions." href="/guides/byo-compute" />
+<Card title="Connect Mobile" description="Reach your desktop sessions from your phone." href="/configuration/remote-access" />
+
+</div>

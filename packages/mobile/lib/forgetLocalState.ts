@@ -7,6 +7,7 @@ import { hostMachineIdentity } from "./config";
 import { flushReviewPersistence } from "./files/reviewPersistence";
 import { forgetHostReviews } from "./files/reviewStore";
 import { LAST_ROUTE_KEY } from "./lastRoute";
+import { forgetMergeMethods } from "./prMergeMethod";
 import { forgetSentReviewComments } from "./reviewSent";
 import { forgetSpawnDraftFor } from "./spawnDraft";
 
@@ -39,6 +40,8 @@ export async function forgetMachineState(hostId: string): Promise<void> {
 		() => forgetSpawnDraftFor({ hostId }),
 		() => forgetSentReviewComments(hostId),
 		() => AsyncStorage.removeItem(LAST_ROUTE_KEY),
+		// The merge method picked per repository: repository names can be private.
+		() => forgetMergeMethods(),
 		// The reviews' removal reaches the phone before this resolves, not after a delay the app may not live through.
 		() => flushReviewPersistence(),
 	]);
@@ -54,6 +57,8 @@ export async function forgetAccountState(accountId: string): Promise<void> {
 		() => forgetSpawnDraftFor({ accountId }),
 		() => forgetSentReviewComments(CLOUD_HOST_ID),
 		() => AsyncStorage.removeItem(LAST_ROUTE_KEY),
+		// The merge method picked per repository: repository names can be private.
+		() => forgetMergeMethods(),
 		() => flushReviewPersistence(),
 	]);
 }

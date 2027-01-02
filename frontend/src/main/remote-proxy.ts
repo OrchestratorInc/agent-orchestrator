@@ -26,7 +26,7 @@ import { WebSocket, createWebSocketStream } from "ws";
 import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
 import { isUnreachableFetchError } from "./network-unreachable";
 import { previewCertificate } from "./preview-certificate";
-import { IncompatibleRemoteVersionError, readRemoteIdentity } from "./remote-request";
+import { IncompatibleRemoteVersionError, readRemoteIdentity, remoteUrl } from "./remote-request";
 import type { RemoteEntry } from "./remotes-store";
 
 // Loopback proxy fronting one remote AO daemon. It exists because the renderer
@@ -187,16 +187,14 @@ function equalsToken(candidate: string, token: string): boolean {
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING): Promise<ActiveProxy> {
+export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING, onHeard?: () => void): Promise<ActiveProxy> {
 	const token = randomBytes(16).toString("hex");
 	const corsHeaders: Record<string, string> = {
 		"access-control-allow-origin": rendererOrigin,
 		"access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 		vary: "origin",
 	};
-	const upstream = new URL(entry.url.includes("://") ? entry.url : `http://${entry.url}`);
-	if (!["http:", "https:"].includes(upstream.protocol) || upstream.username || upstream.password)
-		throw new Error("remote host must use an HTTP(S) URL without embedded credentials");
+	const upstream = remoteUrl(entry, "");
 	const secure = upstream.protocol === "https:";
 	// A preview's origin is stable per host, session and kind, and unguessable
 	// without the host's password: a dev-server restart or a reconnect keeps
@@ -417,6 +415,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			if (session.destroyed) return;
 			const quiet = session.socket.bytesRead === received;
 			received = session.socket.bytesRead;
+			if (!quiet && (tunneled.has(session) || !secure)) onHeard?.();
 			if (awaitingPong && quiet) return void session.destroy(new Error("upstream stopped answering pings"));
 			if (!awaitingPong) awaitingPong = session.ping(() => { awaitingPong = false; });
 		}, timing.pingMs);

@@ -109,7 +109,12 @@ export const connectorsApi = {
 };
 
 export function useConnectors() {
-	return useQuery({ queryKey: connectorsQueryKey, queryFn: connectorsApi.list, refetchInterval: 3000 });
+	return useQuery({
+		queryKey: connectorsQueryKey,
+		queryFn: connectorsApi.list,
+		refetchInterval: (query) =>
+			query.state.data?.some((c) => c.status === "unchecked" || c.status === "needs_signin") ? 5_000 : 30_000,
+	});
 }
 
 export function splitCommandLine(line: string): string[] {

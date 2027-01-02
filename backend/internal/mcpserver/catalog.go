@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 
@@ -17,7 +16,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
@@ -32,8 +30,12 @@ type catalogTool struct {
 	// alwaysLoad keeps Claude Code from hiding the tool until the agent searches for it.
 	alwaysLoad       bool
 	session, noToken bool
+	// backgroundCI lists the tool only while Background CI is on.
+	backgroundCI bool
 	// ownSubagent lets the tool act on a subagent this session started, in any permission mode but plan.
-	ownSubagent   func(args map[string]any) bool
+	ownSubagent func(args map[string]any) bool
+	// projectWorker lets an orchestrator do the same to a worker of its project.
+	projectWorker bool
 	gate          func(*server, context.Context) error
 	props         map[string]any
 	required      []string
@@ -78,9 +80,9 @@ func (t catalogTool) definition() *mcp.Tool {
 // addCatalogTools lists the catalog tools. The SDK passes their arguments
 // through unchecked; callCatalog validates them against props itself.
 func (s *server) addCatalogTools() {
-	inSession, withToken := callerSession() != "", agentToken() != ""
+	inSession, withToken := s.cfg.callerSession() != "", s.cfg.agentToken() != ""
 	for _, t := range catalog {
-		if t.session && !inSession || t.noToken && withToken {
+		if t.session && !inSession || t.noToken && withToken || t.backgroundCI && !s.cfg.BackgroundCI {
 			continue
 		}
 		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -102,6 +104,16 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	}
 	if args == nil {
 		args = map[string]any{}
+	}
+	var unsupported string
+	switch t.name {
+	case "session_spawn", "subagent_start", "session_switch", "session_restore", "review_trigger", "automation_create", "automation_update":
+		for _, name := range []string{"agent", "harness", "model", "effort", "reasoningEffort", "account", "accountId", "agentAccountId"} {
+			if value := args[name]; value != nil && value != "" && t.props[name] == nil {
+				unsupported = name
+				break
+			}
+		}
 	}
 	for name, value := range args {
 		prop, declared := t.props[name].(map[string]any)
@@ -146,8 +158,11 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 			return mcpToolError(errors.Errorf("%s is required", name))
 		}
 	}
-	if t.notSelf && args["sessionId"] == callerSession() {
+	if t.notSelf && args["sessionId"] == s.cfg.callerSession() {
 		return mcpToolError(errors.New("sessionId is this session; this tool acts on another session"))
+	}
+	if unsupported != "" {
+		return mcpToolError(errors.Errorf("%s does not take %s. Check the tool's input fields before retrying", t.name, unsupported))
 	}
 	if t.act && !t.ungated {
 		gate := (*server).requireFullAccess
@@ -189,7 +204,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 }
 
 func (s *server) actsOnOwnSubagent(ctx context.Context, t catalogTool, args map[string]any) bool {
-	id, caller := stringArg(args, "sessionId"), callerSession()
+	id, caller := stringArg(args, "sessionId"), s.cfg.callerSession()
 	if t.ownSubagent == nil || !t.ownSubagent(args) || id == "" || caller == "" {
 		return false
 	}
@@ -197,10 +212,19 @@ func (s *server) actsOnOwnSubagent(ctx context.Context, t catalogTool, args map[
 		Session struct {
 			Kind            string `json:"kind"`
 			ParentSessionID string `json:"parentSessionId"`
+			StartedByUser   bool   `json:"startedByUser"`
+			ProjectID       string `json:"projectId"`
 		} `json:"session"`
 	}
-	err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &target)
-	return err == nil && target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &target); err != nil {
+		return false
+	}
+	if t.projectWorker && target.Session.Kind == string(domain.KindWorker) && target.Session.ProjectID != "" {
+		worker := target.Session
+		err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, ""), nil, &target)
+		return err == nil && target.Session.Kind == string(domain.KindOrchestrator) && target.Session.ProjectID == worker.ProjectID
+	}
+	return target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller && !target.Session.StartedByUser
 }
 
 type callerSettings struct {
@@ -212,9 +236,9 @@ type callerSettings struct {
 }
 
 func (s *server) callerSettings(ctx context.Context) (settings callerSettings, session bool, err error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	if caller == "" {
-		if agentToken() != "" {
+		if s.cfg.agentToken() != "" {
 			return callerSettings{}, false, nil
 		}
 		return callerSettings{}, false, errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
@@ -227,9 +251,6 @@ func (s *server) callerSettings(ctx context.Context) (settings callerSettings, s
 
 // requireSpawn lets any session that is not planning start another: the daemon holds the new one to this one's permission mode.
 func (s *server) requireSpawn(ctx context.Context) error {
-	if os.Getenv(sessionenv.EnvBotID) != "" {
-		return s.requireFullAccess(ctx)
-	}
 	conversation, session, err := s.callerSettings(ctx)
 	if err == nil && session && conversation.Settings.PlanMode {
 		return errPlanMode
@@ -244,8 +265,12 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err != nil || !session {
 		return err
 	}
-	// Codex's default is full access, and the mode picker shows it as such.
-	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
+	harness := domain.AgentHarness(conversation.Harness)
+	mode := conversation.Settings.ApprovalMode
+	// Codex's default is full access, and agy chats run ACP yolo for auto.
+	fullAccess := string(domain.PortablePermissionMode(harness, domain.PermissionMode(mode))) == fullAccessMode ||
+		(harness == domain.HarnessAgy && domain.PermissionMode(mode) == domain.PermissionModeAuto)
+	if !fullAccess {
 		if mode == "" {
 			mode = "not set"
 		}
@@ -259,9 +284,9 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 }
 
 func (r routeTool) call(ctx context.Context, s *server, args map[string]any) (any, error) {
-	caller := callerSession()
+	caller := s.cfg.callerSession()
 	path := r.path
-	for _, name := range []string{"sessionId", "requestId", "automationId", "agent"} {
+	for _, name := range []string{"sessionId", "requestId", "automationId", "agent", "subscriptionId"} {
 		placeholder := "{" + name + "}"
 		if !strings.Contains(path, placeholder) {
 			continue
@@ -350,7 +375,7 @@ func each(value any, pick func(map[string]any) map[string]any) []any {
 }
 
 func sessionSummary(session map[string]any) map[string]any {
-	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
+	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "modelPending", "effort", "projectId", "branch",
 		"isTerminated", "provisionState", "provisionError", "lastTurnError", "lastEventAt")
 	if readiness, _ := session["statusReadiness"].(string); readiness != "" && readiness != "ready" {
 		out["statusReadiness"] = readiness
@@ -476,6 +501,11 @@ func ownSession(t catalogTool) catalogTool {
 	return t
 }
 
+func whileBackgroundCI(t catalogTool) catalogTool {
+	t.alwaysLoad, t.backgroundCI = true, true
+	return t
+}
+
 func otherSession(t catalogTool) catalogTool {
 	t.notSelf = true
 	return t
@@ -501,9 +531,33 @@ func encodeResult(result any) ([]byte, error) {
 	return bytes.TrimSpace(buffer.Bytes()), nil
 }
 
+func sessionSendBody(caller string, args map[string]any) map[string]any {
+	// This route adds no header, so a typed one is all that names the sender to a terminal agent: keep exactly one.
+	message, _ := args["message"].(string)
+	if rest := domain.WithoutSenderHeader(message, caller); rest != message {
+		args["message"] = "[from " + caller + "] " + rest
+	}
+	return map[string]any{"senderSessionId": caller}
+}
+
 func reviewTriggerBody(caller string, args map[string]any) map[string]any {
 	rerun, _ := args["rerun"].(bool)
-	return map[string]any{"requesterSessionId": caller, "source": "agent", "rejectReviewedHead": !rerun, "enableAutoInject": true}
+	body := map[string]any{"requesterSessionId": caller, "source": "agent", "rejectReviewedHead": !rerun, "enableAutoInject": true}
+	config := map[string]any{}
+	for _, key := range []string{"model", "effort"} {
+		if value, ok := args[key]; ok {
+			config[key] = value
+			delete(args, key)
+		}
+	}
+	if len(config) > 0 {
+		body["agentConfig"] = config
+	}
+	if agent, ok := args["agent"]; ok {
+		body["harness"] = agent
+		delete(args, "agent")
+	}
+	return body
 }
 
 var catalog = []catalogTool{
@@ -672,29 +726,30 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings. " +
-			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
+			"The project, agent and model default to this session's project and that project's settings.",
 		props: map[string]any{
-			"prompt":      stringProp("The task, as a complete brief."),
-			"projectId":   stringProp("Project id. Defaults to this session's project."),
-			"kind":        enumProp("Defaults to worker.", "worker", "orchestrator"),
-			"harness":     stringProp("Agent id from capabilities. Defaults to the project's agent for the kind."),
-			"model":       stringProp("Model id from agent_models."),
-			"effort":      stringProp("Reasoning effort, when the agent has one."),
-			"mode":        enumProp("Interface. Defaults to the project's setting.", "chat", "tui"),
-			"branch":      stringProp("Branch name for the session."),
-			"baseBranch":  stringProp("Branch to start from. Defaults to the project's default branch."),
-			"displayName": stringProp("Name shown in the sidebar."),
-			"requestId":   requestIDProp,
+			"prompt":           stringProp("The task, as a complete brief."),
+			"projectId":        stringProp("Project id. Defaults to this session's project."),
+			"kind":             enumProp("Defaults to worker.", "worker", "orchestrator"),
+			"harness":          stringProp("Agent id from capabilities. Defaults to the project's agent for the kind."),
+			"model":            stringProp("Model id from agent_models."),
+			"effort":           stringProp("Reasoning effort, when the agent has one."),
+			"mode":             enumProp("Interface. Defaults to the project's setting.", "chat", "tui"),
+			"branch":           stringProp("Branch name for the session."),
+			"baseBranch":       stringProp("Branch to start from. Defaults to the project's default branch."),
+			"displayName":      stringProp("Name shown in the sidebar."),
+			"folder":           stringProp("A worker's sidebar folder, by name or id, from ao folder list. A new name makes the folder."),
+			"browserTemporary": map[string]any{"type": "boolean", "description": "true starts its browser signed out and separate from every other session, for example to test as a second customer. Omit it when the task needs the user's sign-ins."},
+			"requestId":        requestIDProp,
 		},
 		required: []string{"prompt"},
 		call:     callSessionSpawn,
 	},
-	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent. The agent reads it as its next instruction.", true,
+	onSubagents(otherSession(routed("session_send", "Send a message to a session", "Sends a message to another session's agent on this machine. The agent reads it as its next instruction. For a session on another of the user's machines, run ao send --host instead.", true,
 		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }}))),
+			body: sessionSendBody}))),
 	destructive(onSubagents(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"})))),
@@ -719,19 +774,22 @@ var catalog = []catalogTool{
 		required: []string{"sessionId"},
 		call:     callSessionFork,
 	},
-	otherSession(routed("session_switch", "Switch a session's agent", "Moves a session to another coding agent. The conversation continues there.", true,
-		map[string]any{
+	{
+		name: "session_switch", title: "Switch a session's agent", act: true, notSelf: true,
+		desc: "Moves a session to another coding agent. The conversation continues there.",
+		props: map[string]any{
 			"sessionId": otherSessionProp,
 			"harness":   stringProp("Agent id to switch to. It must differ from the session's current agent."),
 			"model":     stringProp("Model id for the new agent."),
 			"effort":    stringProp("Reasoning effort for the new agent."),
-		}, []string{"sessionId", "harness"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/provider-switch", rename: map[string]string{"harness": "targetHarness"},
-			pick: func(m map[string]any) any { return keep(m, "status", "warnings", "settingsUpdated", "stoppedTurn") }})),
+		},
+		required: []string{"sessionId", "harness"},
+		call:     callSessionSwitch,
+	},
 	{
 		name: "pending_respond", title: "Answer a pending request", act: true, notSelf: true,
 		desc: "Answers an approval or a question from pending_list. For an approval, give one of its decision ids. " +
-			"For a question, give action accept with content, or decline.",
+			"For a question, give action accept with content, or decline. Only the user answers whether to review a pull request.",
 		props: map[string]any{
 			"sessionId":  otherSessionProp,
 			"requestId":  stringProp("requestId from pending_list."),
@@ -739,7 +797,8 @@ var catalog = []catalogTool{
 			"action":     enumProp("For a question.", "accept", "decline", "cancel"),
 			"content":    map[string]any{"type": "object", "description": "For a question with action accept: the answer, in the shape its schema asks for."},
 		},
-		required: []string{"sessionId", "requestId"},
+		required:      []string{"sessionId", "requestId"},
+		projectWorker: true,
 		// Approvals keep needing full access.
 		ownSubagent: func(args map[string]any) bool { return stringArg(args, "decisionId") == "" },
 		call:        callPendingRespond,
@@ -761,11 +820,48 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/pr/claim",
 			body: func(string, map[string]any) map[string]any { return map[string]any{"allowTakeover": false} },
 			pick: func(m map[string]any) any { return keep(m, "ok", "sessionId", "branchChanged", "takenOverFrom") }})),
+	whileBackgroundCI(ownSession(routed("pr_watch", "Watch a pull request for events",
+		"Subscribes this session to Orchestrator's background PR watcher for one or more events, then returns immediately. "+
+			"Do not poll, sleep, or run gh pr checks --watch: call this and end your turn, and Orchestrator will wake you when the event occurs. "+
+			"Prefer ci_finished when waiting on CI so you wake on pass, fail, or no checks. "+
+			"Events: ci_finished, ci_passed, ci_failed, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, merged, closed.", true,
+		map[string]any{
+			"events": map[string]any{
+				"type":     "array",
+				"minItems": 1,
+				"items": map[string]any{
+					"type": "string",
+					"enum": []string{
+						"ci_passed", "ci_failed", "ci_finished",
+						"approved", "changes_requested", "review_comment",
+						"merge_conflict", "ready_to_merge", "new_commits",
+						"merged", "closed",
+					},
+				},
+				"description": "One or more PR events that should wake this session.",
+			},
+			"pr":      stringProp("Pull request number or URL. Defaults to this session's only open PR."),
+			"note":    stringProp("Short reminder of what to do when woken (e.g. \"Report green CI to the user\" or \"Merge once green\")."),
+			"headSha": stringProp("Commit SHA to wait for on CI/readiness events. Auto-detected from the pushed branch when omitted."),
+		}, []string{"events"},
+		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/pr/subscriptions"}))),
+	ownSession(routed("pr_watch_list", "List pull request event watches",
+		"Lists this session's PR event subscriptions on Orchestrator's background watcher.", false,
+		map[string]any{"all": map[string]any{"type": "boolean", "description": "Include fired and canceled watches."}}, nil,
+		routeTool{method: http.MethodGet, path: "sessions/{sessionId}/pr/subscriptions", query: []string{"all"}})),
+	ownSession(routed("pr_watch_cancel", "Cancel a pull request event watch",
+		"Cancels an active PR event subscription for this session.", true,
+		map[string]any{"subscriptionId": stringProp("Subscription id from pr_watch or pr_watch_list.")}, []string{"subscriptionId"},
+		routeTool{method: http.MethodDelete, path: "sessions/{sessionId}/pr/subscriptions/{subscriptionId}"})),
 	routed("review_trigger", "Start a code review", "Starts Orchestrator's code reviewer on a worker session's pull request.", true,
 		map[string]any{
-			"sessionId": sessionProp,
-			"rerun":     map[string]any{"type": "boolean", "description": "Review the same commit again."},
-			"prUrl":     stringProp("URL of the pull request to review, when Orchestrator does not track it yet."),
+			"sessionId":    sessionProp,
+			"rerun":        map[string]any{"type": "boolean", "description": "Review the same commit again."},
+			"prUrl":        stringProp("URL of the one pull request to review. Without it, every open pull request of the session is reviewed."),
+			"agent":        stringProp("Reviewer agent for this review only, for example codex."),
+			"model":        stringProp("Model id from agent_models, for this review only. It is used exactly or the call fails."),
+			"effort":       stringProp("Reasoning effort for this review only."),
+			"instructions": stringProp("What this review should focus on. The reviewer answers each area with a conclusion or says it could not verify it."),
 		}, nil,
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/reviews/trigger", body: reviewTriggerBody,
 			pick: func(m map[string]any) any { return keep(m, "created", "reviews", "runs") }}),
@@ -801,11 +897,15 @@ var catalog = []catalogTool{
 		routeTool{method: http.MethodPatch, path: "automations/{automationId}"})),
 	{
 		name: "report", title: "Report progress", act: true, ungated: true, session: true,
-		desc: "Records this worker's progress for the project's orchestrator: a checkpoint, a need for input, a blocker, or completion.",
+		desc: "Records a report for this worker's orchestrator. Under Orchestrator V2 use done (finished), blocked (a question, or cannot proceed) " +
+			"or waiting (idle on purpose, such as for CI), each with a note; checkpoints and free-form messages are refused there. " +
+			"Elsewhere checkpoint, needs_input, stuck and done also work.",
 		props: map[string]any{
-			"state":   enumProp("What kind of report this is.", "checkpoint", "needs_input", "stuck", "done"),
-			"note":    stringProp("What happened, in one or two sentences."),
-			"message": stringProp("A free-form message for the orchestrator."),
+			"state":      enumProp("What kind of report this is.", "done", "blocked", "waiting", "checkpoint", "needs_input", "stuck"),
+			"note":       stringProp("What happened, in one or two sentences."),
+			"message":    stringProp("A free-form message for the orchestrator. Not taken under Orchestrator V2."),
+			"waitingFor": stringProp("With waiting under Orchestrator V2: how long the wait should take, such as 30m (1m to 24h)."),
+			"followUpId": stringProp("Id of the orchestrator's follow-up this report answers; the report closes it."),
 		},
 		required: []string{"state"},
 		call:     callReport,

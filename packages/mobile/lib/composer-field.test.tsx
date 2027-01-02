@@ -7,7 +7,7 @@ vi.mock("react-native", async () => {
 	const React = await import("react");
 	class TextInput extends React.Component<Record<string, unknown>> {
 		setSelection = fixtures.setSelection;
-		render() { return React.createElement("TextInput", this.props); }
+		override render() { return React.createElement("TextInput", this.props); }
 	}
 	return { TextInput };
 });

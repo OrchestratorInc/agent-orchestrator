@@ -11,6 +11,8 @@ import {
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
+import { SidebarToastProvider, SidebarToastSlot } from "./SidebarToastSlot";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
 import { clearMentionFocus, peekMentionFocus } from "../lib/cloud-mention-open";
 import { peekOpenAside, resetOpenAsides } from "../lib/cloud-asides";
@@ -146,7 +148,7 @@ function cloudNotificationsResult(items: CloudCpNotification[]) {
 
 const emptyCloudResult = cloudNotificationsResult([]);
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock() }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigateMock, useParams: () => paramsMock(), useSearch: () => ({}) }));
 
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useClearAllNotificationsMutation: () => ({ isPending: false, mutateAsync: clearAllMock }),
@@ -167,6 +169,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => workspaceQueryMock(),
 	useRemoteWorkspaces: () => ({ data: [], failedHostIds: [], loadedProjectHostIds: [], loadedSessionHostIds: [], refetch: vi.fn() }),
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	cloudSessionsQueryKey: ["cloud-sessions"],
+	cachedRemoteWorkspaces: () => undefined,
 }));
 
 vi.mock("../lib/notifications", async (importOriginal) => ({
@@ -179,11 +184,12 @@ vi.mock("../lib/notifications", async (importOriginal) => ({
 
 function renderNotificationCenter(
 	queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+	placement?: "topbar" | "footer" | "rail",
 ) {
 	return render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<NotificationCenter />
+				<NotificationCenter placement={placement} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -253,7 +259,7 @@ beforeEach(() => {
 	cloudNotificationsMock.mockReset().mockReturnValue(emptyCloudResult);
 	connectMock.mockReset();
 	paramsMock.mockReset().mockReturnValue({});
-	useUiStore.setState({ visibleTerminalKindBySession: {} });
+	useUiStore.setState({ visibleTerminalKindBySession: {}, developerMode: false, notificationsRevamp: false });
 	useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	fetchNextPageMock.mockReset().mockResolvedValue(undefined);
 	markAllMock.mockReset().mockResolvedValue(0);
@@ -283,53 +289,58 @@ beforeEach(() => {
 	vi.spyOn(window, "open").mockImplementation(() => null);
 });
 
-// The runtime tells the transport which session the user is actually watching.
-// Being on the session route is not enough: the pane shows one terminal at a
-// time, so a shell or reviewer tab hides the agent while the URL is unchanged.
+// The runtime tells the transport which session is open, so only that one stays quiet while AO has focus.
 describe("NotificationRuntime", () => {
-	function renderRuntime() {
+	function renderRuntime(seed?: (queryClient: QueryClient) => void) {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		seed?.(queryClient);
 		render(
 			<QueryClientProvider client={queryClient}>
 				<NotificationRuntime />
 			</QueryClientProvider>,
 		);
-		return connectMock.mock.calls[0][1] as () => string | undefined;
+		return connectMock.mock.calls[0][1] as (sessionId: string) => boolean;
 	}
 
-	it("reports the session while its agent terminal is the one on screen", () => {
+	it("counts the session whose page is open, whichever tab shows, and no other", () => {
 		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-
-		expect(renderRuntime()()).toBe("sess-1");
-	});
-
-	it.each(["shell", "reviewer"] as const)("reports nothing while a %s terminal covers the agent", (kind) => {
-		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": kind } });
-
-		expect(renderRuntime()()).toBeUndefined();
-	});
-
-	it("reports nothing off a session route", () => {
-		paramsMock.mockReturnValue({});
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-
-		expect(renderRuntime()()).toBeUndefined();
-	});
-
-	// The transport connects once and outlives navigation, so the getter has to
-	// read live state rather than close over the value it was created with.
-	it("tracks tab switches without reconnecting the stream", () => {
-		paramsMock.mockReturnValue({ sessionId: "sess-1" });
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-		const getVisibleAgentSessionId = renderRuntime();
-
 		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "shell" } });
-		expect(getVisibleAgentSessionId()).toBeUndefined();
+		const isSessionOpen = renderRuntime();
 
-		useUiStore.setState({ visibleTerminalKindBySession: { "sess-1": "worker" } });
-		expect(getVisibleAgentSessionId()).toBe("sess-1");
+		expect(isSessionOpen("sess-1")).toBe(true);
+		expect(isSessionOpen("sess-2")).toBe(false);
+	});
+
+	it("counts nothing while Settings covers the session, or off a session route", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		useUiStore.setState({ settingsModal: { scope: "global" } as never });
+		expect(renderRuntime()("sess-1")).toBe(false);
+		useUiStore.setState({ settingsModal: null });
+
+		connectMock.mockReset();
+		paramsMock.mockReturnValue({});
+		expect(renderRuntime()("sess-1")).toBe(false);
+	});
+
+	it("counts an orchestrator's own sessions on its page, not its workers", () => {
+		paramsMock.mockReturnValue({ orchestratorId: "proj-1" });
+		const isSessionOpen = renderRuntime((queryClient) => queryClient.setQueryData(["workspaces"], [{
+			id: "proj-1",
+			sessions: [{ id: "orch-1", kind: "orchestrator" }, { id: "sess-1", kind: "worker" }],
+		}]));
+
+		expect(isSessionOpen("orch-1")).toBe(true);
+		expect(isSessionOpen("sess-1")).toBe(false);
+	});
+
+	it("reads the current route without reconnecting the stream", () => {
+		paramsMock.mockReturnValue({ sessionId: "sess-1" });
+		const isSessionOpen = renderRuntime();
+
+		useUiStore.setState({ settingsModal: { scope: "global" } as never });
+		expect(isSessionOpen("sess-1")).toBe(false);
+		useUiStore.setState({ settingsModal: null });
+		expect(isSessionOpen("sess-1")).toBe(true);
 		expect(connectMock).toHaveBeenCalledTimes(1);
 	});
 });
@@ -347,7 +358,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		const trigger = screen.getByRole("button", { name: /unread notifications/ });
 		const bell = trigger.querySelector("svg");
-		const badge = trigger.querySelector("span:not([data-nav-row-highlight])");
+		const badge = trigger.querySelector("span:not([data-nav-row-highlight]):not([data-bell-ring])");
 
 		expect(bell?.classList.contains("size-icon-md")).toBe(true);
 		expect(badge?.classList.contains("h-3")).toBe(true);
@@ -738,7 +749,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("shows the empty state when the all list loaded with nothing", async () => {
@@ -749,7 +760,8 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="notifications"]')).not.toBeNull();
 		expect(screen.getByRole("button", { name: "Clear all" })).toBeDisabled();
 	});
 
@@ -762,7 +774,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("keeps the confirmed empty state when a background refresh fails after clear", async () => {
@@ -779,7 +791,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter(queryClient);
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
 		expect(screen.queryByText("Could not load notifications.")).not.toBeInTheDocument();
 	});
 
@@ -791,6 +803,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { inputNotification: { sessionId: "sess-1", nonce: expect.any(String) } },
 		});
 	});
 
@@ -886,6 +899,7 @@ describe("NotificationCenter", () => {
 		expect(navigateMock).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-1" },
+			state: { inputNotification: { sessionId: "sess-1", nonce: expect.any(String) } },
 		});
 	});
 
@@ -1315,7 +1329,7 @@ describe("NotificationCenter with notification preferences", () => {
 		mute({ mutedSources: ["local", "cloud"] });
 		renderNotificationCenter();
 		await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
-		await screen.findByText("No notifications yet.");
+		await screen.findByText("No notifications yet");
 
 		await userEvent.click(screen.getByRole("button", { name: "Clear all" }));
 		expect(clearAllMock).toHaveBeenCalledTimes(1);
@@ -1333,7 +1347,7 @@ describe("NotificationCenter with notification preferences", () => {
 		await screen.findByRole("dialog", { name: "Notifications" });
 
 		await waitFor(() => expect(fetchNextPageMock).toHaveBeenCalledTimes(1));
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 		expect(screen.getByRole("list")).toBeInTheDocument();
 	});
 
@@ -1629,5 +1643,163 @@ describe("NotificationCenter aside reply rows", () => {
 		await userEvent.click(screen.getByText("Chen Li mentioned you"));
 		expect(peekOpenAside("csess-guest")?.asideId).toBe("aside-1");
 		expect(peekMentionFocus()).toMatchObject({ kind: "mention", asideId: "aside-1" });
+	});
+});
+
+it.each([false, true])("shows a cloud on the row of a Cloud-started session only (revamp: %s)", async (revamp) => {
+	useUiStore.setState({ developerMode: revamp, notificationsRevamp: revamp });
+	const message = (id: string, sessionId: string, title: string) => ({ ...allNotifications[0], id, sessionId, target: { kind: "session", sessionId }, title, type: "orchestrator_message" }) as NotificationDTO;
+	const page = notificationQueryResult("all");
+	page.data.pages[0]!.notifications = [message("cloud", "sess-1", "Nightly triage started Checkout from Cloud"), message("told", "sess-2", "Acme needs your input")];
+	notificationQueryMock.mockReturnValue(page);
+	workspaceQueryMock.mockReturnValue({ ...workspaceQueryMock(), data: [{ id: "proj-1", name: "acme/app", sessions: [
+		{ id: "sess-1", isTerminated: true, status: "terminated", title: "Checkout", cloudOrigin: { sessionId: "c1", name: "n", projectName: "acme" } },
+		{ id: "sess-2", isTerminated: false, status: "working", title: "Orchestrator" },
+	] }] });
+	renderNotificationCenter();
+	await clickOpen();
+
+	const cloud = rowOf("Nightly triage started Checkout from Cloud").querySelector(".icon-cloud-filled");
+	expect(cloud).toHaveAttribute("aria-hidden", "true");
+	expect(cloud?.parentElement).toHaveClass("text-muted-foreground");
+	expect(rowOf("Acme needs your input").querySelector(".icon-cloud-filled")).toBeNull();
+	expect(rowOf("Acme needs your input").querySelector(".icon-message-square")).not.toBeNull();
+});
+
+describe("NotificationCenter with the Notifications revamp", () => {
+	beforeEach(() => useUiStore.setState({ developerMode: true, notificationsRevamp: true }));
+
+	it("toggles a resizable sidebar section and keeps its height independent of Orchestrators", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const originalHeight = useSidebarViewStore.getState().orchestratorsHeight;
+		render(
+			<QueryClientProvider client={client}>
+				<TooltipProvider>
+					<SidebarToastProvider>
+						<aside><SidebarToastSlot /></aside>
+						<NotificationCenter placement="footer" />
+					</SidebarToastProvider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const trigger = screen.getByRole("button", { name: /unread notifications/ });
+		const region = () => screen.queryByRole("region", { name: "Notifications" });
+		expect(region()).toBeNull();
+		await userEvent.click(trigger);
+		const panel = screen.getByRole("region", { name: "Notifications" });
+		expect(screen.getByRole("complementary")).toContainElement(panel);
+		expect(screen.queryByRole("dialog", { name: "Notifications" })).toBeNull();
+		expect(within(panel).getByText("Checkout flow needs input")).toBeInTheDocument();
+		vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 240, 180));
+		const divider = within(panel).getByRole("separator");
+		fireEvent.pointerDown(divider, { button: 0, clientY: 400, pointerId: 1 });
+		fireEvent.pointerMove(divider, { clientY: 350, pointerId: 1 });
+		fireEvent.pointerUp(divider, { pointerId: 1 });
+		expect(panel.style.height).toBe("230px");
+		expect(useSidebarViewStore.getState().orchestratorsHeight).toBe(originalHeight);
+		await userEvent.click(trigger);
+		expect(region()).toBeNull();
+		await userEvent.click(trigger);
+		expect(region()?.style.height).toBe("230px");
+		const resetDivider = screen.getByRole("separator", { name: "Notifications" });
+		vi.spyOn(region()!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 400, 240, 180));
+		fireEvent.doubleClick(resetDivider);
+		expect(resetDivider).toHaveAttribute("aria-valuenow", "180");
+		expect(region()?.style.height).toBe("");
+	});
+
+	it.each(["footer", "rail"] as const)("opens the panel from the sidebar %s", async (placement) => {
+		renderNotificationCenter(undefined, placement);
+		expect(screen.getByRole("button", { name: /unread notifications/ })).toHaveAttribute("data-telemetry-id", "sidebar.notifications");
+
+		await clickOpen();
+
+		expect(screen.getByRole("dialog", { name: "Notifications" })).toBeInTheDocument();
+	});
+
+	it("keeps the footer bell highlighted while its panel is open", async () => {
+		renderNotificationCenter(undefined, "footer");
+		const trigger = screen.getByRole("button", { name: /unread notifications/ });
+		expect(trigger).not.toHaveAttribute("data-active");
+
+		await clickOpen();
+
+		expect(trigger).toHaveAttribute("data-active", "true");
+	});
+
+	it("marks an unread row with a dot after its time", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(rowOf("Checkout flow needs input").querySelector("[data-unread-dot]")).not.toBeNull();
+		expect(rowOf("Docs sweep needs input").querySelector("[data-unread-dot]")).toBeNull();
+	});
+
+	it("shows the PR title over one line with its state and project", async () => {
+		renderNotificationCenter();
+		await clickOpen();
+
+		const title = screen.getByLabelText("Fix checkout totals · PR #67");
+		const row = title.closest('[role="listitem"]');
+		expect(row).not.toBeNull();
+		expect(row).toHaveTextContent("Ready to merge · acme/app");
+		expect(row).not.toHaveTextContent("Checkout flow");
+	});
+
+	it("drops the stock body of a legacy ready notification", async () => {
+		const legacyReady = {
+			...allNotifications[0],
+			title: "Checkout flow is ready to merge",
+			body: "CI passed with no blocking review feedback.",
+		};
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: {
+				pageParams: [""],
+				pages: [
+					{
+						notifications: [legacyReady],
+						unreadCount: 1,
+						unresolvedCount: 1,
+					},
+				],
+			},
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.getByLabelText("PR #67 is ready to merge")).toBeInTheDocument();
+		expect(screen.queryByText(/CI passed/)).not.toBeInTheDocument();
+		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
+	});
+
+	it.each([
+		["needs_input", "api-retries needs your input", "Your agent is waiting on you to continue.", null],
+		["pr_merged", "PR #12 merged", "Retry failed webhooks is now on main.", "Retry failed webhooks"],
+		["pr_closed_unmerged", "PR #12 closed", "Retry failed webhooks was closed without merging. Reopen it if this wasn't intended.", "Retry failed webhooks"],
+		["review_completed", "Review complete for PR #12", "Orchestrator finished reviewing this pull request and approved it.", "Approved"],
+		["ready_to_merge", "Retry failed webhooks · PR #12", "CI passed with no blocking review feedback.", "Ready to merge"],
+	] as const)("keeps only what the %s body adds to its title", async (type, title, body, detail) => {
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: {
+				pageParams: [""],
+				pages: [{ notifications: [{ ...allNotifications[0], type, title, body }], unreadCount: 1, unresolvedCount: 1 }],
+			},
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.queryByText(body)).not.toBeInTheDocument();
+		if (detail) expect(screen.getByText(detail)).toBeInTheDocument();
+	});
+
+	it("draws the earlier panel and rows with the switch off", async () => {
+		useUiStore.setState({ notificationsRevamp: false });
+		renderNotificationCenter();
+		await clickOpen();
+
+		expect(screen.getByRole("dialog", { name: "Notifications" })).not.toHaveAttribute("data-notifications-panel");
+		expect(rowOf("Checkout flow needs input").querySelector("[data-unread-dot]")).toBeNull();
 	});
 });

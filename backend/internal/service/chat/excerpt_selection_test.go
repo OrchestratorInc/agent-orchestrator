@@ -23,6 +23,8 @@ func TestSourceContainsExcerptSelection(t *testing.T) {
 		{"literal code entity", "Use `&quot;hello&quot;` now.", "&quot;hello&quot;", true},
 		{"escaped raw HTML", "Use <b>bold</b> text.", "<b>bold</b> text", true},
 		{"block raw HTML", "<div>\nhello\n</div>", "<div>\nhello\n</div>", true},
+		{"inline br line break", "| Notes |\n| --- |\n| first<br>second |", "first\nsecond", true},
+		{"native inline br stays literal", "| Notes |\n| --- |\n| first<br>second |", "first<br>second", true},
 		{"ordinary quotes", `He said "hello" and it's fine.`, `"hello" and it's`, true},
 		{"inline boundary", "First **important** and *useful* point.", "important and useful", true},
 		{"line boundary", "First **important** line.\nNext line.", "line.\nNext", true},

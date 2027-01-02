@@ -50,6 +50,8 @@ describe("forgetting what the app kept across being closed", () => {
 		store.items.set(boardKey("host.machine-b"), "{}");
 		store.items.set(SPAWN_DRAFT_KEY, draft({ hostId: "machine-a", accountId: null }));
 		store.items.set(LAST_ROUTE_KEY, JSON.stringify({ href: "/session/s1?hostId=machine-a", leftAt: 1 }));
+		// Repository names, which can be private, kept with the merge method picked for each.
+		store.items.set("ao.prMergeMethod", JSON.stringify({ "acme/private": "rebase" }));
 		addReviewComment(reviewKey("machine-a", "s1"), { label: "x", feedback: "a's", target });
 		addReviewComment(reviewKey("machine-b", "s1"), { label: "x", feedback: "b's", target });
 		await forgetMachineState("machine-a");
@@ -63,6 +65,7 @@ describe("forgetting what the app kept across being closed", () => {
 		store.items.set(LAST_ROUTE_KEY, JSON.stringify({ href: "/session/c1?hostId=orchestrator-cloud", leftAt: 1 }));
 		store.items.set(cloudBoardKey("user-1"), "{}");
 		store.items.set(cloudBoardKey("user-2"), "{}");
+		store.items.set("ao.prMergeMethod", JSON.stringify({ "acme/private": "rebase" }));
 		addReviewComment(reviewKey("orchestrator-cloud", "c1"), { label: "x", feedback: "cloud", target });
 		await forgetAccountState("user-1");
 		expect([...store.items.keys()]).toEqual([cloudBoardKey("user-2")]);

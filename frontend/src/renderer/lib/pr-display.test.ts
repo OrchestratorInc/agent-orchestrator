@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
+import { listedChecks } from "../../../../packages/shared/pr/pr-readiness";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import type { PullRequestFacts, SessionBranchState, WorkspaceSession } from "../types/workspace";
 import {
@@ -87,6 +88,22 @@ function sessionWith(overrides: Partial<WorkspaceSession> = {}): WorkspaceSessio
 }
 
 describe("sessionPRDisplaySummaries", () => {
+	it("updates the failed check even when CI is still failing, without discarding a newer check observation", () => {
+		const failed = { name: "test", status: "failed" as const, conclusion: "failure" };
+		const updatedAt = "2026-06-15T12:00:00Z";
+		const passed = { name: "build", status: "passed" as const };
+		const checks = [passed, failed, { name: "lint", status: "queued" as const }];
+		const pr = summary({ ci: { ...summary().ci, state: "failing", checks, failingChecks: [failed] } });
+		const failingChecks = [{ ...failed, name: "lint" }];
+		const worker = session([{ url: pr.url, number: pr.number, updatedAt, state: "closed", ci: "failing", failingChecks, review: "none", reviewComments: false, mergeability: "unknown" }]);
+		const displayed = sessionPRDisplaySummaries(worker, [pr])[0];
+		expect(displayed).toMatchObject({ state: "closed", ci: { failingChecks }, ciObservedAt: updatedAt });
+		expect(listedChecks(displayed).checks).toEqual([...failingChecks, passed]);
+		expect(prChecksTally(displayed)?.counts).toMatchObject([{ state: "failed", count: 1 }]);
+		const newer = { ...pr, ciObservedAt: "2026-06-15T13:00:00Z" };
+		expect(sessionPRDisplaySummaries(worker, [newer])[0].ci.failingChecks).toEqual([failed]);
+	});
+
 	it("keeps GitHub PR #7 and GitLab MR #7 distinct in the same session", () => {
 		// Both providers have a PR/MR numbered 7. Keying by number alone collapses
 		// them into one summary (the second wins), hiding the other. Keying by the
@@ -666,6 +683,19 @@ describe("merge readiness rows", () => {
 		expect(labels(pr)).toEqual(["Conflicts unknown", "Checks unknown", "Review required"]);
 		// The row opens to the checks, each with its own link, so it has none of its own.
 		expect(prCardPresentation(pr).readinessRows?.[1]?.href).toBeUndefined();
+	});
+
+	it("does not present partial results as passing checks or an empty review history", () => {
+		const pr = summary({
+			unavailableSections: ["reviews", "checks"],
+			ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [{ name: "build", status: "passed" }] },
+			review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [] },
+			mergeability: { state: "unknown", reasons: [], prUrl: "", conflictFiles: [] },
+		});
+		const card = prCardPresentation(pr);
+		expect(card.readinessRows?.find((row) => row.key === "ci")?.checks).toBeUndefined();
+		expect(card.readinessRows?.find((row) => row.key === "review")?.fact?.value).toBe("Unknown");
+		expect(card.primary.label).toBe("Checks unavailable");
 	});
 
 	it("keeps listed checks on the checks row when CI is unknown (#9597)", () => {
@@ -1399,7 +1429,7 @@ describe("a PR nothing checks", () => {
 		expect(noChecksSettlesAt(summary({ detailsObservedAt: "2026-06-15T00:00:00Z" }))).toBeUndefined();
 	});
 
-	it("can merge from the PR view, while the classic card still waits for checks", () => {
+	it("allows merging an unchecked PR only with an explicit noChecks result", () => {
 		expect(prSummaryBlockReason(unchecked())).toBeUndefined();
 		expect(prCanMerge(unchecked(), { noChecks: true })).toBe(true);
 		expect(prCanMerge(unchecked())).toBe(false);
@@ -1498,7 +1528,8 @@ describe("merge queue", () => {
 	it("ignores a queue entry left on a PR that is no longer open", () => {
 		const entry = { state: "queued" as const, position: 1 };
 		expect(prMergeQueueEntry(summary({ state: "merged", mergeQueue: entry }))).toBeUndefined();
-		expect(prCardPresentation(summary({ state: "merged", mergeQueue: entry })).primary.label).toBe("Pull request merged");
+		expect(prCardPresentation(summary({ state: "merged", mergeQueue: entry })).primary).toMatchObject({ label: "Pull request merged", tone: "merged" });
+		expect(prCardPresentation(summary({ state: "closed", mergeQueue: entry })).primary.tone).toBe("passive");
 		expect(prMergeQueueEntry(summary({ mergeQueue: entry }))).toEqual(entry);
 	});
 
@@ -1577,6 +1608,8 @@ describe("prQuickStatus", () => {
 	it("keeps the plain wording when the checks are not listed", () => {
 		expect(prQuickStatus({ state: "open", ci: "pending" }).label).toBe("Checks running");
 		expect(prQuickStatus({ state: "open", ci: "failing" }, []).label).toBe("Checks failing");
+		expect(prQuickStatus({ state: "open", ci: "passing", mergeability: "blocked" }, []).label).toBe("Checks passing");
+		expect(prQuickStatus({ state: "open", ci: "unknown", review: "review_required" }, []).label).toBe("Review required");
 	});
 
 	it("says checks are starting on a PR whose checks are still to come", () => {
@@ -1635,18 +1668,17 @@ describe("prDisplayTitle", () => {
 
 describe("prDetailsStatus", () => {
 	it("says nothing once details are stored", () => {
-		expect(prDetailsStatus(summary({ detailsObservedAt: "2026-06-16T00:00:00Z" }), { cloud: true, failed: true })).toBeUndefined();
+		expect(prDetailsStatus(summary({ detailsObservedAt: "2026-06-16T00:00:00Z" }), { failed: true })).toBeUndefined();
 	});
 
-	it("waits for a local GitHub PR's details, and says so once their reads failed", () => {
-		expect(prDetailsStatus(summary(), { cloud: false })).toBe("pending");
-		expect(prDetailsStatus(summary(), { cloud: false, failed: true })).toBe("unavailable");
+	// The local daemon and the AO Cloud control plane both read details from GitHub.
+	it("waits for a GitHub PR's details, and says so once their reads failed", () => {
+		expect(prDetailsStatus(summary())).toBe("pending");
+		expect(prDetailsStatus(summary(), { failed: true })).toBe("unavailable");
 	});
 
-	// Only the local daemon reads details, and only from GitHub: elsewhere they never come.
-	it("doesn't wait for details that never come to an AO Cloud session or another provider", () => {
-		expect(prDetailsStatus(summary(), { cloud: true })).toBe("unsupported");
-		expect(prDetailsStatus(summary({ provider: "gitlab" }), { cloud: false })).toBe("unsupported");
+	it("does not wait for another provider's details", () => {
+		expect(prDetailsStatus(summary({ provider: "gitlab" }))).toBe("unsupported");
 	});
 
 	it("names a sentence for every status", () => {

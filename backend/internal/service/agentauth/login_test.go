@@ -12,12 +12,16 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -32,6 +36,7 @@ type guidedTerminalFake struct {
 	output     string
 	alive      bool
 	keys       []string
+	keyErr     error
 	closed     bool
 	closeErr   error
 	closeCalls int
@@ -43,6 +48,7 @@ func (f *guidedTerminalFake) OpenCommandTerminal(_ context.Context, input shellt
 	defer f.mu.Unlock()
 	f.input = input
 	f.alive = true
+	f.closed = false
 	if f.opens > 0 {
 		f.output = "" // A reopened terminal starts without the old output.
 	}
@@ -58,7 +64,7 @@ func (f *guidedTerminalFake) SendAuthTerminalKey(_ context.Context, _ string, ac
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.keys = append(f.keys, action)
-	return nil
+	return f.keyErr
 }
 func (f *guidedTerminalFake) CloseShellTerminal(_ context.Context, _ string) error {
 	f.mu.Lock()
@@ -97,6 +103,17 @@ func TestEveryCommandPlanHasAnInlineLoginMethod(t *testing.T) {
 	}
 }
 
+func TestMemcodeLoginMethodsOmitNativeDetour(t *testing.T) {
+	got := loginMethods("memcode")
+	want := []LoginMethod{
+		{ID: "env_OPENAI_API_KEY", Label: "OpenAI API key", Secret: true},
+		{ID: "env_ANTHROPIC_API_KEY", Label: "Anthropic API key", Secret: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("loginMethods(memcode) = %+v, want %+v", got, want)
+	}
+}
+
 func TestGuidedNativeLoginDoesNotStartAnotherCommandAfterCleanupFailure(t *testing.T) {
 	pty := &guidedTerminalFake{closeErr: errors.New("child still running")}
 	svc := New(foundExecutable("opencode"), pty)
@@ -119,6 +136,19 @@ func TestGuidedNativeLoginDoesNotStartAnotherCommandAfterCleanupFailure(t *testi
 	pty.mu.Unlock()
 	if calls != 3 {
 		t.Fatalf("cleanup calls=%d", calls)
+	}
+	pty.mu.Lock()
+	pty.closeErr = nil
+	pty.mu.Unlock()
+	if _, err := svc.CancelLogin(t.Context(), "opencode", started.ID); err != nil || !pty.isClosed() {
+		t.Fatalf("retrying cleanup: closed=%v err=%v", pty.isClosed(), err)
+	}
+	next, err := svc.StartLogin(t.Context(), "opencode", "native", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CancelLogin(t.Context(), "opencode", started.ID); err == nil || pty.isClosed() || next.ID == started.ID {
+		t.Fatalf("stale cancel affected the new terminal: %v", err)
 	}
 }
 
@@ -219,6 +249,32 @@ func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
 	}
 }
 
+func TestAuggieBrowserLoginPublishesPrintedSignInURL(t *testing.T) {
+	valid := "https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789&prompt=login"
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{valid, true},
+		{"https://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk", false},
+		{"https://auth.augmentcode.com/other?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"http://auth.augmentcode.com/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+		{"https://auth.augmentcode.com.evil.test/authorize?response_type=code&code_challenge=abc123&client_id=augment-api-sdk&state=xyz789", false},
+	} {
+		if got := safeLoginURL("auggie", tc.url); got != tc.ok {
+			t.Errorf("safeLoginURL(auggie, %s) = %v, want %v", tc.url, got, tc.ok)
+		}
+	}
+
+	svc := New(nil, nil)
+	op := &loginOperation{snapshot: LoginSnapshot{AgentID: "auggie", Method: "browser", Status: "running"}}
+	output := &loginOutput{service: svc, operation: op}
+	_, _ = output.Write([]byte("Open this link in your browser to sign in:\n" + valid + "\nhttps://evil.example/authorize?state=1\n"))
+	if op.snapshot.LoginURL != valid || !op.snapshot.PanelOpensLink {
+		t.Fatalf("Auggie headless sign-in = %+v, want the panel to open %q", op.snapshot, valid)
+	}
+}
+
 func TestNativePromptReadsOnlyTheLatestMenuWithItsDigits(t *testing.T) {
 	// An earlier menu in scrollback, then the current one with a cursor line.
 	output := "1) Anthropic\n2) OpenAI\nSaved.\nSelect a provider\n\u276f 1) OpenRouter\n  2) Anthropic\n"
@@ -234,6 +290,8 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nPaste your API key:\n", "terminal_required"},
 		// Answered, then progress: nothing to choose, and old words don't count.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nSelected OpenAI\nWaiting for authorization...\n", "waiting"},
+		{"Paste your API key:\nValidating key\nWaiting for authorization...\nStill working\n", "waiting"},
+		{"Paste your API key:\n> OpenAI\n", "menu"},
 		// Typed but not yet submitted: still the prompt, so Enter stays on offer.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\n", "menu"},
 		{"Select a provider\n1) Anthropic\n2) OpenAI\n(Use number keys, Enter to confirm)\n", "menu"},
@@ -244,6 +302,68 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 	} {
 		if kind, _, _, _ := nativePrompt(tc.output); kind != tc.kind {
 			t.Errorf("nativePrompt(%q) = %q, want %q", tc.output, kind, tc.kind)
+		}
+	}
+}
+
+func TestNativePromptRecognizesArrowPrefixedProviderPickers(t *testing.T) {
+	piCanonical := "Select provider to configure:\n\n" +
+		"→ GitHub Copilot [subscription] • not configured\n" +
+		"  Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ := nativePrompt(piCanonical)
+	if kind != "menu" || selected != "GitHub Copilot" || options != nil {
+		t.Fatalf("piCanonical: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piUnreviewed := "Select provider to configure:\n\n" +
+		"→ Anthropic (Claude Pro/Max) ✦ [subscription] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piUnreviewed)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piUnreviewed: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piBulletedCustom := "Select provider to configure:\n\n" +
+		"→ OpenAI • Enterprise [API key] • not configured\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piBulletedCustom)
+	if kind != "terminal_required" || selected != "" || options != nil {
+		t.Fatalf("piBulletedCustom: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	piConfiguredCheck := "Select provider to configure:\n\n" +
+		"→ OpenAI [API key] ✓ logged in\n" +
+		"  GitHub Copilot [subscription] • not configured\n" +
+		"  (1/8)\n"
+	kind, selected, options, _ = nativePrompt(piConfiguredCheck)
+	if kind != "menu" || selected != "OpenAI" || options != nil {
+		t.Fatalf("piConfiguredCheck: kind=%q selected=%q options=%v", kind, selected, options)
+	}
+
+	for name, screen := range map[string]string{
+		"nonPiCheckmarkCustom": "Select provider:\n> OpenAI ✓ Enterprise\n  Anthropic\n",
+		"piCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piEmbeddedTagCheckmarkCustom": "Select provider to configure:\n\n" +
+			"→ OpenAI [subscription] ✓ Enterprise [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"  (1/8)\n",
+		"piApiKeyFollowUp": "Select provider to configure:\n\n" +
+			"→ OpenAI [API key] • not configured\n" +
+			"  GitHub Copilot [subscription] • not configured\n" +
+			"Paste your API key:\n",
+		"piLoginFirstScreen": "Select authentication method:\n\n" +
+			"→ Sign in with an account\n" +
+			"  Sign in with an API key\n",
+	} {
+		kind, selected, options, _ = nativePrompt(screen)
+		if kind != "terminal_required" || selected != "" || options != nil {
+			t.Fatalf("%s: kind=%q selected=%q options=%v", name, kind, selected, options)
 		}
 	}
 }
@@ -259,15 +379,15 @@ func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
 }
 
 type signInProberFake struct {
-	state domain.AgentAuthenticationState
+	state   domain.AgentAuthenticationState
+	account *domain.AgentAccountIdentity
 }
 
 func (f *signInProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
 	return "/test/bin/" + agentID, nil
 }
-func (f *signInProberFake) InvalidateAgentAuthentication(string) {}
-func (f *signInProberFake) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
-	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh}}, nil
+func (f *signInProberFake) ProbeLoginAuthentication(context.Context, string) (domain.AgentAuthenticationObservation, error) {
+	return domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh, Account: f.account}, nil
 }
 
 // The hidden PTY reports no exit status: Esc, Ctrl+C or a CLI error also end
@@ -338,12 +458,12 @@ type claimProbeFake struct {
 	stillSeen bool
 }
 
-func (f *claimProbeFake) EnsureAgentReadiness(ctx context.Context, id string, p domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
+func (f *claimProbeFake) ProbeLoginAuthentication(ctx context.Context, id string) (domain.AgentAuthenticationObservation, error) {
 	_, withhold, _ := providerkeys.ForSession(f.dataDir, f.agentID)
 	f.mu.Lock()
 	f.probed, f.stillSeen = true, len(withhold) == 0
 	f.mu.Unlock()
-	return f.signInProberFake.EnsureAgentReadiness(ctx, id, p)
+	return f.signInProberFake.ProbeLoginAuthentication(ctx, id)
 }
 
 func TestNativeSignInProbeRunsWithoutTheOldKeyClaim(t *testing.T) {
@@ -458,16 +578,16 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "sso", []string{"auth", "login", "--sso"}, false},
 		{"claude-code", "setup_token", nil, true},
 		{"cline", "browser", []string{"auth", "cline"}, false},
-		{"kiro", "browser", []string{"login"}, false},
+		{"kiro", "browser", []string{"login", "--license", "free"}, false},
+		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
 		{"cursor", "browser", []string{"login"}, false},
-		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
-		{"command-code", "browser", []string{"login"}, false},
 		{"copilot", "browser", []string{"login", "--web-flow"}, false},
 		{"copilot", "device_code", []string{"login", "--device-code"}, false},
 		{"copilot", "copilot_token", []string{"login", "--with-token"}, true},
 		{"kimi", "device_code_global", []string{"login", "--region", "global"}, false},
 		{"kimi", "device_code_cn", []string{"login", "--region", "mainland-cn"}, false},
+		{"openhands", "device_code", []string{"login"}, false},
 		{"opencode", "anthropic_key", nil, true},
 		{"opencode", "openai_key", nil, true},
 		{"opencode", "openrouter_key", nil, true},
@@ -491,21 +611,41 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 			}
 		})
 	}
+	t.Run("continue/browser/rejected", func(t *testing.T) {
+		args, secret, err := loginArgs("continue", "browser")
+		var apiErr *apierr.Error
+		if args != nil || secret || !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_METHOD_UNSUPPORTED" {
+			t.Fatalf("loginArgs(continue, browser) = (%v, %v, %v), want AGENT_AUTH_METHOD_UNSUPPORTED", args, secret, err)
+		}
+	})
+	if got := nativeLoginMethods("openhands"); len(got) != 1 || got[0].ID != "device_code" {
+		t.Fatalf("nativeLoginMethods(openhands) = %#v, want single device_code method", got)
+	}
 }
 
 func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
-	svc := New(foundExecutable("codex"), nil)
+	svc := New(foundExecutables([]struct {
+		id, title, executable, guidance, docs, terminalInput string
+		action                                               Action
+		argv                                                 []string
+	}{
+		{id: "codex", executable: "codex"},
+		{id: "command-code", executable: "command-code"},
+	}), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
-	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
-		{"aider", "aider_custom_key", ""}, {"aider", "browser", ""}, {"gemini", "browser", ""}, {"gemini", "api_key", "test"},
-		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
-		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},
+	for _, tc := range []struct{ agent, method, secret, wantCode string }{
+		{"unknown", "browser", "", ""}, {"kiro", "device_code", "", ""}, {"cursor", "api_key", "test", ""}, {"continue", "browser", "", ""}, {"continue", "api_key", "test", ""}, {"grok", "device_code", "", ""}, {"command-code", "browser", "", "AGENT_AUTH_METHOD_UNSUPPORTED"}, {"command-code", "api_key", "test", ""}, {"opencode-v2", "browser", "", ""}, {"cline", "api_key", "test", ""}, {"codewhale", "provider_from_client", "test", ""}, {"codex", "--arbitrary", "", ""},
+		{"aider", "aider_custom_key", "", ""}, {"aider", "browser", "", ""}, {"gemini", "browser", "", ""}, {"gemini", "api_key", "test", ""},
+		{"codex", "browser", "secret", ""}, {"codex", "api_key", "", ""}, {"codex", "api_key", "one\ntwo", ""},
+		{"codex", "api_key", strings.Repeat("s", 16*1024+1), ""}, {"claude-code", "api_key", "secret", ""},
 	} {
 		_, err := svc.StartLogin(t.Context(), tc.agent, tc.method, tc.secret)
 		var apiErr *apierr.Error
 		if !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindInvalid {
-			t.Fatalf("expected invalid input: %v", err)
+			t.Fatalf("%s/%s: expected invalid input: %v", tc.agent, tc.method, err)
+		}
+		if tc.wantCode != "" && apiErr.Code != tc.wantCode {
+			t.Fatalf("%s/%s: error code = %q, want %q", tc.agent, tc.method, apiErr.Code, tc.wantCode)
 		}
 	}
 }
@@ -521,6 +661,14 @@ func TestLoginOutputExposesOnlyRecognizedPrompts(t *testing.T) {
 	_, _ = output.Write([]byte("ice\n\x1b[32mABCD-EFGHI\x1b[0m\nhttps://evil.example/oauth/authorize\n"))
 	if op.snapshot.LoginURL != "https://auth.openai.com/codex/device" || op.snapshot.DeviceCode != "ABCD-EFGHI" {
 		t.Fatalf("snapshot=%+v", op.snapshot)
+	}
+	_, _ = output.Write([]byte("New code: WXYZ-"))
+	if op.snapshot.DeviceCode != "ABCD-EFGHI" {
+		t.Fatal("replaced a complete code before its replacement arrived")
+	}
+	_, _ = output.Write([]byte("1234\n"))
+	if op.snapshot.DeviceCode != "WXYZ-1234" {
+		t.Fatalf("kept the old device code: %q", op.snapshot.DeviceCode)
 	}
 	data, _ := json.Marshal(op.snapshot)
 	if strings.Contains(string(data), "private") || strings.Contains(string(data), "secret") || strings.Contains(string(data), "evil") {
@@ -543,6 +691,14 @@ func TestLoginOutputExposesOnlyRecognizedPrompts(t *testing.T) {
 			t.Fatalf("accepted unsafe Cline URL: %s", raw)
 		}
 	}
+	if !safeLoginURL("openhands", "https://app.all-hands.dev/oauth/device?user_code=ABCD-EFGH") {
+		t.Fatal("rejected OpenHands Cloud host")
+	}
+	for _, raw := range []string{"http://app.all-hands.dev/oauth/device", "https://app.all-hands.dev.evil.test/oauth/device", "https://evil@app.all-hands.dev/oauth/device", "https://app.all-hands.dev:444/oauth/device"} {
+		if safeLoginURL("openhands", raw) {
+			t.Fatalf("accepted unsafe OpenHands URL: %s", raw)
+		}
+	}
 }
 
 // The subprocess verifies stdin without touching any real harness credentials.
@@ -553,13 +709,21 @@ func TestUILoginHelper(t *testing.T) {
 	}
 	switch mode {
 	case "claude-code":
-		fmt.Println("If the browser didn't open, use https://platform.claude.com/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback")
+		link := "https://platform.claude.com/oauth/authorize?T-redacted"
+		if os.Getenv("CLAUDE_CODE_FULL_SIGN_IN_LINK") == "1" {
+			link = "https://platform.claude.com/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
+		}
+		fmt.Println("If the browser didn't open, use " + link)
 		fmt.Print("Paste code here if prompted > ")
 		code, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil || code != "one-time-code#state\n" {
 			os.Exit(5)
 		}
 		fmt.Println("https://platform.claude.com/oauth/authorize?code=one-time-code#state")
+	case "cursor":
+		if os.Getenv("CURSOR_AGENT_SELF_RELAUNCH") != "1" {
+			os.Exit(6)
+		}
 	case "secret":
 		data, _ := io.ReadAll(os.Stdin)
 		if string(data) != "test-secret\n" {
@@ -569,6 +733,9 @@ func TestUILoginHelper(t *testing.T) {
 	case "fail":
 		fmt.Println("private failure details")
 		os.Exit(4)
+	case "kiro_already_logged_in":
+		fmt.Fprintln(os.Stderr, "error: Already logged in, please logout with kiro-cli logout first")
+		os.Exit(1)
 	case "wait":
 		fmt.Println("https://auth.openai.com/codex/device\nABCD-EFGHI")
 		time.Sleep(time.Minute)
@@ -611,6 +778,23 @@ func awaitLogin(t *testing.T, svc *Service, id string, predicate func(LoginSnaps
 	}
 	t.Fatal("login did not reach expected state")
 	return LoginSnapshot{}
+}
+
+func TestCursorBrowserLoginKeepsCursorRunning(t *testing.T) {
+	t.Setenv("CURSOR_AGENT_SELF_RELAUNCH", "0")
+	svc := loginTestService(t, "cursor")
+	svc.executables = foundExecutable("cursor-agent")
+	started, err := svc.StartLogin(t.Context(), "cursor", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "Cursor login to exit", 10*time.Second, func() bool {
+		result, err := svc.Login(t.Context(), "cursor", started.ID)
+		if err != nil || result.Status == "failed" {
+			t.Fatalf("Cursor login: %+v err=%v", result, err)
+		}
+		return result.Status == "succeeded"
+	})
 }
 
 func TestUILoginSecretUsesStdinAndDiscardsOutput(t *testing.T) {
@@ -716,6 +900,140 @@ func TestUILoginFailureDoesNotExposeProcessOutput(t *testing.T) {
 	}
 }
 
+func TestKiroBrowserLoginTreatsAlreadyLoggedInAsSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    string
+		state   domain.AgentAuthenticationState
+		account *domain.AgentAccountIdentity
+		want    string
+	}{
+		{
+			name:    "already logged in with native account",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Email: "user@example.com", Method: domain.AgentAccountMethodAccount},
+			want:    "succeeded",
+		},
+		{
+			name:    "already logged in with api key only",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceEnvironment, Source: "KIRO_API_KEY"},
+			want:    "failed",
+		},
+		{
+			name:    "already logged in with command-sourced api key only",
+			mode:    "kiro_already_logged_in",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAPIKey, SourceKind: domain.AgentCredentialSourceCommand, Source: "kiro-cli"},
+			want:    "failed",
+		},
+		{
+			name:    "other failure",
+			mode:    "fail",
+			state:   domain.AgentAuthenticationAuthorized,
+			account: &domain.AgentAccountIdentity{Method: domain.AgentAccountMethodAccount},
+			want:    "failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewWithAgentResolver(foundExecutable("kiro-cli"), &signInProberFake{state: tc.state, account: tc.account}, nil, t.TempDir())
+			svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+				return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
+			}
+			t.Setenv("AO_TEST_UI_LOGIN", tc.mode)
+			t.Cleanup(svc.Close)
+
+			started, err := svc.StartLogin(t.Context(), "kiro", "browser", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			var result LoginSnapshot
+			for time.Now().Before(deadline) {
+				result, err = svc.Login(t.Context(), "kiro", started.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result.Status != "running" {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if result.Status != tc.want {
+				t.Fatalf("status = %q, want %q (%+v)", result.Status, tc.want, result)
+			}
+		})
+	}
+}
+
+type kiroWhoamiProber struct {
+	signInProberFake
+	plugin *kiro.Plugin
+}
+
+func (p *kiroWhoamiProber) ProbeLoginAuthentication(ctx context.Context, _ string) (domain.AgentAuthenticationObservation, error) {
+	status, account, _, err := p.plugin.AuthStatusWithDiagnostics(ctx)
+	if err != nil {
+		return domain.AgentAuthenticationObservation{}, err
+	}
+	if status == "authorized" && account.SourceKind == "" {
+		account.SourceKind = domain.AgentCredentialSourceCommand
+		account.Source = "kiro-cli"
+	}
+	state := domain.AgentAuthenticationUnauthorized
+	if status == "authorized" {
+		state = domain.AgentAuthenticationAuthorized
+	}
+	return domain.AgentAuthenticationObservation{
+		State:     state,
+		Freshness: domain.AgentReadinessFresh,
+		Account:   &account,
+	}, nil
+}
+
+func TestKiroBrowserLoginRejectsWhoamiApiKeyPayload(t *testing.T) {
+	binDir := t.TempDir()
+	binPath := binDir + "/kiro-cli"
+	if err := os.WriteFile(binPath, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	originalRunner := authprobe.CmdRunner
+	authprobe.CmdRunner = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte(`{"accountType":"ApiKey"}`), nil
+	}
+	t.Cleanup(func() { authprobe.CmdRunner = originalRunner })
+
+	svc := NewWithAgentResolver(foundExecutable("kiro-cli"), &kiroWhoamiProber{plugin: kiro.New()}, nil, t.TempDir())
+	svc.commandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
+	}
+	t.Setenv("AO_TEST_UI_LOGIN", "kiro_already_logged_in")
+	t.Cleanup(svc.Close)
+
+	started, err := svc.StartLogin(t.Context(), "kiro", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	var result LoginSnapshot
+	for time.Now().Before(deadline) {
+		result, err = svc.Login(t.Context(), "kiro", started.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Status != "running" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if result.Status != "failed" {
+		t.Fatalf("status = %q, want failed for ApiKey whoami payload (%+v)", result.Status, result)
+	}
+}
+
 func TestUILoginCancellationAndOperationIsolation(t *testing.T) {
 	svc := loginTestService(t, "wait")
 	started, err := svc.StartLogin(t.Context(), "codex", "device_code", "")
@@ -810,6 +1128,7 @@ func TestClaudeFallbackURLsFromNativeCLIOutput(t *testing.T) {
 }
 
 func TestUILoginClaudeCodeUsesOpenStdinAndClearsPrompts(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_FULL_SIGN_IN_LINK", "0")
 	svc := loginTestService(t, "claude-code")
 	svc.executables = executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil })
 	started, err := svc.StartLogin(t.Context(), "claude-code", "console", "")
@@ -1397,5 +1716,272 @@ func TestRunningNativeSignInBlocksAnotherLoginForTheHarness(t *testing.T) {
 	}
 	if _, err := svc.CancelLogin(t.Context(), "gemini", native.ID); err != nil {
 		t.Fatalf("the native sign-in could not be cancelled: %v", err)
+	}
+}
+
+type cancellingLoginProber struct {
+	signInProberFake
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *cancellingLoginProber) ProbeLoginAuthentication(ctx context.Context, id string) (domain.AgentAuthenticationObservation, error) {
+	close(p.started)
+	<-p.release
+	return p.signInProberFake.ProbeLoginAuthentication(ctx, id)
+}
+
+func TestCancelDuringNativeLoginProbeKeepsSavedKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("GEMINI_API_KEY", "")
+		defer func() { _ = providerkeys.RestoreInherited("GEMINI_API_KEY") }()
+		dataDir := t.TempDir()
+		if err := providerkeys.Save(t.Context(), dataDir, "GEMINI_API_KEY", "fake-key"); err != nil {
+			t.Fatal(err)
+		}
+		if err := providerkeys.ClaimForHarness(t.Context(), dataDir, "GEMINI_API_KEY", "gemini"); err != nil {
+			t.Fatal(err)
+		}
+		pty := &guidedTerminalFake{}
+		probe := &cancellingLoginProber{signInProberFake: signInProberFake{state: domain.AgentAuthenticationAuthorized}, started: make(chan struct{}), release: make(chan struct{})}
+		svc := NewWithAgentResolver(nil, probe, pty, dataDir)
+		defer svc.Close()
+		start, err := svc.StartLogin(t.Context(), "gemini", "native", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pty.mu.Lock()
+		pty.alive = false
+		pty.mu.Unlock()
+		<-probe.started
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, stopErr := svc.CancelLogin(ctx, "gemini", start.ID)
+		close(probe.release)
+		if stopErr == nil {
+			t.Fatal("reported cancellation complete while probe was pending")
+		}
+		result, err := svc.CancelLogin(t.Context(), "gemini", start.ID)
+		if err != nil || result.Status != "cancelled" {
+			t.Fatalf("cancel result=%+v err=%v", result, err)
+		}
+		if _, withheld, err := providerkeys.ForSession(dataDir, "gemini"); err != nil || len(withheld) != 0 {
+			t.Fatalf("cancelled login displaced the saved key: withheld=%v err=%v", withheld, err)
+		}
+	})
+}
+
+type cancelledLoginOpener struct {
+	guidedTerminalFake
+	cancel context.CancelFunc
+}
+
+func (f *cancelledLoginOpener) OpenCommandTerminal(ctx context.Context, input shellterm.OpenCommandTerminalInput) (shellterm.ShellTerminal, error) {
+	terminal, err := f.guidedTerminalFake.OpenCommandTerminal(ctx, input)
+	f.cancel()
+	return terminal, err
+}
+
+func TestCancelledNativeLoginStartClosesLateTerminal(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	pty := &cancelledLoginOpener{cancel: cancel}
+	svc := New(foundExecutable("gemini"), pty)
+	defer svc.Close()
+	if _, err := svc.StartLogin(ctx, "gemini", "native", ""); err == nil || !pty.isClosed() || len(svc.operations) != 0 {
+		t.Fatalf("cancelled start returned %v, closed=%v operations=%d", err, pty.isClosed(), len(svc.operations))
+	}
+	if _, err := svc.StartLogin(t.Context(), "gemini", "native", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCancelledNativeStartRetainsFailedCleanup(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	pty := &cancelledLoginOpener{cancel: cancel}
+	pty.closeErr = errors.New("terminal busy")
+	svc := New(foundExecutable("gemini"), pty)
+	defer svc.Close()
+	if _, err := svc.StartLogin(ctx, "gemini", "native", ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled start: %v", err)
+	}
+	_, err := svc.StartLogin(t.Context(), "gemini", "native", "")
+	var conflict *apierr.Error
+	if !errors.As(err, &conflict) || conflict.Code != "AGENT_AUTH_CLEANUP_PENDING" {
+		t.Fatalf("retry with live terminal: %v", err)
+	}
+	id, _ := conflict.Details["operationId"].(string)
+	if id == "" || pty.opens != 1 {
+		t.Fatalf("cleanup handle unavailable or second login started: %q, opens=%d", id, pty.opens)
+	}
+	pty.closeErr = nil
+	if _, err := svc.CancelLogin(t.Context(), "gemini", id); err != nil || !pty.isClosed() {
+		t.Fatalf("retry cleanup: closed=%v err=%v", pty.isClosed(), err)
+	}
+	if _, err := svc.StartLogin(t.Context(), "gemini", "native", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHiddenClaudeLoginCannotReplaceItsOwnSetupToken(t *testing.T) {
+	dataDir := t.TempDir()
+	token := []byte("sk-ant-oat01-existing-test-token")
+	if err := claudecode.SaveLocalOAuthToken(dataDir, token); err != nil {
+		t.Fatal(err)
+	}
+	pty := &guidedTerminalFake{}
+	auth := &signInProberFake{state: domain.AgentAuthenticationAuthorized, account: &domain.AgentAccountIdentity{
+		Method: domain.AgentAccountMethodToken, SourceKind: domain.AgentCredentialSourceEnvironment,
+	}}
+	svc := NewWithAgentResolver(foundExecutable("claude"), auth, pty, dataDir)
+	defer svc.Close()
+	started, err := svc.StartLogin(t.Context(), "claude-code", "native", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pty.mu.Lock()
+	pty.alive = false
+	pty.mu.Unlock()
+	svc.mu.Lock()
+	done := svc.operations[started.ID].done
+	svc.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("terminal exit was not observed")
+	}
+	result, err := svc.Login(t.Context(), "claude-code", started.ID)
+	got, readErr := os.ReadFile(claudecode.LocalOAuthTokenPath(dataDir))
+	if err != nil || result.Status != "failed" || readErr != nil || string(got) != string(token) {
+		t.Fatalf("exit without replacement: status=%q err=%v token read=%v", result.Status, err, readErr)
+	}
+}
+
+type deviceProberFake struct {
+	mu   sync.Mutex
+	auth domain.AgentAuthenticationObservation
+}
+
+func (f *deviceProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
+	return "/test/bin/" + agentID, nil
+}
+func (f *deviceProberFake) ProbeLoginAuthentication(context.Context, string) (domain.AgentAuthenticationObservation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.auth, nil
+}
+func (f *deviceProberFake) set(state domain.AgentAuthenticationState, code string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.auth = domain.AgentAuthenticationObservation{State: state, Freshness: domain.AgentReadinessFresh}
+	if code != "" {
+		f.auth.Diagnostics = []domain.AgentAuthDiagnostic{{Code: code}}
+	}
+}
+
+// Connecting lets the account's web sessions use this computer, so it follows
+// only a sign-in this login made, and only while the computer is known to be offline.
+func TestPerplexityConnectsOnlyAfterAConfirmedSignIn(t *testing.T) {
+	poll := deviceConnectPoll
+	deviceConnectPoll = 10 * time.Millisecond
+	t.Cleanup(func() { deviceConnectPoll = poll })
+	const link = "https://www.perplexity.ai/api/oauth2/authorize?client_id=0a1b2c3d-1234-4567-8901-aabbccddeeff&state=b&poll_key=c"
+	const screen = "  Terms of Service: https://www.perplexity.ai/hub/legal/terms-of-service\r\n\r\n  " + link + "\r\n\r\nCheck that the page shows the code ABV5-Z0VW.\r\nWaiting for approval…"
+	for _, tc := range []struct {
+		name, code, want string
+		before, state    domain.AgentAuthenticationState
+		opens            int
+	}{
+		{"offline", "perplexity_not_connected", "succeeded", domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationAuthorized, 2},
+		{"already connected", "perplexity_connected", "succeeded", domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationAuthorized, 1},
+		{"device unknown", "", "succeeded", domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationAuthorized, 1},
+		{"signed out", "", "failed", domain.AgentAuthenticationUnauthorized, domain.AgentAuthenticationUnauthorized, 1},
+		{"signed in before", "perplexity_not_connected", "succeeded", domain.AgentAuthenticationAuthorized, domain.AgentAuthenticationAuthorized, 1},
+		{"unknown before", "perplexity_not_connected", "succeeded", domain.AgentAuthenticationUnknown, domain.AgentAuthenticationAuthorized, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			terminal := &guidedTerminalFake{output: screen}
+			prober := &deviceProberFake{}
+			prober.set(tc.before, "")
+			svc := NewWithAgentResolver(nil, prober, terminal, t.TempDir())
+			started, err := svc.StartLogin(t.Context(), "perplexity", "native", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			prober.set(tc.state, tc.code)
+			wait := func(what string, done func(LoginSnapshot) bool) LoginSnapshot {
+				t.Helper()
+				for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+					if got, err := svc.Login(t.Context(), "perplexity", started.ID); err == nil && done(got) {
+						return got
+					}
+				}
+				t.Fatalf("timed out waiting for %s", what)
+				return LoginSnapshot{}
+			}
+			wait("the approval link and code", func(s LoginSnapshot) bool { return s.LoginURL == link && s.DeviceCode == "ABV5-Z0VW" })
+			exit := func() { terminal.mu.Lock(); terminal.alive = false; terminal.mu.Unlock() }
+			exit()
+			if tc.opens == 2 {
+				wait("the connection", func(s LoginSnapshot) bool {
+					terminal.mu.Lock()
+					defer terminal.mu.Unlock()
+					return s.NativePrompt == "connecting" && s.LoginURL == "" && terminal.opens == 2 && terminal.alive
+				})
+				prober.set(tc.state, "perplexity_connected")
+				exit()
+			}
+			wait(tc.want, func(s LoginSnapshot) bool { return s.Status == tc.want })
+			terminal.mu.Lock()
+			defer terminal.mu.Unlock()
+			if terminal.opens != tc.opens || !terminal.input.HideFromList {
+				t.Fatalf("terminals opened = %d (hidden %v), want %d", terminal.opens, terminal.input.HideFromList, tc.opens)
+			}
+			if tc.opens == 2 && !slices.Equal(terminal.input.Argv[:3], []string{"/test/bin/perplexity", "connect", "--cwd"}) {
+				t.Fatalf("connect argv = %v", terminal.input.Argv)
+			}
+		})
+	}
+}
+
+// An unapproved login must not connect the computer through a later sign-in made elsewhere.
+func TestPerplexityTerminalLoginConnectsOnlyWhenItSignedIn(t *testing.T) {
+	poll := deviceConnectPoll
+	deviceConnectPoll = 10 * time.Millisecond
+	t.Cleanup(func() { deviceConnectPoll = poll })
+	for _, approved := range []bool{true, false} {
+		t.Run(fmt.Sprintf("approved %v", approved), func(t *testing.T) {
+			terminal := &guidedTerminalFake{}
+			prober := &deviceProberFake{}
+			prober.set(domain.AgentAuthenticationUnauthorized, "")
+			svc := NewWithAgentResolver(nil, prober, terminal, t.TempDir())
+			if _, err := svc.Start(t.Context(), "perplexity"); err != nil {
+				t.Fatal(err)
+			}
+			exit := func() { terminal.mu.Lock(); terminal.alive = false; terminal.mu.Unlock() }
+			signIn := func() { prober.set(domain.AgentAuthenticationAuthorized, "perplexity_not_connected") }
+			opens := func() int { terminal.mu.Lock(); defer terminal.mu.Unlock(); return terminal.opens }
+			if approved {
+				signIn()
+			}
+			exit()
+			<-svc.currentLoginAttempt("perplexity").ended
+			signIn()
+			recorded := make(chan error, 1)
+			go func() { _, err := svc.RecordSignIn(t.Context(), "perplexity"); recorded <- err }()
+			want := 1
+			if approved {
+				want = 2
+				for deadline := time.Now().Add(5 * time.Second); opens() < 2 && time.Now().Before(deadline); {
+					time.Sleep(5 * time.Millisecond)
+				}
+				prober.set(domain.AgentAuthenticationAuthorized, "perplexity_connected")
+				exit()
+			}
+			if err := <-recorded; err != nil || opens() != want {
+				t.Fatalf("err = %v, terminals opened = %d, want %d", err, opens(), want)
+			}
+		})
 	}
 }

@@ -185,6 +185,22 @@ func (q *Queries) DismissNotification(ctx context.Context, id string) (int64, er
 	return result.RowsAffected()
 }
 
+const dismissNotificationsByType = `-- name: DismissNotificationsByType :execrows
+UPDATE notifications
+SET dismissed_at = CURRENT_TIMESTAMP,
+    status = 'read'
+WHERE type = ?
+  AND dismissed_at IS NULL
+`
+
+func (q *Queries) DismissNotificationsByType(ctx context.Context, type_ domain.NotificationType) (int64, error) {
+	result, err := q.db.ExecContext(ctx, dismissNotificationsByType, type_)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getNotificationBySourceKey = `-- name: GetNotificationBySourceKey :one
 SELECT id, session_id, project_id, pr_url, type, title, body, status, created_at, resolved_at, dismissed_at, source_key FROM notifications WHERE source_key = ? AND source_key <> '' LIMIT 1
 `
@@ -576,9 +592,29 @@ func (q *Queries) MarkNotificationRead(ctx context.Context, id string) (Notifica
 	return i, err
 }
 
+const needsInputNotified = `-- name: NeedsInputNotified :one
+SELECT EXISTS (SELECT 1 FROM notifications
+WHERE session_id = ?1 AND type = 'needs_input'
+  AND (resolved_at IS NULL OR created_at >= ?2)) AS notified
+`
+
+type NeedsInputNotifiedParams struct {
+	SessionID domain.SessionID
+	Since     time.Time
+}
+
+// A session's open needs-input notification covers whatever else it asks.
+func (q *Queries) NeedsInputNotified(ctx context.Context, arg NeedsInputNotifiedParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, needsInputNotified, arg.SessionID, arg.Since)
+	var notified bool
+	err := row.Scan(&notified)
+	return notified, err
+}
+
 const resolvePRNotificationsByType = `-- name: ResolvePRNotificationsByType :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE pr_url = ?2
   AND type = ?3
   AND resolved_at IS NULL
@@ -630,7 +666,8 @@ func (q *Queries) ResolvePRNotificationsByType(ctx context.Context, arg ResolveP
 
 const resolveSessionNotificationsByType = `-- name: ResolveSessionNotificationsByType :many
 UPDATE notifications
-SET resolved_at = ?1
+SET resolved_at = ?1,
+    status = 'read'
 WHERE session_id = ?2
   AND type = ?3
   AND resolved_at IS NULL

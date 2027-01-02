@@ -693,6 +693,18 @@ describe("telemetry sanitizers", () => {
 		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", archive_on_merge: "true" })).toEqual({ channel: "renderer" });
 	});
 
+	it("keeps only known Orchestrator modes and change sources", async () => {
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", orchestrator_mode: "v2" })).toEqual({ channel: "renderer", orchestrator_mode: "v2" });
+		expect(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", orchestrator_mode: "v3" })).toEqual({ channel: "renderer" });
+		expect(
+			await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "v2", to: "v1", source: "settings", project_id: "secret" }),
+		).toEqual({ from: "v2", to: "v1", source: "settings" });
+		expect(await sanitizeRendererProperties("ao.orchestrators.mode_changed", { from: "x", to: 2, source: "cmdk" })).toEqual({});
+		expect(
+			await sanitizeRendererProperties("ao.orchestrators.v2_intro_action", { action: "turn_on", opened_from: "offer", project_id: "secret" }),
+		).toEqual({ action: "turn_on", opened_from: "offer" });
+	});
+
 	it("keeps only bounded session-state fallback diagnostics", async () => {
 		expect(
 			await sanitizeRendererProperties("ao.renderer.session_state_unknown", {
@@ -853,7 +865,8 @@ describe("telemetry sanitizers", () => {
 			.toEqual({ already_published: false, signed_in: true });
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_prompt_shown", { ...leaks, reason: "session_expired" })).toEqual({ reason: "session_expired" });
 		expect(await sanitizeRendererProperties("ao.artifacts.sign_in_clicked", leaks)).toEqual({});
-		expect(await sanitizeRendererProperties("ao.artifacts.published", { ...leaks, is_republish: true })).toEqual({ is_republish: true });
+		expect(await sanitizeRendererProperties("ao.artifacts.published", { ...leaks, is_republish: true, video_size: "500mb_1gb" })).toEqual({ is_republish: true, video_size: "500mb_1gb" });
+		expect(await sanitizeRendererProperties("ao.artifacts.published", { video_size: "524288001" })).toEqual({});
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_failed", { ...leaks, is_republish: false, reason: "too_large" }))
 			.toEqual({ is_republish: false, reason: "too_large" });
 		expect(await sanitizeRendererProperties("ao.artifacts.publish_cancelled", { ...leaks, is_republish: true })).toEqual({ is_republish: true });
@@ -1024,11 +1037,11 @@ describe("telemetry sanitizers", () => {
 
 	it("allowlists ao.setup.checked to booleans, bounded counts and registry ids", async () => {
 		expect(await sanitizeRendererProperties("ao.setup.checked", {
-			git: true, tmux: false, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
+			git: true, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
 			agents_installed_ids: "claude-code,codex", agents_signed_in_ids: "claude-code",
 			detail: "/Users/someone/bin/git", github_login: "someone",
 		})).toEqual({
-			git: true, tmux: false, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
+			git: true, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
 			agents_installed_ids: "claude-code,codex", agents_signed_in_ids: "claude-code",
 		});
 		expect(await sanitizeRendererProperties("ao.setup.checked", { git: "yes", agents_installed: -1, agents_installed_ids: "../../etc,Claude Code" })).toEqual({});
@@ -1241,6 +1254,26 @@ describe("daily active heartbeat", () => {
 			now = new Date("2026-07-13T09:00:00.000Z");
 			window.dispatchEvent(new Event("focus"));
 			expect(captured).toEqual(["2026-07-12T08:00:00.000Z", "2026-07-13T09:00:00.000Z"]);
+		} finally {
+			stop();
+		}
+	});
+
+	it("releases a pending heartbeat on pagehide without clearing the next window's reservation", async () => {
+		const storage = memoryStorage();
+		const day = new Date("2026-07-23T08:00:00.000Z");
+		const events = new EventTarget();
+		let complete!: (value: boolean) => void;
+		const pending = new Promise<boolean>((resolve) => { complete = resolve; });
+		const capture = vi.fn((_signal: AbortSignal) => pending);
+		const stop = startDailyActiveHeartbeat({ storage, now: () => day, capture, window: events, document });
+		try {
+			events.dispatchEvent(new Event("pagehide"));
+			expect(capture.mock.calls[0]?.[0].aborted).toBe(true);
+			expect(reserveDailyActiveCapture(storage, day)).toBe(true);
+			complete(false);
+			await pending;
+			expect(reserveDailyActiveCapture(storage, day)).toBe(false);
 		} finally {
 			stop();
 		}

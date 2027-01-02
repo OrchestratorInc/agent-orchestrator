@@ -461,11 +461,14 @@ export function useChatFind({ source, root, viewport, hostId, unavailable = fals
 				if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); move(event.shiftKey ? -1 : 1); }
 			},
 		}}
-		status={<span role="status" aria-live="polite" className={`inline-flex min-h-4 min-w-16 max-w-24 shrink-0 items-center ${state.phase === "searching" ? "justify-center" : "justify-end"} overflow-hidden px-2 whitespace-nowrap text-muted-foreground tabular-nums`}>
-			{state.phase === "searching" ? engaged ? <><Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" /><span className="sr-only">{t("command.searching")}</span></> : null : state.phase === "error" ? t("chat.find.incomplete") : isEmptyFindQuery(query) ? "" : state.total ? <><span aria-hidden="true">{activeIndex}/{state.total}</span><span className="sr-only">{t("browser.find.matchCount", { active: activeIndex, total: state.total })}</span></> : state.phase === "ready" ? t("browser.find.noResults") : ""}
-		</span>} disabled={state.phase !== "ready" || !state.total}
+		status={state.phase === "searching" && engaged ? <><Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin motion-reduce:animate-none" /><span className="sr-only">{t("command.searching")}</span></> : null}
+		matches={state.phase === "ready" && !isEmptyFindQuery(query) ? { active: activeIndex, total: state.total } : undefined}
+		error={state.error && <>
+			{state.error}
+			{!unavailable && Array.from(query).length <= 512 ? <Pressable type="button" className="ml-2 underline decoration-muted-foreground/60 hover:decoration-foreground" onClick={() => { prepareRefresh(); setRetry((value) => value + 1); }}>{t("notify.retry")}</Pressable> : null}
+		</>}
+		disabled={state.phase !== "ready" || !state.total}
 		onPrevious={() => move(-1)} onNext={() => move(1)} onClose={() => close()}>
-		{state.error ? <span role="alert" className="absolute top-full right-0 mt-2 w-full rounded-lg border border-border bg-surface p-2 shadow-lg">{state.error} <Pressable type="button" className="text-center underline decoration-muted-foreground/60 hover:decoration-foreground" onClick={() => { prepareRefresh(); setRetry((value) => value + 1); }}>{t("notify.retry")}</Pressable></span> : null}
 		<span className="sr-only" role="status" aria-live="polite">{announcement}</span>
 	</FindBar> : null;
 	return { snapshot, bar, active, open, engaged, gapBeforeSequence, dropWindow, showWindowAt, openWith };

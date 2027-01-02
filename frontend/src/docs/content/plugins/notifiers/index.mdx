@@ -1,17 +1,19 @@
 ---
 title: Notifications
-description: Durable in-app notifications and Electron toasts built into AO.
+description: Durable in-app notifications and Electron toasts built into Orchestrator.
 ---
 
-Notifications are a daemon and desktop capability, not a configurable plugin slot. Orchestrator currently persists notifications for these lifecycle events:
+Notifications are a daemon and desktop capability, not a configurable plugin slot. Orchestrator currently persists notifications for these events:
 
 - a session needs input;
 - a pull request is ready to merge;
 - a pull request was merged;
-- a pull request closed without merging.
+- a pull request closed without merging;
+- an Orchestrator reviewer approved a pull request or asked for changes;
+- an Orchestrator V2 orchestrator sent you a message.
 
 In the desktop app, the notification center shows a newest-first feed and loads older alerts as you scroll. Opening it marks loaded unread alerts as read; click an alert to open its session or pull request. New alerts can also appear as desktop toasts while the app is running.
 
-Slack, Discord, generic webhook, OpenClaw, and standalone desktop notifier configuration from the legacy TypeScript release are not supported in the rewrite.
+The legacy Slack, Discord, OpenClaw, and standalone desktop notifier plugins are not in the rewrite. To forward notifications to another service, set the [notification webhook](/plugins/notifiers/webhook) on each Orchestrator instance (each data directory has its own). Delivery is best effort, so it is not a complete notification history.
 
 See [notification center](/plugins/notifiers/dashboard) for controls and mobile push details.

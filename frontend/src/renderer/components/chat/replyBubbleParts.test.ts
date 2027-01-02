@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { commandLines, commandToRun, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 
 const kinds = (text: string) => replyBubbleParts(text).map((part) => part.kind);
 /** The parts without where each starts, which most cases don't care about. */
@@ -8,6 +9,37 @@ const cut = (text: string) => replyBubbleParts(text).map(({ kind, text: part }) 
 describe("replyBubbleParts", () => {
 	it("keeps a short reply whole", () => {
 		expect(cut("Done. It works.\n\nNothing else changed.")).toEqual([{ kind: "text", text: "Done. It works.\n\nNothing else changed." }]);
+	});
+
+	it("ends a part at a message break, and draws no line for it", () => {
+		const text = "Hey there!\n\n---\n\nHope your day's going well.\n\n***\n\nReady when you are.";
+		const parts = replyBubbleParts(text);
+		expect(parts.map((part) => part.text)).toEqual(["Hey there!", "Hope your day's going well.", "Ready when you are."]);
+		for (const part of parts) expect(text.slice(part.start, part.start + part.text.length)).toBe(part.text);
+		// A line of dashes straight under text is that text's heading underline, not a break.
+		expect(kinds("Title\n---\n\nBody.")).toEqual(["text"]);
+	});
+
+	it("takes a message break with text straight under it, trailing whitespace or CRLF", () => {
+		const text = "Hey\n\n---\nThere";
+		const parts = replyBubbleParts(text);
+		expect(parts.map((part) => part.text)).toEqual(["Hey", "There"]);
+		for (const part of parts) expect(text.slice(part.start, part.start + part.text.length)).toBe(part.text);
+		expect(cut("Hey\n\n---\t\n\nThere").map((part) => part.text)).toEqual(["Hey", "There"]);
+		const crlf = replyBubbleParts("Hey\r\n\r\n---\r\n\r\nThere");
+		expect(crlf).toHaveLength(2);
+		expect(crlf.some((part) => part.text.includes("---"))).toBe(false);
+	});
+
+	it("leaves a break indented under a list item in its list", () => {
+		expect(kinds("1. one\n\n   ---\n\n   rest")).toEqual(["text"]);
+	});
+
+	it("holds back the start of a message break while the reply streams in", () => {
+		expect(replyBubbleParts("Hey there!\n\n--", true).map((part) => part.text)).toEqual(["Hey there!"]);
+		expect(replyBubbleParts("Hey there!\n\n*", true).map((part) => part.text)).toEqual(["Hey there!"]);
+		// Once the reply is all there, the dashes are its own text.
+		expect(replyBubbleParts("Hey there!\n\n--").map((part) => part.text)).toEqual(["Hey there!\n\n--"]);
 	});
 
 	it("gives a table a part of its own, between the text around it", () => {
@@ -61,6 +93,29 @@ describe("replyBubbleParts", () => {
 
 	it("reads each line of a shell block as a command, without its prompt", () => {
 		expect(commandLines("```sh\n$ npm ci\nnpm test\n```")).toEqual(["npm ci", "npm test"]);
+	});
+
+	it.each([
+		["as it was written", "printf '%s\\n' 'first\n  $ second'", "printf '%s\\n' 'first\n  $ second'"],
+		["without its prompts", "# Install\n$ npm ci\n\n$ npm test -- \\\n  --run", "# Install\nnpm ci\n\nnpm test -- \\\n  --run"],
+		["with a quoted # before a continuation", "$ printf '%s\\n' 'issue #42' \\\n  'done'", "printf '%s\\n' 'issue #42' \\\n  'done'"],
+		["with a prompt inside a quoted value", "$ printf '%s\\n' 'first\n  $ second'\n$ ls", "printf '%s\\n' 'first\n  $ second'\nls"],
+		["with a continuation after a substitution", "$ echo \"$(printf '\"')\" \\\n  done", "echo \"$(printf '\"')\" \\\n  done"],
+		["not at all when it may hold output", "$ ls\nREADME.md", ""],
+		["not at all when a comment's backslash precedes output", "$ printf 'echo a' # \\\necho a", ""],
+		["not at all when an escaped backslash precedes output", "$ echo \\\\\n\\", ""],
+		["not at all when a comment after a substitution precedes output", "$ printf 'echo a' \"$(printf '\"')\" # \\\necho a", ""],
+		["not at all when a comment after an escaped dollar precedes output", "$ printf 'echo a' \\$'foo\\' # \\\necho a", ""],
+		["not at all when a hash touches a substitution before another prompt", "$ echo $(pwd)#\n$ ls", ""],
+		["not at all when a hash follows an escaped space before another prompt", "$ echo \\ #\n$ ls", ""],
+		["not at all when a terminal's continuation prompt would write a file", "$ echo a \\\n> b", ""],
+		["not at all when a prompt comes after a line without one", "cd app\n$ npm test", ""],
+		["not at all when output follows a prompt after a line without one", "cd app\n$ npm test\n> vitest", ""],
+		["not at all when output follows a blank line after what can't be told apart", "$ echo \"Node: `node -v`\"\n\nNode: v22.1.0", ""],
+		["not at all when output follows a comment after what can't be told apart", "$ echo \"${OUT:-$PWD}\"\n# prints:\ntouch some-file", ""],
+		["not at all when a prompt comes after what can't be told apart", "echo `date`\n$ npm test", ""],
+	])("runs a shell block %s", (_name, body, command) => {
+		expect(commandToRun(body)).toBe(command);
 	});
 
 	it("reads other code, and scripts, as code and not as commands", () => {

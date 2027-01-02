@@ -424,3 +424,101 @@ func TestPiCatalogKeysReplaceSnapshotsWithoutThinkingLevels(t *testing.T) {
 		}
 	}
 }
+
+func assertModelConfigStamp(t *testing.T, agentID, path string, env map[string]string, withModel, withoutModel string) {
+	t.Helper()
+	fingerprint := func() string { return CatalogFingerprint(context.Background(), agentID, "", "", env) }
+	write := func(raw string, at time.Time) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	absent := fingerprint()
+	start := time.Now().Add(-time.Hour)
+	write(withoutModel, start)
+	created := fingerprint()
+	if created == absent {
+		t.Fatal("creating the model config did not change the fingerprint")
+	}
+	write(withoutModel, start.Add(time.Minute))
+	if got := fingerprint(); got != created {
+		t.Fatalf("identical rewrite changed the fingerprint: %q -> %q", created, got)
+	}
+	write(withModel, start.Add(2*time.Minute))
+	added := fingerprint()
+	if added == created {
+		t.Fatal("adding a model did not change the fingerprint")
+	}
+	write(withoutModel, start.Add(3*time.Minute))
+	if got := fingerprint(); got != created {
+		t.Fatalf("removing the model did not restore the fingerprint: %q, want %q", got, created)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := fingerprint(); got != absent {
+		t.Fatalf("removing the model config did not restore the fingerprint: %q, want %q", got, absent)
+	}
+}
+
+func TestOMPCatalogFingerprintTracksModelsConfig(t *testing.T) {
+	withModel := "providers:\n  local:\n    baseUrl: http://127.0.0.1:1/v1\n    models:\n      - id: added-model\n"
+	withoutModel := "providers:\n  local:\n    baseUrl: http://127.0.0.1:1/v1\n    models: []\n"
+	for _, name := range []string{"models.yml", "models.yaml", "models.json"} {
+		t.Run(name, func(t *testing.T) {
+			env := providerTestEnv(t)
+			env["XDG_CACHE_HOME"] = t.TempDir()
+			dir := piCatalogDir("omp", env)
+			if err := os.WriteFile(filepath.Join(dir, "models.db"), []byte("cache"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			assertModelConfigStamp(t, "omp", filepath.Join(dir, name), env, withModel, withoutModel)
+		})
+	}
+}
+
+func TestKiloCatalogFingerprintTracksUserModelConfig(t *testing.T) {
+	withModel := `{"provider":{"local":{"models":{"added-model":{}}}}}`
+	withoutModel := `{"provider":{"local":{"models":{}}}}`
+	for name, path := range map[string]func(env map[string]string) string{
+		"global kilo.jsonc": func(env map[string]string) string {
+			return filepath.Join(env["XDG_CONFIG_HOME"], "kilo", "kilo.jsonc")
+		},
+		"global opencode.json": func(env map[string]string) string {
+			return filepath.Join(env["XDG_CONFIG_HOME"], "kilo", "opencode.json")
+		},
+		"home .kilo": func(env map[string]string) string {
+			return filepath.Join(env["HOME"], ".kilo", "kilo.jsonc")
+		},
+		"KILO_CONFIG": func(env map[string]string) string {
+			env["KILO_CONFIG"] = filepath.Join(t.TempDir(), "custom.jsonc")
+			return env["KILO_CONFIG"]
+		},
+		"KILO_CONFIG_DIR": func(env map[string]string) string {
+			env["KILO_CONFIG_DIR"] = t.TempDir()
+			return filepath.Join(env["KILO_CONFIG_DIR"], "kilo.json")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := providerTestEnv(t)
+			env["XDG_CACHE_HOME"] = t.TempDir()
+			env["XDG_CONFIG_HOME"] = t.TempDir()
+			env["KILO_CONFIG"], env["KILO_CONFIG_DIR"] = "", ""
+			cache := providerCachePath("kilocode", env)
+			if err := os.MkdirAll(filepath.Dir(cache), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cache, []byte(`{}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			assertModelConfigStamp(t, "kilocode", path(env), env, withModel, withoutModel)
+		})
+	}
+}

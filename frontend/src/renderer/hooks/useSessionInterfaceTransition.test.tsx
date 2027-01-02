@@ -163,6 +163,21 @@ describe("session-scoped interface transition mutations", () => {
 		await waitFor(() => expect(result.current.transition).toBeUndefined());
 	});
 
+	it("does not infer success from unchanged chat mode when a Cloud account move disappears", async () => {
+		const transition = {
+			id: "move", sessionId: "s", sourceMode: "chat", targetMode: "chat", phase: "draining",
+			sourceAccountId: "original", targetAccountId: "requested",
+		};
+		const getInterfaceTransition = vi.fn().mockResolvedValueOnce({ supported: true, transition }).mockResolvedValue({ supported: true });
+		cloudCpMock.client = { getSession: async () => ({ session: { interfaceMode: "chat" } }), getInterfaceTransition };
+		cloudCpMock.ready = true;
+		const { result } = renderHook(() => useSessionInterfaceTransition("s", { orgId: "org" }), { wrapper });
+		await waitFor(() => expect(result.current.transition?.phase).toBe("draining"));
+		await act(async () => { await result.current.refreshStatus(); });
+		await waitFor(() => expect(result.current.transition).toBeUndefined());
+		expect(result.current.status?.endedAccountMove).toEqual(transition);
+	});
+
 	it("keeps a Cloud handoff active across its status refetch", async () => {
 		const transition = {
 			id: "transition-1",
@@ -771,6 +786,34 @@ describe("session-scoped interface transition mutations", () => {
 });
 
 describe("interface switch readiness", () => {
+	describe.each(["local", "cloud"])("%s terminal status", (environment) => {
+		it.each([
+			["cancelled", 0], ["completed", 0],
+			["cancelled", 70], ["completed", 70],
+		] as const)("finishes settling %s after a %i ms refresh without a parent redraw", async (phase, delay) => {
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const invalidate = vi.spyOn(client, "invalidateQueries").mockImplementation(() =>
+				delay ? new Promise<void>((resolve) => setTimeout(resolve, delay)) : Promise.resolve());
+			const status = { supported: true, transition: { id: "move", phase, sourceMode: "chat", targetMode: "chat", targetAccountId: "b" } };
+			const active = { ...status, transition: { ...status.transition, phase: "draining" } };
+			cloudCpMock.ready = environment === "cloud";
+			cloudCpMock.client = {
+				getSession: async () => ({ session: { interfaceMode: "chat" } }),
+				getInterfaceTransition: vi.fn().mockResolvedValueOnce(active).mockResolvedValue(status),
+			};
+			getMock.mockResolvedValueOnce({ data: active }).mockResolvedValue({ data: status });
+			const { result } = renderHook(() => useSessionInterfaceTransition("s", cloudCpMock.ready ? { orgId: "org" } : null), {
+				wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+			});
+			await waitFor(() => expect(result.current.transition?.phase).toBe("draining"));
+			await result.current.refreshStatus();
+			await waitFor(() => expect(result.current.transition?.phase).toBe(phase));
+			expect(invalidate).toHaveBeenCalledTimes(2);
+			await waitFor(() => expect(result.current.settling).toBe(false));
+			expect(invalidate).toHaveBeenCalledTimes(2);
+		});
+	});
+
 	it("clears settling after navigating away and back during refresh", async () => {
 		const refresh = deferred<void>();
 		const settled = {
@@ -1151,6 +1194,100 @@ describe("interface transition polling through react-query", () => {
 	async function elapse(ms: number) {
 		await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 	}
+
+	describe.each(["local", "cloud"])("%s account cancellation", (environment) => {
+		const cloud = environment === "cloud";
+		const move = { id: "move", phase: "draining", sourceMode: "chat", targetMode: "chat", sourceAccountId: "a", targetAccountId: "b" };
+		function setup() {
+			const read = vi.fn().mockResolvedValue({ supported: true, transition: move });
+			const cancel = vi.fn();
+			cloudCpMock.ready = cloud;
+			cloudCpMock.client = {
+				getSession: async () => ({ session: { interfaceMode: "chat" } }),
+				getInterfaceTransition: read,
+				cancelInterfaceTransition: cancel,
+			};
+			getMock.mockImplementation(async () => ({ data: await read() }));
+			deleteMock.mockImplementation(async () => {
+				try {
+					return await cancel();
+				} catch (error) {
+					const { code, status } = error as CloudCpError;
+					return { error: { code }, response: { status } };
+				}
+			});
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const invalidate = vi.spyOn(client, "invalidateQueries");
+			const { result } = renderHook(() => useSessionInterfaceTransition("s", cloud ? { orgId: "org" } : null), {
+				wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+			});
+			return { read, cancel, result, invalidate };
+		}
+
+		it.each(["cancelled", "failed", "source_stopping"])("reconciles a stale cancel with %s before the next poll", async (phase) => {
+			const { read, cancel, result } = setup();
+			await elapse(1);
+			expect(result.current.transition?.id).toBe(move.id);
+			const gone = phase === "cancelled";
+			read.mockResolvedValue({ supported: true, transition: cloud && gone ? undefined : { ...move, phase } });
+			const code = gone ? "INTERFACE_TRANSITION_NOT_FOUND" : "INTERFACE_TRANSITION_NOT_CANCELLABLE";
+			cancel.mockRejectedValue(new CloudCpError("Too late", { status: gone && !cloud ? 404 : 409, code }));
+			await act(async () => { await expect(result.current.cancel()).rejects.toMatchObject({ code }); });
+			await elapse(1);
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(result.current.transition?.phase).toBe(cloud && gone ? undefined : phase);
+			expect(result.current.cancelError).toBeUndefined();
+			if (cloud && gone) expect(result.current.status?.endedAccountMove?.id).toBe(move.id);
+		});
+
+		it("keeps the active handoff on a failed conflict read and refreshes only its own workspace at completion", async () => {
+			const { read, cancel, result, invalidate } = setup();
+			await elapse(1);
+			cancel.mockRejectedValue(new CloudCpError("Too late", { status: 409 }));
+			read.mockRejectedValueOnce(new Error("offline"));
+			await act(async () => { await expect(result.current.cancel()).rejects.toBeDefined(); });
+			await elapse(1);
+			expect(result.current.statusError).toBeDefined();
+			expect(result.current.transition?.phase).toBe("draining");
+			read.mockResolvedValue({ supported: true, transition: { ...move, phase: "completed" } });
+			await act(async () => { await result.current.refreshStatus(); });
+			await elapse(1);
+			expect(result.current.transition?.phase).toBe("completed");
+			expect(result.current.cancelError).toBeUndefined();
+			expect(result.current.statusError).toBeUndefined();
+			const keys = invalidate.mock.calls.map(([filter]) => filter?.queryKey?.[0]);
+			expect(keys).toContain(cloud ? "cloud-sessions" : "workspaces");
+			expect(keys).not.toContain(cloud ? "workspaces" : "cloud-sessions");
+			await elapse(10_000);
+			expect(read).toHaveBeenCalledTimes(3);
+		});
+
+		it.each([200, 409])("ignores an older cancellation (%s) once a new move is active", async (status) => {
+			const { read, cancel, result } = setup();
+			await elapse(1);
+			const reply = Promise.withResolvers<unknown>();
+			cancel.mockReturnValueOnce(reply.promise);
+			let request!: Promise<unknown>;
+			act(() => { request = result.current.cancel().catch((error) => error); });
+			await elapse(1);
+			expect(result.current.cancelling).toBe(true);
+			read.mockResolvedValueOnce({ supported: true, transition: { ...move, id: "next", sourceAccountId: "b", targetAccountId: "a" } });
+			await act(async () => { await result.current.refreshStatus(); });
+			await elapse(1);
+			expect(result.current.transition?.id).toBe("next");
+			const nextPending = result.current.cancelling;
+			await act(async () => {
+				if (status === 409) reply.reject(new CloudCpError("Too late", { status }));
+				else reply.resolve({ ok: true });
+				await request;
+			});
+			await elapse(1);
+			expect(read).toHaveBeenCalledTimes(2);
+			expect(result.current.transition?.id).toBe("next");
+			expect(result.current.cancelError).toBeUndefined();
+			expect(nextPending).toBe(false);
+		});
+	});
 
 	it("issues the mount read plus ten readiness rechecks, then stops", async () => {
 		getMock.mockResolvedValue({

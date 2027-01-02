@@ -28,7 +28,7 @@ func (s *Service) spawnCreatedBy(ctx context.Context, cfg ports.SpawnConfig) dom
 		return domain.SessionCreatedByScheduled
 	case cfg.ParentSessionID != "":
 		if s.store != nil {
-			if parent, ok, err := s.store.GetSession(ctx, cfg.ParentSessionID); err == nil && ok && parent.Kind != domain.KindOrchestrator && parent.Kind != domain.KindBot {
+			if parent, ok, err := s.store.GetSession(ctx, cfg.ParentSessionID); err == nil && ok && parent.Kind != domain.KindOrchestrator {
 				return domain.SessionCreatedByAutomation
 			}
 		}

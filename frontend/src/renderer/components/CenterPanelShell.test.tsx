@@ -2,12 +2,10 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockIsMac = vi.hoisted(() => vi.fn(() => false));
-const mockIsLinux = vi.hoisted(() => vi.fn(() => false));
 const mockIsFullScreen = vi.hoisted(() => vi.fn(() => false));
 const uiState = vi.hoisted(() => ({ isSidebarOpen: true, developerMode: false }));
 vi.mock("../lib/platform", () => ({
 	isMacPlatform: mockIsMac,
-	isLinuxPlatform: mockIsLinux,
 }));
 
 vi.mock("../hooks/useWindowFullScreen", () => ({ useWindowFullScreen: mockIsFullScreen }));
@@ -22,7 +20,6 @@ const { CenterPanelShell } = await import("./CenterPanelShell");
 describe("CenterPanelShell platform classes", () => {
 	beforeEach(() => {
 		mockIsMac.mockReturnValue(false);
-		mockIsLinux.mockReturnValue(false);
 		mockIsFullScreen.mockReturnValue(false);
 		uiState.isSidebarOpen = true;
 		uiState.developerMode = false;
@@ -34,13 +31,7 @@ describe("CenterPanelShell platform classes", () => {
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--mac")).toBe(true);
 	});
 
-	it("does not apply center-panel-shell--mac on Linux", () => {
-		mockIsLinux.mockReturnValue(true);
-		const { container } = render(<CenterPanelShell>x</CenterPanelShell>);
-		expect(container.firstElementChild!.classList.contains("center-panel-shell--mac")).toBe(false);
-	});
-
-	it("does not apply center-panel-shell--mac on Windows", () => {
+	it("does not apply center-panel-shell--mac on Windows or Linux", () => {
 		const { container } = render(<CenterPanelShell>x</CenterPanelShell>);
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--mac")).toBe(false);
 	});
@@ -97,13 +88,4 @@ describe("CenterPanelShell platform classes", () => {
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(false);
 	});
 
-	it("pads the framed titlebar past the Linux nav cluster when the sidebar is collapsed", () => {
-		mockIsLinux.mockReturnValue(true);
-		uiState.isSidebarOpen = false;
-		const { container } = render(<CenterPanelShell>x</CenterPanelShell>);
-		expect(container.firstElementChild!.classList.contains("center-panel-shell--titlebar-clearance-linux")).toBe(
-			true,
-		);
-		expect(container.firstElementChild!.classList.contains("center-panel-shell--titlebar-clearance")).toBe(false);
-	});
 });

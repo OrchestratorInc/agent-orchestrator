@@ -5,15 +5,19 @@ import { View } from "react-native";
 
 const fixtures = vi.hoisted(() => ({
 	platform: "ios",
+	focused: true,
+	anchored: [] as boolean[],
 	scrollToOffset: vi.fn(),
 	theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
 	storage: new Map<string, string>(),
 }));
 
+vi.mock("expo-device", () => ({ totalMemory: 16 * 1024 ** 3 }));
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	return {
 		useRouter: () => ({ push: vi.fn() }),
+		useIsFocused: () => fixtures.focused,
 		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
 	};
 });
@@ -22,10 +26,11 @@ vi.mock("react-native", async () => {
 	// Renders its rows, so the pill and the order are on screen, and hands its
 	// ref the one imperative call the board makes.
 	const FlatList = React.forwardRef(function FlatList(
-		{ data, renderItem, ListHeaderComponent, ...props }: { data: unknown[]; renderItem(info: { item: unknown }): React.ReactNode; ListHeaderComponent?: React.ReactNode },
+		{ data, renderItem, ListHeaderComponent, ...props }: { data: unknown[]; renderItem(info: { item: unknown }): React.ReactNode; ListHeaderComponent?: React.ReactNode; renderScrollComponent?: unknown },
 		ref,
 	) {
 		React.useImperativeHandle(ref, () => ({ scrollToOffset: fixtures.scrollToOffset }));
+		React.useLayoutEffect(() => { fixtures.anchored.push(Boolean(props.renderScrollComponent)); });
 		return React.createElement("FlatList", props, ListHeaderComponent, data.map((item, index) => React.createElement(React.Fragment, { key: index }, renderItem({ item }))));
 	});
 	return {
@@ -35,6 +40,7 @@ vi.mock("react-native", async () => {
 		Platform: { get OS() { return fixtures.platform; }, select: (choices: Record<string, unknown>) => choices[fixtures.platform] ?? choices.default },
 		Pressable: "Pressable",
 		RefreshControl: "RefreshControl",
+		ScrollView: "ScrollView",
 		StyleSheet: { create: (styles: object) => styles, absoluteFill: {} },
 		Text: "Text",
 		View: "View",
@@ -54,6 +60,8 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 	getItem: async (key: string) => fixtures.storage.get(key) ?? null,
 	setItem: async (key: string, value: string) => { fixtures.storage.set(key, value); },
 } }));
+vi.mock("./orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
+vi.mock("./orchestrator/useOrchestratorPresentation", () => { const nameOf = (project: { name: string }) => project.name; return { useOrchestratorNames: () => nameOf }; });
 vi.mock("./store", () => ({ useApp: () => ({
 	projects: [], allProjects: [], currentHostId: "mac", connection: "open", hostStates: [],
 	kill: vi.fn(), renameWorker: vi.fn(), setWorkerPinned: vi.fn(), restore: vi.fn(), resumeAgent: vi.fn(),
@@ -74,17 +82,18 @@ vi.mock("./haptics", () => ({ haptics: { success: vi.fn(), error: vi.fn(), warni
 vi.mock("./pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: undefined, pressed: {} }) }));
 vi.mock("./refreshControlColors", () => ({ refreshControlColors: () => ({}) }));
 
-import { updatesPillTop, WorkerBoardList } from "./worker-board-list";
+import { WorkerBoardList } from "./worker-board-list";
 import { setSectionFolded } from "./boardSectionsStore";
+import { LatticeActiveContext } from "./chat/latticeActivity";
 import { fontScaleCap } from "./tokens";
 
 let renderer: ReactTestRenderer;
 
-function worker(id: string, lastEventAt: string): DashboardSession {
+function worker(id: string, lastEventAt: string, lastInteractionAt = lastEventAt): DashboardSession {
 	return {
 		id, projectId: "project-1", status: "working", mode: "chat", branch: null,
 		issueId: null, issueTitle: null, userPrompt: null, displayName: null, summary: null,
-		createdAt: "2026-11-01T00:00:00Z", lastActivityAt: lastEventAt, lastEventAt,
+		createdAt: "2026-11-01T00:00:00Z", lastActivityAt: lastEventAt, lastEventAt, lastInteractionAt,
 	} as DashboardSession;
 }
 
@@ -96,38 +105,23 @@ function shownOrder(): string[] {
 	return renderer.root.findAllByType("WorkerListRow" as never).map((row) => row.props.session.id);
 }
 
-function pill() {
-	return renderer.root.findAllByType("Pressable" as never).find((node) => String(node.props.accessibilityLabel).endsWith("Show latest."));
-}
-
 const older = worker("older", "2026-11-01T01:00:00Z");
 const newer = worker("newer", "2026-11-01T02:00:00Z");
 
-/** Mounts the board, then lets the older worker take news while it is held. */
-function holdNews(props: Partial<Parameters<typeof WorkerBoardList>[0]> = {}) {
-	act(() => { renderer = create(board([older, newer], props)); });
-	act(() => { renderer.update(board([worker("older", "2026-11-01T03:00:00Z"), newer], props)); });
-}
-
 beforeEach(() => {
 	fixtures.platform = "ios";
+	fixtures.focused = true;
+	fixtures.anchored.length = 0;
 	fixtures.scrollToOffset.mockClear();
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
 afterEach(() => {
 	act(() => renderer?.unmount());
+	vi.useRealTimers();
 	// The folds are the phone's, kept for the life of the app: each case starts open.
 	setSectionFolded("pinned", false);
 	fixtures.storage.clear();
 	vi.unstubAllGlobals();
-});
-
-describe("updatesPillTop", () => {
-	it("keeps the pill below whichever is lower: the header's bottom or the bar", () => {
-		expect(updatesPillTop({ overlayTopInset: 116, headerHeight: 52, scrollY: -116 })).toBe(176);
-		expect(updatesPillTop({ overlayTopInset: 116, headerHeight: 52, scrollY: 200 })).toBe(124);
-		expect(updatesPillTop({ overlayTopInset: 0, headerHeight: 0, scrollY: 0 })).toBe(8);
-	});
 });
 
 describe("WorkerBoardList's pull to refresh", () => {
@@ -148,92 +142,130 @@ describe("WorkerBoardList's pull to refresh", () => {
 	});
 });
 
-describe("WorkerBoardList's updated pill", () => {
-	it("holds the order behind the pill until it is tapped", () => {
-		holdNews();
-		expect(shownOrder()).toEqual(["newer", "older"]);
-		expect(pill()?.props.accessibilityLabel).toBe("1 updated. Show latest.");
-		act(() => pill()!.props.onPress());
-		expect(shownOrder()).toEqual(["older", "newer"]);
-		expect(pill()).toBeUndefined();
+it("expands Android's render window for a real fling despite a spurious first velocity", () => {
+	fixtures.platform = "android";
+	act(() => { renderer = create(board([older, newer])); });
+	const list = () => renderer.root.findByType("FlatList" as never).props;
+	const move = (y: number, velocity: number) => act(() => {
+		list().onScroll({ nativeEvent: { contentOffset: { y }, velocity: { y: velocity } } });
 	});
+	const initial = list().windowSize;
+	move(11.5, -261.54);
+	move(90, 0.95);
+	expect(list().windowSize).toBe(initial);
+	move(25, -6.5);
+	expect(list().windowSize).toBeGreaterThan(initial);
+	act(() => { renderer.update(board([older], { identityKey: "filtered" })); });
+	move(0, -25);
+	expect(list().windowSize).toBe(initial);
+});
 
-	// At rest the pill sits on the first section header, which folds when it is
-	// Pinned: a touch margin past the capsule took header taps that missed it.
-	it("takes only the taps that land on the capsule", () => {
-		holdNews();
-		expect(pill()!.props.hitSlop).toBeUndefined();
-	});
+it("keeps prepared rows across a tab switch only for the same large Android Workers board", () => {
+	fixtures.platform = "android";
+	const sessions = Array.from({ length: 64 }, (_, index) => ({ ...older, id: String(index) }));
+	const page = (identityKey = "all") => board(sessions, { keepWarmOnBlur: true, identityKey });
+	act(() => { renderer = create(page()); });
+	const list = () => renderer.root.findByType("FlatList" as never).props;
+	const initial = list().windowSize;
+	act(() => { list().onScroll({ nativeEvent: { contentOffset: { y: 120 }, velocity: { y: 6 } } }); });
+	const expanded = list().windowSize;
+	expect(expanded).toBeGreaterThan(initial);
+	fixtures.focused = false;
+	act(() => { renderer.update(page()); });
+	fixtures.focused = true;
+	act(() => { renderer.update(page()); });
+	expect(list().windowSize).toBe(expanded);
+	act(() => { renderer.update(page("filtered")); });
+	expect(list().windowSize).toBe(initial);
+});
 
-	// Uncapped, the largest text size grew it to 263pt wide, over the "Pinned"
-	// label and chevron it rests beside.
-	it("caps its label's text size as a pill, like the section label beside it", () => {
-		holdNews();
-		const label = pill()!.findByType("Text" as never);
-		expect(label.props.maxFontSizeMultiplier).toBe(fontScaleCap.chrome);
-	});
+it("keeps a held Android drag active but recovers from a fling without momentum end", () => {
+	fixtures.platform = "android";
+	vi.useFakeTimers();
+	const sessions = Array.from({ length: 64 }, (_, index) => ({ ...older, id: String(index) }));
+	const header = <LatticeActiveContext.Consumer>{(active) => <View testID={active ? "playing" : "paused"} />}</LatticeActiveContext.Consumer>;
+	act(() => { renderer = create(board(sessions, { keepWarmOnBlur: true, ListHeaderComponent: header })); });
+	const list = () => renderer.root.findByType("FlatList" as never).props;
+	const move = (y: number) => act(() => { list().onScroll({ nativeEvent: { contentOffset: { y } } }); });
+	const initial = list().maxToRenderPerBatch;
+	act(() => { list().onScrollBeginDrag(); });
+	move(12);
+	expect(renderer.root.findAllByProps({ testID: "paused" })).toHaveLength(1);
+	expect(list().maxToRenderPerBatch).toBeLessThan(initial);
+	act(() => { vi.advanceTimersByTime(150); });
+	move(30);
+	act(() => { vi.advanceTimersByTime(100); });
+	expect(renderer.root.findAllByProps({ testID: "paused" })).toHaveLength(1);
+	act(() => { vi.advanceTimersByTime(1000); });
+	expect(renderer.root.findAllByProps({ testID: "paused" })).toHaveLength(1);
+	move(48);
+	act(() => { list().onScrollEndDrag({ nativeEvent: { contentOffset: { y: 48 } } }); });
+	move(60);
+	act(() => { vi.advanceTimersByTime(500); });
+	expect(renderer.root.findAllByProps({ testID: "playing" })).toHaveLength(1);
+	expect(list().maxToRenderPerBatch).toBe(initial);
+});
 
-	it("scrolls to the top on a page that passes no list ref, as a project's page does", () => {
+describe("WorkerBoardList's order", () => {
+	it.each(["Pinned", "Needs you"])("does not follow Android's clipped anchor into %s", (section) => {
 		fixtures.platform = "android";
-		holdNews();
-		act(() => pill()!.props.onPress());
-		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(1);
-		expect(fixtures.scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
+		const sessions = Array.from({ length: 64 }, (_, index) => ({ ...older, id: String(index) }));
+		const page = (rows: DashboardSession[]) => board(rows, { ListHeaderComponent: <View /> });
+		const list = () => renderer.root.findByType("FlatList" as never).props;
+		act(() => { renderer = create(page(sessions)); });
+		act(() => { list().onScroll({ nativeEvent: { contentOffset: { y: 2010 } } }); });
+		const original = shownOrder();
+		const visible = original.slice(25, 36);
+		const anchor = visible[list().renderScrollComponent({}).props.maintainVisibleContentPosition.minIndexForVisible];
+		const change = section === "Pinned" ? { isPinned: true } : { status: "needs_input" as const };
+		const moved = sessions.map((row) => row.id === anchor ? { ...row, ...change } : row);
+		fixtures.anchored.length = 0;
+		act(() => { renderer.update(page(moved)); });
+		expect(shownOrder()[0]).toBe(anchor);
+		expect(fixtures.anchored[0]).toBe(false);
+		expect(fixtures.anchored.at(-1)).toBe(true);
+		const arrival = { ...newer, isPinned: true };
+		act(() => { renderer.update(page([arrival, ...moved])); });
+		expect(fixtures.anchored.at(-1)).toBe(true);
+		expect(shownOrder()).toEqual([arrival.id, anchor, ...original.filter((id) => id !== anchor)]);
 	});
 
-	it("scrolls iOS's inset list to where it rests under a clear header, not under the bar", () => {
-		holdNews();
-		const listener = renderer.root.findByType("SafeAreaListener" as never);
-		act(() => listener.props.onChange({ insets: { top: 116, bottom: 83 }, frame: { height: 852 } }));
-		expect(renderer.root.findByType("FlatList" as never).props.scrollToOverflowEnabled).toBe(true);
-		act(() => pill()!.props.onPress());
-		expect(fixtures.scrollToOffset).toHaveBeenCalledWith({ offset: -116, animated: false });
+	it("keeps Android's reading position through arrivals while applying edits and removals, then catches up at the top", () => {
+		fixtures.platform = "android";
+		const list = () => renderer.root.findByType("FlatList" as never).props;
+		const scroll = (y: number) => act(() => {
+			list().onScroll({ nativeEvent: { contentOffset: { y } } });
+		});
+		const arrival = worker("arrival", "2026-11-01T04:00:00Z");
+		const edited = { ...older, displayName: "Revised", lastInteractionAt: "2026-11-01T03:00:00Z" };
+		const header = { ListHeaderComponent: <View /> };
+		act(() => { renderer = create(board([older, newer], header)); });
+		expect(list().renderScrollComponent).toBeUndefined();
+		scroll(850);
+		expect(list().maintainVisibleContentPosition).toBeUndefined();
+		expect(list().renderScrollComponent({}).props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 2 });
+		act(() => { renderer.update(board([arrival, edited, newer], header)); });
+		expect(shownOrder()).toEqual(["newer", "older"]);
+		expect(renderer.root.findAllByType("WorkerListRow" as never)[1].props.session.displayName).toBe("Revised");
+		const history = worker("history", "2026-11-01T00:00:00Z");
+		act(() => { renderer.update(board([arrival, edited, history], header)); });
+		expect(shownOrder()).toEqual(["older", "history"]);
+		const updatedHistory = { ...history, lastInteractionAt: "2026-11-01T05:00:00Z" };
+		act(() => { renderer.update(board([arrival, edited, updatedHistory], header)); });
+		expect(shownOrder()).toEqual(["older", "history"]);
+		scroll(0);
+		expect(list().renderScrollComponent).toBeUndefined();
+		expect(shownOrder()).toEqual(["history", "arrival", "older"]);
 	});
 
-	// #7982: the pill sat at the bar's bottom, which is where the machine chip
-	// row rests under the large title, and hid the chosen machine.
-	describe("placement", () => {
-		const top = () => [pill()!.props.style({ pressed: false })].flat().find((style: { top?: number }) => style && style.top !== undefined)?.top;
-		const header = <View testID="chips" />;
-		const scroll = (y: number) => act(() => renderer.root.findByType("FlatList" as never).props.onScroll({ nativeEvent: { contentOffset: { y } } }));
-		const layoutHeader = (height: number) => act(() => renderer.root.findByProps({ testID: "chips" }).parent!.props.onLayout({ nativeEvent: { layout: { height } } }));
-
-		it("rests below iOS's header rows, not over the chips under the large title", () => {
-			holdNews({ overlayTopInset: 116, ListHeaderComponent: header });
-			act(() => renderer.root.findByType("SafeAreaListener" as never).props.onChange({ insets: { top: 116, bottom: 83 }, frame: { height: 852 } }));
-			layoutHeader(52);
-			expect(top()).toBe(116 + 52 + 8);
-		});
-
-		it("follows the header up as the list scrolls, then stays below the bar", () => {
-			holdNews({ overlayTopInset: 116, ListHeaderComponent: header });
-			layoutHeader(52);
-			scroll(-116 + 30);
-			expect(top()).toBe(116 + 52 - 30 + 8);
-			scroll(400);
-			expect(top()).toBe(116 + 8);
-		});
-
-		it("rests below Android's header, whose bar spacer is inside it", () => {
-			fixtures.platform = "android";
-			holdNews({ overlayTopInset: 64, ListHeaderComponent: header });
-			layoutHeader(64 + 52);
-			expect(top()).toBe(64 + 52 + 8);
-		});
-
-		it("sits just below the bar when the page has no header rows", () => {
-			holdNews({ overlayTopInset: 116 });
-			expect(top()).toBe(116 + 8);
-		});
-	});
-
-	it("scrolls once per tap and never again on a later re-sort", () => {
-		holdNews();
-		act(() => pill()!.props.onPress());
-		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(1);
-		// More news, accepted in place by the next poll: a new snapshot, no tap.
-		act(() => { renderer.update(board([worker("older", "2026-11-01T04:00:00Z"), newer])); });
-		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(1);
+	it("keeps a worker in place for its own activity and moves it for a new message, with no pill", () => {
+		act(() => { renderer = create(board([older, newer])); });
+		expect(shownOrder()).toEqual(["newer", "older"]);
+		act(() => { renderer.update(board([worker("older", "2026-11-01T03:00:00Z", "2026-11-01T01:00:00Z"), newer])); });
+		expect(shownOrder()).toEqual(["newer", "older"]);
+		act(() => { renderer.update(board([worker("older", "2026-11-01T03:00:00Z", "2026-11-01T04:00:00Z"), newer])); });
+		expect(shownOrder()).toEqual(["older", "newer"]);
+		expect(renderer.root.findAllByType("Pressable" as never).some((node) => String(node.props.accessibilityLabel).includes("updated"))).toBe(false);
 	});
 });
 

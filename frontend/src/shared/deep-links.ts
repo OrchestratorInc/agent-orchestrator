@@ -39,3 +39,53 @@ export function normalizeSessionDeepLink(raw: string): string | null {
 	url.pathname = url.pathname.replace(/\/+$/, "") || "/";
 	return url.toString();
 }
+
+// ao-app://projects/{projectId}, opened by orchestrator.inc/open/project; it grants nothing.
+export function isProjectDeepLink(raw: string): boolean {
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		return false;
+	}
+	if (url.protocol !== "ao-app:" || url.hostname !== "projects") return false;
+	return url.pathname.split("/").filter((segment) => segment.length > 0).length === 1;
+}
+
+export function normalizeProjectDeepLink(raw: string): string | null {
+	if (!isProjectDeepLink(raw)) return null;
+	const url = new URL(raw);
+	url.search = "";
+	url.hash = "";
+	url.pathname = url.pathname.replace(/\/+$/, "");
+	return url.toString();
+}
+
+/** What Slack's approval page answered: a code to finish connecting with, or why it did not. */
+export type SlackReturn = { state: string; code: string } | { state: string; error: string };
+
+export function isSlackDeepLink(raw: string): boolean {
+	try {
+		const url = new URL(raw);
+		return url.protocol === "ao-app:" && url.hostname === "slack";
+	} catch {
+		return false;
+	}
+}
+
+// Any page can open this link, so only the plain values Slack sends pass; whether
+// this person started it is checked where it is finished (SlackConnectHost).
+export function parseSlackReturnLink(raw: string): SlackReturn | null {
+	if (!isSlackDeepLink(raw)) return null;
+	const params = new URL(raw).searchParams;
+	const only = (name: string, pattern: RegExp) => {
+		const values = params.getAll(name);
+		return values.length === 1 && pattern.test(values[0]) ? values[0] : undefined;
+	};
+	const state = only("state", /^[\w-]{20,200}$/);
+	if (!state || (params.has("code") && params.has("error"))) return null;
+	const error = only("error", /^\w{1,64}$/);
+	if (error) return { state, error };
+	const code = only("code", /^[\w.-]{1,512}$/);
+	return code ? { state, code } : null;
+}

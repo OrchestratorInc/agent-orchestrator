@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Switch } from "../ui/switch";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryKey, agentModelsQueryOptions, refreshAgentModels, revalidateAgentModels, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
@@ -9,7 +9,7 @@ import { agentLabel } from "../../lib/agent-options";
 import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
 import { LOCAL_HOST } from "../../lib/hosts";
-import { TaskModelSelection } from "../TaskModelControls";
+import { TaskModelSelection, type AgentChoice } from "../TaskModelControls";
 import type { AgentSwitchProps } from "../chat/AgentSwitchPicker";
 import { AgentModelCombobox } from "./AgentModelCombobox";
 import { EffortPicker } from "./EffortPicker";
@@ -43,8 +43,14 @@ export function AgentModelField({
 	warningClassName,
 	agentSwitch,
 	pinCatalogDefaults = false,
+	pinnedNote,
+	onChoice,
+	onClearEffort,
+	pickerExtras,
+	onPickerOpenChange,
+	mark,
 }: {
-	role: "worker" | "orchestrator" | "reviewer";
+	role: "worker" | "orchestrator" | "reviewer" | "default";
 	variant?: "settings" | "task";
 	agentId: string;
 	projectId: string;
@@ -83,6 +89,14 @@ export function AgentModelField({
 	 * as "follow the agent" (#8008), and offers "Use agent model" to undo it.
 	 */
 	pinCatalogDefaults?: boolean;
+	/** The note on a saved model the catalog does not list; defaults to the project wording. */
+	pinnedNote?: string;
+	/** The task variant's picks, each taken whole in place of the change callbacks. */
+	onChoice?: (choice: AgentChoice) => void;
+	onClearEffort?: () => void;
+	pickerExtras?: ReactNode;
+	onPickerOpenChange?: (open: boolean) => void;
+	mark?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -92,13 +106,18 @@ export function AgentModelField({
 	// older control plane, opencode's credential-scoped list), never after a
 	// failed read: its models may not run in Cloud.
 	const localWanted = !cloudOrgId || listsLocalModelsForCloud(cloud.gap, agentId, projectId);
-	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted });
+	// This replaces the query options' own `enabled`, so keep its agent check: with
+	// no agent resolved yet there are no models to ask for, only an error.
+	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted && agentId !== "" });
 	const catalog: AgentModelCatalog | undefined = cloudListed
 		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
 		: localWanted ? query.data : undefined;
 	// Cloud is the field's only source (a Cloud project, and not an agent Cloud
 	// lists nothing for that this computer's list stands in for).
 	const cloudSourced = Boolean(cloudOrgId) && !localWanted;
+	const [fallbackOrg, setFallbackOrg] = useState<string>();
+	const fallback = cloudOrgId && (cloud.loading ? fallbackOrg === cloudOrgId : !cloudSourced) ? cloudOrgId : undefined;
+	if (fallbackOrg !== fallback) setFallbackOrg(fallback);
 	const catalogFetching = cloudSourced ? cloud.loading : query.isFetching && !catalog;
 	// Without Cloud's list the field says so, offers to read it again, and keeps
 	// manual entry; it never lists this computer's models in its place.
@@ -139,12 +158,13 @@ export function AgentModelField({
 			<TaskModelSelection id="automation-model" fetching={query.isFetching} agentId={agentId} agentLabel={agentId} projectId={projectId}
 				catalog={catalog ? { ...catalog, models: offeredModels } : undefined}
 				value={model} mode={mode} effort={effort}
-				disabled={agentId === "" || (query.isFetching && !catalog)}
+				disabled={agentSwitch?.disabled || agentId === "" || (query.isFetching && !catalog)}
 				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange} onEffortReset={onEffortReset}
 				onValidityChange={onValidityChange}
 				agentSwitch={agentSwitch ?? { projectId, hostId, agents: [], onPendingChange: () => {} }}
 				warning={warning}
 				onRetry={cloudGapWarning ? readCloudAgain : undefined}
+				onChoice={onChoice} onClearEffort={onClearEffort} pickerExtras={pickerExtras} onPickerOpenChange={onPickerOpenChange} mark={mark}
 			/>
 		);
 	}
@@ -210,21 +230,26 @@ export function AgentModelField({
 		// Cloud runs the worker's own CLI, so this computer's version limits do not apply.
 		...(!followCatalogDefaults ? { isDefault: false, defaultEffort: undefined, requiresVersion: undefined, unavailableReason: undefined } : {}),
 	}));
+	const effortModels = [...models];
 	if (supportedEfforts && isConcreteModelID(model) && !models.some((item) => item.id === model)) {
-		models.push({ id: model, label: model, efforts: [...supportedEfforts] });
+		const supportedModel = { id: model, label: model, efforts: [...supportedEfforts] };
+		models.push(supportedModel);
+		effortModels.push(supportedModel);
 	} else if (followCatalogDefaults && catalog) {
 		// A pinned model the account's list lacks stays a row, noted, rather than
 		// a bare id with nothing to re-pick (#5679). The saved pin stays too until
 		// its replacement is saved, so a failed save can still return to it.
 		for (const pin of [savedModel, model]) {
 			if (!isConcreteModelID(pin) || models.some((item) => item.id === pin)) continue;
-			const pinned = { id: pin, label: pin, note: t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
+			const pinned = { id: pin, label: pin, note: pinnedNote ?? t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
 			models.push(pinned);
 		}
 	}
 	// Cloud saves only explicit picks, but an unset model still names the one the
 	// agent uses by default rather than a generic placeholder.
-	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
+	const cloudStart = role === "worker" || role === "orchestrator" ? cloudListed?.newSessionDefault : undefined;
+	const catalogDefault = followCatalogDefaults ? undefined
+		: catalog?.models?.find((item) => item.id === cloudStart?.model) ?? catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
 	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
 	const refreshCatalog = async () => {
@@ -256,10 +281,15 @@ export function AgentModelField({
 	return (
 		<>
 			<AgentModelCombobox
+				key={!cloudOrgId ? "local" : fallback ? "cloud-fallback" : "cloud"}
 				hostId={hostId}
 				aria-label={label}
 				value={model}
 				models={models}
+				effortModels={effortModels}
+				catalogLoaded={catalog !== undefined}
+				catalogSource={catalog?.source}
+				catalogCustomEndpoint={catalog?.customEndpoint}
 				emptyLabel={unsetLabel}
 				allowCustom={catalog?.allowCustom}
 				customModelEntry={customModelEntry}
@@ -284,6 +314,7 @@ export function AgentModelField({
 				tuning={{
 					effort,
 					effortsWithoutModel: supportedEfforts,
+					defaultEffortWithoutModel: followCatalogDefaults ? undefined : cloudStart?.reasoningEffort,
 					onEffortChange,
 					onValidityChange,
 					roleLabel: t(`settings.models.${role}Role`),
@@ -299,15 +330,20 @@ export function ProjectAutoReviewToggle({ checked, onCheckedChange, description 
 	return <ProjectToggleRow id="project-auto-review" label={t("settings.project.autoReviewToggle")} description={description ?? t("settings.project.autoReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
+export function ProjectReviewQuestionToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="project-review-question" label={t("settings.project.reviewQuestionToggle")} description={t("settings.project.reviewQuestionDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
 export function ProjectWorkersRequestReviewToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
 	return <ProjectToggleRow id="project-workers-request-review" label={t("settings.project.workersRequestReviewToggle")} description={t("settings.project.workersRequestReviewDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
-/** Orchestrator V2: whether the user gets a "While you were away" summary in the chat. */
-export function OrchestratorDigestToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+/** Orchestrator V2: whether what it handled without you waits in the chat under "While you were away". */
+export function OrchestratorSummaryToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
-	return <ProjectToggleRow id="orchestrator-digest" label={t("settings.orchestrator.digestToggle")} description={t("settings.orchestrator.digestDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+	return <ProjectToggleRow id="orchestrator-summary" label={t("settings.orchestrator.summary")} description={t("settings.orchestrator.summaryDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
 /** Where this project's sessions start: the default browser profile or a temporary browser. */
@@ -335,12 +371,14 @@ export function ProjectCoAuthorCommitsToggle({ checked, onCheckedChange }: { che
 }
 
 /** The Orchestrator attribution beta's per-project switches. Both are on by default. */
-export function ProjectAttributionToggles({ commitTrailer, prFooter, onChange }: { commitTrailer: boolean; prFooter: boolean; onChange: (values: { attributionCommitTrailer?: boolean; attributionPRFooter?: boolean }) => void }) {
+export function ProjectAttributionCommitTrailerToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
 	const { t } = useTranslation();
-	return <>
-		<ProjectToggleRow id="project-attribution-commit-trailer" label={t("settings.project.attributionCommitTrailer")} description={t("settings.project.attributionCommitTrailerDescription")} checked={commitTrailer} onCheckedChange={(attributionCommitTrailer) => onChange({ attributionCommitTrailer })} />
-		<ProjectToggleRow id="project-attribution-pr-footer" label={t("settings.project.attributionPRFooter")} description={t("settings.project.attributionPRFooterDescription")} checked={prFooter} onCheckedChange={(attributionPRFooter) => onChange({ attributionPRFooter })} />
-	</>;
+	return <ProjectToggleRow id="project-attribution-commit-trailer" label={t("settings.project.attributionCommitTrailer")} description={t("settings.project.attributionCommitTrailerDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
+}
+
+export function ProjectAttributionPRFooterToggle({ checked, onCheckedChange }: { checked: boolean; onCheckedChange: (checked: boolean) => void }) {
+	const { t } = useTranslation();
+	return <ProjectToggleRow id="project-attribution-pr-footer" label={t("settings.project.attributionPRFooter")} description={t("settings.project.attributionPRFooterDescription")} checked={checked} onCheckedChange={onCheckedChange} />;
 }
 
 function ProjectToggleRow({ id, label, description, checked, onCheckedChange }: { id: string; label: string; description: string; checked: boolean; onCheckedChange: (checked: boolean) => void }) {

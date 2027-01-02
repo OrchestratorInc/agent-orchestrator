@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { LoaderCircle, LogIn, RotateCw } from "@/components/app-icons";
+import { LogIn, RotateCw } from "@/components/app-icons";
 import type { ModelCatalogAuthIssue } from "../hooks/useAgentModelsQuery";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
@@ -53,11 +53,9 @@ export function ModelCatalogNotice({ agentLabel, issue, detail, onLogin, onRetry
 						<LogIn aria-hidden="true" className="size-icon-sm" />
 						{issue === "expired" ? t("newTask.modelNotice.loginAgain") : t("newTask.modelNotice.login")}
 					</Button>
-					<Button type="button" size="xs" variant="ghost" disabled={retrying} onClick={() => void retry()}>
-						{retrying
-							? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" />
-							: <RotateCw aria-hidden="true" className="size-icon-sm" />}
-						{retrying ? t("newTask.modelNotice.retrying") : t("newTask.modelNotice.retry")}
+					<Button type="button" size="xs" variant="ghost" loading={retrying} loadingLabel={t("newTask.modelNotice.retrying")} onClick={() => void retry()}>
+						<RotateCw aria-hidden="true" className="size-icon-sm" />
+						{t("newTask.modelNotice.retry")}
 					</Button>
 					{detail ? (
 						<Button

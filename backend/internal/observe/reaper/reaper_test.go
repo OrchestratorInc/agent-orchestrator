@@ -29,7 +29,7 @@ func (l *fakeLCM) ApplyRuntimeObservation(_ context.Context, id domain.SessionID
 
 type fakeSessions struct{ rows []domain.SessionRecord }
 
-func (s fakeSessions) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (s fakeSessions) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
 	return s.rows, nil
 }
 
@@ -118,7 +118,7 @@ func TestTick_ReportsWorkloadProbeErrorAsFailed(t *testing.T) {
 func TestTick_ReportsProbeErrorAsFailed(t *testing.T) {
 	lcm := &fakeLCM{}
 	sessions := fakeSessions{rows: []domain.SessionRecord{probableSession("mer-1")}}
-	if err := newReaper(lcm, sessions, fakeRuntime{err: errors.New("tmux gone")}).Tick(ctx); err != nil {
+	if err := newReaper(lcm, sessions, fakeRuntime{err: errors.New("runtime gone")}).Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := lcm.observed["mer-1"]; got.Runtime != ports.ProbeFailed || got.Workload != ports.ProbeFailed {

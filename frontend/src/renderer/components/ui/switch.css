@@ -39,3 +39,22 @@
 		outline-offset: 2px;
 	}
 }
+
+@media (forced-colors: active) {
+	.switch-inset {
+		forced-color-adjust: none;
+		background-color: Canvas;
+		border-color: CanvasText !important;
+		box-shadow: none;
+	}
+
+	.switch-inset [data-slot="switch-thumb"] {
+		forced-color-adjust: none;
+		background-color: CanvasText;
+		box-shadow: none;
+	}
+
+	.switch-inset:focus-visible {
+		outline-color: Highlight !important;
+	}
+}

@@ -26,11 +26,12 @@ import (
 // releaseStoreStub stands in for the database: the current release per
 // harness and the releases live sessions run.
 type releaseStoreStub struct {
-	mu      sync.Mutex
-	current map[domain.AgentHarness]string
-	inUse   map[domain.AgentHarness][]string
-	failUse bool
-	failSet bool
+	mu         sync.Mutex
+	current    map[domain.AgentHarness]string
+	inUse      map[domain.AgentHarness][]string
+	failUse    bool
+	failSet    bool
+	pruneCalls int
 }
 
 func (r *releaseStoreStub) SetManagedHarnessRelease(_ context.Context, harness domain.AgentHarness, release string, _ time.Time) error {
@@ -55,7 +56,18 @@ func (r *releaseStoreStub) ListHarnessReleasesInUse(_ context.Context, harness d
 	return slices.Clone(r.inUse[harness]), nil
 }
 
-func (r *releaseStoreStub) PruneSessionHarnessReleases(context.Context) error { return nil }
+func (r *releaseStoreStub) PruneSessionHarnessReleases(context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneCalls++
+	return nil
+}
+
+func (r *releaseStoreStub) prunes() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pruneCalls
+}
 
 func (r *releaseStoreStub) setInUse(harness domain.AgentHarness, releases ...string) {
 	r.mu.Lock()
@@ -120,7 +132,7 @@ func newManagedCodexFixture(t *testing.T, sessions []domain.SessionRecord) *mana
 	})
 	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
 		if len(argv) > 0 && argv[0] == "ps" {
-			_, err := io.WriteString(stdout, "1 /usr/local/bin/ao\n")
+			_, err := io.WriteString(stdout, "1 0 0 S 01:00 /usr/local/bin/ao /usr/local/bin/ao\n")
 			return err
 		}
 		if len(argv) == 2 && argv[1] == "--version" {
@@ -667,20 +679,81 @@ func TestManagedCopyCountsAsOwnedByItsMethod(t *testing.T) {
 	}
 }
 
-func TestReleasesAreKeptWhileAReviewerRunsTheHarness(t *testing.T) {
+func TestReviewerKeepsOnlyTheReleaseItRuns(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	for _, version := range []string{"1.1.0", "1.2.0", "1.3.0"} {
+		f.update(t, version)
+	}
+	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{SessionID: "worker-1", Harness: domain.ReviewerCodex, HandleID: domain.ReviewerChatHandlePrefix + "review-1"}}}
+	versions := filepath.Join(f.root, "codex", "versions")
+	executable := ""
+	f.s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
+		text := "9 1 0 S 2-00:00:00 codex " + filepath.Join(f.root, "bin", "codex") + " app-server\n"
+		if argv[0] == "lsof" {
+			text = executable
+		}
+		_, err := io.WriteString(out, text)
+		return err
+	})
+	installed := func() []string {
+		entries, err := os.ReadDir(versions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if got := installed(); !slices.Equal(got, []string{"v1", "v2", "v3"}) {
+		t.Fatalf("releases = %v; want all kept while the reviewer's release is unknown", got)
+	}
+	executable = "p9\nftxt\nn" + filepath.Join(versions, "v2", "bin", "codex") + "\n"
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if got := installed(); !slices.Equal(got, []string{"v2", "v3"}) {
+		t.Fatalf("releases = %v; want the reviewer's v2 and current v3", got)
+	}
+}
+
+func TestScriptAgentReviewerKeepsEveryRelease(t *testing.T) {
 	f := newManagedCodexFixture(t, nil)
 	f.update(t, "1.1.0")
 	f.update(t, "1.2.0")
-	// A reviewer is not a session, so no release row says which copy it runs.
-	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{SessionID: "worker-1", Harness: domain.ReviewerCodex, HandleID: "pane-1"}}}
-	f.s.RemoveUnusedManagedReleases(context.Background())
-	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v1")); err != nil {
-		t.Fatalf("deleted a release while a reviewer could run it: %v", err)
+	if err := os.Rename(filepath.Join(f.root, "codex"), filepath.Join(f.root, string(TargetCopilot))); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(f.root, string(TargetCopilot), "versions", "v1")
+	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{SessionID: "worker-1", Harness: domain.ReviewerHarness(TargetCopilot), HandleID: "pane-1"}}}
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("deleted a release a script agent's reviewer could run: %v", err)
 	}
 	f.s.reviewers = nil
-	f.s.RemoveUnusedManagedReleases(context.Background())
-	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v1")); !os.IsNotExist(err) {
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Fatalf("the unused release was kept once no reviewer ran: %v", err)
+	}
+}
+
+func TestReleaseSwitchDuringTheProcessScanSkipsCleanup(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	f.update(t, "1.1.0")
+	f.update(t, "1.2.0")
+	commands, switched := f.s.commands, false
+	f.s.commands = commandRunnerFunc(func(ctx context.Context, argv []string, out, errOut io.Writer) error {
+		if argv[0] == "ps" && !switched {
+			switched = true
+			if job := f.update(t, "1.3.0"); job.Status != StatusSucceeded {
+				t.Errorf("update = %+v", job)
+			}
+		}
+		return commands.Run(ctx, argv, out, errOut)
+	})
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v2")); err != nil || !switched {
+		t.Fatalf("switched=%v; release current at the scan was removed: %v", switched, err)
 	}
 }
 
@@ -708,7 +781,7 @@ func TestManagedReinstallRepairsTheManagedCopy(t *testing.T) {
 
 func TestManagedBunInstallOverridesTheUsersGlobalDirectories(t *testing.T) {
 	dir := filepath.Join("root", "versions", "v1")
-	_, env := managedInstallCommand("bun", "@oh-my-pi/pi-coding-agent", "1.2.0", dir)
+	_, env := managedInstallCommand(TargetOMP, "bun", "@oh-my-pi/pi-coding-agent", "1.2.0", dir)
 	for _, want := range []string{
 		"BUN_INSTALL=" + dir,
 		"BUN_INSTALL_GLOBAL_DIR=" + filepath.Join(dir, "install", "global"),
@@ -717,6 +790,22 @@ func TestManagedBunInstallOverridesTheUsersGlobalDirectories(t *testing.T) {
 		if !slices.Contains(env, want) {
 			t.Fatalf("env = %v, missing %s", env, want)
 		}
+	}
+}
+
+func TestManagedTauUVInstallIncludesPythonConstraint(t *testing.T) {
+	dir := filepath.Join("root", "versions", "v1")
+	argv, _ := managedInstallCommand(TargetTau, "uv", "tau-ai", "", dir)
+	if want := []string{"uv", "tool", "install", "--force", "--python", ">=3.12", "tau-ai"}; !slices.Equal(argv, want) {
+		t.Fatalf("managed tau update argv = %v, want %v", argv, want)
+	}
+	pinned, _ := managedInstallCommand(TargetTau, "uv", "tau-ai", "0.4.15", dir)
+	if want := []string{"uv", "tool", "install", "--force", "--python", ">=3.12", "tau-ai==0.4.15"}; !slices.Equal(pinned, want) {
+		t.Fatalf("managed tau reinstall argv = %v, want %v", pinned, want)
+	}
+	other, _ := managedInstallCommand(TargetVibe, "uv", "mistral-vibe", "", dir)
+	if want := []string{"uv", "tool", "install", "--force", "mistral-vibe"}; !slices.Equal(other, want) {
+		t.Fatalf("managed vibe argv = %v, want %v", other, want)
 	}
 }
 
@@ -1080,5 +1169,62 @@ func TestManagedCopilotInstallsTheLauncherNotThePlatformBinary(t *testing.T) {
 	out, err := exec.Command(filepath.Join(s.ManagedBinDir(), "copilot"), "--version").Output()
 	if err != nil || strings.TrimSpace(string(out)) != "1.0.101" {
 		t.Fatalf("copilot launcher=%q,%v; want 1.0.101", out, err)
+	}
+}
+
+type reviewerReleaseProbe struct {
+	result      ports.FencedProbeResult
+	legacyAlive bool
+	legacyErr   error
+}
+
+func (r *reviewerReleaseProbe) ProbeFencedRuntime(context.Context, ports.FencedRuntimeRef) ports.FencedProbeResult {
+	return r.result
+}
+func (r *reviewerReleaseProbe) IsUnsupervisedReviewerAlive(context.Context, ports.RuntimeHandle) (bool, error) {
+	return r.legacyAlive, r.legacyErr
+}
+func (r *reviewerReleaseProbe) IsChildAlive(context.Context, ports.RuntimeHandle) (bool, error) {
+	return false, nil
+}
+
+func TestManagedCleanupRetainsEveryReleaseUntilReviewerIsProvenExited(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	f.update(t, "1.1.0")
+	f.update(t, "1.2.0")
+	if err := os.WriteFile(filepath.Join(f.root, "codex", unsettledMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := domain.ReviewerHandle{SessionID: "worker", Harness: domain.ReviewerHarness(TargetCodex), HandleID: "review-worker", LaunchID: "saved"}
+	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{h}}
+	probe := &reviewerReleaseProbe{}
+	f.s.reviewerRuntime = probe
+	old := filepath.Join(f.root, "codex", "versions", "v1")
+	cases := []struct {
+		name        string
+		result      ports.FencedProbeResult
+		legacyAlive bool
+		legacyErr   error
+	}{
+		{"live", ports.FencedProbeResult{Liveness: ports.FencedAlive, Reason: ports.FencedReasonExactMatch}, false, nil},
+		{"generation mismatch", ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonGenerationMismatch}, false, nil},
+		{"manual relaunch", ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonIdentityMissing}, true, nil},
+		{"separate live process after fenced exit", ports.FencedProbeResult{Liveness: ports.FencedDead, Reason: ports.FencedReasonExactAbsent}, true, nil},
+		{"inconclusive remaining process", ports.FencedProbeResult{Liveness: ports.FencedDead, Reason: ports.FencedReasonExactAbsent}, false, ports.ErrRuntimeProbeInconclusive},
+	}
+	for _, tc := range cases {
+		probe.result, probe.legacyAlive, probe.legacyErr = tc.result, tc.legacyAlive, tc.legacyErr
+		f.s.RemoveUnusedManagedReleases(t.Context())
+		if _, err := os.Stat(old); err != nil {
+			t.Fatalf("%s: removed previous release: %v", tc.name, err)
+		}
+	}
+	probe.legacyErr = nil
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("confirmed exit: previous release error=%v; want not exist", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v2")); err != nil {
+		t.Fatalf("current release not retained: %v", err)
 	}
 }

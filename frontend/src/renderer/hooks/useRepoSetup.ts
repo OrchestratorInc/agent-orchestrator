@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import { apiClient } from "../lib/api-client";
+import { appI18n } from "../i18n";
 import { clientForSessionHost } from "../lib/host-clients";
 
 /**
@@ -30,20 +30,30 @@ export function isRepoFolderRefusal(code: string | undefined): boolean {
  */
 /** Checks a folder on the daemon it lives on: this machine's, or a host's (hostId). */
 export async function checkRepo(path: string, hostId?: string): Promise<RepoCheck> {
-	const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/repo-setup/check", { body: { path } });
+	const client = clientForSessionHost(hostId);
+	const { data, error } = await client.POST("/api/v1/repo-setup/check", { body: { path } });
 	if (error) throw error;
+	if (hostId && data.check.gaps?.some((gap) => gap.id === "not_git")) {
+		// Older hosts also report empty clones as not_git, but their read-only plan omits GitHub creation.
+		await repoPlan(client, { path, option: "create_github", owner: "preview", name: "preview" });
+	}
 	return data.check;
 }
 
+async function repoPlan(client: ReturnType<typeof clientForSessionHost>, input: RepoSetupInput, signal?: AbortSignal) {
+	const { data, error } = await client.POST("/api/v1/repo-setup/plan", { body: input, signal });
+	if (error) throw error;
+	if (input.option === "create_github" && !data.plan.steps?.includes("github_created")) {
+		throw new AoError("REPO_SETUP_HOST_INCOMPATIBLE", appI18n.t("remote.hostIncompatible"));
+	}
+	return data.plan;
+}
+
 /** Previews a setup option for a folder (the first commit, what it leaves out). Changes nothing. */
-export function useRepoPlan(input: RepoSetupInput, enabled: boolean) {
+export function useRepoPlan(input: RepoSetupInput, enabled: boolean, hostId?: string) {
 	return useQuery({
-		queryKey: ["repo-setup", "plan", input] as const,
-		queryFn: async ({ signal }) => {
-			const { data, error } = await apiClient.POST("/api/v1/repo-setup/plan", { body: input, signal });
-			if (error) throw error;
-			return data.plan;
-		},
+		queryKey: ["repo-setup", "plan", hostId ?? "local", input] as const,
+		queryFn: ({ signal }) => repoPlan(clientForSessionHost(hostId), input, signal),
 		enabled,
 		retry: false,
 		placeholderData: (previous) => previous,
@@ -58,11 +68,15 @@ export function useRepoPlan(input: RepoSetupInput, enabled: boolean) {
 export async function applyRepoSetup(
 	input: RepoSetupInput,
 	onProgress: (progress: RepoSetupProgress) => void,
+	hostId?: string,
 ): Promise<RepoSetupResult> {
-	const { data: stream, error, response } = await apiClient.POST("/api/v1/repo-setup/apply/stream", { body: input, parseAs: "stream" });
+	const client = clientForSessionHost(hostId);
+	if (hostId) await repoPlan(client, input);
+	const { data: stream, error, response } = await client.POST("/api/v1/repo-setup/apply/stream", { body: input, parseAs: "stream" });
 	if (!response || response.status === 404 || response.status === 405 || !(stream instanceof ReadableStream)) {
 		if (error && response && response.status !== 404 && response.status !== 405) throw error;
-		const { data, error: applyError } = await apiClient.POST("/api/v1/repo-setup/apply", { body: input });
+		if (hostId) await repoPlan(client, input);
+		const { data, error: applyError } = await client.POST("/api/v1/repo-setup/apply", { body: input });
 		if (applyError) throw applyError;
 		return data.result;
 	}

@@ -1,14 +1,10 @@
-import { render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { typeInLexicalEditor } from "../../test/lexical";
-import { TooltipProvider } from "../ui/tooltip";
+import { renderChat as render } from "../../test/render-chat";
 
-function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
-}
 import type {
 	ConversationActivity,
 	ConversationItem,
@@ -131,6 +127,14 @@ describe("compaction in the timeline", () => {
 		expect(within(row).getByText("Conversation too long")).toBeInTheDocument();
 		expect(row.querySelector(".text-destructive")).toBeNull();
 		expect(row).not.toHaveClass("text-destructive");
+	});
+
+	it("says when Claude compacted the chat while it sat idle", () => {
+		render(<ChatWorkspace snapshot={snapshot([assistantSaid, compaction({ detail: { ...compaction().detail, idle: true } })])} />);
+
+		const row = screen.getByTestId("compaction-row");
+		expect(within(row).getByText("Compacted using a summary written while you were away")).toBeInTheDocument();
+		expect(within(row).getByText("−11.0k · 2% full")).toBeInTheDocument();
 	});
 
 	it("says a stopped compaction stopped", () => {
@@ -329,7 +333,7 @@ describe("a compaction under way", () => {
 			const { rerender } = render(<ChatWorkspace snapshot={liveTurn([...before, running])} />);
 			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−135.2k · 61% full");
 
-			rerender(<TooltipProvider><ChatWorkspace snapshot={liveTurn([...before, compacted("cc-2", 7, 136_000, 612_000)])} /></TooltipProvider>);
+			rerender(<ChatWorkspace snapshot={liveTurn([...before, compacted("cc-2", 7, 136_000, 612_000)])} />);
 			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
 			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−136.0k · 61% full");
 		});

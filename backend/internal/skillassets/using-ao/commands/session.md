@@ -5,27 +5,53 @@ agent, switch harnesses, clean up, claim PRs, and turn automatic fixing on or of
 
 ## In-app session links
 
-When referring a user or another agent to a session in Orchestrator Chat or the Orchestrator
-terminal, emit this canonical link:
+Never give the user a session's ID or number ("app-85", "session 85", "-85").
+Wherever they read about a session, in prose, tables or lists, write this link:
 
 ```text
 ao://sessions/{project-id}/{session-id}
 ```
 
-- Use stable IDs returned by `ao project ls` and `ao session ls`, or the current
-  session's `AO_PROJECT_ID` and `AO_SESSION_ID`. Never use display names as
-  identity; renaming a session must not change its link.
+- Write it bare, as plain text. The app then shows the session's icon and its
+  current title. Link text of your own replaces that title, backticks keep the
+  address as code, and an attached `'s` breaks the link.
+- IDs stay in commands, tool calls, messages to agents and code the user asked for.
+- Take both IDs from one of these. Never use display names as identity; renaming
+  a session must not change its link.
+
+| Session | Where its IDs are |
+|---|---|
+| This one | `AO_PROJECT_ID` and `AO_SESSION_ID` |
+| The one that started it | `parentSessionId` in `ao session get "$AO_SESSION_ID" --json` |
+| One you started, or any other here | `projectId` and `id` in `ao session ls --all --include-terminated --json` |
+| One without a project (`projectId` or `AO_PROJECT_ID` is empty) | `__standalone__` as the project ID |
+
+- A link without a machine means the machine this chat runs on. For a session on
+  another computer, or in Cloud when you are not there, copy `link` from
+  `ao session get <id> --host <machine> --json` (`--host cloud` for Orchestrator
+  Cloud). It ends in `?host=<machine>`. Never write that part from memory.
+- Give such a link the session's title as its text,
+  `[Fix login](ao://sessions/{project-id}/{session-id}?host=<machine>)`: the phone
+  app can't look up its title. If `link` is missing, write the title and
+  the computer's name without a link.
+- In the user's message, a link that ends in `?host=<machine>` names a session
+  that is not on this machine. Pass that value as `--host`; a session here with
+  the same ID is a different one.
+- If you can't find the IDs, or the user can't open the session (a hidden routine
+  worker), write its title without a link. Never guess an ID.
 - Treat the project ID and session ID as separate URL path segments. Encode
   either ID with URL percent encoding if it contains characters that are not
   safe in one segment.
 - Link the original local file only if a worker attached it to a report or
   `ao artifact ls <session> --json` shows `"registered": true` for that file.
-  Keep it in the owning session. For a cloud-only file, name its cloud
-  session and file. To link a qualifying local file, append
+  Keep it in the owning session. For a cloud-only file, link its cloud
+  session and name the file. To link a qualifying local file, append
   `/artifacts/{path}`, where `{path}` is relative to that directory and each
   segment is percent-encoded: `ao://sessions/{project-id}/{session-id}/artifacts/{path}`.
-  Opening it navigates to the session and opens the artifact.
-- Emit only these navigation routes. Do not append query strings, fragments,
+  Opening it navigates to the session and opens the artifact. For a session on
+  another machine, `?host=<machine>` goes last, after the path.
+- Emit only these navigation routes, with `?host=<machine>` as the one query
+  allowed. Do not append query strings, fragments,
   action names, credentials, authorities, or extra path segments.
 - The link is handled only inside a currently running Orchestrator desktop app. It is not
   an operating-system protocol link and must not be described as supporting
@@ -83,6 +109,12 @@ ao session ls [flags]
 | `-p, --project string` | Filter by project ID | - |
 | `-q, --quiet` | Print only session ids, one per line | - |
 
+`--json` prints `{data, meta}`. Each `data[]` entry has `id`, `projectId`,
+`url`, `link`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
+`model`, `isTerminated`, `provisionState`, `lastTurnError` and `prs[]`
+(`number`, `ci`, `review`, `threads`). `meta.hint` says what was hidden
+(orchestrators, terminated sessions) and how to show it.
+
 **Examples:**
 
 ```bash
@@ -118,7 +150,13 @@ ao session get <id> [flags]
 
 `--transcript` reads the local daemon, or Orchestrator Cloud with `--host cloud`. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read remote-host sessions.
 
+`--json` prints `{session}` (`{session, transcript}` with `--transcript`); `session` has `id`, `kind`, `status`, `activity.state`,
+`branch`, `url`, `link`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
+`review`, `mergeability`). This is where to find a worker's PR URL.
+
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
+
+Without `--transcript`, a worker's newest report shows as `latest report:`, with its outputs, and as `latestReport` with `--json`. The report is left out when it cannot be read, for example from a host that does not serve reports, so a missing `latest report:` does not prove the worker never reported.
 
 The output ends with the session's `artifacts:`, one file per line. A published file shows its share link, as `(share link: <url>)` and as `shareUrl` in `artifactFiles` with `--json`. A link you made opens only for the user until they make it public from the desktop app's Share menu. With `--host cloud` the files do not show their links; list them with `ao artifact shares <session> --host cloud`. To publish one, see `ao artifact share` in the `commands/artifact.md` guide.
 
@@ -158,6 +196,8 @@ ao session get mer-3 --transcript 1 --before 142 --cap 0
 Print a session's completed turns, newest first, in full. Use it after taking
 over a session to read what the handoff note left out. A turn that is still
 running is not listed; `ao session get <id>` shows whether the session is working.
+With `--host cloud`, a turn that took more messages while it ran shows each of
+them and everything the agent wrote in it.
 
 **Syntax:**
 ```
@@ -198,7 +238,7 @@ ao session wait <id>... [--timeout 10m] [--interval 2s] [--json]
 | 1 | The agent's turn failed (`turn_failed`), the session was terminated (`terminated`) or failed to start (`failed`), its agent reports no activity (`no_signal`), the daemon could not verify it after a restart (`unverified`), or the daemon call failed | Read the error; do not wait again |
 | 5 | Your grant does not allow reading that session | Tell the user; do not retry |
 
-`--json` prints `{"sessionId","state","status","waitedSeconds"}`.
+`--json` prints `{"sessionId","url","state","status","waitedSeconds","timedOut"}`.
 
 After a daemon restart, a session's activity is not trusted until the daemon
 has verified it; `wait` keeps waiting until then. A check that fails in the
@@ -228,8 +268,10 @@ ao session answer <id> --decline [--request <request-id>]
 
 With only a session id, it prints what the session waits on and the answers it
 takes. A question that asks several things takes one answer for each, in the
-order shown. An approval needs `--request`. Only the user gives one, so from
-inside a session it is refused with exit 3.
+order shown. An approval needs `--request`. Only the user gives one, and only
+the user answers whether to review a pull request, so from inside a session
+both are refused with exit 3. In a Cloud session, Orchestrator
+Cloud decides which approvals an agent may give.
 
 ```bash
 ao session answer mer-3
@@ -393,16 +435,64 @@ note of the work so far, on `--model` and `--effort` if given and on its
 defaults otherwise. Leave the agent out, or name the one already running, to
 change only `--model`, `--effort`, or `--permission`: a Chat agent takes them
 from its next turn, and a Terminal UI agent restarts on its own conversation.
+In Orchestrator V2, a session cannot give one `bypass-permissions`: ask the user.
 The daemon checks a model and effort against the agent's model list before
 anything stops. A model it does not list only warns on agents that take custom
 models (Claude Code, Codex). A running Chat agent only takes a model from its
 own list, and the refusal names them.
 
 A switch that has to stop the agent is refused while it is working or waiting
-on an approval. `--force` stops the current turn, cancels queued messages and
+on an approval. Wait for it with `ao session wait`, or use `--force`, which stops the current turn, cancels queued messages and
 pending approvals, and switches anyway. Use it when the agent is stuck. On a
 Chat settings change, `--force` stops the current turn so the next one runs on
 the new settings.
+
+`--resume` is for a worker stopped at its usage limit. The new agent gets the
+stopped request in its handoff note and runs it first, on its own. The messages
+queued behind it run after it, whoever sent them. A `-m` message comes last; the
+agent can get it together with messages still in the queue. If an earlier resume is still waiting in the queue, that
+one is sent, so the request runs once. If the request already ran again, or its
+resume was cancelled, the switch is refused and nothing changes. `--resume` does
+not go with `--force` or `--from`. With no agent or setting named, it runs the
+stopped request again where the session is. That is refused while the session is
+moving: rerun it once the move ends.
+
+If the agent changed and the resume then failed, the command fails and says
+which of these happened:
+
+- "was not resumed" (`CHAT_RESUME_QUEUED`, `CHAT_RETRY_BUSY`): the request was
+  not sent. Run `ao session switch <id> --resume` to send it.
+- "unconfirmed": the new agent may have the request. Check the chat before you
+  resume it or send it again.
+
+In both cases a `-m` message is not sent and the queue waits. If the new agent
+stopped, messages queued by other agents fail, as after any agent stop: send them
+again.
+
+With `--model`, `--effort` or `--permission` on the same agent, `--resume` makes
+the change and runs the stopped request on it once, ahead of the messages queued
+behind it. If either cannot be done, neither is, unless the daemon stops in
+between: then the new settings can stay with the request still stopped. They also
+stay if the request is left in the queue (`CHAT_RESUME_QUEUED`), so that it runs
+on them: run `--resume` again to send it. The chat can show a message queued
+before the resume above it, although the request runs first. A model outside the agent's
+list is refused, and so is a session that has ended: restore it first. Running
+the same command again after it worked is refused and changes nothing.
+
+Without `--resume`, changing the settings does not run the stopped request. On
+this machine it keeps waiting for its limit to reset, with the messages behind
+it. A Cloud worker moved to another model loses that scheduled retry, and the
+messages behind it run.
+
+To keep the agent and change its account, use
+`ao account switch <id> <account-id> --resume` ([account.md](account.md)).
+
+If a switch times out or its answer is lost, it may still complete. Check
+`ao session get <id>` before you run it or send its message again. With
+`--resume`, check the chat too: the request may be running.
+
+In Orchestrator V2 an agent can switch only itself and the workers it started.
+Any other session is refused with `NOT_YOUR_WORKER`, and `--from` skips it.
 
 `--from <agent>` makes the same change to every session on that agent,
 orchestrators included, except the agent session running the command. It runs
@@ -425,6 +515,26 @@ ao session switch --from <agent> [agent] [flags]
 | `-m, --message string` | Message to send to the agent after the switch, as `ao send` does | - |
 | `--model string` | Model to run | current one, or the new agent's default |
 | `--permission string` | `default` (the agent's own config), `accept-edits`, `auto`, or `bypass-permissions` | the session's current mode |
+| `--resume` | Also resume the request a usage limit stopped, keeping the queue | - |
+| `--json` | Print the switch result or, with `--from`, the results in session list order | Off |
+
+After a switch attempt, check `outcome` separately from `messageSent`.
+When `messageSent` is true, the daemon accepted the follow-up.
+`messageDelivery` reports the same receipt as `ao send` (`seen_active`,
+`dispatched`, `queued`, or `accepted`). Older daemons without a receipt
+count as `accepted`. Only `seen_active` confirms the agent took up the message.
+Do not resend a queued or accepted message. When `messageSent` is false,
+`messageDelivery` distinguishes `not_sent` from `unconfirmed`. The CLI
+omits it if it skipped the send.
+If the switch reply is lost, `unknown` means you should check
+`ao session get <id>` before retrying. A confirmed switch keeps its outcome
+even when the follow-up message fails. If delivery is uncertain, inspect
+the live chat or terminal on the selected host before sending again.
+A message missing from `ao session history <id>` may still be queued or
+running. For `SESSION_DELIVERY_UNCONFIRMED`, the prompt may already be in
+the terminal. Keep the same `--host` on recovery reads. A switch with an uncertain
+outcome exits `1`. This command has no wait timeout and is unavailable with
+`--host cloud`.
 
 **Examples:**
 
@@ -444,6 +554,16 @@ ao session switch mer-3 codex --model gpt-6.1-sol --effort low --permission acce
 ```
 
 ```bash
+# mer-3 hit its Claude limit: carry on in Codex
+ao session switch mer-3 codex --resume
+```
+
+```bash
+# mer-3 hit one model's limit: run the stopped request on another model
+ao session switch mer-3 --model sonnet --resume
+```
+
+```bash
 # Claude is down: move every Claude session to Codex, even mid-turn
 ao session switch --from claude codex --force -m "Claude is down. Take over."
 ```
@@ -456,11 +576,19 @@ Move a session to another machine on your Orchestrator account, with its
 branch, uncommitted work and conversation. `--to` takes a name or ID from
 `ao hosts` (needs `ao login`). The destination's project with the same
 repository is used; `-p` picks one when there are several. This machine runs
-the move, so it finishes even if the command stops.
+the move, so it finishes even if the command stops. It is not available in a
+Cloud session.
 
 Moving the session you run in waits for your turn to end and returns at once:
 end your turn after the command. The session continues on the other machine
 as a new session, and this one stops.
+
+In Chat, an open question or approval counts as part of the turn, and so do
+queued messages. A waiting move lets them finish. `--stop-turn` does not wait:
+the queued messages go along, and the agent is told which question was left
+unanswered. A message queued for another agent is not sent: the move names it in
+a `warning:` line and in the chat, to send again. While a move waits or runs, asking for the same machine joins it
+(`--stop-turn` ends its wait); another machine is refused until `--cancel`.
 
 A move whose last step got no answer stays unfinished: run the same command
 again to finish it, or `--cancel` to keep the session here.
@@ -554,8 +682,8 @@ read-only revision diffs without switching the session's checkout.
 
 A review claim (`--review`) is the same claim made for review instead of work.
 It implies `--no-takeover`: it never takes the PR from another active session,
-which would lose the PR's feedback. Before claiming, it turns off the session's "Automatically fix CI failures" and
-"Automatically fix review comments" switches and its native auto-review, so the
+which would lose the PR's feedback. Before claiming, it turns off the session's "Auto fix PR" switches (CI
+failures, review comments and merge conflicts) and its native auto-review, so the
 session gets none of the PR's CI failures, merge conflicts, or review comments,
 and Orchestrator's reviewer never starts on it. These are the switches the
 session inspector shows, and they cover every PR the session owns, so use a
@@ -563,8 +691,8 @@ session that owns no other PR. If the claim is refused, the switches go back to
 what they were. The PR is not the user's: do not commit, push, rebase, or
 otherwise change it unless the user explicitly asks.
 
-To take the PR over, claim it again with `--review=false`. That turns CI and
-review-comment fixing back on and leaves native auto-review off. Review comments
+To take the PR over, claim it again with `--review=false`. That turns CI,
+merge-conflict and review-comment fixing back on and leaves native auto-review off. Review comments
 posted while fixing was off are never sent, so read them on the PR.
 
 **Flags:**

@@ -70,7 +70,7 @@ func TestOpenNamedPhoneNeedsNoBootAndNoRoom(t *testing.T) {
 	p := phoneFleet()
 	svc, _ := budgetService(t, p, iosDeviceMemory)
 	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
-	lease, err := svc.Open(context.Background(), "s-2", OpenRequest{DeviceID: "69101XEA33V537"})
+	lease, err := svc.Open(AsViewer(context.Background()), "s-2", OpenRequest{DeviceID: "69101XEA33V537"})
 	if err != nil {
 		t.Fatalf("open phone: %v", err)
 	}
@@ -104,13 +104,44 @@ func TestOpenNamedPhoneNeedsNoBootAndNoRoom(t *testing.T) {
 	}
 }
 
+// A connected phone may be someone's own: only a person opens one. Once they
+// have, the session's agent uses it until it is given back.
+func TestOnlyAPersonOpensAConnectedPhone(t *testing.T) {
+	p := phoneFleet()
+	svc, _ := budgetService(t, p, 3*iosDeviceMemory)
+	agent, person := context.Background(), AsViewer(context.Background())
+	for _, named := range []string{"69101XEA33V537", "Google Pixel 10a"} {
+		_, err := svc.Open(agent, "s-1", OpenRequest{DeviceID: named})
+		if apiCode(err) != "PHONE_NOT_PICKED" || !strings.Contains(err.Error(), "Device tab") {
+			t.Fatalf("agent opened %q: err = %v, want PHONE_NOT_PICKED", named, err)
+		}
+	}
+	if leases := svc.Leases("s-1"); len(leases) != 0 {
+		t.Fatalf("leases = %+v after a refusal, want none", leases)
+	}
+	if _, err := svc.Open(person, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+		t.Fatalf("a person's pick: %v", err)
+	}
+	for _, req := range []OpenRequest{{Platform: ports.DevicePlatformAndroid}, {DeviceID: "69101XEA33V537"}} {
+		if lease, err := svc.Open(agent, "s-1", req); err != nil || !lease.Device.Physical {
+			t.Fatalf("agent's open %+v after the pick = %+v, %v, want the phone", req, lease.Device, err)
+		}
+	}
+	if err := svc.Close(agent, "s-1", ports.DevicePlatformAndroid, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Open(agent, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); apiCode(err) != "PHONE_NOT_PICKED" {
+		t.Fatalf("agent reopened a phone given back: err = %v, want PHONE_NOT_PICKED", err)
+	}
+}
+
 // Releasing a phone, even with "shut it down", leaves it on and free: it is
 // never powered off, parked or claimed as AO's.
 func TestReleasingAPhoneNeverShutsItDown(t *testing.T) {
 	p := phoneFleet()
 	svc, _ := budgetService(t, p, 3*iosDeviceMemory)
 	ctx := context.Background()
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.Close(ctx, "s-1", "", true); err != nil {
@@ -123,7 +154,7 @@ func TestReleasingAPhoneNeverShutsItDown(t *testing.T) {
 	if svc.owned[key] || svc.parked[key].session != "" {
 		t.Fatalf("phone owned=%v parked=%+v, want neither", svc.owned[key], svc.parked[key])
 	}
-	if _, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-2", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatalf("phone not free after release: %v", err)
 	}
 }
@@ -134,7 +165,7 @@ func TestIdlePhoneIsNeverPutToSleep(t *testing.T) {
 	p := phoneFleet()
 	svc, clock := budgetService(t, p, iosDeviceMemory)
 	ctx := context.Background()
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatal(err)
 	}
 	clock.advance(24 * time.Hour)
@@ -171,7 +202,7 @@ func TestUnpluggedPhoneKeepsItsLease(t *testing.T) {
 	p := phoneFleet()
 	svc, clock := budgetService(t, p, 3*iosDeviceMemory)
 	ctx := context.Background()
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatal(err)
 	}
 	phone := p.devices[2]
@@ -210,7 +241,7 @@ func TestPhoneUnseenWhileAdbFailsIsNotUnplugged(t *testing.T) {
 	p := phoneFleet()
 	svc, clock := budgetService(t, platformListFails{fakeProvider: p, failing: ports.DevicePlatformAndroid}, 3*iosDeviceMemory)
 	ctx := context.Background()
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatal(err)
 	}
 	p.removeDevice("69101XEA33V537")
@@ -236,7 +267,7 @@ func TestPhoneMissingFromACleanAndroidListIsUnplugged(t *testing.T) {
 	p := phoneFleet()
 	svc, clock := budgetService(t, platformListFails{fakeProvider: p, failing: ports.DevicePlatformIOS}, 3*iosDeviceMemory)
 	ctx := context.Background()
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatal(err)
 	}
 	p.removeDevice("69101XEA33V537")
@@ -272,7 +303,7 @@ func TestPhoneAndEmulatorOfTheSameNameAreDistinct(t *testing.T) {
 	}
 	svc, _ := budgetService(t, p, 3*iosDeviceMemory)
 	ctx := context.Background()
-	if _, err := svc.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatal(err)
 	}
 	lease, err := svc.Open(ctx, "s-2", OpenRequest{DeviceID: "emulator-5554"})
@@ -296,7 +327,7 @@ func TestPhoneLeaseSurvivesARestart(t *testing.T) {
 		return svc
 	}
 	first := start(phoneFleet())
-	if _, err := first.Open(ctx, "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
+	if _, err := first.Open(AsViewer(ctx), "s-1", OpenRequest{DeviceID: "69101XEA33V537"}); err != nil {
 		t.Fatal(err)
 	}
 	p := phoneFleet()
@@ -328,7 +359,7 @@ func TestPhonesOpenWithoutTheEmulatorTools(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
 		t.Fatalf("unnamed open err = %v, want NO_DEVICE_AVAILABLE", err)
 	}
-	lease, err := svc.Open(ctx, "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid, DeviceID: "69101XEA33V537"})
+	lease, err := svc.Open(AsViewer(ctx), "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid, DeviceID: "69101XEA33V537"})
 	if err != nil {
 		t.Fatalf("open the phone: %v", err)
 	}
@@ -344,7 +375,7 @@ func TestPhonesOpenWithoutTheEmulatorTools(t *testing.T) {
 		t.Fatalf("close: %v", err)
 	}
 	for _, name := range []string{"69101XEA33V537", "Google Pixel 10a"} {
-		lease, err := svc.Open(ctx, "s-3", OpenRequest{DeviceID: name})
+		lease, err := svc.Open(AsViewer(ctx), "s-3", OpenRequest{DeviceID: name})
 		if err != nil || lease.Device.ID != "69101XEA33V537" {
 			t.Fatalf("open %q without a platform: lease %+v, err %v", name, lease.Device, err)
 		}
@@ -356,9 +387,14 @@ func TestPhonesOpenWithoutTheEmulatorTools(t *testing.T) {
 	if _, err := svc.Open(ctx, "s-4", OpenRequest{Platform: ports.DevicePlatformIOS, DeviceID: "69101XEA33V537"}); apiCode(err) != "NO_DEVICE_AVAILABLE" {
 		t.Fatalf("open as iOS err = %v, want NO_DEVICE_AVAILABLE", err)
 	}
+	// A phone that needs its user keeps its diagnostic even without emulator tools.
+	p.setProblem("69101XEA33V537", ports.DeviceProblemUnauthorized)
+	if _, err := svc.Open(ctx, "s-5", OpenRequest{Platform: ports.DevicePlatformAndroid, DeviceID: "69101XEA33V537"}); apiCode(err) != "DEVICE_NOT_READY" || !strings.Contains(err.Error(), "Allow USB debugging") {
+		t.Fatalf("open unauthorized phone err = %v, want DEVICE_NOT_READY asking to allow USB debugging", err)
+	}
 }
 
-// An agent told there is no free emulator learns it can use the phone.
+// An agent told there is no free emulator learns whom to ask for the phone.
 func TestNoFreeEmulatorPointsAtAConnectedPhone(t *testing.T) {
 	p := &fakeProvider{
 		platforms: []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformAndroid, Available: true}},
@@ -366,7 +402,7 @@ func TestNoFreeEmulatorPointsAtAConnectedPhone(t *testing.T) {
 	}
 	svc, _ := budgetService(t, p, 3*iosDeviceMemory)
 	_, err := svc.Open(context.Background(), "s-1", OpenRequest{Platform: ports.DevicePlatformAndroid})
-	if apiCode(err) != "NO_FREE_DEVICE" || !strings.Contains(err.Error(), "ao device open --device 69101XEA33V537") {
+	if apiCode(err) != "NO_FREE_DEVICE" || !strings.Contains(err.Error(), "pick the connected Google Pixel 10a in this session's Device tab") {
 		t.Fatalf("err = %v, want NO_FREE_DEVICE naming the phone", err)
 	}
 }

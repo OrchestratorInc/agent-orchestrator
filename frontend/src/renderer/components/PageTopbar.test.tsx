@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { PageTopbar, PageTopbarSurface, PageTopbarTitle, PageTopbarTrailingAction, SessionTabsTopbar } from "./PageTopbar";
 
+const isMobile = vi.hoisted(() => vi.fn(() => false));
+vi.mock("../hooks/use-mobile", () => ({ useIsMobile: isMobile }));
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
 
 describe("PageTopbar", () => {
@@ -110,5 +112,35 @@ describe("SessionTabsTopbar", () => {
 
 		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
 		expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
+	});
+});
+
+describe("PageTopbarSurface with the Notifications revamp", () => {
+	beforeEach(() => {
+		isMobile.mockReturnValue(false);
+		useUiStore.setState({ settingsModal: null, developerMode: true, notificationsRevamp: true });
+	});
+	afterEach(() => useUiStore.setState({ settingsModal: null, developerMode: false, notificationsRevamp: false }));
+
+	it("leaves the bell to the sidebar while the window shows one", () => {
+		render(<PageTopbarSurface notifications><PageTopbar /></PageTopbarSurface>);
+
+		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
+	});
+
+	it("shows the bell in workspace panels while the window is too narrow for the sidebar", () => {
+		isMobile.mockReturnValue(true);
+		const view = render(<PageTopbarSurface><PageTopbar /></PageTopbarSurface>);
+		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
+
+		view.rerender(
+			<PageTopbarSurface notifications>
+				<PageTopbarTrailingAction><button type="button">Toggle inspector</button></PageTopbarTrailingAction>
+			</PageTopbarSurface>,
+		);
+		expect(within(screen.getByTestId("panel-topbar-controls")).getAllByRole("button")).toEqual([
+			screen.getByRole("button", { name: "Toggle inspector" }),
+			screen.getByRole("button", { name: "Notifications" }),
+		]);
 	});
 });

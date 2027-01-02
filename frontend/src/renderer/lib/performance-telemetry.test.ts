@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PerformanceAccumulator, discardPerformanceWindow, percentile } from "./performance-telemetry";
+import { PerformanceAccumulator, discardPerformanceWindow, interactionDetail, percentile } from "./performance-telemetry";
 
 type Capture = (event: string, properties: Record<string, unknown>) => Promise<void>;
 
@@ -83,6 +83,68 @@ describe("PerformanceAccumulator", () => {
 			very_slow_interaction_count: 1,
 			// 120 interactions skip the two longest: 640, 260, then 90.
 			interaction_p98_ms: 90,
+		});
+	});
+
+	it("attributes each slow interaction once to its surface, input kind and phases", async () => {
+		const accumulator = create();
+		accumulator.activity();
+		accumulator.addInteractionCount(50);
+		const composer = { surface: "composer", kind: "keyboard", delayMs: 180, processingMs: 20, presentationMs: 60 } as const;
+		accumulator.recordInteraction(1, 260, composer);
+		// A later, longer entry of the same interaction is not counted again.
+		accumulator.recordInteraction(1, 300, { ...composer, delayMs: 500 });
+		accumulator.recordInteraction(2, 240, { ...composer, delayMs: 100, processingMs: 10, presentationMs: 130 });
+		accumulator.recordInteraction(3, 420, { surface: "sidebar", kind: "pointer", delayMs: 10, processingMs: 300, presentationMs: 110 });
+		// Fast interactions add nothing, and a slow one without detail only counts.
+		accumulator.recordInteraction(4, 120, { surface: "sidebar", kind: "pointer", delayMs: 100, processingMs: 10, presentationMs: 10 });
+		accumulator.recordInteraction(5, 230);
+		now += 10_000;
+		await accumulator.flush();
+
+		expect(flushed()).toMatchObject({
+			slow_interaction_count: 4,
+			slow_interaction_keyboard_count: 2,
+			slow_interaction_pointer_count: 1,
+			slow_interaction_delay_ms: 290,
+			slow_interaction_processing_ms: 330,
+			slow_interaction_presentation_ms: 300,
+			slow_interaction_top_surface: "composer",
+		});
+	});
+
+	it("leaves out the top surface when no slow interaction had one", async () => {
+		const accumulator = create();
+		accumulator.activity();
+		accumulator.addInteractionCount(10);
+		accumulator.recordInteraction(1, 260, { delayMs: 200, processingMs: 10, presentationMs: 50 });
+		now += 10_000;
+		await accumulator.flush();
+
+		expect(flushed()).toMatchObject({ slow_interaction_count: 1, slow_interaction_delay_ms: 200 });
+		expect(flushed()).not.toHaveProperty("slow_interaction_top_surface");
+	});
+
+	it("keeps a window saved before slow interactions were attributed", async () => {
+		const accumulator = create();
+		accumulator.activity();
+		accumulator.addInteractionCount(10);
+		accumulator.recordInteraction(1, 260);
+		accumulator.checkpoint();
+		const stored = JSON.parse(localStorage.getItem("ao.telemetry.performance.v1")!);
+		for (const key of ["slowBySurface", "slowKeyboard", "slowPointer", "slowDelayMs", "slowProcessingMs", "slowPresentationMs"]) delete stored.summary[key];
+		localStorage.setItem("ao.telemetry.performance.v1", JSON.stringify(stored));
+
+		const restored = create();
+		restored.recordInteraction(9, 300, { surface: "chat", kind: "pointer", delayMs: 1, processingMs: 2, presentationMs: 3 });
+		now += 10_000;
+		await restored.flush();
+
+		expect(flushed()).toMatchObject({
+			interaction_count: 10,
+			slow_interaction_count: 2,
+			slow_interaction_pointer_count: 1,
+			slow_interaction_top_surface: "chat",
 		});
 	});
 
@@ -334,6 +396,43 @@ describe("PerformanceAccumulator", () => {
 		localStorage.setItem("ao.telemetry.performance.v1", JSON.stringify({ version: 1, windowStartedAt: 1, windowFlushAt: 2, summary: { longest: [{ ms: "/Users/someone" }] } }));
 		const accumulator = create();
 		expect(accumulator.isFlushOverdue()).toBe(false);
+	});
+});
+
+describe("interactionDetail", () => {
+	const entry = (overrides: Record<string, unknown>) => ({
+		name: "keydown",
+		entryType: "event",
+		interactionId: 1,
+		startTime: 1_000,
+		duration: 320,
+		processingStart: 1_150,
+		processingEnd: 1_190,
+		target: null,
+		toJSON: () => ({}),
+		...overrides,
+	}) as unknown as Parameters<typeof interactionDetail>[0];
+
+	it("splits the duration into input delay, processing and presentation", () => {
+		expect(interactionDetail(entry({}), () => undefined)).toEqual({
+			surface: undefined,
+			kind: "keyboard",
+			delayMs: 150,
+			processingMs: 40,
+			presentationMs: 130,
+		});
+	});
+
+	it("names the surface from the target, or from the input when the target left the page", () => {
+		const host = document.createElement("div");
+		host.setAttribute("data-telemetry-surface", "sidebar");
+		const row = document.createElement("button");
+		host.append(row);
+		document.body.append(host);
+		expect(interactionDetail(entry({ name: "click", target: row }), () => "composer")).toMatchObject({ surface: "sidebar", kind: "pointer" });
+		expect(interactionDetail(entry({ name: "pointerdown" }), (time) => (time === 1_000 ? "chat" : undefined))).toMatchObject({ surface: "chat", kind: "pointer" });
+		expect(interactionDetail(entry({ name: "input" }), () => undefined)).toMatchObject({ kind: "keyboard" });
+		host.remove();
 	});
 });
 

@@ -34,8 +34,6 @@ const (
 	ListUnread = domain.NotificationListUnread
 	// ListAll returns both read and unread notifications.
 	ListAll = domain.NotificationListAll
-	// ListUnresolved returns notifications whose underlying issue is still open.
-	ListUnresolved = domain.NotificationListUnresolved
 )
 
 // ListFilter controls paginated notification history.

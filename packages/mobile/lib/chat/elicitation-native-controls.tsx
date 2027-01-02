@@ -45,6 +45,8 @@ export type ElicitationActionRowProps = {
 	reportsOutcome?: boolean;
 };
 
+export const switchModifiers = [];
+
 export function ElicitationChoiceList({ choices, selected, multi, onChange }: ElicitationChoiceListProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();

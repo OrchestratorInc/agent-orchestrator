@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { artifactMarkdownImageSource } from "./api";
+import { artifactMarkdownImageSource, artifactSavedVersionSource } from "./api";
 import type { ServerConfig } from "./config";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
@@ -28,5 +28,17 @@ describe("artifactMarkdownImageSource", () => {
 
 	it("loads a web image as it is, with no credential", () => {
 		expect(artifactMarkdownImageSource(cfg, "ao-1", "report.md", "https://example.com/a.png")).toEqual({ uri: "https://example.com/a.png" });
+	});
+});
+
+describe("artifactSavedVersionSource", () => {
+	it("reads a kept version's bytes through the preview route, with the credential", () => {
+		const source = artifactSavedVersionSource(cfg, "ao-1", "clips/demo.mp4", 7);
+		expect(source?.uri).toMatch(/^http:\/\/10\.0\.0\.2:3000\/api\/v1\/sessions\/ao-1\/preview\/files\/.+\/clips\/demo\.mp4\?raw=true&artifactVersion=7$/);
+		expect(source?.headers?.Authorization).toBe("Bearer secret");
+	});
+
+	it("has none for a path the phone can't request", () => {
+		expect(artifactSavedVersionSource(cfg, "ao-1", "../secret.mp4", 1)).toBeUndefined();
 	});
 });

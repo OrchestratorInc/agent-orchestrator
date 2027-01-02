@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
@@ -33,7 +33,7 @@ const fake = vi.hoisted(() => ({
 }));
 
 vi.mock("../../hooks/useAwake", () => ({
-	useAwake: () => ({ state: { sessions: [], rules: [], capabilities: [{ id: "idle", available: true }] }, actAsync: vi.fn(), busy: false }),
+	useAwake: () => ({ state: { sessions: [], capabilities: [{ id: "idle", available: true }] }, actAsync: vi.fn(), busy: false }),
 	awakeCapability: () => ({ available: true }),
 }));
 vi.mock("../../lib/telemetry", () => ({ captureRendererEvent: vi.fn() }));
@@ -346,7 +346,8 @@ test("explicitly enabling Allow access in development, regenerating credentials,
 			<ThisComputerAccess />
 		</QueryClientProvider>,
 	);
-	const toggle = await screen.findByRole("switch", { name: "Allow access from your devices" });
+	const toggle = within(await screen.findByRole("radiogroup", { name: "Allow access from your devices" })).getByRole("radio", { name: /^Full access/ });
+	await waitFor(() => expect(toggle).toBeEnabled());
 	await userEvent.click(toggle);
 	await waitFor(() => expect(listedHosts.has("h_fixture")).toBe(true));
 	expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01JAO", "h_fixture", "pw-1");

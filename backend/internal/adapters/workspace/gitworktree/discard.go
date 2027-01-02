@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -48,12 +49,21 @@ func (w *Workspace) discard(path string) (string, bool) {
 	base := filepath.Base(path)
 	for i := range 100 {
 		candidate := filepath.Join(root, fmt.Sprintf("%s-%d-%d", base, time.Now().UnixNano(), i))
+		if box.Root(path) != "" {
+			// Still in the wall, for the git status that runs after the move.
+			parent := filepath.Join(w.managedRoot, box.Dir, fmt.Sprintf("%s-%d-%d", discardedDirName, time.Now().UnixNano(), i))
+			if err := os.MkdirAll(parent, 0o750); err != nil {
+				return "", false
+			}
+			candidate = filepath.Join(parent, base)
+		}
 		if _, err := os.Lstat(candidate); err == nil {
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", false
 		}
 		if err := os.Rename(path, candidate); err != nil {
+			removeWalledTrash(candidate)
 			return "", false
 		}
 		return candidate, true
@@ -70,6 +80,15 @@ func (w *Workspace) undiscard(discarded, path string) {
 		// Nothing further to try: report the directory's real location rather
 		// than leaving the operator to guess where the contents went.
 		w.logf("gitworktree: could not restore discarded worktree %q to %q: %v", discarded, path, err)
+		return
+	}
+	removeWalledTrash(discarded)
+}
+
+// removeWalledTrash removes the emptied folder that held a discarded walled worktree.
+func removeWalledTrash(discarded string) {
+	if box.Root(discarded) != "" {
+		_ = os.Remove(filepath.Dir(discarded))
 	}
 }
 
@@ -83,7 +102,9 @@ func (w *Workspace) removeInBackground(path string) {
 		defer w.discards.Done()
 		if err := removeAllWithRetry(context.Background(), path); err != nil {
 			w.logf("gitworktree: could not remove discarded worktree %q: %v", path, err)
+			return
 		}
+		removeWalledTrash(path)
 	}()
 }
 
@@ -91,6 +112,10 @@ func (w *Workspace) removeInBackground(path string) {
 // A daemon that exits (or is killed) mid-removal would otherwise leak the
 // directory forever: nothing else ever looks at this path again.
 func (w *Workspace) sweepDiscarded() {
+	walled, _ := filepath.Glob(filepath.Join(w.managedRoot, box.Dir, discardedDirName+"-*"))
+	for _, path := range walled {
+		w.removeInBackground(path)
+	}
 	entries, err := os.ReadDir(w.discardedRoot())
 	if err != nil {
 		return

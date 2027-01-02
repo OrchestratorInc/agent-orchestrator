@@ -144,10 +144,12 @@ type projectConfig struct {
 	Orchestrator          roleOverride         `json:"orchestrator,omitempty"`
 	TrackerIntake         trackerIntakeConfig  `json:"trackerIntake,omitempty"`
 	AutoReview            bool                 `json:"autoReview,omitempty"`
+	ReviewQuestionOff     bool                 `json:"reviewQuestionOff,omitempty"`
 	TerminateOnPRMerge    *bool                `json:"terminateOnPrMerge,omitempty"`
 	// The auto-fix defaults for new sessions round-trip so a CLI edit keeps them.
-	AutoInjectCI     *bool `json:"autoInjectCI,omitempty"`
-	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`
+	AutoInjectCI        *bool `json:"autoInjectCI,omitempty"`
+	AutoInjectReview    *bool `json:"autoInjectReview,omitempty"`
+	AutoInjectConflicts *bool `json:"autoInjectConflicts,omitempty"`
 	// WorkersRequestReview must round-trip through set-config so a CLI edit
 	// of another field never silently turns it off.
 	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
@@ -164,21 +166,12 @@ type projectConfig struct {
 	Paused        bool                  `json:"paused,omitempty"`
 	Routines      []routineConfig       `json:"routines,omitempty"`
 	Digest        *digestConfig         `json:"digest,omitempty"`
-	Tell          *tellConfig           `json:"tell,omitempty"`
 	Retention     *retentionConfig      `json:"retention,omitempty"`
 }
 
 // digestConfig mirrors domain.DigestConfig.
 type digestConfig struct {
-	Enabled    bool   `json:"enabled,omitempty"`
-	MaxItems   int    `json:"maxItems,omitempty"`
-	MaxAge     string `json:"maxAge,omitempty"`
-	DoneMaxAge string `json:"doneMaxAge,omitempty"`
-}
-
-// tellConfig mirrors domain.TellConfig.
-type tellConfig struct {
-	MaxPerHour int `json:"maxPerHour,omitempty"`
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // retentionConfig mirrors domain.RetentionConfig.
@@ -188,26 +181,66 @@ type retentionConfig struct {
 
 // routineConfig mirrors domain.OrchestratorRoutine.
 type routineConfig struct {
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Schedule       string     `json:"schedule"`
-	Instruction    string     `json:"instruction"`
-	OnlyIfChanged  *bool      `json:"onlyIfChanged,omitempty"`
-	RunAs          string     `json:"runAs,omitempty"`
-	CatchUp        string     `json:"catchUp,omitempty"`
-	DeliversDigest bool       `json:"deliversDigest,omitempty"`
-	CreatedAt      *time.Time `json:"createdAt,omitempty"`
-	Paused         bool       `json:"paused,omitempty"`
-	ResumedAt      *time.Time `json:"resumedAt,omitempty"`
+	ObjectiveManaged bool       `json:"objectiveManaged,omitempty"`
+	ID               string     `json:"id"`
+	Name             string     `json:"name"`
+	Schedule         string     `json:"schedule"`
+	Timezone         string     `json:"timezone,omitempty"`
+	Instruction      string     `json:"instruction"`
+	OnlyIfChanged    *bool      `json:"onlyIfChanged,omitempty"`
+	RunAs            string     `json:"runAs,omitempty"`
+	CatchUp          string     `json:"catchUp,omitempty"` // deprecated and ignored; kept so older configs round-trip
+	DeliversDigest   bool       `json:"deliversDigest,omitempty"`
+	CreatedAt        *time.Time `json:"createdAt,omitempty"`
+	Paused           bool       `json:"paused,omitempty"`
+	ResumedAt        *time.Time `json:"resumedAt,omitempty"`
 }
 
 // orchestratorIdentity mirrors domain.OrchestratorIdentity.
 type orchestratorIdentity struct {
-	Name      string `json:"name,omitempty"`
-	Color     string `json:"color,omitempty"`
-	Objective string `json:"objective,omitempty"`
-	SetUp     bool   `json:"setUp,omitempty"`
-	V2Marked  bool   `json:"v2Marked,omitempty"`
+	Name              string `json:"name,omitempty"`
+	Color             string `json:"color,omitempty"`
+	Objective         string `json:"objective,omitempty"`
+	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
+	ObjectiveRules    string `json:"objectiveRules,omitempty"`
+	PRWatch           bool   `json:"prWatch,omitempty"`
+	PRWatchLimit      int    `json:"prWatchLimit,omitempty"`
+	SetUp             bool   `json:"setUp,omitempty"`
+	V2Marked          bool   `json:"v2Marked,omitempty"`
+	FirstFocus        string `json:"firstFocus,omitempty"`
+
+	StoppedWork *stoppedOrchestratorWork `json:"stoppedWork,omitempty"`
+
+	ObjectiveRulesFor string           `json:"objectiveRulesFor,omitempty"`
+	PreviousSetup     *objectiveSetup  `json:"previousSetup,omitempty"`
+	ObjectiveReview   *objectiveReview `json:"objectiveReview,omitempty"`
+}
+
+// objectiveSetup mirrors domain.ObjectiveSetup.
+type objectiveSetup struct {
+	Objective      string          `json:"objective"`
+	Template       string          `json:"template,omitempty"`
+	Rules          string          `json:"rules,omitempty"`
+	PRWatch        bool            `json:"prWatch,omitempty"`
+	Routines       []routineConfig `json:"routines,omitempty"`
+	WatchesEndedAt time.Time       `json:"watchesEndedAt,omitzero"`
+	RoutinesEnded  bool            `json:"routinesEnded,omitempty"`
+}
+
+// objectiveReview mirrors domain.ObjectiveReview.
+type objectiveReview struct {
+	From string    `json:"from,omitempty"`
+	At   time.Time `json:"at"`
+	Told bool      `json:"told,omitempty"`
+
+	SentFrom string    `json:"sentFrom,omitempty"`
+	SentAt   time.Time `json:"sentAt,omitzero"`
+}
+
+// stoppedOrchestratorWork mirrors domain.StoppedOrchestratorWork.
+type stoppedOrchestratorWork struct {
+	SessionID string    `json:"sessionId"`
+	StoppedAt time.Time `json:"stoppedAt"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for
@@ -482,9 +515,9 @@ func newConfigSetCommand(ctx *commandContext, noun, short, long string) *cobra.C
 	f.StringVar(&opts.trackerRepo, "tracker-repo", "", "Provider-native repo for issue intake (owner/repo or group/subgroup/repo; default: derive from git origin)")
 	f.StringVar(&opts.trackerAssignee, "tracker-assignee", "", "Issue assignee required for intake eligibility")
 	f.StringVar(&opts.trackerLabel, "tracker-label", "", "Issue label also required for intake eligibility (default: any label)")
-	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (repeatable; e.g. claude-code)")
+	f.StringArrayVar(&opts.reviewers, "reviewer", nil, "Reviewer harness that reviews worker PRs (e.g. claude-code); only the first one given runs")
 	f.StringVar(&opts.silentWorkers, "silent-workers", "", "Orchestrator V2: when a worker stops mid-task without reporting: log (default), wake or off")
-	f.StringVar(&opts.doneReports, "done-reports", "", "Orchestrator V2: whether a worker's done report wakes the orchestrator: log (default) or wake")
+	f.StringVar(&opts.doneReports, "done-reports", "", "Orchestrator V2: whether a worker's done report wakes the orchestrator: wake (default) or log")
 	f.StringVar(&opts.paused, "paused", "", "Orchestrator V2: true holds every wake except your own messages until set to false")
 	f.StringVar(&opts.digest, "digest", "", "Orchestrator V2: on shows the user a \"While you were away\" summary in the chat; off (default) keeps nothing for it")
 	f.StringVar(&opts.configJSON, "config-json", "", "Full config as a JSON object (overrides field flags)")

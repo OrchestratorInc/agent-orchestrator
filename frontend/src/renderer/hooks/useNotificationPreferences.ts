@@ -16,17 +16,21 @@ function retryPreferencesRead(failureCount: number, error: unknown): boolean {
  * The signed-in person's mention alert switches, the same in every
  * organization, and a way to change one. Read only from a control plane that
  * has mentions and offers them (MENTIONS_FEATURE); `available` is true once it
- * answered, so Settings never shows a page that then goes away.
+ * answered, so Settings never shows a page that then goes away. The V2
+ * orchestrator's two switches exist without mentions: `withoutMentions` reads
+ * them from any control plane that has preferences.
  */
-export function useNotificationPreferences(enabled = true) {
-	const { client, ready, baseUrl, userId } = useCloudCp(enabled);
-	const offered = useMentionsOffered(enabled && ready);
+export function useNotificationPreferences(enabled = true, withoutMentions = false) {
+	const { client, ready, loading, baseUrl, userId } = useCloudCp(enabled);
+	const mentionsOffered = useMentionsOffered(enabled && ready);
+	const offered = withoutMentions || mentionsOffered;
 	const queryClient = useQueryClient();
 	const support = useSyncExternalStore(subscribeCloudInboxSupport, () => cloudInboxSupport(baseUrl));
 	const key = notificationPreferencesQueryKey(baseUrl, userId);
+	const readable = enabled && ready && offered && userId !== "" && (support === "supported" || (withoutMentions && support === "unknown"));
 	const query = useQuery({
 		queryKey: key,
-		enabled: enabled && ready && offered && userId !== "" && support === "supported",
+		enabled: readable,
 		retry: retryPreferencesRead,
 		queryFn: () => probeCloudInbox(baseUrl, () => client.getMyNotificationPreferences()),
 	});
@@ -63,6 +67,10 @@ export function useNotificationPreferences(enabled = true) {
 	return {
 		available: enabled && offered && support === "supported" && query.isSuccess,
 		preferences: query.data,
+		/** Whether this control plane is asked for them: signed in, and not known to lack them. */
+		readable,
+		/** Whether the sign-in is still being read, so whether the Cloud has them is not known yet. */
+		signingIn: enabled && loading,
 		isLoading: query.isLoading,
 		isError: query.isError,
 		refetch: query.refetch,

@@ -11,13 +11,16 @@ type AgentAccountProvider string
 
 // Account providers and the harness each one launches.
 const (
-	AgentAccountProviderClaude AgentAccountProvider = "claude"
-	AgentAccountProviderCodex  AgentAccountProvider = "codex"
-	AgentAccountProviderAgy    AgentAccountProvider = "agy"
+	AgentAccountProviderClaude   AgentAccountProvider = "claude"
+	AgentAccountProviderCodex    AgentAccountProvider = "codex"
+	AgentAccountProviderAgy      AgentAccountProvider = "agy"
+	AgentAccountProviderOpencode AgentAccountProvider = "opencode"
+	// AgentAccountProviderGrok only shows the computer's own plan limits; no harness runs on its accounts.
+	AgentAccountProviderGrok AgentAccountProvider = "grok"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy, AgentAccountProviderOpencode, AgentAccountProviderGrok}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -29,6 +32,8 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderCodex, true
 	case HarnessAgy:
 		return AgentAccountProviderAgy, true
+	case HarnessOpenCode, HarnessOpenCodeV2:
+		return AgentAccountProviderOpencode, true
 	}
 	return "", false
 }
@@ -42,8 +47,21 @@ func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
 		return HarnessCodex, true
 	case AgentAccountProviderAgy:
 		return HarnessAgy, true
+	case AgentAccountProviderOpencode:
+		return HarnessOpenCode, true
 	}
 	return "", false
+}
+
+// AgentAccountProviderHarnesses lists every harness a provider's accounts run.
+func AgentAccountProviderHarnesses(p AgentAccountProvider) []AgentHarness {
+	if p == AgentAccountProviderOpencode {
+		return []AgentHarness{HarnessOpenCode, HarnessOpenCodeV2}
+	}
+	if harness, ok := AgentHarnessFor(p); ok {
+		return []AgentHarness{harness}
+	}
+	return nil
 }
 
 // DeviceAgentAccountID is the id of a provider's "This computer" account: the
@@ -164,11 +182,19 @@ const (
 	AgentAccountProblemOtherLogin AgentAccountProblemKind = "other_login"
 	// AgentAccountProblemOtherOrg: the folder is signed in to another organization.
 	AgentAccountProblemOtherOrg AgentAccountProblemKind = "other_org"
+	// AgentAccountProblemSignInExpired: the provider no longer accepts the saved login.
+	AgentAccountProblemSignInExpired AgentAccountProblemKind = "sign_in_expired"
+	// AgentAccountProblemNoAccess: the account cannot see plan limits, such as a team-managed one.
+	AgentAccountProblemNoAccess AgentAccountProblemKind = "no_access"
+	// AgentAccountProblemCLIOutdated: the installed CLI cannot report plan limits.
+	AgentAccountProblemCLIOutdated AgentAccountProblemKind = "cli_outdated"
+	// AgentAccountProblemRenewalPending: the agent's next run renews the login the limits need.
+	AgentAccountProblemRenewalPending AgentAccountProblemKind = "renewal_pending"
 )
 
 // Transient reports a problem the next check may not have.
 func (k AgentAccountProblemKind) Transient() bool {
-	return k == AgentAccountProblemSlow || k == AgentAccountProblemRateLimited || k == AgentAccountProblemUnavailable
+	return k == AgentAccountProblemSlow || k == AgentAccountProblemRateLimited || k == AgentAccountProblemUnavailable || k == AgentAccountProblemRenewalPending
 }
 
 // AgentAccountLimitWindow is one usage meter of an account, such as the

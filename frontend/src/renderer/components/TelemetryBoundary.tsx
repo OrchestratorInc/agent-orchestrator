@@ -16,13 +16,13 @@ type State = {
 };
 
 class TelemetryErrorBoundary extends React.Component<BoundaryProps, State> {
-	state: State = { hasError: false };
+	override state: State = { hasError: false };
 
 	static getDerivedStateFromError() {
 		return { hasError: true };
 	}
 
-	componentDidCatch(error: Error, info: React.ErrorInfo) {
+	override componentDidCatch(error: Error, info: React.ErrorInfo) {
 		void captureRendererException(error, {
 			source: "react-error-boundary",
 			operation: "react_render",
@@ -30,7 +30,7 @@ class TelemetryErrorBoundary extends React.Component<BoundaryProps, State> {
 		void info;
 	}
 
-	render() {
+	override render() {
 		if (this.state.hasError) {
 			return (
 				<div className="flex h-screen items-center justify-center bg-background px-6 text-center text-foreground">

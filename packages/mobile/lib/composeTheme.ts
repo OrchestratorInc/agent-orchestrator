@@ -38,6 +38,9 @@ export function composeThemeFor(t: Theme, dark: boolean): ComposeTheme {
 			// The one hue: links, selection and the cursor.
 			tertiary: t.highlight,
 			onTertiary: t.onAccent,
+			// A selected menu row (a checked choice), drawn like a selected segment.
+			tertiaryContainer: t.bgElevatedHover,
+			onTertiaryContainer: t.textPrimary,
 			background: t.bgBase,
 			onBackground: t.textPrimary,
 			surface: t.bgBase,

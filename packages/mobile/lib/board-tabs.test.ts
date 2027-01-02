@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DashboardSession } from "./api";
-import { boardTabs, boardTitle, workersNeedingYou } from "./board-tabs";
+import { boardTabs, boardTitle, workersForYou } from "./board-tabs";
 
 describe("board tabs", () => {
 	// The groups add a stack to each tab without changing its URL, so every link,
@@ -21,7 +21,7 @@ describe("board tabs", () => {
 	});
 });
 
-describe("workersNeedingYou", () => {
+describe("workersForYou", () => {
 	const session = (over: Partial<DashboardSession> = {}): DashboardSession =>
 		({ id: "s", projectId: "p", lastActivityAt: "2026-09-16T10:00:00Z", ...over }) as DashboardSession;
 
@@ -33,16 +33,26 @@ describe("workersNeedingYou", () => {
 			session({ id: "b", status: "stuck" }),
 			session({ id: "c", status: "working" }),
 		];
-		expect(workersNeedingYou(sessions)).toBe(2);
+		expect(workersForYou(sessions)).toBe(2);
+	});
+
+	it("adds workers with an unread reply, counting one that is both once", () => {
+		const sessions = [
+			session({ id: "a", status: "needs_input", unread: true }),
+			session({ id: "b", status: "idle", unread: true }),
+			session({ id: "c", status: "idle", unread: false }),
+		];
+		expect(workersForYou(sessions)).toBe(2);
 	});
 
 	it("counts nothing when nothing is waiting", () => {
-		expect(workersNeedingYou([session({ status: "working" })])).toBe(0);
-		expect(workersNeedingYou([])).toBe(0);
+		expect(workersForYou([session({ status: "working" })])).toBe(0);
+		expect(workersForYou([])).toBe(0);
 	});
 
 	it("ignores ended workers", () => {
-		expect(workersNeedingYou([session({ status: "needs_input", isTerminated: true })])).toBe(0);
-		expect(workersNeedingYou([session({ status: "terminated" })])).toBe(0);
+		expect(workersForYou([session({ status: "needs_input", isTerminated: true })])).toBe(0);
+		expect(workersForYou([session({ status: "terminated" })])).toBe(0);
+		expect(workersForYou([session({ status: "idle", unread: true, isTerminated: true })])).toBe(0);
 	});
 });

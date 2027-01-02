@@ -1,4 +1,4 @@
-import { Loader2, Paperclip } from "lucide-react";
+import { Paperclip } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { markdownCodeRanges } from "../lib/markdown-code";
@@ -286,8 +286,7 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 						value={value}
 					/>
 					<div className="flex min-w-0 items-center gap-1.5 text-xs">
-						<Button className="h-7 gap-1 rounded-full px-3 text-xs" disabled={posting || !value.trim()} onClick={() => void submit()} size="sm" type="button">
-							{posting ? <Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
+						<Button loading={posting} loadingLabel={t("browser.sending")} className="h-7 gap-1 rounded-full px-3 text-xs" disabled={!value.trim()} onClick={() => void submit()} size="sm" type="button">
 							{submitLabel}
 						</Button>
 						{attachments ? (

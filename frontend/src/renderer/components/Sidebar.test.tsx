@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Disable motion animations so AnimatePresence unmounts children immediately
 // (no exit-animation timer keeps them alive after conditional removal).
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" data-testid="notification-bell" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return {
@@ -46,6 +47,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
+import { publishSavedRows } from "../lib/sidebar-snapshot";
 
 type DragOverTestEvent = {
 	active: {
@@ -64,6 +66,7 @@ const {
 	dragEnds,
 	dragOvers,
 	dragStarts,
+	deleteMock,
 	downloadUpdateMock,
 	getMock,
 	navigateMock,
@@ -81,7 +84,7 @@ const {
 		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
 		cloudSessionState: {
 			configured: false,
-			session: null as null | { user: { email: string; displayName?: string; avatarUrl?: string } },
+			session: null as null | { user: { id?: string; email: string; displayName?: string; avatarUrl?: string } },
 			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
 			signIn: vi.fn(),
 			signOut: vi.fn().mockResolvedValue(undefined),
@@ -90,6 +93,7 @@ const {
 		dragOvers: new Map<string, (event: DragOverTestEvent) => void>(),
 		dragStarts: new Map<string, (event: { active: { id: string } }) => void>(),
 		getMock: vi.fn(),
+		deleteMock: vi.fn(),
 		postMock: vi.fn(),
 		navigateMock: vi.fn(),
 		mockLocation: { pathname: "/" },
@@ -132,6 +136,11 @@ vi.mock("../lib/rename-session", () => ({ renameSession: renameSessionMock }));
 vi.mock("../lib/spawn-orchestrator", () => ({
 	spawnOrchestrator: spawnMock,
 	resumeOrchestrator: resumeOrchestratorMock,
+}));
+const spawnCloudOrchestratorMock = vi.hoisted(() => vi.fn());
+vi.mock("../lib/cloud-orchestrator", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/cloud-orchestrator")>(),
+	spawnCloudOrchestrator: spawnCloudOrchestratorMock,
 }));
 // Counts session-row renders by id; every SessionRow calls this hook once.
 const sessionRowRenders = vi.hoisted(() => new Map<string, number>());
@@ -181,6 +190,13 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 	return {
 		...actual,
 		useNavigate: () => navigateMock,
+		useRouter: () => ({
+			state: {
+				get location() {
+					return { pathname: mockLocation.pathname };
+				},
+			},
+		}),
 		useParams: () => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
 			return { ...mockParams };
@@ -223,11 +239,12 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 });
 
 vi.mock("../hooks/useSettings", () => ({
+	settingsQueryKey: ["settings"],
 	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock },
+	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
 	hasTrustedApiBaseUrl: () => trustedApi.current,
 	apiErrorCode: (error: unknown) =>
 		typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string"
@@ -536,7 +553,7 @@ async function openLocalProjectSources(user: ReturnType<typeof userEvent.setup>)
 }
 
 function fireDrag(
-	type: "dragStart" | "dragOver" | "drop",
+	type: "dragStart" | "dragOver" | "drop" | "dragEnd",
 	element: Element,
 	props: { clientY?: number },
 ) {
@@ -570,7 +587,6 @@ beforeEach(() => {
 	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
-		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -579,6 +595,7 @@ beforeEach(() => {
 		updateInstallPromptOpen: false,
 	});
 	resetPRTabs();
+	deleteMock.mockReset().mockResolvedValue({});
 	getMock.mockReset();
 	getMock.mockResolvedValue({
 		data: {
@@ -685,6 +702,19 @@ describe("Sidebar", () => {
 		}
 	});
 
+	it("reads a session's Quick Details on press, before the click opens it", () => {
+		trustedApi.current = true;
+		const developerMode = useUiStore.getState().developerMode;
+		useUiStore.setState({ developerMode: true });
+		try {
+			renderSidebar({ workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat" }] }] });
+			fireEvent.pointerDown(screen.getByLabelText("Open fix login"));
+			expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/connectors", { params: { path: { sessionId: session.id } } });
+		} finally {
+			useUiStore.setState({ developerMode });
+		}
+	});
+
 	it("creates local or remote projects from the header button", async () => {
 		const user = userEvent.setup();
 		renderSidebar({
@@ -741,6 +771,16 @@ describe("Sidebar", () => {
 			to: "/host/$hostId/project/$projectId/session/$sessionId",
 			params: { hostId: "box-a", projectId: "proj-1", sessionId: "proj-1-1" },
 		});
+	});
+
+	it("offers Move to cloud for a running worker on a remote host", async () => {
+		renderSidebar({
+			workspaces: [],
+			remoteHosts: [{ hostId: "box-a", label: "Host A", url: "http://box-a:3001", status: "connected" }],
+			remoteWorkspaces: [{ ...workspace, hostId: "box-a", sessions: [{ ...session, hostId: "box-a", title: "Task on A" }] }],
+		});
+		fireEvent.contextMenu(within(screen.getByTestId("sidebar-projects-scroller")).getByTestId("remote-session-row"));
+		expect(await screen.findByRole("menuitem", { name: "Move to cloud…" })).toBeInTheDocument();
 	});
 
 	it("shows the cloud sign-in entry point while signed out", () => {
@@ -836,21 +876,50 @@ describe("Sidebar", () => {
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
 	});
 
-	it("signs out once the sign-out is confirmed", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park" } };
-		renderSidebar();
+	describe("confirming the Cloud sign-out", () => {
+		const linked = "Devices on your account can't open this computer until you sign in again.";
+		const requestSignOut = async (mobile: object) => {
+			const user = userEvent.setup();
+			cloudSessionState.configured = true;
+			cloudSessionState.status = "authenticated";
+			cloudSessionState.session = { user: { id: "user_01", email: "ada@example.com", displayName: "Ada Park" } };
+			const get = getMock.getMockImplementation();
+			getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/mobile/status" ? { data: { enabled: true, ...mobile } } : get?.(path, ...rest));
+			renderSidebar();
+			await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
+			await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
+			const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
+			return { dialog, confirm: () => user.click(within(dialog).getByRole("button", { name: "Sign out" })) };
+		};
 
-		await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
-		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
-		const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
-		expect(dialog).toHaveTextContent("Cached cloud previews on this computer will be cleared");
-		await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
+		it("unlinks this computer from the account, then signs out", async () => {
+			deleteMock.mockImplementation(async () => {
+				expect(cloudSessionState.signOut).not.toHaveBeenCalled();
+				return {};
+			});
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_01" });
+			await waitFor(() => expect(dialog).toHaveTextContent(linked));
+			await confirm();
+			await waitFor(() => expect(cloudSessionState.signOut).toHaveBeenCalledOnce());
+			expect(deleteMock).toHaveBeenCalledWith("/api/v1/mobile/devices/{id}", { params: { path: { id: "account" } } });
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		});
 
-		expect(cloudSessionState.signOut).toHaveBeenCalledOnce();
-		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		it("leaves another account's link alone", async () => {
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_other" });
+			await confirm();
+			await waitFor(() => expect(cloudSessionState.signOut).toHaveBeenCalledOnce());
+			expect(dialog).not.toHaveTextContent(linked);
+			expect(deleteMock).not.toHaveBeenCalled();
+		});
+
+		it("stays signed in when this computer cannot be unlinked", async () => {
+			deleteMock.mockResolvedValue({ error: { message: "disk full" } });
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_01" });
+			await confirm();
+			await waitFor(() => expect(dialog).toHaveTextContent("disk full"));
+			expect(cloudSessionState.signOut).not.toHaveBeenCalled();
+		});
 	});
 
 	it("asks before signing out from the collapsed rail's account menu too", async () => {
@@ -1087,6 +1156,27 @@ describe("Sidebar", () => {
 		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		{ name: "a local project", saved: workspace, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "a Cloud project", saved: { ...workspace, kind: "cloud" as const }, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "an exited orchestrator", saved: { ...workspace, sessions: [exitedOrchestrator] }, opens: { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "proj-1-orch" } } },
+	])("only opens the page of $name while its row is a saved one", async ({ saved, opens }) => {
+		const user = userEvent.setup();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false });
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", { workspaces: [saved], remoteWorkspaces: [], hosts: [] }, none, () => "pending");
+		try {
+			renderSidebar({ workspaces: [saved] });
+			await user.click(screen.getByRole("button", { name: /Project One orchestrator$/ }));
+			expect(navigateMock).toHaveBeenCalledWith(opens);
+			expect(spawnMock).not.toHaveBeenCalled();
+			expect(spawnCloudOrchestratorMock).not.toHaveBeenCalled();
+			expect(resumeOrchestratorMock).not.toHaveBeenCalled();
+		} finally {
+			publishSavedRows(undefined, undefined, none, () => "ready");
+		}
+	});
+
 	it("opens an exited orchestrator at once and reports a failed resume", async () => {
 		const user = userEvent.setup();
 		useUiStore.setState({ openOrchestratorOnProjectClick: false });
@@ -1263,14 +1353,30 @@ describe("Sidebar", () => {
 				},
 			],
 		});
-		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
-
 		expect(screen.queryByLabelText("Project actions for Scratchpad")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
 
-		const request = useUiStore.getState().newTaskRequest;
-		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
-		expect(request?.nonce ?? 0).toBeGreaterThan(before);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
+	it("replaces /new and bumps newChatResetNonce when opening a new task while already on /new", async () => {
+		const user = userEvent.setup();
+		renderSidebar();
+		mockLocation.pathname = "/new";
+		const resetBefore = useUiStore.getState().newChatResetNonce;
+
+		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
+
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: true,
+		});
+		expect(useUiStore.getState().newChatResetNonce).toBe(resetBefore + 1);
 	});
 
 	it("opens a new ad hoc agent on a remote host from its Scratchpad row", async () => {
@@ -1544,7 +1650,11 @@ describe("Sidebar", () => {
 		expect(within(section).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open a new agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("collapses the Scratchpad section from its header", async () => {
@@ -2157,20 +2267,28 @@ describe("Sidebar", () => {
 		expect(await screen.findByRole("menuitem", { name: "Leave project" })).toBeTruthy();
 	});
 
-	it("offers no Leave project on the person's own projects, a local one, or a project only some of whose sessions are shared", async () => {
+	it("offers no Leave project on the person's own projects or a local one", async () => {
 		const ownCloud: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] };
-		const sessionsOnly: WorkspaceSummary = {
-			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
-			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
-			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } }],
-		};
-		for (const candidate of [workspace, ownCloud, sessionsOnly]) {
+		for (const candidate of [workspace, ownCloud]) {
 			renderSidebar({ workspaces: [candidate], expandedProjectIds: ["proj-1"] });
 			fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
 			expect((await screen.findAllByRole("menuitem")).length).toBeGreaterThan(0);
 			expect(screen.queryByRole("menuitem", { name: "Leave project" })).toBeNull();
 			cleanup();
 		}
+	});
+
+	it("offers Leave project on a project only some of whose sessions are shared", async () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const sessionsOnly: WorkspaceSummary = {
+			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
+			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
+			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
+		};
+		renderSidebar({ workspaces: [sessionsOnly], expandedProjectIds: ["proj-1"] });
+		fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave project" }));
+		expect(useUiStore.getState().leaveShareTarget).toEqual({ kind: "project", orgId: "org-elsewhere", projectId: "proj-1", name: "Project One" });
 	});
 
 	it("hides Leave project once the control plane has said it can't leave shares", async () => {
@@ -2191,9 +2309,9 @@ describe("Sidebar", () => {
 		}
 	});
 
-	it("offers Leave session on a session shared on its own, and not on one its whole project's share reaches", async () => {
+	it("offers Leave session on a session shared on its own, and on one its whole project's share reaches", async () => {
 		useUiStore.setState({ leaveShareTarget: null });
-		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } };
+		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true } };
 		const shared: WorkspaceSummary = {
 			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
 			shared: { sessions: { [session.id]: { byName: "Alice" } } }, sessions: [own],
@@ -2209,9 +2327,11 @@ describe("Sidebar", () => {
 			...shared, shared: { wholeProject: { byName: "Alice" }, sessions: {} },
 			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
 		};
+		useUiStore.setState({ leaveShareTarget: null });
 		renderSidebar({ workspaces: [viaProject], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		expect(screen.queryByRole("menuitem", { name: "Leave session" })).toBeNull();
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave session" }));
+		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "session", sessionId: session.id, projectId: "proj-1" });
 	});
 
 	it("keeps the owner's project actions on a project of their own", () => {
@@ -2971,6 +3091,29 @@ describe("Sidebar", () => {
 		const collapsedRailContainer = collapsedRailSettings?.closest('[aria-hidden="true"]');
 		expect(collapsedRailContainer).toBeInTheDocument();
 		expect(collapsedRailContainer).not.toBe(settingsBackRow);
+	});
+
+	it("has no bell without the Notifications revamp", () => {
+		renderSidebar();
+		expect(screen.queryByTestId("notification-bell")).not.toBeInTheDocument();
+	});
+
+	it("keeps one bell in the footer, in Settings and in the collapsed rail with the Notifications revamp", async () => {
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		const user = userEvent.setup();
+		renderSidebar({ withSettingsProvider: true });
+		const bell = () => screen.getByTestId("notification-bell");
+		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
+
+		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+		await screen.findByRole("button", { name: "Back" });
+		expect(bell().closest("[data-sidebar-footer-expanded]")).not.toBeNull();
+		cleanup();
+		useUiStore.setState({ settingsModal: null });
+
+		renderSidebar({ initialOpen: false });
+		expect(bell().closest("[data-sidebar-rail-footer]")).not.toBeNull();
+		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 	});
 
 	it("opens the Mobile settings page from the footer and starts pairing", async () => {
@@ -4027,7 +4170,7 @@ describe("Sidebar", () => {
 		const tabs = renderHook(() => usePRTabs("proj-1-pr"));
 		await user.click(within(card).getByRole("link", { name: /PR #7/ }));
 
-		expect(tabs.result.current).toMatchObject({ active: sidebarPR().url, open: [sidebarPR().url] });
+		expect(tabs.result.current).toMatchObject({ sidebar: { url: sidebarPR().url }, open: [] });
 		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ sessionId: "proj-1-pr" }) }));
 		expect(openExternal).not.toHaveBeenCalled();
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
@@ -4049,7 +4192,7 @@ describe("Sidebar", () => {
 		fireEvent.click(within(card).getByRole("link", { name: /PR #7/ }), { metaKey: true });
 
 		await waitFor(() => expect(openExternal).toHaveBeenCalledWith(sidebarPR().url));
-		expect(tabs.result.current.open).toEqual([]);
+		expect(tabs.result.current.sidebar).toBeUndefined();
 	});
 
 	it("shows only the last row's preview after a quick sweep across cold rows", async () => {
@@ -5056,28 +5199,22 @@ describe("Sidebar", () => {
 		]);
 	});
 
-	it.each(["light", "dark"] as const)("uses a visible project drop indicator in the %s theme", (theme) => {
-		document.documentElement.classList.toggle("dark", theme === "dark");
-		try {
-			renderSidebar({
-				workspaces: [
-					{ ...workspace, id: "alpha", name: "Alpha" },
-					{ ...workspace, id: "bravo", name: "Bravo" },
-				],
-			});
+	it("shows the shared drop line over a project drop target until the drag ends", () => {
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, id: "alpha", name: "Alpha" },
+				{ ...workspace, id: "bravo", name: "Bravo" },
+			],
+		});
 
-			const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
-			const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
-			fireDrag("dragStart", bravoRow, {});
-			fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
+		const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
+		fireDrag("dragStart", bravoRow, {});
+		fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		expect(document.querySelector(".drop-line")).not.toBeNull();
 
-			const indicator = document.querySelector("[data-project-drop-line]");
-			expect(indicator).not.toBeNull();
-			expect(indicator).toHaveClass("bg-foreground");
-			expect(indicator).not.toHaveClass("bg-white");
-		} finally {
-			document.documentElement.classList.remove("dark");
-		}
+		fireDrag("dragEnd", bravoRow, {});
+		expect(document.querySelector(".drop-line")).toBeNull();
 	});
 });
 

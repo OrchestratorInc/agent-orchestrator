@@ -91,13 +91,16 @@ type ProjectConfig struct {
 	// after spawn.
 	AutoReview bool `json:"autoReview,omitempty"`
 
+	// ReviewQuestionOff stops Orchestrator asking whether to review a ready pull request.
+	ReviewQuestionOff bool `json:"reviewQuestionOff,omitempty"`
+
 	// TerminateOnPRMerge controls whether new worker sessions spawned for this project
 	// have PR-merge auto-termination enabled by default. Nil falls back to the
 	// user/global default. Users can still override the per-session toggle after spawn.
 	TerminateOnPRMerge *bool `json:"terminateOnPrMerge,omitempty"`
 
 	// AutoInjectCI controls whether new sessions spawned for this project start
-	// with failing CI checks and merge conflicts sent to their agent to fix.
+	// with failing CI checks sent to their agent to fix.
 	// Nil keeps the default (on). Users can still change the per-session toggle
 	// after spawn.
 	AutoInjectCI *bool `json:"autoInjectCI,omitempty"`
@@ -106,6 +109,11 @@ type ProjectConfig struct {
 	// start with PR review comments sent to their agent to fix. Nil keeps the
 	// default (on). Users can still change the per-session toggle after spawn.
 	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`
+
+	// AutoInjectConflicts controls whether new sessions spawned for this project
+	// start with merge conflicts sent to their agent to fix. Nil follows
+	// AutoInjectCI, which covered conflicts before they had their own setting.
+	AutoInjectConflicts *bool `json:"autoInjectConflicts,omitempty"`
 
 	// WorkersRequestReview changes what worker sessions are told about AO's
 	// native reviewer. When set, a worker requests an AO review of its own PR
@@ -127,7 +135,7 @@ type ProjectConfig struct {
 	// Read at spawn.
 	Attribution AttributionConfig `json:"attribution,omitempty"`
 
-	// DoneReports says whether a done report wakes a V2 orchestrator; empty means log.
+	// DoneReports says whether a done report wakes a V2 orchestrator; empty means wake.
 	DoneReports DoneReportsMode `json:"doneReports,omitempty"`
 	// SilentWorkers says what a V2 worker's silent stop does; empty means log.
 	SilentWorkers SilentWorkersMode `json:"silentWorkers,omitempty"`
@@ -138,9 +146,8 @@ type ProjectConfig struct {
 	// Routines wake a V2 orchestrator on a schedule.
 	Routines []OrchestratorRoutine `json:"routines,omitempty"`
 
-	// Digest, Tell and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
+	// Digest and Retention tune what a V2 orchestrator's wake outcomes reach the user and how long reports are kept.
 	Digest    DigestConfig    `json:"digest,omitzero"`
-	Tell      TellConfig      `json:"tell,omitzero"`
 	Retention RetentionConfig `json:"retention,omitzero"`
 }
 
@@ -170,14 +177,14 @@ type DoneReportsMode string
 const (
 	// DoneReportsLog waits for the next turn unless watched or no worker is running.
 	DoneReportsLog DoneReportsMode = "log"
-	// DoneReportsWake wakes on done reports, grouped over the settle window as in V1.
+	// DoneReportsWake wakes on done reports after the gather window, like blocked reports.
 	DoneReportsWake DoneReportsMode = "wake"
 )
 
-// WithDefault resolves an empty mode to DoneReportsLog.
+// WithDefault resolves an empty mode to DoneReportsWake: in V2 done and blocked both wake.
 func (m DoneReportsMode) WithDefault() DoneReportsMode {
 	if m == "" {
-		return DoneReportsLog
+		return DoneReportsWake
 	}
 	return m
 }
@@ -235,6 +242,22 @@ func (c ProjectConfig) ResolveReviewerHarness(worker AgentHarness) ReviewerHarne
 		return ReviewerKimchi
 	}
 	return FallbackReviewerHarness
+}
+
+// WithReviews turns the review question on or off and, given a reviewer, has it review every pull request. The reviewer
+// keeps its saved permission mode unless it names one.
+func (c ProjectConfig) WithReviews(reviewer *ReviewerConfig, ask bool) ProjectConfig {
+	c.ReviewQuestionOff = !ask
+	if reviewer == nil {
+		return c
+	}
+	next := *reviewer
+	if len(c.Reviewers) > 0 && c.Reviewers[0].Harness == next.Harness && next.AgentConfig.Permissions == "" {
+		next.AgentConfig.Permissions = c.Reviewers[0].AgentConfig.Permissions
+	}
+	c.Reviewers = []ReviewerConfig{next}
+	c.AutoReview = true
+	return c
 }
 
 // DefaultWorkerReviewer is the reviewer a project gets when it configures no

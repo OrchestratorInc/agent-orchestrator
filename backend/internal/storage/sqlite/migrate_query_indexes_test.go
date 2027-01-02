@@ -141,12 +141,6 @@ func TestIndexedQueriesAvoidFullTableScans(t *testing.T) {
 			forbid:    []string{"SCAN sessions"},
 		},
 		{
-			name:      "HasAwakeAgentActivity uses live state index",
-			query:     `SELECT EXISTS(SELECT 1 FROM sessions WHERE is_terminated = 0 AND activity_state = 'active')`,
-			wantMatch: "SEARCH sessions USING ",
-			forbid:    []string{"SCAN sessions"},
-		},
-		{
 			name:      "FindProjectByPath uses path index",
 			query:     `SELECT id FROM projects WHERE path = ? AND archived_at IS NULL`,
 			args:      []any{"/tmp/repo"},

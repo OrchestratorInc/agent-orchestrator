@@ -82,6 +82,17 @@ export function validateInput(property: InputProperty, value: unknown): string |
 	return undefined;
 }
 
+/** What stops these fields from being sent, in words, or undefined when nothing does. */
+export function inputProblem(properties: readonly InputPropertyEntry[], required: string[] | undefined, values: Record<string, unknown>): string | undefined {
+	const missing = missingRequiredInputs(properties.flatMap(([name]) => required?.includes(name) ? [name] : []), values);
+	if (missing.length) return `Complete ${missing.join(", ")} before continuing.`;
+	for (const [name, property] of properties) {
+		const problem = validateInput(property, values[name]);
+		if (problem) return `${property.title || humanizeInputName(name)} ${problem}.`;
+	}
+	return undefined;
+}
+
 export function humanizeInputName(value: string): string {
 	return value.replace(/_/g, " ").replace(/^./, (letter) => letter.toUpperCase());
 }

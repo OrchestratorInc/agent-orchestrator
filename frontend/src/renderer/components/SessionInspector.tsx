@@ -1,32 +1,37 @@
+import type { SideChatTabs } from "../lib/side-chats";
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import type { UiSurface } from "../lib/ui-surfaces";
 import { apiErrorException } from "../lib/api-error-exception";
 import { BrowserIcon, SubagentIcon } from "./icons";
 import { GitHubIcon } from "./GitHubIcon";
-import { artifactFileIcon } from "./artifact-file-icon";
+import { artifactFileIcon, artifactTypeLabel } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, Frame, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, Frame, List, Monitor, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { CloudDesktopPanel } from "./CloudDesktopPanel";
+import { useCloudDesktopStats } from "./CloudDesktopRevealWatcher";
 import { SessionCanvasView } from "./SessionCanvasView";
-import { type CanvasFrame, useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { type CanvasFrame, useSessionCanvas } from "../hooks/useSessionCanvas";
 import { useCanvasDrawing } from "../hooks/usePendingCanvasDraws";
 import { ComputerUsePanel } from "./ComputerUsePanel";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useSettings } from "../hooks/useSettings";
+import { useOrchestratorV2Cached } from "../hooks/useOrchestratorMode";
 import { DevicePanel, useSessionDeviceOn } from "./DevicePanel";
-import { useDevicesEnabled } from "../lib/devices-enabled";
 import { AppLink } from "./AppLink";
 import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../lib/review-comments";
 import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../../../packages/shared/review/review-messages";
-import { ReviewCommentsSection, type ReviewCommentActions } from "./review/ReviewComments";
+import { ReviewCommentsSection, type CloudReviewRead, type ReviewCommentActions } from "./review/ReviewComments";
 import { ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
-import type { ArtifactRow } from "../lib/artifacts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
+import { useMutation, useMutationState, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { createPortal } from "react-dom";
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Activity, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
@@ -46,12 +51,16 @@ import {
 import {
 	Archive,
 	ArrowUpRight,
+	ChevronDown,
+	ChevronRight,
 	CircleStop,
 	GitPullRequest,
 	GitMerge,
 	Info,
 	Loader2,
 	MoreVertical,
+	VolumeOff,
+	VolumeOn,
 } from "@/components/app-icons";
 import { InfoRow, InfoRowLabelButton, InfoRowLink } from "./InspectorInfoRow";
 import { InspectorPolicyRow } from "./InspectorPolicyRow";
@@ -60,15 +69,16 @@ import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
-import { apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
-import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
-import { cloudSessionsQueryKey, noteSessionStopRequested, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { inheritedReviewerConfig, projectConfigQueryOptions, resolveDefaultReviewerHarness, type ReviewerModelConfig } from "../lib/reviewer-defaults";
+import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
+import { cloudSessionsQueryKey, noteSessionStopRequested, refreshCloudSessionLifecycle, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
 import { AgentAvatar } from "./AgentAvatar";
@@ -77,12 +87,10 @@ import { SessionPullRequestsList } from "./PullRequestsView";
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
-import { usePRViewEnabled } from "../lib/pr-view";
-import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
 import { CopyButton } from "./chat/CopyButton";
+import type { SubagentEntry, SubagentState } from "./chat/subagent-team";
 import { ScriptRunPanel } from "./ScriptRunPanel";
 import { useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { latestScriptRun } from "../lib/cloud-script-runs";
@@ -90,62 +98,84 @@ import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
 import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
 import { listedChecks, PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
+	cloudPRSummaryToSessionPRSummary,
 	sessionScmSummaryQueryKey,
+	sessionScmSummaryQueryOptions,
 	useSessionScmSummary,
 	type SessionPRReference,
 	type SessionPRSummary,
 } from "../hooks/useSessionScmSummary";
-import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount } from "../hooks/useSessionWorkspaceFiles";
+import { sessionWorkspaceFilesQueryKey, sessionWorkspaceFilesQueryOptions, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount, type FilesSource, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
-import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
+import { useSharedSelections } from "../hooks/useSharedSelections";
+import { SharedSelectionsContext } from "./SharedArtifactSelection";
+import { useCachedQueryData } from "../hooks/useCloudScriptRuns";
+import { cloudPRDetailsQueryKey, cloudPRDetailsRecovery, cloudPRForDisplay, useCloudPRAccess, useCloudPRDetails, useCloudPRDetailsOptions } from "../hooks/useCloudPRDetails";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prAwaitingChecks, prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
+import { canonicalPRUrl, prAwaitingChecks, prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prRepositoryLabels, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, sessionPRLookup, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
 	resolveNextNavigationAfterSessionKill,
 	sessionDeliverables,
-	sessionWorkspaceReady,
 	sortedPRs,
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
-import { getAgentActivityView, getSessionTimelinePillView } from "../lib/session-presentation";
-import { BrowserPanelView, type BrowserAnnotationQueueModel } from "./BrowserPanel";
-import type { BrowserViewModel } from "../hooks/useBrowserView";
+import { getAgentActivityView, getSessionStatusDotView, getSessionTimelinePillView } from "../lib/session-presentation";
+import { BrowserPanelView, BrowserTabIcon, type BrowserAnnotationQueueModel } from "./BrowserPanel";
+import { browserTabLabel } from "../lib/browser-tab-label";
+import { terminalTabActionClassName } from "./TerminalTabFrame";
+import type { BrowserViewModel, ClosedBrowserTab } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
-import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { inspectorIsOpen, isBrowserInspectorView, mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
 import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { isMacPlatform } from "../lib/platform";
-import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { beginPaneTabDrag } from "../lib/pane-drag";
 import { sidebarDragKey } from "../lib/tab-dock";
-import { DOCKABLE_PANELS, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
+import { isDockableView, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
+import { useNavigateToSession } from "../lib/navigate-to-session";
+import { sessionTabId, sessionTabView, shownSidebarTab, sidebarTabState, type SidebarTabState } from "../lib/session-panel";
+import { useSessionTabSessions } from "../hooks/useSessionTabSessions";
+import { useLatestCallback } from "../hooks/useStable";
+import { SessionTabChat } from "./SessionTabChat";
+import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
+import { prefetchSessionsMenu, SessionsSubmenu } from "./SessionsSubmenu";
+import { ChangedFilesSubmenu, ClosedBrowserTabsSubmenu, PullRequestsSubmenu } from "./InspectorLauncherSubmenus";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
+import { Switch } from "./ui/switch";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
+import { ReviewerPicker } from "./ReviewerPicker";
+import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
+import { formatEffortLabel } from "./settings/EffortPicker";
+import { Textarea } from "./ui/textarea";
+import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { agentLabel } from "../lib/agent-options";
 import type { AgentInfo } from "../lib/agent-select-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { HoverCard, HoverCardContent, HoverCardTrigger, useHoverCardDismiss } from "./ui/hover-card";
+import { SessionPreviewCardAdapter } from "./SessionsBoardAdapters";
 import { appI18n } from "../i18n";
 import type { MessageKey } from "../i18n";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import {
 	openReviewStatesFor,
 	reviewIsRunning,
@@ -158,11 +188,13 @@ import {
 	type ReviewRunFacts,
 } from "../lib/session-reviews";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import { pullRequestDragProps } from "../lib/reference-drag";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
 	reviews: "inspector_reviews",
 	browser: "inspector_browser",
+	desktop: "inspector_desktop",
 	device: "inspector_device",
 	sideChat: "inspector_side_chat",
 	subagents: "inspector_subagents",
@@ -173,6 +205,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	computerUse: "inspector_computer_use",
 	pr: "pr_tab",
 	pullRequests: "inspector_pull_requests",
+	session: "inspector_session",
 };
 
 type ProjectConfig = components["schemas"]["ProjectConfig"];
@@ -181,18 +214,20 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
+type ListedPanel = Exclude<InspectorPanel, "session">;
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly ListedPanel[] = ["summary", "browser", "desktop", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
-	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
+	id: ListedPanel;
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.desktop" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
 	{ id: "files", labelKey: "inspector.files", icon: <Folder data-testid="files-viewer-icon" /> },
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
 	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
+	{ id: "desktop", labelKey: "inspector.desktop", icon: <Monitor aria-hidden="true" /> },
 	{ id: "device", labelKey: "inspector.device", icon: <Smartphone aria-hidden="true" /> },
 	{ id: "computerUse", labelKey: "inspector.computerUse", icon: <MousePointerClick aria-hidden="true" /> },
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
@@ -216,12 +251,7 @@ const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 	closed: "pr.state.closed",
 };
 
-/**
- * Whether the inspector's rail is on screen: open, or still sliding closed.
- * The rail's host provides it, so opening or closing the rail re-renders only
- * what reads it, not the session view that built the inspector.
- */
-export const InspectorPanelVisibleContext = createContext(true);
+export { InspectorPanelVisibleContext };
 
 /**
  * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Computer use · Side chat · Artifacts).
@@ -232,6 +262,7 @@ export const SessionInspector = memo(function SessionInspector({
 	hostId: hostIdProp,
 	onOpenReviewerTerminal,
 	browserPoppedOut = false,
+	filesMaximized = false,
 	browserAnnotationQueue,
 	isInspectorVisible: isInspectorVisibleProp,
 	onToggleBrowserPopOut,
@@ -245,23 +276,38 @@ export const SessionInspector = memo(function SessionInspector({
 	onWorkerMessageSent,
 	filesView,
 	browserView,
+	sideChatTabs,
 	sideChatView,
 	subagentsView,
 	view: viewProp,
 	onViewChange,
 	standaloneAgent = false,
 	summaryTab,
+	prSessions,
+	sessionTabs,
+	subagentTabs,
+	cloudDesktopOffered = false,
 }: {
+	/** The control plane offers Cloud Desktop (offering.features cloud-desktop): the Desktop tab shows, and polls, only then. Null until the offering is read. */
+	cloudDesktopOffered?: boolean | null;
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
 	orchestrator?: boolean;
 	/** A bot's page makes Summary the bot's: its name and face in the strip and the + menu, its details (`lead`) above the tab's own sections. */
 	summaryTab?: { label: string; icon: ReactNode; lead: ReactNode };
+	/** A bot's page: its sessions, whose PRs can open in this rail's PR tabs too. */
+	prSessions?: readonly WorkspaceSession[];
+	/** A bot's rail: the sessions whose chats open as tabs here (`session:<id>`), how one is drawn, and how it opens on its own page. */
+	sessionTabs?: { sessions: readonly WorkspaceSession[]; pending: boolean; render: (session: WorkspaceSession) => ReactNode; onOpenPage: (session: WorkspaceSession) => void };
+	/** An orchestrator's rail: the subagents that open as tabs here (`subagent:<id>`), and the box the chat draws the open one in. */
+	subagentTabs?: { items: readonly SubagentEntry[]; pending: boolean; view: ReactNode };
 	session?: WorkspaceSession;
 	/** The session is a Cloud standalone agent's, alone in its own project. */
 	standaloneAgent?: boolean;
 	hostId?: string;
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
 	browserPoppedOut?: boolean;
+	/** The maximized Files view covers the panels docked beside the chat. */
+	filesMaximized?: boolean;
 	browserAnnotationQueue?: BrowserAnnotationQueueModel;
 	/** Overrides InspectorPanelVisibleContext. */
 	isInspectorVisible?: boolean;
@@ -274,10 +320,11 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 	onOpenReviewerChat?: (reviewId: string) => void;
 	/** Opens a PR review thread's file at its line, for the PR tab's "View in diff". */
-	onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
+	onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string; source?: FilesSource }) => void;
 	onWorkerMessageSent?: () => void;
 	filesView?: ReactNode;
 	browserView?: BrowserViewModel;
+	sideChatTabs?: SideChatTabs;
 	sideChatView?: ReactNode;
 	/** The chat's Subagents panel; the tab shows only while the chat has subagents to list. */
 	subagentsView?: ReactNode;
@@ -286,20 +333,31 @@ export const SessionInspector = memo(function SessionInspector({
 	onViewChange?: (view: InspectorView) => void;
 }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const panelVisible = useContext(InspectorPanelVisibleContext);
 	const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
-	const modularSidebar = useModularSidebarEnabled();
+	const orchestratorV2 = useOrchestratorV2Cached();
 	const hostId = hostIdProp ?? session?.hostId;
 	const uiSessionId = session ? sessionUiKey(session.id, hostId) : undefined;
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
 	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
 	// The `+` button's menu of panels.
 	const [tabMenuOpen, setTabMenuOpen] = useState(false);
+	// A launcher row whose submenu is open stays one until the menu closes, whatever its list does meanwhile.
+	const [openLauncherSubmenu, setOpenLauncherSubmenu] = useState<string>();
+	useEffect(() => {
+		if (!tabMenuOpen) setOpenLauncherSubmenu(undefined);
+	}, [tabMenuOpen]);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);
 	const requestedView = viewProp ?? internalView;
 	const storedOpenTabs = useUiStore((state) => (uiSessionId ? state.inspectorSessions[uiSessionId]?.openTabs : undefined));
+	const storedFallback = useUiStore((state) => {
+		const stored = uiSessionId ? state.inspectorSessions[uiSessionId] : undefined;
+		return stored && (stored.fallbackView ?? null);
+	});
+	const setInspectorFallbackView = useUiStore((state) => state.setInspectorFallbackView);
 	const openInspectorTab = useUiStore((state) => state.openInspectorTab);
 	const closeInspectorTab = useUiStore((state) => state.closeInspectorTab);
 	const reorderInspectorTabs = useUiStore((state) => state.reorderInspectorTabs);
@@ -307,14 +365,12 @@ export const SessionInspector = memo(function SessionInspector({
 	const browserUnseen = useUiStore((state) =>
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.browserUnseen) : false,
 	);
-	const devicesEnabled = useDevicesEnabled();
 	// Badge the Artifacts tab when an artifact was registered while Browser or Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
 	);
 	// The design canvas is served by this computer's daemon, so only local sessions have one.
-	const canvasEnabled = useCanvasEnabled(!hostId);
-	const canvasAvailable = canvasEnabled && session !== undefined && !session.cloud && !hostId;
+	const canvasAvailable = session !== undefined && !session.cloud && !hostId;
 	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
 	const canvas = canvasAvailable ? canvasQuery.data : undefined;
 	const canvasFrameCount = canvas?.frames.length ?? 0;
@@ -351,23 +407,33 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [tasksReading, tasksWatchable, uiKey]);
 	useEffect(() => {
 		setTabMenuOpen(false);
-	}, [modularSidebar, setTabMenuOpen, uiSessionId]);
+	}, [setTabMenuOpen, uiSessionId]);
 	useEffect(() => {
 		if (!isInspectorVisible) setTabMenuOpen(false);
 	}, [isInspectorVisible, setTabMenuOpen]);
 	// An explicit reveal closes the `+` menu: a newly requested view, each new
 	// artifact link (its key covers the already-selected panel), or a shortcut.
-	// Data refreshes leave it open, including the availability fallback below,
-	// which marks the view it switches to in fallbackViewRef.
-	const fallbackViewRef = useRef<InspectorView | null>(null);
+	// Data refreshes leave it open, including the save of a tab's own id below,
+	// which marks the view it switches to in namedViewRef.
+	const namedViewRef = useRef<InspectorView | null>(null);
 	// Each PR asked for (its request key) is an explicit reveal too.
 	const prTabState = usePRTabs(uiSessionId ?? "");
 	// Panels dragged out to the center pane: they leave this strip, and are
 	// drawn from here into the room the center pane offers (lib/dock-panels).
-	const dockedViews = modularSidebar ? prTabState.open.flatMap((id) => panelTabView(id) ?? []) : NO_DOCKED_VIEWS;
+	const dockedViews = prTabState.open.flatMap((id) => panelTabView(id) ?? []);
 	const dockedKey = dockedViews.join("\n");
 	const dockedSet = new Set(dockedViews);
 	const dockHosts = useDockPanelHosts(uiSessionId ?? "");
+	const tabSessionIds = [...new Set([...(storedOpenTabs ?? internalOpenTabs), requestedView, ...dockedViews].flatMap((id) => sessionTabId(id) ?? []))]
+		.filter((id) => id !== session?.id && !sessionTabs?.sessions.some((candidate) => candidate.id === id));
+	const otherTabSessions = useSessionTabSessions(tabSessionIds);
+	const navigateToSession = useNavigateToSession();
+	const sessionTabOwn = (tabSession: WorkspaceSession) => sessionTabs?.sessions.includes(tabSession) === true;
+	const renderSessionTab = (tabSession: WorkspaceSession) => sessionTabOwn(tabSession) ? sessionTabs!.render(tabSession) : <SessionTabChat key={tabSession.id} session={tabSession} />;
+	const openSessionTabPage = (tabSession: WorkspaceSession) => {
+		if (sessionTabOwn(tabSession)) sessionTabs!.onOpenPage(tabSession);
+		else navigateToSession(tabSession.workspaceId, tabSession.id);
+	};
 	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
 	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
@@ -386,9 +452,9 @@ export const SessionInspector = memo(function SessionInspector({
 		const last = lastRevealRef.current;
 		if (last.view === viewProp && last.signal === revealSignalKey) return;
 		lastRevealRef.current = { view: viewProp, signal: revealSignalKey };
-		const fallbackView = fallbackViewRef.current;
-		fallbackViewRef.current = null;
-		const explicitView = last.view !== viewProp && viewProp !== fallbackView;
+		const namedView = namedViewRef.current;
+		namedViewRef.current = null;
+		const explicitView = last.view !== viewProp && viewProp !== namedView;
 		if (!explicitView && last.signal === revealSignalKey) return;
 		setTabMenuOpen(false);
 	}, [revealSignalKey, setTabMenuOpen, viewProp]);
@@ -406,27 +472,19 @@ export const SessionInspector = memo(function SessionInspector({
 	});
 	const computerUseEntries = computerUseTimeline.data ?? [];
 	const hasComputerUse = computerUseEntries.length > 0;
+	const shared = useSharedSelections(session?.cloud?.orgId, session?.id, Boolean(session?.cloud && session.isTerminated !== true));
 	// An imported chat has no AO workspace until it is opened and resumes.
-	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
-		orchestrator || session?.cloud || session?.needsResume || (session && !sessionWorkspaceReady(session)) ? undefined : session?.id,
-		hostId,
-	);
-	const localWorkspaceData = session ? inspectorQueryClient.getQueryData<{ files?: unknown[] }>(sessionWorkspaceFilesQueryKey(session.id, hostId)) : undefined;
-	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
-	const cloudOrgId = session?.cloud?.orgId;
-	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
-	const cloudReview = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({
-			client: cloudCpClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session?.id ?? "",
-			// Only a worker with its workspace ready answers for its files, as in
-			// the Files panel: a waking or starting session's count is not polled
-			// until it is, and the count read before stays on the tab meanwhile.
-			enabled: cloudReady && session?.cloud !== undefined && cloudOrgId !== undefined && cloudWorkspaceReady,
-		}),
-	});
-	const cloudFilesChangedCount = cloudReview.data?.summary.files;
-	const filesChangedCount = session?.cloud ? (cloudFilesChangedCount ? cloudFilesChangedCount : undefined) : localFilesChangedCount;
-	const hasWorkspaceInventory = session?.cloud ? Boolean(cloudReview.data?.files.length) : Boolean(localWorkspaceData?.files?.length);
+	const filesHostId = sessionHostId(session, hostId);
+	const filesReady = useSessionFilesReady(session);
+	const filesSessionId = orchestrator && !session?.cloud ? undefined : session?.id;
+	const filesChangedCount = useSessionWorkspaceFilesChangedCount(filesSessionId, filesHostId, isInspectorVisible, filesReady);
+	const filesMenuSessionId = filesReady && onOpenReviewFile ? filesSessionId : undefined;
+	const menuFiles = useCachedQueryData<WorkspaceFilesResponse>(sessionWorkspaceFilesQueryKey(filesMenuSessionId ?? "", filesHostId), filesMenuSessionId !== undefined)?.files;
+	const prefetchTabMenu = () => {
+		prefetchSessionsMenu(inspectorQueryClient);
+		if (filesMenuSessionId) void inspectorQueryClient.ensureQueryData(sessionWorkspaceFilesQueryOptions(filesMenuSessionId, t("files.error.loadWorkspace"), filesHostId)).catch(() => undefined);
+	};
+	const hasWorkspaceInventory = Boolean(session && inspectorQueryClient.getQueryData<{ files?: unknown[] }>(sessionWorkspaceFilesQueryKey(session.id, filesHostId))?.files?.length);
 	// An artifact link can open the Artifacts tab before a session refresh lists
 	// the file. The request keeps the tab available until the file is listed or
 	// another tab is picked.
@@ -437,9 +495,25 @@ export const SessionInspector = memo(function SessionInspector({
 			setSettledArtifactRequestKey(artifactRequest.key);
 		}
 	}, [artifactRequest, session?.artifactFiles]);
-	const setView = useCallback((next: InspectorView) => {
+	const sideItems = sideChatView && !dockedSet.has("sideChat") ? sideChatTabs?.items : undefined;
+	const sideTabs = useMemo(() => {
+		const tabs = new Map<InspectorView, SideChatTabs["items"][number]>();
+		for (const item of sideItems ?? []) tabs.set(`sideChat:${item.id}`, item);
+		return tabs;
+	}, [sideItems]);
+	const setView = useCallback((target: InspectorView) => {
+		const side = sideTabs.get(target);
+		side?.select();
+		const next = side ? "sideChat" : target;
+		if (next === browserTabView(PENDING_BROWSER_TAB_ID)) return;
+		setOptimisticBrowserTab(null);
+		setPendingBrowserReopen(null);
 		// Asked for here, a panel docked in the center pane comes back.
 		if (uiSessionId && dockedKey.split("\n").includes(next)) closePRTab(uiSessionId, panelTabId(next));
+		const nextBrowserTabId = browserTabIdFromView(next);
+		if (nextBrowserTabId && browserView && browserView.activeTabId !== nextBrowserTabId) {
+			void browserView.selectTab(nextBrowserTabId);
+		}
 		setTabMenuOpen(false);
 		setInternalView(next);
 		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
@@ -447,7 +521,7 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabMenuOpen, uiSessionId]);
+	}, [sideTabs, artifactRequest, browserView, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabMenuOpen, uiSessionId]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
@@ -506,22 +580,41 @@ export const SessionInspector = memo(function SessionInspector({
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
-	// The modular sidebar is where a local session's PRs open: its PR tab shows
+	// The modular sidebar is where a session's PRs open, local or Cloud: its PR tab shows
 	// the one last opened, or the session's first PR (open ones first) when the
 	// tab comes from the launcher or that PR is gone.
 	// Candidates come from the same list the Summary card shows, so a PR
 	// known only from the SCM summary stays selectable once clicked.
-	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
-	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
-	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
-	// A PR tab's name says "Checks starting" only until its empty rollup settles.
+	const sidebarPRsEnabled = session !== undefined;
+	const keptPROwnersRef = useRef(new Map<string, string>());
+	const sidebarScmSummary = useSessionScmSummary(
+		sidebarPRsEnabled ? session.id : undefined,
+		sidebarPRsEnabled,
+		session?.cloud?.orgId,
+		session?.cloud ? session.autoInjectCI === true : false,
+		hostId,
+	);
+	const summaries = sidebarScmSummary.data?.prs;
+	const { prs: sidebarPRs, findPR } = useMemo(() => sessionPRLookup(session, prSessions, summaries), [session, prSessions, summaries]);
 	usePRNoChecksClock(sidebarPRs);
-	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
-	// session fact's URL; the list may hold the SCM summary's spelling of the same
-	// PR, so match by canonical identity.
-	const sidebarPRFor = (target: InspectorView | undefined) => {
+	const sidebarPROwnerFor = (target: InspectorView | undefined) => {
 		const url = prSidebarUrl(target);
-		return url === undefined ? undefined : sidebarPRs.find((pr) => samePRUrl(pr.url, url));
+		if (!url) return;
+		const key = `${uiKey}\n${url}`;
+		const owner = findPR(url, keptPROwnersRef.current.get(key));
+		if (owner && owner.session !== session) keptPROwnersRef.current.set(key, owner.session.id);
+		else keptPROwnersRef.current.delete(key);
+		return owner;
+	};
+	const sidebarPRFor = (target: InspectorView | undefined) => sidebarPROwnerFor(target)?.pr;
+	const sessionTabFor = (target: InspectorView | undefined) => {
+		const id = sessionTabId(target);
+		if (id === undefined) return undefined;
+		return sessionTabs?.sessions.find((candidate) => candidate.id === id) ?? otherTabSessions.sessions.find((candidate) => candidate.id === id);
+	};
+	const subagentTabFor = (target: InspectorView | undefined) => {
+		const id = subagentTabId(target);
+		return id === undefined ? undefined : subagentTabs?.items.find((candidate) => candidate.id === id);
 	};
 	const storedTabIds = uiSessionId ? (storedOpenTabs ?? internalOpenTabs) : internalOpenTabs;
 	// The launcher's Pull request opens the next listed PR without a tab, or the first.
@@ -532,24 +625,108 @@ export const SessionInspector = memo(function SessionInspector({
 	const launcherPRView = launcherPR
 		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
 		: undefined;
-	const resolvedRequestedView: InspectorView = requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
-	// A PR asked for from another session can land before its PR list loads:
-	// show Summary through that gap but keep the PR view, so it opens once listed.
-	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;
+	const modularBrowserTabs = browserView !== undefined;
+	const [optimisticBrowserTab, setOptimisticBrowserTab] = useState<{ key: string; prevIds: Set<string>; settled: boolean } | null>(null);
+	const optimisticForSession = modularBrowserTabs && optimisticBrowserTab !== null && optimisticBrowserTab.key === uiKey
+		? optimisticBrowserTab
+		: null;
+	const createdRealBrowserTab = optimisticForSession
+		? browserView?.tabs.find((tab) => !optimisticForSession.prevIds.has(tab.id))
+		: undefined;
+	const optimisticSettled = optimisticForSession?.settled === true;
+	const hasOptimisticBrowserTab = optimisticForSession !== null && !optimisticSettled && createdRealBrowserTab === undefined;
+	const liveBrowserTabs = (() => {
+		if (!modularBrowserTabs) return NO_BROWSER_TABS;
+		if (!hasOptimisticBrowserTab) return browserView.tabs;
+		return [...browserView.tabs, { id: PENDING_BROWSER_TAB_ID, title: "", url: "", active: true }];
+	})();
+	const liveBrowserTabById = new Map(liveBrowserTabs.map((tab) => [tab.id, tab]));
+	const realActiveBrowserTabId = browserView?.activeTabId && liveBrowserTabById.has(browserView.activeTabId)
+		? browserView.activeTabId
+		: browserView?.tabs[0]?.id;
+	const activeBrowserTabId = hasOptimisticBrowserTab
+		? PENDING_BROWSER_TAB_ID
+		: (createdRealBrowserTab?.id ?? realActiveBrowserTabId);
+	const settledBrowserTabId = createdRealBrowserTab?.id ?? (optimisticSettled ? realActiveBrowserTabId : undefined);
+	const [browserFocusUrlRequest, setBrowserFocusUrlRequest] = useState(0);
+	const [pendingBrowserReopen, setPendingBrowserReopen] = useState<{ token: number; settled: boolean } | null>(null);
+	const resolvedRequestedView: InspectorView = (() => {
+		if (requestedView === "pr" && launcherPRView) return launcherPRView;
+		if (modularBrowserTabs) {
+			if (hasOptimisticBrowserTab && isBrowserInspectorView(requestedView)) {
+				return browserTabView(PENDING_BROWSER_TAB_ID);
+			}
+			if (settledBrowserTabId && isBrowserInspectorView(requestedView)) {
+				return browserTabView(settledBrowserTabId);
+			}
+			if (requestedView === "browser") {
+				return activeBrowserTabId ? browserTabView(activeBrowserTabId) : "browser";
+			}
+			const tabId = browserTabIdFromView(requestedView);
+			if (tabId !== undefined && !liveBrowserTabById.has(tabId)) {
+				return activeBrowserTabId ? browserTabView(activeBrowserTabId) : requestedView;
+			}
+			return requestedView;
+		}
+		if (browserTabIdFromView(requestedView) !== undefined) return "browser";
+		return requestedView;
+	})();
+	const { ready: cloudReady, loading: cloudLoading, baseUrl: cloudBaseUrl } = useCloudCp();
+	// The cached PR list can predate the PR asked for, so it is read once more before falling back.
+	const unlistedPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined
+		? `${uiKey}\n${resolvedRequestedView}\n${prTabState.sidebar?.key ?? ""}` : undefined;
+	const newPRLookup = () => ({
+		id: Symbol(),
+		key: unlistedPR,
+		askedAt: Date.now(),
+		// The cache, unlike the hook's result, does not count the read this render is about to start.
+		midRead: unlistedPR !== undefined && session !== undefined
+			&& inspectorQueryClient.getQueryState(sessionScmSummaryQueryOptions(session.id, hostId, session.cloud?.orgId, cloudBaseUrl).queryKey)?.fetchStatus === "fetching",
+		done: false,
+	});
+	const [prLookup, setPRLookup] = useState(newPRLookup);
+	if (prLookup.key !== unlistedPR) setPRLookup(newPRLookup());
+	const { dataUpdatedAt, errorUpdatedAt, isEnabled: prListEnabled, isPending: prListPending, refetch: refetchPRList } = sidebarScmSummary;
+	const prListReadable = prListEnabled || (session?.cloud !== undefined && cloudLoading);
+	const prListKnown = sidebarScmSummary.data !== undefined && !sidebarScmSummary.isError;
+	const awaitingPR = unlistedPR !== undefined && prListReadable && !(prLookup.key === unlistedPR && prLookup.done);
+	const prLookupId = prLookup.id;
+	const prListBusy = awaitingPR && (prListPending || sidebarScmSummary.isFetching);
+	// A list whose read began before the PR was asked for may predate it; a failed read still ends the wait.
+	const prListAnswered = errorUpdatedAt > prLookup.askedAt || (!prLookup.midRead && dataUpdatedAt > prLookup.askedAt);
+	useEffect(() => {
+		if (!awaitingPR || prListBusy || !isInspectorVisible) return;
+		const update = (next: Partial<typeof prLookup>) => setPRLookup((lookup) => lookup.id === prLookupId ? { ...lookup, ...next } : lookup);
+		if (prListAnswered) {
+			update({ done: true });
+			return;
+		}
+		update({ askedAt: Date.now(), midRead: false });
+		// No cleanup: a read with nothing cached makes the list pending again, which would drop its own answer.
+		void refetchPRList({ cancelRefetch: false }).then(() => update({ done: true }));
+	}, [awaitingPR, isInspectorVisible, prListAnswered, prListBusy, prLookupId, refetchPRList]);
 	// Simulators and emulators run on this machine: the Device tab serves
-	// local worker sessions only until remote and cloud providers exist, and
-	// only with Developer mode on.
-	const deviceAvailable = devicesEnabled && session !== undefined && !session.cloud && !hostId && !orchestrator;
+	// local worker sessions only until remote and cloud providers exist.
+	const deviceAvailable = session !== undefined && !session.cloud && !hostId && !orchestrator;
+	// Isolated Linux virtual desktop runs inside Cloud sandboxes only; local and remote sessions stay untouched.
+	const cloudDesktopAvailable = Boolean(session?.cloud && cloudReady && cloudBaseUrl && cloudDesktopOffered);
+	const cloudDesktopOn = useCloudDesktopStats(
+		session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? { baseUrl: cloudBaseUrl, orgId: session.cloud.orgId, sessionId: session.id } : undefined,
+		cloudDesktopAvailable && session?.isTerminated !== true,
+	).data?.running === true && session?.isTerminated !== true;
 	// A device the session holds is running: the Device tab keeps its dot, so
 	// it shows from any tab (and on + while the tab is closed).
 	const deviceOn = useSessionDeviceOn(session?.id ?? "", deviceAvailable);
 	// The orchestrator's rail also offers its chat's Side chat and Subagents panels
 	// while the host passes them, and Background tasks once its composer strip has
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
-	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
+	// V2 has no Summary: its card holds the session's controls. A bot's page keeps its own.
+	const summaryShown = !orchestratorV2 || summaryTab !== undefined;
+	const availableViewDefs = (orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
 		// A bot's rail brings its own Files, which its chat's Changes card opens.
 		|| (entry.id === "files" && Boolean(filesView))
+		|| (entry.id === "desktop" && cloudDesktopAvailable)
 		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
@@ -560,6 +737,7 @@ export const SessionInspector = memo(function SessionInspector({
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
+			&& (entry.id !== "desktop" || cloudDesktopAvailable)
 			&& (entry.id !== "device" || deviceAvailable)
 			&& (entry.id !== "computerUse" || hasComputerUse)
 			&& ((entry.id !== "pr" && entry.id !== "pullRequests") || sidebarPRs.length > 0)
@@ -569,12 +747,80 @@ export const SessionInspector = memo(function SessionInspector({
 			// Canvas shows once the agent starts drawing on it.
 			&& (entry.id !== "canvas" || canvasShown)
 			// Background tasks shows once the chat has run one.
-			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
-	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
-		? sidebarPRFor(target) !== undefined
-		: target !== "pr" && (target !== "pullRequests" || modularSidebar) && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
-	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
-	const activePR = sidebarPRFor(view);
+			&& (entry.id !== "task" || Boolean(taskTabs?.length))))
+		.filter((entry) => summaryShown || entry.id !== "summary");
+	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
+	const subagentsAvailable = useUiStore((state) => (uiKey ? state.inspectorSessions[uiKey]?.subagentsAvailable : undefined));
+	const panelKnown = (target: InspectorView): boolean => {
+		switch (target) {
+			case "pr":
+			case "pullRequests":
+				return prListKnown;
+			case "canvas":
+				return !canvasAvailable || canvas !== undefined;
+			case "computerUse":
+				return computerUseSessionId === undefined || computerUseTimeline.data !== undefined;
+			case "subagents":
+				return subagentsAvailable !== undefined || session?.mode !== "chat";
+			case "desktop":
+				return !session?.cloud || (cloudReady && cloudDesktopOffered !== null);
+			case "artifacts":
+				return !session?.artifactFilesPending;
+			case "task":
+				return !tasksWatchable || (tasksReading !== undefined && (taskTabs !== undefined || tasksReading.tasks.every((task) => task.kind === "agent")));
+			default:
+				return true;
+		}
+	};
+	// The one place that says whether a tab is still loading or really gone.
+	const tabState = (target: InspectorView): SidebarTabState => {
+		if (target === "summary") return sidebarTabState(summaryShown && !dockedSet.has(target), true);
+		if (dockedSet.has(target)) return "gone";
+		if (!session) return "loading";
+		if (prSidebarUrl(target) !== undefined) return sidebarTabState(sidebarPRFor(target) !== undefined, prListKnown && !(awaitingPR && target === resolvedRequestedView));
+		if (sessionTabId(target) !== undefined) return sidebarTabState(sessionTabFor(target) !== undefined, sessionTabs?.pending !== true && !otherTabSessions.pending);
+		if (subagentTabId(target) !== undefined) return sidebarTabState(subagentTabFor(target) !== undefined, subagentTabs?.pending !== true);
+		const browserTabId = browserTabIdFromView(target);
+		if (browserTabId !== undefined) return sidebarTabState(liveBrowserTabById.has(browserTabId), browserView?.tabsLoaded !== false);
+		if (target.startsWith("sideChat:")) return sidebarTabState(sideTabs.has(target), true);
+		return sidebarTabState(target !== "pr" && availableById.has(target as ListedPanel), panelKnown(target));
+	};
+	const stripIds = (() => {
+		const stored = normalizeInspectorOpenTabs(storedTabIds, resolvedRequestedView);
+		const missingSides = [...sideTabs.keys()].filter((id) => !stored.includes(id));
+		const sideMarker = stored.indexOf("sideChat");
+		if (sideMarker >= 0 && sideTabs.size) stored.splice(sideMarker, 1, ...missingSides);
+		else stored.push(...missingSides);
+		if (liveBrowserTabs.length === 0 || !stored.some((id) => isBrowserInspectorView(id))) return stored;
+		const result = new Set(stored.flatMap((id) => {
+			if (id === "browser") return liveBrowserTabs.map((tab) => browserTabView(tab.id));
+			return id === browserTabView(PENDING_BROWSER_TAB_ID) && createdRealBrowserTab ? [browserTabView(createdRealBrowserTab.id)] : [id];
+		}));
+		const ordered = [...result];
+		const lastBrowser = ordered.findLastIndex((id) => browserTabIdFromView(id) !== undefined);
+		ordered.splice(lastBrowser + 1, 0, ...liveBrowserTabs.map((tab) => browserTabView(tab.id)).filter((id) => !result.has(id)));
+		return ordered;
+	})();
+	// The panel a tab belongs to: a side chat's shows the selected one, a page's the browser's front page.
+	const panelOf = (target: InspectorView): InspectorView =>
+		target.startsWith("sideChat:") ? "sideChat"
+			: browserTabIdFromView(target) !== undefined && activeBrowserTabId ? browserTabView(activeBrowserTabId) : target;
+	const requestedState = tabState(resolvedRequestedView);
+	const shownTab = shownSidebarTab(resolvedRequestedView, stripIds, tabState);
+	// Its last tab closed, the V2 sidebar still counts as visible while it slides shut.
+	const closingEmpty = useUiStore((state) =>
+		!summaryShown && requestedView === "summary" && uiSessionId !== undefined
+		&& state.inspectorSessions[uiSessionId] !== undefined && !inspectorIsOpen(state.inspectorSessions, uiSessionId));
+	// An empty sidebar opened by hand shows its first panel, which is not one of the session's tabs.
+	const placeholderView = shownTab === undefined && requestedView === "summary" && !closingEmpty ? availableViewDefs[0]?.id : undefined;
+	const view: InspectorView = placeholderView
+		?? (shownTab === undefined || shownTab === resolvedRequestedView ? resolvedRequestedView : panelOf(shownTab));
+	const viewLoading = session !== undefined && tabState(view) === "loading";
+	const activePROwner = sidebarPROwnerFor(view);
+	const activePR = activePROwner?.pr;
+	const shownPRUrl = activePR?.url ?? (viewLoading ? prSidebarUrl(view) : undefined);
+	const shownPRSession = activePROwner?.session ?? session;
+	const activeSessionTab = sessionTabFor(view);
 	// Canvas on screen has been seen, however it got there. The tab is only
 	// shown once a reading has frames, so a pending or failed load keeps the badge.
 	useEffect(() => {
@@ -588,79 +834,188 @@ export const SessionInspector = memo(function SessionInspector({
 	useEffect(() => {
 		if (uiKey && shownFailure) useUiStore.getState().acknowledgeFailedTask(uiKey, shownFailure);
 	}, [shownFailure, uiKey]);
-	const sessionLoaded = session !== undefined;
-	// The chat reports its subagents just after it mounts, so on the way back to a
-	// session the Subagents tab is briefly missing. Show Summary through that gap but
-	// keep the reader's choice, so the tab comes back selected.
-	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
 	// A panel docked in the center pane and asked for from outside the sidebar
-	// (a subagent's row, an artifact's link) comes forward where it is, before
-	// the sidebar falls back to another tab below.
+	// (a subagent's row, an artifact's link) comes forward where it is, and the
+	// sidebar lets go of it.
 	useEffect(() => {
-		if (uiSessionId && dockedKey.split("\n").includes(requestedView)) activatePRTab(uiSessionId, panelTabId(requestedView));
-	}, [dockedKey, requestedView, uiSessionId]);
-	// Likewise the Canvas tab is missing until its first reading arrives.
-	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
-	// Likewise keep a Computer Use selection while the session's timeline loads.
-	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
+		if (!uiSessionId || !dockedKey.split("\n").includes(requestedView)) return;
+		activatePRTab(uiSessionId, panelTabId(requestedView));
+		closeInspectorTab(uiSessionId, requestedView);
+		const ui = useUiStore.getState();
+		if (!ui.inspectorSessions[uiSessionId]?.openTabs?.some((id) => id !== "summary" || summaryShown)) ui.setInspectorOpen(uiSessionId, false);
+	}, [closeInspectorTab, dockedKey, requestedView, summaryShown, uiSessionId]);
+	const fallbackView = view === requestedView || browserTabIdFromView(view) === PENDING_BROWSER_TAB_ID ? undefined : view;
+	useLayoutEffect(() => {
+		if (uiSessionId && storedFallback !== undefined && (storedFallback ?? undefined) !== fallbackView) setInspectorFallbackView(uiSessionId, fallbackView);
+	}, [fallbackView, setInspectorFallbackView, storedFallback, uiSessionId]);
+	// The launcher's bare "pr" and "browser" are kept as the tab they opened.
+	const namedView = (requestedView === "pr" || requestedView === "browser")
+		&& resolvedRequestedView !== requestedView
+		&& browserTabIdFromView(resolvedRequestedView) !== PENDING_BROWSER_TAB_ID
+		&& requestedState === "there"
+		? resolvedRequestedView : undefined;
+	useLayoutEffect(() => {
+		if (!isInspectorVisible || !namedView) return;
+		namedViewRef.current = namedView;
+		setInternalView(namedView);
+		onViewChange?.(namedView);
+	}, [isInspectorVisible, namedView, onViewChange]);
+	const storedSummary = !summaryShown && storedOpenTabs?.includes("summary") === true;
+	const dockedSummary = !summaryShown && dockedSet.has("summary");
 	useEffect(() => {
-		// Until the session loads, its tabs are unknown: keep the requested view.
-		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas || awaitingComputerUse) return;
-		fallbackViewRef.current = view;
-		setInternalView(view);
-		onViewChange?.(view);
-	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
-	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
-	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
-		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)));
+		if (!uiSessionId) return;
+		if (storedSummary) closeInspectorTab(uiSessionId, "summary");
+		if (dockedSummary) closePRTab(uiSessionId, panelTabId("summary"));
+	}, [closeInspectorTab, dockedSummary, storedSummary, uiSessionId]);
+	const selectedTab: InspectorView = view === "sideChat" && sideChatTabs?.activeId
+		? `sideChat:${sideChatTabs.activeId}` : view;
+	const openTabIds = placeholderView ? [placeholderView] : stripIds.filter((id) => tabState(id) !== "gone");
 	const openTabSet = new Set(openTabIds);
-	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
-	const closedTabsRef = useRef<InspectorView[]>([]);
-	const handleCloseTab = useCallback((target: InspectorView) => {
-		const index = openTabIds.indexOf(target);
-		if (index === -1) return;
-		const nextTabIds = openTabIds.filter((id) => id !== target);
-		closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
-		// Every tab can close, Summary too. Closing the last one closes the
-		// sidebar, which opens on Summary next time.
-		if (nextTabIds.length === 0) {
-			setInternalOpenTabs(["summary"]);
-			setInternalView("summary");
-			if (uiSessionId) {
-				closeInspectorTab(uiSessionId, target);
-				// Summary is kept as a tab, so the next panel opened joins it.
-				openInspectorTab(uiSessionId, "summary");
-				useUiStore.getState().setInspectorOpen(uiSessionId, false);
-			}
-			onViewChange?.("summary");
+	const requestedBrowserTabId = browserTabIdFromView(requestedView);
+	const chosenBrowserTabId = browserView?.tabs.some((tab) => tab.id === requestedBrowserTabId) ? requestedBrowserTabId : undefined;
+	const lastBrowserActiveTabRef = useRef<{ key: string; tabId: string }>({ key: uiKey, tabId: realActiveBrowserTabId ?? "" });
+	useEffect(() => {
+		if (!modularBrowserTabs) {
+			lastBrowserActiveTabRef.current = { key: uiKey, tabId: realActiveBrowserTabId ?? "" };
 			return;
 		}
-		const nextView = target === view
-			? (nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)] ?? "summary")
+		const prev = lastBrowserActiveTabRef.current;
+		const nextTabId = realActiveBrowserTabId ?? "";
+		lastBrowserActiveTabRef.current = { key: uiKey, tabId: nextTabId };
+		// The tabs were just read: the browser follows the sidebar's tab, not the other way round.
+		if ((prev.key !== uiKey || !prev.tabId) && chosenBrowserTabId && chosenBrowserTabId !== nextTabId) void browserView?.selectTab(chosenBrowserTabId);
+		if (prev.key !== uiKey) {
+			setOptimisticBrowserTab(null);
+			setPendingBrowserReopen(null);
+			return;
+		}
+		if (createdRealBrowserTab || optimisticSettled) {
+			setOptimisticBrowserTab(null);
+			setPendingBrowserReopen(null);
+			if (settledBrowserTabId && isBrowserInspectorView(requestedView)) {
+				const nextBrowserView = browserTabView(settledBrowserTabId);
+				if (requestedView !== nextBrowserView) setView(nextBrowserView);
+			}
+			return;
+		}
+		if (hasOptimisticBrowserTab) return;
+		const tabChanged = Boolean(nextTabId && nextTabId !== prev.tabId);
+		if (tabChanged && pendingBrowserReopen !== null) {
+			setPendingBrowserReopen(null);
+			setView(browserTabView(nextTabId));
+			setBrowserFocusUrlRequest((count) => count + 1);
+			return;
+		}
+		if (pendingBrowserReopen?.settled) {
+			setPendingBrowserReopen(null);
+			return;
+		}
+		if (!tabChanged) return;
+		if (prev.tabId && chosenBrowserTabId) setView(browserTabView(nextTabId));
+	}, [browserView, chosenBrowserTabId, createdRealBrowserTab, hasOptimisticBrowserTab, modularBrowserTabs, optimisticSettled, pendingBrowserReopen, realActiveBrowserTabId, requestedView, setView, settledBrowserTabId, uiKey]);
+	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
+	const closedTabsRef = useRef<InspectorView[]>([]);
+	const closeSidebar = useCallback((keepOpen = false) => {
+		setInternalOpenTabs(["summary"]);
+		setInternalView("summary");
+		if (uiSessionId) {
+			for (const id of useUiStore.getState().inspectorSessions[uiSessionId]?.openTabs ?? []) closeInspectorTab(uiSessionId, id);
+			// Summary is kept as a tab, so the next panel opened joins it. V2 drops it, so the next one opens alone.
+			openInspectorTab(uiSessionId, "summary");
+			if (!keepOpen) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+		}
+		onViewChange?.("summary");
+	}, [closeInspectorTab, onViewChange, openInspectorTab, uiSessionId]);
+	const closeSidebarRef = useRef(closeSidebar);
+	closeSidebarRef.current = closeSidebar;
+	const nothingLeft = shownTab === undefined && requestedView !== "summary";
+	const openedByHand = useRef({ key: uiKey, visible: isInspectorVisible, waiting: false });
+	useEffect(() => {
+		const was = openedByHand.current;
+		openedByHand.current = {
+			key: uiKey,
+			// An orchestrator's page shows a sidebar left open one render after the store has it.
+			visible: isInspectorVisible || (uiSessionId !== undefined && inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId)),
+			waiting: isInspectorVisible && was.key === uiKey && requestedState !== "there" && (was.waiting || !was.visible),
+		};
+		if (!nothingLeft) return undefined;
+		// A tab replaced by another is missing for a moment, which must not close the sidebar.
+		const timer = window.setTimeout(() => closeSidebarRef.current(openedByHand.current.waiting), EMPTY_SIDEBAR_CLOSE_MS);
+		return () => window.clearTimeout(timer);
+	}, [isInspectorVisible, nothingLeft, requestedState, uiKey, uiSessionId]);
+	const handleCloseTab = useLatestCallback((target: InspectorView) => {
+		const closingSide = sideTabs.get(target);
+		if (closingSide) {
+			closingSide.close?.();
+			return;
+		}
+		const matchesTarget = (id: InspectorView) => id === target || (target === "sideChat" && sideTabs.has(id));
+		const index = openTabIds.findIndex(matchesTarget);
+		if (index === -1) return;
+		const closingBrowserTabId = browserTabIdFromView(target);
+		if (closingBrowserTabId === PENDING_BROWSER_TAB_ID) {
+			setOptimisticBrowserTab(null);
+			setPendingBrowserReopen(null);
+			if (realActiveBrowserTabId) return;
+		} else if (closingBrowserTabId && browserView) {
+			void browserView.closeTab(closingBrowserTabId);
+		}
+		const nextTabIds = openTabIds.filter((id) => !matchesTarget(id));
+		if (!closingBrowserTabId) {
+			closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
+		}
+		// Every tab can close, Summary too. Closing the last one closes the
+		// sidebar, which opens on Summary next time, or in V2 on its first panel.
+		if (nextTabIds.length === 0) {
+			closeSidebar();
+			return;
+		}
+		const neighbor = target === view
+			? nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)]!
 			: view;
+		const nextSide = sideTabs.get(neighbor);
+		nextSide?.select();
+		const nextView = nextSide ? "sideChat" : neighbor;
+		const nextBrowserTabId = target === view ? browserTabIdFromView(nextView) : undefined;
+		if (nextBrowserTabId && nextBrowserTabId !== PENDING_BROWSER_TAB_ID && browserView) {
+			void browserView.selectTab(nextBrowserTabId);
+		}
 		setInternalOpenTabs(nextTabIds);
-		if (uiSessionId) closeInspectorTab(uiSessionId, target);
+		if (uiSessionId) {
+			closeInspectorTab(uiSessionId, target);
+			if (closingBrowserTabId && !nextTabIds.some((id) => isBrowserInspectorView(id))) {
+				closeInspectorTab(uiSessionId, "browser");
+			}
+		}
 		if (target === view) {
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [closeInspectorTab, onViewChange, openInspectorTab, openTabIds, uiSessionId, view]);
+	});
 	// A tab dragged to the center pane closes here the same way a click on its
 	// close button does: the neighbour comes forward, or the sidebar closes.
 	const closeTabRef = useRef(handleCloseTab);
 	closeTabRef.current = handleCloseTab;
 	useEffect(() => {
-		if (!modularSidebar || !uiSessionId) return undefined;
+		if (!uiSessionId) return undefined;
 		return registerSidebarTabCloser(uiSessionId, (target) => closeTabRef.current(target as InspectorView));
-	}, [modularSidebar, uiSessionId]);
+	}, [uiSessionId]);
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
-	}, [reorderInspectorTabs, uiSessionId]);
+		if (modularBrowserTabs && browserView) {
+			const orderedBrowserIds = orderedVisible
+				.map((id) => browserTabIdFromView(id))
+				.filter((id): id is string => id !== undefined && id !== PENDING_BROWSER_TAB_ID);
+			if (orderedBrowserIds.length > 1) {
+				browserView.reorderTabs(orderedBrowserIds);
+			}
+		}
+	}, [browserView, modularBrowserTabs, reorderInspectorTabs, uiSessionId]);
 	// A tab pulled out of the strip follows the pointer as the same ghost a
 	// center tab does, and can land in the center pane.
 	const startSidebarTabDrag = useCallback<InspectorTabDragStart>((event, id, element, settle) => {
-		beginPaneTabDrag(event, sidebarDragKey(id), element, settle);
+		beginPaneTabDrag(event, sidebarDragKey(id.startsWith("sideChat:") ? "sideChat" : id), element, settle);
 	}, []);
 	const labelOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.label : t(entry.labelKey));
 	const iconOf = (entry: (typeof VIEW_DEFS)[number]) => (entry.id === "summary" && summaryTab ? summaryTab.icon : entry.icon);
@@ -669,8 +1024,8 @@ export const SessionInspector = memo(function SessionInspector({
 		return {
 			...entry,
 			icon: iconOf(entry),
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
-			closable: modularSidebar,
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "desktop" && cloudDesktopOn) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
+			closable: true,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -687,7 +1042,17 @@ export const SessionInspector = memo(function SessionInspector({
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
 		// The shown summary's state wins: just after a merge the session's facts can
 		// still say open and mergeable. The facts add checks, review and conflicts.
-		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks, pr.ci.state, prAwaitingChecks(pr));
+		const status = prQuickStatus(
+			{
+				state: pr.state,
+				ci: facts?.ci && facts.ci !== "unknown" ? facts.ci : pr.ci?.state,
+				mergeability: facts?.mergeability && facts.mergeability !== "unknown" ? facts.mergeability : pr.mergeability?.state,
+				review: facts?.review && facts.review !== "none" ? facts.review : pr.review?.decision,
+			},
+			pr.ci.checks,
+			pr.ci.state,
+			prAwaitingChecks(pr),
+		);
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {
@@ -699,30 +1064,150 @@ export const SessionInspector = memo(function SessionInspector({
 			statusDotClassName: status.dotClassName,
 		};
 	};
-	const tabs: InspectorTab[] = modularSidebar
-		? openTabIds.flatMap((id) => {
-			const pr = sidebarPRFor(id);
-			if (pr) return [buildPRTab(id, pr)];
-			const entry = availableById.get(id as InspectorPanel);
-			return entry ? [buildTab(entry)] : [];
-		})
-		: availableViewDefs.filter((entry) => entry.id !== "pr" && entry.id !== "pullRequests").map(buildTab);
+	const buildSessionTab = (id: InspectorView, tabSession: WorkspaceSession): InspectorTab => {
+		const openLabel = t("inspector.workersOpenSession");
+		return {
+			closable: true,
+			icon: tabSession.provider ? <AgentAvatar className="size-icon-sm" decorative provider={tabSession.provider} /> : <Chat />,
+			id,
+			label: tabSession.title || tabSession.id,
+			statusDotClassName: getSessionStatusDotView(tabSession, t).className,
+			wrap: (tab) => (
+				<SessionTabPreview
+					onOpenPR={(url, section) => {
+						openPR(sessionUiKey(tabSession.id, tabSession.hostId), url, section);
+						openSessionTabPage(tabSession);
+					}}
+					session={tabSession}
+				>
+					{tab}
+				</SessionTabPreview>
+			),
+			trailingAction: (
+				<Pressable
+					aria-label={openLabel}
+					className={terminalTabActionClassName}
+					onClick={(event) => {
+						event.stopPropagation();
+						openSessionTabPage(tabSession);
+					}}
+					onDoubleClick={(event) => event.stopPropagation()}
+					title={openLabel}
+					type="button"
+				>
+					<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+				</Pressable>
+			),
+		};
+	};
+	const buildSubagentTab = (id: InspectorView, subagent: SubagentEntry): InspectorTab => ({
+		closable: true,
+		icon: <AgentAvatar className="size-icon-sm" decorative provider={subagent.harness ?? "claude-code"} />,
+		id,
+		label: subagent.title,
+		statusDotClassName: SUBAGENT_STATE_DOT[subagent.state],
+	});
+	const buildBrowserTab = (id: InspectorView, tab: BrowserViewModel["tabs"][number]): InspectorTab => {
+		const isActiveBrowserTab = tab.id === activeBrowserTabId;
+		const pendingUrl = tab.pendingUrl ?? (isActiveBrowserTab ? browserView?.navState.pendingUrl : undefined);
+		const tabUrl = !tab.url || tab.url === "about:blank" ? (pendingUrl ?? "") : tab.url;
+		const label = browserTabLabel(tab.title, tabUrl);
+		const tabLoading = Boolean(tab.isLoading) || (isActiveBrowserTab && Boolean(browserView?.navState.isLoading));
+		const muted = tab.muted === true;
+		const showMute = tab.remote === undefined && (muted || tab.audible === true);
+		const muteLabel = muted ? t("browser.unmuteTab") : t("browser.muteTab");
+		const activity = browserView?.agentBrowserActivity;
+		const agentTabId = activity?.active ? activity.tabId : activity?.turnTabId;
+		return {
+			agentRing: agentTabId === tab.id ? (activity?.active ? "working" : "waiting") : undefined,
+			badge: browserUnseen && isActiveBrowserTab,
+			closable: true,
+			displayLabel: label.title,
+			icon: <BrowserTabIcon favicon={tab.favicon} isLoading={tabLoading} />,
+			id,
+			label: label.title,
+			trailingAction: showMute ? (
+				<Pressable
+					aria-label={muteLabel}
+					aria-pressed={muted}
+					className={terminalTabActionClassName}
+					onClick={(event) => {
+						event.stopPropagation();
+						void browserView?.muteTab(tab.id, !muted);
+					}}
+					onDoubleClick={(event) => event.stopPropagation()}
+					type="button"
+				>
+					{muted ? (
+						<VolumeOff aria-hidden="true" className="size-icon-sm" />
+					) : (
+						<VolumeOn aria-hidden="true" className="size-icon-sm" />
+					)}
+				</Pressable>
+			) : undefined,
+		};
+	};
+	const tabs: InspectorTab[] = openTabIds.flatMap((id): InspectorTab[] => {
+		const side = sideTabs.get(id);
+		if (side) return [{ id, label: side.label, icon: <Chat />, renderTab: side.render }];
+		const pr = sidebarPRFor(id);
+		if (pr) return [buildPRTab(id, pr)];
+		const loading = tabState(id) === "loading";
+		if (loading && prSidebarUrl(id) !== undefined) {
+			const { icon: Icon, className } = prStateIcon.open;
+			return [{ closable: true, icon: <Icon aria-hidden="true" className={className} />, id, label: t("pr.tab.loading") }];
+		}
+		const tabSession = sessionTabFor(id);
+		if (tabSession) return [buildSessionTab(id, tabSession)];
+		const subagent = subagentTabFor(id);
+		if (subagent) return [buildSubagentTab(id, subagent)];
+		const browserTabId = browserTabIdFromView(id);
+		if (browserTabId !== undefined) {
+			const browserTab = liveBrowserTabById.get(browserTabId);
+			return [browserTab ? buildBrowserTab(id, browserTab) : { closable: true, icon: <BrowserTabIcon isLoading />, id, label: t("inspector.browser") }];
+		}
+		if (loading && sessionTabId(id) !== undefined) return [{ closable: true, icon: <Chat />, id, label: t("common.loading") }];
+		if (loading && subagentTabId(id) !== undefined) return [{ closable: true, icon: <SubagentIcon aria-hidden="true" />, id, label: t("common.loading") }];
+		const entry = VIEW_DEFS.find((candidate) => candidate.id === id);
+		return entry ? [buildTab(entry)] : [];
+	});
 	// The tab shortcuts act on these tabs while the person works in the sidebar
 	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
-	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
+	const tabShortcutsLive = Boolean(isInspectorVisible) && session !== undefined;
 	const inspectorScoped = useTabShortcutsTargetInspector();
+	const trackBrowserReopen = (reopened: Promise<boolean>) => {
+		const token = ++nextPendingBrowserReopenToken;
+		setPendingBrowserReopen({ token, settled: false });
+		const clear = () => setPendingBrowserReopen((cur) => (cur?.token === token ? null : cur));
+		void reopened.then(
+			(opened) => {
+				if (!opened) {
+					clear();
+					return;
+				}
+				setPendingBrowserReopen((cur) => (cur?.token === token ? { token, settled: true } : cur));
+			},
+			clear,
+		);
+	};
 	const tabShortcuts = useRef({ cycle: (_step: number) => {}, close: () => {}, reopen: () => {} });
 	tabShortcuts.current = {
 		cycle: (step) => {
 			const ids = tabs.map((tab) => tab.id);
 			if (ids.length < 2) return;
-			const index = ids.indexOf(view);
+			const index = ids.indexOf(selectedTab);
 			setView(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
 		},
-		close: () => handleCloseTab(view),
+		close: () => handleCloseTab(selectedTab),
 		reopen: () => {
 			const id = closedTabsRef.current.pop();
-			if (id) setView(id);
+			if (id) {
+				setView(id);
+				return;
+			}
+			if (modularBrowserTabs && browserView && browserView.closedTabs.length > 0) {
+				trackBrowserReopen(browserView.reopenClosedTab());
+			}
 		},
 	};
 	useEffect(() => {
@@ -754,18 +1239,14 @@ export const SessionInspector = memo(function SessionInspector({
 		aoBridge.app.setCloseShellTerminalShortcutEnabled(true);
 		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
 	}, [inspectorScoped, tabShortcutsLive]);
-	const totalModularTabs = modularSidebar ? tabs.length : 0;
+	const totalModularTabs = tabs.length;
 	const {
 		scrollRef: modularTabScrollRef,
 		scrollToEnd: scrollModularTabsToEnd,
-	} = useTabScrollEdges([totalModularTabs, isInspectorVisible, modularSidebar]);
+	} = useTabScrollEdges([totalModularTabs, isInspectorVisible]);
 	const previousModularTabCountRef = useRef(totalModularTabs);
 	useEffect(() => {
-		if (!modularSidebar) {
-			previousModularTabCountRef.current = 0;
-			return;
-		}
-		if (totalModularTabs > previousModularTabCountRef.current) {
+		if (totalModularTabs > previousModularTabCountRef.current && view !== "sideChat") {
 			scrollModularTabsToEnd();
 		} else {
 			modularTabScrollRef.current
@@ -773,14 +1254,16 @@ export const SessionInspector = memo(function SessionInspector({
 				?.scrollIntoView({ block: "nearest", inline: "nearest" });
 		}
 		previousModularTabCountRef.current = totalModularTabs;
-	}, [modularSidebar, modularTabScrollRef, scrollModularTabsToEnd, totalModularTabs, view]);
+	}, [modularTabScrollRef, scrollModularTabsToEnd, totalModularTabs, selectedTab, view]);
 	const isMac = isMacPlatform();
 	// The person's own binding when they changed it, as the shortcut runs.
 	const keybindingOverrides = useKeybindingsStore((state) => state.overrides);
 	const diffShortcutBinding = effectiveShortcutBindings("toggle-diff", isMac, keybindingOverrides)[0];
 	const diffShortcutLabel = diffShortcutBinding ? shortcutBindingLabel(diffShortcutBinding, isMac) : undefined;
 	const launcherTabs: InspectorLauncherItem[] = LAUNCHER_ORDER
-		.map((id) => availableById.get(id))
+		.map((id) => id === "sideChat" && sideChatTabs
+			? sideChatTabs.create ? VIEW_DEFS.find(entry => entry.id === id) : undefined
+			: availableById.get(id) ?? (id === openLauncherSubmenu ? VIEW_DEFS.find((entry) => entry.id === id) : undefined))
 		.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
 		.map((entry) => ({
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
@@ -794,27 +1277,64 @@ export const SessionInspector = memo(function SessionInspector({
 							: undefined,
 			icon: iconOf(entry),
 			id: entry.id,
-			isOpen: entry.id === "pr" ? launcherPROpen : openTabSet.has(entry.id),
+			isOpen: entry.id === "pr"
+				? launcherPROpen
+				: entry.id === "browser"
+					? openTabIds.some((id) => isBrowserInspectorView(id))
+					: openTabSet.has(entry.id),
 			label: labelOf(entry),
 			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
 		}));
+	const openSessionPullRequest = (url: string) => setView(storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), url)) ?? prSidebarView(url));
+	const reopenClosedBrowserTab = (tab: ClosedBrowserTab) => {
+		if (!browserView) return;
+		setTabMenuOpen(false);
+		// The list was read when it opened; the agent may have pushed this tab out of the history since.
+		const reopened = browserView.closedTabs.some((closed) => closed.id === tab.id)
+			? browserView.reopenClosedTab(tab.id)
+			: browserView.openTab(tab.url);
+		trackBrowserReopen(reopened);
+	};
 	// Opens the panel's tab, or goes to it when it is already open.
 	const openLauncherTab = (next: InspectorView) => {
+		if (next === "sideChat" && sideChatTabs?.create) {
+			setView("sideChat");
+			sideChatTabs.create();
+			return;
+		}
+		if (next === "browser" && modularBrowserTabs && browserView) {
+			setTabMenuOpen(false);
+			if (browserView.tabsLoaded === false) {
+				setView("browser");
+				void browserView.openTab(undefined, { ifEmpty: true }).catch(() => undefined);
+				return;
+			}
+			const addingToBrowser = isBrowserInspectorView(view) && !placeholderView;
+			if (addingToBrowser || browserView.tabs.length === 0) {
+				const prevIds = new Set(browserView.tabs.map((tab) => tab.id));
+				if (!addingToBrowser) setView("browser");
+				setOptimisticBrowserTab({ key: uiKey, prevIds, settled: false });
+				const clearOptimistic = () => {
+					setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? null : cur));
+				};
+				void browserView.openTab().then(
+					(opened) => {
+						if (!opened) {
+							clearOptimistic();
+							return;
+						}
+						setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? { ...cur, settled: true } : cur));
+					},
+					clearOptimistic,
+				);
+				return;
+			}
+			setView(realActiveBrowserTabId ? browserTabView(realActiveBrowserTabId) : "browser");
+			return;
+		}
 		setView(next === "pr" && launcherPRView ? launcherPRView : next);
 	};
-	const classicHeaderActions = (
-		<>
-			{view === "browser" && !browserPoppedOut ? (
-				<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
-			) : view === "files" && filesView ? (
-				<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
-			) : null}
-			<div className="session-inspector__trailing flex shrink-0 items-center">
-				{view === "files" && filesView ? <div className="flex items-center gap-1" ref={setFilesActionsHost} /> : null}
-			</div>
-		</>
-	);
-	const toolbar = view === "browser" && !browserPoppedOut ? (
+	const toolbar = isBrowserInspectorView(view) && !browserPoppedOut ? (
 		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
 	) : view === "files" && filesView ? (
 		<>
@@ -840,7 +1360,7 @@ export const SessionInspector = memo(function SessionInspector({
 						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
 					) : undefined,
 		reviews: session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined,
-		summary: session ? (
+		summary: session && summaryShown ? (
 						<SummaryView
 							canOpenReviews={reviewsAvailable}
 							hostId={hostId}
@@ -856,16 +1376,25 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined,
 	};
+	for (const docked of dockedViews) {
+		const dockedSession = sessionTabId(docked) !== undefined ? sessionTabFor(docked as InspectorView) : undefined;
+		if (dockedSession) panelNodes[docked] = <Activity mode={prTabState.active === panelTabId(docked) ? "visible" : "hidden"}>{renderSessionTab(dockedSession)}</Activity>;
+	}
 	// A docked panel in front with nothing to show (its chat closed, so no
 	// Subagents) would cover the chat or terminal with an empty pane. The
 	// tab stays, for when its content returns; what it covered comes forward.
 	const emptyDocked = session
-		? dockedViews.find((docked) => DOCKABLE_PANELS.has(docked) && prTabState.active === panelTabId(docked) && panelNodes[docked] == null)
+		? dockedViews.find((docked) => isDockableView(docked) && prTabState.active === panelTabId(docked) && panelNodes[docked] == null)
 		: undefined;
 	useEffect(() => {
 		// Only that tab: another one brought forward in the same commit stays in front.
 		if (emptyDocked && uiSessionId) deactivatePRTab(uiSessionId, panelTabId(emptyDocked));
 	}, [emptyDocked, uiSessionId]);
+	const panelLoading = viewLoading ? (
+		<div aria-label={t("common.loading")} className="grid h-full place-items-center text-muted-foreground" role="status">
+			<Loader2 aria-hidden="true" className="size-icon-lg animate-spin" />
+		</div>
+	) : undefined;
 	return (
 		// SessionInspectorShellView (packages/product-ui) doesn't accept a
 		// className, but styles.css's native-composition transparency cascade
@@ -874,32 +1403,50 @@ export const SessionInspector = memo(function SessionInspector({
 		// shell is raised for an overlay). `contents` keeps this wrapper out of
 		// layout/flex entirely — it exists purely as a CSS selector anchor.
 		<div className="session-inspector contents">
+			<SharedSelectionsContext.Provider value={shared.selections}>
 			<InspectorPanelVisibleContext.Provider value={isInspectorVisible}>
 			<SessionInspectorShellView
 				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
-				subagentsView={dockedSet.has("subagents") ? undefined : panelNodes.subagents}
-				activeView={view}
-				ariaLabel={t("inspector.aria")}
+				subagentsView={panelLoading ?? (subagentTabFor(view) ? subagentTabs?.view : dockedSet.has("subagents") ? undefined : panelNodes.subagents)}
+				activeView={selectedTab}
+				ariaLabel={t(workerLabels ? "worker.details" : "inspector.aria")}
 				artifactsView={dockedSet.has("artifacts") ? undefined : panelNodes.artifacts}
-				pullRequestsView={session && sidebarPRs.length > 0 ? <SessionPullRequestsList onOpen={(url) => setView(storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), url)) ?? prSidebarView(url))} prs={sidebarPRs} session={session} /> : undefined}
+				pullRequestsView={panelLoading ?? (session && sidebarPRs.length > 0 ? <SessionPullRequestsList onOpen={openSessionPullRequest} prs={sidebarPRs} session={session} /> : undefined)}
 				browserPoppedOut={browserPoppedOut}
-				canvasView={dockedSet.has("canvas") ? undefined : panelNodes.canvas}
+				canvasView={panelLoading ?? (dockedSet.has("canvas") ? undefined : panelNodes.canvas)}
+				desktopView={panelLoading ?? (
+					session?.cloud && cloudDesktopAvailable && cloudBaseUrl ? (
+						<CloudDesktopPanel
+							baseUrl={cloudBaseUrl}
+							detectedRunning={cloudDesktopOn}
+							ended={session.isTerminated === true}
+							isActive={isInspectorVisible && view === "desktop"}
+							key={session.id}
+							orgId={session.cloud.orgId}
+							people={shared.people}
+							sessionId={session.id}
+						/>
+					) : undefined
+				)}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible} key={session.id} sessionId={session.id} /> : undefined}
-				computerUseView={dockedSet.has("computerUse") ? undefined : panelNodes.computerUse}
+				computerUseView={panelLoading ?? (dockedSet.has("computerUse") ? undefined : panelNodes.computerUse)}
 				browserView={
 					session && (!hostId || browserView) ? (
 						<BrowserView
 							browserPoppedOut={browserPoppedOut}
 							browserAnnotationQueue={browserAnnotationQueue}
 							browserView={browserView}
-							isActive={isInspectorVisible && !browserPoppedOut}
+							externalTabs
+							focusUrlRequest={browserFocusUrlRequest}
+							isActive={isInspectorVisible && !browserPoppedOut && !(hasOptimisticBrowserTab && browserTabIdFromView(view) === PENDING_BROWSER_TAB_ID)}
 							onTogglePopOut={onToggleBrowserPopOut}
+							pendingNewTab={hasOptimisticBrowserTab && browserTabIdFromView(view) === PENDING_BROWSER_TAB_ID}
 							session={session}
 							topbarHost={browserTopbarHost}
 						/>
 					) : undefined
 				}
-				closeTabLabel={modularSidebar ? (tabLabel) => t("inspector.closeTab", { tab: tabLabel }) : undefined}
+				closeTabLabel={(tabLabel) => t("inspector.closeTab", { tab: tabLabel })}
 				filesView={
 					session ? (
 						<FilesTopbarHostContext.Provider value={filesTopbarHost}>
@@ -909,78 +1456,107 @@ export const SessionInspector = memo(function SessionInspector({
 						</FilesTopbarHostContext.Provider>
 					) : undefined
 				}
-				headerActions={modularSidebar ? undefined : classicHeaderActions}
 				isVisible={isInspectorVisible}
-				launcherTabs={modularSidebar ? launcherTabs : undefined}
+				launcherTabs={launcherTabs}
 				loadingText={session ? undefined : t("inspector.loadingSession")}
-				addTabLabel={modularSidebar ? t("inspector.launcherAria") : undefined}
-				onCloseTab={modularSidebar ? handleCloseTab : undefined}
-				renderAddTab={modularSidebar ? (button) => (
+				addTabLabel={t("inspector.launcherAria")}
+				onCloseTab={handleCloseTab}
+				renderAddTab={(button) => (
 					<DropdownMenu onOpenChange={setTabMenuOpen} open={tabMenuOpen}>
-						<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
+						<DropdownMenuTrigger asChild onFocus={prefetchTabMenu} onPointerDown={prefetchTabMenu} onPointerEnter={prefetchTabMenu}>{button}</DropdownMenuTrigger>
 						{/* Marked so the shell is raised above a live Browser page while the menu is open. */}
 						<DropdownMenuContent align="start" aria-label={t("inspector.launcherAria")} className="min-w-52" data-browser-native-overlay="true" data-testid="inspector-tab-menu">
-							{launcherTabs.map((item) => (
-								// A panel already open is still listed: picking it goes to its tab.
-								<DropdownMenuItem data-testid={`inspector-launcher-item-${item.id}`} key={item.id} onSelect={() => openLauncherTab(item.id)}>
-									<span className="inline-flex size-icon-sm shrink-0 items-center justify-center [&_svg]:size-icon-sm">{item.icon}</span>
-									<span className="truncate">{item.label}</span>
-									{item.badge ? <span aria-hidden="true" className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary" /> : null}
-									{item.shortcut || item.count ? (
-										<DropdownMenuShortcut className="inline-flex items-center gap-2">
-											{item.count ? <span className="tabular-nums">{item.count > 99 ? "99+" : item.count}</span> : null}
-											{item.shortcut ? <span>{item.shortcut}</span> : null}
-										</DropdownMenuShortcut>
-									) : null}
-								</DropdownMenuItem>
-							))}
+							{launcherTabs.map((item) => {
+								const row = (
+									<>
+										<span className="inline-flex size-icon-sm shrink-0 items-center justify-center [&_svg]:size-icon-sm">{item.icon}</span>
+										<span className="flex min-w-0 flex-1 items-center gap-2.5">
+											<span className="truncate">{item.label}</span>
+											{item.badge ? <span aria-hidden="true" className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary" /> : null}
+										</span>
+										{item.shortcut || item.count ? (
+											<DropdownMenuShortcut className="inline-flex items-center gap-2">
+												{item.count ? <span className="tabular-nums">{item.count > 99 ? "99+" : item.count}</span> : null}
+												{item.shortcut ? <span>{item.shortcut}</span> : null}
+											</DropdownMenuShortcut>
+										) : null}
+									</>
+								);
+								const keepSubmenu = openLauncherSubmenu === item.id;
+								const submenu = {
+									onOpenChange: (open: boolean) => setOpenLauncherSubmenu((current) => (open ? item.id : current === item.id ? undefined : current)),
+									trigger: row,
+									triggerTestId: `inspector-launcher-item-${item.id}`,
+									onTriggerSelect: () => {
+										setTabMenuOpen(false);
+										openLauncherTab(item.id);
+									},
+								};
+								if (item.id === "pullRequests" && session && (keepSubmenu || sidebarPRs.length > 0)) {
+									return <PullRequestsSubmenu key={item.id} {...submenu} onOpen={openSessionPullRequest} prs={sidebarPRs} session={session} />;
+								}
+								if (item.id === "files" && onOpenReviewFile && (keepSubmenu || (item.count && menuFiles?.length))) {
+									return <ChangedFilesSubmenu key={item.id} {...submenu} files={menuFiles} onOpen={(path) => onOpenReviewFile?.({ path })} />;
+								}
+								if (item.id === "browser" && modularBrowserTabs && browserView && (keepSubmenu || browserView.closedTabs.length > 0)) {
+									return <ClosedBrowserTabsSubmenu key={item.id} {...submenu} onReopen={reopenClosedBrowserTab} tabs={browserView.closedTabs} />;
+								}
+								return (
+									// A panel already open is still listed: picking it goes to its tab.
+									<DropdownMenuItem data-testid={`inspector-launcher-item-${item.id}`} key={item.id} onSelect={() => openLauncherTab(item.id)}>
+										{row}
+									</DropdownMenuItem>
+								);
+							})}
+							{session ? <SessionsSubmenu exclude={[session.id]} icon onOpen={(picked) => setView(sessionTabView(picked.id))} testId="inspector-sessions-menu" /> : null}
 						</DropdownMenuContent>
 					</DropdownMenu>
-				) : undefined}
-				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
-				onTabDragStart={modularSidebar ? startSidebarTabDrag : undefined}
+				)}
+				onReorderTabs={handleReorderTabs}
+				onTabDragStart={startSidebarTabDrag}
 				onViewChange={setView}
 				prView={
-					session && activePR ? (
+					session && shownPRUrl && shownPRSession ? (
 						<PRTabPane
 							// The inspector reports this view's surface; the pane's own would count it twice.
 							active={false}
 							hostId={hostId}
-							key={`${sessionUiKey(session.id, hostId)}:${activePR.url}`}
+							key={`${sessionUiKey(session.id, hostId)}:${shownPRSession.id}:${shownPRUrl}`}
 							onViewInDiff={onViewPRThreadInDiff ?? onOpenReviewFile}
-							request={samePRUrl(prTabState.sidebar?.url, activePR.url) ? prTabState.sidebar : undefined}
-							session={session}
-							url={activePR.url}
+							request={samePRUrl(prTabState.sidebar?.url, shownPRUrl) ? prTabState.sidebar : undefined}
+							session={shownPRSession}
+							url={shownPRUrl}
 							variant="sidebar"
 						/>
 					) : undefined
 				}
 				reviewsView={dockedSet.has("reviews") ? undefined : panelNodes.reviews}
+				sessionView={panelLoading ?? (activeSessionTab ? <Activity mode={isInspectorVisible ? "visible" : "hidden"}>{renderSessionTab(activeSessionTab)}</Activity> : undefined)}
 				summaryView={dockedSet.has("summary") ? undefined : panelNodes.summary}
-				tabStripRef={modularSidebar ? modularTabScrollRef : undefined}
+				tabStripRef={modularTabScrollRef}
 				tabs={tabs}
-				taskView={session && taskTabs?.length ? (
+				taskView={panelLoading ?? (session && taskTabs?.length ? (
 					<BackgroundTasksPanel hostId={hostId} isVisible={isInspectorVisible} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} tasks={taskTabs} uiKey={uiKey} />
-				) : undefined}
-				toolbar={modularSidebar ? toolbar : undefined}
+				) : undefined)}
+				toolbar={toolbar}
 			/>
 			</InspectorPanelVisibleContext.Provider>
 			{dockedViews.map((docked) => {
 				const host = dockHosts.get(docked);
-				if (!host || !DOCKABLE_PANELS.has(docked)) return null;
+				if (!host || !isDockableView(docked)) return null;
 				return createPortal(
-					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked)}>
+					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked) && !filesMaximized}>
 						<div
 							className={cn(
 								"min-h-0 flex-1",
 								docked === "reviews"
 									? "board-scrollbar overflow-x-hidden overflow-y-auto select-text"
-									: "overflow-hidden",
+									: sessionTabId(docked) !== undefined ? "flex flex-col overflow-hidden" : "overflow-hidden",
 							)}
 							data-testid={`docked-panel-${docked}`}
 						>
 							{docked === "reviews"
-								? <div className="mx-auto w-full max-w-[720px] pt-2 pb-6">{panelNodes[docked]}</div>
+								? <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col pt-2 pb-6">{panelNodes[docked]}</div>
 								: panelNodes[docked]}
 						</div>
 					</InspectorPanelVisibleContext.Provider>,
@@ -988,12 +1564,73 @@ export const SessionInspector = memo(function SessionInspector({
 					docked,
 				);
 			})}
+			</SharedSelectionsContext.Provider>
 		</div>
 	);
 });
 
-const NO_DOCKED_VIEWS: string[] = [];
 const NO_CANVAS_FRAMES: CanvasFrame[] = [];
+const SUBAGENT_STATE_DOT: Record<SubagentState, string | undefined> = {
+	working: "bg-status-working",
+	waiting: "bg-status-needs-you",
+	failed: "bg-destructive",
+	done: undefined,
+	stopped: undefined,
+	unknown: undefined,
+};
+const NO_BROWSER_TABS: BrowserViewModel["tabs"] = [];
+const BROWSER_TAB_PREFIX = "browser:";
+const EMPTY_SIDEBAR_CLOSE_MS = 300;
+const PENDING_BROWSER_TAB_ID = "__pending__";
+let nextPendingBrowserReopenToken = 0;
+const browserTabView = (tabId: string): InspectorView => `${BROWSER_TAB_PREFIX}${tabId}`;
+
+/** The right sidebar's tab id for one subagent's conversation. */
+export const subagentTabView = (subagentId: string): InspectorView => `subagent:${subagentId}`;
+
+export const subagentTabId = (view: InspectorView | undefined): string | undefined =>
+	view?.startsWith("subagent:") ? view.slice("subagent:".length) : undefined;
+
+const browserTabIdFromView = (view: InspectorView | undefined | null): string | undefined =>
+	view?.startsWith(BROWSER_TAB_PREFIX) ? view.slice(BROWSER_TAB_PREFIX.length) : undefined;
+
+function SessionTabPreviewTrigger({ children }: { children: ReactNode }) {
+	const close = useHoverCardDismiss();
+	return (
+		<HoverCardTrigger
+			asChild
+			onPointerDownCapture={close}
+			onPointerEnter={(event) => {
+				if (event.buttons !== 0) event.preventDefault();
+			}}
+			onFocus={(event) => {
+				if (!event.target.matches(":focus-visible")) event.preventDefault();
+			}}
+		>
+			{children}
+		</HoverCardTrigger>
+	);
+}
+
+function SessionTabPreview({
+	children,
+	onOpenPR,
+	session,
+}: {
+	children: ReactNode;
+	onOpenPR: (url: string, section?: PRTabSection) => void;
+	session: WorkspaceSession;
+}) {
+	return (
+		<HoverCard>
+			<SessionTabPreviewTrigger>{children}</SessionTabPreviewTrigger>
+			{/* oxlint-disable-next-line shadcn/no-restyle -- the session card inside draws its own frame, as on the sidebar rows */}
+			<HoverCardContent className="w-68 border-0 bg-transparent p-0" collisionPadding={8} data-browser-native-overlay="true">
+				<SessionPreviewCardAdapter onOpenPR={onOpenPR} session={session} />
+			</HoverCardContent>
+		</HoverCard>
+	);
+}
 
 function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 	if (!session) return true;
@@ -1072,6 +1709,12 @@ const SummaryView = memo(function SummaryView({
 		: t("inspector.artifact");
 	const branchPR = sessionBranchPR(session, prSummaries);
 	const openPRNumber = branchPR?.number;
+	const branch = session.branchState;
+	const merged = prSummaries.some((pr) => {
+		if (!branch || pr.state !== "merged" || !pr.headSha) return false;
+		if (branch.remoteHead) return pr.headSha === branch.remoteHead;
+		return !branchPR && !branch.remoteBranch && pr.headSha === branch.head && Boolean(branch.base) && pr.targetBranch === branch.base;
+	});
 	// One PR on screen: the one picked, else the PR the branch updates, else the
 	// newest open one; with several, pills over the card pick another. Until a
 	// pick, it follows the branch, which settles once the PR details load.
@@ -1080,6 +1723,7 @@ const SummaryView = memo(function SummaryView({
 	const focusedPR = prSummaries.find((pr) => prFocusKey(pr) === focusChoice)
 		?? branchPR
 		?? sortSessionPRs(prSummaries)[0];
+	const cloudFocusedPR = useCloudPRDetails(session.cloud && !query.isLoading ? focusedPR : undefined, session).pr;
 	const focusPR = (pr: SessionPRSummary) => {
 		prFocus.set(focusStore, prFocusKey(pr));
 		setFocusChoice(prFocusKey(pr));
@@ -1088,7 +1732,7 @@ const SummaryView = memo(function SummaryView({
 	// Another PR of the session that conflicts: its card hands that to the agent.
 	// A Cloud session has no local branch rows to plan from, so its focused PR,
 	// the branch's own included, takes the same step; a guest leaves it to the owner.
-	const conflictStepPR = session.cloud ? (session.cloud.shared ? undefined : focusedPR) : focusedIsBranchPR ? undefined : focusedPR;
+	const conflictStepPR = session.cloud ? (session.cloud.shared ? undefined : cloudFocusedPR) : focusedIsBranchPR ? undefined : focusedPR;
 	const otherPRConflict = useOtherPRConflictStep(session, hostId, conflictStepPR);
 	// CI, review, and merge policies act on a PR. Standalone sessions, local or
 	// a Cloud standalone agent, keep the row for Archive, except on a bot's page
@@ -1101,12 +1745,12 @@ const SummaryView = memo(function SummaryView({
 	const showSessionControls = hasPRs || scratchpadSession || stopTurn;
 	// Cloud orchestrators list the workers they spawned; local orchestrators
 	// have no parent/child model and every other session has no children.
+	// A bot's page lists them under Sessions, in its own details.
 	const showWorkers =
-		session.kind === "orchestrator" && (session.cloud !== undefined || usePreviewData);
+		session.kind === "orchestrator" && (session.cloud !== undefined || usePreviewData) && lead === undefined;
 	// Reached through a share: this person sees the session's pull requests but
 	// leaves managing them, and the session's policies, to its owner.
 	const guest = session.cloud?.shared === true;
-	const prView = usePRViewEnabled();
 	return (
 		<SessionInspectorSummaryView
 			// Activity is hidden for now. To restore it, uncomment these two props:
@@ -1114,7 +1758,7 @@ const SummaryView = memo(function SummaryView({
 			// activityTitle={t("inspector.activity")}
 			footer={
 				<>
-					<SessionAccountSummary session={session} hostId={hostId} />
+					{lead === undefined ? <SessionAccountSummary session={session} hostId={hostId} /> : null}
 					<ResumeAgentControl
 						className="w-full"
 						containerClassName="mt-3 border-t border-(--color-border-settings-input) pt-3"
@@ -1127,13 +1771,13 @@ const SummaryView = memo(function SummaryView({
 				hasArtifacts ? <ArtifactSummaryList artifacts={artifacts} onOpenArtifact={onOpenArtifact} session={session} /> : undefined
 			}
 			artifactTitle={hasArtifacts ? artifactSectionTitle : undefined}
-			branch={orchestrator ? undefined : prView ? (
+			branch={orchestrator ? undefined : (
 				<SessionBranchSummary
 					conflictFiles={branchPR?.mergeability.conflictFiles?.map((file) => file.path)}
 					openPRConflicting={branchPR?.mergeability.state === "conflicting"}
 					hostId={hostId}
 					onOpenFile={onOpenReviewFile}
-					merged={prSummaries.some((pr) => pr.state === "merged" && pr.headSha === session.branchState?.remoteHead)}
+					merged={merged}
 					onOpenFiles={onOpenFiles}
 					openPRNumber={openPRNumber}
 					shippedHeadShas={prSummaries.filter((pr) => pr.state === "merged" || pr.state === "closed").map((pr) => pr.headSha)}
@@ -1149,6 +1793,7 @@ const SummaryView = memo(function SummaryView({
 												focused={focusedPR}
 												onFocus={focusPR}
 												prs={prSummaries}
+												session={{ id: session.id, hostId }}
 												showRepository={prsSpanRepositories(prSummaries)}
 											/>
 										</div>
@@ -1164,7 +1809,7 @@ const SummaryView = memo(function SummaryView({
 										key={prFocusKey(focusedPR)}
 										layout="focus"
 										onOpenReviews={onOpenReviews}
-										pr={focusedPR}
+										pr={cloudFocusedPR ?? focusedPR}
 										projectId={session.workspaceId}
 										sessionId={session.id}
 										showRepository={prsSpanRepositories(prSummaries)}
@@ -1172,34 +1817,6 @@ const SummaryView = memo(function SummaryView({
 									/>
 								</div>
 							) : null}
-							{linkedPRs.map((pr) => <LinkedPRCard external={isExternalRepository(pr, projectRepositories)} key={pr.url} pr={pr} />)}
-						</>
-					) : null}
-					session={session}
-					title={prSectionTitle}
-				/>
-			) : (
-				<ClassicSessionBranchSummary
-					hostId={hostId}
-					merged={prSummaries.some((pr) => pr.state === "merged" && pr.headSha === session.branchState?.remoteHead)}
-					onOpenFiles={onOpenFiles}
-					openPRNumber={prSummaries.find((pr) => pr.state === "open" || pr.state === "draft")?.number}
-					pullRequests={hasPRs ? (
-						<>
-							{prSummaries.map((pr) => (
-								<PRSummaryCard
-									canOpenReviews={canOpenReviews}
-									key={pr.url || pr.htmlUrl || pr.number}
-									showRepository={prsSpanRepositories(prSummaries)}
-									onOpenReviews={onOpenReviews}
-									pr={pr}
-									hostId={hostId}
-									sessionId={session.id}
-									cloudOrgId={session.cloud?.orgId}
-									guest={guest}
-									projectId={session.workspaceId}
-								/>
-							))}
 							{linkedPRs.map((pr) => <LinkedPRCard external={isExternalRepository(pr, projectRepositories)} key={pr.url} pr={pr} />)}
 						</>
 					) : null}
@@ -1257,7 +1874,7 @@ const ReviewsView = memo(function ReviewsView({
 	onWorkerMessageSent?: () => void;
 }) {
 	return (
-		<div role="tabpanel">
+		<div className="flex min-h-full flex-1 flex-col" role="tabpanel">
 			<ReviewsSection hostId={hostId} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} />
 		</div>
 	);
@@ -1312,114 +1929,132 @@ function LinkedPRCard({ external, pr }: { external: boolean; pr: SessionPRRefere
 	);
 }
 
-function AutoInjectCIPolicyControl({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
+type AutoFixKey = "autoInjectCI" | "autoInjectReview" | "autoInjectConflicts";
+type AutoFixPatch = Partial<Record<AutoFixKey, boolean>>;
+
+/** One switch for every automatic PR fix, opening to a switch for each. */
+function AutoFixPRControl({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient } = useCloudCp();
-	const [enabled, setEnabled] = useState(session.autoInjectCI ?? true);
-	useEffect(() => {
-		setEnabled(session.autoInjectCI ?? true);
-	}, [hostId, session.id, session.autoInjectCI]);
+	const uiKey = sessionUiKey(session.id, hostId);
+	const rowsId = useId();
+	const [open, setOpen] = useState(false);
+	const [draft, setDraft] = useState<AutoFixPatch>({});
+	const [error, setError] = useState<string>();
+	useEffect(() => setDraft((current) => ({ ...current, autoInjectCI: undefined })), [session.autoInjectCI]);
+	useEffect(() => setDraft((current) => ({ ...current, autoInjectReview: undefined })), [session.autoInjectReview]);
+	useEffect(() => setDraft((current) => ({ ...current, autoInjectConflicts: undefined })), [session.autoInjectConflicts]);
+	// An older daemon, and Cloud, have no switch for conflicts: they follow the CI one.
+	const ownConflicts = session.autoInjectConflicts !== undefined;
+	const mutationKey = ["session-auto-fix", uiKey];
 	const save = useMutation({
-		mutationFn: async (autoInjectCI: boolean) => {
+		mutationKey,
+		scope: { id: `session-auto-fix-${uiKey}` },
+		mutationFn: async (patch: AutoFixPatch) => {
 			if (usePreviewData) return;
 			if (session.cloud) {
-				await cloudClient.setSessionAutoInjectCI(session.cloud.orgId, session.id, autoInjectCI);
+				await cloudClient.updateSessionPreferences(session.cloud.orgId, session.id, patch);
 				return;
 			}
-			const { error, response } = await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/auto-inject-ci", {
-				params: { path: { sessionId: session.id } },
-				body: { autoInjectCI },
-			});
-			if (error) throw apiErrorException(error, t("inspector.ci.autoInjectError", { status: response.status }));
+			const client = clientForSessionHost(hostId);
+			const params = { path: { sessionId: session.id } };
+			const check = ({ error, response }: { error?: unknown; response: Response }) => {
+				if (error) throw apiErrorException(error, t("inspector.autoFix.error", { status: response.status }));
+			};
+			if (ownConflicts) {
+				check(await client.PATCH("/api/v1/sessions/{sessionId}/auto-fix", { params, body: patch }));
+				return;
+			}
+			const { autoInjectCI, autoInjectReview } = patch;
+			const saveCI = (next: boolean) => client.PATCH("/api/v1/sessions/{sessionId}/auto-inject-ci", { params, body: { autoInjectCI: next } });
+			if (autoInjectCI !== undefined) check(await saveCI(autoInjectCI));
+			if (autoInjectReview === undefined) return;
+			try {
+				check(await client.PATCH("/api/v1/sessions/{sessionId}/auto-inject-review", { params, body: { autoInjectReview } }));
+			} catch (cause) {
+				if (autoInjectCI !== undefined) await saveCI(session.autoInjectCI ?? true).catch(() => undefined);
+				throw cause;
+			}
 		},
-		onMutate: async (autoInjectCI) => {
-			await queryClient.cancelQueries({ queryKey: workspaceKey });
-			const previous = queryClient.getQueryData<WorkspaceSummary[]>(workspaceKey);
-			queryClient.setQueryData<WorkspaceSummary[]>(workspaceKey, (current) =>
-				updateSessionAutoInjectCI(current, session.id, autoInjectCI),
-			);
-			return { previous };
+		onMutate: (patch) => {
+			setError(undefined);
+			setDraft((current) => ({ ...current, ...patch }));
 		},
-		onError: (_error, _next, context) => {
-			setEnabled(session.autoInjectCI ?? true);
-			if (context?.previous) queryClient.setQueryData(workspaceKey, context.previous);
+		onError: (cause, patch) => {
+			setError(cause.message);
+			setDraft((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch))));
 		},
 		onSettled: () => {
-			void queryClient.invalidateQueries({ queryKey: workspaceKey });
+			if (session.cloud) void refreshCloudSessionLifecycle(queryClient);
+			else void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
 	});
-	const error = save.error instanceof Error ? save.error.message : null;
+	const saving = useMutationState({
+		filters: { mutationKey, status: "pending" },
+		select: (mutation) => mutation.state.variables as AutoFixPatch,
+	});
+	const rows = [
+		{
+			key: "autoInjectCI",
+			label: t("inspector.ci.autoInjectShort"),
+			ariaLabel: t("inspector.ci.autoInject"),
+			description: t(ownConflicts ? "inspector.ci.autoInjectDescription" : "inspector.ci.autoInjectWithConflictsDescription"),
+		},
+		{
+			key: "autoInjectReview",
+			label: t("inspector.review.autoInjectShort"),
+			ariaLabel: t("inspector.review.autoInject"),
+			description: t("inspector.review.autoInjectDescription"),
+		},
+		...(ownConflicts ? [{
+			key: "autoInjectConflicts",
+			label: t("inspector.conflicts.autoInjectShort"),
+			ariaLabel: t("inspector.conflicts.autoInject"),
+			description: t("inspector.conflicts.autoInjectDescription"),
+		} as const] : []),
+	] as const;
+	const isOn = (key: AutoFixKey) => draft[key] ?? session[key] ?? true;
+	const on = rows.filter((row) => isOn(row.key)).length;
+	const Chevron = open ? ChevronDown : ChevronRight;
 
 	return (
 		<>
-			<InspectorPolicyRow
-				checked={enabled}
-				description={t("inspector.ci.autoInjectDescription")}
-				disabled={save.isPending}
-				id={`auto-inject-ci-${sessionUiKey(session.id, hostId)}`}
-				label={t("inspector.ci.autoInject")}
-				onCheckedChange={(next) => {
-					setEnabled(next);
-					save.mutate(next);
-				}}
-				tooltipClassName="max-w-64"
-			/>
-			{error ? (
-				<p className="mt-1 text-xs leading-normal text-error" role="status">
-					{error}
-				</p>
+			<div className="flex min-h-8 items-center justify-between gap-3 py-1">
+				<Pressable
+					aria-controls={open ? rowsId : undefined}
+					aria-expanded={open}
+					className="group flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-sm text-settings-label focus-visible:ring-1 focus-visible:ring-ring"
+					onClick={() => setOpen((current) => !current)}
+				>
+					<span className="min-w-0">{t("inspector.autoFix.label")}</span>
+					<Chevron aria-hidden="true" className="size-icon-xs shrink-0 text-passive group-hover:text-foreground" />
+					{!open && on > 0 && on < rows.length ? (
+						<span className="shrink-0 text-xs text-passive">{t("inspector.autoFix.someOn", { on, total: rows.length })}</span>
+					) : null}
+				</Pressable>
+				<Switch
+					aria-label={t("inspector.autoFix.label")}
+					checked={on > 0}
+					disabled={saving.length > 0}
+					onCheckedChange={(next) => save.mutate(Object.fromEntries(rows.map((row) => [row.key, next])))}
+				/>
+			</div>
+			{open ? (
+				<div className="ps-3" id={rowsId}>
+					{rows.map(({ key, ...row }) => (
+						<InspectorPolicyRow
+							{...row}
+							checked={isOn(key)}
+							disabled={saving.some((patch) => key in patch)}
+							id={`${key}-${uiKey}`}
+							key={key}
+							onCheckedChange={(next) => save.mutate({ [key]: next })}
+							tooltipClassName="max-w-64"
+						/>
+					))}
+				</div>
 			) : null}
-		</>
-	);
-}
-
-function AutoInjectReviewPolicyControl({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
-	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const workspaceKey = workspaceQueryKeyForHost(hostId);
-	const { client: cloudClient } = useCloudCp();
-	const [enabled, setEnabled] = useState(session.autoInjectReview ?? true);
-	useEffect(() => {
-		setEnabled(session.autoInjectReview ?? true);
-	}, [hostId, session.id, session.autoInjectReview]);
-	const save = useMutation({
-		mutationFn: async (autoInjectReview: boolean) => {
-			if (usePreviewData) return;
-			if (session.cloud) {
-				await cloudClient.setSessionAutoInjectReview(session.cloud.orgId, session.id, autoInjectReview);
-				return;
-			}
-			const { error } = await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/auto-inject-review", {
-				params: { path: { sessionId: session.id } },
-				body: { autoInjectReview },
-			});
-			if (error) throw apiErrorException(error, t("inspector.review.autoInjectError"));
-		},
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: workspaceKey });
-		},
-		onError: () => {
-			setEnabled(session.autoInjectReview ?? true);
-		},
-	});
-	const error = save.error instanceof Error ? save.error.message : null;
-
-	return (
-		<>
-			<InspectorPolicyRow
-				checked={enabled}
-				description={t("inspector.review.autoInjectDescription")}
-				disabled={save.isPending}
-				id={`auto-inject-review-${sessionUiKey(session.id, hostId)}`}
-				label={t("inspector.review.autoInject")}
-				onCheckedChange={(next) => {
-					setEnabled(next);
-					save.mutate(next);
-				}}
-				tooltipClassName="max-w-60"
-			/>
 			{error ? (
 				<p className="mt-1 text-xs leading-normal text-error" role="status">
 					{error}
@@ -1434,7 +2069,7 @@ function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId
 	const seen = useUiStore((state) => state.prSettingsHintSeen);
 	const markSeen = useUiStore((state) => state.markPrSettingsHintSeen);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
-	if (seen) return null;
+	if (seen || skipIntroScreens) return null;
 	return (
 		<div className="my-1 rounded-md bg-muted px-3 pt-2 pb-1" data-testid="pr-settings-hint" role="note">
 			<p className="text-xs leading-normal text-muted-foreground">{t("inspector.prSettingsHint")}</p>
@@ -1455,25 +2090,26 @@ function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId
 	);
 }
 
-function updateSessionAutoInjectCI(
-	workspaces: WorkspaceSummary[] | undefined,
-	sessionId: string,
-	autoInjectCI: boolean,
-): WorkspaceSummary[] | undefined {
-	return workspaces?.map((workspace) => ({
-		...workspace,
-		sessions: workspace.sessions.map((candidate) =>
-			candidate.id === sessionId ? { ...candidate, autoInjectCI } : candidate,
-		),
-	}));
-}
-
 function canStopTurn(session: WorkspaceSession): boolean {
 	return !session.isTerminated && !session.cloud && session.mode !== "chat" && session.activity?.state === "active";
 }
 
-function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { session: WorkspaceSession; hostId?: string; policies: boolean; scratchpad: boolean; stopTurn: boolean }) {
+type SessionControlsFrame = ComponentType<{ title: string; children: ReactNode }>;
+
+/** The session's controls without Summary: the V2 card's Session controls, in its own frame. */
+export function QuickSessionControls({ session, hostId, frame }: { session: WorkspaceSession; hostId?: string; frame: SessionControlsFrame }) {
+	const policies = sortedPRs(session).length > 0;
+	const scratchpad = session.workspaceId === STANDALONE_WORKSPACE_ID;
+	const stopEligible = canStopTurn(session);
+	const agentsQuery = useAgentReadinessQuery(stopEligible, hostId);
+	const stopTurn = stopEligible && agentsQuery.data?.agents.some((agent) => agent.id === session.provider && agent.canStopTurn) === true;
+	if (session.cloud?.shared === true || session.isTerminated === true || !(policies || scratchpad || stopTurn)) return null;
+	return <SessionControls frame={frame} hostId={hostId} policies={policies} scratchpad={scratchpad} session={session} stopTurn={stopTurn} />;
+}
+
+function SessionControls({ session, hostId, policies, scratchpad, stopTurn, frame: Frame = Section }: { session: WorkspaceSession; hostId?: string; policies: boolean; scratchpad: boolean; stopTurn: boolean; frame?: SessionControlsFrame }) {
 	const { t } = useTranslation();
+	const workerLabels = useWorkerLabels();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
@@ -1568,7 +2204,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 					session={session}
 					trigger={
 						<Button
-							aria-label={t("inspector.archive")}
+							aria-label={t(workerLabels ? "worker.archive" : "inspector.archive")}
 							size="icon-sm"
 							variant="quiet"
 							onClick={() => {
@@ -1589,8 +2225,8 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 		<div className="py-1">
 			<div className="flex items-center justify-between gap-3">
 				<span className="text-xs font-medium text-settings-label">{t("inspector.currentTurn")}</span>
-				<Button disabled={interrupt.isPending || stoppedTurn === turnKey} onClick={() => interrupt.mutate(turnKey)} size="sm" type="button" variant="outline">
-					{stoppedTurn === turnKey ? t("inspector.stopRequested") : interrupt.isPending ? t("inspector.stoppingTurn") : t("inspector.stopTurn")}
+				<Button loading={interrupt.isPending} loadingLabel={t("inspector.stoppingTurn")} disabled={stoppedTurn === turnKey} onClick={() => interrupt.mutate(turnKey)} size="sm" type="button" variant="outline">
+					{stoppedTurn === turnKey ? t("inspector.stopRequested") : t("inspector.stopTurn")}
 				</Button>
 			</div>
 			{interrupt.error ? <p className="mt-1 text-caption text-error" role="alert">{interrupt.error.message}</p> : null}
@@ -1599,31 +2235,30 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 
 	if (isStandaloneSession) {
 		return (
-			<Section title={t("inspector.sessionControls")}>
+			<Frame title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>
 				{interruptAction}
 				{terminateAction}
-			</Section>
+			</Frame>
 		);
 	}
 
 	if (!policies) {
-		return <Section title={t("inspector.sessionControls")}>{interruptAction}</Section>;
+		return <Frame title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>{interruptAction}</Frame>;
 	}
 
 	return (
-		<Section title={t("inspector.sessionControls")}>
+		<Frame title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>
 			{interruptAction}
-			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
-			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
+			<AutoFixPRControl hostId={hostId} key={sessionUiKey(session.id, hostId)} session={session} />
 			<PRSettingsHint hostId={hostId} session={session} />
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
 				terminateAction
 			) : ownMergePolicy ? (
 				<>
 					<InspectorPolicyRow
-						ariaLabel={t("inspector.terminateOnMerge")}
+						ariaLabel={t(workerLabels ? "inspector.terminateOnMergeShort" : "inspector.terminateOnMerge")}
 						checked={Boolean(session.terminateOnPrMerge)}
-						description={t("inspector.terminateOnMergeDescription")}
+						description={t(workerLabels ? "worker.mergeHint" : "inspector.terminateOnMergeDescription")}
 						disabled={policy.isPending}
 						id={`merge-policy-${sessionUiKey(session.id, hostId)}`}
 						label={t("inspector.terminateOnMergeShort")}
@@ -1637,7 +2272,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 					) : null}
 				</>
 			) : null}
-		</Section>
+		</Frame>
 	);
 }
 
@@ -1672,16 +2307,7 @@ function BranchWorkElsewhere({ branchPR }: { branchPR: SessionPRSummary }) {
 	);
 }
 
-
-/**
- * A PR's card: the PR view's (one PR in focus, its own tab, one action button)
- * while that Developer mode preview is on, else the card as it was before it.
- */
-export function PRSummaryCard(props: ComponentProps<typeof PRViewSummaryCard>) {
-	return usePRViewEnabled() ? <PRViewSummaryCard {...props} /> : <ClassicPRSummaryCard {...props} />;
-}
-
-function PRViewSummaryCard({
+export function PRSummaryCard({
 	elsewhere,
 	hostId,
 	cloudOrgId,
@@ -1720,13 +2346,13 @@ function PRViewSummaryCard({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
-	usePRNoChecksClock([pr]);
-	const noChecks = prHasNoChecks(pr);
+	usePRNoChecksClock([pr.unavailableSections?.includes("checks") ? undefined : pr]);
+	const noChecks = !pr.unavailableSections?.includes("checks") && prHasNoChecks(pr);
 	// Labels, reviewers and checks on the card come from the PR's details.
 	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr, { noChecks });
 	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
-	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
+	const mergeOutsideAO = pr.unavailableSections?.length ? undefined : cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		// Cloud sessions merge from here; a local session merges from its action button.
 		mutationFn: async () => {
@@ -1769,20 +2395,17 @@ function PRViewSummaryCard({
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
+						loading={requestMerge.isPending} loadingLabel={t("browser.sending")}
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
-						disabled={requestMerge.isPending || Boolean(pendingRequest)}
+						disabled={Boolean(pendingRequest)}
 						onClick={() => requestMerge.mutate({ sessionId, number: pr.number, prUrl: pr.url })}
 						size="sm"
 						type="button"
 						variant="secondary"
 						data-request-merge
 					>
-						{requestMerge.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
 						{pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
 					</Button>
 				) : !cloudOrgId && !guest ? (
@@ -1792,22 +2415,18 @@ function PRViewSummaryCard({
 					<Button
 						aria-label={t("pr.merge.actionFor", { number: pr.number })}
 						className="gap-1 px-2 text-on-foreground [--button-color:var(--color-success)]"
-						disabled={mergePr.isPending}
+						loading={mergePr.isPending} loadingLabel={t("pr.merge.merging")}
 						onClick={() => mergePr.mutate()}
 						size="sm"
 						type="button"
 					>
-						{mergePr.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
-						{mergePr.isPending ? t("pr.merge.merging") : t("pr.merge.action")}
+						<GitMerge className="size-icon-sm" aria-hidden="true" />
+						{t("pr.merge.action")}
 					</Button>
 				) : undefined
 			}
 			mergeError={mergeError}
-			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
+			statusNotice={pr.unavailableSections?.length ? undefined : cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
@@ -1821,8 +2440,8 @@ function PRViewSummaryCard({
 	);
 	if (layout === "card") return cardView;
 	const state = prStateIcon[pr.state];
-	// A local PR opens in its own tab, in the centre: description, conversation and changes.
-	const opensTab = !cloudOrgId && !guest && Boolean(pr.url);
+	// A PR, local or Cloud, opens in its own tab: description, conversation and checks.
+	const opensTab = Boolean(pr.url);
 	const titleLabel = (
 		<>
 			{/* The chips above name the repository in full on hover; here its short name leaves room for the title. */}
@@ -1845,19 +2464,27 @@ function PRViewSummaryCard({
 	const action = opensTab ? undefined : providerLink;
 	return (
 		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus">
-			{/* The title opens the PR's tab, where its description already is. */}
-			{opensTab ? (
-				<InfoRowLabelButton
-					action={action}
-					icon={state.icon}
-					iconClassName={state.className}
-					label={titleLabel}
-					onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
-					title={pr.title}
-				/>
-			) : (
-				<InfoRow action={action} icon={state.icon} iconClassName={state.className} label={titleLabel} title={pr.title} />
-			)}
+			{/* The title opens the PR's tab, where its description already is. Dragged onto a chat, it is the PR's chip. */}
+			<PullRequestContextMenu hostId={hostId} onOpen={opensTab ? () => openPR(sessionUiKey(sessionId, hostId), pr.url) : undefined} sessionId={sessionId} url={pr.url}>
+			<div className="min-w-0" {...(pr.url ? pullRequestDragProps(pr.url) : {})}>
+				{opensTab ? (
+					<InfoRowLabelButton
+						action={action}
+						icon={state.icon}
+						iconClassName={state.className}
+						label={titleLabel}
+						onClick={(event) => {
+							// ⌘-click (Ctrl-click off macOS) opens it on its provider, as a link would.
+							if (isMacPlatform() ? event.metaKey : event.ctrlKey) void aoBridge.app.openExternal(viewModel.href).catch(() => undefined);
+							else openPR(sessionUiKey(sessionId, hostId), pr.url);
+						}}
+						title={pr.title}
+					/>
+				) : (
+					<InfoRow action={action} icon={state.icon} iconClassName={state.className} label={titleLabel} title={pr.title} />
+				)}
+			</div>
+			</PullRequestContextMenu>
 			{cardView}
 			{work?.hasRows ? (
 				<div className="flex min-w-0 flex-col border-t border-(--color-border-settings-input) pt-2 pb-1">{work.content}</div>
@@ -1893,164 +2520,6 @@ function cloudMergeOutsideAO(pr: SessionPRSummary, canMerge: boolean, cloudOrgId
 /** Why an open Cloud PR's merge is a maintainer's: the line under its merge status. */
 function cloudMaintainerMergeNotice(pr: SessionPRSummary, cloudOrgId?: string): ReactNode {
 	return cloudOrgId && pr.state === "open" && prMergeRoute(pr) === "maintainer" ? <PRMaintainerMergeNotice pr={pr} /> : undefined;
-}
-
-/** The card as it was before the PR view; shown while that preview is off. Delete with the prView flag. */
-function ClassicPRSummaryCard({
-	canOpenReviews,
-	hostId,
-	cloudOrgId,
-	guest = false,
-	onOpenReviews,
-	pr,
-	projectId,
-	liveSessionId,
-	sessionId,
-	showRepository = false,
-}: {
-	canOpenReviews: boolean;
-	hostId?: string;
-	cloudOrgId?: string;
-	/** Reached through a share: this person asks the project's owner to merge. */
-	guest?: boolean;
-	onOpenReviews: () => void;
-	pr: SessionPRSummary;
-	/** The cloud project, for a guest's merge requests. */
-	projectId?: string;
-	/** The session on screen, whose live stream says when merge requests change; the card's own by default. */
-	liveSessionId?: string;
-	sessionId: string;
-	/** Label the card with its repository: the session has PRs on several. */
-	showRepository?: boolean;
-}) {
-	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const workspaceKey = workspaceQueryKeyForHost(hostId);
-	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
-	// The commit count is one of the PR's details; the observer reads them only for open PRs it follows.
-	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
-	const presentation = prCardPresentation(pr);
-	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
-	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
-	const mergePr = useMutation({
-		mutationFn: async () => {
-			if (usePreviewData) return;
-			if (cloudOrgId) {
-				await cloudClient.mergePullRequest(cloudOrgId, sessionId, pr.number, pr.url, pr.headSha);
-				return;
-			}
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/merge", {
-				params: { path: { id: String(pr.number) } },
-				body: { prUrl: pr.url, expectedHeadSha: pr.headSha },
-			});
-			if (error) throw apiErrorException(error, t("pr.merge.failed", { number: pr.number }));
-			return data;
-		},
-		onSuccess: async (result) => {
-			if (!cloudOrgId && result?.state === "merged") {
-				queryClient.setQueryData<{ prs: SessionPRSummary[]; linkedPrs: SessionPRReference[] }>(
-					sessionScmSummaryQueryKey(sessionId, hostId),
-					(current) => current ? {
-						...current,
-						prs: current.prs.map((cached) => cached.url === pr.url ? {
-							...cached,
-							state: result.state,
-							stateChangedAt: result.stateChangedAt,
-							updatedAt: result.stateChangedAt,
-						} : cached),
-					} : current,
-				);
-				await queryClient.invalidateQueries({ queryKey: workspaceKey });
-				return;
-			}
-			await Promise.all([
-				queryClient.invalidateQueries({ queryKey: cloudOrgId ? ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] : sessionScmSummaryQueryKey(sessionId, hostId) }),
-				queryClient.invalidateQueries({ queryKey: workspaceKey }),
-			]);
-		},
-		// A refused Cloud merge can change what the card offers: the control
-		// plane records who may merge when GitHub refuses.
-		onError: () => cloudOrgId ? queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }) : undefined,
-	});
-	const asksToMerge = guest && Boolean(cloudOrgId);
-	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
-	const mergeRequestActions = useMergeRequestActions(cloudOrgId, projectId);
-	const pendingRequest = pendingMergeRequestFor(mergeRequests.data, pr.url);
-	const requestMerge = mergeRequestActions.request;
-	const mergeFailure = asksToMerge ? requestMerge.error : mergePr.error;
-	const mergeError = mergeFailure instanceof Error ? mergeFailure.message : null;
-	const viewModel: InspectorPullRequest = {
-		...pr,
-		card: presentation,
-		href: prBrowserUrl(pr),
-		stateLabel: t(prStateLabelKeys[pr.state]),
-		// The provider's count, once the PR's details are read; the branch rows count local commits.
-		commitCount: prCommitCount(pr),
-		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
-		reviewDetailsAction: canOpenReviews && pr.review.decision !== "none" ? (
-			<Button className="whitespace-nowrap text-settings-muted" onClick={onOpenReviews} type="button" variant="link">
-				<span className="text-xs">{t("pr.review.viewDetails")} ↗</span>
-			</Button>
-		) : undefined,
-	};
-	// A local PR's card links open it in its own tab beside the chat; a modified
-	// click, AO Cloud and a guest still leave for the provider.
-	const opensInApp = !cloudOrgId && !guest && Boolean(pr.url);
-	const openPRFor = (href: string) => opensInApp && href === viewModel.href
-		? (section?: PRTabSection) => openPR(sessionUiKey(sessionId, hostId), pr.url, section)
-		: undefined;
-	return (
-		<CardPRLinkContext.Provider value={openPRFor}>
-		<InspectorPullRequestCardView
-			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
-			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-xs shrink-0" strokeWidth={2} />}
-			externalLink={opensInApp ? SessionCardLink : ProductExternalLink}
-			mergeAction={
-				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
-					<Button
-						aria-label={t("pr.merge.requestFor", { number: pr.number })}
-						className="gap-1 px-2"
-						disabled={requestMerge.isPending || Boolean(pendingRequest)}
-						onClick={() => requestMerge.mutate({ sessionId, number: pr.number, prUrl: pr.url })}
-						size="sm"
-						type="button"
-						variant="secondary"
-						data-request-merge
-					>
-						{requestMerge.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
-						{pendingRequest ? t("pr.merge.requested") : t("pr.merge.request")}
-					</Button>
-				) : canMerge ? (
-					<Button
-						aria-label={t("pr.merge.actionFor", { number: pr.number })}
-						className="gap-1 bg-success px-2 text-on-foreground hover:bg-success/80 active:bg-success/70"
-						disabled={mergePr.isPending}
-						onClick={() => mergePr.mutate()}
-						size="sm"
-						type="button"
-					>
-						{mergePr.isPending ? (
-							<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-						) : (
-							<GitMerge className="size-icon-sm" aria-hidden="true" />
-						)}
-						{mergePr.isPending ? t("pr.merge.merging") : t("pr.merge.action")}
-					</Button>
-				) : undefined
-			}
-			mergeError={mergeError}
-			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
-			openLabel={t("inspector.openPR", { number: pr.number })}
-			openedViaLabel={t("pr.openedVia")}
-			pr={viewModel}
-			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
-		/>
-		</CardPRLinkContext.Provider>
-	);
 }
 
 /** The row holds as many previews as fit at this width or wider, up to the maximum. */
@@ -2146,6 +2615,7 @@ function ArtifactPreviewTile({
 	session: WorkspaceSession;
 	shareAccess: ShareAccessByUrl;
 }) {
+	const { t } = useTranslation();
 	const row: ArtifactRow = { ...artifact, sessionId: session.id, sessionTitle: session.title ?? "", cloud: session.cloud, hostId: session.hostId, shareAccess: artifact.shareUrl ? shareAccess.get(artifact.shareUrl) ?? artifact.shareAccess : undefined };
 	return (
 		<Pressable
@@ -2157,21 +2627,21 @@ function ArtifactPreviewTile({
 				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />
 			</span>
 			<span className="flex min-w-0 flex-col">
-				<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
-				{artifact.updatedAt || artifact.shareUrl ? (
-					<span className="flex min-w-0 items-center gap-1">
-						<ArtifactShareMark row={row} iconClassName="size-3" />
+				<span className="truncate text-caption font-medium leading-4 text-foreground">{artifactTitle(artifact.name)}</span>
+				<span className="flex min-w-0 items-center gap-1">
+					<ArtifactShareMark row={row} iconClassName="size-3" />
+					<span className="truncate text-caption leading-4 text-passive">
+						{artifactTypeLabel(t, artifact)}
 						{artifact.updatedAt ? (
-							<time
-								className="truncate text-caption leading-4 tabular-nums text-passive"
-								dateTime={artifact.updatedAt}
-								title={new Date(artifact.updatedAt).toLocaleString()}
-							>
-								{formatTimeCompact(artifact.updatedAt)}
-							</time>
+							<>
+								{" · "}
+								<time className="tabular-nums" dateTime={artifact.updatedAt} title={new Date(artifact.updatedAt).toLocaleString()}>
+									{formatTimeCompact(artifact.updatedAt)}
+								</time>
+							</>
 						) : null}
 					</span>
-				) : null}
+				</span>
 			</span>
 		</Pressable>
 	);
@@ -2187,6 +2657,7 @@ function ArtifactSummaryRow({
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
 	shareAccess: ShareAccessByUrl;
 }) {
+	const { t } = useTranslation();
 	const KindIcon = artifactFileIcon(artifact);
 	return (
 		<Pressable
@@ -2195,7 +2666,8 @@ function ArtifactSummaryRow({
 			title={artifact.path}
 		>
 			<KindIcon aria-hidden="true" className="size-icon-sm shrink-0 text-settings-muted" />
-			<span className="min-w-0 flex-1 truncate">{artifact.name}</span>
+			<span className="min-w-0 flex-1 truncate">{artifactTitle(artifact.name)}</span>
+			<span className="shrink-0 text-caption text-settings-muted">{artifactTypeLabel(t, artifact)}</span>
 			<ArtifactShareMark row={{ shareUrl: artifact.shareUrl, shareAccess: artifact.shareUrl ? shareAccess.get(artifact.shareUrl) ?? artifact.shareAccess : undefined }} iconClassName="size-icon-sm" />
 			{artifact.updatedAt ? (
 				<time
@@ -2217,28 +2689,18 @@ const TIMELINE_COMMIT_LIMIT = 5;
 
 export function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: SessionPRSummary[]; session: WorkspaceSession }) {
 	// Keyed on the daemon's commit count, not the shared history query that every
-	// file edit invalidates, so only a new commit refetches.
-	const commitCount = session.branchState?.commits ?? 0;
+	// file edit invalidates, so only a new commit refetches. Cloud sends no count.
+	const filesHostId = sessionHostId(session, hostId);
+	const filesReady = useSessionFilesReady(session);
+	const cloudVersion = useCachedQueryData<{ workspaceVersion?: string }>(sessionWorkspaceFilesQueryKey(session.id, filesHostId), Boolean(session.cloud))?.workspaceVersion;
 	const history = useQuery({
-		queryKey: ["session-activity-commits", hostId ?? "", session.id, commitCount],
-		queryFn: sessionWorkspaceHistoryQueryOptions(session.id, undefined, hostId).queryFn,
+		queryKey: ["session-activity-commits", filesHostId ?? "", session.id, session.cloud ? cloudVersion : session.branchState?.commits ?? 0],
+		queryFn: sessionWorkspaceHistoryQueryOptions(session.id, undefined, filesHostId).queryFn,
 		staleTime: Infinity,
 		placeholderData: (previous) => previous,
-		enabled: !session.cloud && session.kind !== "orchestrator" && !session.needsResume && sessionWorkspaceReady(session),
+		enabled: session.kind !== "orchestrator" && filesReady,
 	});
-	// A Cloud session's commits come from its worker's workspace review, the
-	// same read (and cache entry) the inspector polls for its Files count.
-	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
-	const cloudOrgId = session.cloud?.orgId;
-	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
-	const cloudReview = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({
-			client: cloudCpClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session.id, visible: false,
-			enabled: cloudReady && cloudOrgId !== undefined && cloudWorkspaceReady && session.kind !== "orchestrator",
-		}),
-		placeholderData: (previous) => previous,
-	});
-	const commits = session.cloud ? cloudReview.data?.commits : history.data?.commits;
+	const commits = history.data?.commits;
 	const events: SortableTimelineEvent[] = [];
 	const pushEvent = (event: InspectorTimelineEvent, timestamp?: string | null) => {
 		events.push({ ...event, sortTime: timelineSortTime(timestamp) });
@@ -2296,7 +2758,7 @@ export function ActivityTimeline({ hostId, prs, session }: { hostId?: string; pr
 	for (const pr of prs.filter((pr) => pr.state === "merged")) {
 		pushEvent(
 			{
-				tone: "good",
+				tone: "merged",
 				content: <PRTimelineLink pr={pr} verb={appI18n.t("inspector.timeline.merged")} />,
 				timestamp: prStateTime(pr),
 			},
@@ -2308,7 +2770,7 @@ export function ActivityTimeline({ hostId, prs, session }: { hostId?: string; pr
 		const mergedAt = latestMergedTimestamp(prs);
 		pushEvent(
 			{
-				tone: "good",
+				tone: "merged",
 				content: <>{appI18n.t("inspector.timeline.done")}</>,
 				timestamp: mergedAt ? formatTimeCompact(mergedAt) : null,
 			},
@@ -2451,33 +2913,74 @@ function scmTimelineStates(session: WorkspaceSession): ScmTimelineState[] {
 type ReviewerHarness = NonNullable<components["schemas"]["TriggerReviewRequest"]["harness"]>;
 type AgentCatalog = components["schemas"]["AgentReadinessResponse"];
 
-/**
- * The project-level reviewer model/mode/effort the daemon puts under a session's
- * own reviewer settings when the session reviews with the same agent (see
- * projectReviewerSelection and DefaultWorkerReviewer in the daemon). An empty
- * session field means "use this", not the model's own default.
- */
-function inheritedReviewerConfig(config: ProjectConfig | undefined, harness: string): ReviewerModelConfig {
-	const reviewer = config?.reviewers?.[0];
-	if (reviewer) {
-		if (reviewer.harness !== harness) return {};
-		const { model, mode, effort } = reviewer.agentConfig ?? {};
-		return { model: model || undefined, mode: mode || undefined, effort: effort || undefined };
+const AUTO_REVIEW_IDLE_THRESHOLD_MS = 60_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS = 1_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS = 10_000;
+const AUTO_REVIEW_IDLE_FOLLOWUP_MAX_ATTEMPTS = 2;
+
+function idleThresholdFollowUpDelayMs(
+	lastActivityAt: string | undefined,
+	evaluatedAt: string | undefined,
+	attempt: number,
+	nowMs: number,
+	evaluatedAtObservedMs?: number,
+): number {
+	if (attempt > 0) return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
+	const lastActivityMs = lastActivityAt ? Date.parse(lastActivityAt) : Number.NaN;
+	const evaluatedAtMs = evaluatedAt ? Date.parse(evaluatedAt) : Number.NaN;
+	if (Number.isFinite(lastActivityMs)) {
+		const hasEvaluatedAt = Number.isFinite(evaluatedAtMs);
+		const referenceMs = hasEvaluatedAt ? evaluatedAtMs : nowMs;
+		const elapsedMs = referenceMs - lastActivityMs;
+		if (elapsedMs >= 0 && elapsedMs < AUTO_REVIEW_IDLE_THRESHOLD_MS) {
+			const baseDelayMs = AUTO_REVIEW_IDLE_THRESHOLD_MS - elapsedMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+			const clientElapsedMs =
+				hasEvaluatedAt && evaluatedAtObservedMs !== undefined && Number.isFinite(evaluatedAtObservedMs)
+					? Math.max(0, nowMs - evaluatedAtObservedMs)
+					: 0;
+			return Math.max(0, baseDelayMs - clientElapsedMs);
+		}
+		return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
 	}
-	const worker = config?.worker?.agent ?? "";
-	// The project's default worker reviews with its own model and effort, but only
-	// when that agent reviews as itself.
-	if (!worker || WORKER_DEFAULT_REVIEWERS[worker] !== worker || worker !== harness) return {};
-	return {
-		model: config?.worker?.agentConfig?.model || config?.agentConfig?.model || undefined,
-		effort: config?.worker?.agentConfig?.effort || config?.agentConfig?.effort || undefined,
-	};
+	if (Number.isFinite(evaluatedAtMs)) {
+		const remainingMs = evaluatedAtMs + AUTO_REVIEW_IDLE_THRESHOLD_MS - nowMs;
+		if (remainingMs > 0 && remainingMs <= AUTO_REVIEW_IDLE_THRESHOLD_MS) {
+			return remainingMs + AUTO_REVIEW_IDLE_FOLLOWUP_BUFFER_MS;
+		}
+	}
+	return AUTO_REVIEW_IDLE_FOLLOWUP_RETRY_MS;
 }
 
-function resolveDefaultReviewerHarness(config: ProjectConfig | undefined, workerHarness: WorkspaceSession["provider"]): ReviewerHarness {
-	const configuredHarness = config?.reviewers?.[0]?.harness;
-	if (configuredHarness) return configuredHarness as ReviewerHarness;
-	return WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
+function findMatchingReviewState(
+	pr: SessionPRSummary,
+	reviews: readonly PRReviewState[],
+): PRReviewState | undefined {
+	const byUrl = reviews.find(
+		(review) =>
+			samePRUrl(review.prUrl, pr.url) ||
+			samePRUrl(review.prUrl, pr.htmlUrl) ||
+			samePRUrl(review.prUrl, pr.mergeability?.prUrl),
+	);
+	if (byUrl) return byUrl;
+	const prRepo = prRepositoryFromUrl(pr.htmlUrl || pr.url);
+	const byNumber = reviews.filter((review) => {
+		if (review.prNumber !== pr.number) return false;
+		const reviewRepo = prRepositoryFromUrl(review.prUrl);
+		return !prRepo || !reviewRepo || prRepo.toLowerCase() === reviewRepo.toLowerCase();
+	});
+	return byNumber.length === 1 ? byNumber[0] : undefined;
+}
+
+function reviewsMismatchScmHeads(
+	reviews: readonly PRReviewState[],
+	scmPrs: readonly SessionPRSummary[],
+): boolean {
+	return scmPrs.some((pr) => {
+		if (!pr.headSha) return false;
+		const matched = findMatchingReviewState(pr, reviews);
+		if (matched) return matched.targetSha !== pr.headSha;
+		return pr.state === "open" || pr.state === "draft";
+	});
 }
 
 function ReviewsSection({
@@ -2516,6 +3019,42 @@ function ReviewsSection({
 	);
 }
 
+type ReviewRequestTarget = { prUrl?: string; focus?: string };
+type ReviewRequest = ReturnType<typeof useReviewRequest>;
+
+const MAX_REVIEW_FOCUS = 4000;
+
+/** What the next pass covers: one pull request or all of them, and what to focus on. Neither is saved. */
+function useReviewRequest(session: WorkspaceSession, ownerKey: string) {
+	const blank = { ownerKey, prUrl: "", focus: "" };
+	const [state, setState] = useState(blank);
+	const current = state.ownerKey === ownerKey ? state : blank;
+	const openPRs = sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft");
+	const focus = current.focus.trim();
+	// A chosen pull request that closed is kept as the choice, so the pass never widens to the others.
+	const prUrl = current.prUrl || (focus && openPRs.length === 1 ? openPRs[0].url : "");
+	const target: ReviewRequestTarget = { ...(prUrl ? { prUrl } : {}), ...(focus ? { focus } : {}) };
+	return {
+		openPRs,
+		prUrl: current.prUrl,
+		focus: current.focus,
+		target,
+		closed: current.prUrl !== "" && !openPRs.some((pr) => pr.url === current.prUrl),
+		setPR: (next: string) => setState({ ...current, prUrl: next }),
+		setFocus: (next: string) => setState({ ...current, focus: next }),
+		/** A focus lasts for the pass it started. */
+		spend: (request: ReviewRequestTarget) =>
+			setState((latest) => (latest.ownerKey === ownerKey && latest.focus.trim() === (request.focus ?? "") ? { ...latest, focus: "" } : latest)),
+		scope: (states: PRReviewState[]) => {
+			const scoped = prUrl ? states.filter((review) => review.prUrl === prUrl) : states;
+			return {
+				heads: scoped.map((review) => `${review.prUrl}@${review.targetSha}`).sort().join("\n"),
+				reviewed: scoped.some((review) => review.latestRun?.targetSha === review.targetSha && review.latestRun.status === "completed"),
+			};
+		},
+	};
+}
+
 function LocalReviewsSection({
 	session,
 	hostId,
@@ -2536,29 +3075,14 @@ function LocalReviewsSection({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const reviewsKey = sessionReviewsQueryKey(session.id, hostId);
+	const reviewsEnabled = hasPr || session.autoReviewEnabled === true;
 	const [rerunConfirmation, setRerunConfirmation] = useState<{ ownerKey: string; heads: string } | null>(null);
-	const reviewsQuery = useQuery({
-		...sessionReviewsQueryOptions(session, hasPr || session.autoReviewEnabled === true, undefined, hostId),
-		refetchInterval: (query) => {
-			const reviews = query.state.data?.reviews ?? [];
-			if (reviews.some((review) => review.status === "running")) return 2500;
-			return session.autoReviewEnabled === true ? 10_000 : false;
-		},
-	});
+	const reviewsQuery = useQuery(
+		sessionReviewsQueryOptions(session, reviewsEnabled, undefined, hostId),
+	);
 	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
-	const projectConfigQuery = useQuery({
-		queryKey: hostId ? ["project-config", hostId, session.workspaceId] : ["project-config", session.workspaceId],
-		enabled: hasPr,
-		queryFn: async () => {
-			if (usePreviewData) return mockProjectConfig();
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}", {
-				params: { path: { id: session.workspaceId } },
-			});
-			if (error) return undefined;
-			return projectConfig(data?.project);
-		},
-	});
+	const projectConfigQuery = useQuery({ ...projectConfigQueryOptions(session.workspaceId, hostId), enabled: hasPr });
 	// The reviewer preference belongs to the worker session, not this component
 	// or the whole project. Keep local state responsive while the daemon persists
 	// it, and resync when the inspector moves to another session.
@@ -2571,8 +3095,8 @@ function LocalReviewsSection({
 	const [reviewerEffort, setReviewerEffort] = useState(session.reviewerConfig?.effort ?? "");
 	const reviewerOwnerKey = sessionUiKey(session.id, hostId);
 	const openReviewStates = openReviewStatesFor(session, reviewsQuery.data?.reviews ?? []);
-	const reviewHeads = openReviewStates.map((review) => `${review.prUrl}@${review.targetSha}`).sort().join("\n");
-	const currentHeadReviewed = openReviewStates.some((review) => review.latestRun?.targetSha === review.targetSha && review.latestRun.status === "completed");
+	const reviewRequest = useReviewRequest(session, reviewerOwnerKey);
+	const { heads: reviewHeads, reviewed: currentHeadReviewed } = reviewRequest.scope(openReviewStates);
 	useEffect(() => {
 		setRerunConfirmation((current) => current && (current.ownerKey !== reviewerOwnerKey || current.heads !== reviewHeads) ? null : current);
 	}, [reviewerOwnerKey, reviewHeads]);
@@ -2630,7 +3154,7 @@ function LocalReviewsSection({
 		},
 	});
 	const triggerReview = useMutation({
-		mutationFn: async ({ ownerKey, rerun = false }: { ownerKey: string; rerun?: boolean }) => {
+		mutationFn: async ({ ownerKey, rerun = false, request }: { ownerKey: string; rerun?: boolean; request: ReviewRequestTarget }) => {
 			// Keep agent/model/effort overrides scoped to this pass; the daemon selects the surface.
 			const reviewerConfig = reviewerModel || reviewerMode || reviewerEffort
 				? { ...(reviewerModel ? { model: reviewerModel } : {}), ...(reviewerMode ? { mode: reviewerMode } : {}), ...(reviewerEffort ? { effort: reviewerEffort } : {}) }
@@ -2638,24 +3162,26 @@ function LocalReviewsSection({
 			const selectedHarness = reviewerOverride || undefined;
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/trigger", {
 				params: { path: { sessionId: session.id } },
-				body: { ...(selectedHarness ? { harness: selectedHarness } : {}), ...(reviewerConfig ? { agentConfig: reviewerConfig } : {}), ...(rerun ? { rerun: true } : {}) },
+				body: { ...(selectedHarness ? { harness: selectedHarness } : {}), ...(reviewerConfig ? { agentConfig: reviewerConfig } : {}), ...(rerun ? { rerun: true } : {}), ...(request.prUrl ? { prUrl: request.prUrl } : {}), ...(request.focus ? { instructions: request.focus } : {}) },
 			});
 			if (error) throw apiErrorException(error, t("inspector.unableStartReview"));
-			return { data, reused: response?.status === 200, rerun, ownerKey, reviewsKey, workspaceKey };
+			return { data, reused: response?.status === 200, rerun, ownerKey, request, reviewsKey, workspaceKey };
 		},
 		onMutate: async () => {
 			await queryClient.cancelQueries({ queryKey: reviewsKey });
 			return { reviewsKey };
 		},
-		onSuccess: ({ data, reused, rerun, ownerKey, reviewsKey: requestReviewsKey, workspaceKey: requestWorkspaceKey }) => {
+		onSuccess: ({ data, reused, rerun, ownerKey, request, reviewsKey: requestReviewsKey, workspaceKey: requestWorkspaceKey }) => {
 			if (data) queryClient.setQueryData(requestReviewsKey, data);
 			void queryClient.invalidateQueries({ queryKey: requestReviewsKey });
 			void queryClient.invalidateQueries({ queryKey: requestWorkspaceKey });
 			if (ownerKey !== reviewerOwnerKey) return;
 			const started = data?.reviews?.some((review) => review.status === "running" && review.latestRun);
 			if (!started && reused && !rerun) setRerunConfirmation({ ownerKey, heads: reviewHeads });
+			else if (started) reviewRequest.spend(request);
 		},
-		onError: (_error, _variables, context) => {
+		onError: (error, { ownerKey, rerun }, context) => {
+			if (!rerun && ownerKey === reviewerOwnerKey && apiErrorCode(error) === "REVIEW_HEAD_ALREADY_REVIEWED") setRerunConfirmation({ ownerKey, heads: reviewHeads });
 			void queryClient.invalidateQueries({ queryKey: context?.reviewsKey ?? reviewsKey });
 		},
 	});
@@ -2697,13 +3223,144 @@ function LocalReviewsSection({
 	const reviewStates = reviewsQuery.data?.reviews ?? [];
 	const autoReviewEnabled = session.autoReviewEnabled === true;
 	const scmSummary = useSessionScmSummary(session.id, true, session.cloud?.orgId, session.cloud ? session.autoInjectCI === true : false, hostId);
+	const sessionReviewKey = [
+		session.branchState?.remoteHead ?? "",
+		...sortedPRs(session).map((pr) => `${pr.url}:${pr.state}`),
+		autoReviewEnabled ? (session.activity?.state ?? "") : "",
+	].join("\n");
+	const scmPrHeads = scmSummary.data
+		? scmSummary.data.prs
+				.filter((pr) => pr.headSha)
+				.map((pr) => `${pr.url || pr.htmlUrl || pr.number}@${pr.headSha}`)
+				.sort()
+				.join("\n")
+		: undefined;
+	const reviewRefreshBaseline = useRef({
+		ownerKey: reviewerOwnerKey,
+		enabled: reviewsEnabled,
+		sessionKey: sessionReviewKey,
+		scmPrHeads,
+	});
+	const reconciledReviewHeads = useRef("");
+	const pendingReviewRefresh = useRef(false);
+	const refetchReviews = reviewsQuery.refetch;
+	useEffect(() => {
+		const prev = reviewRefreshBaseline.current;
+		const ownerChanged = prev.ownerKey !== reviewerOwnerKey;
+		const nextScmPrHeads = ownerChanged ? scmPrHeads : (scmPrHeads ?? prev.scmPrHeads);
+		reviewRefreshBaseline.current = {
+			ownerKey: reviewerOwnerKey,
+			enabled: reviewsEnabled,
+			sessionKey: sessionReviewKey,
+			scmPrHeads: nextScmPrHeads,
+		};
+		if (ownerChanged) {
+			reconciledReviewHeads.current = "";
+			pendingReviewRefresh.current = false;
+		}
+		if (!reviewsEnabled) {
+			reconciledReviewHeads.current = "";
+			pendingReviewRefresh.current = false;
+			return;
+		}
+		const sessionChanged = !ownerChanged && prev.enabled && prev.sessionKey !== sessionReviewKey;
+		const scmHeadsChanged =
+			!ownerChanged &&
+			prev.enabled &&
+			scmPrHeads !== undefined &&
+			prev.scmPrHeads !== undefined &&
+			prev.scmPrHeads !== scmPrHeads;
+		const reconcileKey = scmPrHeads ? `${reviewerOwnerKey}\n${scmPrHeads}` : "";
+		if (sessionChanged || scmHeadsChanged) {
+			pendingReviewRefresh.current = true;
+		}
+		if (reviewsQuery.isFetching) return;
+		if (pendingReviewRefresh.current) {
+			pendingReviewRefresh.current = false;
+			if (reconcileKey) reconciledReviewHeads.current = reconcileKey;
+			void refetchReviews();
+			return;
+		}
+		if (
+			!reconcileKey ||
+			reconciledReviewHeads.current === reconcileKey ||
+			!reviewsQuery.data ||
+			!scmSummary.data
+		) {
+			return;
+		}
+		if (reviewsMismatchScmHeads(reviewsQuery.data.reviews ?? [], scmSummary.data.prs)) {
+			reconciledReviewHeads.current = reconcileKey;
+			void refetchReviews();
+		}
+	}, [
+		refetchReviews,
+		reviewerOwnerKey,
+		reviewsEnabled,
+		reviewsQuery.data,
+		reviewsQuery.isFetching,
+		scmPrHeads,
+		scmSummary.data,
+		sessionReviewKey,
+	]);
+	const autoReviewDecisionCode = reviewsQuery.data?.autoReviewDecision?.code;
+	const autoReviewDecisionEvaluatedAt = reviewsQuery.data?.autoReviewDecision?.evaluatedAt ?? "";
+	const lastActivityAt = session.activity?.lastActivityAt ?? "";
+	const idleThresholdFollowUp = useRef({ key: "", attempts: 0 });
+	const idleThresholdObserved = useRef<{ key: string; observedAtMs: number | undefined }>({
+		key: "",
+		observedAtMs: undefined,
+	});
+	useEffect(() => {
+		if (!reviewsEnabled || !autoReviewEnabled || autoReviewDecisionCode !== "idle_threshold_not_met") {
+			idleThresholdFollowUp.current = { key: "", attempts: 0 };
+			idleThresholdObserved.current = { key: "", observedAtMs: undefined };
+			return;
+		}
+		if (reviewsQuery.isFetching) return;
+		const nowMs = Date.now();
+		const key = `${reviewerOwnerKey}\n${lastActivityAt}`;
+		if (idleThresholdFollowUp.current.key !== key) {
+			idleThresholdFollowUp.current = { key, attempts: 0 };
+		}
+		const observedKey = autoReviewDecisionEvaluatedAt ? `${reviewerOwnerKey}\n${autoReviewDecisionEvaluatedAt}` : "";
+		if (idleThresholdObserved.current.key !== observedKey) {
+			idleThresholdObserved.current = {
+				key: observedKey,
+				observedAtMs: observedKey ? nowMs : undefined,
+			};
+		}
+		if (idleThresholdFollowUp.current.attempts >= AUTO_REVIEW_IDLE_FOLLOWUP_MAX_ATTEMPTS) return;
+		const delayMs = idleThresholdFollowUpDelayMs(
+			lastActivityAt,
+			autoReviewDecisionEvaluatedAt,
+			idleThresholdFollowUp.current.attempts,
+			nowMs,
+			idleThresholdObserved.current.observedAtMs,
+		);
+		const timer = window.setTimeout(() => {
+			idleThresholdFollowUp.current.attempts += 1;
+			void refetchReviews();
+		}, delayMs);
+		return () => window.clearTimeout(timer);
+	}, [
+		autoReviewDecisionCode,
+		autoReviewDecisionEvaluatedAt,
+		autoReviewEnabled,
+		lastActivityAt,
+		refetchReviews,
+		reviewerOwnerKey,
+		reviewsEnabled,
+		reviewsQuery.dataUpdatedAt,
+		reviewsQuery.isFetching,
+	]);
 	const prSummaries = sessionPRDisplaySummaries(session, scmSummary.data?.prs);
 	const openProviderPRs = prSummaries.filter((pr) => pr.state === "open" || pr.state === "draft");
 	// Review now, from the controls or a PR's reviewer list: a commit already
 	// reviewed asks before it is reviewed again.
 	const reviewNow = () => {
 		if (currentHeadReviewed) setRerunConfirmation({ ownerKey: reviewerOwnerKey, heads: reviewHeads });
-		else triggerReview.mutate({ ownerKey: reviewerOwnerKey });
+		else triggerReview.mutate({ ownerKey: reviewerOwnerKey, request: reviewRequest.target });
 	};
 	return (
 		<>
@@ -2732,6 +3389,7 @@ function LocalReviewsSection({
 				autoReviewDecision={reviewsQuery.data?.autoReviewDecision}
 				onKill={() => killReview.mutate()}
 				onTrigger={reviewNow}
+				request={reviewRequest}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
 				reviewerSurface={reviewsQuery.data?.reviewerSurface}
 				reviewerActivityState={reviewsQuery.data?.reviewerActivityState}
@@ -2765,7 +3423,7 @@ function LocalReviewsSection({
 				onConfirm={() => {
 					if (rerunConfirmation?.ownerKey !== reviewerOwnerKey || rerunConfirmation.heads !== reviewHeads) return;
 					setRerunConfirmation(null);
-					triggerReview.mutate({ ownerKey: reviewerOwnerKey, rerun: true });
+					triggerReview.mutate({ ownerKey: reviewerOwnerKey, rerun: true, request: reviewRequest.target });
 				}}
 			/>
 
@@ -2843,13 +3501,24 @@ function CloudReviewsSection({
 		() => setAutoReviewEnabled(session.autoReviewEnabled === true),
 		[session.autoReviewEnabled, session.id],
 	);
+	const scopedReviews = reviewsQuery.data?.scopedReviews === true;
+	const [rerunHeads, setRerunHeads] = useState<string>();
 	const triggerReview = useMutation({
-		mutationFn: () => client.triggerSessionReviews(orgId, session.id),
+		mutationFn: ({ request, rerun }: { request: ReviewRequestTarget; rerun?: boolean }) => {
+			const body = {
+				...(request.prUrl ? { pullRequestUrl: request.prUrl } : {}),
+				...(request.focus ? { instructions: request.focus } : {}),
+				...(rerun ? { rerun: true } : {}),
+			};
+			return client.triggerSessionReviews(orgId, session.id, Object.keys(body).length > 0 ? body : undefined);
+		},
 		onMutate: () => setReviewNotice(null),
-		onSuccess: (data) => {
+		onSuccess: (data, { request }) => {
 			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
 			if (!data.reviews.some((review) => review.status === "running")) {
 				setReviewNotice(t("inspector.reviewAlreadyRanForCommit"));
+			} else {
+				reviewRequest.spend(request);
 			}
 		},
 	});
@@ -2881,30 +3550,23 @@ function CloudReviewsSection({
 		void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 		if (agentChanged) void queryClient.invalidateQueries({ queryKey: reviewsKey });
 	};
-	const updateReviewerHarness = useMutation({
-		mutationFn: (reviewerHarness: string) => client.updateSessionPreferences(orgId, session.id, { reviewerHarness }),
-		onSuccess: (data) => applySavedReviewer(data.session, true),
-	});
-	const updateReviewerConfig = useMutation({
-		// Empty clears the session's own pick, so the reviewer inherits again. A
-		// model for an agent picked but not saved yet (it still needs installing)
-		// saves that agent with it.
-		mutationFn: (config: ReviewerModelConfig) =>
+	const updateReviewer = useMutation({
+		// An empty model or effort clears the session's own pick, so the reviewer inherits again.
+		mutationFn: ({ harness, config }: { harness?: string; config?: ReviewerModelConfig }) =>
 			client.updateSessionPreferences(orgId, session.id, {
-				...(reviewerPending ? { reviewerHarness: cloudReviewerValue } : {}),
-				reviewerModel: config.model ?? "",
-				reviewerEffort: config.effort ?? "",
+				...(harness !== undefined ? { reviewerHarness: harness } : {}),
+				...(config ? { reviewerModel: config.model ?? "", reviewerEffort: config.effort ?? "" } : {}),
 			}),
-		onMutate: () => ({ savesAgent: reviewerPending }),
-		onSuccess: (data, _config, context) => applySavedReviewer(data.session, context?.savesAgent === true),
+		onSuccess: (data, { harness }) => applySavedReviewer(data.session, harness !== undefined),
 	});
+	const savingConfig = updateReviewer.isPending ? updateReviewer.variables.config : undefined;
 	const installReviewerHarness = useMutation({
 		mutationFn: (harness: string) => client.installSessionReviewerHarness(orgId, session.id, harness),
 		onSuccess: async (_status, harness) => {
 			await queryClient.invalidateQueries({
 				queryKey: ["cloud-session-reviewer-harnesses", baseUrl, orgId, session.id],
 			});
-			updateReviewerHarness.mutate(harness);
+			updateReviewer.mutate({ harness: harness === defaultReviewer ? "" : harness });
 		},
 	});
 	const updateAutoReview = useMutation({
@@ -2937,12 +3599,34 @@ function CloudReviewsSection({
 		credentialHarnesses.includes(selectedReviewerHarness) ||
 		(credentialHarnesses.length === 0 && selectedReviewerHarness === session.provider);
 	const listedPRs = (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts);
+	const detailsOptions = useCloudPRDetailsOptions(session);
+	const openPRSummaries = (pullRequestsQuery.data?.pullRequests ?? [])
+		.filter((pr) => pr.state === "open" || pr.state === "draft")
+		.map((pr) => cloudPRSummaryToSessionPRSummary(pr, session.autoInjectCI === true));
+	const reads = openPRSummaries.map(detailsOptions);
+	const openPRDetails = useQueries({ queries: reads });
+	// Only PRs whose Cloud details have arrived: a pending one would send the block's details read to this computer's daemon.
+	const cloudDetails = new Map<string, CloudReviewRead>();
+	const providerPRs = openPRSummaries.flatMap((pr, index) => {
+		const query = openPRDetails[index];
+		if (!reads[index].enabled) return [];
+		const read = query.data;
+		const merged = read && cloudPRForDisplay(pr, read, query.isPlaceholderData);
+		if (!merged?.detailsObservedAt || merged.unavailableSections?.length) {
+			cloudDetails.set(canonicalPRUrl(pr.url) ?? pr.url, {
+				pr: merged ?? pr, recovery: read || query.isError ? cloudPRDetailsRecovery(reads[index].enabled, query) : undefined,
+			});
+		}
+		return merged?.detailsObservedAt ? [merged] : [];
+	});
 	const cloudSession = {
 		...session,
 		// A pull request the session's facts already show counts while the list catches up.
 		prs: [...listedPRs, ...session.prs.filter((pr) => !listedPRs.some((listed) => listed.url === pr.url))],
 	};
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
+	const reviewRequest = useReviewRequest(cloudSession, session.id);
+	const reviewScope = reviewRequest.scope(openReviewStatesFor(cloudSession, reviewState.reviews));
 	const guest = session.cloud?.shared === true;
 	return (
 		<>
@@ -2956,8 +3640,7 @@ function CloudReviewsSection({
 					harnessesQuery.error ??
 					triggerReview.error ??
 					cancelReview.error ??
-					updateReviewerHarness.error ??
-					updateReviewerConfig.error ??
+					updateReviewer.error ??
 					installReviewerHarness.error ??
 					updateAutoReview.error
 				}
@@ -2965,7 +3648,7 @@ function CloudReviewsSection({
 				isCancelling={cancelReview.isPending}
 				isKilling={false}
 				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
-				isSwitchingReviewer={updateReviewerHarness.isPending || updateReviewerConfig.isPending}
+				isSwitchingReviewer={updateReviewer.isPending}
 				activeReviewers={[]}
 				onOpenReviewer={() => undefined}
 				isTriggering={triggerReview.isPending}
@@ -2978,31 +3661,36 @@ function CloudReviewsSection({
 				cloudReviewerHarness={cloudReviewerValue}
 				cloudReviewerDefault={defaultReviewer}
 				// The saved model and effort belong to the saved agent, not one still pending.
-				cloudReviewerModel={reviewerPending ? "" : reviewsQuery.data?.reviewerModel ?? ""}
-				cloudReviewerEffort={reviewerPending ? "" : reviewsQuery.data?.reviewerEffort ?? ""}
+				cloudReviewerModel={savingConfig ? savingConfig.model ?? "" : reviewerPending ? "" : reviewsQuery.data?.reviewerModel ?? ""}
+				cloudReviewerEffort={savingConfig ? savingConfig.effort ?? "" : reviewerPending ? "" : reviewsQuery.data?.reviewerEffort ?? ""}
 				cloudReviewerInherited={reviewerPending ? {} : {
 					model: reviewsQuery.data?.inheritedReviewerModel || undefined,
 					effort: reviewsQuery.data?.inheritedReviewerEffort || undefined,
 				}}
 				// A control plane that reports what the reviewer inherits also saves its
 				// model and effort; an older one picks only the agent.
-				onCloudReviewerConfigChange={
-					reviewsQuery.data?.inheritedReviewerModel !== undefined
-						? (config) => updateReviewerConfig.mutate(config)
-						: undefined
-				}
+				cloudReviewerAgentOnly={reviewsQuery.data?.inheritedReviewerModel === undefined}
 				cloudHarnessStatuses={harnessesQuery.data?.harnesses ?? []}
 				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady}
 				isInstallingCloudHarness={installReviewerHarness.isPending}
 				onCloudInstallHarness={() => installReviewerHarness.mutate(selectedReviewerHarness)}
-				onCloudReviewerHarnessChange={(harness) => {
+				onCloudReviewerChange={(harness, config) => {
 					// Empty is the default reviewer, saved as empty so it keeps following it.
 					const agent = harness || defaultReviewer;
+					const named = Boolean(config.model || config.effort);
+					if (agent === selectedReviewerHarness) {
+						updateReviewer.mutate({ ...(reviewerPending ? { harness } : {}), config });
+						return;
+					}
 					setSelectedReviewerHarness(agent);
 					const status = harnessesQuery.data?.harnesses.find((entry) => entry.harness === agent);
-					if (status?.status === "ready") updateReviewerHarness.mutate(harness);
+					if (named || status?.status === "ready") updateReviewer.mutate({ harness, ...(named ? { config } : {}) });
 				}}
-				onTrigger={() => triggerReview.mutate()}
+				onTrigger={() => {
+					if (scopedReviews && reviewScope.reviewed) setRerunHeads(reviewScope.heads);
+					else triggerReview.mutate({ request: scopedReviews ? reviewRequest.target : {} });
+				}}
+				request={scopedReviews ? reviewRequest : undefined}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
 				reviewerEffort=""
 				reviewerMode=""
@@ -3011,8 +3699,20 @@ function CloudReviewsSection({
 				reviewStates={reviewState.reviews}
 				session={cloudSession}
 			/>
+			<ConfirmDialog
+				open={rerunHeads !== undefined && rerunHeads === reviewScope.heads}
+				title={t("inspector.rerunReviewTitle")}
+				description={t("inspector.rerunReviewWarning")}
+				confirmLabel={t("inspector.rerunReviewConfirm")}
+				onOpenChange={(open) => { if (!open) setRerunHeads(undefined); }}
+				onConfirm={() => {
+					setRerunHeads(undefined);
+					triggerReview.mutate({ request: reviewRequest.target, rerun: true });
+				}}
+			/>
 			<MergedReviewsSection
-				githubPRs={[]}
+				cloudDetails={cloudDetails}
+				githubPRs={providerPRs}
 				readOnly={guest}
 				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
 				prsLoaded={pullRequestsQuery.isSuccess}
@@ -3091,6 +3791,9 @@ function cloudReviewRun(run: CloudCpAOReviewRun, harness: string): ReviewRunFact
 		targetSha: run.targetSha,
 		triggerSource: run.triggerSource,
 		verdict: run.verdict,
+		reviewerModel: run.reviewerModel ?? "",
+		reviewerEffort: run.reviewerEffort,
+		instructions: run.instructions,
 	};
 }
 
@@ -3133,6 +3836,7 @@ function cloudReviewsToLocal(
  * ask a reviewer again.
  */
 function MergedReviewsSection({
+	cloudDetails,
 	githubPRs,
 	hostId,
 	readOnly = false,
@@ -3144,10 +3848,8 @@ function MergedReviewsSection({
 	runs,
 	session,
 }: {
-	/**
-	 * The provider's PR summaries. Cloud passes none: its provider threads are not
-	 * read here, since Reply, Resolve and the details load go to the local daemon.
-	 */
+	cloudDetails?: ReadonlyMap<string, CloudReviewRead>;
+	/** The provider's PR summaries, with their threads once the details are read. */
 	githubPRs: SessionPRSummary[];
 	hostId?: string;
 	/** Reached through a share: the reviews show, but only the owner acts on them. */
@@ -3163,7 +3865,8 @@ function MergedReviewsSection({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const { client: cloudClient } = useCloudCp();
+	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
+	const cloudWrites = useCloudPRAccess(session).writes;
 	const openInAOBrowser = useSessionBrowserLink(session);
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const sendMessageToWorker = useSendToSessionWorker(session, hostId);
@@ -3181,7 +3884,12 @@ function MergedReviewsSection({
 	const refreshProvider = () => Promise.all([
 		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(session.id, hostId) }),
 		queryClient.invalidateQueries({ queryKey: workspaceKey }),
+		...(session.cloud ? [
+			queryClient.invalidateQueries({ queryKey: cloudPRDetailsQueryKey(session.cloud.orgId, session.id) }),
+			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, session.cloud.orgId, session.id] }),
+		] : []),
 	]);
+	const cloud = session.cloud;
 	const sendOne = async (comment: ReviewComment, block: ReviewPRBlock) => {
 		if (session.cloud && comment.runId && comment.source === "orchestrator" && comment.kind === "summary") {
 			// Cloud delivers the stored review through the durable control-plane queue.
@@ -3211,7 +3919,15 @@ function MergedReviewsSection({
 			}
 			onWorkerMessageSent?.();
 		},
-		onResolve: session.cloud ? undefined : async (comment, block) => {
+		onResolve: cloud ? (cloudWrites ? async (comment, block) => {
+			if (!comment.threadId) throw new AoError("CLOUD_PR_THREAD_NOT_FOUND", t("pr.comments.resolveFailed"));
+			try {
+				await cloudClient.resolvePullRequestThread(cloud.orgId, session.id, block.number, comment.threadId, providerUrl(block));
+			} catch (error) {
+				throw new AoError("CLOUD_PR_THREAD_RESOLVE_FAILED", error instanceof Error && error.message ? error.message : t("pr.comments.resolveFailed"));
+			}
+			void refreshProvider();
+		} : undefined) : async (comment, block) => {
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/comments/resolve", {
 				params: { path: { sessionId: session.id } },
 				body: { pullRequestUrl: providerUrl(block), commentUrl: comment.url ?? "" },
@@ -3220,7 +3936,14 @@ function MergedReviewsSection({
 			void refreshProvider();
 		},
 		// Replies post as the signed-in GitHub account, as on the PR tab.
-		onReply: session.cloud || usePreviewData ? undefined : async (comment, block, body) => {
+		onReply: usePreviewData || (cloud && !cloudWrites) ? undefined : cloud ? async (comment, block, body) => {
+			try {
+				await cloudClient.postPullRequestComment(cloud.orgId, session.id, block.number, { prUrl: providerUrl(block), body, ...(comment.threadId ? { threadId: comment.threadId } : {}) });
+			} catch (error) {
+				throw new AoError("CLOUD_PR_COMMENT_FAILED", error instanceof Error && error.message ? error.message : t("pr.comments.postFailed"));
+			}
+			await refreshProvider();
+		} : async (comment, block, body) => {
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/comments", {
 				params: { path: { id: String(block.number) } },
 				body: { prUrl: providerUrl(block), body, ...(comment.threadId ? { threadId: comment.threadId } : {}) },
@@ -3246,6 +3969,7 @@ function MergedReviewsSection({
 		<ReviewCommentsSection
 			actions={actions}
 			blocks={blocks}
+			cloudDetails={cloudDetails}
 			hostId={hostId}
 			loading={isLoading}
 			noPR={prsLoaded && blocks.length === 0}
@@ -3269,19 +3993,6 @@ function buildReviewerAgentConfig(
 	if (effort) next.effort = effort;
 	else delete next.effort;
 	return Object.keys(next).length > 0 ? next : undefined;
-}
-
-function projectConfig(project: components["schemas"]["ProjectOrDegraded"] | undefined): ProjectConfig | undefined {
-	if (!project || !("config" in project)) return undefined;
-	return project.config;
-}
-
-function mockProjectConfig(): ProjectConfig {
-	return {
-		worker: { agent: "codex" },
-		orchestrator: { agent: "codex" },
-		reviewers: [{ harness: "codex" }],
-	};
 }
 
 const AUTO_REVIEW_DECISION_KEYS = {
@@ -3322,9 +4033,10 @@ function ReviewPanel({
 	cloudReviewerEffort = "",
 	cloudReviewerInherited,
 	isInstallingCloudHarness = false,
-	onCloudReviewerHarnessChange,
-	onCloudReviewerConfigChange,
+	cloudReviewerAgentOnly = false,
+	onCloudReviewerChange,
 	onCloudInstallHarness,
+	request,
 	autoReviewEnabled,
 	autoReviewDecision,
 	session,
@@ -3404,9 +4116,11 @@ function ReviewPanel({
 	/** Cloud-only: what an empty reviewer model and effort run with. */
 	cloudReviewerInherited?: ReviewerModelConfig;
 	isInstallingCloudHarness?: boolean;
-	onCloudReviewerHarnessChange?: (harness: string) => void;
-	/** Cloud-only: saves the reviewer's model and effort. Absent on a control plane that cannot. */
-	onCloudReviewerConfigChange?: (config: ReviewerModelConfig) => void;
+	/** Cloud-only: a control plane that cannot save the reviewer's model and effort. */
+	cloudReviewerAgentOnly?: boolean;
+	onCloudReviewerChange?: (harness: string, config: ReviewerModelConfig) => void;
+	/** What the next pass covers. Absent on a control plane that always reviews every open pull request. */
+	request?: ReviewRequest;
 	onCloudInstallHarness?: () => void;
 }) {
 	const { t } = useTranslation();
@@ -3449,7 +4163,7 @@ function ReviewPanel({
 	// Auto-review does not lock the reviewer or Review now: a manual pass reuses one
 	// already running, and a reviewed head asks before reviewing it again.
 	const reviewerControlsLocked = reviewRunning || isKilling || isSwitchingReviewer || isTriggering || isCancelling;
-	const runDisabled = !hasOpenPR || isKilling || isSwitchingReviewer || isCancelling || (cloud && !cloudReviewerReady) || reviewRunDisabled(openReviewStates, isTriggering);
+	const runDisabled = !hasOpenPR || isKilling || isSwitchingReviewer || isCancelling || (cloud && !cloudReviewerReady) || request?.closed || reviewRunDisabled(openReviewStates, isTriggering);
 	const hasReviewerSession = reviewerHandleId.trim() !== "" ||
 		Boolean(reviewerSurface?.mode === "chat" && reviewerSurface.reviewId);
 	// Each live reviewer can be opened; an agent may have asked one other than the selected reviewer.
@@ -3486,25 +4200,25 @@ function ReviewPanel({
 										model={cloudReviewerModel}
 										mode=""
 										effort={cloudReviewerEffort}
-										inherited={cloudReviewerInherited}
+										inheritedFor={(harness) => (harness === selectedHarness ? cloudReviewerInherited ?? {} : {})}
 										projectId={session.workspaceId}
 										cloudOrgId={session.cloud?.orgId}
-										agentOnly={!onCloudReviewerConfigChange}
+										agentOnly={cloudReviewerAgentOnly}
 										disabled={reviewerControlsLocked || isInstallingCloudHarness}
-										onAgentChange={(next) => onCloudReviewerHarnessChange?.(next)}
-										onConfigChange={(next) => onCloudReviewerConfigChange?.(next)}
+										onChange={(harness, config) => onCloudReviewerChange?.(harness, config)}
 									/>
 									{cloudHarnessStatuses.some(
 										(entry) => entry.harness === selectedHarness && entry.status !== "ready",
 									) ? (
 										<Button
-											disabled={isInstallingCloudHarness || reviewRunning}
+											loading={isInstallingCloudHarness} loadingLabel={t("settings.harness.installing")}
+											disabled={reviewRunning}
 											onClick={onCloudInstallHarness}
 											size="sm"
 											type="button"
 											variant="secondary"
 										>
-											{isInstallingCloudHarness ? t("settings.harness.installing") : t("settings.harness.install")}
+											{t("settings.harness.install")}
 										</Button>
 									) : null}
 								</div>
@@ -3521,12 +4235,11 @@ function ReviewPanel({
 									model={reviewerModel}
 									mode={reviewerMode}
 									effort={reviewerEffort}
-									inherited={inheritedReviewerConfig(config, reviewerOverride || resolvedDefaultHarness)}
+									inheritedFor={(harness) => inheritedReviewerConfig(config, harness)}
 									projectId={session.workspaceId}
 									hostId={hostId}
 									disabled={reviewerControlsLocked}
-									onAgentChange={(next) => onReviewerOverrideChange(next as ReviewerHarness | "", {})}
-									onConfigChange={(next) => onReviewerOverrideChange(reviewerOverride, next)}
+									onChange={(harness, next) => onReviewerOverrideChange(harness as ReviewerHarness | "", next)}
 								/>
 							</div>
 						)}
@@ -3564,21 +4277,24 @@ function ReviewPanel({
 								) : null}
 							</p>
 						) : null}
+						{request && hasOpenPR && !reviewRunning ? <ReviewRequestFields disabled={isTriggering} request={request} reviewStates={openReviewStates} /> : null}
 						<div className="mt-2 flex min-w-0 items-center gap-1.5">
 							{reviewRunning ? (
 								<Button
+									loading={isCancelling} loadingLabel={t("inspector.review.cancelling")}
 									className="min-w-0 flex-1 [&_svg]:size-icon-sm"
-									disabled={isCancelling || isKilling || isSwitchingReviewer}
+									disabled={isKilling || isSwitchingReviewer}
 									onClick={onCancel}
 									size="sm"
 									type="button"
 									variant="secondary"
 								>
 									<CircleStop aria-hidden="true" />
-									{isCancelling ? t("inspector.review.cancelling") : t("inspector.review.cancel")}
+									{t("inspector.review.cancel")}
 								</Button>
 							) : (
 								<Button
+									loading={isTriggering} loadingLabel={t("inspector.review.starting")}
 									className="min-w-0 flex-1"
 									disabled={runDisabled}
 									onClick={onTrigger}
@@ -3586,9 +4302,7 @@ function ReviewPanel({
 									type="button"
 									variant="primary"
 								>
-									{isTriggering
-										? t("inspector.review.starting")
-										: reviewFailure
+									{reviewFailure
 											? t("inspector.review.retryReview")
 											: t("inspector.review.reviewNow")}
 								</Button>
@@ -3642,6 +4356,50 @@ function ReviewPanel({
 				</div>
 			</div>
 		</Section>
+	);
+}
+
+function ReviewRequestFields({ disabled, request, reviewStates }: { disabled: boolean; request: ReviewRequest; reviewStates: PRReviewState[] }) {
+	const { t } = useTranslation();
+	const hintId = useId();
+	const { openPRs } = request;
+	const repositories = prRepositoryLabels(openPRs);
+	const spans = prsSpanRepositories(openPRs);
+	const label = (pr: WorkspaceSession["prs"][number]) => {
+		const repository = spans ? repositories.get(prRepositoryFromUrl(pr.url) ?? "") : undefined;
+		const title = reviewStates.find((review) => review.prUrl === pr.url)?.title;
+		return [`${repository ?? ""}#${pr.number}`, title].filter(Boolean).join(" ");
+	};
+	return (
+		<>
+			{openPRs.length > 1 || request.closed ? (
+				<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
+					<span className="shrink-0 text-sm text-settings-label">{t("inspector.review.target")}</span>
+					<SettingsOptionMenu
+						aria-label={t("inspector.review.target")}
+						disabled={disabled}
+						onChange={request.setPR}
+						options={[{ value: "", label: t("inspector.review.targetAll") }, ...openPRs.map((pr) => ({ value: pr.url, label: label(pr) }))]}
+						placeholder={t("inspector.review.targetClosed")}
+						triggerClassName="w-fit min-w-0 max-w-full"
+						triggerVariant="ghost"
+						value={request.prUrl}
+					/>
+				</div>
+			) : null}
+			<Textarea
+				aria-describedby={hintId}
+				aria-label={t("inspector.review.focus")}
+				className="mt-1 field-sizing-content max-h-40 min-h-9 resize-none"
+				disabled={disabled}
+				maxLength={MAX_REVIEW_FOCUS}
+				onChange={(event) => request.setFocus(event.target.value)}
+				placeholder={t("inspector.review.focusPlaceholder")}
+				rows={1}
+				value={request.focus}
+			/>
+			<span className="sr-only" id={hintId}>{t("inspector.review.focusHint")}</span>
+		</>
 	);
 }
 
@@ -3711,12 +4469,17 @@ function ReviewStatusLine({
 			runningRun?.targetSha ? runningRun.targetSha.slice(0, 7) : "",
 			startedAt ? formatElapsed(now - Date.parse(startedAt)) : "",
 		].filter(Boolean);
+		const model = [runningRun?.reviewerModel ? agentModelDisplayLabel(activeHarness, runningRun.reviewerModel) : "", runningRun?.reviewerEffort ? formatEffortLabel(runningRun.reviewerEffort, t) : ""].filter(Boolean).join(" · ");
 		return (
+			<>
 			<p className={lineClass} role="status">
 				<Loader2 aria-hidden="true" className="size-icon-xs shrink-0 animate-spin text-working" />
 				<span className="min-w-0 truncate text-foreground">{label}</span>
 				{facts.length > 0 ? <span className="shrink-0 tabular-nums text-passive">{facts.join(" · ")}</span> : null}
 			</p>
+			{model ? <p className={cn(lineClass, "text-muted-foreground")}>{model}</p> : null}
+			{runningRun?.instructions ? <p className={cn(lineClass, "text-muted-foreground")} title={runningRun.instructions}><span className="min-w-0 truncate">{t("inspector.review.focusLine", { focus: runningRun.instructions })}</span></p> : null}
+			</>
 		);
 	}
 	if (notice) return <p className={cn(lineClass, "text-muted-foreground")} role="status">{notice}</p>;
@@ -3739,6 +4502,9 @@ function BrowserView({
 	onTogglePopOut,
 	browserView,
 	topbarHost,
+	externalTabs = false,
+	focusUrlRequest = 0,
+	pendingNewTab = false,
 }: {
 	session: WorkspaceSession;
 	isActive: boolean;
@@ -3747,6 +4513,9 @@ function BrowserView({
 	onTogglePopOut?: (next: boolean) => void;
 	browserView?: BrowserViewModel;
 	topbarHost?: HTMLElement | null;
+	externalTabs?: boolean;
+	focusUrlRequest?: number;
+	pendingNewTab?: boolean;
 }) {
 	// While maximized, the browser is a full-window overlay that covers the rail,
 	// so the inspector's Browser tab has nothing to show (and must not mount a
@@ -3777,7 +4546,10 @@ function BrowserView({
 			active={isActive}
 			annotationQueue={browserAnnotationQueue}
 			browserView={browserView}
+			externalTabs={externalTabs}
+			focusUrlRequest={focusUrlRequest}
 			onTogglePopOut={onTogglePopOut ? togglePopOut : undefined}
+			pendingNewTab={pendingNewTab}
 			poppedOut={false}
 			session={session}
 			topbarHost={topbarHost}

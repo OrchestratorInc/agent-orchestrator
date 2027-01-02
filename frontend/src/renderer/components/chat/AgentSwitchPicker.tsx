@@ -6,18 +6,21 @@
 
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { Brain, ChevronRight, Loader2, Settings2, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
+import { ArrowRight, Brain, Check, ChevronRight, Loader2, Settings2, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
 import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { agentModelsQueryOptions, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
+import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
-import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
+import { canStartSessions } from "../../../../../packages/shared/session/session-unavailable-agents";
+import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
+import { useChatUnavailableAgents } from "../../hooks/useChatUnavailableAgents";
 import { useSettings } from "../../hooks/useSettings";
 import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, recordedModelName, splitClaudeModels } from "../../lib/agent-model-choices";
-import { agentLabel } from "../../lib/agent-options";
+import { agentLabel, otherOpenCode } from "../../lib/agent-options";
+import { unknownAgentReadiness, withOneOpenCode, type AgentInfo } from "../../lib/agent-select-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
-import { clientForSessionHost } from "../../lib/host-clients";
+import { normalizeModelSearch } from "../../lib/model-search";
 import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
 import {
 	collapseModelVariants,
@@ -33,7 +36,7 @@ import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { cn } from "../../lib/utils";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import type { ApprovalMode, TurnSettings } from "../../types/conversation";
-import { formatEffortLabel } from "../settings/EffortPicker";
+import { EffortMenuItems, formatEffortLabel } from "../settings/EffortPicker";
 import {
 	OptionMenu,
 	OptionMenuContent,
@@ -94,6 +97,23 @@ export function autoCompactKind(harness: string | undefined, model = "", termina
 	return undefined;
 }
 
+/** Compares effort values without treating unknown (`undefined`) as a provider default. */
+export function hasPendingEffortDiff(activeEffort: string | undefined, pendingEffort: string | undefined): boolean {
+	if (activeEffort === undefined) return false;
+	const normActive = activeEffort && activeEffort !== "default" ? activeEffort : "";
+	const normPending = pendingEffort && pendingEffort !== "default" ? pendingEffort : "";
+	return normActive !== normPending;
+}
+
+/** What the chat surface passes down about an in-flight turn so the picker can contrast active vs pending model. */
+export interface ActiveTurnModelInfo {
+	harness: string;
+	modelId?: string;
+	modelLabel?: string;
+	/** `""` means known unset/default; `undefined` means unknown. */
+	effort?: string;
+}
+
 /** What the chat surface passes down to turn the model control into this one. */
 export interface AgentSwitchProps {
 	projectId: string;
@@ -109,6 +129,7 @@ export interface AgentSwitchProps {
 	endpointCatalogs?: Readonly<Record<string, CloudModelCatalog>>;
 	hostId?: string;
 	pending?: PendingAgentSwitch;
+	activeTurn?: ActiveTurnModelInfo;
 	/** The permission modes the pending agent runs in, strictest first, once known. */
 	pendingPermissionModes?: ApprovalMode[];
 	/** The chat's own permission mode while its agent runs in another it needed, as Pi needs Bypass. */
@@ -116,6 +137,8 @@ export interface AgentSwitchProps {
 	onPendingChange: (next: PendingAgentSwitch | undefined) => void;
 	/** Switching is refused while the agent is working. */
 	disabled?: boolean;
+	/** Which edge of the trigger the menu lines up with; the trigger's left edge unless it sits at the right of its row. */
+	menuAlign?: "start" | "end";
 	/** Claude Code's Ultracode: its own workflows at any effort level, asked for by a keyword in each message. */
 	ultracode?: { on: boolean; onChange: (on: boolean) => void };
 	/** When the running agent compacts on its own. Applies the next time it starts. */
@@ -126,17 +149,24 @@ export interface AgentSwitchProps {
 	 * running or pending agent; then it shows dimmed with that reason and opens its setup.
 	 */
 	agents?: Array<{ id: string; label: string; unavailable?: string }>;
+	/** A side chat's picks are its own: they are not remembered for later agent switches. */
+	sideChat?: boolean;
+	/** Names a picker outside the composer, which leaves the composer's shortcut, usage counts and remembered picks alone. */
+	label?: string;
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
 	harnessView?: "local" | "cloud";
 	account?: AccountChoice;
+	/** The pending agent's account, which the switch starts it on. */
+	pendingAccount?: AccountChoice;
 }
 
 export interface AccountChoice {
-	/** `name`, `email`, `color` and `letters` feed the account's badge, shown when there are 2 or more
-	 * accounts. `letters` comes from accountLetters, so no two accounts show the same ones. */
-	options: Array<{ id: string; label: string; disabled?: boolean; name?: string; email?: string; color?: AccountColor; letters?: string }>;
+	/** `name`, `email`, `color` and `letters` feed the account's badge. `letters` comes from accountLetters, so no two accounts show the same ones. */
+	options: Array<{ id: string; label: string; disabled?: boolean; disabledReason?: string; name?: string; email?: string; color?: AccountColor; letters?: string }>;
 	value?: string;
 	onPick: (id: string) => void;
+	progress?: string;
+	switching?: { fromId?: string };
 	disabled?: boolean;
 }
 
@@ -170,7 +200,10 @@ export interface PickerSource {
 	onPickModel?: (id: string) => void;
 	efforts: Array<{ value: string; label: string }>;
 	effort?: string;
+	unverifiedEfforts?: boolean;
 	onPickEffort?: (value: string) => void;
+	/** Resets the saved effort to the agent's default. */
+	onClearEffort?: () => void;
 	/** Undefined when the agent has no speed setting. */
 	fast?: boolean;
 	onToggleFast?: (next: boolean) => void;
@@ -190,11 +223,9 @@ const TRIGGER_CLASS = cn(
 	GHOST_PILL_CLASS,
 );
 const SUB_CLASS = "min-w-48 text-label!";
+const NO_PICKS: Record<string, string> = {};
 // Model rows shown before the list scrolls, so a long catalog never stretches the menu.
 const VISIBLE_MODEL_ROWS = 7;
-const DIVIDER = "mt-1 border-t border-border pt-1";
-// Shared with the review controls' reviewer picker, which is laid out like this menu.
-export { TRIGGER_CLASS as CHAT_PICKER_TRIGGER_CLASS, SUB_CLASS as CHAT_PICKER_SUB_CLASS, DIVIDER as CHAT_PICKER_DIVIDER };
 
 /** A variant-per-setting catalog as one model per family, with effort, thinking and speed as controls. */
 function variantSource(
@@ -254,16 +285,22 @@ export function AgentModelPicker({
 	loading,
 	loadingModels,
 	savedModel,
+	savedEffort,
 	title,
+	lockedReason,
 	mark,
 	extras,
 	autoCompact,
 	terminal = false,
+	activeTurn,
 	pendingFooter,
+	onOpenChange,
 	onCloseAutoFocus,
 }: {
 	/** Shown under the settings of the agent picked to switch to, such as its Switch and Cancel buttons. */
 	pendingFooter?: ReactNode;
+	/** Running turn's model/agent details so the picker clearly separates active vs pending model. */
+	activeTurn?: ActiveTurnModelInfo;
 	currentHarness: string;
 	current: PickerSource;
 	agentSwitch: AgentSwitchProps;
@@ -277,21 +314,27 @@ export function AgentModelPicker({
 	loadingModels?: boolean;
 	/** The model the session last ran, named while its current models load. */
 	savedModel?: string;
+	savedEffort?: string;
 	title?: string;
+	lockedReason?: string;
 	/** A flag on the trigger, such as a substituted model. */
 	mark?: ReactNode;
 	/** The current agent's other settings, as menu rows under its effort. Given the picker's pick, called when one is changed. */
 	extras?: (markPick: () => void) => ReactNode;
 	/** The running agent's auto-compact setting, shown beside Fast mode; without one it shows disabled. */
 	autoCompact?: AutoCompactControl & { title: string };
+	onOpenChange?: (open: boolean) => void;
 	onCloseAutoFocus?: (event: Event) => void;
 }) {
 	const { t } = useTranslation();
+	const composer = !terminal && !agentSwitch.label;
+	const pickerLabel = agentSwitch.label ?? t("agentSwitch.pickerLabel");
 	// The chip's own shortcut, named in its hover title. A Radix tooltip here
 	// would take over the menu trigger's data-state, which its open look uses.
-	const pickerKeys = useShortcutKeys(terminal ? undefined : "model-picker");
+	const pickerKeys = useShortcutKeys(composer ? "model-picker" : undefined);
 	const pickerShortcut = pickerKeys ? (pickerKeys.every((key) => key.length === 1) ? pickerKeys.join("") : pickerKeys.join("+")) : undefined;
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
+	const runningTurnInfo = activeTurn ?? agentSwitch.activeTurn;
 	const cloudCatalogOptions = useCloudAgentCatalogOptions(agentSwitch.cloudOrgId);
 	// Each agent's model list: Cloud's for a Cloud task, else this computer's.
 	// Both resolve to the pickers' catalog shape (Cloud's through its select),
@@ -307,40 +350,32 @@ export function AgentModelPicker({
 	const chatTargets = useMemo(() => chatSwitchTargets(hostSettings?.chatHarnesses), [hostSettings?.chatHarnesses]);
 	// An agent can be ready in a terminal and still miss the adapter its chat
 	// needs (Pi's pi-acp). The daemon checks that without starting anything.
-	const chatUnavailable = useQuery({
-		queryKey: ["chat-unavailable-agents", hostId ?? "", chatTargets.join(",")],
-		queryFn: async () => {
-			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/agents/chat/unavailable", {
-				params: { query: { agents: chatTargets.join(",") } },
-			});
-			if (error) throw error;
-			return new Set(data.agents.map((entry) => entry.agent));
-		},
-		enabled: !terminal,
-		staleTime: 60_000,
-	}).data;
+	const chatUnavailable = useChatUnavailableAgents(chatTargets, hostId, !terminal);
 	// Every agent with why it cannot be used, if it cannot, in one fixed order, so picking one never
 	// moves it (on /new a pick changes the running agent at once). Unknown readiness stays usable,
 	// since the daemon checks the target first. The running agent is never marked, and leads the
 	// list only when the list does not name it.
 	const railAgents = useMemo<RailAgent[]>(() => {
+		const targets: readonly string[] = terminal ? TERMINAL_SWITCH_TARGETS : chatTargets;
+		const oneOpenCode = withOneOpenCode(targets.map((id): AgentInfo => readiness?.find((agent) => agent.id === id) ?? unknownAgentReadiness(id, agentLabel(id))));
+		const shown = targets.filter((id) => id === currentHarness || id === pending?.harness || (id !== otherOpenCode(currentHarness) && oneOpenCode.some((agent) => agent.id === id)));
 		const listed: RailAgent[] = choices
 			? choices.map((agent) => (agent.id === currentHarness ? { id: agent.id, label: agent.label } : agent))
-			: (terminal ? TERMINAL_SWITCH_TARGETS : chatTargets).map((id) => {
+			: shown.map((id) => {
 				const agent = readiness?.find((candidate) => candidate.id === id);
 				const label = agentLabel(id) !== id ? agentLabel(id) : agent?.label ?? id;
-				if (id === currentHarness) return { id: id as string, label };
+				if (id === currentHarness) return { id, label };
 				const unavailable = agent?.installation.state === "not_installed" ? t("agentSwitch.notInstalled")
 					: agent?.authentication.state === "unauthorized" ? t("agentSwitch.notSignedIn")
 					: !terminal && chatUnavailable?.has(id) ? t("agentSwitch.chatUnavailable")
 					: undefined;
-				return { id: id as string, label, unavailable };
+				return { id, label, unavailable };
 			});
 		const ordered = [...listed.filter((agent) => !agent.unavailable), ...listed.filter((agent) => agent.unavailable)];
 		return ordered.some((agent) => agent.id === currentHarness)
 			? ordered
 			: [{ id: currentHarness, label: agentLabel(currentHarness) }, ...ordered];
-	}, [chatTargets, chatUnavailable, choices, currentHarness, readiness, t, terminal]);
+	}, [chatTargets, chatUnavailable, choices, currentHarness, pending?.harness, readiness, t, terminal]);
 	// Only agents that can be used are on the rail: one that is not installed, not signed in or has
 	// no chat here is left out rather than dimmed. The running agent and a pending one stay, so the
 	// rail never loses its selection: a pending agent that stops being usable (its readiness arrives
@@ -351,12 +386,20 @@ export function AgentModelPicker({
 	);
 	// A Cloud picker (its models are the Cloud org's) manages the Cloud agents, even
 	// where the caller, like a new chat in a Cloud project, names no view.
-	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
-	const [open, setOpen] = useState(false);
+	const management = useAgentManagementMenu(choices?.find((agent) => agent.id === currentHarness)?.unavailable ? currentHarness : undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
+	const [open, setMenuOpen] = useState(false);
+	const setOpen = (next: boolean) => { setMenuOpen(next); onOpenChange?.(next); };
+	const uncheckedTargets = useMemo(() => !readiness || choices || terminal ? [] : chatTargets.filter((id) => {
+		const agent = readiness.find((candidate) => candidate.id === id);
+		return id !== currentHarness && (!agent || agent.installation.state === "unknown" || agent.authentication.state === "unknown");
+	}), [chatTargets, choices, currentHarness, readiness, terminal]);
+	useEnsureAgentReadiness({ agentIds: uncheckedTargets, enabled: open && uncheckedTargets.length > 0, hostId });
 	// The composer's model menu; a terminal's agent menu is not counted as one.
-	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
-	const lastModels = useLastModels();
-	const lastEfforts = useLastEfforts();
+	const markModelPick = useTelemetrySurface("model_picker", open && composer, { choice: true });
+	const rememberedModels = useLastModels();
+	const rememberedEfforts = useLastEfforts();
+	const lastModels = agentSwitch.label ? NO_PICKS : rememberedModels;
+	const lastEfforts = agentSwitch.label ? NO_PICKS : rememberedEfforts;
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
 	// Cursor's command-line ids fold settings into the model; a running Cursor chat reports its own, kept as is.
 	const live = listsModelVariants(currentHarness) && current.efforts.length === 0 && current.thinking === undefined
@@ -371,7 +414,7 @@ export function AgentModelPicker({
 		? otherAgentSource(
 			currentHarness,
 			offeredCatalogModels(savedCatalog, hostSettings?.harnessDefaults?.[currentHarness]?.disabledModels, [savedModel]),
-			savedModel ? { harness: currentHarness, model: savedModel } : undefined,
+			savedModel ? { harness: currentHarness, model: savedModel, effort: savedEffort } : undefined,
 			() => {},
 			t,
 		)
@@ -379,7 +422,7 @@ export function AgentModelPicker({
 	// Ultracode stays live: it only adds a word to the chat's next message and never touches the agent.
 	const currentSource: PickerSource = disabled || starting
 		? {
-			...(starting ?? live), onPickModel: undefined, onPickEffort: undefined, onToggleFast: undefined, onToggleThinking: undefined,
+			...(starting ?? live), onPickModel: undefined, onPickEffort: undefined, onClearEffort: undefined, onToggleFast: undefined, onToggleThinking: undefined,
 			ultracode: live.ultracode, onToggleUltracode: live.onToggleUltracode,
 		}
 		: live;
@@ -429,39 +472,71 @@ export function AgentModelPicker({
 	const source = pending ? otherSource(pending.harness, pending) : currentSource;
 	const settable = !terminal || Boolean(pending);
 	// A catalog that could not be read says why, instead of an empty model list.
-	const shownCatalog = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable }).data;
-	const modelsProblem = !settable || source.models.some((model) => model.id)
-		? undefined
-		: catalogProblem(shownCatalog);
+	const shownCatalogQuery = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable });
+	const shownCatalog = shownCatalogQuery.data;
+	const hasModels = source.models.some((model) => model.id);
+	const problem = settable && !hasModels ? catalogProblem(shownCatalog) : undefined;
+	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
+	const loadingCatalog = (!pending && loadingModels) || shownCatalogQuery.isPending || isRefreshingCatalog(shownCatalog);
+	const modelState = !settable ? "switch"
+		: hasModels ? "ready"
+		: problem || shownCatalogQuery.isError || shownCatalog?.refreshState === "error" ? "error"
+		: waiting ? "waiting"
+		: loadingCatalog ? "loading"
+		: source.models.length ? "ready" : "empty";
+	const modelsProblem = modelState === "error";
 	const defaultModel = savedCatalog?.models?.find((model) => model.isDefault);
-	const savedLabel = !loadingModels || !savedCatalog ? undefined
+	const savedLabel = !savedCatalog || !(loadingModels || (disabled && !current.modelId)) ? undefined
 		: savedModel && savedModel !== "default" ? recordedModelName(currentHarness, savedModel, savedCatalog.models ?? [])
-		: defaultModel ? agentModelDisplayLabel(currentHarness, defaultModel.label) : undefined;
+		: loadingModels && defaultModel ? agentModelDisplayLabel(currentHarness, defaultModel.label) : undefined;
 	// A bare agent pick starts on that agent's default model and effort, so those are named.
-	const pendingDefaultModel = source.models.find((model) => model.hint === "default")?.label;
+	const pendingDefault = pending && !pending.model && !source.modelId ? source.models.find((model) => model.hint === "default") : undefined;
+	const checkedId = pendingDefault?.id ?? source.modelId;
 	const shownModel = pending
-		? pending.modelLabel ?? (source.modelId ? source.modelLabel : pendingDefaultModel) ?? agentLabel(pending.harness)
+		? pending.modelLabel ?? (source.modelId ? source.modelLabel : pendingDefault?.label) ?? agentLabel(pending.harness)
 		: savedLabel ?? currentSource.modelLabel;
 	const pendingEffort = pending?.effort ?? pending?.shownEffort ?? (pending ? source.effort : undefined);
 	const shownEffort = pending
 		? pendingEffort ? source.efforts.find((effort) => effort.value === pendingEffort)?.label ?? formatEffortLabel(pendingEffort, t) : undefined
-		: currentSource.efforts.find((effort) => effort.value === currentSource.effort)?.label;
+		: currentSource.efforts.find((effort) => effort.value === currentSource.effort)?.label
+			?? (disabled && savedEffort && savedEffort !== "default" ? formatEffortLabel(savedEffort, t) : undefined);
 	const ultraEffort = isUltraEffort(pending ? pendingEffort : currentSource.effort);
 	const shownUltracode = pending ? Boolean(pending.ultracode && source.ultracode !== undefined) : Boolean(currentSource.ultracode);
 	const shownUltra = ultraEffort || shownUltracode;
 	const shownFast = pending ? pending.fast || pending.fastMode || source.fast : currentSource.fast;
 	const shownThinking = pending ? pending.thinking ?? source.thinking : currentSource.thinking;
+	const activeTurnLabel = runningTurnInfo
+		? runningTurnInfo.modelLabel ?? (
+			runningTurnInfo.modelId
+				? (currentSource.models.find((m) => m.id === runningTurnInfo.modelId)?.label
+					?? recordedModelName(runningTurnInfo.harness, runningTurnInfo.modelId, savedCatalog?.models ?? []))
+				: agentLabel(runningTurnInfo.harness)
+		)
+		: undefined;
+	const hasSameAgentPendingDiff = Boolean(
+		!pending &&
+		!terminal &&
+		runningTurnInfo &&
+		runningTurnInfo.harness === currentHarness &&
+		(
+			(runningTurnInfo.modelId && currentSource.modelId && runningTurnInfo.modelId !== currentSource.modelId) ||
+			hasPendingEffortDiff(runningTurnInfo.effort, currentSource.effort)
+		),
+	);
+	const hasActivePendingContrast = Boolean(!terminal && runningTurnInfo && (pending || hasSameAgentPendingDiff));
+	const activeSummary = activeTurnLabel ?? (runningTurnInfo ? agentLabel(runningTurnInfo.harness) : undefined);
+	const pendingSummary = shownModel || agentLabel(shownHarness);
 	// A row is named by its id or the variant it sends; either names the current model.
 	// A terminal's agent menu is not the composer's model picker, so its picks are not counted.
 	const countModelPick = (harness: string, ids: Array<string | undefined>) => {
 		markModelPick();
 		const same = harness === currentHarness && ids.some((id) => id !== undefined && (id === currentSource.modelId || id === currentSource.sendId));
-		if (!terminal && !same) uiUsage.modelChanged();
+		if (composer && !same) uiUsage.modelChanged();
 	};
 	const pickModel = (harness: string, id: string) => {
 		countModelPick(harness, [id]);
 		// Remembered in every chat, so this agent's list starts with it next time.
-		rememberLastModel(harness, id);
+		if (!agentSwitch.sideChat && !agentSwitch.label) rememberLastModel(harness, id);
 		if (harness !== currentHarness) {
 			// Another model for the pending agent, or one of another agent's found by search: either at
 			// the effort last picked for that agent.
@@ -489,7 +564,7 @@ export function AgentModelPicker({
 		const chosen = agent.id === currentHarness ? currentSource.modelId : pending?.harness === agent.id ? pending.model : undefined;
 		const models = agent.id === "claude-code" ? claudeOrder(mergeSameNamedModels(listed, chosen)) : listed;
 		return models.filter((model) => model.id).map((model) => ({
-			id: `${agent.id} ${model.id}`, label: `${model.label} ${agentLabel(agent.id)}`, harness: agent.id, model,
+			id: `${agent.id} ${model.id}`, label: `${model.label} ${agent.label}`, harness: agent.id, model,
 		}));
 	});
 	// An agent left off the rail is still found by name, after the models, and leads to its setup.
@@ -502,11 +577,11 @@ export function AgentModelPicker({
 	// A query that is such an agent's name is after the agent, not the models other agents list under that name.
 	const namesSetupAgent = (row: PickerRow, query: string) => {
 		if (row.setup === undefined) return false;
-		const name = row.label.toLocaleLowerCase();
+		const name = normalizeModelSearch(row.label);
 		return name.startsWith(query) && query.length >= name.split(" ")[0].length;
 	};
 	// A match its agent cannot take now, or the agent cannot run, is listed dimmed and passed over by Enter.
-	const searchPickable = (row: PickerRow) => row.setup !== undefined || (pickable(row.harness) && !row.model.unavailableReason);
+	const searchPickable = (row: PickerRow) => (row.setup !== undefined ? canStartSessions(row.harness) : pickable(row.harness) && !row.model.unavailableReason);
 	const setupAction = (reason: string) => reason === t("agentSwitch.notInstalled") ? t("settings.harness.install")
 		: reason === t("agentSwitch.notSignedIn") ? t("shell.signIn")
 		: t("settings.harness.setup");
@@ -515,17 +590,19 @@ export function AgentModelPicker({
 	// else the one last picked for that agent in any chat. It is fixed for each agent while the menu
 	// stays open, so picking another model does not move the rows under the pointer.
 	const leadNow = (pending ? (pending.model ? source.modelId : undefined) : source.modelId) || lastModels[shownHarness];
-	const leads = useRef(new Map<string, string | undefined>());
+	const leads = useRef(new Map<string, { leadId?: string; checkedId?: string }>());
 	if (!open) leads.current.clear();
-	else if (!leads.current.has(shownHarness)) leads.current.set(shownHarness, leadNow);
-	const leadId = leads.current.get(shownHarness);
+	else if (modelState === "ready" && !leads.current.has(shownHarness)) leads.current.set(shownHarness, { leadId: leadNow, checkedId });
+	const opening = leads.current.get(shownHarness);
+	const leadId = opening?.leadId;
 	const leadRow = leadId
 		? shownModels.find((model) => model.id && (model.id === leadId || model.sendId === leadId || Boolean(model.aliases?.includes(leadId))))
 		: undefined;
-	const browseRows: PickerRow[] = open && settable
+	const browseRows: PickerRow[] = open && modelState === "ready"
 		? (leadRow ? [leadRow, ...shownModels.filter((model) => model !== leadRow)] : shownModels)
 			.map((model) => ({ id: `${shownHarness} ${model.id}`, label: model.label, harness: shownHarness, model }))
 		: [];
+	const showGroupHeadings = new Set(browseRows.map((row) => row.model?.group || "")).size > 1;
 	// Rows are memoized, so a keystroke only renders the ones that appear or change.
 	const pickRef = useRef<(event: Event, harness: string, id: string) => void>(() => {});
 	pickRef.current = (event, harness, id) => { stayOpen(event); pickModel(harness, id); };
@@ -555,12 +632,12 @@ export function AgentModelPicker({
 		return false;
 	};
 	const pendingCompactKind = autoCompactKind(pending?.harness, pending?.model, terminal);
-	// Only while there is nothing to show yet: a reload after a pick keeps the rows in place.
-	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
-	// Two or more accounts for this agent: the bottom row gets the account switcher.
-	const showAccount = Boolean(agentSwitch.account && !pending && agentSwitch.account.options.length > 1);
+	// The bottom row names the account in use, even when it is the only one or is no longer listed.
+	const account = pending ? agentSwitch.pendingAccount : agentSwitch.account;
+	const showAccount = Boolean(account && (account.value || account.options.length > 1));
 	// With two or more accounts the chip's logo carries a dot in the color of the account in use.
-	const chipAccount = showAccount && !terminal ? agentSwitch.account?.options.find((option) => option.id === agentSwitch.account?.value) : undefined;
+	const chipAccount = showAccount && !terminal && (account?.options.length ?? 0) > 1 ? account?.options.find((option) => option.id === account.value) : undefined;
+	const chipLogo = chipAccount && <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />;
 	// A setting changed in the menu is a choice too, so closing after it is not an abandon.
 	// It is not a model change.
 	const withPick = (toggle: ((next: boolean) => void) | undefined) => toggle && ((next: boolean) => {
@@ -569,7 +646,7 @@ export function AgentModelPicker({
 	});
 	const pickAccount = (id: string) => {
 		markModelPick();
-		agentSwitch.account?.onPick(id);
+		account?.onPick(id);
 	};
 
 	// The chosen agent's settings, under its models and kept in view while they scroll.
@@ -582,28 +659,62 @@ export function AgentModelPicker({
 		) : null,
 		// Ultracode lives in the effort's side menu, so it opens for Ultracode alone when there are no levels
 		// to pick (a starting agent's), and Ultracode stays reachable.
-		settable && !waiting && (source.efforts.length > 0 || source.ultracode !== undefined) ? (
+		settable && !waiting && (source.efforts.length > 0 || (source.effort && source.effort !== "default") || source.ultracode !== undefined) ? (
 			<OptionMenuSub key="effort" closeOnSelect>
-				<OptionMenuSubTrigger label={t("agentSwitch.effort")} value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? t("agentSwitch.defaultModel")} />
+				<OptionMenuSubTrigger
+					label={t("agentSwitch.effort")}
+					value={source.efforts.find((choice) => choice.value === source.effort)?.label ?? (source.effort ? formatEffortLabel(source.effort, t) : t("agentSwitch.defaultModel"))}
+				/>
 				<OptionMenuSubContent align="end" sideOffset={10} className={SUB_CLASS}>
-					{source.efforts.map((choice) => (
-						<OptionMenuItem
-							key={choice.value}
-							active={choice.value === source.effort}
-							radio
-							disabled={!source.onPickEffort}
-							onSelect={() => {
+					{source.unverifiedEfforts ? (
+						<EffortMenuItems
+							value={!source.effort || source.effort === "default" ? "" : source.effort}
+							choices={source.efforts}
+							defaultValue=""
+							availability={source.onPickEffort ? "supported" : "unknown"}
+							unverified
+							agentId={shownHarness}
+							compact
+							onChange={(value) => {
 								markModelPick();
 								// Remembered in every chat, so a switch to this agent starts at it next time.
-								if (source.onPickEffort) rememberLastEffort(shownHarness, choice.value);
-								if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
+								if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, value);
+								if (value !== source.effort) source.onPickEffort?.(value);
 							}}
-							className="text-xs text-foreground"
-						>
-							{/* On its own span: the row's highlight would otherwise be clipped to the text. */}
-							<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
-						</OptionMenuItem>
-					))}
+						/>
+					) : (
+						<>
+							{source.efforts.map((choice) => (
+								<OptionMenuItem
+									key={choice.value}
+									active={choice.value === source.effort}
+									radio
+									disabled={!source.onPickEffort}
+									onSelect={() => {
+										markModelPick();
+										// Remembered in every chat, so a switch to this agent starts at it next time.
+										if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
+										if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
+									}}
+									className="text-xs text-foreground"
+								>
+									{/* On its own span: the row's highlight would otherwise be clipped to the text. */}
+									<span className={isUltraEffort(choice.value) ? "ultra-text" : undefined}>{choice.label}</span>
+								</OptionMenuItem>
+							))}
+							{source.onClearEffort ? (
+								<OptionMenuItem
+									className="text-xs text-foreground"
+									onSelect={() => {
+										markModelPick();
+										source.onClearEffort?.();
+									}}
+								>
+									{t("settings.models.clearEffort")}
+								</OptionMenuItem>
+							) : null}
+						</>
+					)}
 					{/* Claude Code's Ultracode works at any level, so it is a switch under them, not one of them. */}
 					{source.ultracode !== undefined ? (
 						<>
@@ -648,9 +759,9 @@ export function AgentModelPicker({
 	// Fast mode and auto-compact share one row. Fast mode shows only where the model offers it; auto-compact is always there, shown off and disabled where the agent lacks it.
 	const showToggles = settable && !waiting && (!modelsProblem || source.fast !== undefined || source.thinking !== undefined);
 	const notOffered = t("agentSwitch.notOffered");
-	// The account sits at the start of the bottom row, after fast mode; one account has nothing to switch to.
-	const accountSwitch = showAccount && !terminal && agentSwitch.account
-		? <AccountSwitcher provider={shownHarness} account={{ ...agentSwitch.account, onPick: pickAccount }} />
+	// The account sits at the start of the bottom row, after fast mode.
+	const accountSwitch = showAccount && !terminal && account
+		? <AccountSwitcher provider={shownHarness} account={{ ...account, onPick: pickAccount }} onAdd={() => { management.requestAgentSetup(shownHarness); setOpen(false); }} />
 		: null;
 	const settingsGroups = [
 		// As much room under the effort row as over it, so its hover shade sits evenly between the lines.
@@ -681,43 +792,100 @@ export function AgentModelPicker({
 		? settingsGroups.map((group, index) => <div key={index} className="-mx-(--space-1) border-t border-border px-(--space-1) pt-1">{group}</div>)
 		: undefined;
 
+	const catalogBusy = modelsProblem && shownCatalogQuery.fetchStatus !== "idle";
+	const catalogStatus = modelState === "loading" ? (
+		<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
+			<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
+			<span role="status">{t("settings.models.loading")}</span>
+		</OptionMenuItem>
+	) : modelsProblem ? (
+		<>
+			<OptionMenuItem disabled className="items-start gap-2 text-xs text-muted-foreground">
+				<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0 text-destructive" />
+				<span role="status" className="min-w-0 max-w-72 whitespace-normal break-words">
+					{problem ? t("agentSwitch.modelsUnavailable", { agent: agentLabel(shownHarness), error: problem }) : t("settings.models.loadFailed")}
+				</span>
+			</OptionMenuItem>
+			<OptionMenuItem
+				disabled={catalogBusy}
+				onClick={(event) => event.stopPropagation()}
+				onSelect={(event) => {
+					event.preventDefault();
+					// Discovery can return an empty catalog with a refresh error. Retry
+					// the displayed query so it resolves the same account binding.
+					void shownCatalogQuery.refetch({ cancelRefetch: false });
+				}}
+			>
+				{catalogBusy && <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />}
+				{t("newTask.modelNotice.retry")}
+			</OptionMenuItem>
+		</>
+	) : null;
+
 	return (
 		// Not modal, so one click on the composer both closes the menu and focuses it.
 		<OptionMenu open={open} onOpenChange={setOpen} modal={false}>
 			<OptionMenuTrigger variant="ghost"
 				ref={management.triggerRef}
 				disabled={disabled && agentSwitch.disabled}
+				lockedReason={lockedReason}
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
-				aria-label={terminal ? t("agentSwitch.terminalAgent") : t("agentSwitch.pickerLabel")}
-				title={title ?? (terminal ? t("agentSwitch.switchAnother") : pickerShortcut ? `${t("agentSwitch.pickerLabel")} (${pickerShortcut})` : t("agentSwitch.pickerLabel"))}
+				aria-label={terminal
+					? t("agentSwitch.terminalAgent")
+					: hasActivePendingContrast && activeSummary
+						? t("agentSwitch.activeVsPendingTitle", { active: activeSummary, pending: pendingSummary })
+						: pickerLabel}
+				aria-description={!terminal && !hasActivePendingContrast ? [shownModel, shownEffort].filter(Boolean).join(", ") : undefined}
+				title={title ?? (terminal
+					? t("agentSwitch.switchAnother")
+					: hasActivePendingContrast && activeSummary
+						? t("agentSwitch.activeVsPendingTitle", { active: activeSummary, pending: pendingSummary })
+						: pickerShortcut ? `${pickerLabel} (${pickerShortcut})` : pickerLabel)}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
-				data-shortcut-target={terminal ? undefined : "model-picker"}
-				data-telemetry-id={terminal ? undefined : "composer.model_picker"}
+				data-shortcut-target={composer ? "model-picker" : undefined}
+				data-telemetry-id={composer ? "composer.model_picker" : undefined}
 			>
-				{chipAccount ? <ProviderMarkWithAccount provider={shownHarness} name={chipAccount.name} email={chipAccount.email} color={chipAccount.color} letters={chipAccount.letters} />
-					: <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
-				{loadingModels && !savedLabel && !pending && !terminal ? (
-					<span className="flex items-center gap-1.5 text-muted-foreground">
-						<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
-						{t("settings.models.loading")}
-					</span>
-				) : <>
-				<span className={cn("min-w-0 max-w-[28ch] truncate", shownUltra && !terminal ? "ultra-text" : undefined)}>
-					{terminal ? agentLabel(currentHarness) : shownModel}
-				</span>
-				{terminal ? <ChevronRight aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-muted-foreground" /> : (
+				{hasActivePendingContrast && activeSummary ? (
 					<>
-						{shownFast ? <Zap aria-label={t("agentSwitch.fastMode")} className="size-icon-xs shrink-0 fill-current" /> : null}
-						{shownThinking ? <Brain aria-label={t("agentSwitch.thinking")} className="size-icon-xs shrink-0" /> : null}
+						<ProviderMark provider={runningTurnInfo!.harness} className="size-icon-sm shrink-0" />
+						<span className="min-w-0 max-w-[14ch] truncate text-muted-foreground">
+							{activeSummary}
+						</span>
+						<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
+						{pending ? chipLogo ?? <ProviderMark provider={shownHarness} className="size-icon-sm shrink-0" /> : null}
+						<span className={cn("min-w-0 max-w-[16ch] truncate text-foreground", shownUltra ? "ultra-text" : undefined)}>
+							{shownModel}
+						</span>
 						{shownEffort ? <span className={cn("shrink-0", ultraEffort ? "ultra-text" : "text-muted-foreground")}>{shownEffort}</span> : null}
-						{/* Ultracode is named after the effort it runs at, in the ultra colours. */}
-						{shownUltracode ? <span className="shrink-0 ultra-text">{t("agentSwitch.ultracode")}</span> : null}
-						{mark}
+						<span className="shrink-0 text-caption font-medium text-caution">{t("agentSwitch.pendingModel")}</span>
+					</>
+				) : (
+					<>
+						{chipLogo ?? <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
+						{loadingModels && !savedLabel && !pending && !terminal ? (
+							<span className="flex items-center gap-1.5 text-muted-foreground">
+								<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
+								{t("settings.models.loading")}
+							</span>
+						) : <>
+						<span data-composer-model="" className={cn("min-w-0 max-w-[28ch] truncate", shownUltra && !terminal ? "ultra-text" : undefined)}>
+							{terminal ? agentLabel(currentHarness) : shownModel}
+						</span>
+						{terminal ? <ChevronRight aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-muted-foreground" /> : (
+							<>
+								{shownFast ? <Zap aria-label={t("agentSwitch.fastMode")} className="size-icon-xs shrink-0 fill-current" /> : null}
+								{shownThinking ? <Brain aria-label={t("agentSwitch.thinking")} className="size-icon-xs shrink-0" /> : null}
+								{shownEffort ? <span data-composer-label="" className={cn("shrink-0", ultraEffort ? "ultra-text" : "text-muted-foreground")}>{shownEffort}</span> : null}
+								{/* Ultracode is named after the effort it runs at, in the ultra colours. */}
+								{shownUltracode ? <span data-composer-label="" className="shrink-0 ultra-text">{t("agentSwitch.ultracode")}</span> : null}
+								{mark}
+							</>
+						)}
+						</>}
 					</>
 				)}
-				</>}
 			</OptionMenuTrigger>
 			{/* Pinned to the trigger's left edge, which stays put while its label changes width.
 			    The menu sizes to its content: the model list is capped at a few rows, so a long
@@ -725,7 +893,7 @@ export function AgentModelPicker({
 			    the settings under the list outgrow the shared select-menu cap, which squeezed the
 			    list to two rows, so the menu is capped by the room beside the trigger instead. A
 			    window too short for it still shrinks the list, which then scrolls. */}
-			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
+			<OptionMenuContent align={agentSwitch.menuAlign ?? "start"} side={terminal ? "right" : "top"} steady
 				className="w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
 				onKeyDown={(event) => {
 					if (
@@ -747,9 +915,11 @@ export function AgentModelPicker({
 					models={searchRows}
 					browse={browseRows}
 					browseKey={shownHarness}
-					selectedId={source.modelId === undefined ? undefined : `${shownHarness} ${source.modelId}`}
+					selectedId={checkedId === undefined ? undefined : `${shownHarness} ${checkedId}`}
+					openingId={opening?.checkedId === undefined ? "" : `${shownHarness} ${opening.checkedId}`}
 					searchable
 					searchPlaceholder={t("agentSwitch.search")}
+					emptyContent={catalogStatus}
 					rows={VISIBLE_MODEL_ROWS}
 					className="max-h-none"
 					header={(
@@ -764,6 +934,7 @@ export function AgentModelPicker({
 					)}
 					footer={settingsFooter}
 					pickable={searchPickable}
+					getModelId={(row) => row.model?.id}
 					leads={namesSetupAgent}
 					onBrowseStep={stepAgent}
 				>
@@ -773,7 +944,7 @@ export function AgentModelPicker({
 							agent={row.harness}
 							label={row.label}
 							reason={row.setup}
-							action={setupAction(row.setup)}
+							action={canStartSessions(row.harness) ? setupAction(row.setup) : undefined}
 							optionId={optionID?.(row.id)}
 							searchActive={row.id === searchActiveID}
 							divided={index > 0 && matches[index - 1]?.setup === undefined}
@@ -792,13 +963,13 @@ export function AgentModelPicker({
 									index > 0 && "-mx-(--space-1) mt-1.5 border-t border-border/60 px-[calc(var(--space-1)+0.5rem)] pt-2.5",
 								)}>
 									<ProviderMark provider={row.harness} className="size-3" />
-									{agentLabel(row.harness)}
+									{agents.find((agent) => agent.id === row.harness)?.label}
 								</OptionMenuLabel>
 							) : null}
 							<SearchRow
 								row={row}
 								optionId={optionID?.(row.id)}
-								active={row.harness === shownHarness && row.model.id === source.modelId}
+								active={row.harness === shownHarness && row.model.id === checkedId}
 								searchActive={row.id === searchActiveID}
 								disabled={!searchPickable(row)}
 								onPick={pickFromSearch}
@@ -811,10 +982,9 @@ export function AgentModelPicker({
 									{matches.map((row, index, listed) => {
 										const model = row.model;
 										if (!model) return null;
-										const active = model.id === source.modelId;
-										// The model listed first sits above the group headings; the rest keep theirs.
+										const active = model.id === checkedId;
 										const previous = listed[index - 1];
-										const heading = model.group && model !== leadRow && (previous?.model === leadRow || model.group !== previous?.model?.group);
+										const heading = showGroupHeadings && model.group && model !== leadRow && model.group !== previous?.model?.group;
 										return (
 											<Fragment key={row.id}>
 												{heading ? (
@@ -823,11 +993,11 @@ export function AgentModelPicker({
 												<OptionMenuItem
 													active={active}
 													radio
-													disabled={!source.onPickModel || !usable(shownHarness) || Boolean(model.unavailableReason)}
+													disabled={!source.onPickModel || !searchPickable(row)}
 													// A pick closes the menu, as a search match does; a terminal's stays open for its Switch button.
 													onSelect={(event) => {
 														stayOpen(event);
-														if (!active) pickModel(shownHarness, model.id);
+														if (model.id !== source.modelId) pickModel(shownHarness, model.id);
 													}}
 													className="text-xs text-foreground"
 												>
@@ -837,23 +1007,25 @@ export function AgentModelPicker({
 															<span className="block whitespace-normal text-caption text-muted-foreground">{model.unavailableReason}</span>
 														</span>
 													) : <span className="min-w-0 truncate">{model.label}</span>}
-													{model.hint ? <span className="ml-2 shrink-0 text-caption text-passive">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
+													{hasSameAgentPendingDiff && shownHarness === runningTurnInfo?.harness && model.id === runningTurnInfo.modelId ? (
+														<span className="ml-2 shrink-0 text-caption text-muted-foreground">{t("agentSwitch.activeModel")}</span>
+													) : hasSameAgentPendingDiff && active ? (
+														<span className="ml-2 shrink-0 text-caption text-caution">{t("agentSwitch.pendingModel")}</span>
+													) : model.hint ? (
+														<span className="ml-2 shrink-0 text-caption text-passive">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span>
+													) : null}
+													{active ? <Check aria-hidden="true" className="ml-auto size-icon-sm shrink-0" /> : null}
 												</OptionMenuItem>
 											</Fragment>
 										);
 									})}
 								</div>
 							) : null}
-							{!settable ? (
-								<p className="px-2 py-1.5 text-xs text-muted-foreground">{t("agentSwitch.switchAnother")}</p>
+							{modelState === "empty" ? (
+								<p role="status" className="px-2 py-1.5 text-xs text-muted-foreground">{t("settings.harness.models.empty")}</p>
 							) : null}
-							{modelsProblem ? (
-								<OptionMenuItem disabled className="items-start gap-2 text-xs text-muted-foreground">
-									<TriangleAlert aria-hidden="true" className="mt-0.5 size-icon-xs shrink-0 text-destructive" />
-									<span className="min-w-0 max-w-72 whitespace-normal break-words">
-										{t("agentSwitch.modelsUnavailable", { agent: agentLabel(shownHarness), error: modelsProblem })}
-									</span>
-								</OptionMenuItem>
+							{modelState === "switch" ? (
+								<p className="px-2 py-1.5 text-xs text-muted-foreground">{t("agentSwitch.switchAnother")}</p>
 							) : null}
 						</>
 					)}
@@ -993,42 +1165,60 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 }
 
 /** The account the next message runs on, as its chip in the menu's bottom row; the others open beside it. */
-function AccountSwitcher({ account, provider }: { account: AccountChoice; provider: string }) {
+function AccountSwitcher({ account, provider, onAdd }: { account: AccountChoice; provider: string; onAdd: () => void }) {
 	const { t } = useTranslation();
 	const chosen = account.options.find((option) => option.id === account.value);
 	// The label already reads "Name · email" when the account has both, so the email is added only where it is missing.
 	const extraEmail = (option: AccountChoice["options"][number]) => (option.email && !option.label.includes(option.email) ? option.email : undefined);
 	const chosenEmail = chosen ? extraEmail(chosen) : undefined;
+	const chosenLabel = chosen?.label ?? (account.value ? t("quickDetails.accountUnavailable") : undefined);
+	const switching = Boolean(account.switching);
+	const from = chosen && account.options.find((option) => option.id === account.switching?.fromId && option.id !== chosen.id);
+	const label = from ? `${from.label} → ${chosenLabel}` : chosenLabel;
+	const title = chosenEmail ? `${label} · ${chosenEmail}` : label;
 	return (
-		<OptionMenuSub closeOnSelect>
+		<OptionMenuSub closeOnSelect open={switching ? false : undefined}>
 			<OptionMenuSubTrigger
-				disabled={account.disabled}
-				aria-label={chosen ? `${t("settings.agentAccounts.sessionAccount")}: ${chosen.label}` : t("settings.agentAccounts.sessionAccount")}
-				title={chosenEmail ? `${chosen?.label} · ${chosenEmail}` : chosen?.label}
-				className={cn("h-7 w-auto shrink-0 justify-start gap-0.5 py-0 pr-1 pl-0.5", account.disabled && "opacity-50")}
+				disabled={switching}
+				aria-busy={switching || undefined}
+				aria-description={switching ? account.progress : undefined}
+				aria-label={label ? `${t("settings.agentAccounts.sessionAccount")}: ${label}` : t("settings.agentAccounts.sessionAccount")}
+				title={switching ? [title, account.progress].filter(Boolean).join(" · ") : title}
+				className="h-7 w-auto shrink-0 justify-start gap-0.5 py-0 pr-1 pl-0.5"
 			>
 				{/* Letters only: the row also holds fast mode and auto-compact. The name is in the tooltip and the side menu. */}
-				{chosen ? <AccountChip compact provider={provider} name={chosen.name} email={chosen.email} color={chosen.color} letters={chosen.letters} label={chosen.label} /> : null}
-				<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />
+				{from ? <>
+					<AccountChip compact provider={provider} name={from.name} email={from.email} color={from.color} letters={from.letters} label={from.label} />
+					<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
+				</> : null}
+				{chosen ? <AccountChip compact provider={provider} name={chosen.name} email={chosen.email} color={chosen.color} letters={chosen.letters} label={chosen.label} />
+					: <ProviderMark provider={provider} className="size-icon-sm" />}
+				{switching ? <Loader2 aria-hidden="true" className="ml-1 size-icon-sm shrink-0 animate-spin" />
+					: <ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-muted-foreground" />}
 			</OptionMenuSubTrigger>
-			<OptionMenuSubContent scrollable className={SUB_CLASS}>
-				<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
+			<OptionMenuSubContent scrollable className={cn(SUB_CLASS, "flex flex-col")}>
+				<div className="model-menu-scroll min-h-0 overflow-y-auto overscroll-contain">
+					{account.progress ? <p role="status" className="px-2 py-1 text-xs text-muted-foreground">{account.progress}</p> : null}
 					{account.options.map((option) => (
 						<OptionMenuItem
 							key={option.id}
 							active={option.id === account.value}
 							radio
-							disabled={option.disabled}
+							disabled={option.disabled || (account.disabled && option.id !== account.value)}
+							aria-description={option.id !== account.value && !option.disabled ? account.progress : undefined}
 							// Typeahead matches the account's name, not the badge letters before it.
 							textValue={option.label}
 							onSelect={() => { if (option.id !== account.value) account.onPick(option.id); }}
 							className="text-xs text-foreground"
 						>
 							<AccountChip provider={provider} name={option.name} email={option.email} color={option.color} letters={option.letters} label={option.label} className="max-w-44" />
+							{option.disabledReason ? <span className="text-muted-foreground">{option.disabledReason}</span> : null}
 							{extraEmail(option) ? <span className="min-w-0 truncate text-muted-foreground">{extraEmail(option)}</span> : null}
 						</OptionMenuItem>
 					))}
 				</div>
+				{account.options.length > 0 ? <div role="separator" className="-mx-(--space-1) my-1 shrink-0 border-t border-border" /> : null}
+				<OptionMenuItem onSelect={onAdd} className="shrink-0"><span className="text-xs">{t("settings.codexAccounts.add")}</span></OptionMenuItem>
 			</OptionMenuSubContent>
 		</OptionMenuSub>
 	);
@@ -1209,7 +1399,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 	agent: string;
 	label: string;
 	reason: string;
-	action: string;
+	action?: string;
 	optionId?: string;
 	searchActive: boolean;
 	divided: boolean;
@@ -1221,6 +1411,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 				id={optionId}
 				searchActive={searchActive}
 				textValue={label}
+				disabled={!action}
 				onSelect={() => onSetup(agent)}
 				className="text-xs text-foreground"
 			>
@@ -1229,7 +1420,7 @@ function SetupRow({ agent, label, reason, action, optionId, searchActive, divide
 					<span className="truncate font-medium">{label}</span>
 					<span className="truncate text-label text-muted-foreground">{reason}</span>
 				</span>
-				<span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-caption font-medium">{action}</span>
+				{action ? <span className="shrink-0 rounded-md bg-interactive-active px-2 py-1 text-caption font-medium">{action}</span> : null}
 			</OptionMenuItem>
 		</div>
 	);
@@ -1256,6 +1447,7 @@ const SearchRow = memo(function SearchRow({ row, optionId, active, searchActive,
 			className="pl-[26px] text-xs text-foreground"
 		>
 			<span className={cn("min-w-0 truncate", row.model.unavailableReason && "text-muted-foreground")} title={row.model.unavailableReason}>{row.model.label}</span>
+			{active ? <Check aria-hidden="true" className="ml-auto size-icon-sm shrink-0" /> : null}
 			{/* Drawn as the group's heading; read with the row, so a match names its agent. */}
 			<span className="sr-only">{t("agentSwitch.favoriteAgent", { agent: agentLabel(row.harness) })}</span>
 		</OptionMenuItem>
@@ -1291,6 +1483,67 @@ export function ComposerErrorNotice(
 				{action}
 			</div>
 			<DismissButton label={dismissLabel ?? t("agentSwitch.dismiss")} onClick={onDismiss} />
+		</div>
+	);
+}
+
+/** Shows the active running model vs pending next model with explicit switch-and-continue controls. */
+export function PendingModelSwitchNotice({
+	activeLabel,
+	pendingLabel,
+	queuedCount,
+	pending,
+	blockedReason,
+	onSwitchAndContinue,
+	onCancelPending,
+}: {
+	activeLabel: string;
+	pendingLabel: string;
+	queuedCount: number;
+	pending?: boolean;
+	blockedReason?: string;
+	onSwitchAndContinue: () => void;
+	onCancelPending: () => void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<div
+			role="status"
+			data-pending-model-switch
+			data-composer-notice
+			className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-t-(--radius-chat-composer) border-b border-border bg-surface px-3 py-1.5 text-xs"
+		>
+			<div className="min-w-0 flex-1">
+				<p className="truncate font-medium text-foreground">
+					{t("agentSwitch.pendingBarSummary", { active: activeLabel, pending: pendingLabel })}
+				</p>
+				{blockedReason ? (
+					<p className="truncate text-caption text-warning">{blockedReason}</p>
+				) : queuedCount > 0 ? (
+					<p className="truncate text-caption text-muted-foreground">
+						{t("agentSwitch.preservedQueueHint", { count: queuedCount })}
+					</p>
+				) : null}
+			</div>
+			<div className="flex shrink-0 items-center gap-1.5">
+				<Button
+					type="button"
+					variant="secondary"
+					size="sm"
+					disabled={pending}
+					onClick={onCancelPending}
+				>
+					{t("agentSwitch.cancelPending")}
+				</Button>
+				<Button
+					type="button"
+					size="sm"
+					disabled={pending || Boolean(blockedReason)}
+					onClick={onSwitchAndContinue}
+				>
+					{pending ? t("agentSwitch.switchingAndContinuing") : t("agentSwitch.switchAndContinue")}
+				</Button>
+			</div>
 		</div>
 	);
 }

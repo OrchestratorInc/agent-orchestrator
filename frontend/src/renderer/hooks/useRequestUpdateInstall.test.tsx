@@ -27,13 +27,17 @@ const session = (mode: "chat" | "tui") => ({
 	status: "working",
 });
 
-function renderTrigger(seed?: unknown, configure?: (client: QueryClient) => void) {
+function renderTrigger(
+	seed?: unknown,
+	configure?: (client: QueryClient) => void,
+	onPendingChange?: (pending: boolean) => void,
+) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	if (seed !== undefined) { client.setQueryData(workspaceQueryOptions.queryKey, seed); fetchWorkspaces.mockResolvedValue(seed); }
 	configure?.(client);
 	let trigger: () => void = () => undefined;
 	function Probe() {
-		trigger = useRequestUpdateInstall();
+		trigger = useRequestUpdateInstall(onPendingChange);
 		return null;
 	}
 	const wrapper = ({ children }: { children: ReactNode }) => (
@@ -149,4 +153,15 @@ it("installs when a previously risky worker has finished", async () => {
 	await trigger();
 	expect(install).toHaveBeenCalledTimes(1);
 	expect(openPrompt).not.toHaveBeenCalled();
+});
+
+it("reports pending state while a direct install is in flight", async () => {
+	let finishInstall!: () => void;
+	install.mockReturnValue(new Promise<void>((resolve) => { finishInstall = resolve; }));
+	const states: boolean[] = [];
+	const trigger = renderTrigger([], undefined, (next) => states.push(next));
+	await trigger();
+	expect(states).toEqual([true]);
+	await act(async () => { finishInstall(); await Promise.resolve(); });
+	expect(states).toEqual([true, false]);
 });

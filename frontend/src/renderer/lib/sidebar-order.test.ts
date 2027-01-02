@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "./sidebar-order";
+import { buildSidebarSessionOrder, coverGroupOrder, dropZoneAt, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, folderDropZones, orderGroupSessions, pinnedFirst, placeInGroupOrder, pruneGroupOrder, sessionDropZones, slotAmong, splitGroupOrder } from "./sidebar-order";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
 	return {
@@ -64,26 +64,15 @@ describe("buildSidebarSessionOrder with pins", () => {
 		expect(order.map((entry) => entry.sessionId)).toEqual(["alpha-pin", "alpha-1", "bravo-pin", "bravo-1"]);
 	});
 
-	it("walks the flat or folder view's published order and skips rows it hides", () => {
+	it("walks the flat list's published order and skips rows it does not list", () => {
 		const project = (id: string, sessions: WorkspaceSession[]): WorkspaceSummary => ({ id, name: id, path: `/${id}`, sessions });
 		const order = buildSidebarSessionOrder({
 			workspaces: [project("alpha", [row("alpha-1"), row("alpha-2")]), project("bravo", [row("bravo-1")])],
 			projectOrder: ["alpha", "bravo"],
-			// "alpha-2" sits in a collapsed folder, so the view does not list it.
+			// "alpha-2" is not on the list yet.
 			sessionOrders: { [FLAT_SESSION_ORDER_KEY]: ["bravo-1", "alpha-1"] },
 		});
 		expect(order.map((entry) => [entry.sessionId, entry.projectId])).toEqual([["bravo-1", "bravo"], ["alpha-1", "alpha"]]);
-	});
-
-	it("adds the rows a flat or folder view hides after the shown ones when asked, for the attention jumps", () => {
-		const project = (id: string, sessions: WorkspaceSession[]): WorkspaceSummary => ({ id, name: id, path: `/${id}`, sessions });
-		const order = buildSidebarSessionOrder({
-			workspaces: [project("alpha", [row("alpha-1"), row("alpha-2")]), project("bravo", [row("bravo-1")])],
-			projectOrder: ["alpha", "bravo"],
-			sessionOrders: { [FLAT_SESSION_ORDER_KEY]: ["bravo-1", "alpha-1"] },
-			includeHidden: true,
-		});
-		expect(order.map((entry) => entry.sessionId)).toEqual(["bravo-1", "alpha-1", "alpha-2"]);
 	});
 });
 
@@ -94,5 +83,43 @@ describe("pinnedFirst", () => {
 
 	it("ignores pins for items that are not listed", () => {
 		expect(pinnedFirst(["a", "b"], (id) => id, ["gone"])).toEqual(["a", "b"]);
+	});
+});
+
+it("places a row beside one whose pin is still saving, and keeps that one's old slot for a refused save", () => {
+	const saved = { pinned: ["old-pin"], rest: ["a", "saving", "b"] };
+	const covered = coverGroupOrder(saved, { pinned: ["saving", "old-pin"], rest: ["a", "b"] });
+	expect(placeInGroupOrder(covered, { key: "old-pin", pinned: true, id: "saving", edge: "before" })).toEqual({ pinned: ["old-pin", "saving"], rest: ["a", "saving", "b"] });
+});
+
+it("puts a refused session back beside a neighbour that is still in its folder", () => {
+	expect(slotAmong(["a", "x", "b"], "x", () => true)).toEqual({ id: "a", edge: "after" });
+	expect(slotAmong(["a", "x", "b"], "x", (key) => key !== "a")).toEqual({ id: "b", edge: "before" });
+});
+
+describe("drop zones", () => {
+	// Pinned (closed), an open folder with two sessions, an empty folder, then one loose session.
+	const boxes: Record<string, { top: number; bottom: number }> = {
+		pinned: { top: 0, bottom: 32 },
+		bugs: { top: 34, bottom: 134 }, a: { top: 68, bottom: 100 }, b: { top: 102, bottom: 134 },
+		empty: { top: 136, bottom: 192 },
+		loose: { top: 194, bottom: 226 },
+	};
+	const boxOf = (id: string) => boxes[id];
+
+	it("files a session on a folder's own row and places it between rows, at the end of the group it points at", () => {
+		const zones = sessionDropZones([{ id: "pinned", keys: ["hidden"] }, { id: "bugs", keys: ["a", "b"] }, { id: "empty", keys: [] }, { id: "root", keys: ["loose"] }], "root", boxOf);
+		const over = (y: number) => dropZoneAt(zones, y)?.over;
+		expect([10, 50, 70, 95, 110, 130, 150, 185, 200, 220, 400].map(over)).toEqual(["pinned", "bugs", "a", "b", "b", "end:bugs", "empty", "empty", "loose", "end:root", "end:root"]);
+	});
+
+	it("takes a session out of its folder below the last one when no session is loose", () => {
+		const zones = sessionDropZones([{ id: "bugs", keys: ["a", "b"] }, { id: "root", keys: [] }], "root", boxOf);
+		expect([130, 140].map((y) => dropZoneAt(zones, y)?.over)).toEqual(["end:bugs", "root"]);
+	});
+
+	it("moves a folder only among the folders, by the middle of each with its sessions", () => {
+		const zones = folderDropZones(["bugs", "empty"], "root", boxOf);
+		expect([40, 100, 180, 220].map((y) => dropZoneAt(zones, y)?.over)).toEqual(["bugs", "empty", "end:root", "end:root"]);
 	});
 });

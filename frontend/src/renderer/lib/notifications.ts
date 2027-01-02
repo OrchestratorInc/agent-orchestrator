@@ -5,6 +5,8 @@ import { aoBridge } from "./bridge";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { captureRendererEvent } from "./telemetry";
+import { notificationsRevampEnabled } from "./notifications-revamp";
+import { useUiStore } from "../stores/ui-store";
 
 export type NotificationDTO = components["schemas"]["NotificationResponse"];
 export type NotificationsPage = components["schemas"]["ListNotificationsResponse"];
@@ -37,6 +39,9 @@ type LiveNotificationEvent =
 	| { kind: "resolved"; notification: NotificationDTO }
 	| { kind: "deleted"; notification: NotificationDTO }
 	| { kind: "cleared"; clear: NotificationClear };
+
+/** A notification the daemon took away: every one (`cleared`) or one by id (`deleted`). */
+export type RemovedNotification = { kind: "cleared" } | { kind: "deleted"; id: string };
 
 const latestClearGeneration = new WeakMap<QueryClient, { epoch: string; sequence: number }>();
 const clearedNotificationSnapshots = new WeakMap<QueryClient, NotificationsCache>();
@@ -142,7 +147,8 @@ function mergeRecentNotification(queryClient: QueryClient, notification: Notific
 
 /**
  * AO resolved the issue behind a notification. Update the row in unread/all
- * caches; the seen state is a separate axis and is deliberately left untouched.
+ * caches. Resolving also reads it on the daemon, so the unread count follows
+ * the row's new status.
  */
 export function applyResolvedNotification(queryClient: QueryClient, notification: NotificationDTO): boolean {
 	let foundInEveryCache = true;
@@ -154,11 +160,13 @@ export function applyResolvedNotification(queryClient: QueryClient, notification
 			if (!existing) return current;
 			found = true;
 			const unresolvedDelta = Number(isUnresolved(notification)) - Number(isUnresolved(existing));
+			const unreadDelta = Number(notification.status === "unread") - Number(existing.status === "unread");
 			return {
 				...current,
 				pages: current.pages.map((page) => ({
 					...page,
 					notifications: page.notifications.map((item) => (item.id === notification.id ? notification : item)),
+					unreadCount: Math.max(0, page.unreadCount + unreadDelta),
 					unresolvedCount: Math.max(0, page.unresolvedCount + unresolvedDelta),
 				})),
 			};
@@ -475,39 +483,29 @@ export function keepLatestNotificationsPage(
 }
 
 /**
- * Whether the user can already see a `needs_input` prompt. Main still plays
- * the sound for it (an agent asking is worth hearing even mid-glance) but
- * skips the toast, which would only repeat what is on screen.
- *
- * "Can see it" takes three things: the agent's terminal for that session is
- * the one on screen, this window is visible, and this window has focus.
- *
- * Each check covers a way "looks visible" lies. Visibility alone is not enough
- * — on Windows and Linux an unfocused or fully covered Electron window still
- * reports `visibilityState === "visible"`. The route alone is not enough
- * either: the session pane renders one terminal at a time, so an open shell or
- * reviewer tab hides the agent while the URL still names that session. The
- * caller resolves that, passing the session only while its agent pane shows.
- *
- * Only `needs_input` counts. PR outcomes (`ready_to_merge`, `pr_merged`,
- * `pr_closed_unmerged`) are not visible in the terminal pane, so they still
- * deserve a toast even for the session in the foreground.
+ * Whether the person already has this notification's session open, so main
+ * skips its toast: the session is on screen, this window is visible, and this
+ * window has focus. Visibility alone is not enough: on Windows and Linux an
+ * unfocused or covered Electron window still reports "visible".
  */
-function isWatchingNeedsInputSession(
+function isWatchingSession(
 	notification: NotificationDTO,
-	visibleAgentSessionId: string | undefined,
+	isSessionOpen: (sessionId: string) => boolean,
 ): boolean {
-	if (notification.type !== "needs_input") return false;
-	if (!notification.sessionId || notification.sessionId !== visibleAgentSessionId) return false;
+	if (!notification.sessionId || !isSessionOpen(notification.sessionId)) return false;
 	return document.visibilityState === "visible" && document.hasFocus();
 }
 
 export function createNotificationsTransport(
 	queryClient: QueryClient,
-	/** The session whose agent terminal is currently on screen, if any. */
-	getVisibleAgentSessionId: () => string | undefined = () => undefined,
+	/** Whether this session is the one open on screen. */
+	isSessionOpen: (sessionId: string) => boolean = () => false,
 	/** Whether the person's notification preferences let this one alert. */
 	shouldAlert: (notification: NotificationDTO) => boolean = () => true,
+	/** Called once per notification that arrives live, after the OS has been told about it. */
+	onArrived?: (notification: NotificationDTO, watched: boolean) => void,
+	/** Called when the daemon clears every notification or deletes one, from this window or elsewhere. */
+	onRemoved?: (removed: RemovedNotification) => void,
 ) {
 	return {
 		connect() {
@@ -524,13 +522,15 @@ export function createNotificationsTransport(
 				| undefined;
 			let pendingLiveEvents: Promise<void> | undefined;
 
+			const stillUnread = (id: string) => getCachedNotifications(queryClient.getQueryData<NotificationsCache>(unreadNotificationsQueryKey))
+				.some((item) => item.id === id);
 			const applyLiveNotificationEvent = (event: LiveNotificationEvent): Promise<void> | void => {
 				if (event.kind === "cleared") {
 					return queryClient
 						.cancelQueries({ queryKey: ["notifications", "history"] }, { revert: false })
 						.catch(() => undefined)
 						.then(() => {
-							applyNotificationsCleared(queryClient, event.clear);
+							if (applyNotificationsCleared(queryClient, event.clear)) onRemoved?.({ kind: "cleared" });
 						});
 				}
 				if (event.kind === "deleted") {
@@ -539,6 +539,7 @@ export function createNotificationsTransport(
 						.catch(() => undefined)
 						.then(() => {
 							applyNotificationDeleted(queryClient, event.notification);
+							onRemoved?.({ kind: "deleted", id: event.notification.id });
 						});
 				}
 				if (event.kind === "resolved") {
@@ -557,19 +558,23 @@ export function createNotificationsTransport(
 						body: event.notification.body || undefined,
 						type,
 						watched: event.watched,
+						alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
 					}).then((shown) => {
 						// The daemon sends the in_app and mobile_push events; the OS
 						// toast is only known here.
 						if (shown?.toasted || shown?.heldOut) {
 							void captureRendererEvent("ao.notifications.sent", { type, channel: "desktop_os", notification_id: id, held_out: shown.heldOut });
 						}
-					}, () => undefined);
+						if (stillUnread(id)) onArrived?.(event.notification, event.watched || shown?.toasted === true);
+					}, () => {
+						if (stillUnread(id)) onArrived?.(event.notification, event.watched);
+					});
 				}
 			};
 
 			const enqueueLiveNotificationEvent = (event: LiveNotificationEvent): Promise<void> | undefined => {
 				if (!pendingLiveEvents && event.kind !== "cleared" && event.kind !== "deleted") {
-					applyLiveNotificationEvent(event);
+					void applyLiveNotificationEvent(event);
 					return undefined;
 				}
 				const applied = (pendingLiveEvents ?? Promise.resolve()).then(
@@ -596,7 +601,7 @@ export function createNotificationsTransport(
 					if (event.kind === "cleared" || event.kind === "deleted") snapshotRefresh.dirty = true;
 					return;
 				}
-				enqueueLiveNotificationEvent(event);
+				void enqueueLiveNotificationEvent(event);
 			};
 
 			const invalidateNotifications = (): Promise<void> => {
@@ -619,7 +624,7 @@ export function createNotificationsTransport(
 					try {
 						if (snapshotRefresh !== refresh) return;
 						snapshotRefresh = undefined;
-						for (const event of refresh.events) enqueueLiveNotificationEvent(event);
+						for (const event of refresh.events) void enqueueLiveNotificationEvent(event);
 						await pendingLiveEvents;
 						if (refresh.dirty) await invalidateNotifications();
 					} finally {
@@ -661,7 +666,7 @@ export function createNotificationsTransport(
 					source = new EventSource(`${eventStreamBaseUrl(baseUrl)}/api/v1/notifications/stream`);
 					source.onopen = () => {
 						retries = 0;
-						invalidateNotifications();
+						void invalidateNotifications();
 					};
 					source.onerror = () => {
 						if (source?.readyState === EVENTSOURCE_CLOSED) scheduleRetry();
@@ -672,7 +677,7 @@ export function createNotificationsTransport(
 						receiveLiveNotificationEvent({
 							kind: "created",
 							notification,
-							watched: isWatchingNeedsInputSession(notification, getVisibleAgentSessionId()),
+							watched: isWatchingSession(notification, isSessionOpen),
 						});
 					});
 					// AO closed the underlying issue (the session got its input, the
@@ -704,11 +709,11 @@ export function createNotificationsTransport(
 
 			const removeDaemonListener = aoBridge.daemon.onStatus(() => {
 				connectSource();
-				invalidateNotifications();
+				void invalidateNotifications();
 			});
 			const removeBaseUrlListener = subscribeApiBaseUrl(() => {
 				connectSource();
-				invalidateNotifications();
+				void invalidateNotifications();
 			});
 			connectSource();
 

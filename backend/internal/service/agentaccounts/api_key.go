@@ -9,8 +9,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
-	"github.com/google/uuid"
-
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -89,8 +87,7 @@ func (s *Service) AddAPIKeyAccount(ctx context.Context, p domain.AgentAccountPro
 	if err := s.checkKey(ctx, p, key); err != nil {
 		return AccountView{}, err
 	}
-	id := uuid.NewString()
-	home := filepath.Join(s.root, string(p), id)
+	id, home := s.newAccountPath(provider)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return AccountView{}, errors.Errorf("create account folder: %w", err)
 	}
@@ -290,6 +287,7 @@ func (s *Service) readAPIKeyAccount(ctx context.Context, account domain.AgentAcc
 	}
 	if ctx.Err() == nil && !s.removing[account.ID] && !s.removed[account.ID] {
 		s.readings[account.ID] = r
+		s.bumpDefaultRevision()
 	}
 	return r
 }

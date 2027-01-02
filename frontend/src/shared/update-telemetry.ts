@@ -104,9 +104,10 @@ export const RELEASE_NOTES_MAX_CHARS = 4000;
 export function boundPlainReleaseNotes(notes: string | null | undefined): string | undefined {
 	const text = (notes ?? "").trim();
 	if (text === "") return undefined;
-	return text.length > RELEASE_NOTES_MAX_CHARS
-		? `${text.slice(0, RELEASE_NOTES_MAX_CHARS).trimEnd()}…`
-		: text;
+	if (text.length <= RELEASE_NOTES_MAX_CHARS) return text;
+	let end = RELEASE_NOTES_MAX_CHARS;
+	if (text.codePointAt(end - 1)! > 0xffff) end--;
+	return `${text.slice(0, end).trimEnd()}…`;
 }
 
 // Attribute values may themselves contain ">", so anchors are matched quote-aware.

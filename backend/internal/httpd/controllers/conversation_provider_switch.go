@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
 func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +45,10 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 	// malformed one refuses the switch instead of following it.
 	var message ports.ChatUserMessage
 	if req.Message != nil {
+		if len(req.Message.BotMentions) > 0 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "BOT_MENTIONS_UNSUPPORTED", "Another orchestrator cannot be mentioned while switching agents. Send it as a normal message.", nil)
+			return
+		}
 		var invalid *attachmentError
 		if message, invalid = chatUserMessage(*req.Message, chi.URLParam(r, "sessionId")); invalid != nil {
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", invalid.code, invalid.message, nil)
@@ -69,12 +74,40 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
 		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
-		QueueWhenBusy: req.QueueWhenBusy && req.Message != nil,
+		QueueWhenBusy: req.QueueWhenBusy,
 		ResumeTurnID:  strings.TrimSpace(req.ResumeTurnID),
 	}
 	warnings, err := c.checkSwitchPicks(ctx, &request)
 	if err != nil {
 		writeProviderSwitchError(w, r, err)
+		return
+	}
+	if req.ResumeUsageLimit {
+		resumer, err := c.nameLimitedTurn(ctx, sessionID, &request, req.Message != nil)
+		if err != nil {
+			writeProviderSwitchError(w, r, err)
+			return
+		}
+		result, sameAgent, err := resumer.ResumeWithPicks(ctx, sessionID, request, warnings)
+		if err != nil {
+			writeUsageLimitResumeError(w, r, err)
+			return
+		}
+		if sameAgent {
+			envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{
+				Status: "ok", SettingsUpdated: result.SettingsUpdated, Resumed: true, Warnings: result.Warnings,
+			})
+			return
+		}
+		resumed, err := resumer.ResumeOnAgent(ctx, sessionID, request)
+		if err != nil {
+			if resumed.Switched {
+				markProviderSwitched(w)
+			}
+			writeUsageLimitResumeError(w, r, err)
+			return
+		}
+		writeSwitchAndSend(w, resumed, warnings)
 		return
 	}
 	if req.Message == nil {
@@ -93,19 +126,54 @@ func (c *ConversationsController) switchProviderRequest(w http.ResponseWriter, r
 	result, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
 	if err != nil {
 		if result.Switched {
-			// A send that fails now is not a switch failure: the header tells the
-			// client the switch went through.
-			w.Header().Set(providerSwitchedHeader, "1")
-			// The renderer calls the daemon cross-origin, so it reads the header only if exposed.
-			w.Header().Set("Access-Control-Expose-Headers", providerSwitchedHeader)
+			markProviderSwitched(w)
 			writeConversationError(w, r, err)
 			return
 		}
 		writeProviderSwitchError(w, r, err)
 		return
 	}
+	writeSwitchAndSend(w, result, warnings)
+}
+
+// markProviderSwitched tells the client that the failure it gets is the send's:
+// the switch went through.
+func markProviderSwitched(w http.ResponseWriter) {
+	w.Header().Set(providerSwitchedHeader, "1")
+	// The renderer calls the daemon cross-origin, so it reads the header only if exposed.
+	w.Header().Set("Access-Control-Expose-Headers", providerSwitchedHeader)
+}
+
+func writeSwitchAndSend(w http.ResponseWriter, result chatsvc.ProviderSwitchSendResult, warnings []string) {
 	response := sendConversationMessageResponse(result.Turn)
 	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response, State: result.State, Warnings: warnings, SwitchPending: !result.Switched})
+}
+
+func (c *ConversationsController) nameLimitedTurn(ctx context.Context, id domain.SessionID, request *domain.ProviderSwitchRequest, withMessage bool) (usageLimitResumeService, error) {
+	refuse := func(detail string, cause error) (usageLimitResumeService, error) {
+		return nil, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: detail, Cause: cause}
+	}
+	svc, ok := c.Svc.(usageLimitResumeService)
+	if !ok {
+		return refuse("resuming a usage-limited request is unavailable", nil)
+	}
+	if request.Force || request.QueueWhenBusy || request.ResumeTurnID != "" {
+		return refuse("resumeUsageLimit does not go with force, queueWhenBusy or resumeTurnId", nil)
+	}
+	if withMessage {
+		return refuse("resumeUsageLimit does not go with message: send it after the switch, so it stays its own request", nil)
+	}
+	turn, err := svc.UsageLimitedTurn(ctx, id)
+	switch {
+	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn):
+		return refuse("there is no usage-limited request to resume, so nothing changed. It may have been resumed already: check the chat, or switch without resuming", err)
+	case errors.Is(err, chatsvc.ErrNotChatMode):
+		return refuse("only a Chat session can resume a usage-limited request; switch without resuming, then send a message", err)
+	case err != nil:
+		return nil, err
+	}
+	request.ResumeTurnID = turn.ID
+	return svc, nil
 }
 
 func (c *ConversationsController) checkSwitchPicks(ctx context.Context, request *domain.ProviderSwitchRequest) ([]string, error) {

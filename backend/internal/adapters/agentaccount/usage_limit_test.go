@@ -203,13 +203,22 @@ func TestClaudeLimitsReportsUnavailableUsageAsError(t *testing.T) {
 		t.Skip("shell stub")
 	}
 	bin := filepath.Join(t.TempDir(), "claude")
-	reply := `{"type":"control_response","response":{"subtype":"success","request_id":"ao-usage","response":{"rate_limits_available":true,"rate_limits":null}}}`
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nread -r _\necho '"+reply+"'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	c := &Claude{Binary: func(context.Context) (string, error) { return bin, nil }}
-	if _, err := c.Limits(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "could not fetch") {
-		t.Fatalf("Limits error = %v, want could not fetch", err)
+	for _, tc := range []struct {
+		body      string
+		wantError bool
+	}{
+		{`{"rate_limits_available":true,"rate_limits":null}`, true},
+		{`{"error":"unavailable"}`, true},
+		{`{"rate_limits_available":false}`, false},
+	} {
+		reply := `{"type":"control_response","response":{"subtype":"success","request_id":"ao-usage","response":` + tc.body + `}}`
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\nread -r _\necho '"+reply+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Limits(t.Context(), ""); (err != nil) != tc.wantError || (err != nil && !strings.Contains(err.Error(), "could not fetch")) {
+			t.Errorf("%s: Limits error = %v, want error %v", tc.body, err, tc.wantError)
+		}
 	}
 }
 
@@ -415,5 +424,25 @@ func TestCodexReadAccountCheckedSkipsUsage(t *testing.T) {
 	}
 	if factory.opens != 1 || client.reads != 1 || client.capacities != 1 || client.usages != 0 || client.closes != 1 {
 		t.Fatalf("factory = %+v, client = %+v", factory, client)
+	}
+}
+
+func TestClaudeLimitsWorkWhenTheCLIRefusesTheLeanFlags(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the CLI")
+	}
+	bin := filepath.Join(t.TempDir(), "claude")
+	script := `#!/bin/sh
+case "$*" in *--strict-mcp-config*) echo "You cannot use --strict-mcp-config when an enterprise MCP config is present" >&2; exit 1;; esac
+read -r _
+echo '{"type":"control_response","response":{"subtype":"success","request_id":"ao-usage","response":{"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":42}}}}}'
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &Claude{Binary: func(context.Context) (string, error) { return bin, nil }}
+	limits, err := c.Limits(context.Background(), "")
+	if err != nil || len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 42 {
+		t.Fatalf("limits = %+v, %v", limits, err)
 	}
 }

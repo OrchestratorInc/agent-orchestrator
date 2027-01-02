@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSessionDeepLink, normalizeSessionDeepLink } from "./deep-links";
+import { isSessionDeepLink, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, OPEN_SESSION_DEEP_LINK_CHANNEL, parseSlackReturnLink } from "./deep-links";
 
 describe("isSessionDeepLink", () => {
 	it("accepts a valid session link", () => {
@@ -79,5 +79,46 @@ describe("normalizeSessionDeepLink", () => {
 	it("returns null for non-links", () => {
 		expect(normalizeSessionDeepLink("ao-app://billing")).toBeNull();
 		expect(normalizeSessionDeepLink("not a url")).toBeNull();
+	});
+});
+
+describe("normalizeProjectDeepLink", () => {
+	it.each([
+		["ao-app://projects/prj_1", "ao-app://projects/prj_1"],
+		["AO-APP://projects/prj_1/?host=cloud&org=org_1#x", "ao-app://projects/prj_1"],
+	])("hands %s to the shell as %s", (raw, normalized) => {
+		expect(normalizeProjectDeepLink(raw)).toBe(normalized);
+	});
+
+	it.each(["ao-app://projects", "ao-app://projects/prj_1/settings", "ao-app://sessions/prj_1", "https://projects/prj_1", "not a url"])("leaves %s alone", (raw) => {
+		expect(normalizeProjectDeepLink(raw)).toBeNull();
+	});
+});
+
+describe("parseSlackReturnLink", () => {
+	const state = "s".repeat(43);
+
+	it("reads Slack's grant and Slack's refusal", () => {
+		expect(parseSlackReturnLink(`ao-app://slack?state=${state}&code=12.34.ab`)).toEqual({ state, code: "12.34.ab" });
+		expect(parseSlackReturnLink(`ao-app://slack?state=${state}&error=access_denied`)).toEqual({ state, error: "access_denied" });
+	});
+
+	it.each([
+		"ao-app://slack",
+		"ao-app://slack?code=12.34",
+		`ao-app://slack?state=${"s".repeat(43)}`,
+		"ao-app://slack?state=short&code=12.34",
+		`ao-app://slack?state=${"s".repeat(43)}&state=${"t".repeat(43)}&code=12.34`,
+		`ao-app://slack?state=${"s".repeat(43)}&code=1&code=2`,
+		`ao-app://slack?state=${"s".repeat(43)}&code=%3Cscript%3E`,
+		`ao-app://slack?state=${"s".repeat(43)}&code=12.34&error=access_denied`,
+		`https://slack?state=${"s".repeat(43)}&code=12.34`,
+	])("refuses %s", (raw) => {
+		expect(parseSlackReturnLink(raw)).toBeNull();
+	});
+
+	it("claims a broken Slack link, so it never reads as a sign-in", () => {
+		expect(isSlackDeepLink("ao-app://slack?code=12.34")).toBe(true);
+		expect(isSlackDeepLink("ao-app://callback?code=12.34")).toBe(false);
 	});
 });

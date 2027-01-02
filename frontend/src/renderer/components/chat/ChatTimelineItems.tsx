@@ -1,3 +1,4 @@
+import { BotReplyRow } from "./BotReplyRow";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
@@ -17,9 +18,11 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactNode } from "react";
+import { createContext, Fragment, lazy, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, Suspense, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
+import { getI18n, useTranslation } from "react-i18next";
+import type { MessageKey } from "../../i18n";
+import { chatFailureReason } from "../../lib/chat-failure-reason";
 import type { TFunction } from "i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
@@ -28,10 +31,12 @@ import { formatEffortLabel } from "../settings/EffortPicker";
 import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./chat-image-source";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
-import type { ArtifactRow } from "../../lib/artifacts";
-import { useChatEntrance, useRequestedEntrance } from "./chat-entrance";
+import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
+import { artifactTypeLabel } from "../artifact-file-icon";
+import { useChatEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
+import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	AlertTriangle,
@@ -70,6 +75,7 @@ import {
 	GitCommitHorizontal,
 	GitPullRequest,
 	Globe,
+	Hand,
 	Hammer,
 	History,
 	Hourglass,
@@ -89,6 +95,7 @@ import {
 	ShieldCheck,
 	ShieldQuestion,
 	ShieldX,
+	Slack,
 	SquareTerminal,
 	Tag,
 	ToolQuestion,
@@ -145,25 +152,33 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 	user_input: Keyboard,
 	ao_action: Bot,
 };
+import { opensInMainView } from "../../lib/session-panel";
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
-import { getApiBaseUrl } from "../../lib/api-client";
+import { apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
 import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-frame";
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, OriginPreviewMarkdown, ReplyArtifactCards, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
+import { isSessionLink } from "../../lib/session-links";
+import { ActivityTitle, ArtifactLinkReport, ChatMarkdown, ReplyArtifactCards, SessionLabelLink, TurnArtifactPaths, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
+import { QuickReplies, QuickReplyStrip } from "./QuickReplyStrip";
+import { BotMessageAction, BotMessageActions, BotReactionMarker, BotReplyPreview, ChatBotIdentity, REPLY_PREFIX } from "./BotMessageActions";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
+import { BubbleReplies } from "./BubbleReplies";
+import { LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
-import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
-import { commandLines, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
+import { BubbleCopyMenu, BubbleMoreMenu } from "./BubbleCopyMenu";
+import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS, tightBubbleRef } from "./chatBubble";
+import { CommandRunOutput, CommandSourceContext, RunCommandButton, useCanRunCommand, useCommandSourceId } from "./CommandRuns";
+import { commandLines, commandToRun, replyBubbleParts, shortCodeLines } from "./replyBubbleParts";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { WorkingSweep } from "./WorkingSweep";
 import { BotWorkingBubble, workingPhrase } from "./BotWorkingBubble";
@@ -184,9 +199,9 @@ import {
 	commandBinaryLabel,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
-import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
-import { SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
+import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, webSearchActionFromOutput, type CommandStep, type StepIcon } from "./activity-step";
+import { actionDetails, describeConversationActivity, isSpawnFailure } from "./activity-action";
+import { ActionWorkerRow, ChatProject, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -212,17 +227,21 @@ import {
 	type DiffStatus,
 	type FileChangeFile,
 	type ConversationItem,
+	orchestratorMessageText,
 	type OrchestratorMessageDetail,
 	type SessionEndedBy,
 	type TurnStoppedBy,
 	type TurnArtifactChange,
 	type TurnDiff,
 } from "../../types/conversation";
+import { slackPlaceLabel } from "./slack-labels";
+import { SLACK_NEEDED_EVENT, slackPlaceOf, type SlackSent } from "../../../../../packages/shared/chat/slack";
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { namedPath } from "../../lib/workspace-file-path";
-import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
+import { artifactDragProps } from "../../lib/reference-drag";
+import { parseArtifactCommentMessage, type ArtifactCommentBatch } from "../../../shared/artifact-comment-batch";
 import { ArtifactCommentsLine } from "./AutomationMessage";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
@@ -231,21 +250,23 @@ const timeFormatter = new Intl.DateTimeFormat(undefined, {
 	minute: "2-digit",
 	hourCycle: "h23",
 });
-const dateFormatter = new Intl.DateTimeFormat(undefined, {
+const dateTimeFormatter = new Intl.DateTimeFormat(undefined, {
 	month: "short",
 	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+	hourCycle: "h23",
+});
+const yearDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
 	year: "numeric",
+	month: "short",
+	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+	hourCycle: "h23",
 });
 
-const ORIGIN_REPORT_COLLAPSE_AT = 600;
 const ORIGIN_REPORT_PREVIEW_LENGTH = 240;
-
-function originReportPreview(text: string): string {
-	const cut = text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH);
-	const lastCompleteLine = cut.lastIndexOf("\n");
-	const preview = lastCompleteLine > 0 ? cut.slice(0, lastCompleteLine) : cut;
-	return `${preview.trimEnd()}…`;
-}
 
 /**
  * The start of a long markdown message, cut at a fixed length. A code fence the cut
@@ -304,10 +325,65 @@ const STREAM_STALL_MS = 1000;
 // landing at once; a backlog beyond this is shown whole.
 const STREAM_FINISH_SETTLE_MS = 90;
 const STREAM_FINISH_MAX_BACKLOG = 2000;
+const STREAM_OPENING_IMMEDIATE_CHARS = 32;
 const STREAM_GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export interface StreamGraphemeCache {
+	text: string;
+	graphemes: string[];
+}
 
 function streamGraphemes(text: string): string[] {
 	return Array.from(STREAM_GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
+}
+
+function hasOpeningVisibleChars(text: string, threshold: number): boolean {
+	let visible = 0;
+	for (let i = 0; i < text.length; i++) {
+		if (text[i]!.trim().length > 0) {
+			visible++;
+			if (visible >= threshold) return true;
+		}
+	}
+	return false;
+}
+
+function openingImmediatePrefix(graphemes: string[], threshold: number): { text: string; count: number } {
+	let visible = 0;
+	let count = 0;
+	let text = "";
+	for (const grapheme of graphemes) {
+		text += grapheme;
+		count++;
+		visible += grapheme.trim().length;
+		if (visible >= threshold) break;
+	}
+	return { text, count };
+}
+
+export function updateStreamGraphemes(cache: StreamGraphemeCache, nextText: string): string[] {
+	if (cache.text === nextText) return cache.graphemes;
+	if (cache.graphemes.length > 0 && nextText.startsWith(cache.text)) {
+		const suffix = nextText.slice(cache.text.length);
+		const lastCodeUnit = cache.text.charCodeAt(cache.text.length - 1);
+		const completesSurrogate =
+			lastCodeUnit >= 0xd800 &&
+			lastCodeUnit <= 0xdbff &&
+			suffix.length > 0 &&
+			suffix.charCodeAt(0) >= 0xdc00 &&
+			suffix.charCodeAt(0) <= 0xdfff;
+		if (!completesSurrogate) {
+			const seam = cache.graphemes.pop()! + suffix;
+			for (const { segment } of STREAM_GRAPHEME_SEGMENTER.segment(seam)) {
+				cache.graphemes.push(segment);
+			}
+			cache.text = nextText;
+			return cache.graphemes;
+		}
+	}
+	cache.graphemes = streamGraphemes(nextText);
+	cache.text = nextText;
+	return cache.graphemes;
 }
 
 function reconciledStreamPrefix(visibleText: string, targetGraphemes: string[]) {
@@ -329,26 +405,21 @@ function reconciledStreamPrefix(visibleText: string, targetGraphemes: string[]) 
  */
 export const AdaptiveStreamPacingContext = createContext(false);
 
-function useSmoothStreamingText(message: ConversationMessage): string {
+function useSmoothStreamingText(message: ConversationMessage, settled = false): string {
 	const adaptive = useContext(AdaptiveStreamPacingContext);
 	const [reducedMotion, setReducedMotion] = useState(
 		() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
 	);
-	// Set while a finished reply's last burst is still playing out.
-	const [finishing, setFinishing] = useState(false);
-	const smooth = (message.streaming || finishing) && !reducedMotion && message.text.length <= STREAM_SMOOTH_MAX_CHARS;
 	// A snapshot can first reach the renderer after the provider has already emitted
 	// text. Keep that first durable burst visible; only later deltas need smoothing.
 	const [visibleText, setVisibleText] = useState(() => message.text);
 	const visibleRef = useRef(visibleText);
 	const targetRef = useRef(message.text);
-	const targetGraphemes = useMemo(
-		() => smooth ? streamGraphemes(message.text) : [],
-		[message.text, smooth],
-	);
-	const visibleGraphemeCountRef = useRef(targetGraphemes.length);
-	const targetGraphemesRef = useRef(targetGraphemes);
+	const graphemeCacheRef = useRef<StreamGraphemeCache>({ text: "", graphemes: [] });
+	const visibleGraphemeCountRef = useRef(0);
+	const targetGraphemesRef = useRef<string[]>([]);
 	const messageIdRef = useRef(message.id);
+	const openingDoneRef = useRef<boolean | null>(null);
 	const frameRef = useRef<number | undefined>(undefined);
 	const lastFrameAtRef = useRef<number | undefined>(undefined);
 	const snapshotTimerRef = useRef<number | undefined>(undefined);
@@ -379,7 +450,9 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 	const endFinishing = useCallback(() => {
 		if (!finishingRef.current) return;
 		finishingRef.current = false;
-		setFinishing(false);
+		graphemeCacheRef.current = { text: "", graphemes: [] };
+		targetGraphemesRef.current = [];
+		visibleGraphemeCountRef.current = 0;
 	}, []);
 
 	const scheduleDrain = useCallback(() => {
@@ -430,35 +503,48 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		frameRef.current = window.requestAnimationFrame(tick);
 	}, [cancelDrain, endFinishing]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
+		const resetGraphemes = () => {
+			graphemeCacheRef.current = { text: "", graphemes: [] };
+			targetGraphemesRef.current = [];
+			visibleGraphemeCountRef.current = 0;
+		};
+		if (openingDoneRef.current === null) {
+			openingDoneRef.current = hasOpeningVisibleChars(visibleRef.current, STREAM_OPENING_IMMEDIATE_CHARS);
+		}
+		const markOpeningDone = (text: string) => {
+			if (!openingDoneRef.current && hasOpeningVisibleChars(text, STREAM_OPENING_IMMEDIATE_CHARS)) {
+				openingDoneRef.current = true;
+			}
+		};
 		const showWhole = () => {
 			cancelDrain();
+			resetGraphemes();
 			visibleRef.current = message.text;
-			visibleGraphemeCountRef.current = targetGraphemes.length;
+			markOpeningDone(message.text);
 			setVisibleText(message.text);
 			endFinishing();
 		};
 		if (message.id !== messageIdRef.current) {
 			cancelDrain();
 			endFinishing();
+			resetGraphemes();
 			messageIdRef.current = message.id;
 			targetRef.current = message.text;
-			targetGraphemesRef.current = targetGraphemes;
 			lastGrowthAtRef.current = undefined;
 			gapMsRef.current = undefined;
 			settleMsRef.current = STREAM_SETTLE_MS;
 			visibleRef.current = message.text;
-			visibleGraphemeCountRef.current = targetGraphemes.length;
+			openingDoneRef.current = hasOpeningVisibleChars(message.text, STREAM_OPENING_IMMEDIATE_CHARS);
 			setVisibleText(message.text);
 			return;
 		}
 
 		const grew = message.text !== targetRef.current && message.text.startsWith(targetRef.current);
 		targetRef.current = message.text;
-		targetGraphemesRef.current = targetGraphemes;
 		// A hidden window draws no frames, so a reveal would stall and replay once the
 		// reader is back. Show what arrived now; the fade treats it as settled too.
-		if (reducedMotion || pageHidden()) {
+		if (settled || reducedMotion || pageHidden()) {
 			showWhole();
 			return;
 		}
@@ -473,9 +559,6 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 			}
 			if (!finishingRef.current) {
 				finishingRef.current = true;
-				setFinishing(true);
-				// The graphemes are computed once `finishing` is set.
-				return;
 			}
 		}
 		if (adaptive && grew && message.streaming) {
@@ -498,31 +581,55 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 		}
 		if (message.text.length > STREAM_SMOOTH_MAX_CHARS) {
 			if (frameRef.current !== undefined) cancelDrain();
+			resetGraphemes();
 			if (visibleRef.current === message.text) return;
 			if (visibleRef.current.length <= STREAM_SMOOTH_MAX_CHARS) {
 				visibleRef.current = message.text;
+				markOpeningDone(message.text);
 				setVisibleText(message.text);
 			} else if (snapshotTimerRef.current === undefined) {
 				snapshotTimerRef.current = window.setTimeout(() => {
 					snapshotTimerRef.current = undefined;
 					visibleRef.current = targetRef.current;
+					markOpeningDone(targetRef.current);
 					setVisibleText(targetRef.current);
 				}, STREAM_LONG_UPDATE_MS);
 			}
 			return;
 		}
+		if (message.text === visibleRef.current) {
+			cancelDrain();
+			resetGraphemes();
+			endFinishing();
+			return;
+		}
+		const targetGraphemes = updateStreamGraphemes(graphemeCacheRef.current, message.text);
+		targetGraphemesRef.current = targetGraphemes;
+		if (!openingDoneRef.current) {
+			const opening = openingImmediatePrefix(targetGraphemes, STREAM_OPENING_IMMEDIATE_CHARS);
+			if (opening.count >= targetGraphemes.length) {
+				showWhole();
+				return;
+			}
+			visibleRef.current = opening.text;
+			visibleGraphemeCountRef.current = opening.count;
+			markOpeningDone(opening.text);
+			setVisibleText(opening.text);
+			scheduleDrain();
+			return;
+		}
 		// A later combining mark or ZWJ can merge the last visible grapheme into a
 		// different target grapheme. Reconcile that trailing fragment before using
 		// the old grapheme count, otherwise the drain can skip the merged suffix.
-		const reconciled = reconciledStreamPrefix(visibleRef.current, targetGraphemesRef.current);
+		const reconciled = reconciledStreamPrefix(visibleRef.current, targetGraphemes);
 		visibleGraphemeCountRef.current = reconciled.count;
 		if (reconciled.text !== visibleRef.current) {
 			visibleRef.current = reconciled.text;
 			setVisibleText(reconciled.text);
 		}
-		if (visibleGraphemeCountRef.current < targetGraphemesRef.current.length) scheduleDrain();
+		if (visibleGraphemeCountRef.current < targetGraphemes.length) scheduleDrain();
 		else endFinishing();
-	}, [adaptive, cancelDrain, endFinishing, message.id, message.text, message.streaming, reducedMotion, scheduleDrain, targetGraphemes]);
+	}, [adaptive, cancelDrain, endFinishing, message.id, message.text, message.streaming, reducedMotion, scheduleDrain, settled]);
 
 	useEffect(
 		() => cancelDrain,
@@ -569,10 +676,12 @@ function TwoRowTimelineMarker({
  *
  * While a compaction runs in a live turn the live row says so (see
  * LiveResponseStatus); this row is what stays in the turn. It has the live row's
- * height, slot and type, so the handoff between the two moves nothing.
+ * height, slot and type, so the handoff between the two moves nothing. In a chat
+ * drawn as bubbles it is a quiet reply bubble, as the usage limit's line is.
  */
 export function CompactionMarker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
+	const bubbles = useContext(BubbleReplies);
 	const running = activity.status === "running";
 	const failed = activity.status === "failed" || activity.status === "cancelled";
 	const label = running
@@ -581,7 +690,9 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			? t("chat.compaction.failed")
 			: activity.detail?.restartsFromSummary
 				? t("chat.compaction.restarted")
-				: t("chat.compaction.done");
+				: activity.detail?.idle
+					? t("chat.compaction.idle")
+					: t("chat.compaction.done");
 	const detail = running
 		? undefined
 		: failed
@@ -591,17 +702,22 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 		<div
 			data-chat-activity-id={activity.id}
 			data-testid="compaction-row"
-			className="-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"
+			data-compaction-failed={failed || undefined}
+			className={bubbles
+				? cn(REPLY_BUBBLE_CLASS, "flex min-w-0 select-none items-center gap-2 text-muted-foreground")
+				: "-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"}
 		>
 			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
 				<ScrollText className="size-icon-xs" />
 			</span>
-			<span className="shrink-0">{label}</span>
-			{detail ? (
-				<span className="min-w-0 truncate tabular-nums text-passive" title={detail}>
-					{detail}
-				</span>
-			) : null}
+			<span className={bubbles ? "min-w-0" : "contents"}>
+				<span className={bubbles ? undefined : "shrink-0"}>{label}</span>
+				{detail ? (
+					<span className={cn("tabular-nums text-passive", bubbles ? "ml-2" : "min-w-0 truncate")} title={detail}>
+						{detail}
+					</span>
+				) : null}
+			</span>
 		</div>
 	);
 }
@@ -639,7 +755,10 @@ function HandoffSide({ harness, model, effort, compactWindow, bright }: { harnes
 }
 
 /** Where one agent handed the conversation to another. */
-export function ProviderSwitchMarker({ activity }: { activity: ConversationActivity }) {
+export function ProviderSwitchMarker({ activity, response }: {
+	activity: ConversationActivity | Pick<ConversationActivity, "detail" | "createdAt">;
+	response?: "resuming" | "resumed";
+}) {
 	const { t } = useTranslation();
 	const detail = activity.detail;
 	const switching = Boolean(detail?.switching);
@@ -656,15 +775,16 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 	if (activity.detail?.event === "context_reset") {
 		return <div role="separator" className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" /><span>New session</span><span className="h-px flex-1 bg-border" /></div>;
 	}
+	const status = response === "resuming" ? t("agentSwitch.resumingResponse") : response === "resumed" ? t("agentSwitch.responseResumed") : undefined;
 	const label = switching
 		? t("agentSwitch.switching")
 		: named
 			? t("agentSwitch.switchedFromTo", { from: agentLabel(detail?.sourceHarness ?? ""), to: agentLabel(detail?.targetHarness ?? "") })
 			: t("agentSwitch.switched");
 	return (
-		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
+		<div role="separator" aria-label={status ? `${label} · ${status}` : label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground">
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
-			<div className="flex min-w-0 items-center">
+			<div className="flex min-w-0 flex-wrap items-center justify-center gap-y-1">
 				<span className={cn("inline-block shrink-0", switching ? "chat-working-shimmer" : undefined)}>
 					{switching ? t("agentSwitch.switching") : t("agentSwitch.switched")}
 				</span>
@@ -677,7 +797,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 						)}
 					>
 						<div className="min-w-0 overflow-hidden">
-							<span className="flex w-max shrink-0 items-center gap-3 whitespace-nowrap pl-3">
+							<span className="flex min-w-0 items-center gap-3 whitespace-nowrap pl-3">
 								<HandoffSide harness={detail?.sourceHarness ?? ""} model={detail?.sourceModel} />
 								<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
 								<HandoffSide harness={detail?.targetHarness ?? ""} model={detail?.targetModel} effort={detail?.targetEffort} compactWindow={detail?.targetAutoCompactWindow} bright />
@@ -685,6 +805,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 						</div>
 					</div>
 				) : null}
+				{status ? <span key={status} className="pl-2 motion-safe:animate-in motion-safe:fade-in duration-normal">· {status}</span> : null}
 			</div>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 		</div>
@@ -706,6 +827,9 @@ export function OrchestratorV1Marker() {
 /** Switch lines that opened in this window, so a remount (a windowed chat scrolling) does not open one again. */
 const openedSwitchLines = new Set<string>();
 
+/** The id of the switch line whose orchestrator is still on the turn it had before the switch. */
+export const PendingV2Marker = createContext<string | undefined>(undefined);
+
 /**
  * Where a project's orchestrator became a bot (Orchestrator V2): one line across
  * the chat, like a harness switch, with the chat above it as it was and the bot's
@@ -715,6 +839,8 @@ const openedSwitchLines = new Set<string>();
 export function OrchestratorV2Marker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const bot = useContext(ChatBotIdentity);
+	const pending = useContext(PendingV2Marker) === activity.id;
+	const label = pending ? t("projectBots.switchMarker.pending") : bot && activity.detail?.continues ? t("projectBots.switchMarker.continues", { name: bot.name }) : bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label");
 	const reducedMotion = useReducedMotion();
 	const [reveal, setReveal] = useState<"closed" | "opening" | "open">(() => {
 		const age = Date.now() - Date.parse(activity.createdAt);
@@ -734,12 +860,12 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 	return (
 		<div
 			role="separator"
-			aria-label={bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label")}
+			aria-label={label}
 			className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground"
 		>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div aria-hidden="true" className="flex min-w-0 items-center">
-				{bot ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
+				{bot && !pending ? <span className="mr-1.5 flex shrink-0 items-center">{bot.face}</span> : null}
 				{bot ? (
 					<div
 						className={cn("grid min-w-0 transition-[grid-template-columns] duration-slow ease-out motion-reduce:transition-none", reveal === "closed" ? "grid-cols-[0fr]" : "grid-cols-[1fr]")}
@@ -747,11 +873,11 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 					>
 						<div className="min-w-0 overflow-hidden">
 							{/* Whole while it slides out, so the reveal clips it; truncated once open. */}
-							<span className={cn("block whitespace-nowrap", reveal === "open" ? "truncate" : "w-max")}>{t("projectBots.switchMarker.named", { name: bot.name })}</span>
+							<span className={cn("block whitespace-nowrap", reveal === "open" ? "truncate" : "w-max")}>{label}</span>
 						</div>
 					</div>
 				) : (
-					<span className="shrink-0">{t("projectBots.switchMarker.label")}</span>
+					<span className="shrink-0">{label}</span>
 				)}
 			</div>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
@@ -840,6 +966,21 @@ export function sessionEndedLabel(endedBy: SessionEndedBy): string {
 		default:
 			return TURN_OUTCOME_COPY.session_ended.label;
 	}
+}
+
+export type TurnEnding = {
+	state: "completed" | keyof typeof TURN_OUTCOME_COPY;
+	sentAgain?: boolean;
+	sessionEnded?: SessionEndedBy;
+	stoppedBy?: TurnStoppedBy;
+};
+
+/** How a turn stopped, for when its row is scrolled out of the page. */
+export function turnOutcomeLabel({ state, sentAgain, sessionEnded, stoppedBy }: TurnEnding): string | undefined {
+	if (state === "completed" || sentAgain) return undefined;
+	if (state === "interrupted" && sessionEnded) return sessionEndedLabel(sessionEnded);
+	if (state === "interrupted" && stoppedBy) return turnStoppedLabel(stoppedBy);
+	return TURN_OUTCOME_COPY[state].label;
 }
 
 const ACP_ERROR_PREFIX = /^ACP(?:\s+[^:\n]+)?:\s*/;
@@ -948,6 +1089,84 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
 	return { kind: "failed", summary: raw };
 }
 
+export type TurnErrorKind = "network" | "rate_limit" | "auth" | "overloaded" | "other";
+
+const TURN_ERROR_PATTERNS: ReadonlyArray<readonly [Exclude<TurnErrorKind, "other">, RegExp]> = [
+	["overloaded", /overloaded|\b529\b|\b503\b|service unavailable/i],
+	["rate_limit", /rate[ _-]?limit|too many requests|\b429\b/i],
+	["auth", /\b401\b|unauthori[sz]ed|authentication[ _](?:error|failed)|invalid (?:x-)?api[ _-]?key|api key (?:is )?(?:invalid|missing)|not logged in|\/login\b|token (?:has )?expired|invalid[_ ]grant/i],
+	["network", /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b|can(?:'|’)?t reach|cannot reach|could not resolve host|getaddrinfo|fetch failed|socket hang up|network (?:error|is unreachable)|stream disconnected|error sending request|connection (?:refused|reset|error)|\boffline\b/i],
+];
+
+/** Which common failure a turn's error is, from its provider's text, for a plain-language title. */
+export function classifyTurnError(error: string | undefined, failureCode?: ConversationTurn["failureCode"]): TurnErrorKind {
+	if (failureCode === "auth_required") return "auth";
+	const raw = error?.trim();
+	// An exhausted quota is reported as a 429, but waiting won't fix it: the provider's reason says what will.
+	if (!raw || chatFailureReason(raw) === "quota_exceeded") return "other";
+	return TURN_ERROR_PATTERNS.find(([, pattern]) => pattern.test(raw))?.[0] ?? "other";
+}
+
+const TURN_ERROR_COPY = {
+	network: { title: "chat.turnError.network.title", hint: "chat.turnError.network.hint" },
+	rate_limit: { title: "chat.turnError.rateLimit.title", hint: "chat.turnError.rateLimit.hint" },
+	auth: { title: "chat.turnError.auth.title", hint: "chat.turnError.auth.hint" },
+	overloaded: { title: "chat.turnError.overloaded.title", hint: "chat.turnError.overloaded.hint" },
+	other: { title: "chat.turnError.other.title", hint: undefined },
+} as const satisfies Record<TurnErrorKind, { title: MessageKey; hint: MessageKey | undefined }>;
+
+/**
+ * A failed turn, the same for every agent and in every chat style: what went wrong
+ * in plain words, Retry, and the provider's own text kept under Technical details.
+ */
+export function TurnErrorNotice({ error, failureCode, retry }: {
+	error?: string;
+	failureCode?: ConversationTurn["failureCode"];
+	retry?: TurnOutcomeRetryControl;
+}) {
+	const { t } = useTranslation();
+	const kind = classifyTurnError(error, failureCode);
+	const copy = TURN_ERROR_COPY[kind];
+	const formatted = formatTurnFailure(error);
+	const summary = formatted.kind === "failed" ? formatted.summary : undefined;
+	const technicalDetails = formatted.kind === "failed" ? formatted.technicalDetails : undefined;
+	// A classified error says it in its own words, so the provider's text is only a detail.
+	const reason = copy.hint ? t(copy.hint) : summary;
+	const details = copy.hint ? technicalDetails ?? summary : technicalDetails;
+	return (
+		<div data-testid="turn-error" data-turn-error={kind} className="flex min-w-0 flex-col gap-1.5">
+			<div className="flex min-w-0 items-start gap-2">
+				<CircleAlert aria-hidden="true" className="mt-0.75 size-icon-sm shrink-0 text-destructive" />
+				<span className="min-w-0 text-sm font-medium leading-5 text-destructive">{t(copy.title)}</span>
+			</div>
+			{reason ? (
+				<div className="whitespace-pre-wrap wrap-anywhere pl-5.5 text-sm leading-relaxed text-muted-foreground">
+					{copy.hint ? reason : linkifiedProviderErrorText(reason)}
+				</div>
+			) : null}
+			{retry ? (
+				<div className="flex min-w-0 flex-col gap-1 pl-5.5">
+					<RetryTurnButton retry={retry} labelled />
+					{retry.error ? (
+						<p role="alert" className="text-pretty text-xs leading-snug text-destructive">{retry.error}</p>
+					) : null}
+				</div>
+			) : null}
+			{details ? (
+				<details className="group/details pl-5.5 text-xs text-passive">
+					<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
+						<span>{t("chat.turnError.details")}</span>
+					</summary>
+					<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+						{linkifiedProviderErrorText(details)}
+					</div>
+				</details>
+			) : null}
+		</div>
+	);
+}
+
 /**
  * How a turn ended when it did not end with an answer: in the answer's place, and
  * closing on the same action row a finished answer gets.
@@ -957,12 +1176,6 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
  * like a short reply (mark, what happened, the provider's reason) so a stopped or
  * failed turn keeps the outline of every other turn.
  */
-/** How a turn ended, as the bot says it in a bubbles chat. A state not listed keeps the row's own words. */
-const BUBBLE_OUTCOME_COPY: Partial<Record<keyof typeof TURN_OUTCOME_COPY, string>> = {
-	interrupted: "You stopped me before I finished.",
-	failed: "I ran into a problem and could not finish.",
-};
-
 export function TurnOutcome({
 	state,
 	sessionEnded,
@@ -991,24 +1204,40 @@ export function TurnOutcome({
 	usageLimit?: ConversationUsageLimit;
 } & TurnActionsProps) {
 	const bubble = useContext(BubbleReplies);
-	const face = useContext(LiveWorkingMarkOverride);
-	const leadReply = useContext(BubbleLeadReply);
+	const { t } = useTranslation();
+	// No Stop in a bot's chat: an interrupted turn shows only when something else says why.
+	if (bubble && state === "interrupted" && !sessionEnded && !stoppedBy && !error) return null;
 	// A usage limit has its own notice, whose resume action stands in for Retry. The
 	// turn still closes on the shared row, so copy and undo stay where they always are.
 	if (state === "failed" && usageLimit) {
+		const limitNotice = retry ? (
+			<UsageLimitNotice
+				usageLimit={usageLimit}
+				onResume={retry.onRetry}
+				pending={retry.pending}
+				disabled={retry.disabled}
+				error={retry.error}
+			/>
+		) : null;
+		if (bubble) {
+			return (
+				<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
+					<div className="flex min-w-0 flex-1 flex-col gap-1.5">
+						<div data-testid="usage-limit-marker" className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere")}>
+							{t("chat.usageLimit.botSaid")}
+							{error ? <div className="mt-1.5 text-xs text-muted-foreground">{linkifiedProviderErrorText(error)}</div> : null}
+						</div>
+						{limitNotice}
+						<TurnActions copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
+					</div>
+				</div>
+			);
+		}
 		return (
 			<div className="group/message flex min-w-0 flex-col gap-2" data-turn-outcome={state}>
 				<UsageLimitMarker />
 				{error ? <div className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed text-foreground">{linkifiedProviderErrorText(error)}</div> : null}
-				{retry ? (
-					<UsageLimitNotice
-						usageLimit={usageLimit}
-						onResume={retry.onRetry}
-						pending={retry.pending}
-						disabled={retry.disabled}
-						error={retry.error}
-					/>
-				) : null}
+				{limitNotice}
 				<TurnActions
 					copyText={copyText}
 					onRollback={onRollback}
@@ -1058,34 +1287,29 @@ export function TurnOutcome({
 		: stoppedByPerson ? turnStoppedLabel(stoppedByPerson)
 		: copy.label;
 	const Icon = copy.icon;
-	const visibleError = formattedFailure?.kind === "failed" ? formattedFailure.summary
-		: stoppedGracefully ? undefined
-		: error;
-	const technicalDetails = formattedFailure?.kind === "failed" ? formattedFailure.technicalDetails : undefined;
-	const hasBody = Boolean(needsDeepSeekKey || visibleError || technicalDetails);
+	// A failed turn is an error, not something the bot said: one notice in every chat
+	// style, whose Retry is its own, so the closing row keeps only copy and undo.
+	if (formattedFailure?.kind === "failed") {
+		return (
+			<div
+				className={cn("group/message flex min-w-0 flex-col gap-1.5", !bubble && "-mt-1.5")}
+				data-turn-outcome={state}
+				data-outcome-bubble={bubble ? "" : undefined}
+			>
+				<TurnErrorNotice error={error} failureCode={failureCode} retry={retry} />
+				<TurnActions copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
+			</div>
+		);
+	}
+	const visibleError = stoppedGracefully ? undefined : error;
+	const hasBody = Boolean(needsDeepSeekKey || visibleError);
 	// A bubbles chat has no rows: the bot says how the turn ended, in a bubble like its replies.
 	if (bubble && !needsDeepSeekKey) {
-		const said = visibleError ?? (stoppedGracefully || endedWithSession || stoppedByPerson ? label : BUBBLE_OUTCOME_COPY[state] ?? label);
 		return (
 			<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
-				{face !== undefined ? (
-					// The face sits beside the response's first bubble: here only when the turn said nothing else.
-					<span className="flex w-5 shrink-0 justify-center self-end">{leadReply === undefined ? face : null}</span>
-				) : null}
 				<div className="flex min-w-0 flex-1 flex-col gap-1.5">
 					<div className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere", state !== "failed" && "text-muted-foreground")}>
-						{linkifiedProviderErrorText(said)}
-						{technicalDetails ? (
-							<details className="group/details mt-1.5 text-xs text-passive">
-								<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
-									<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
-									<span>Technical details</span>
-								</summary>
-								<div className="mt-1.5 max-h-40 overflow-auto font-mono text-caption leading-relaxed text-muted-foreground">
-									{linkifiedProviderErrorText(technicalDetails)}
-								</div>
-							</details>
-						) : null}
+						{linkifiedProviderErrorText(visibleError ?? label)}
 					</div>
 					<TurnActions retry={retry} copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
 				</div>
@@ -1119,17 +1343,6 @@ export function TurnOutcome({
 						<div className="whitespace-pre-wrap wrap-anywhere pl-[22px] text-sm leading-relaxed text-muted-foreground">
 							{linkifiedProviderErrorText(visibleError)}
 						</div>
-					) : null}
-					{technicalDetails ? (
-						<details className="group/details pl-[22px] text-xs text-passive">
-							<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
-								<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
-								<span>Technical details</span>
-							</summary>
-							<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
-								{linkifiedProviderErrorText(technicalDetails)}
-							</div>
-						</details>
 					) : null}
 				</>
 			)}
@@ -1223,35 +1436,39 @@ export function useFreshFailureReport(state: string | undefined, failedAt: strin
 	}, [failedAt, failureCode, failureKey, state]);
 }
 
-function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
-	// Icon-only like copy and roll back beside it; the tooltip names it the same way.
+/** Icon-only beside copy and roll back; `labelled`, the failed-turn notice's own Retry. */
+function RetryTurnButton({ retry, labelled = false }: { retry: TurnOutcomeRetryControl; labelled?: boolean }) {
+	const { t } = useTranslation();
 	const tip = retry.pending ? "Retrying…" : retry.disabled ? "Wait for the current turn to finish" : "Retry this turn";
 	const blocked = Boolean(retry.pending || retry.disabled);
+	const button = (
+		// aria-disabled, not disabled: a disabled button takes no focus or pointer, so
+		// its tooltip (why it can't retry now) could never be reached.
+		<Button
+			type="button"
+			variant={labelled ? "secondary" : "quiet"}
+			size={labelled ? "sm" : "icon-sm"}
+			onClick={blocked ? undefined : retry.onRetry}
+			aria-disabled={blocked || undefined}
+			aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
+			aria-busy={retry.pending || undefined}
+			// A blocked click sends nothing, so it is not counted as a retry.
+			data-telemetry-id={blocked ? undefined : "chat.retry"}
+			data-testid="retry-turn"
+			className={cn("aria-disabled:cursor-default aria-disabled:opacity-50", labelled && "w-fit")}
+		>
+			<RotateCw
+				aria-hidden="true"
+				className={cn("size-icon-sm", retry.pending && "animate-spin motion-reduce:animate-none")}
+			/>
+			{labelled ? t(retry.pending ? "chat.turnError.retrying" : "chat.turnError.retry") : null}
+		</Button>
+	);
 	return (
 		<Tooltip>
-			<TooltipTrigger asChild>
-				{/* aria-disabled, not disabled: a disabled button takes no focus or pointer, so
-				    its tooltip (why it can't retry now) could never be reached. */}
-				<Button
-					type="button"
-					variant="quiet"
-					size="icon-sm"
-					onClick={blocked ? undefined : retry.onRetry}
-					aria-disabled={blocked || undefined}
-					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
-					aria-busy={retry.pending || undefined}
-					// A blocked click sends nothing, so it is not counted as a retry.
-					data-telemetry-id={blocked ? undefined : "chat.retry"}
-					data-testid="retry-turn"
-					className="aria-disabled:cursor-default aria-disabled:opacity-50"
-				>
-					<RotateCw
-						aria-hidden="true"
-						className={cn("size-icon-sm", retry.pending && "animate-spin motion-reduce:animate-none")}
-					/>
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{tip}</TooltipContent>
+			<TooltipTrigger asChild>{button}</TooltipTrigger>
+			{/* A labelled button says what it does; its tooltip is only for why it can't now. */}
+			{labelled && !blocked ? null : <TooltipContent side="bottom">{tip}</TooltipContent>}
 		</Tooltip>
 	);
 }
@@ -1285,14 +1502,16 @@ export function TurnActions({
 	rollbackDisabled = false,
 	timestamp,
 	className,
-}: TurnActionsProps & { className?: string }) {
+	messageActions,
+}: TurnActionsProps & { className?: string; messageActions?: ReactNode }) {
 	const copyOnly = useContext(TurnActionsCopyOnly);
 	// Copy-only hides Roll back, so a turn with only that has no row at all.
-	if (!retry && copyText === undefined && (!onRollback || copyOnly)) return null;
+	if (!messageActions && !retry && copyText === undefined && (!onRollback || copyOnly)) return null;
 	const time = timestamp ? formatMessageTimestamp(timestamp) : "";
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-1", className)}>
 			<div className="-ml-1.5 flex h-7 items-center gap-0.5" data-turn-actions="">
+				{messageActions}
 				{retry ? <RetryTurnButton retry={retry} /> : null}
 				{copyText !== undefined ? (
 					<div className="size-7 shrink-0">
@@ -1378,7 +1597,7 @@ function useUserTextRenderer(sessionId: string, body: string, attachments: strin
 // bubble's padding instead of adding its own outer margin. Lines wrap normally:
 // `text-wrap: pretty` pulls words down to avoid a short last line after the bubble
 // has already sized itself to the full line, leaving empty room on the right.
-const USER_BODY_CLASS = "break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0";
+export const USER_BODY_CLASS = "break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0";
 
 const collapseWhitespace = (text: string) => text.replace(/\s+/g, "");
 
@@ -1498,104 +1717,72 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
 
-/**
- * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
- * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
- */
-export const BubbleReplies = createContext(false);
+export { BubbleReplies };
 
-/**
- * In a bubbles chat, the reply that opens its turn's response. It carries the
- * chat's face (LiveWorkingMarkOverride) beside its bubble; the turn's later
- * bubbles line up under it without one, so a response shows one face.
- */
-export const BubbleLeadReply = createContext<string | undefined>(undefined);
+/** AO Cloud: how a queued message is deleted while it is being steered. */
+export const PendingSteerDelete = createContext<{
+	canDelete: (turnId: string) => boolean;
+	onDelete: (turnId: string) => Promise<unknown>;
+	deletingTurnId?: string;
+} | undefined>(undefined);
+
+/** The user's queued messages drawn in the chat rather than the dock, by turn, with the dock's edit and delete. */
+export type QueuedPromptAction = {
+	onEdit?: () => void;
+	onDelete?: () => Promise<unknown>;
+	onSteer?: () => void;
+	steerHint?: string;
+	/** Reads as waiting: dashed, tagged "after this turn", with its actions in view. */
+	waits?: boolean;
+	error?: string;
+	busy: boolean;
+};
+export const ShowMessageAuthors = createContext(true);
+export const QueuedPromptActions = createContext<ReadonlyMap<string, QueuedPromptAction> | undefined>(undefined);
+
+/** On in a bot's chat: a turn shows no changed-files card, since what it writes is scratch, not code to review. */
+export const HideTurnChanges = createContext(false);
+
 
 /** The reply the "New messages" line sits above: the first that arrived while the reader was away. */
 export const FirstNewMessage = createContext<string | undefined>(undefined);
-/** The user's messages that show the time above them (a chat drawn as bubbles). */
-export const TimeStampedMessages = createContext<ReadonlySet<string>>(new Set());
-/** The turns no agent has started on yet: queued, or running with no agent on them. */
-export const UnstartedTurns = createContext<ReadonlySet<string>>(new Set());
+/** The messages that show the time above them (a chat drawn as bubbles), read per message so a new stamp redraws only its own message. */
+export type TimeStamps = { has: (id: string) => boolean; subscribe: (onChange: () => void) => () => void };
+const NO_TIME_STAMPS: TimeStamps = { has: () => false, subscribe: () => () => {} };
+export const TimeStampedMessages = createContext<TimeStamps>(NO_TIME_STAMPS);
 
-/** How long "Delivered" shows at least. Short: a quick reply must not land before "Read" does. */
-const DELIVERED_MIN_MS = 300;
-/** How long "Read" takes to show and go (the chat-receipt-read animation). */
-const READ_SHOWN_MS = 1800;
-
-/**
- * Under a message just sent in a chat drawn as bubbles: "Delivered" until the
- * agent starts on it, then "Read", which goes after a moment.
- */
-function MessageReceipt({ read }: { read: boolean }) {
-	const { t } = useTranslation();
-	const [phase, setPhase] = useState<"delivered" | "read" | "gone">("delivered");
-	const [settled, setSettled] = useState(false);
-	useEffect(() => {
-		const timer = window.setTimeout(() => setSettled(true), DELIVERED_MIN_MS);
-		return () => window.clearTimeout(timer);
-	}, []);
-	useEffect(() => {
-		if (phase === "delivered" && read && settled) setPhase("read");
-		if (phase !== "read") return;
-		const timer = window.setTimeout(() => setPhase("gone"), READ_SHOWN_MS);
-		return () => window.clearTimeout(timer);
-	}, [phase, read, settled]);
-	if (phase === "gone") return null;
-	return (
-		<span
-			key={phase}
-			className={cn("pointer-events-none absolute right-1 top-full pt-1 text-caption text-passive", phase === "read" ? "chat-receipt-read" : "chat-receipt-wait")}
-			data-message-delivered={phase === "delivered" ? "" : undefined}
-			data-message-read={phase === "read" ? "" : undefined}
-		>
-			{t(phase === "read" ? "chat.read" : "chat.delivered")}
-		</span>
-	);
+function useTimeStamped(id: string): boolean {
+	const stamps = useContext(TimeStampedMessages);
+	return useSyncExternalStore(stamps.subscribe, () => stamps.has(id));
 }
 
-/** How long a bot's typing bubble stays away between one task and the next. */
-const TYPING_DIP_MS = 450;
-/** How long it stays away after a message of the bot's lands: it has just said something. */
-const TYPING_SENT_MS = 700;
-/** A bubble that has only just come back does not dip again: quick steps in a row would make it flicker. */
-const TYPING_STEADY_MS = 1200;
-
-/**
- * Whether a bot's typing bubble is there, whatever it says (dots or a phrase).
- * It is away while the bot has nothing under way to show (`idle`), steps away
- * when a message of the bot's lands (`replies` grows), and for a beat when one
- * task ends and the next starts, as someone typing stops and starts again.
- */
-function useTypingPresence(taskId: string | undefined, replies: number, idle: boolean): boolean {
-	const [dipping, setDipping] = useState(false);
-	const lastTask = useRef(taskId);
-	const lastReplies = useRef(replies);
-	const steadySince = useRef(Date.now());
-	// The dip's own timer: what the bot does next must not cut it short or leave it hanging.
-	const timer = useRef<number | undefined>(undefined);
-	useEffect(() => {
-		const sent = replies > lastReplies.current;
-		const next = Boolean(taskId) && taskId !== lastTask.current && lastTask.current !== undefined;
-		lastReplies.current = replies;
-		if (taskId) lastTask.current = taskId;
-		// A message landing always shows; a change of task only once the bubble has been steady.
-		if (idle || !(sent || (next && timer.current === undefined && Date.now() - steadySince.current >= TYPING_STEADY_MS))) return;
-		setDipping(true);
-		window.clearTimeout(timer.current);
-		timer.current = window.setTimeout(() => {
-			timer.current = undefined;
-			steadySince.current = Date.now();
-			setDipping(false);
-		}, sent ? TYPING_SENT_MS : TYPING_DIP_MS);
-	}, [idle, replies, taskId]);
-	useEffect(() => () => window.clearTimeout(timer.current), []);
-	useEffect(() => {
-		if (!idle) steadySince.current = Date.now();
-	}, [idle]);
-	return !idle && !dipping;
+/** One TimeStamps for the life of the chat, telling only the messages whose stamp came or went. */
+export function useTimeStamps(stamped: ReadonlySet<string>): TimeStamps {
+	const latest = useRef(stamped);
+	latest.current = stamped;
+	const [stamps] = useState(() => {
+		const listeners = new Set<() => void>();
+		return {
+			listeners,
+			has: (id: string) => latest.current.has(id),
+			subscribe: (onChange: () => void) => {
+				listeners.add(onChange);
+				return () => {
+					listeners.delete(onChange);
+				};
+			},
+		};
+	});
+	useLayoutEffect(() => {
+		for (const onChange of stamps.listeners) onChange();
+	}, [stamped, stamps]);
+	return stamps;
 }
 
+/** A bubble with its right-click Copy menu (BubbleCopyMenu), or as it is when there is no text to copy. */
+function BubbleMenu({ text, children }: { text: string | undefined; children: ReactElement }) {
+	return text ? <BubbleCopyMenu text={text}>{children}</BubbleCopyMenu> : children;
+}
 
 /**
  * The commands the turn ran, in order, for a bubbles chat: a command the reply
@@ -1604,35 +1791,63 @@ function useTypingPresence(taskId: string | undefined, replies: number, idle: bo
 export const TurnCommandRuns = createContext<readonly { command: string; failed: boolean }[]>([]);
 
 /**
- * A line of code the reply gives, as a card of its own in a bubbles chat. A command
+ * A line of code the reply gives, as a row of its bubble in a bubbles chat. A command
  * carries the terminal mark and how its last run in this turn ended; any other
  * line, such as a file path, is plain.
  */
-function ReplyCodeCard({ line: command, plain = false }: { line: string; plain?: boolean }) {
+function ReplyCodeLine({ line: command, plain = false, action }: { line: string; plain?: boolean; action?: ReactNode }) {
 	const { t } = useTranslation();
 	const runs = useContext(TurnCommandRuns);
 	// The agent often runs it from another folder, as `cd app && npm run build`.
 	const run = plain ? undefined : runs.findLast((ran) => ran.command === command || ran.command.endsWith(`&& ${command}`));
 	return (
-		<div className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
-			{plain ? null : <SquareTerminal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+		<div className="flex min-w-0 items-start gap-2 text-xs leading-body-md" data-reply-command={run ? (run.failed ? "failed" : "passed") : ""}>
+			{plain ? null : <span className="flex h-lh shrink-0 items-center"><SquareTerminal aria-hidden="true" className="size-icon-sm text-muted-foreground" /></span>}
 			{/* A code line keeps its indentation, which a YAML or Python line needs. */}
-			<code className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre font-mono text-xs text-foreground" title={command}>{command}</code>
+			<code className="min-w-0 flex-1 whitespace-pre-wrap font-mono text-foreground wrap-anywhere">{command}</code>
 			{run ? (
-				<span className={cn("flex shrink-0 items-center gap-1 text-xs", run.failed ? "text-destructive" : "text-success")}>
+				<span className={cn("flex shrink-0 items-center gap-1", run.failed ? "text-destructive" : "text-success")}>
 					{run.failed ? <X aria-hidden="true" className="size-icon-xs" /> : <Check aria-hidden="true" className="size-icon-xs" />}
 					{t(run.failed ? "pr.checks.status.failed" : "pr.checks.status.passed")}
 				</span>
 			) : null}
+			{action ? <span className="flex h-lh shrink-0 items-center">{action}</span> : null}
 		</div>
 	);
 }
 
-/** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
-export const HideLiveStartup = createContext(false);
+/** A block's lines, as rows of one bubble. Its commands run together: a later line can depend on an earlier one. */
+function ReplyCodeLines({ lines, block, plain, start, reserveRun = false }: { lines: readonly string[]; block: string; plain: boolean; start: number; reserveRun?: boolean }) {
+	const [fence = "", ...body] = block.split("\n");
+	const language = /^[`~]+\s*([\w+#-]+)/.exec(fence)?.[1];
+	const sourceId = useCommandSourceId(start, language);
+	const command = commandToRun(body.slice(0, -1).join("\n"));
+	const canRun = useCanRunCommand(language, command);
+	const run = sourceId ? <RunCommandButton command={command} sourceId={sourceId} /> : null;
+	return (
+		<>
+			{lines.map((line, at) => <ReplyCodeLine key={at} line={line} plain={plain} action={lines.length === 1 ? run : undefined} />)}
+			{lines.length > 1 && (run || (reserveRun && canRun)) ? (
+				<div className="flex justify-end empty:hidden">
+					{run ?? <div aria-hidden="true" className="h-control-sm" />}
+				</div>
+			) : null}
+			{sourceId ? <CommandRunOutput command={command} sourceId={sourceId} /> : null}
+		</>
+	);
+}
 
-/** The bot a chat belongs to (a bot's chat): its name and face, for the line where its orchestrator became a bot. */
-export const ChatBotIdentity = createContext<{ name: string; face: ReactNode } | undefined>(undefined);
+/** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. "all" hides the whole working row, while a loader covers the chat. */
+export const HideLiveStartup = createContext<boolean | "all">(false);
+
+/** Set for a new orchestrator's chat: the chat calls it once its loader can go, with whether it opened without a hello when it can tell. */
+export const ReportChatSetUp = createContext<((quiet?: boolean) => void) | undefined>(undefined);
+/** How long a chat with nothing coming stays behind that loader. */
+export const STALLED_SETUP_MS = 30_000;
+/** A daemon that says hello starts it within a second of its chat being ready. */
+export const QUIET_SETUP_MS = 5_000;
+
+export { ChatBotIdentity } from "./BotMessageActions";
 
 /**
  * Set on the orchestrator's own chat of a project that has been a bot: how the
@@ -1645,19 +1860,46 @@ export function formatTime(iso: string): string {
 	return Number.isNaN(parsed.getTime()) ? "" : timeFormatter.format(parsed);
 }
 
-const dayWords = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+const stampTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const stampDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const stampDateWithYear = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const dayWordsByLanguage = new Map<string | undefined, Intl.RelativeTimeFormat>();
+function dayWords(language: string | undefined): Intl.RelativeTimeFormat {
+	let words = dayWordsByLanguage.get(language);
+	if (!words) dayWordsByLanguage.set(language, (words = new Intl.RelativeTimeFormat(language, { numeric: "auto" })));
+	return words;
+}
 
-/** The line above a message that opens a new stretch of a chat: "Today 20:30". */
-export function formatDayStamp(iso: string, now = new Date()): string {
+function relativeDay(daysAgo: number, language: string | undefined): string {
+	const day = dayWords(language).format(-daysAgo, "day");
+	return `${day.charAt(0).toLocaleUpperCase(language)}${day.slice(1)}`;
+}
+
+/** The line above a message that opens a new stretch of a chat: "Today 4:12 pm", "Yesterday 9:30 am", "Dec 3, 9:30 am". The day word is in `language` (the app's), the time in the reader's locale and hour cycle. */
+export function formatDayStamp(iso: string, now = new Date(), language?: string): string {
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return "";
 	const daysAgo = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime()) / 86_400_000);
-	if (daysAgo < 0 || daysAgo > 1) return `${dateFormatter.format(parsed)} ${timeFormatter.format(parsed)}`;
-	const day = dayWords.format(-daysAgo, "day");
-	return `${day.charAt(0).toUpperCase()}${day.slice(1)} ${timeFormatter.format(parsed)}`;
+	if (daysAgo < 0 || daysAgo > 1) return (parsed.getFullYear() === now.getFullYear() ? stampDate : stampDateWithYear).format(parsed);
+	return `${relativeDay(daysAgo, language)} ${stampTime.format(parsed)}`;
 }
 
-export function formatMessageTimestamp(iso: string, now = new Date()): string {
+function formatStampTime(iso: string): string {
+	const parsed = new Date(iso);
+	return Number.isNaN(parsed.getTime()) ? "" : stampTime.format(parsed);
+}
+
+/** The time over a message that opens a new group in a bubbles chat: after a quiet spell, or the first of a day (chatTimeStamps). */
+export function MessageTimeStamp({ createdAt, className }: { createdAt: string; className?: string }) {
+	const { i18n } = useTranslation();
+	return (
+		<time className={cn("block w-full pb-2 text-center text-xs tabular-nums text-muted-foreground", className)} dateTime={createdAt} data-message-time-stamp="">
+			{formatDayStamp(createdAt, undefined, i18n.language)}
+		</time>
+	);
+}
+
+export function formatMessageTimestamp(iso: string, now = new Date(), language: string | undefined = getI18n()?.language): string {
 	const parsed = new Date(iso);
 	if (Number.isNaN(parsed.getTime())) return "";
 
@@ -1665,8 +1907,8 @@ export function formatMessageTimestamp(iso: string, now = new Date()): string {
 	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 	const daysAgo = Math.round((today - messageDay) / 86_400_000);
 	if (daysAgo === 0) return timeFormatter.format(parsed);
-	if (daysAgo === 1) return `Yesterday · ${timeFormatter.format(parsed)}`;
-	return dateFormatter.format(parsed);
+	if (daysAgo === 1) return `${relativeDay(daysAgo, language)} · ${timeFormatter.format(parsed)}`;
+	return (parsed.getFullYear() === now.getFullYear() ? dateTimeFormatter : yearDateTimeFormatter).format(parsed);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1676,16 +1918,19 @@ export function formatMessageTimestamp(iso: string, now = new Date()): string {
 /** The user's bubble. A queued one reads as not-yet-sent rather than as sent-and-ignored. */
 export function humanBubbleClass(queued?: boolean): string {
 	return cn(
-		"cursor-chat-human-message w-fit max-w-[min(78%,560px)]",
+		"cursor-chat-human-message w-fit max-w-[min(78%,560px)] break-words",
 		CHAT_BUBBLE_SHAPE,
 		queued ? "border border-dashed border-border-strong bg-transparent text-muted-foreground" : "bg-raised text-foreground",
 	);
 }
 
-export function MessageTimestamp({ createdAt }: { createdAt: string }) {
+/** The time a message was sent. `timeOnly` leaves the day out, for a chat whose day stamps already say it; a bubbles chat writes it as its stamps do. */
+export function MessageTimestamp({ createdAt, timeOnly }: { createdAt: string; timeOnly?: boolean }) {
+	const bubble = useContext(BubbleReplies);
+	const text = timeOnly ? (bubble ? formatStampTime(createdAt) : formatTime(createdAt)) : formatMessageTimestamp(createdAt);
 	return (
-		<span className="shrink-0 px-0.5 text-caption tabular-nums text-passive" aria-label={`Sent ${formatMessageTimestamp(createdAt)}`}>
-			{formatMessageTimestamp(createdAt)}
+		<span className="shrink-0 px-0.5 text-caption tabular-nums text-passive" aria-label={`Sent ${text}`}>
+			{text}
 		</span>
 	);
 }
@@ -1748,13 +1993,80 @@ export function humanVisibleText(fullText: string): string {
 	return text.slice(0, reportStart);
 }
 
+function QueuedPromptButtons({ action }: { action: QueuedPromptAction }) {
+	const { t } = useTranslation();
+	const [error, setError] = useState<string>();
+	const remove = action.onDelete;
+	return (
+		<>
+			{error ?? action.error ? <span role="alert" className="text-xs text-destructive">{error ?? action.error}</span> : null}
+			{action.onSteer ? (
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button type="button" variant="ghost" size="sm" disabled={action.busy} onClick={action.onSteer} data-steer-waiting>
+							<CornerDownLeft aria-hidden="true" className="size-icon-sm" />
+							{t("chat.together.steer")}
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent className="max-w-64">{action.steerHint}</TooltipContent>
+				</Tooltip>
+			) : null}
+			{action.onEdit ? (
+				<Button type="button" variant="quiet" size="icon-sm" disabled={action.busy} onClick={action.onEdit} aria-label="Edit queued message">
+					<Pencil aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			) : null}
+			{remove ? (
+				<Button
+					type="button"
+					variant="destructive-ghost"
+					size="icon-sm"
+					disabled={action.busy}
+					onClick={() => {
+						setError(undefined);
+						remove().catch((cause) => setError(apiErrorMessage(cause, "That action failed.")));
+					}}
+					aria-label={t("chat.steer.delete")}
+				>
+					<Trash2 aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			) : null}
+		</>
+	);
+}
+
+/** The first comment the user wrote in the batches a message carries, not one from the file's published link. */
+export const firstOwnComment = (batches: readonly ArtifactCommentBatch[] = []) =>
+	batches.flatMap((batch) => batch.comments).find((comment) => comment.feedback && !comment.shared)?.feedback;
+
+export function parseHumanMessageContent(message: ConversationMessage) {
+	const visibleText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
+	const outerComments = parseArtifactCommentMessage(visibleText);
+	const carried = outerComments && outerComments.batches.every((batch) => batch.path !== CANVAS_COMMENTS_PATH) ? outerComments : null;
+	const canvasParts = splitCanvasComments(carried ? carried.message : visibleText);
+	const visibleMessageText = canvasParts.text;
+	const excerptReferences = (message.content ?? []).filter(
+		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
+	);
+	const { body, attachments, names: stagedNames } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
+	const stripAttachments = attachments.length > 0 || Boolean(message.cloudAttachments?.length) || canvasParts.comments.length > 0;
+	const hasAttachments = excerptReferences.length > 0 || stripAttachments;
+	const hasLeadMedia = Boolean(carried) || hasAttachments;
+	const showBubble = Boolean(body) || !hasLeadMedia;
+	const comment = excerptReferences.find((excerpt) => excerpt.comment)?.comment ?? firstOwnComment(outerComments?.batches);
+	return { comment, carried, canvasParts, visibleMessageText, excerptReferences, body, attachments, stagedNames, stripAttachments, hasAttachments, hasLeadMedia, showBubble };
+}
+
+export function humanMessageClusterShape(message: ConversationMessage): { showBubble: boolean; hasLeadMedia: boolean } {
+	const { showBubble, hasLeadMedia } = parseHumanMessageContent(message);
+	return { showBubble, hasLeadMedia };
+}
+
 export function HumanMessage({
 	message,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	queued,
-	animateIn: animateInRequested = false,
-	entranceKey,
 	onEdit,
 	editing = false,
 	editText,
@@ -1775,6 +2087,9 @@ export function HumanMessage({
 	activateBranchError,
 	onSelectAnnotation,
 	status,
+	joinedAbove = false,
+	compactGapAbove = joinedAbove,
+	joinedBelow = false,
 }: {
 	message: ConversationMessage;
 	/** The staged paths are relative to this session's workspace. */
@@ -1783,10 +2098,6 @@ export function HumanMessage({
 	apiBaseUrl?: string | null;
 	/** Typed while the agent was busy, and not sent yet. */
 	queued?: boolean;
-	/** True only for a human message added after the timeline first mounted. */
-	animateIn?: boolean;
-	/** The timeline's key for this prompt, shared by its local echo and durable row; the entrance plays once per key. */
-	entranceKey?: string;
 	onEdit?: (turnId: string, text: string) => Promise<unknown> | void;
 	editing?: boolean;
 	editText?: string;
@@ -1811,23 +2122,26 @@ export function HumanMessage({
 	 * bubble, and the row then stays in place with its time and actions in view.
 	 */
 	status?: ReactNode;
+	joinedAbove?: boolean;
+	compactGapAbove?: boolean;
+	joinedBelow?: boolean;
 }) {
-	const animateIn = useRequestedEntrance(entranceKey ?? message.id, animateInRequested);
-	// A cloud message's files are listed by the message itself; the references
-	// its local echo carries until the server's copy arrives are not prose.
-	// Artifact comments sent with the message are drawn as their own line, above it.
-	const visibleText = humanVisibleText(splitCloudAttachmentReferences(message.text).text);
-	const outerComments = parseArtifactCommentMessage(visibleText);
-	// A canvas batch is drawn as tiles (below), not as an artifact's comment line;
-	// it may also sit inside an artifact's batch, as the user's message there.
-	const carried = outerComments && outerComments.batch.path !== CANVAS_COMMENTS_PATH ? outerComments : null;
-	// Canvas comments the message carried are drawn as tiles, not as their text.
-	const canvasParts = splitCanvasComments(carried ? carried.message : visibleText);
-	const visibleMessageText = canvasParts.text;
-	const excerptReferences = (message.content ?? []).filter(
-		(content) => (content.type === "excerpt" && (Boolean(content.text) || content.snapshot?.badgeOnly === true)) || Boolean(content.fileReference),
-	);
-	const { body, attachments } = stagedAttachmentParts(withoutAnnotationPlaceholder(visibleMessageText, excerptReferences.length));
+	const slackPlace = slackPlaceOf(message);
+	const fromSlack = slackPlace !== undefined;
+	const showAuthors = useContext(ShowMessageAuthors);
+	const authorName = showAuthors || fromSlack ? message.authorName : undefined;
+	const { t } = useTranslation();
+	const {
+		carried,
+		canvasParts,
+		visibleMessageText,
+		excerptReferences,
+		body,
+		attachments,
+		stagedNames,
+		stripAttachments,
+		showBubble,
+	} = parseHumanMessageContent(message);
 	const annotations = excerptReferences.map((excerpt): ChatAnnotationSummaryItem => ({
 		fileReference: excerpt.fileReference, id: excerpt.annotationId ?? excerpt.fileReference?.id, order: excerpt.annotationOrder ?? excerpt.fileReference?.order,
 		text: excerpt.text ?? "",
@@ -1837,12 +2151,8 @@ export function HumanMessage({
 		revision: excerpt.sourceRevision,
 		snapshot: excerpt.snapshot,
 	}));
-	const stripAttachments = attachments.length > 0 || Boolean(message.cloudAttachments?.length) || canvasParts.comments.length > 0;
-	const hasAttachments = annotations.length > 0 || stripAttachments;
 	// The skills and files it sent as chips, drawn as colored text, and the people it named.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, message.mentions);
-	// Attachments carry themselves, so a message of nothing else draws no empty bubble.
-	const showBubble = Boolean(body) || (!hasAttachments && !carried);
 	// A message that tags people started an aside: it draws as only a dashed box
 	// with its text and chips (no author line, no fill, no tint), the same for
 	// everyone. Its thread's marker is the comment icon in the right margin.
@@ -1853,16 +2163,14 @@ export function HumanMessage({
 	const actionRowClass = cn("flex h-7 items-center gap-1", status ? "-mt-0.5" : "mt-1");
 	// In a chat drawn as bubbles the time, Edit and Copy sit beside the bubble, on its left, as the reply's Copy sits on its right.
 	const bubbleChat = useContext(BubbleReplies);
-	const timeStamped = useContext(TimeStampedMessages).has(message.id) && !queued;
-	// A message just sent says "Delivered", then "Read" once the agent starts on it.
-	const delivered = bubbleChat && animateIn && !queued && !editing;
-	const receipt = useRef(false);
-	if (delivered) receipt.current = true;
-	const unstarted = useContext(UnstartedTurns);
-	const read = Boolean(message.turnId) && !unstarted.has(message.turnId!);
+	// Only a turn drawn as bubbles: a bot's chat keeps the orchestrator's history above its switch line as it was.
+	const timeStamped = useTimeStamped(message.id) && bubbleChat && !queued;
+	const waiting = useContext(QueuedPromptActions)?.get(message.turnId ?? "");
+	const waits = Boolean(waiting?.waits);
 	const messageActions = (
 		<>
-			<MessageTimestamp createdAt={message.createdAt} />
+			{waits ? null : <MessageTimestamp createdAt={message.createdAt} timeOnly={bubbleChat} />}
+			{waiting ? <QueuedPromptButtons action={waiting} /> : null}
 			{onEdit && onEditStart && message.turnId ? (
 				<Button
 					type="button"
@@ -1874,6 +2182,9 @@ export function HumanMessage({
 					<Pencil aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			) : null}
+			{!queued && !aside && !message.fromAside && body ? (
+				<BotMessageActions message={message} text={body} start={message.text.indexOf(body)} />
+			) : null}
 			<CopyButton
 				text={visibleMessageText}
 				label="Copy user message"
@@ -1882,26 +2193,27 @@ export function HumanMessage({
 		</>
 	);
 	const besideBubble = bubbleChat && showBubble && !aside && !message.fromAside;
+	const clubbedPlain = !bubbleChat && showBubble && !aside && !message.fromAside && !editing && !status && !(branchPoint && onActivateBranch) && !queued && !waits && (joinedAbove || joinedBelow);
+	const actionsBesideBubble = besideBubble || clubbedPlain;
 	// The editor's Cancel and Send take that same line, so starting an edit moves nothing.
 	const editActionRowClass = "mt-1 flex h-7 items-center gap-1";
 	return (
 		<div
-			className="group/message relative flex flex-col items-end gap-1"
+			className={cn("group/message relative flex flex-col items-end gap-1", !bubbleChat && compactGapAbove && "-mt-1.5")}
+			data-bubble-user={besideBubble ? "" : undefined}
 			data-chat-message-id={!queued && !editing ? message.id : undefined}
 			data-chat-focus-id={message.id}
 			data-find-message-id={!queued && !editing && message.origin !== "automation" && message.origin !== "daemon" && !message.continuation ? message.id : undefined}
 			data-chat-message-revision={!queued && !editing ? message.revision : undefined}
 			data-chat-message-role={!queued && !editing ? message.role : undefined}
 		>
-			{timeStamped ? (
-				<time className="self-center pb-2 text-xs tabular-nums text-muted-foreground" dateTime={message.createdAt} data-message-time-stamp="">
-					{formatDayStamp(message.createdAt)}
-				</time>
-			) : null}
-			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={message.createdAt} queued={queued} /> : null}
-			{message.authorName && !aside ? (
-				<span className="max-w-full truncate px-1 text-xs text-muted-foreground" data-chat-message-author>
-					{message.authorName}
+			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
+						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
+			{waits || ((fromSlack || (authorName && !aside)) && (!joinedAbove || bubbleChat)) ? (
+				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
+					{authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
+					{fromSlack && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate">{slackPlaceLabel(t, slackPlace)}</span> : null}
+					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
 			{/* A queued message reads as not-yet-sent rather than as sent-and-ignored:
@@ -1935,13 +2247,12 @@ export function HumanMessage({
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
-					{annotations.length > 0 ? (
-						<SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn(animateIn && "chat-human-message-enter")} />
-					) : null}
+					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
 					{stripAttachments ? (
-						<AttachmentStrip className={cn(animateIn && "chat-human-message-enter")}>
+						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
+								names={stagedNames}
 								sessionId={sessionId}
 								apiBaseUrl={apiBaseUrl}
 								ariaLabel="Attached files"
@@ -1958,9 +2269,9 @@ export function HumanMessage({
 						</AttachmentStrip>
 					) : null}
 					{message.fromAside ? (
-						<FromCommentThreadCard thread={message.fromAside} className={cn(animateIn && "chat-human-message-enter")} />
+						<FromCommentThreadCard thread={message.fromAside} />
 					) : aside ? (
-						<div className={cn("flex max-w-[min(78%,560px)] flex-col items-start gap-1", animateIn && "chat-human-message-enter")} data-chat-aside={aside}>
+						<div className="flex max-w-[min(78%,560px)] flex-col items-start gap-1" data-chat-aside={aside}>
 							<div className={asideBoxClass(queued)} data-chat-aside-box="" data-queued={queued ? "" : undefined}>
 								<MentionTintContext.Provider value={NO_MENTION_TINT}>
 									<CollapsibleHumanBody stateKey={visibleMessageText}>
@@ -1974,17 +2285,20 @@ export function HumanMessage({
 							</div>
 						</div>
 					) : showBubble ? (
-						<div className={besideBubble ? "flex w-full min-w-0 items-center justify-end gap-1" : "contents"}>
-						{besideBubble ? (
+						<div className={actionsBesideBubble ? "flex w-full min-w-0 items-center justify-end gap-1 data-swiping:relative" : "contents"} data-swipe-reply={besideBubble ? "left" : undefined}>
+						{actionsBesideBubble ? (
 							<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-actions="">
 								{messageActions}
 							</div>
 						) : null}
+						<BubbleMenu text={besideBubble ? visibleMessageText : undefined}>
 						<div
 							/* Themes draw sent and queued differently; light theme needs to tell them
 							   apart in CSS because it paints an enclosure only around a sent one. */
-							data-queued={queued ? "" : undefined}
-							className={cn(humanBubbleClass(queued), animateIn && "chat-human-message-enter")}
+							data-queued={queued || waits ? "" : undefined}
+							data-bubble-side="user"
+							className={humanBubbleClass(queued || waits)}
+							ref={besideBubble ? tightBubbleRef : undefined}
 						>
 							<CollapsibleHumanBody stateKey={visibleMessageText}>
 								{body ? (
@@ -1997,16 +2311,16 @@ export function HumanMessage({
 								) : null}
 							</CollapsibleHumanBody>
 						</div>
+						</BubbleMenu>
 						</div>
 					) : null}
 				</>
 			)}
-			{receipt.current && !queued && !editing ? <MessageReceipt read={read} /> : null}
-			{editing || (besideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
+			{editing || (actionsBesideBubble && !status && !(branchPoint && onActivateBranch)) ? null : (
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
-					{besideBubble ? null : (
-						<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
+					{actionsBesideBubble ? null : (
+						<div className={cn("flex items-center gap-2", !status && !waits && "opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
 							{messageActions}
 						</div>
 					)}
@@ -2111,8 +2425,7 @@ export function FromCommentThreadCard({ thread, className }: { thread: NonNullab
  * A message from a worker, automation, or the daemon. Attribution comes from the
  * durable origin field, never from a prefix parsed out of the text.
  */
-export function OriginMessage({ message }: { message: ConversationMessage }) {
-	const [expanded, setExpanded] = useState(false);
+export function OriginMessage({ message, queued }: { message: ConversationMessage; queued?: boolean }) {
 	const senderSessionId = message.senderSessionId?.trim();
 	const senderProjectId = message.senderProjectId?.trim();
 	const senderLabel = message.senderDisplayName?.trim() || senderSessionId;
@@ -2120,24 +2433,31 @@ export function OriginMessage({ message }: { message: ConversationMessage }) {
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(message.text, senderSessionId) : message.text;
-	const longReport = visibleText.length > ORIGIN_REPORT_COLLAPSE_AT;
-	const preview = longReport
-		? originReportPreview(visibleText)
-		: visibleText;
+	const label = senderSessionId ? (
+		<>
+			Message from{" "}
+			{senderHref ? (
+				<SessionLabelLink href={senderHref} className="relative z-10 font-medium text-foreground">
+					{senderLabel}
+				</SessionLabelLink>
+			) : (
+				<span className="font-medium text-foreground">{senderLabel}</span>
+			)}
+		</>
+	) : (
+		<span className="font-medium text-foreground">
+			{message.senderLabel ?? (message.origin === "daemon" ? "System prompt" : "Automation update")}
+		</span>
+	);
 
 	return (
 		<AutomationMessageFrame
-			label={senderSessionId ? <>{"[from "}{senderHref ? <SessionLabelLink href={senderHref}>{senderLabel}</SessionLabelLink> : senderLabel}{"]"}</> : message.senderLabel ?? message.origin}
+			label={label}
 			createdAt={message.createdAt}
+			queued={queued}
+			icon={senderSessionId ? "agent" : "system"}
 		>
-			{longReport && !expanded ? (
-				<div className="line-clamp-3">
-					<OriginPreviewMarkdown text={preview} />
-				</div>
-			) : (
-				<ChatMarkdown text={visibleText} muted safeOrigin className="whitespace-pre-wrap text-sm leading-relaxed" />
-			)}
-			{longReport ? <AutomationExpandButton expanded={expanded} onClick={() => setExpanded((current) => !current)} /> : null}
+			<ChatMarkdown text={visibleText} muted safeOrigin className="whitespace-pre-wrap text-sm leading-relaxed" />
 		</AutomationMessageFrame>
 	);
 }
@@ -2145,34 +2465,74 @@ export function OriginMessage({ message }: { message: ConversationMessage }) {
 function AutomationMessageFrame({
 	label,
 	createdAt,
+	queued = false,
+	icon = "system",
 	children,
 }: {
 	label: ReactNode;
 	createdAt: string;
+	queued?: boolean;
+	icon?: "agent" | "system" | "steer";
 	children: ReactNode;
 }) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const [opened, setOpened] = useState(false);
+	const bodyId = useId();
+	const headingId = useId();
+	const stateId = useId();
+	const Icon = icon === "steer" ? CornerDownRight : icon === "agent" ? Bot : CircleAlert;
+	const hoverText = "transition-colors duration-normal group-hover/origin-message:text-foreground motion-reduce:transition-none";
+	const toggle = () => {
+		setOpened(true);
+		setOpen((current) => !current);
+	};
 	return (
-		<div className="cursor-chat-origin-message rounded-md border border-border border-l-2 border-l-logo-accent/60 px-3.5 py-2.5">
-			<div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
-				<CircleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-logo-accent" />
-				<span className="min-w-0 truncate">{label}</span>
-				<span className="ml-auto shrink-0 font-normal tabular-nums">{formatTime(createdAt)}</span>
+		<div className="cursor-chat-origin-message min-w-0">
+			<div className="group/origin-message relative flex min-h-7 w-full min-w-0 items-center justify-end gap-1.5 text-xs text-muted-foreground">
+				<Pressable
+					aria-expanded={open}
+					aria-controls={bodyId}
+					aria-labelledby={`${headingId} ${stateId}`}
+					onClick={toggle}
+					className="absolute inset-0 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
+				/>
+				<Icon aria-hidden="true" className={cn("shrink-0", icon === "steer" ? "size-icon-xs" : "size-icon-sm", hoverText)} />
+				<span id={headingId} className={cn("min-w-0 truncate", hoverText)}>
+					{label}
+				</span>
+				<span aria-hidden="true" className="shrink-0 text-passive">·</span>
+				{queued ? (
+					<span id={stateId} className={cn("shrink-0", hoverText)}>
+						{t("chat.automation.afterThisTurn")}
+					</span>
+				) : (
+					<time id={stateId} className={cn("shrink-0 tabular-nums", hoverText)} dateTime={createdAt}>
+						{formatMessageTimestamp(createdAt)}
+					</time>
+				)}
+				<ChevronRight
+					aria-hidden="true"
+					className={cn("pointer-events-none size-icon-xs shrink-0 transition-transform duration-normal group-hover/origin-message:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+				/>
 			</div>
-			{children}
+			<div
+				id={bodyId}
+				inert={!open}
+				className={cn(
+					"grid min-w-0 transition-[grid-template-rows,opacity] duration-normal ease-out motion-reduce:transition-none",
+					open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
+				)}
+			>
+				<div className="min-h-0 min-w-0 overflow-hidden">
+					{opened ? (
+						<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg rounded-lg bg-card px-3 py-2.5">
+							{children}
+						</div>
+					) : null}
+				</div>
+			</div>
 		</div>
-	);
-}
-
-function AutomationExpandButton({ expanded, onClick }: { expanded: boolean; onClick: () => void }) {
-	return (
-		<Pressable
-			onClick={onClick}
-			aria-expanded={expanded}
-			className="mt-2 flex items-center gap-1 text-xs font-medium text-logo-accent-text transition-colors hover:text-markdown-link-hover"
-		>
-			<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform", expanded && "rotate-90")} />
-			{expanded ? "Hide report" : "Show full report"}
-		</Pressable>
 	);
 }
 
@@ -2181,6 +2541,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	message,
 	showCopy = false,
 	live = false,
+	settled = false,
 	onRollback,
 	rollbackDisabled = false,
 	beforeActions,
@@ -2191,6 +2552,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	showCopy?: boolean;
 	/** The enclosing turn is still active, even if its last text chunk has landed. */
 	live?: boolean;
+	settled?: boolean;
 	/**
 	 * Discard this turn and everything after it. Lives next to copy so the finished
 	 * answer owns both "keep this" and "undo from here".
@@ -2203,15 +2565,15 @@ export const AssistantMessage = memo(function AssistantMessage({
 	/** Retry the failed turn this answer closes, when nothing below it offers that. */
 	retry?: TurnOutcomeRetryControl;
 }) {
-	const visibleText = useSmoothStreamingText(message);
+	const visibleText = useSmoothStreamingText(message, settled);
 	const bubble = useContext(BubbleReplies);
-	// A bubbles chat with a face of its own keeps a slot beside every bubble, filled on the response's first.
-	const face = useContext(LiveWorkingMarkOverride);
-	const leadReply = useContext(BubbleLeadReply);
 	const firstNew = useContext(FirstNewMessage) === message.id;
+	const timeStamped = useTimeStamped(message.id) && bubble;
+	// A reply that lands while the reader watches grows in, and so does each bubble it
+	// adds as it streams (each mounts with the class); one read from history is just there.
+	const bubblesEnter = useChatEntrance(`reply:${message.id}`, message.sequence);
 	const { t } = useTranslation();
-	const faceSlot = bubble && face !== undefined;
-	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
+	const renderingStreaming = !settled && (message.streaming || visibleText.length < message.text.length);
 	// In a bubbles chat, the parts a reply is drawn as: one for a short reply, several for a long one.
 	// Always the same tree, so a reply that splits while it streams keeps the bubbles it already drew.
 	// The artifacts the reply links to, shown as cards under its bubbles.
@@ -2219,19 +2581,23 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const reportArtifact = useCallback((href: string) => setArtifactLinks((known) => (known.includes(href) ? known : [...known, href])), []);
 	const bubbleParts = useMemo(() => {
 		if (!bubble) return undefined;
-		return replyBubbleParts(visibleText);
-	}, [bubble, visibleText]);
+		return replyBubbleParts(visibleText, renderingStreaming);
+	}, [bubble, visibleText, renderingStreaming]);
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
 	// live the row below the answer is the live status; both actions take its place
 	// when the turn settles, so nothing moves.
 	// In a bubbles chat every reply is a message of its own, so each one copies, not only the turn's last.
-	const copyReady = (showCopy || bubble) && !message.streaming && !live;
+	const copyReady = (showCopy || bubble) && (!message.streaming || settled) && !live;
 	const rollbackReady = Boolean(onRollback) && !live && !renderingStreaming;
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
 	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
 	const rowCopy = copyReady && !bubble;
-	const showActions = rowCopy || rollbackReady || retryReady;
+	const botAction = useContext(BotMessageAction);
+	const rowBotActions = botAction && !bubble && !live && !renderingStreaming && message.text.trim().length > 0;
+	const showActions = rowCopy || rowBotActions || rollbackReady || retryReady;
+	const offersReplies = useContext(QuickReplies)?.messageId === message.id && !live && !renderingStreaming;
+	const selectable = !renderingStreaming && !message.streaming;
 	return (
 		<div
 			className="group/message relative"
@@ -2239,57 +2605,72 @@ export const AssistantMessage = memo(function AssistantMessage({
 			// Opening a comment thread on the answer from the threads view lands here.
 			data-chat-focus-id={message.id}
 			data-find-message-id={message.origin !== "automation" && message.origin !== "daemon" ? message.id : undefined}
-			data-chat-message-id={!renderingStreaming ? message.id : undefined}
-			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
-			data-chat-message-role={!renderingStreaming ? message.role : undefined}
+			data-chat-message-id={selectable ? message.id : undefined}
+			data-chat-message-revision={selectable ? message.revision : undefined}
+			data-chat-message-role={selectable ? message.role : undefined}
 		>
 			{firstNew ? (
-				<div role="separator" className="chat-live-label flex items-center gap-3 pb-3 text-xs text-muted-foreground" data-new-messages="">
-					<span aria-hidden="true" className="h-px flex-1 bg-border" />
+				// 12px on each side in a bubbles chat: the space above is set in styles.css.
+				<div role="separator" className="flex items-center gap-3 pb-3 text-xs text-logo-accent-text" data-new-messages="">
+					<span aria-hidden="true" className="h-px flex-1 bg-logo-accent" />
 					{t("chat.newMessages")}
-					<span aria-hidden="true" className="h-px flex-1 bg-border" />
+					<span aria-hidden="true" className="h-px flex-1 bg-logo-accent" />
 				</div>
 			) : null}
-			<div className={faceSlot ? "flex items-start gap-2" : "contents"}>
-			{faceSlot ? (
-				<span className="flex w-5 shrink-0 justify-center self-end" data-bubble-face={leadReply === message.id ? "" : undefined}>
-					{leadReply === message.id ? face : null}
-				</span>
-			) : null}
-			<div className={faceSlot ? "min-w-0 flex-1" : "contents"}>
+			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 			<div className={bubble ? "flex items-center gap-1" : "contents"}>
+			<CommandSourceContext.Provider value={selectable ? message.id : undefined}>
 			<ArtifactLinkReport.Provider value={bubble ? reportArtifact : undefined}>
 			{bubbleParts ? (
-				// A long reply reads as several small bubbles, and a table as a box of its own.
+				// A long reply reads as several small bubbles, and a table as a bubble of its own.
 				// One body still holds them all, so find and comments read it as one message.
-				<div data-chat-message-body="" data-bubble-parts="" className="flex min-w-0 flex-1 flex-col gap-2.5">
+				<div data-chat-message-body="" data-bubble-parts="" className="flex min-w-0 flex-1 flex-col gap-1">
 					{bubbleParts.map((part, index) => {
 						const lines = part.kind === "command" ? commandLines(part.text) : part.kind === "code" ? shortCodeLines(part.text) : [];
 						const cards = lines.length > 0 ? lines : undefined;
+						const isCode = part.kind === "command" || part.kind === "code";
 						return (
 						// Each part reads as a message of its own, so each carries its own Copy, shown on hover.
 						// Keyed by where it starts: text streaming into the last part never moves an earlier one.
 						// A part that appears while the reply is being written grows in; one read from history is just there.
-						<div key={part.start} className="group/part flex min-w-0 items-center gap-1">
+						<div key={part.start} className={cn("group/part flex min-w-0 items-center gap-1 data-swiping:relative", bubble && bubblesEnter && "chat-reply-enter")} data-bubble-row="" data-swipe-reply="right">
 							{cards ? (
-								// The cards are not the markdown's own nodes, so a comment on one quotes the whole block.
-								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} className="flex w-[min(78%,560px)] min-w-0 flex-col gap-1.5">
-									{cards.map((line, at) => <ReplyCodeCard key={at} line={line} plain={part.kind !== "command"} />)}
+								// The lines are not the markdown's own nodes, so a comment on one quotes the whole block.
+								<div data-bubble-part={part.kind} data-excerpt-start={part.start} data-excerpt-end={part.start + part.text.length} data-bubble-side="bot" className={cn(REPLY_BUBBLE_CLASS, "flex min-w-0 flex-col gap-0.5")}>
+									<ReplyCodeLines lines={cards} block={part.text} plain={part.kind !== "command"} start={part.start} reserveRun={settled} />
 								</div>
 							) : (
+							<BubbleMenu text={isCode ? undefined : part.text}>
 							<div
 								data-bubble-part={part.kind}
-								className={part.kind === "text" ? REPLY_BUBBLE_CLASS : "max-w-[min(78%,560px)] min-w-0"}
+								// A reply keeps the width its text takes as it arrives, streaming or done, so it
+								// never changes shape when it finishes.
+								data-bubble-streaming={renderingStreaming && index === bubbleParts.length - 1 ? "" : undefined}
+								data-bubble-code={isCode ? "" : undefined}
+								data-bubble-side="bot"
+								// A table or code sits in a bubble like any text, so it reads as something the bot said.
+								className={cn(REPLY_BUBBLE_CLASS, isCode && "min-w-0")}
 							>
 								<ChatMarkdown text={part.text} sourceOffset={part.start} streaming={renderingStreaming && index === bubbleParts.length - 1} />
 							</div>
+							</BubbleMenu>
 							)}
+							<BotReactionMarker message={message} start={part.start} />
 							{copyReady ? (
-								<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
-									<div className="size-7 shrink-0">
-										<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
-									</div>
-									<MessageTimestamp createdAt={message.createdAt} />
+								<div className="flex shrink-0 items-center opacity-0 has-[[data-state=open]]:opacity-100 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/part:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+									{botAction && !renderingStreaming ? (
+										<>
+											<BotMessageActions message={message} text={part.text} start={part.start} />
+											<BubbleMoreMenu text={cards ? cards.join("\n") : part.text}>
+												<MessageTimestamp createdAt={message.createdAt} timeOnly />
+											</BubbleMoreMenu>
+										</>
+									) : (
+										<>
+											<CopyButton text={cards ? cards.join("\n") : part.text} label={part.kind === "command" ? "Copy command" : "Copy message as markdown"} compact />
+											<MessageTimestamp createdAt={message.createdAt} timeOnly />
+										</>
+									)}
 								</div>
 							) : null}
 						</div>
@@ -2302,7 +2683,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 			</div>
 			)}
 			</ArtifactLinkReport.Provider>
+			</CommandSourceContext.Provider>
 			</div>
+			{offersReplies ? <QuickReplyStrip /> : null}
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
 				// One action row for the completed answer, not one after every prose
@@ -2313,14 +2696,20 @@ export const AssistantMessage = memo(function AssistantMessage({
 					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
 					copyText={rowCopy ? message.text : undefined}
+					messageActions={rowBotActions ? (
+						<>
+							<BotReactionMarker message={message} start={0} />
+							<div className="flex items-center opacity-0 focus-within:opacity-100 group-hover/message:opacity-100">
+								<BotMessageActions message={message} text={message.text} start={0} />
+							</div>
+						</>
+					) : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
 					// A bubble's time is beside its Copy, so the row does not repeat it.
 					timestamp={bubble && copyReady ? undefined : message.createdAt}
 				/>
 			) : null}
-			</div>
-			</div>
 		</div>
 	);
 });
@@ -2380,6 +2769,11 @@ function liveStepParts(activity: ConversationActivity): LiveStepParts {
 	}
 	const { label, site, path, pathTitle, extraCount, icon } = splitSummary(activity);
 	return { verb: label, site, target: path, targetTitle: pathTitle, extraCount, icon };
+}
+
+export function activityWorkingPhrase(activity: ConversationActivity) {
+	const { icon, verb } = liveStepParts(activity);
+	return workingPhrase({ kind: activity.activityKind, icon, verb }, undefined) ?? "working";
 }
 
 /**
@@ -2451,11 +2845,13 @@ const LIVE_RECONNECT_CHIP =
  *
  * It sits at the end of the turn and follows the work down. It says only what the
  * reader cannot see for themselves: the orb is the liveness, the label the current
- * step (or the retry the provider is on), the timer the duration. No "Working for":
- * when the turn settles this row fades out where it is and "Worked for" opens at the
- * top of the turn, so nothing appears to travel between the two.
+ * step (or the retry the provider is on), and one time beside it: the step's own
+ * while a step runs, the turn's otherwise. No "Working for": when the turn settles
+ * this row fades out where it is and "Worked for" opens at the top of the turn, with
+ * the turn's total, so nothing appears to travel between the two.
  */
-export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, replies = 0, compaction, reconnect, startupPeek, children }: {
+export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, failed = false, task, step, call, planStep, stepStartedAt, blocked = false, compaction,
+	typing, reconnect, startupPeek, children }: {
 	/** Names this row across remounts (windowing), so its label's entrance plays once. */
 	entranceKey?: string;
 	startedAt?: string;
@@ -2469,15 +2865,22 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	 * row then opens onto the step's command and output, as that row would.
 	 */
 	step?: ConversationActivity;
-	/** How many messages the agent has written in this turn so far. A bot's typing bubble steps away as each lands. */
-	replies?: number;
+	stepStartedAt?: string;
+	/** The tool call a bot's row follows in a bubbles chat (useBotCall): under way, or just finished. */
+	call?: ConversationActivity;
+	/** The plan step under way, which a bot's row in a bubbles chat says in place of its phrase. */
+	planStep?: string;
+	/** The turn waits on the reader (a question or an approval); a bot's row says so. */
+	blocked?: boolean;
 	/**
 	 * A compaction under way. The loader stays in front and the row says
 	 * "Compacting conversation" with the compaction's own time in place of the
-	 * task and the turn's timer; the compaction's row joins the turn when it
-	 * settles, and the loader carries on under it.
+	 * task; the compaction's row joins the turn when it settles, and the loader
+	 * carries on under it.
 	 */
 	compaction?: ConversationActivity;
+	/** A visible reply is being written: all an Orchestrator V2 chat says of its background work. */
+	typing?: boolean;
 	/** The provider is retrying; the row says so in place of the task. */
 	reconnect?: { label: string; detail?: string };
 	/** Optional startup steps revealed when the reader clicks the single-line startup row. */
@@ -2504,18 +2907,18 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// A finished step stays on the row for a moment before it moves up. It says what
 	// it did ("Read a.ts"), and the shimmer that means "under way" stops.
 	const stepSettled = Boolean(step && isLiveStepKind(step) && !stepInProgress(step));
-	const timedFrom = compacting ? compaction?.createdAt : startedAt;
 	const started = useMemo(() => {
-		const parsed = timedFrom ? Date.parse(timedFrom) : Date.now();
+		const parsed = startedAt ? Date.parse(startedAt) : Date.now();
 		return Number.isFinite(parsed) ? parsed : Date.now();
-	}, [timedFrom]);
+	}, [startedAt]);
+	const labelStarted = Date.parse((compacting ? compaction?.createdAt : reconnect ? undefined : stepStartedAt) ?? "");
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
 	}, []);
-	const elapsedMs = Math.max(0, now - started);
-	const label = startupLabel ?? reconnect?.label ?? (compacting ? t("chat.compaction.running") : task);
+	const elapsed = (from: number) => formatDuration(Math.max(0, now - from));
+	const label = startupLabel ?? reconnect?.label ?? (compacting ? t("chat.compaction.running") : typing ? t("bots.working.typing") : task);
 	const structuredStep = step && !startupLabel && !reconnect && !compacting ? liveStepParts(step) : undefined;
 	const hasStructuredTarget = Boolean(structuredStep && (structuredStep.site || structuredStep.target || structuredStep.fileChips?.length));
 	// The label is under way and shimmering (not the reconnect chip, not failed, not settled).
@@ -2524,7 +2927,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// with every tool call. Keyed by its text the label would remount, and replay its
 	// entrance, each time; keyed by kind it updates in place and crossfades only when
 	// the row changes what it is showing.
-	const labelKind = startupLabel ? "startup" : reconnect ? "reconnect" : compacting ? "compaction" : task ? "task" : undefined;
+	const labelKind = startupLabel ? "startup" : reconnect ? "reconnect" : compacting ? "compaction" : typing || task ? "task" : undefined;
 	// A row that mounts with its chat (a switch to a working session) shows the
 	// label it opened with in place; any label after that fades in.
 	const labelEnters = useChatEntrance(entranceKey ?? labelId);
@@ -2535,21 +2938,24 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	// dots sit on the step icons' left edge and the label starts where theirs do: a
 	// step that moves up from here into its own row keeps both edges.
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
-	// What a bot's typing bubble says in a bubbles chat. With nothing to say and nothing
-	// under way (its reply is being written above, or it waits on the reader), or while
-	// it only waits on something else, the bubble is away.
-	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : undefined);
-	const phrase = said ? undefined : workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
-	const typing = useTypingPresence(said ? undefined : step?.id, replies, !said && (phrase === undefined || phrase === "waiting"));
-	// A bot's bubbles chat says what it is doing in a bubble beside its face, and
+	// What a bot's working row says in a bubbles chat. It always has words ("Working on
+	// it" with nothing more specific, as while its reply is written above) and stays one
+	// line tall for the whole turn, following the tool call under way or just finished; while it
+	// only waits (on something, or on the reader), the face rests.
+	const said = startupLabel ?? (compacting ? t("chat.compaction.running") : typing ? t("bots.working.typing") : undefined);
+	const callParts = call && !said && !blocked ? liveStepParts(call) : undefined;
+	const callPhrase = call && callParts ? workingPhrase({ kind: call.activityKind, icon: callParts.icon, verb: callParts.verb }, task) : undefined;
+	const heldWait = callPhrase === "waiting" && call && !stepInProgress(call);
+	const stepPhrase = workingPhrase(step ? { kind: step.activityKind, icon: structuredStep?.icon, verb: structuredStep?.verb } : undefined, task);
+	const phrase = said ? undefined : blocked ? "you" : (!heldWait && callPhrase) || (stepPhrase === "waiting" && stepSettled ? "thinking" : stepPhrase);
+	// A bot's bubbles chat says what it is doing beside its face (the only place the face shows), and
 	// nothing else. A failed start and a provider retry keep the row that explains them.
 	if (bubbles && markOverride !== undefined && !failed && !(reconnect && !startupLabel)) {
 		return (
-			<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel)}>
-				{/* Away, it keeps its room: the chat under it does not jump as it leaves and returns. */}
-				<div aria-hidden={typing ? undefined : true} className="bot-typing-presence" data-away={typing ? undefined : ""}>
-					<BotWorkingBubble away={!typing} face={markOverride} label={said} phrase={phrase} />
-				</div>
+			<div className="min-w-0" hidden={hideStartup === "all" || (hideStartup && Boolean(startupLabel))}>
+				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={typing || phrase === "you" || (phrase === "waiting" && !stepSettled)}
+					time={compacting && Number.isFinite(labelStarted) ? elapsed(labelStarted) : undefined}
+					immediate={Boolean(startupLabel) || compacting || phrase === "you"} enters={labelEnters && Boolean(entranceKey)} />
 			</div>
 		);
 	}
@@ -2609,17 +3015,21 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 						)}
 					</span>
 				) : null}
-				{/* "Waiting 6s · 10s": the dot keeps the step's own numbers apart from the timer's.
-				    "Compacting conversation 1m" has no numbers of its own, and the time is its own. */}
-				{label && labelKind && !startupLabel && !compacting ? (
-					<span aria-hidden="true" className="shrink-0 text-xs text-passive">
-						·
-					</span>
-				) : null}
+				{/* One time, beside the label: the step's or the compaction's own while one
+				    runs, the turn's otherwise ("Thinking · 31s"). "Waiting 6s · 10s": the dot
+				    keeps the step's own numbers apart from its time. "Compacting conversation
+				    1m" has no numbers of its own. */}
 				{startupLabel ? null : (
-					<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
-						{formatDuration(elapsedMs)}
-					</span>
+					<>
+						{label && labelKind && !compacting ? (
+							<span aria-hidden="true" className="shrink-0 text-xs text-passive">
+								·
+							</span>
+						) : null}
+						<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} aria-live="off" data-testid="live-working-timer">
+							{elapsed(Number.isFinite(labelStarted) ? labelStarted : started)}
+						</span>
+					</>
 				)}
 			</span>
 			{expandable ? (
@@ -2634,7 +3044,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		</>
 	);
 	return (
-		<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel) && !failed}>
+		<div className="min-w-0" hidden={hideStartup === "all" || (hideStartup && Boolean(startupLabel) && !failed)}>
 			{/* The row is the same element whether or not it opens, so the loader's beat,
 			    the label's entrance and the status region are not remounted each time a
 			    step with details takes over from Thinking and hands back. When there is
@@ -2778,6 +3188,8 @@ export const ActivityRow = memo(function ActivityRow({
 	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail, renderSource) : undefined;
 	const mediaRef = activity.activityKind === "system" ? readMediaRef(activity.detail) : undefined;
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
+	const bubble = useContext(BubbleReplies);
+	const timeStamped = useTimeStamped(activity.id) && bubble;
 
 	let content: ReactNode;
 	if (activity.activityKind === "mcp_tool") content = <McpToolRow activity={activity} />;
@@ -2793,9 +3205,15 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
+	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
+		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
+	);
+	else if (activity.detail?.event === "slack_sent" && activity.detail.slackSent) content = <SlackSentRow sent={activity.detail.slackSent} />;
+	else if (activity.detail?.event === SLACK_NEEDED_EVENT) content = <SlackNeededRow />;
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
+			{timeStamped ? <MessageTimeStamp createdAt={activity.createdAt} /> : null}
 			{renderRef ? <RenderFrame render={renderRef} /> : mediaRef ? <InlineMedia media={mediaRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
 		</div>
 	);
@@ -2868,74 +3286,65 @@ function SpawnedStepRow({ activity }: { activity: ConversationActivity }) {
 function AOActionRow({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const descriptor = describeConversationActivity(activity);
-	const lines = actionDetailLines(activity);
-	const [override, setOverride] = useState<boolean | null>(null);
-	const reducedMotion = useReducedMotion();
+	const details = actionDetails(activity);
 	const label = descriptor?.label ?? activity.summary;
 	const href = descriptor?.href;
-	// "Terminated an agent" says all there is: its name, harness and status would only repeat it.
-	// Its session link stays on the row, so the ended agent can still be opened.
-	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed";
-	const hasBody = !bare && (lines.length > 0 || Boolean(href));
-	const inlineLink = bare && href && descriptor?.linkLabelKey ? { href, label: t(descriptor.linkLabelKey) } : undefined;
-	const open = override ?? false;
-	const stepLine = useStepLine();
+	const workerHref = href && isSessionLink(href) ? href : undefined;
+	const pullRequestHref = href && !workerHref ? href : undefined;
+	const pullRequest = details.pullRequest;
+	// "Terminated an agent" in that agent's own chat says all there is.
+	const bare = activity.detail?.action === "session.terminated" && activity.status === "completed" && !workerHref;
+	const namesWorker = Boolean(details.worker || workerHref);
+	const threaded = !bare && Boolean(namesWorker || pullRequest || details.notes.length > 0);
+	const running = descriptor?.state === "running";
+	const action = activity.detail?.action;
+	const ActionIcon = action === "session.restored" ? RotateCw : action === "pull_request.claimed" ? Hand : CircleDot;
 	return (
 		<div className="flex min-w-0 max-w-full flex-col">
-			<div className="flex min-w-0 items-center gap-2">
-				<Pressable
-					onClick={() => setOverride(!open)}
-					disabled={!hasBody}
-					aria-expanded={hasBody ? open : undefined}
-					data-step-open={open && hasBody && stepLine ? "" : undefined}
-					aria-label={descriptor?.ariaLabel ?? label}
-					className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default", inlineLink && "w-auto min-w-0")}
-				>
-					<Bot aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
-					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
-					{descriptor?.state === "failed" ? (
-						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
-					) : null}
-					{descriptor?.state === "cancelled" ? (
-						<span className="activity-row-target shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
-					) : null}
-					{descriptor?.state === "running" ? (
-						<SpinningIcon aria-hidden="true" className="size-icon-xs animate-spin text-passive" icon={Loader2} />
-					) : null}
-					{hasBody ? (
-						<ChevronRight
-							aria-hidden="true"
-							className={cn(
-								"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
-								open && "rotate-90",
-							)}
-						/>
-					) : null}
-				</Pressable>
-				{inlineLink ? (
-					<SessionLabelLink href={inlineLink.href} className="shrink-0 text-xs">{inlineLink.label}</SessionLabelLink>
+			<div data-thread-parent={threaded ? "" : undefined} className="flex min-h-7 min-w-0 items-center gap-2 py-0.5 pr-1">
+				{running ? (
+					<>
+						<SpinningIcon aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-passive" icon={Loader2} />
+						<span className="sr-only">{t("chat.action.status.running")}</span>
+					</>
+				) : (
+					<ActionIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+				)}
+				<span className="min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
+				{descriptor?.state === "failed" ? (
+					<span className="shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
+				) : null}
+				{descriptor?.state === "cancelled" ? (
+					<span className="shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
 				) : null}
 			</div>
-			<AnimatePresence initial={false}>
-				{open && hasBody ? (
-					<motion.div
-						initial={{ height: 0, opacity: 0 }}
-						animate={{ height: "auto", opacity: 1 }}
-						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
-						className="overflow-hidden"
-					>
-						<ActivityStepBody text>
-							<div className="activity-action-lines flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
-								{lines.map((line, index) => <span key={index}>{line}</span>)}
-								{href && descriptor?.linkLabelKey ? (
-									<SessionLabelLink href={href}>{t(descriptor.linkLabelKey)}</SessionLabelLink>
-								) : null}
-							</div>
-						</ActivityStepBody>
-					</motion.div>
-				) : null}
-			</AnimatePresence>
+			{threaded ? (
+				<ActivityRail className="chat-tree activity-action-thread flex flex-col">
+					{namesWorker ? (
+						<ActionWorkerRow
+							sessionId={activity.detail?.targetSessionId}
+							name={details.worker}
+							harness={activity.detail?.harness}
+							href={workerHref}
+						/>
+					) : null}
+					{pullRequest ? (
+						<div className="flex min-h-7 min-w-0 items-center gap-2 text-control text-muted-foreground">
+							{pullRequestHref && pullRequest.number ? (
+								<SessionLabelLink href={pullRequestHref} labelText={`#${pullRequest.number}`}>#{pullRequest.number}</SessionLabelLink>
+							) : (
+								<>
+									{pullRequest.number ? <span className="shrink-0 font-medium text-foreground tabular-nums">#{pullRequest.number}</span> : null}
+									{pullRequest.title ? <span className="min-w-0 truncate">{pullRequest.title}</span> : null}
+								</>
+							)}
+						</div>
+					) : null}
+					{details.notes.map((note, index) => (
+						<div key={index} className="flex min-h-7 min-w-0 items-center py-1 text-xs text-muted-foreground"><span className="min-w-0 break-words">{note}</span></div>
+					))}
+				</ActivityRail>
+			) : null}
 		</div>
 	);
 }
@@ -2946,17 +3355,8 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
  * A `running` activity with no completion is a real terminal state here, not a
  * spinner that hangs forever — a provider can start a command and supersede it.
  */
-/** True under a thread: an opened step's details hang under its row instead of drawing a line of their own. */
+/** True under a thread or a step's own line: a spawned worker's row then draws no arrow of its own. */
 const InsideActivityRail = createContext(false);
-
-/**
- * Whether a row's opened details draw their own straight line (a step on its own, not
- * one under a thread). The row marks itself `data-step-open` so styles.css can start
- * that line under its icon without a `:has()` over the timeline.
- */
-function useStepLine(): boolean {
-	return !useContext(InsideActivityRail);
-}
 
 /**
  * The thread a row's children hang from: a run's steps, or an edit's files. The line
@@ -2973,28 +3373,38 @@ export function ActivityRail({ children, className }: { children: ReactNode; cla
 	);
 }
 
-/**
- * An opened step's details. Inside a thread nothing is drawn beside them: a box (output,
- * a diff) starts under the step's icon, and plain text lines up with the step's label.
- * A step on its own keeps a straight line under its icon.
- */
-function ActivityStepBody({ children, list = false, text = false, className }: {
+/** The row marks itself `data-step-open` so styles.css starts this line under its icon without `:has()`. */
+function ActivityStepBody({ children, list = false, className }: {
 	children: ReactNode;
 	/** A list of its own (an edit's files): it hangs on a thread of its own. */
 	list?: boolean;
-	/** Plain text rather than a box: it lines up with the step's label. */
-	text?: boolean;
 	className?: string;
 }) {
-	const insideRail = useContext(InsideActivityRail);
 	if (list) return <ActivityRail>{children}</ActivityRail>;
-	if (insideRail) return <div className={cn(text && "activity-step-text", className)}>{children}</div>;
 	return (
 		<InsideActivityRail.Provider value={true}>
 			<div data-activity-rail="" className={cn("activity-step-line", className)}>
 				{children}
 			</div>
 		</InsideActivityRail.Provider>
+	);
+}
+
+/** Where an opened step's line turns into a box (`.activity-step-branch` in styles.css). `plain`: the box has no header. */
+function StepBranch({ children, plain = false, className }: { children: ReactNode; plain?: boolean; className?: string }) {
+	return (
+		<div data-step-branch={plain ? "plain" : ""} className={cn("activity-step-branch min-w-0", className)}>
+			{children}
+		</div>
+	);
+}
+
+/** A box in an opened step's details, with the step's line turning into it. */
+function StepBox({ plain, className, ...rest }: HTMLAttributes<HTMLDivElement> & { plain?: boolean }) {
+	return (
+		<StepBranch plain={plain}>
+			<div {...rest} className={cn(CHAT_BOX_CLASS, "my-0", className)} />
+		</StepBranch>
 	);
 }
 
@@ -3048,7 +3458,6 @@ function GenericActivityRow({
 	// An edit of several files opens onto them hung on a thread from its row. Folded
 	// repeats keep each call's list in its own body, so they draw the plain step line.
 	const threadedFiles = activity.activityKind === "file_change" && files.length > 1 && repeats.length === 0;
-	const stepLine = useStepLine();
 
 	return (
 		<div
@@ -3070,7 +3479,7 @@ function GenericActivityRow({
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
 				data-thread-parent={open && threadedFiles ? "" : undefined}
-				data-step-open={open && hasBody && stepLine && !threadedFiles ? "" : undefined}
+				data-step-open={open && hasBody && !threadedFiles ? "" : undefined}
 				className={cn(
 					compactSummary
 						? ACTIVITY_SUMMARY_BUTTON_CLASS
@@ -3196,7 +3605,7 @@ function GenericActivityRow({
 					>
 						<ActivityStepBody list={threadedFiles}>
 							{repeats.length > 0 ? (
-								<div className="flex flex-col gap-1">
+								<div data-step-repeats="" className="flex flex-col gap-1">
 									{/* The row itself is the last call's target; each earlier call's
 									    output is its own, so a reveal finds and marks that call. */}
 									{repeats.map((each) => (
@@ -3277,19 +3686,25 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 		(detail?.command || ranCommand(detail) || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
 		const read = commandFileRead(activity);
-		if (read) return <FileReadCard path={read.path} label={read.label} file={read.file} />;
+		if (read) {
+			return (
+				<StepBranch className="my-1">
+					<FileReadCard path={read.path} label={read.label} file={read.file} />
+				</StepBranch>
+			);
+		}
 		return <CommandExploreBody activity={activity} showCommand={true} />;
 	}
 	const searchQuery = expandedSearchQuery(activity);
 	if (searchQuery) {
 		return (
 			<div className="mt-1 flex min-w-0 flex-col gap-1.5">
-				<div className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox>
 					<ChatBoxHeader label="Query" copyText={searchQuery} copyLabel="Copy query" />
 					<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-foreground">
 						{searchQuery}
 					</pre>
-				</div>
+				</StepBox>
 			</div>
 		);
 	}
@@ -3298,26 +3713,32 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 	// One edited file: open straight onto its card, which names the file. Listing the
 	// same name again under "Edited name" is noise.
 	if (isFileChange && files.length === 1 && fileChangePatch(files[0])) {
-		return <FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />;
+		return (
+			<StepBranch className="my-1">
+				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+			</StepBranch>
+		);
 	}
 	return (
-		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
+		<div className="flex flex-col gap-1.5 pb-1 pt-0.5">
 			{/* Files this step names that are not threaded from its row: a folded run of
 			    edits, or a step that carries files beside its own details. */}
 			{!isFileChange && files.length === 1 && fileChangePatch(files[0]) ? (
-				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+				<StepBranch className="my-1">
+					<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
+				</StepBranch>
 			) : null}
 			{files.length > 1 ? <FileChangeList files={files} cwd={detail?.cwd} /> : null}
 			{!isFileChange && detail?.command ? (
 				// Said explicitly rather than implied by the label: "Ran command"
 				// alone never tells the reader what ran, and the collapsed row
 				// deliberately keeps only the category.
-				<div className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox>
 					<ChatBoxHeader label="Command" copyText={ranCommand(detail) ?? detail.command} copyLabel="Copy command" />
 					<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-foreground">
 						{ranCommand(detail) ?? detail.command}
 					</pre>
-				</div>
+				</StepBox>
 			) : null}
 			{!isFileChange && (detail?.reason || detail?.text) ? (
 				<div className="px-1" style={{ "--chat-readable-font-size": "var(--text-caption)" } as CSSProperties}>
@@ -3325,12 +3746,12 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 				</div>
 			) : null}
 			{!isFileChange && detail?.terminalInput ? (
-				<div className={cn(CHAT_BOX_CLASS, "my-0 px-3 py-2")}>
+				<StepBox plain className="px-3 py-2">
 					<TerminalInput
 						text={detail.terminalInput}
 						truncated={detail.terminalInputTruncated}
 					/>
-				</div>
+				</StepBox>
 			) : null}
 			{!isFileChange && detail?.output ? <CommandOutput activity={activity} /> : null}
 		</div>
@@ -3520,7 +3941,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 			) : null}
 
 			{hasShell ? (
-				<div data-command-shell="" className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox data-command-shell="">
 					<ChatBoxHeader
 						label="Shell"
 						copyText={detail?.output ? () => outputState.text : undefined}
@@ -3535,7 +3956,7 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 						</div>
 					) : null}
 					{detail?.output ? <CommandOutputView activity={activity} embedded state={outputState} /> : null}
-				</div>
+				</StepBox>
 			) : null}
 		</div>
 	);
@@ -3639,6 +4060,7 @@ function CommandOutputView({
 	/** The output as read once by the caller, which may also copy it. */
 	state: CommandOutputState;
 }) {
+	const { t } = useTranslation();
 	const pre = useRef<HTMLPreElement>(null);
 	const detail = activity.detail;
 	// A remote page carries only the head and tail of a long output; outputBytes is its full size.
@@ -3663,20 +4085,24 @@ function CommandOutputView({
 		if (atBottom) node.scrollTop = node.scrollHeight;
 	}, [output, streaming]);
 
+	const box = (
+		<pre data-no-swipe-nav=""
+			ref={pre}
+			aria-live={streaming ? "polite" : undefined}
+			className={cn(
+				"scrollbar-none max-h-64 overflow-auto font-mono text-xs leading-normal text-muted-foreground",
+				embedded
+					? "cursor-chat-explore-output px-3 pt-1 pb-3"
+					: "rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5",
+			)}
+		>
+			{preview}
+		</pre>
+	);
+
 	return (
 		<>
-			<pre data-no-swipe-nav=""
-				ref={pre}
-				aria-live={streaming ? "polite" : undefined}
-				className={cn(
-					"scrollbar-none max-h-64 overflow-auto font-mono text-xs leading-normal text-muted-foreground",
-					embedded
-						? "cursor-chat-explore-output px-3 pt-1 pb-3"
-						: "rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5",
-				)}
-			>
-				{preview}
-			</pre>
+			{embedded ? box : <StepBranch plain>{box}</StepBranch>}
 			{preview.length < output.length ? (
 				<p className="px-2.5 py-1 text-xs text-muted-foreground">
 					Showing the end of this large output.
@@ -3694,8 +4120,9 @@ function CommandOutputView({
 			) : null}
 			{detail?.outputTruncated ? (
 				<p className="text-xs leading-relaxed text-warning">
-					This command printed more than Orchestrator stores, so the output above stops early. Open a shell in
-					the worktree to see the rest.
+					{detail.outputSource === "tool"
+						? t("chat.toolOutput.truncated")
+						: t("chat.commandOutput.truncated")}
 				</p>
 			) : null}
 		</>
@@ -3925,11 +4352,11 @@ function FileChangeRow({ file, cwd, name }: {
 					)}
 				/>
 			</Pressable>
-			{/* The diff starts where the row's text does, under "Edited". */}
+			{/* A file row has no icon for a step line, so its diff hangs on the edit's thread. */}
 			{open ? (
-				<ActivityStepBody className="activity-file-inset">
+				<div className="activity-file-inset">
 					<FileChangePatchCard file={file} hints={{ cwd }} />
-				</ActivityStepBody>
+				</div>
 			) : null}
 		</li>
 	);
@@ -4162,7 +4589,6 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	const progressLine = !step && !serverLabel && detail?.progress ? lastLine(detail.progress) : undefined;
 	const failed = activity.status === "failed" || detail?.success === false || Boolean(detail?.error);
 	const hasBody = mcpToolHasBody(activity);
-	const stepLine = useStepLine();
 
 	return (
 		<div className="min-w-0 max-w-full" data-chat-activity-id={activity.id}>
@@ -4172,7 +4598,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				onClick={toggle}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
-				data-step-open={open && hasBody && stepLine ? "" : undefined}
+				data-step-open={open && hasBody ? "" : undefined}
 				className={cn(
 					ACTIVITY_SUMMARY_BUTTON_CLASS,
 					"activity-row-toggle",
@@ -4285,43 +4711,94 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	);
 }
 
+function toolBodyContent(detail: ConversationActivity["detail"] | undefined): unknown {
+	if (present(detail?.content)) return detail?.content;
+	if (
+		present(detail?.result) ||
+		detail?.outputTruncated ||
+		typeof detail?.output !== "string" ||
+		!detail.output.trim() ||
+		(detail.toolKind !== "fetch" && detail.providerToolName !== "WebSearch" && detail.providerToolName !== "web_search")
+	) {
+		return undefined;
+	}
+	const ws = webSearchActionFromOutput(detail.output);
+	if (ws && ws.urls.length > 0) return ws.urls.join("\n");
+	return undefined;
+}
+
 function mcpToolHasBody(activity: ConversationActivity): boolean {
 	const detail = activity.detail;
 	return Boolean(
 		present(mcpToolArguments(activity)) ||
 		present(detail?.result) ||
-		present(detail?.content) ||
+		present(toolBodyContent(detail)) ||
+		detail?.outputSource === "tool" ||
 		detail?.error ||
 		detail?.progress,
 	);
 }
 
+/** A tool result kept as text: a page carries its head and tail, and the whole is read on request. */
+function StoredToolOutput({ activity }: { activity: ConversationActivity }) {
+	const { t } = useTranslation();
+	const state = useCommandOutput(activity);
+	return (
+		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+			<ChatBoxHeader
+				icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
+				label={t("chat.toolOutput.result")}
+				copyText={() => state.text}
+				copyLabel={t("chat.toolOutput.copy")}
+			/>
+			<CommandOutputView activity={activity} embedded state={state} />
+		</div>
+	);
+}
+
 /** What a tool call opens onto: its error, arguments, result, content and progress. */
 function McpToolBody({ activity }: { activity: ConversationActivity }) {
-	const detail = activity.detail;
 	const args = mcpToolArguments(activity);
 	const read = toolFileRead(activity);
 	if (read) {
 		return (
-			<div className="pb-1.5">
+			<StepBranch className="mt-1 mb-2.5">
 				<FileReadCard path={read.path} label={read.label} file={read.file} />
-			</div>
+			</StepBranch>
 		);
 	}
+	return <McpToolPayloads activity={activity} args={args} />;
+}
+
+/** A tool call's error, arguments, result, content and progress. An image it returned without its data is named in the arguments' header. */
+function McpToolPayloads({ activity, args }: { activity: ConversationActivity; args: unknown }) {
+	const { t } = useTranslation();
+	const detail = activity.detail;
+	const bodyContent = toolBodyContent(detail);
+	const result = useMemo(() => splitToolImages(detail?.result), [detail?.result]);
+	const content = useMemo(() => splitToolImages(bodyContent), [bodyContent]);
+	const unshown = [...result.images, ...content.images].filter((image) => !image.src).map((image) => toolImageLabel(image, t));
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
-				<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-					{detail.error}
-				</p>
+				<StepBranch plain>
+					<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+						{detail.error}
+					</p>
+				</StepBranch>
 			) : null}
-			{present(args) ? <JsonPayload label="Arguments" value={args} /> : null}
-			{present(detail?.result) ? (
-				<JsonPayload label="Result" value={detail?.result} />
+			{present(args) ? (
+				<JsonPayload
+					label="Arguments"
+					value={args}
+					aside={unshown.length ? unshown.join(", ") : undefined}
+				/>
 			) : null}
-			{present(detail?.content) ? <ToolContent value={detail?.content} /> : null}
+			{present(detail?.result) ? <ToolContent result split={result} namedAbove={present(args)} /> : null}
+			{detail?.outputSource === "tool" ? <StoredToolOutput activity={activity} /> : null}
+			{present(bodyContent) ? <ToolContent split={content} namedAbove={present(args)} /> : null}
 			{detail?.progress ? (
-				<div data-tool-box="progress" className={cn(CHAT_BOX_CLASS, "my-0")}>
+				<StepBox data-tool-box="progress">
 					<ChatBoxHeader
 						icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 						label="Progress"
@@ -4329,7 +4806,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 					<pre className="scrollbar-none max-h-40 overflow-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
 						{detail.progress}
 					</pre>
-				</div>
+				</StepBox>
 			) : null}
 		</div>
 	);
@@ -4346,7 +4823,6 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const failed = view.state === "failed";
 	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
 	const hasMutedLines = Boolean(view.lines?.some((entry) => entry.tone !== "error"));
-	const stepLine = useStepLine();
 
 	return (
 		<div className="min-w-0 max-w-full">
@@ -4354,7 +4830,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				onClick={() => setOpen((prev) => !prev)}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
-				data-step-open={open && hasBody && stepLine ? "" : undefined}
+				data-step-open={open && hasBody ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
 				<Bot aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
@@ -4386,7 +4862,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						<ActivityStepBody text>
+						<ActivityStepBody>
 						<div className="flex flex-col gap-1 pb-1">
 							{failed && view.error ? (
 								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
@@ -4408,9 +4884,11 @@ function AOToolRow({ view }: { view: AOToolView }) {
 								</p>
 							))}
 							{view.text ? (
-								<pre className="scrollbar-none m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5 font-mono text-xs leading-normal text-muted-foreground">
-									{view.text}
-								</pre>
+								<StepBranch plain>
+									<pre className="scrollbar-none m-0 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2.5 font-mono text-xs leading-normal text-muted-foreground">
+										{view.text}
+									</pre>
+								</StepBranch>
 							) : null}
 						</div>
 						</ActivityStepBody>
@@ -4421,7 +4899,182 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	);
 }
 
-function ToolContent({ value }: { value: unknown }) {
+const TOOL_RASTER_MIME = /^image\/(?:png|apng|jpe?g|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)$/i;
+
+function inlineToolImageData(raw: unknown, kind: "content" | "structured" | "base64") {
+	if (typeof raw !== "string") return undefined;
+	const prefix = /^data:(image\/[a-z0-9.+-]{1,64});base64,/i.exec(raw);
+	const data = raw.slice(prefix?.[0].length ?? 0).replace(/\s/g, "");
+	const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+	const valid = /^[a-z0-9+/]+={0,2}$/i.test(data) && (padding ? data.length % 4 === 0 : data.length % 4 !== 1);
+	const header = valid ? atob(data.slice(0, 256)) : "";
+	const raster = /^(?:\x89PNG\r\n\x1a\n|\xff\xd8\xff|GIF8[79]a|BM|\0\0\x01\0)/.test(header);
+	const webp = header.startsWith("RIFF") && header.slice(8, 12) === "WEBP";
+	const avif = /^ftypavi[fs]/.test(header.slice(4));
+	const previewable = raster || webp || avif;
+	// Untagged structured data may be a bare asset name. Only infer a path
+	// when the encoding and the file signature both leave room for one.
+	const unsupported = /^(?:II[*+]\0|MM\0[*+]|\s*<(?:svg\b|\?xml\b))/i.test(header);
+	if (kind !== "base64" && !prefix && !previewable && !unsupported) {
+		const reference = /^(?:[a-z][a-z0-9+.-]*:|[.~\\])/i.test(data) || /\.[a-z0-9]+(?:[?#].*)?$/i.test(data);
+		const path = !padding && (kind === "structured" || data.includes("/")) && /^[\w/-]+$/.test(data);
+		if (reference || path || (kind === "structured" && !valid)) return undefined;
+	}
+	const bytes = data ? Math.max(0, Math.floor(data.length * 3 / 4) - padding) : undefined;
+	return { mime: prefix?.[1], data: previewable ? data : undefined, bytes };
+}
+
+function toolImagePreview(payload: ReturnType<typeof inlineToolImageData>, declaredMime: unknown, truncated: unknown, declaredBytes?: unknown) {
+	const mimeType = payload?.mime ?? declaredMime;
+	const mime = typeof mimeType === "string" && /^image\/[a-z0-9.+-]{1,64}$/i.test(mimeType) ? mimeType : undefined;
+	const bytes = typeof declaredBytes === "number" ? declaredBytes : payload?.bytes;
+	const src = mime && TOOL_RASTER_MIME.test(mime) && payload?.data && !truncated
+		? `data:${mime};base64,${payload.data}` : undefined;
+	return { src, mime, bytes };
+}
+
+// Some MCP tools echo structuredContent as JSON text. Match the entire value
+// regardless of key order so unrelated text stays untouched.
+function sameToolJson(left: unknown, right: unknown): boolean {
+	const pairs: [unknown, unknown][] = [[left, right]];
+	while (pairs.length) {
+		const [a, b] = pairs.pop()!;
+		if (a === b) continue;
+		if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+		if (Object.keys(a).length !== Object.keys(b).length) return false;
+		for (const [key, value] of Object.entries(a)) {
+			if (!Object.hasOwn(b, key)) return false;
+			pairs.push([value, (b as Record<string, unknown>)[key]]);
+		}
+	}
+	return true;
+}
+
+function splitToolImages(value: unknown) {
+	const images: ToolImage[] = [];
+
+	const sanitized = new WeakMap<object, unknown>();
+	const retained = (block: unknown) => block && typeof block === "object" && sanitized.has(block) ? sanitized.get(block) : block;
+
+	function withoutImages(block: object, structuredResult: boolean): unknown {
+		if (Array.isArray(block)) {
+			const items = block.map(retained);
+			if (items.every((item, index) => item === block[index])) return block;
+			const kept = items.filter((item) => item !== undefined);
+			return kept.length ? kept : undefined;
+		}
+		const record = block as Record<string, unknown>;
+		const sourceValue = retained(record.source);
+		const source = sourceValue && typeof sourceValue === "object" ? sourceValue as Record<string, unknown> : undefined;
+		const hasImageMime = typeof source?.media_type === "string" && /^image\//i.test(source.media_type);
+		const kind = structuredResult ? "structured" : "content";
+		const sourceData = hasImageMime ? inlineToolImageData(source.data, source.type === "base64" ? "base64" : kind) : undefined;
+		const directData = record.type === "image" ? inlineToolImageData(record.data, kind) : undefined;
+		const resourceData = typeof record.uri === "string" && typeof record.mimeType === "string" && /^image\//i.test(record.mimeType)
+			? inlineToolImageData(record.blob, "base64") : undefined;
+		const stub = record.type === "image" && record.data == null && (!structuredResult || record.truncated === true);
+		const imageSource = hasImageMime && (sourceData !== undefined || (stub && source.type === "base64" && source.data == null));
+		const imageBlock = (record.type === "image" && (directData !== undefined || (record.data == null && imageSource)))
+			|| (stub && (typeof record.mimeType === "string" || typeof record.bytes === "number"));
+		let rest: Record<string, unknown> | undefined;
+		if (imageBlock || imageSource || resourceData) {
+			const sourceOnly = imageSource && !directData;
+			const direct = imageBlock && !sourceOnly
+				? toolImagePreview(directData, record.mimeType, record.truncated, record.bytes) : undefined;
+			const fromSource = imageSource ? toolImagePreview(
+				sourceData,
+				source.media_type,
+				source.truncated || (sourceOnly && record.truncated),
+				source.bytes ?? (sourceOnly && imageBlock ? record.bytes : undefined),
+			) : undefined;
+			const resource = resourceData && toolImagePreview(resourceData, record.mimeType, record.truncated);
+			const candidates = [direct, fromSource, resource];
+			const preview = candidates.find((candidate) => candidate?.src) ?? direct ?? fromSource ?? resource;
+			if (preview) images.push(preview);
+			rest = { ...record };
+			if (resourceData) delete rest.blob;
+			if (imageBlock) {
+				for (const key of ["type", "data", "mimeType", "bytes", "truncated"]) delete rest[key];
+			}
+			if (imageSource) {
+				const metadata = { ...source };
+				for (const key of ["type", "data", "media_type", "truncated"]) delete metadata[key];
+				if (Object.keys(metadata).length) rest.source = metadata;
+				else delete rest.source;
+			}
+		}
+		for (const [key, child] of Object.entries(rest ?? record)) {
+			if (!child || typeof child !== "object") continue;
+			const kept = retained(child);
+			if (child === kept) continue;
+			rest ??= { ...record };
+			if (kept === undefined) delete rest[key];
+			else rest[key] = kept;
+		}
+		if (!rest) return record;
+		const structured = record.structuredContent;
+		if (structured && rest.structuredContent !== structured && Array.isArray(rest.content)) {
+			const cleaned = rest.structuredContent;
+			rest.content = rest.content.map((item) => {
+				const block = item?.type === "content" ? item.content : item;
+				if (block?.type !== "text" || typeof block.text !== "string") return item;
+				const text = block.text.trim();
+				const parsed = leadingJsonObject(text);
+				if (!parsed || parsed.end !== text.length || !sameToolJson(structured, parsed.value)) return item;
+				const replacement = { ...block, text: JSON.stringify(cleaned ?? {}) };
+				return block === item ? replacement : { ...item, content: replacement };
+			});
+		}
+		const keys = Object.keys(rest);
+		if (!keys.length || (keys.length === 1 && rest.type === "content")) return undefined;
+		return rest;
+	}
+
+	// Visit children first without recursing on tool-supplied nesting. Reuse
+	// unchanged branches and build the sanitized result on the way back up.
+	const pending = [{ block: value, structured: false, visited: false }];
+	while (pending.length) {
+		const { block, structured, visited } = pending.pop()!;
+		if (!block || typeof block !== "object") continue;
+		if (visited) {
+			sanitized.set(block, withoutImages(block, structured));
+			continue;
+		}
+		pending.push({ block, structured, visited: true });
+		const entries = Object.entries(block).reverse();
+		for (const [key, child] of entries) {
+			if (!child || typeof child !== "object") continue;
+			const content = Array.isArray(block) || key === "content" || key === "output"
+				|| (key === "resource" && "type" in block && block.type === "resource");
+			pending.push({ block: child, structured: structured || !content, visited: false });
+		}
+	}
+	return { images, kept: retained(value) };
+}
+
+type ToolImage = { src?: string; mime?: string; bytes?: number };
+
+function toolImageLabel({ mime, bytes }: ToolImage, t: TFunction): string {
+	return `${mime ?? t("chat.image.untitled")}${bytes === undefined ? "" : ` (${formatBytes(bytes)})`}`;
+}
+
+/** `namedAbove`: the arguments' header already names the images that have no picture to draw. */
+function ToolContent({ split, result = false, namedAbove = false }: { split: ReturnType<typeof splitToolImages>; result?: boolean; namedAbove?: boolean }) {
+	const { t } = useTranslation();
+	const { images, kept } = split;
+	return (
+		<>
+			{images.map((image, index) => (namedAbove && !image.src ? null : (
+				<div key={index} className="min-w-0 text-xs text-muted-foreground">
+					<ChatImage src={image.src} alt={toolImageLabel(image, t)} />
+				</div>
+			)))}
+			{!present(kept) ? null : result ? <JsonPayload label="Result" value={kept} /> : <ToolOutput value={kept} />}
+		</>
+	);
+}
+
+function ToolOutput({ value }: { value: unknown }) {
 	const text = normalizeToolCode(toolContentText(value));
 	if (text && looksLikeUnifiedDiff(text)) return <ToolDiffCode text={text} />;
 	// A payload past the daemon's cap is a note about it, not the tool's answer: said
@@ -4430,7 +5083,7 @@ function ToolContent({ value }: { value: unknown }) {
 	const { note, kept } = text ? { note: undefined, kept: undefined } : payloadCap(value);
 	const body = text || (kept === undefined ? undefined : formatJson(kept));
 	return (
-		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="output">
 			<ChatBoxHeader
 				icon={text
 					? <ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
@@ -4451,7 +5104,7 @@ function ToolContent({ value }: { value: unknown }) {
 					</code>
 				</pre>
 			)}
-		</div>
+		</StepBox>
 	);
 }
 
@@ -4471,7 +5124,7 @@ function looksLikeUnifiedDiff(text: string): boolean {
 
 function ToolDiffCode({ text }: { text: string }) {
 	return (
-		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="output">
 			<ChatBoxHeader
 				icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label="Output"
@@ -4508,7 +5161,7 @@ function ToolDiffCode({ text }: { text: string }) {
 					);
 				})}
 			</div>
-		</div>
+		</StepBox>
 	);
 }
 
@@ -4533,15 +5186,20 @@ function toolContentText(value: unknown): string {
  * An object past the cap may keep its short fields: those are shown, under a
  * note that its long text was left out.
  */
-function JsonPayload({ label, value }: { label: string; value: unknown }) {
+function JsonPayload({ label, value, aside }: { label: string; value: unknown; aside?: string }) {
 	const { note, kept } = useMemo(() => payloadCap(value), [value]);
 	const text = useMemo(() => (kept === undefined ? "" : formatJson(kept)), [kept]);
 
 	return (
-		<div data-tool-box="json" className={cn(CHAT_BOX_CLASS, "my-0")}>
+		<StepBox data-tool-box="json">
 			<ChatBoxHeader
 				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-				label={label}
+				label={aside ? (
+					<>
+						<span className="shrink-0">{label}</span>
+						<span className="ml-auto min-w-0 self-center truncate pl-2.5 text-xs">{aside}</span>
+					</>
+				) : label}
 				copyText={kept === undefined ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
 			/>
@@ -4562,7 +5220,7 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 					</code>
 				</pre>
 			)}
-		</div>
+		</StepBox>
 	);
 }
 
@@ -4794,7 +5452,7 @@ export function isModelReroute(item: ConversationItem): boolean {
  * five walls of red JSON. This row unwraps the human parts and always wraps inside
  * the column.
  *
- * Not a live region: the enclosing timeline is already a `role="log"`, and the
+ * Not a live region: the turn's end is announced on its own (TurnEndAnnouncement), and the
  * controller banner announces a terminal failure. Marking every historical
  * reconnect row as `role="alert"` would interrupt a screen reader once per attempt.
  */
@@ -4831,6 +5489,7 @@ const providerErrorWebUrlPattern = /\bhttps?:\/\/[^\s<>"'`]+/giu;
 const trailingProviderUrlPunctuation = /[),.;!?}\]]+$/u;
 
 function ProviderErrorLink({ href }: { href: string }) {
+	const bubbles = useContext(BubbleReplies);
 	return (
 		<AppLink
 			href={href}
@@ -4840,9 +5499,13 @@ function ProviderErrorLink({ href }: { href: string }) {
 				event.preventDefault();
 				void openLinkInSystemBrowser(href);
 			}}
-			className="text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75"
+			// In a bot's chat a bare address reads as its site's chip, as it does in a reply; the whole
+			// address is its tooltip and name, so two pages on one site tell apart.
+			{...(bubbles
+				? { "data-link-chip": "", className: LINK_CHIP_CLASS, title: href, "aria-label": href }
+				: { className: "text-markdown-link underline decoration-markdown-link/45 underline-offset-2 transition-colors hover:text-markdown-link-hover hover:decoration-markdown-link-hover/75" })}
 		>
-			{href}
+			{bubbles ? <LinkSiteChipContent url={href} untrusted /> : href}
 		</AppLink>
 	);
 }
@@ -5036,17 +5699,55 @@ function AccountSwitchedRow({ accountId }: { accountId?: string }) {
 	return <TwoRowTimelineMarker message={t("chat.accountSwitched", { email: label(accountId) })} detail={t("chat.accountSwitchedDetail")} wrapDetail />;
 }
 
-/** Orchestrator V2: a tell, or a digest of what happened while the user was away, drawn as one of the orchestrator's own replies. */
+/** Orchestrator V2: a tell, or background updates the user turned on, drawn as one of the orchestrator's own replies. */
 function OrchestratorMessageRow({ activity, message }: { activity: ConversationActivity; message: OrchestratorMessageDetail }) {
-	const { t } = useTranslation();
-	const text = message.kind === "digest"
-		? `**${t("chat.orchestratorMessage.digestHeading")}**\n\n${(message.items ?? []).map((item) => `- ${item}`).join("\n")}`
-		: [message.text, message.detail].filter(Boolean).join("\n\n");
+	const text = orchestratorMessageText(message);
 	const reply: ConversationMessage = {
 		kind: "message", id: activity.id, turnId: activity.turnId, sequence: activity.sequence, revision: activity.revision,
 		role: "assistant", origin: "provider", streaming: false, createdAt: activity.createdAt, text,
 	};
 	return <div data-orchestrator-message={message.kind}><AssistantMessage message={reply} showCopy /></div>;
+}
+
+const SlackNeeded = lazy(() => import("./SlackOffer").then((module) => ({ default: module.SlackNeeded })));
+
+function SlackNeededRow() {
+	const projectId = useContext(ChatProject);
+	const hostId = useContext(ChatHostId);
+	return projectId ? <Suspense fallback={null}><SlackNeeded projectId={projectId} hostId={hostId} /></Suspense> : null;
+}
+
+function SlackSentRow({ sent }: { sent: SlackSent }) {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const [clipped, setClipped] = useState(false);
+	const box = useRef<HTMLDivElement>(null);
+	const textId = useId();
+	useLayoutEffect(() => {
+		const element = box.current;
+		if (!element || expanded) return;
+		const measure = () => setClipped(element.scrollHeight > element.clientHeight);
+		measure();
+		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+		observer?.observe(element);
+		return () => observer?.disconnect();
+	}, [sent.text, expanded]);
+	return (
+		<div className="flex min-w-0 flex-col gap-1.5 py-1" data-slack-sent="">
+			<p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+				<Slack aria-hidden="true" className="size-icon-sm shrink-0" />
+				<span className="min-w-0 truncate">{sent.to === "me" ? t("chat.slack.sentToYou") : t("chat.slack.sentTo", { to: sent.to })}</span>
+			</p>
+			{sent.text ? (
+				<div className="flex min-w-0 flex-col items-start gap-1 border-l-2 border-border pl-3">
+					<div className={cn("w-full min-w-0", !expanded && "max-h-40 overflow-hidden")} id={textId} ref={box}>
+						<ChatMarkdown inertImages safeOrigin text={sent.text} />
+					</div>
+					{clipped ? <div className="text-xs text-muted-foreground"><Button aria-controls={textId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} type="button" variant="link">{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button></div> : null}
+				</div>
+			) : null}
+		</div>
+	);
 }
 
 function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "sent" | "skipped" }) {
@@ -5074,6 +5775,22 @@ function ReauthRow({ activity }: { activity: ConversationActivity }) {
 	);
 }
 
+/** A lone reply draws as the message it answers; other annotations as their chips. */
+function SentQuote({ annotations, onSelect, className }: {
+	annotations: readonly ChatAnnotationSummaryItem[];
+	onSelect?: (annotation: ChatAnnotationSummaryItem) => void;
+	className?: string;
+}) {
+	if (annotations.length === 1 && annotations[0].id?.startsWith(REPLY_PREFIX) && !annotations[0].comment) {
+		return (
+			<div className={cn("min-w-0 max-w-[min(78%,560px)]", className)} data-bot-reply-quote="">
+				<BotReplyPreview quote={annotations[0]} onSelect={onSelect} />
+			</div>
+		);
+	}
+	return annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelect} className={className} /> : null;
+}
+
 /**
  * Guidance the user delivered into a turn that was already running.
  *
@@ -5083,31 +5800,74 @@ function ReauthRow({ activity }: { activity: ConversationActivity }) {
  * back needs to see that this arrived mid-turn, since it explains why the agent
  * changed course without a new exchange starting.
  */
-/** How recent a steered message must be, when its row first draws, to count as just sent. */
-const STEER_RECEIPT_FRESH_MS = 5000;
+
+export function parseSteerContent(activity: ConversationActivity) {
+	const annotations = steerAnnotations(activity.detail?.content);
+	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
+	const carried = parseArtifactCommentMessage(rawText);
+	const text = carried ? carried.message : rawText;
+	const senderSessionId = activity.detail?.senderSessionId?.trim();
+	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
+	const { body, attachments, names: stagedNames } = stagedAttachmentParts(visibleText);
+	const cloudAttachments = activity.detail?.cloudAttachments ?? [];
+	let stagedImagesToMatch = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
+	const remainingContent = (activity.detail?.content ?? []).filter((item) => {
+		if (item.type === "excerpt" || item.type === "file_reference") return false;
+		if (item.type !== "image" || stagedImagesToMatch === 0) return true;
+		stagedImagesToMatch -= 1;
+		return false;
+	});
+	const hasLeadMedia = Boolean(carried) || annotations.length > 0 || attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0;
+	const showBubble = Boolean(body) || !hasLeadMedia;
+	const comment = annotations.find((annotation) => annotation.comment)?.comment ?? firstOwnComment(carried?.batches);
+	return { comment, annotations, carried, senderSessionId, body, attachments, stagedNames, cloudAttachments, remainingContent, hasLeadMedia, showBubble };
+}
+
+export function steerActivityClusterShape(activity: ConversationActivity): { showBubble: boolean; hasLeadMedia: boolean } {
+	const { showBubble, hasLeadMedia } = parseSteerContent(activity);
+	return { showBubble, hasLeadMedia };
+}
 
 export function SteerMessage({
 	activity,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
 	onSelectAnnotation,
+	joinedAbove = false,
+	compactGapAbove = joinedAbove,
+	hideFooter = false,
 }: {
 	activity: ConversationActivity;
 	sessionId: string;
 	apiBaseUrl?: string | null;
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
+	joinedAbove?: boolean;
+	compactGapAbove?: boolean;
+	hideFooter?: boolean;
 }) {
-	const [expanded, setExpanded] = useState(false);
-	// A bubbles chat sends every message straight in, so "Steered" marks nothing there:
-	// a message just sent shows Delivered and Read like any other, and one from history shows neither.
+	const { t } = useTranslation();
+	const slackPlace = slackPlaceOf(activity.detail ?? {});
+	const fromSlack = slackPlace !== undefined;
+	const showAuthors = useContext(ShowMessageAuthors);
+	const authorName = showAuthors || fromSlack ? activity.detail?.authorName : undefined;
+	const steerDelete = useContext(PendingSteerDelete);
+	const [deleteError, setDeleteError] = useState<string>();
+	const queuedTurnId = activity.detail?.pending ? activity.detail.queuedTurnId : undefined;
+	const deletableTurnId = queuedTurnId && steerDelete?.canDelete(queuedTurnId) ? queuedTurnId : undefined;
+	const deleting = Boolean(deletableTurnId && steerDelete?.deletingTurnId === deletableTurnId);
+	// A bubbles chat sends every message straight in, so "Steered" marks nothing there.
 	const bubbleChat = useContext(BubbleReplies);
-	const [justSent] = useState(() => Date.now() - Date.parse(activity.createdAt) < STEER_RECEIPT_FRESH_MS);
-	const annotations = steerAnnotations(activity.detail?.content);
-	const rawText = withoutAnnotationPlaceholder(activity.detail?.text ?? activity.summary, annotations.length);
-	// Artifact comments steered with the text are drawn as their own line, above it.
-	const carried = parseArtifactCommentMessage(rawText);
-	const text = carried ? carried.message : rawText;
-	const senderSessionId = activity.detail?.senderSessionId?.trim();
+	const {
+		annotations,
+		carried,
+		senderSessionId,
+		body,
+		attachments,
+		stagedNames,
+		cloudAttachments,
+		remainingContent,
+		showBubble,
+	} = parseSteerContent(activity);
 	const senderProjectId = activity.detail?.senderProjectId?.trim();
 	const senderLabel = activity.detail?.senderDisplayName?.trim() || senderSessionId;
 	// From another AO session, or from the orchestrator that spawned this one (a Cloud
@@ -5116,46 +5876,26 @@ export function SteerMessage({
 	const senderHref = senderSessionId && senderProjectId
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
-	const visibleText = senderSessionId ? stripSteerSenderPrefix(text, senderSessionId) : humanVisibleText(text);
-	const { body, attachments } = stagedAttachmentParts(visibleText);
 	// Only the person's own steer is marked; a steer from another session is not theirs.
 	const renderText = useUserTextRenderer(sessionId, body, attachments, apiBaseUrl, activity.detail?.mentions);
 	// Guidance that tags people started an aside: a dashed box, as a message.
 	const asideShown = useAsideMarker(activity.detail?.asideId);
 	const aside = asideShown && !senderSessionId ? activity.detail?.asideId : undefined;
-	const longReport = body.length > ORIGIN_REPORT_COLLAPSE_AT;
-	const preview = longReport
-		? markdownPreview(body)
-		: body;
-	let stagedImagesToMatch = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path)).length;
-	// Composer images are recorded twice: once as durable staged paths and once as
-	// native prompt blocks. Suppress only the corresponding leading native images;
-	// later image blocks may be distinct provider content and must remain visible.
-	const remainingContent = (activity.detail?.content ?? []).filter((item) => {
-		if (item.type === "excerpt" || item.type === "file_reference") return false;
-		if (item.type !== "image" || stagedImagesToMatch === 0) return true;
-		stagedImagesToMatch -= 1;
-		return false;
-	});
 	const automationBody = (
 		<>
-			{longReport && expanded ? (
-				<ChatMarkdown text={body} muted />
-			) : body ? (
-				// Markdown like the reply, so a link, path or code reads as its chip before it is opened.
-				// An image another session sent stays its alt text here; only an opened report loads it.
-				<div className={cn(longReport && "line-clamp-3")}>
-					<ChatMarkdown text={preview} muted inertImages className="whitespace-pre-wrap text-sm leading-relaxed" />
-				</div>
+			{body ? (
+				<ChatMarkdown text={body} muted className="whitespace-pre-wrap text-sm leading-relaxed" />
 			) : null}
 				{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} className={cn("max-w-full items-start", body && "mt-2")} /> : null}
 				<StagedAttachmentItems
 					paths={attachments}
+					names={stagedNames}
 					sessionId={sessionId}
 					apiBaseUrl={apiBaseUrl}
 					ariaLabel="Steered attachments"
 					className={cn((body || annotations.length > 0) && "mt-2")}
 				/>
+				<CloudMessageAttachments attachments={cloudAttachments} className={cn((body || annotations.length > 0) && "mt-2")} />
 				<ConversationContentItems
 					content={remainingContent}
 					ariaLabel={attachments.length > 0 ? "Steered content" : "Steered attachments"}
@@ -5163,32 +5903,58 @@ export function SteerMessage({
 					imageAlt={(position) => `Steered attachment ${position}`}
 					className={cn((body || attachments.length > 0) && "mt-2")}
 				/>
-			{longReport ? <AutomationExpandButton expanded={expanded} onClick={() => setExpanded((current) => !current)} /> : null}
 		</>
 	);
+	// A steer shown as a bubble: no aside box, no artifact-comment line, none from another session or an automation.
+	const steerBubble = bubbleChat && !aside && !carried && !automationSteer && !senderSessionId;
+	const suppressFooter = hideFooter && !automationSteer && !activity.detail?.deliveredBeforeDelete && !activity.detail?.pending;
 	return (
-		<div className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end")} data-chat-focus-id={activity.id}>
-			{carried ? <ArtifactCommentsLine batch={carried.batch} createdAt={activity.createdAt} /> : null}
+		<div
+			className={cn("relative flex flex-col gap-1", automationSteer ? "items-stretch" : "items-end", !bubbleChat && compactGapAbove && "-mt-1.5")}
+			data-bubble-user={steerBubble ? "" : undefined}
+			data-chat-focus-id={activity.id}
+		>
+			{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={activity.createdAt} key={`${index}:${batch.path}`} />) : null}
 			{automationSteer ? (
 				<AutomationMessageFrame
-					label={<>[from {senderHref ? <SessionLabelLink href={senderHref}>{senderLabel}</SessionLabelLink> : senderLabel}]</>}
+					label={
+						<>
+							Steered by{" "}
+							{senderHref ? (
+								<SessionLabelLink href={senderHref} className="relative z-10 font-medium text-foreground">
+									{senderLabel}
+								</SessionLabelLink>
+							) : (
+								<span className="font-medium text-foreground">{senderLabel}</span>
+							)}
+						</>
+					}
 					createdAt={activity.createdAt}
+					icon="steer"
 				>
 					{automationBody}
 				</AutomationMessageFrame>
 			) : (
 				<>
+					{(authorName || fromSlack) && (!joinedAbove || bubbleChat) ? (
+						<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
+							{authorName ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
+							{fromSlack ? <span className="min-w-0 truncate">{slackPlaceLabel(t, slackPlace)}</span> : null}
+						</span>
+					) : null}
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
-					{annotations.length > 0 ? <SentAnnotations annotations={annotations} onSelect={onSelectAnnotation} /> : null}
-					{attachments.length > 0 || remainingContent.length > 0 ? (
+					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
+					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (
 						<AttachmentStrip>
 							<StagedAttachmentItems
 								paths={attachments}
+								names={stagedNames}
 								sessionId={sessionId}
 								apiBaseUrl={apiBaseUrl}
 								ariaLabel="Steered attachments"
 								className="contents"
 							/>
+							<CloudMessageAttachments attachments={cloudAttachments} className="contents" />
 							<ConversationContentItems
 								content={remainingContent}
 								ariaLabel={attachments.length > 0 ? "Steered content" : "Steered attachments"}
@@ -5210,34 +5976,62 @@ export function SteerMessage({
 								) : null}
 							</div>
 						</div>
-					) : body || (!carried && annotations.length === 0 && attachments.length === 0 && remainingContent.length === 0) ? (
-						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="">
+					) : showBubble ? (
+						<BubbleMenu text={bubbleChat ? body : undefined}>
+						<div className={cn("w-fit max-w-[min(78%,560px)] break-words bg-raised text-foreground", CHAT_BUBBLE_SHAPE)} data-chat-focus-bubble="" data-bubble-side="user" ref={bubbleChat ? tightBubbleRef : undefined}>
 							{body ? (
 								<div className={USER_BODY_CLASS} onCopy={(event) => copyWholeMessageAsTyped(event, body)}>
 									<UserMarkdown text={body} renderText={renderText} />
 								</div>
 							) : null}
 						</div>
+						</BubbleMenu>
 					) : null}
 				</>
 			)}
 			{bubbleChat && !automationSteer && !activity.detail?.deliveredBeforeDelete ? (
-				justSent ? <MessageReceipt read /> : null
-			) : (
+				activity.detail?.pending ? <span className="sr-only">{t("chat.steer.pending")}</span> : null
+			) : suppressFooter ? null : (
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
 					? "Steered: the agent took it before your delete could stop it"
-					: "Steered"}
+					: activity.detail?.pending ? t(deleting ? "deleteSession.deleting" : "chat.steer.pending") : "Steered"}
+				{deletableTurnId ? (
+					<Tooltip>
+						<TooltipTrigger asChild>
+							<Button
+								type="button"
+								variant="destructive-ghost"
+								size="icon-xs"
+								// The row keeps its height when the agent takes the steer.
+								className="-my-1"
+								disabled={deleting}
+								onClick={() => {
+									setDeleteError(undefined);
+									steerDelete?.onDelete(deletableTurnId).catch((error: unknown) => setDeleteError(apiErrorMessage(error, t("chat.steer.deleteFailed"))));
+								}}
+								aria-label={t("chat.steer.delete")}
+							>
+								<Trash2 aria-hidden="true" className="size-icon-xs" />
+							</Button>
+						</TooltipTrigger>
+						<TooltipContent>{t("chat.steer.delete")}</TooltipContent>
+					</Tooltip>
+				) : null}
 			</span>
 			)}
+			{deletableTurnId && deleteError ? <p role="alert" className="text-xs text-destructive">{deleteError}</p> : null}
 		</div>
 	);
 }
 
 export function stripSteerSenderPrefix(text: string, senderSessionId: string): string {
-	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	const prefix = new RegExp(`^\\[from (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*`);
+	const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	// AO Cloud names a worker in the prefix by the first 8 hex digits of its session id.
+	const short = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(senderSessionId) ? senderSessionId.replaceAll("-", "").slice(0, 8) : undefined;
+	const ids = short ? `(?:${escape(senderSessionId)}|${escape(short)})` : escape(senderSessionId);
+	const prefix = new RegExp(`^(?:\\[(?:from|via) (?:worker\\s+)?${ids}(?:\\s+"[^"]*")?\\]\\s*)+`);
 	return text.replace(prefix, "");
 }
 
@@ -5256,11 +6050,13 @@ export function ApprovalCard({
 	activity,
 	onDecide,
 	busy,
+	lockedReason,
 	embedded,
 }: {
 	activity: ConversationActivity;
 	onDecide?: (requestId: string, decisionId: string) => void;
 	busy?: boolean;
+	lockedReason?: string;
 	/** Render inside the shared chat composer instead of drawing another card shell. */
 	embedded?: boolean;
 }) {
@@ -5300,7 +6096,12 @@ export function ApprovalCard({
 			? decision.label
 			: approvalDecisionLabel(decision, subjectKind);
 	const subject = detail?.rawCommand ?? command;
-	const question = detail?.reason ?? (plan !== undefined ? command : approvalPrompt(subjectKind));
+	const question = approvalQuestion(activity);
+	const reason = approvalReason(activity);
+	const questionId = useId();
+	const subjectId = useId();
+	const lockedReasonId = useId();
+	const reasonId = useId();
 	const requestId = activity.requestId ?? "";
 	const cardRef = useRef<HTMLDivElement>(null);
 
@@ -5413,12 +6214,20 @@ export function ApprovalCard({
 			ref={cardRef}
 			role="group"
 			tabIndex={-1}
-			aria-label={`Approval request ${requestId}`.trim()}
+			title={lockedReason}
+			aria-labelledby={questionId}
+			aria-describedby={[reason && reasonId, subjectId, lockedReason && lockedReasonId].filter(Boolean).join(" ")}
 			className={
 				embedded
-					? "flex flex-col gap-1.5 outline-none"
-					: "cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
+					? "flex select-text flex-col gap-1.5 outline-none"
+					: "cursor-chat-activity-panel select-text rounded-lg border border-border px-3 py-2.5"
 			}
+			onKeyDownCapture={(event) => {
+				if (event.key === "Enter" && event.repeat) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+			}}
 			onKeyDown={(event) => {
 				if (busy || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
 				if (event.key === "Escape" && rejectOnceDecision) {
@@ -5436,12 +6245,13 @@ export function ApprovalCard({
 				}
 			}}
 		>
+			{lockedReason ? <span id={lockedReasonId} className="sr-only">{lockedReason}</span> : null}
 			{embedded ? (
 				<>
 					{/* Laid out like the composer it stands in for: what is asked about sits where
 					    a draft sits, and the question and its answers sit in the toolbar row. */}
 					<div className="relative" data-approval-subject="">
-						<div className="scrollbar-none max-h-40 min-h-[4.5rem] overflow-y-auto py-1 pr-8 pl-[7px]">
+						<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-40" className="min-h-[4.5rem] py-1 pr-8 pl-[7px]">
 							{plan !== undefined ? (
 								<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
 							) : (
@@ -5449,7 +6259,7 @@ export function ApprovalCard({
 									{subject}
 								</pre>
 							)}
-						</div>
+						</ApprovalSubject>
 						<CopyButton
 							compact
 							size="icon-xs"
@@ -5458,31 +6268,39 @@ export function ApprovalCard({
 							className="absolute top-0.5 right-0 [&_svg]:size-icon-sm"
 						/>
 					</div>
+					{reason ? <p id={reasonId} className="pl-1.75 text-xs leading-relaxed break-words text-foreground">{reason}</p> : null}
 					<div className="flex min-h-7 flex-wrap items-center justify-end gap-1.5">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-						<ChatMarkdown text={question} inertImages linkPreviews={false} className="mr-auto min-w-0 pl-[7px] text-sm leading-[1.4] text-foreground" />
+						<div id={questionId} className="mr-auto min-w-0">
+							<ChatMarkdown text={question} inertImages linkPreviews={false} className="pl-[7px] text-sm leading-[1.4] text-foreground" />
+						</div>
 						{actions}
 					</div>
 				</>
 			) : (
 				<div className="flex flex-col">
 					{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-					<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
+					<div id={questionId}>
+						<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
+					</div>
+					{reason ? <p id={reasonId} className="mt-1 break-words text-xs leading-relaxed text-foreground">{reason}</p> : null}
 
 					<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
 						{plan !== undefined ? (
 							<>
 								<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
-								<div className="scrollbar-none max-h-64 overflow-auto px-3 pt-1 pb-3">
+								<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-64" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
 									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
-								</div>
+								</ApprovalSubject>
 							</>
 						) : (
 							<>
 								<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
-								<pre className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
-									{subject}
-								</pre>
+								<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-32" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
+									<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
+										{subject}
+									</pre>
+								</ApprovalSubject>
 							</>
 						)}
 					</div>
@@ -5491,6 +6309,66 @@ export function ApprovalCard({
 				</div>
 			)}
 		</div>
+	);
+}
+
+function ApprovalSubject({
+	id,
+	foldedClassName,
+	className,
+	toggleClassName,
+	children,
+}: {
+	id: string;
+	foldedClassName: string;
+	className: string;
+	toggleClassName?: string;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const viewportRef = useRef<HTMLDivElement>(null);
+	const contentRef = useRef<HTMLDivElement>(null);
+	const [open, setOpen] = useState(false);
+	const [folds, setFolds] = useState(false);
+	useEdgeFade(viewportRef);
+	useLayoutEffect(() => {
+		const viewport = viewportRef.current;
+		const content = contentRef.current;
+		if (!viewport || !content || open) return;
+		const measure = () => setFolds(viewport.scrollHeight > viewport.clientHeight + 1);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(viewport);
+		observer.observe(content);
+		return () => observer.disconnect();
+	}, [open]);
+	return (
+		<>
+			<div
+				ref={viewportRef}
+				id={id}
+				className={cn("edge-fade scrollbar-none overflow-y-auto", className, open ? "max-h-96" : foldedClassName)}
+			>
+				<div ref={contentRef}>{children}</div>
+			</div>
+			{folds ? (
+				<Button
+					type="button"
+					variant="quiet"
+					size="xs"
+					aria-expanded={open}
+					aria-controls={id}
+					onClick={() => setOpen(!open)}
+					className={cn("mt-1 flex w-fit", toggleClassName)}
+				>
+					{t(open ? "shell.showLess" : "shell.showMore")}
+					<ChevronDown
+						aria-hidden="true"
+						className={cn("size-icon-sm transition-transform duration-normal ease-out motion-reduce:transition-none", open && "rotate-180")}
+					/>
+				</Button>
+			) : null}
+		</>
 	);
 }
 
@@ -5507,6 +6385,25 @@ function approvalSubjectKind(activity: ConversationActivity): ActivityKind | und
 	if (activity.detail?.method === "item/fileChange/requestApproval") return "file_change";
 	if (activity.detail?.method === "item/commandExecution/requestApproval") return "command";
 	return undefined;
+}
+
+/** Untrusted plain text beside the question; Codex words its reason as the question itself. */
+function approvalReason(activity: ConversationActivity): string | undefined {
+	return activity.detail?.protocol === "acp" ? activity.detail.reason?.trim() || undefined : undefined;
+}
+
+function approvalQuestion(activity: ConversationActivity): string {
+	const asked = activity.detail?.protocol === "acp" ? undefined : activity.detail?.reason;
+	return asked ?? (approvalPlanText(activity) !== undefined ? activity.detail?.command ?? activity.summary : approvalPrompt(approvalSubjectKind(activity)));
+}
+
+/** What a pending approval asks, as one line to read aloud. */
+export function approvalAnnouncement(activity: ConversationActivity): string {
+	if (approvalPlanText(activity) !== undefined) return approvalQuestion(activity);
+	const subject = activity.detail?.rawCommand ?? activity.detail?.command ?? activity.summary;
+	const sentence = (text: string) => `${text}${/[.?!:]$/.test(text) ? "" : "."}`;
+	const reason = approvalReason(activity);
+	return `${sentence(approvalQuestion(activity).trim())}${reason ? ` ${sentence(reason)}` : ""} ${subject.length > 200 ? `${subject.slice(0, 200)}…` : subject}`;
 }
 
 function approvalPrompt(subjectKind?: ActivityKind): string {
@@ -5688,6 +6585,7 @@ function fileChangeIcon(status: DiffStatus): StepIcon {
  * appears in both.
  */
 export function TurnResults({
+	children,
 	diff,
 	reportedArtifacts,
 	items,
@@ -5695,6 +6593,7 @@ export function TurnResults({
 	onOpenFile,
 	onOpenArtifact,
 }: {
+	children?: ReactNode;
 	/** Absent for an agent that reports no diffs, or a turn that only wrote artifacts. */
 	diff?: TurnDiff;
 	/** The artifacts the daemon saw the turn create or edit. */
@@ -5703,21 +6602,26 @@ export function TurnResults({
 	onReview?: () => void;
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens an artifact in the inspector's Artifacts tab, by its artifact path. */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
 	const source = useChatArtifactFiles();
-	const pathHints = useMemo(() => turnPathHints(items), [items]);
-	const split = useMemo(
-		() => splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts),
-		[diff, source?.sessionId, source?.artifacts, pathHints, reportedArtifacts],
-	);
+	const hideChanges = useContext(HideTurnChanges);
+	const split = useMemo(() => {
+		if (!diff && !reportedArtifacts?.length) return { artifacts: [], files: [] };
+		const pathHints = turnPathHints(diff ? items : undefined);
+		return splitTurnArtifacts(diff, source?.sessionId, source?.artifacts, (path) => resolveTurnFilePath(path, pathHints), reportedArtifacts);
+	}, [diff, source?.sessionId, source?.artifacts, items, reportedArtifacts]);
 	const files = useMemo<TurnDiff | undefined>(() => (diff ? { ...diff, files: split.files } : undefined), [diff, split.files]);
+	const turnPaths = useMemo(() => source && split.artifacts.length
+		? { sessionId: source.sessionId, paths: new Set(split.artifacts.map(({ artifact }) => artifact.path)) }
+		: undefined, [source, split.artifacts]);
 	return (
 		<>
+			<TurnArtifactPaths.Provider value={turnPaths}>{children}</TurnArtifactPaths.Provider>
 			{split.artifacts.length > 0 && source ? (
 				<TurnArtifacts artifacts={split.artifacts} sessionId={source.sessionId} cloud={source.cloud} onOpenArtifact={onOpenArtifact} />
 			) : null}
-			{files ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
+			{files && !hideChanges ? <TurnChangedFiles diff={files} items={items} onReview={onReview} onOpenFile={onOpenFile} /> : null}
 		</>
 	);
 }
@@ -5737,25 +6641,28 @@ export function TurnArtifacts({
 	 * cloud chat resolves that against workspace files, which never holds the
 	 * artifact, so a card would open the wrong file or none.
 	 */
-	onOpenArtifact?: (target: { path: string }) => void;
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 }) {
+	const { t } = useTranslation();
+	const hostId = useContext(ChatHostId);
+	const heading = t("chat.turnArtifacts.count", { count: artifacts.length });
 	return (
-		<section aria-label={artifacts.length === 1 ? "Artifact" : `${artifacts.length} Artifacts`} className="flex min-w-0 flex-col gap-2">
+		<section aria-label={heading} className="flex min-w-0 flex-col gap-2">
 			<span className="text-xs text-muted-foreground">
-				{artifacts.length === 1 ? "1 Artifact" : `${artifacts.length} Artifacts`}
+				{heading}
 			</span>
 			<ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2.5">
 				{artifacts.map(({ artifact, status }) => {
-					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud };
-					const verb = fileChangeVerb(status);
+					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "", cloud, hostId };
+					const created = status === "added";
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-								<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
+								<ArtifactTileThumbnail chat key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
-								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
-								<span className="truncate text-caption leading-4 text-passive">{verb}</span>
+								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifactTitle(artifact.name)}</span>
+								<span className="truncate text-caption leading-4 text-passive">{artifactTypeLabel(t, artifact)} · {t(created ? "chat.turnArtifacts.created" : "chat.turnArtifacts.edited")}</span>
 							</span>
 						</>
 					);
@@ -5764,15 +6671,21 @@ export function TurnArtifacts({
 						<li key={artifact.path} className="min-w-0">
 							{onOpenArtifact ? (
 								<Pressable
-									aria-label={`Open ${artifact.name}, ${verb.toLowerCase()} in this turn`}
+									aria-label={t(created ? "chat.turnArtifacts.openCreated" : "chat.turnArtifacts.openEdited", { name: artifactTitle(artifact.name) })}
 									className={tileClass}
-									onClick={() => onOpenArtifact({ path: artifact.path })}
+									onClick={(event) => onOpenArtifact(opensInMainView(event) ? { fullscreen: true, path: artifact.path } : { path: artifact.path })}
+									onKeyDown={(event) => {
+										if (event.key !== "Enter" || !opensInMainView(event)) return;
+										event.preventDefault();
+										onOpenArtifact({ fullscreen: true, path: artifact.path });
+									}}
 									title={artifact.path}
+									{...artifactDragProps(row)}
 								>
 									{body}
 								</Pressable>
 							) : (
-								<div className={tileClass} title={artifact.path}>{body}</div>
+								<div className={tileClass} title={artifact.path} {...artifactDragProps(row)}>{body}</div>
 							)}
 						</li>
 					);
@@ -5814,7 +6727,6 @@ export function TurnChangedFiles({
 }) {
 	const { t } = useTranslation();
 	const bubbleReplies = useContext(BubbleReplies);
-	const face = useContext(LiveWorkingMarkOverride);
 	const [expanded, setExpanded] = useState(false);
 	const openFileDefault = useChatFileDefaultOpen();
 	const pathHints = useMemo(() => turnPathHints(items), [items]);
@@ -5822,19 +6734,17 @@ export function TurnChangedFiles({
 	// A bubbles chat names the change in one card; the files themselves are in the Files panel it opens.
 	if (bubbleReplies) {
 		return (
-			<button
-				type="button"
+			<Pressable
 				onClick={onReview}
 				disabled={!onReview}
-				// Under the bubbles, past the face's column.
-				className={cn("flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-interactive-hover", face !== undefined && "ml-7")}
+				className="flex w-[min(78%,560px)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 				data-turn-changes=""
 			>
 				<GitCommitHorizontal aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 				<span className="shrink-0 text-sm text-foreground">{t("workbench.changes")}</span>
 				<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{t("quickDetails.filesChanged", { count: diff.files.length })}</span>
 				{onReview ? <ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" /> : null}
-			</button>
+			</Pressable>
 		);
 	}
 

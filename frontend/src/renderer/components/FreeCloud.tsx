@@ -218,8 +218,8 @@ export function FreeCloudUsedCard({
 							</Button>
 						) : null}
 						{manager && trialDays > 0 ? (
-							<Button type="button" variant="primary" size="sm" disabled={trial.pending} onClick={() => void trial.start()}>
-								{trial.pending ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : <ExternalLink className="size-icon-sm" aria-hidden="true" />}
+							<Button type="button" variant="primary" size="sm" loading={trial.pending} loadingLabel={t("device.opening")} onClick={() => void trial.start()}>
+								<ExternalLink className="size-icon-sm" aria-hidden="true" />
 								{t("settings.billing.startTrial", { count: trialDays })}
 							</Button>
 						) : manager ? (

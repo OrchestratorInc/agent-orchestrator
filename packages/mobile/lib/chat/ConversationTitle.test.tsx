@@ -7,7 +7,10 @@ const { AgentLogo, Text, View } = vi.hoisted(() => ({
 }));
 
 vi.mock("../AgentLogo", () => ({ AgentLogo }));
+vi.mock("../orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
+vi.mock("../orchestrator/WorkingOrchestratorFace", () => ({ WorkingOrchestratorFace: "WorkingOrchestratorFace" }));
 vi.mock("react-native", () => ({
+	Pressable: "Pressable",
 	StyleSheet: { create: (styles: unknown) => styles },
 	Text,
 	useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -37,6 +40,23 @@ describe("ConversationTitle", () => {
 		const children = childrenOf(element);
 		expect(children[0].type).toBe(AgentLogo);
 		expect(children[0].props).toMatchObject({ harness: "claude-code", size: 22 });
+	});
+
+	it("leads a V2 orchestrator's chat with its face instead of the agent's logo", () => {
+		const element = ConversationTitle({ title: "QA", subtitle: "app", harness: "claude-code", face: "teal.tuner" }) as unknown as Element;
+		const [lead] = childrenOf(element);
+		expect(lead.type).toBe("WorkingOrchestratorFace");
+		expect(lead.props).toMatchObject({ look: "teal.tuner", size: 36, working: false });
+	});
+
+	it("names a worker's V2 orchestrator under the title, and opens it on a tap", () => {
+		const onOpen = vi.fn();
+		const element = ConversationTitle({ title: "Fix flaky test", subtitle: "app", harness: "codex", owner: { name: "QA", look: "teal.tuner", onOpen } }) as unknown as Element;
+		expect(element.type).toBe("Pressable");
+		expect(element.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Fix flaky test, by QA, Codex", accessibilityHint: "Opens QA" });
+		(element.props.onPress as () => void)();
+		expect(onOpen).toHaveBeenCalled();
+		expect(textsOf(element)).toEqual(["Fix flaky test", "by QA"]);
 	});
 
 	// The bar shows the state as a dot only; the word is for screen readers.

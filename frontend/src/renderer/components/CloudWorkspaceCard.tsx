@@ -14,28 +14,30 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
+import { apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
 import {
 	createdRepositoryUrl,
 	createFolderRepository,
-	describeLocalFolder,
 	emptyRepositoryNotice,
 	folderLabel,
-	FolderPushError,
 	committedUploadHint,
 	folderPushErrorText,
-	grantedRepositoryForRemote,
+	folderUploadErrorText,
+	type FolderToUpload,
 	leftOutNotice,
+	needsCloudSignIn,
+	needsGitHubInstallation,
 	pushFolderToCreatedRepository,
 	repositoryOwner,
+	resolveLocalFolder,
 	type CreatedFolderRepository,
 } from "../lib/cloud-folder-upload";
 import { CODER_PROVIDER, canManageBilling } from "../lib/cloud-offering";
 import {
 	canonicalGitHubUrl,
 	CLOUD_WORKSPACE_LAYOUT,
-	gitHubRepositoryNameFromFolder,
 	isValidGitHubRepositoryName,
 	MAX_WORKSPACE_REPOSITORIES,
 	repoDirName,
@@ -84,21 +86,9 @@ export type WorkspaceMember =
 		/** The local folder it was added from, when its origin is this repository. */
 		fromFolder?: string;
 	}
-	| {
+	| FolderToUpload & {
 		id: string;
 		kind: "folder";
-		/** The local folder, an absolute path. */
-		path: string;
-		/** The new repository's name, which is also its folder in the workspace. */
-		name: string;
-		/**
-		 * Set when the folder is the top of a git repository with a commit: its
-		 * checked-out commit and history are uploaded, not its uncommitted
-		 * changes. branch is absent when HEAD is detached.
-		 */
-		committed?: { branch?: string };
-		/** The secret-looking files the upload leaves out, shown before it runs. */
-		leftOut?: string[];
 		/** Set once the control plane made the repository; a retry never makes it again. */
 		created?: CreatedFolderRepository;
 		/** The folder is in its repository; a retry skips it. */
@@ -149,7 +139,7 @@ export function CloudWorkspaceCard({
 
 	const [name, setName] = useState("");
 	const [members, setMembers] = useState<WorkspaceMember[]>([]);
-	// Folders picked whose checks (describeLocalFolder) are still running.
+	// Folders picked whose checks (resolveLocalFolder) are still running.
 	const [checking, setChecking] = useState<string[]>([]);
 	// Folder dialogs still open. The dialog does not block this window, so
 	// Create could be pressed meanwhile, and a folder picked once the create
@@ -176,17 +166,21 @@ export function CloudWorkspaceCard({
 	const nameInvalid = nameTrimmed === "" || [...nameTrimmed].length > 120;
 	const repositoryMembers = members.filter((member) => member.kind === "repository");
 	const folderMembers = members.filter((member) => member.kind === "folder");
-	// An installation covers one GitHub account, and every repository of a
-	// workspace comes through the same installation: the account of the
-	// repositories already chosen, else the one picked for new repositories.
-	const repositoryOwners = [...new Set(repositoryMembers.map((member) => repositoryOwner(member.fullName).toLowerCase()))];
 	const installationAccounts = github.activeInstallations.map((installation) => installation.accountLogin);
-	const owner = repositoryMembers[0]
-		? repositoryOwner(repositoryMembers[0].fullName)
-		: chosenOwner || (installationAccounts.length === 1 ? installationAccounts[0] : undefined);
-	const showOwnerPicker = folderMembers.some((member) => !member.created) && repositoryMembers.length === 0 && (installationAccounts.length > 1 || ownerRequired);
-	const ownerMissing = showOwnerPicker && !owner;
+	// The chosen repositories' GitHub accounts, the first repository's first, as their installations spell them.
+	const accountNamed = (login: string) => installationAccounts.find((account) => account.toLowerCase() === login.toLowerCase()) ?? login;
+	const repositoryOwners = repositoryMembers
+		.map((member) => accountNamed(repositoryOwner(member.fullName)))
+		.filter((account, index, all) => all.findIndex((other) => other.toLowerCase() === account.toLowerCase()) === index);
+	// Repositories from one account take a folder's new repository into it. Across
+	// accounts that is a choice, so it is asked, starting at the first repository's.
 	const mixedOwners = repositoryOwners.length > 1;
+	const owner = repositoryMembers[0] && !mixedOwners
+		? repositoryOwner(repositoryMembers[0].fullName)
+		: chosenOwner || repositoryOwners[0] || (installationAccounts.length === 1 ? installationAccounts[0] : undefined);
+	const ownerAccounts = [...installationAccounts, ...repositoryOwners.filter((account) => !installationAccounts.includes(account))];
+	const showOwnerPicker = folderMembers.some((member) => !member.created) && (mixedOwners || (repositoryMembers.length === 0 && (installationAccounts.length > 1 || ownerRequired)));
+	const ownerMissing = showOwnerPicker && !owner;
 	const urls = members.map((member) => workspaceMemberUrl(member, owner));
 	const problem = workspaceRepositoriesProblem(urls);
 	const problemMessage = problem?.kind === "limit"
@@ -198,7 +192,7 @@ export function CloudWorkspaceCard({
 	const memberRoleBlocks = org?.role !== undefined && !canManageBilling(org) && members.length > 1;
 	const atLimit = members.length >= MAX_WORKSPACE_REPOSITORIES;
 	// A folder still being picked or checked would be left out of a workspace created now.
-	const createBlocked = nameInvalid || members.length === 0 || pickingFolders > 0 || checking.length > 0 || problem !== undefined || badName !== undefined || mixedOwners || ownerMissing || memberRoleBlocks || coderSetup.workspaceNamePrefixInvalid;
+	const createBlocked = nameInvalid || members.length === 0 || pickingFolders > 0 || checking.length > 0 || problem !== undefined || badName !== undefined || ownerMissing || memberRoleBlocks || coderSetup.workspaceNamePrefixInvalid;
 
 	// Every change applies to the list as it is when it lands: a folder's
 	// checks can end after other members joined, left, or were renamed.
@@ -235,15 +229,14 @@ export function CloudWorkspaceCard({
 		// A git repository whose origin the org already grants joins as that
 		// repository instead of being uploaded again.
 		setChecking((current) => [...current, path]);
-		let described: Awaited<ReturnType<typeof describeLocalFolder>>;
+		let resolved: Awaited<ReturnType<typeof resolveLocalFolder>>;
 		try {
-			described = await describeLocalFolder(path);
+			resolved = await resolveLocalFolder(path, granted);
 		} finally {
 			setChecking((current) => current.filter((item) => item !== path));
 		}
-		const { remote, committed, leftOut, refusal } = described;
-		const existing = grantedRepositoryForRemote(remote, granted);
-		if (existing) {
+		if ("existing" in resolved) {
+			const { existing } = resolved;
 			if (members.some((member) => member.kind === "repository" && member.githubRepositoryId === existing.githubRepositoryId)) {
 				setAddError({ message: t("cloudWorkspace.repositoryAlreadyAdded", { defaultValue: "{{name}} is already in this workspace.", name: existing.fullName }) });
 				return;
@@ -253,11 +246,11 @@ export function CloudWorkspaceCard({
 		}
 		// A folder that cannot be uploaded at all (the upload would refuse it)
 		// is refused now, not after its repository is made.
-		if (refusal) {
-			setAddError(folderPushErrorText(t, refusal, path));
+		if ("refusal" in resolved) {
+			setAddError(folderPushErrorText(t, resolved.refusal, path));
 			return;
 		}
-		append({ id: memberId(), kind: "folder", path, name: gitHubRepositoryNameFromFolder(folderLabel(path)), ...(committed ? { committed } : {}), ...(leftOut?.length ? { leftOut } : {}) });
+		append({ id: memberId(), kind: "folder", ...resolved.upload });
 	};
 	const remove = (id: string) => {
 		update((current) => current.filter((member) => member.id !== id));
@@ -281,23 +274,18 @@ export function CloudWorkspaceCard({
 		};
 		const mark = (id: string, value: MemberProgress) => setProgress((current) => ({ ...current, [id]: value }));
 		let current: { id: string; path: string } | undefined;
-		// Which request failed: only the project create is refused for a
-		// member's role, so only its 403 says an owner or admin is needed.
-		let step: "repository" | "upload" | "project" = "repository";
 		try {
 			for (const [index, member] of working.entries()) {
 				if (member.kind !== "folder" || member.pushed) continue;
 				current = { id: member.id, path: member.path };
 				let created = member.created;
 				if (!created) {
-					step = "repository";
 					mark(member.id, { phase: "creating" });
 					created = await createFolderRepository(client, org.id, { name: member.name.trim(), owner });
 					// Closed meanwhile: nothing more runs for a card that is gone.
 					if (!mounted.current) return;
 					save(index, { ...member, created });
 				}
-				step = "upload";
 				mark(member.id, { phase: "uploading" });
 				await pushFolderToCreatedRepository(member.path, created);
 				if (!mounted.current) return;
@@ -305,7 +293,6 @@ export function CloudWorkspaceCard({
 				mark(member.id, { phase: "done" });
 			}
 			current = undefined;
-			step = "project";
 			// The new repositories are the org's now; the pickers list them.
 			void queryClient.invalidateQueries({ queryKey: ["cloud-github-app-repos", baseUrl, org.id] });
 
@@ -331,20 +318,17 @@ export function CloudWorkspaceCard({
 			onCreated(project.id);
 		} catch (err) {
 			if (!mounted.current) return;
-			if ((err instanceof CloudCpError && err.status === 401) || (err instanceof FolderPushError && err.code === "signed_out")) onAuthRequired();
+			if (needsCloudSignIn(err)) onAuthRequired();
 			if (err instanceof CloudCpError && err.code === "repository_owner_required") setOwnerRequired(true);
-			if (err instanceof CloudCpError && (err.code === "github_installation_required" || err.code === "github_installation_ineligible")) setInstallationNeeded(true);
-			const failure = err instanceof FolderPushError && current !== undefined
-				? folderPushErrorText(t, err, current.path)
-				: {
-					message: err instanceof CloudCpError && err.status === 403 && step === "project"
-						? t("cloudWorkspace.forbidden", { defaultValue: "{{message}} A workspace with more than one repository needs an organization owner or admin.", message: err.message })
-						: err instanceof Error ? err.message : t("createProject.couldNotAdd"),
-				};
+			if (needsGitHubInstallation(err)) setInstallationNeeded(true);
 			// A folder's failure shows once, under that folder; anything else
 			// shows below the list.
-			if (current !== undefined) mark(current.id, { phase: "failed", ...failure });
-			setSubmitError(current !== undefined ? null : failure.message);
+			if (current !== undefined) mark(current.id, { phase: "failed", ...folderUploadErrorText(t, err, current.path, t("createProject.couldNotAdd")) });
+			else {
+				setSubmitError(err instanceof CloudCpError && err.status === 403
+					? t("cloudWorkspace.forbidden", { defaultValue: "{{message}} A workspace with more than one repository needs an organization owner or admin.", message: err.message })
+					: apiErrorMessage(err, t("createProject.couldNotAdd")));
+			}
 			setIsCreating(false);
 		}
 	};
@@ -442,11 +426,6 @@ export function CloudWorkspaceCard({
 							{t("cloudWorkspace.invalidRepositoryName", { defaultValue: "{{name}} is not a valid repository name: use letters, digits, \".\", \"-\" and \"_\", up to 100 characters.", name: badName.name || folderLabel(badName.path) })}
 						</p>
 					) : null}
-					{mixedOwners ? (
-						<p className={onboardingFieldErrorClass} role="alert">
-							{t("cloudWorkspace.mixedOwners", { defaultValue: "A workspace's repositories must all belong to one GitHub account, connected through the same installation. These belong to {{owners}}.", owners: repositoryOwners.join(", ") })}
-						</p>
-					) : null}
 					{memberRoleBlocks ? (
 						<p className={onboardingFieldErrorClass} role="alert">
 							{t("cloudWorkspace.adminRequired", { defaultValue: "Only organization owners and admins can create a workspace with more than one repository. Ask one to create it, or keep a single repository." })}
@@ -464,7 +443,7 @@ export function CloudWorkspaceCard({
 								<SelectValue placeholder={t("cloudWorkspace.ownerPlaceholder", { defaultValue: "Choose a GitHub account" })} />
 							</SelectTrigger>
 							<SelectContent position="popper" side="bottom" align="start" sideOffset={4}>
-								{installationAccounts.map((account) => <SelectItem key={account} value={account}>{account}</SelectItem>)}
+								{ownerAccounts.map((account) => <SelectItem key={account} value={account}>{account}</SelectItem>)}
 							</SelectContent>
 						</Select>
 					</div>

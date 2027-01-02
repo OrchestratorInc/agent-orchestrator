@@ -6,9 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
 // subagentServer answers for the subagents of mer-1, whose results are the JSON given for each.
@@ -18,7 +23,7 @@ func subagentServer(t *testing.T, results map[string]string, posted *map[string]
 	cfg := setConfigEnv(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session := func(id string) string {
-			return fmt.Sprintf(`{"id":%q,"projectId":"mer","kind":"subagent","parentSessionId":"mer-1","displayName":"Review","harness":"codex","activity":{"state":"idle"}}`, id)
+			return fmt.Sprintf(`{"id":%q,"projectId":"mer","kind":"subagent","parentSessionId":"mer-1","displayName":"Review","harness":"codex","model":"actual","effort":"high","activity":{"state":"idle"}}`, id)
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/api/v1/sessions")
 		switch id, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/"); {
@@ -61,6 +66,7 @@ func TestSubagentWait(t *testing.T) {
 		{"a named one prints although it had arrived", map[string]string{"mer-2": `{"state":"done","result":"old","delivered":true}`}, []string{"mer-2"}, "old\n", 0},
 		{"nothing to wait for", map[string]string{}, nil, "(no subagents working)\n", 0},
 		{"one that asks ends the wait", map[string]string{"mer-2": `{"state":"needs_input","result":"Which?"}`}, []string{"mer-2"}, "", 3},
+		{"unknown outcome", map[string]string{"mer-2": `{"state":"unexpected"}`}, []string{"mer-2"}, "", 1},
 		{"one that failed", map[string]string{"mer-2": `{"state":"failed","result":"usage limit"}`}, []string{"mer-2"}, "", 1},
 		{"one that never finishes", map[string]string{"mer-2": `{"state":"working"}`}, []string{"mer-2", "--timeout", "200ms"}, "", 4},
 	} {
@@ -88,6 +94,16 @@ func TestSubagentStartWaitsForTheResult(t *testing.T) {
 	}
 }
 
+func TestSubagentStartReportsResolvedSettings(t *testing.T) {
+	var posted map[string]any
+	subagentServer(t, map[string]string{"mer-2": `{"state":"done","result":"ok"}`}, &posted)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "subagent", "start", "review", "--agent", "codex", "--model", "alias", "--effort", "high", "--wait", "--json")
+	if err != nil || posted["model"] != "alias" || posted["effort"] != "high" {
+		t.Fatalf("posted %v, err %v", posted, err)
+	}
+	wantOutput(t, out, `"model": "actual"`, `"effort": "high"`, `"state": "done"`)
+}
+
 func TestSubagentStartFromAScriptNamesTheSession(t *testing.T) {
 	var posted map[string]any
 	subagentServer(t, map[string]string{"mer-2": `{"state":"done","result":"two bugs"}`, "mer-3": "{}"}, &posted)
@@ -111,6 +127,9 @@ func TestSessionAnswer(t *testing.T) {
 			"question_0":{"type":"string","oneOf":[{"const":"s","title":"Small"},{"const":"l","title":"Large"}]},
 			"question_0_custom":{"type":"string"},
 			"question_1":{"type":"array","items":{"anyOf":[{"const":"Cheese"},{"const":"Corn"}]}}}}}},
+		{"activityKind":"user_input","status":"pending","requestId":"c","summary":"Which color?","detail":{"schema":{"properties":{
+			"color":{"type":"string","title":"Color","description":"Which color?","oneOf":[{"const":"Blue"},{"const":"Green"}]},
+			"codex_other_0":{"type":"string","title":"Color — other answer or additional details","description":"Which color?"}}}}},
 		{"activityKind":"approval","status":"pending","requestId":"a","summary":"rm","detail":{"decisions":[{"id":"allow","label":"Allow Once"}]}}]}`
 	for _, tc := range []struct {
 		name, session string
@@ -120,6 +139,8 @@ func TestSessionAnswer(t *testing.T) {
 	}{
 		{"choices by title", "mer-1", []string{"small", "corn, cheese", "--request", "q"}, "inputs/q", `{"action":"accept","content":{"question_0":"s","question_1":["Corn","Cheese"]}}`, 0},
 		{"own words", "mer-1", []string{"Medium", "Corn", "--request", "q"}, "inputs/q", `{"action":"accept","content":{"question_0_custom":"Medium","question_1":["Corn"]}}`, 0},
+		{"a Codex choice", "mer-1", []string{"green", "--request", "c"}, "inputs/c", `{"action":"accept","content":{"color":"Green"}}`, 0},
+		{"own words to Codex", "mer-1", []string{"Red", "--request", "c"}, "inputs/c", `{"action":"accept","content":{"codex_other_0":"Red"}}`, 0},
 		{"no such choice", "mer-1", []string{"Small", "Olives", "--request", "q"}, "", "", 2},
 		{"too few answers", "mer-1", []string{"Small", "--request", "q"}, "", "", 2},
 		{"several wait", "mer-1", []string{"Small", "Corn"}, "", "", 2},
@@ -148,6 +169,46 @@ func TestSessionAnswer(t *testing.T) {
 				t.Fatalf("posted %s %s, exit %d (%v), want %s %s, %d", path, body, ExitCode(err), err, tc.path, tc.body, tc.code)
 			}
 		})
+	}
+}
+
+func TestSessionAnswerLeavesApprovalsInCloudToTheServer(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "mer-1")
+	var posted []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `{"activities":[{"activityKind":"approval","status":"pending","requestId":"a","summary":"make deploy","detail":{"decisions":[{"id":"yes","label":"Allow"},{"id":"no","label":"Reject"}]}}]}`)
+			return
+		}
+		if raw, _ := io.ReadAll(r.Body); strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") {
+			posted = append(posted, r.URL.Path+" "+string(raw))
+		}
+		if strings.Contains(r.URL.Path, "/theirs/") {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":"forbidden","code":"FORBIDDEN","message":"the user answers this one"}`)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: os.Getpid(), Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC(), Hosted: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"yes", "reject"} {
+		if _, _, err := executeCLI(t, Deps{}, "session", "answer", "mine", "--request", "a", answer); err != nil {
+			t.Fatalf("answer %s: %v", answer, err)
+		}
+	}
+	if _, _, err := executeCLI(t, Deps{}, "session", "answer", "mine", "--request", "a", "always"); ExitCode(err) != 2 {
+		t.Fatalf("a choice the request does not offer: %v", err)
+	}
+	if _, _, err := executeCLI(t, Deps{}, "session", "answer", "theirs", "--request", "a", "yes"); err == nil || !strings.Contains(err.Error(), "the user answers this one") {
+		t.Fatalf("the server's refusal: %v", err)
+	}
+	const path = "/conversation/approvals/a/resolve "
+	if want := []string{"/api/v1/sessions/mine" + path + `{"decisionId":"yes"}`, "/api/v1/sessions/mine" + path + `{"decisionId":"no"}`, "/api/v1/sessions/theirs" + path + `{"decisionId":"yes"}`}; !slices.Equal(posted, want) {
+		t.Fatalf("posted %q, want %q", posted, want)
 	}
 }
 

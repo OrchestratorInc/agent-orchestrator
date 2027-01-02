@@ -1,7 +1,7 @@
 // Package termtheme injects terminal appearance hints into PTY environments.
 //
 // Cursor Agent probes OSC 11 (~100ms) and defaults to the wrong prompt colors
-// when the reply does not make it back across tmux and the websocket mux. It
+// when the reply does not make it back across the terminal host and the websocket mux. It
 // checks TERM_THEME before that probe, so setting it at spawn is the reliable
 // fix; COLORFGBG is the older portable hint the same CLIs consult next.
 package termtheme

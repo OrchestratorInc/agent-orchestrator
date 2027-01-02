@@ -1,11 +1,11 @@
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	BrowserPanel,
 	BrowserPanelView,
-	BrowserTopTabDragOverlay,
 	restrictBrowserTopTabDragToTabStrip,
 	useBrowserAnnotationQueue,
 } from "./BrowserPanel";
@@ -25,7 +25,10 @@ import type { BrowserProfileSwitchFailure } from "../../shared/browser-profiles"
 import type { BrowserRuntimeState, BrowserTabState } from "../../main/browser-view-host";
 
 function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	const queryClient = new QueryClient();
+	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>, {
+		wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+	});
 }
 
 const postMock = vi.hoisted(() => vi.fn());
@@ -72,7 +75,7 @@ const hookState = vi.hoisted(() => ({
 	activeTabId: "t1",
 	tabNotice: "",
 	agentBrowserActive: false,
-	agentBrowserActivity: null as { active: boolean; action?: string; phase?: "started" | "finished" } | null,
+	agentBrowserActivity: null as { active: boolean; action?: string; phase?: "started" | "finished"; tabId?: string } | null,
 	profileState: { viewId: "42:sess-1", profileId: null as string | null, temporary: true },
 	previewUrl: undefined as string | undefined,
 	navState: {
@@ -425,6 +428,30 @@ describe("BrowserPanel", () => {
 		expect(hookState.stopFindInPage).toHaveBeenCalledTimes(2);
 	});
 
+	it("closes desktop Find when switching to an agent tab", () => {
+		const local = { id: "t1", url: "http://localhost:3000/", title: "Local", active: true };
+		const agent = { id: "a1", url: "https://example.test/", title: "Agent page", active: false, remote: { tabId: "R1" } };
+		hookState.tabs = [local, agent];
+		hookState.findOpenRequest = 1;
+		const panel = () => (
+			<TooltipProvider>
+				<BrowserPanel active onTogglePopOut={() => undefined} poppedOut session={session} />
+			</TooltipProvider>
+		);
+		const view = render(panel());
+		expect(screen.getByRole("search")).toBeInTheDocument();
+
+		hookState.activeTabId = agent.id;
+		hookState.tabs = [{ ...local, active: false }, { ...agent, active: true }];
+		view.rerender(panel());
+		expect(screen.queryByRole("search")).not.toBeInTheDocument();
+
+		hookState.activeTabId = local.id;
+		hookState.tabs = [local, agent];
+		view.rerender(panel());
+		expect(screen.queryByRole("search")).not.toBeInTheDocument();
+	});
+
 	it("supports consecutive address-bar navigations after refocusing", async () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 		const input = screen.getByRole("textbox", { name: /browser url/i });
@@ -702,7 +729,7 @@ describe("BrowserPanel", () => {
 		expect(within(toolbar).getByRole("button", { name: /back/i })).toBeInTheDocument();
 	});
 
-	it("keeps the normal toolbar and full URL while maximized", async () => {
+	it("keeps the normal toolbar while maximized, with the full URL on click", async () => {
 		const url = "https://www.google.com/search?q=agent+orchestrator";
 		hookState.navState = { ...hookState.navState, url };
 		const user = userEvent.setup();
@@ -710,9 +737,9 @@ describe("BrowserPanel", () => {
 		const toolbar = screen.getByTestId("browser-toolbar");
 		const input = screen.getByRole("textbox", { name: /browser url/i });
 
-		expect(input).toHaveValue(url);
-		expect(input).not.toHaveClass("text-center");
+		expect(input).toHaveValue("google.com");
 		await user.click(input);
+		expect(input).toHaveValue(url);
 
 		expect(toolbar).not.toHaveClass("browser-panel__toolbar--url-takeover");
 		expect(within(toolbar).getByRole("button", { name: /back/i })).toBeInTheDocument();
@@ -834,17 +861,6 @@ describe("BrowserPanel", () => {
 		writeText.mockRestore();
 	});
 
-	it("never hands an agent tab's host-local page to the person's browser", async () => {
-		const url = "http://localhost:5173/";
-		hookState.navState = { ...hookState.navState, url };
-		const agentTab = { id: "a1", url, title: "", active: true, remote: { tabId: "R1" } };
-		hookState.tabs = [agentTab];
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={{ ...session, hostId: "h_workbox" }} />);
-
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ })).toHaveAttribute("data-disabled");
-	});
-
 	it("opens an agent tab's public page in the system browser", async () => {
 		const url = "https://github.com/aoagents/ao";
 		hookState.navState = { ...hookState.navState, url };
@@ -888,38 +904,11 @@ describe("BrowserPanel", () => {
 		expect(useUiStore.getState().globalToast?.placement).toBe("top-center");
 	});
 
-	it("opens the page in the person's own browser from the controls menu", async () => {
-		hookState.navState = { ...hookState.navState, url: "https://shop.test/cart" };
-		vi.spyOn(window.ao!.browser, "openInUserBrowser").mockResolvedValue({ name: "Chrome", chrome: true });
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-
-		await openBrowserControls();
-		await userEvent.click(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ }));
-
-		expect(window.ao!.browser.openInUserBrowser).toHaveBeenCalledWith("42:sess-1");
-		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("Opened in Chrome"));
-	});
-
-	it("offers to open a page elsewhere only for ordinary web pages", async () => {
-		hookState.navState = { ...hookState.navState, url: "" };
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-
-		await openBrowserControls();
-		expect(screen.getByRole("menuitem", { name: /^Open in (your browser|Chrome)$/ })).toHaveAttribute("data-disabled");
-	});
-
 	it("disables screenshots until the active tab has a page", async () => {
 		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
 
 		await openBrowserControls();
 		expect(screen.getByRole("menuitem", { name: "Take a screenshot" })).toHaveAttribute("data-disabled");
-	});
-
-	it("opens download history from the browser controls menu", async () => {
-		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
-		await openBrowserControls();
-		await userEvent.click(screen.getByRole("menuitem", { name: "Downloads" }));
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "browserProfiles" });
 	});
 
 	it("restores the shared Downloads tooltip when its menu returns focus", async () => {
@@ -1146,7 +1135,7 @@ describe("BrowserPanel", () => {
 		await userEvent.keyboard("{Enter}");
 		const input = screen.getByLabelText("Custom width");
 		expect(input).toHaveFocus();
-		expect(screen.getByRole("menu")).toBeInTheDocument();
+		expect(screen.getAllByRole("menu")).toHaveLength(2);
 	});
 
 	// Regression: the reviewer flagged that the original 6-device list should
@@ -1191,8 +1180,9 @@ describe("BrowserPanel", () => {
 
 		await openDevicePresets();
 
-		const menu = screen.getByRole("menu");
-		expect(menu.getAttribute("data-browser-native-overlay")).toBe("true");
+		const menus = screen.getAllByRole("menu");
+		expect(menus).toHaveLength(2);
+		for (const menu of menus) expect(menu.getAttribute("data-browser-native-overlay")).toBe("true");
 	});
 
 	it("restores the shared tooltip when the dropdown returns focus to its trigger", async () => {
@@ -1306,7 +1296,10 @@ describe("BrowserPanel", () => {
 
 		const annotateButton = screen.getByRole("button", { name: /annotate page/i });
 		expect(annotateButton.parentElement).toHaveAttribute("data-slot", "tooltip-trigger");
-		fireEvent.focus(annotateButton.parentElement!);
+		fireEvent.focus(annotateButton);
+		expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+		vi.spyOn(annotateButton, "matches").mockImplementation((selector) => selector === ":focus-visible");
+		fireEvent.focus(annotateButton);
 		await waitFor(() => expect(document.querySelector('[data-slot="tooltip-content"]')).not.toBeNull());
 	});
 
@@ -1356,21 +1349,6 @@ describe("BrowserPanel", () => {
 		expect(screen.getByRole("button", { name: "Close tab First app" }).closest("[data-terminal-tab-action]")?.previousElementSibling).toBe(firstTab);
 		await userEvent.click(firstTab);
 		expect(hookState.selectTab).toHaveBeenCalledWith("t1");
-	});
-
-	it("renders the complete tab chrome in the drag overlay", () => {
-		render(
-			<BrowserTopTabDragOverlay
-				tab={{ id: "t1", url: "http://localhost:3000/", title: "First app", active: true }}
-			/>,
-		);
-
-		const overlay = screen.getByTestId("browser-tab-drag-overlay");
-		expect(overlay).toHaveClass("browser-panel__tab--drag-overlay");
-		expect(overlay).toHaveAttribute("data-dragging");
-		expect(overlay).toHaveTextContent("First app");
-		expect(overlay.querySelector("[data-terminal-tab-frame][data-active]")).not.toBeNull();
-		expect(overlay.querySelector('button[aria-label="Close tab First app"]')).not.toBeNull();
 	});
 
 	it("moves browser tab focus and selection with arrow keys", async () => {
@@ -1494,11 +1472,6 @@ describe("BrowserPanel", () => {
 
 		expect(screen.getByRole("tab", { name: "New tab" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Close tab New tab" })).toBeInTheDocument();
-	});
-
-	it("shows the empty tab's close icon in its drag overlay", () => {
-		render(<BrowserTopTabDragOverlay tab={{ id: "t1", url: "about:blank", title: "", active: true }} />);
-		expect(screen.getByTestId("browser-tab-drag-overlay").querySelector('button[aria-label="Close tab New tab"]')).not.toBeNull();
 	});
 
 	it("shows no placeholder tab when empty and still offers the new tab button", async () => {
@@ -1662,6 +1635,16 @@ describe("BrowserPanel", () => {
 
 		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
 		expect(screen.getByText("Connection refused")).toBeInTheDocument();
+		// A failed load is not an empty state, so it gets no drawing.
+		expect(document.querySelector('[data-ruto-scene="browser"]')).toBeNull();
+	});
+
+	it("draws Ruto above the blank tab's line", () => {
+		hookState.navState = { ...hookState.navState, url: "", error: undefined };
+		render(<BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />);
+
+		expect(screen.getByText("Enter a URL or click one in the terminal.")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="browser"]')).not.toBeNull();
 	});
 
 	it("keeps manual browsing controls enabled for terminated sessions while disabling agent-only actions", async () => {
@@ -2304,5 +2287,21 @@ describe("BrowserPanel", () => {
 		} finally {
 			Object.defineProperty(window, "ao", { configurable: true, value: ao });
 		}
+	});
+
+	it("rings only the tab the agent is working in, until it stops", () => {
+		hookState.tabs = [
+			{ id: "t1", url: "https://one.example.test/", title: "Tab One", active: true },
+			{ id: "t2", url: "https://two.example.test/", title: "Tab Two", active: false },
+		];
+		hookState.agentBrowserActivity = { active: true, action: "run", tabId: "t2" };
+		const panel = () => <BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />;
+		const { container, rerender } = render(panel());
+		const ringed = () => [...container.querySelectorAll(".browser-panel__tab-agent-ring")].map((ring) => ring.closest("[data-browser-tab-id]")?.getAttribute("data-browser-tab-id"));
+		expect(ringed()).toEqual(["t2"]);
+
+		hookState.agentBrowserActivity = { active: false, action: "run", tabId: "t2" };
+		rerender(<TooltipProvider>{panel()}</TooltipProvider>);
+		expect(ringed()).toEqual([]);
 	});
 });

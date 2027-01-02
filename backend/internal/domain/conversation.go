@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // The durable conversation model for Chat-mode sessions.
@@ -204,6 +205,9 @@ type ConversationRecord struct {
 	// fields mean the provider's own default, which is why a conversation nobody
 	// configures behaves exactly as it did before these existed.
 	Settings ConversationSettings `json:"settings"`
+	// ReplacedApprovalMode is the user's mode that Orchestrator V2's fixed one
+	// replaced, restored in V1. Nil when nothing was replaced.
+	ReplacedApprovalMode *PermissionMode `json:"-"`
 	// Usage is how full this conversation is. Nil until the provider reports.
 	Usage *ConversationUsage `json:"usage,omitempty"`
 	// RateLimits is where the account stands. Nil until the provider reports.
@@ -516,6 +520,8 @@ type ConversationMCPServer struct {
 	// FailureReason is the provider's classification, e.g.
 	// "reauthenticationRequired", which is actionable in a way a message is not.
 	FailureReason string `json:"failureReason,omitempty"`
+	// Origin is a remote server's scheme and host, for showing its site icon.
+	Origin string `json:"origin,omitempty"`
 }
 
 // PlanStepStatus is where one plan step stands.
@@ -609,6 +615,10 @@ type ConversationTurn struct {
 	HandledByReviewID string `json:"handledByReviewId,omitempty"`
 	// ProviderTurnID correlates back to the provider's own turn. Opaque.
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// Model and ReasoningEffort record what the turn was dispatched with so
+	// pending changes during active execution stay distinct from what is running.
+	Model           string `json:"model,omitempty"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	// ProviderInputText identifies a combined native prompt during history replay.
 	// The public transcript continues to use the individual message rows.
 	ProviderInputText string `json:"-"`
@@ -628,9 +638,11 @@ type ConversationTurn struct {
 	// relation, including attempts outside the active provider branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt is a snapshot-only fact independent of timeline pagination.
-	HasHumanPrompt bool      `json:"hasHumanPrompt,omitempty"`
-	HasEventPrompt bool      `json:"hasEventPrompt,omitempty"`
-	State          TurnState `json:"state"`
+	HasHumanPrompt bool `json:"hasHumanPrompt,omitempty"`
+	HasEventPrompt bool `json:"hasEventPrompt,omitempty"`
+	// UserPrompted is a snapshot-only fact: the user wrote every prompt of the turn, automations they sent included.
+	UserPrompted bool      `json:"userPrompted,omitempty"`
+	State        TurnState `json:"state"`
 	// ErrorMessage is set for failed turns. Interrupted turns are not errors.
 	ErrorMessage string                  `json:"errorMessage,omitempty"`
 	FailureCode  ConversationFailureCode `json:"failureCode,omitempty"`
@@ -659,6 +671,17 @@ type ConversationTurn struct {
 	// shell command. Nil for a turn AO did not watch from its start, or one that
 	// changed none. A pointer, as Diff is, so a turn stays comparable.
 	Artifacts *ConversationTurnArtifacts `json:"artifacts,omitempty"`
+	// QuickReplies are the one-click replies an orchestrator offered with this
+	// turn's message. Nil when it offered none.
+	QuickReplies *ConversationQuickReplies `json:"quickReplies,omitempty"`
+}
+
+// ConversationQuickReplies are the one-click replies offered with a turn's message.
+type ConversationQuickReplies struct {
+	Replies []quickreply.Reply `json:"replies"`
+	// Sequence is the conversation's latest sequence when they were offered: a
+	// message of the user's after it makes them stale.
+	Sequence int64 `json:"sequence"`
 }
 
 // ConversationTurnArtifacts is the set of session artifact files a turn changed.
@@ -750,10 +773,14 @@ type QueuedTurn struct {
 	Origin          MessageOrigin
 	// AuthoredByUser is user-written content AO delivered as automation, which
 	// the user may promote like their own typed message.
-	AuthoredByUser    bool
+	AuthoredByUser bool
+	// Edited is whether its text was changed while it waited. Only
+	// ReserveQueuedTurnForPromotion reads it.
+	Edited            bool
 	SenderSessionID   string
 	SenderProjectID   string
 	SenderDisplayName string
+	SenderHost        SenderHost
 	// DeliveryContentJSON carries provider-neutral native prompt blocks through
 	// the durable queue. It is not rendered and never contains provider DTOs.
 	DeliveryContentJSON string
@@ -782,6 +809,56 @@ var RelayHeader = regexp.MustCompile(`^\[via [^\]#\n]{1,60}?( #[^\]\n]*)?\]\s*`)
 // WithoutRelayHeader returns text without its RelayHeader.
 func WithoutRelayHeader(text string) string {
 	return text[len(RelayHeader.FindString(text)):]
+}
+
+// WithoutSenderHeader returns text without the "[from <sender>]" and
+// "[via <sender>]" headers it starts with, when they name one of senders. A
+// header that names anyone else stays, and so does a text that is only headers.
+func WithoutSenderHeader(text string, senders ...string) string {
+	var names []string
+	for _, sender := range senders {
+		if sender != "" {
+			names = append(names, regexp.QuoteMeta(sender))
+		}
+	}
+	if len(names) == 0 {
+		return text
+	}
+	header := regexp.MustCompile(`^(?:\s*\[(?:from|via) (?:worker )?(?:` + strings.Join(names, "|") + `)(?: "[^"\]\n]*")?\])+\s*`)
+	if rest := text[len(header.FindString(text)):]; rest != "" {
+		return rest
+	}
+	return text
+}
+
+// TurnStart is who started a turn, from the message that led it, and the last
+// thing the agent said in it.
+type TurnStart struct {
+	TurnID          string
+	Origin          MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  bool
+	// FirstUserMessage marks the conversation's first user message: a spawned
+	// session's opening task.
+	FirstUserMessage bool
+	Reply            string
+}
+
+// UserSent reports whether the user's own message started the turn.
+func (t TurnStart) UserSent() bool {
+	return UserSentMessage(t.Origin, t.SenderSessionID, t.AuthoredByUser)
+}
+
+// SteerHold is what a running turn does with the messages the user sent into it.
+type SteerHold struct {
+	// Untaken are the turns of the messages the agent has not read yet.
+	Untaken []string
+	// Joined reports a message of the user's that it has read.
+	Joined bool
+	// Tools are the tool calls it is waiting on now.
+	Tools []string
+	// Asking reports an open approval or question.
+	Asking bool
 }
 
 // UserSentMessage reports whether a message is the user's own send rather than an agent's.
@@ -862,11 +939,43 @@ type ConversationMessage struct {
 	ProviderSwitchJSON string `json:"-"`
 	// Sender metadata is presentation data for automation-origin messages. The
 	// display name is intentionally a send-time snapshot; the session id is stable.
-	SenderSessionID   string    `json:"senderSessionId,omitempty"`
-	SenderProjectID   string    `json:"senderProjectId,omitempty"`
-	SenderDisplayName string    `json:"senderDisplayName,omitempty"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	SenderSessionID   string     `json:"senderSessionId,omitempty"`
+	SenderProjectID   string     `json:"senderProjectId,omitempty"`
+	SenderDisplayName string     `json:"senderDisplayName,omitempty"`
+	SenderHost        SenderHost `json:"senderHost,omitzero"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
+}
+
+// SenderHost is a sender on another machine (ao send --host): its account host id and its session and project there.
+type SenderHost struct {
+	HostID    string `json:"hostId"`
+	SessionID string `json:"sessionId"`
+	ProjectID string `json:"projectId,omitempty"`
+}
+
+// AssistantDeltaResult holds the committed message metadata from appending an assistant delta.
+type AssistantDeltaResult struct {
+	MessageID string
+	TurnID    string
+	Sequence  int64
+	Revision  int64
+	Streaming bool
+	CreatedAt time.Time
+}
+
+// ChatDeltaEvent is a committed assistant text delta pushed to opt-in live subscribers.
+type ChatDeltaEvent struct {
+	SessionID      SessionID `json:"sessionId"`
+	ConversationID string    `json:"conversationId"`
+	BranchID       string    `json:"branchId,omitempty"`
+	TurnID         string    `json:"turnId,omitempty"`
+	MessageID      string    `json:"messageId"`
+	Sequence       int64     `json:"sequence"`
+	Revision       int64     `json:"revision"`
+	Delta          string    `json:"delta"`
+	Streaming      bool      `json:"streaming"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 // ConversationActivity is one non-message timeline entry: a command, a diff, a
@@ -927,6 +1036,18 @@ var ErrNoConversation = errors.New("session has no conversation")
 // ErrNoQueuedTurn reports that nothing is waiting to be sent. Draining an empty
 // queue is the normal case, not an error.
 var ErrNoQueuedTurn = errors.New("no queued turn")
+
+// ErrQueuedTurnNotAvailable means the selected turn cannot be reserved: it is
+// absent from this conversation, no longer queued, or another promotion already
+// owns it. The caller must not contact the provider after this outcome.
+var ErrQueuedTurnNotAvailable = errors.New("queued turn is not available for promotion")
+
+// ErrInvalidQueuedTurnOrder means the requested queue order does not match the
+// current undispatched queue exactly.
+var ErrInvalidQueuedTurnOrder = errors.New("invalid queued turn order")
+
+// ErrQueuedEditDeliveryConflict refuses reuse of a key for a different mutation.
+var ErrQueuedEditDeliveryConflict = errors.New("queued edit delivery key reused")
 
 // ErrSessionNotProvisioning rejects a pre-controller turn after startup ended.
 var ErrSessionNotProvisioning = errors.New("session is not provisioning")

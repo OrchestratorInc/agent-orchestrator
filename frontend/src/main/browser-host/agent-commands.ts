@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { NativeImage } from "electron";
-import { runAppHighlight } from "./app-highlight";
 import {
   sanitizeBrowserTitle,
   sanitizeBrowserURL,
@@ -17,6 +16,7 @@ import {
   type BrowserViewHostOptions,
 } from "./types";
 import {
+  ENGINE_VERSION,
   agentActionTarget,
   agentEntry,
   agentNavState,
@@ -37,7 +37,6 @@ import {
   parseSnapshotDelta,
   pushNavState,
   readNavState,
-  shellContents,
   stringArg,
   throwIfAborted,
 } from "./utils";
@@ -56,6 +55,7 @@ import {
   actionPostconditionSatisfiedBeforeDispatch,
   observeActionPostcondition,
 } from "./postconditions";
+import type { ReplSessionManager } from "./repl-sessions";
 import {
   assertPanelPainted,
   emulateAgentFocus,
@@ -66,6 +66,7 @@ import {
 
 export type AgentCommandContext = {
   options: BrowserViewHostOptions;
+  replSessions: ReplSessionManager;
   sessionTeardowns: Map<string, number>;
   viewIdsBySessionId: Map<string, string>;
   getSession: (viewId: string) => BrowserSessionEntry | undefined;
@@ -86,6 +87,14 @@ export type AgentCommandContext = {
     active: boolean,
     commandId: string,
     phase: "started" | "finished",
+    targetTabId?: string,
+    reveal?: boolean,
+  ) => void;
+  updateAgentBrowserActivityTab: (
+    session: BrowserSessionEntry,
+    tabId: string | undefined,
+    action?: string,
+    commandId?: string,
   ) => void;
   openUserTab: (session: BrowserSessionEntry, url?: string, preview?: boolean, forAgent?: boolean) => Promise<BrowserTabsState>;
   openTab: (
@@ -94,6 +103,11 @@ export type AgentCommandContext = {
     activate: boolean,
     reason?: "opened" | "popup",
   ) => Promise<BrowserEntry>;
+  activateTab: (
+    session: BrowserSessionEntry,
+    tabId: string,
+    notify?: boolean,
+  ) => BrowserEntry;
   queueNativeOperation: <T>(
     session: BrowserSessionEntry,
     operation: () => Promise<T>,
@@ -108,7 +122,7 @@ export type AgentCommandContext = {
     session: BrowserSessionEntry,
     entry: BrowserEntry,
   ) => Promise<void>;
-  agentBrowserTargets: (session: BrowserSessionEntry) => AgentBrowserTargetProvider;
+  agentBrowserTargets: (session: BrowserSessionEntry, creation?: "agent" | "show", nativeSignal?: AbortSignal) => AgentBrowserTargetProvider;
   devtoolsAction: (
     session: BrowserSessionEntry,
     operation: BrowserDevToolsInput["operation"],
@@ -123,6 +137,7 @@ export type AgentCommandContext = {
 export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   const {
     options,
+    replSessions,
     sessionTeardowns,
     viewIdsBySessionId,
     getSession,
@@ -132,8 +147,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     agentProfileResult,
     ensureSessionReady,
     setAgentBrowserActivity,
+    updateAgentBrowserActivityTab,
     openUserTab,
     openTab,
+    activateTab,
     queueNativeOperation,
     ensureNativeActiveTab,
     keepAgentTabPainted,
@@ -155,6 +172,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   if (action === "__destroy-session") {
     sessionTeardowns.set(sessionId, (sessionTeardowns.get(sessionId) ?? 0) + 1);
     const viewId = viewIdsBySessionId.get(sessionId);
+    await replSessions.dispose(sessionId);
     const session = viewId ? getSession(viewId) : undefined;
     const retain = Boolean(
       args.force !== true &&
@@ -169,6 +187,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       await closeRuntime;
       if (getSession(viewId!) === session) {
         session.nativeActiveTabId = undefined;
+        session.nativeFrameScoped = undefined;
         session.snapshotDeltaBaseline = undefined;
       }
       return { destroyed: false };
@@ -182,9 +201,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     await resolveProjectTemporary(sessionId);
     return agentProfileResult(sessionId);
   }
-  // Outlines part of the app window itself, never a page, so it needs no
-  // browser session.
-  if (action === "app-highlight") return runAppHighlight(shellContents(options), sessionId, args);
+  const { _scriptsOff: scriptsOff, ...commandArgs } = args;
+  args = commandArgs;
+  const moved = await options.agentBrowserRuntime?.useAgentBrowser?.(sessionId, scriptsOff === true);
+  if (moved && scriptsOff === true) await replSessions.dispose(sessionId);
   const session = await ensureSessionReady(sessionId, undefined, undefined, true, signal);
   if (session.profileSwitching) {
     throw browserError(
@@ -221,6 +241,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     if (probed) throw browserError("BROWSER_SECRET_FIELD_LOCKED", probed);
   }
   const commandId = randomUUID();
+  let revealOnFinish = false;
   // Set when this command's result carries the pending `retargeted` notice.
   let reportedRetarget = false;
   setAgentBrowserActivity(session, activity, true, commandId, "started");
@@ -233,6 +254,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           ? normalizeAgentBrowserURL(args.url)
           : undefined;
         await openUserTab(session, url, false, true);
+        session.agentTargetTabId = session.activeTabId;
+        updateAgentBrowserActivityTab(session, session.agentTargetTabId, action, commandId);
         return agentTabResult(agentEntry(session), true);
       }
       await openTab(session, undefined, true);
@@ -240,8 +263,13 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     // Set once, for this command: the agent's tab closed since its last
     // command, so it now acts on the tab in front.
     bindAgentTarget(session);
+    updateAgentBrowserActivityTab(session, session.agentTargetTabId, action, commandId);
     if (rawArgv) {
       const argv = rawArgv;
+      const runtime = options.agentBrowserRuntime;
+      if (!runtime?.runRaw)
+        throw browserError("BROWSER_AUTOMATION_UNAVAILABLE", "Browser automation runtime is unavailable");
+      const runRaw = runtime.runRaw.bind(runtime);
       return queueNativeOperation(
         session,
         async () => {
@@ -249,7 +277,19 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           const targetEntry = agentEntry(session);
           await targetEntry.ready;
           await keepAgentTabPainted(session, targetEntry);
-          return options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+          if (argv[0] === "tab") {
+            session.nativeActiveTabId = undefined;
+            session.nativeFrameScoped = undefined;
+            session.snapshotDeltaBaseline = undefined;
+          } else if (argv[0] === "frame") {
+            session.nativeFrameScoped = true;
+            session.snapshotDeltaBaseline = undefined;
+          }
+          const result = await runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+          if (argv[0] === "frame" && argv[1] === "main") {
+            session.nativeFrameScoped = false;
+          }
+          return result;
         },
         signal,
       );
@@ -267,12 +307,14 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       // Runs in the queued operation right before dispatch, against the
       // tab the action will reach; throw to refuse it.
       beforeDispatch?: (target: BrowserEntry) => Promise<void>,
+      showTab = false,
     ): Promise<
       Record<string, unknown> & {
         target: { tabId: string; url: string; origin: string };
       }
     > => {
-      if (!options.agentBrowserRuntime) {
+      const runtime = options.agentBrowserRuntime;
+      if (!runtime) {
         throw browserError(
           "BROWSER_AUTOMATION_UNAVAILABLE",
           "Browser automation runtime is unavailable",
@@ -281,13 +323,43 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       return queueNativeOperation(
         session,
         async () => {
-          await ensureNativeActiveTab(session, nativeSignal, nativeAction.startsWith("tab-"));
+          if (
+            nativeAction === "tab-select" &&
+            showTab &&
+            typeof nativeArgs.tabId === "string" &&
+            session.agentTargetTabId === nativeArgs.tabId &&
+            session.nativeActiveTabId === nativeArgs.tabId &&
+            !session.nativeFrameScoped &&
+            (typeof runtime.hasActiveClient !== "function" ||
+              runtime.hasActiveClient(sessionId))
+          ) {
+            const existing = session.tabs.get(nativeArgs.tabId);
+            if (existing && existing.agentTab === undefined) {
+              if (session.activeTabId !== nativeArgs.tabId) {
+                activateTab(session, nativeArgs.tabId, true);
+              }
+              session.snapshotDeltaBaseline = undefined;
+              await keepAgentTabPainted(session, existing);
+              return {
+                tabId: existing.tabId,
+                targetId: existing.tabId,
+                target: actionTarget(existing),
+              };
+            }
+          }
+          const isTabSwitch =
+            nativeAction === "tab-new" || nativeAction === "tab-select";
+          if (!isTabSwitch) {
+            await ensureNativeActiveTab(session, nativeSignal, nativeAction.startsWith("tab-"));
+          }
           const targetEntry = agentEntry(session);
           const targetTabId = targetEntry.tabId;
           await targetEntry.ready;
-          await keepAgentTabPainted(session, targetEntry);
+          if (!isTabSwitch) {
+            await keepAgentTabPainted(session, targetEntry);
+          }
           await beforeDispatch?.(targetEntry);
-          if (targetTabId !== session.activeTabId)
+          if (!isTabSwitch && targetTabId !== session.activeTabId)
             await emulateAgentFocus(targetEntry);
           const targetBeforeAction = actionTarget(targetEntry);
           let result: Record<string, unknown>;
@@ -296,15 +368,18 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             // Require fresh synchronization before the next page action.
             session.nativeActiveTabId = undefined;
           }
+          if (nativeAction === "frame" && nativeArgs.target !== "main") {
+            session.nativeFrameScoped = true;
+          }
           // The tab agent-browser creates for the agent's `tab new` is
-          // the agent's: createTarget opens it behind the person's tab.
-          if (nativeAction === "tab-new") session.agentOpeningTab = true;
+          // the agent's: createTarget opens it behind the person's tab unless
+          // `showTab` explicitly asks to bring it to the front.
           try {
             result = await options.agentBrowserRuntime!.runAction(
               sessionId,
               nativeAction,
               nativeArgs,
-              agentBrowserTargets(session),
+              agentBrowserTargets(session, nativeAction !== "tab-new" ? undefined : showTab ? "show" : "agent", nativeSignal),
               nativeSignal,
             );
           } catch (error) {
@@ -322,8 +397,6 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
               );
             }
             throw error;
-          } finally {
-            session.agentOpeningTab = false;
           }
           if (
             nativeAction === "tab-select" &&
@@ -332,12 +405,31 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             session.nativeActiveTabId = nativeArgs.tabId;
             const requestedEntry = session.tabs.get(nativeArgs.tabId);
             // The agent's selection moves the agent, never the tab the
-            // person has in front.
-            if (requestedEntry && requestedEntry.agentTab === undefined)
+            // person has in front unless explicitly asked to show it.
+            if (requestedEntry && requestedEntry.agentTab === undefined) {
               session.agentTargetTabId = nativeArgs.tabId;
+              updateAgentBrowserActivityTab(session, nativeArgs.tabId, action, commandId);
+              if (showTab && session.activeTabId !== nativeArgs.tabId) {
+                activateTab(session, nativeArgs.tabId, true);
+              }
+            }
           }
-          if (nativeAction === "tab-new" || nativeAction === "tab-close") {
+          if (nativeAction === "tab-new") {
+            // Keep nativeActiveTabId synced when tab-new already selected the new tab.
+            const createdId =
+              typeof result.targetId === "string" ? result.targetId : undefined;
+            session.nativeActiveTabId =
+              createdId && createdId === agentTargetId(session)
+                ? createdId
+                : undefined;
+          }
+          if (nativeAction === "tab-close") {
             session.nativeActiveTabId = undefined;
+          }
+          if (nativeAction === "frame") {
+            session.nativeFrameScoped = nativeArgs.target !== "main";
+          } else if (nativeAction.startsWith("tab-") || nativeAction === "open") {
+            session.nativeFrameScoped = false;
           }
           if (nativeAction.startsWith("tab-") || nativeAction === "frame")
             session.snapshotDeltaBaseline = undefined;
@@ -359,6 +451,13 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       );
     };
     switch (action) {
+      case "run":
+        return {
+          ...(await replSessions.run(session, args, signal, () => {
+            reportedRetarget = true;
+          })),
+          engineVersion: ENGINE_VERSION,
+        };
       case "open": {
         const url = stringArg(
           args,
@@ -384,18 +483,33 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       }
       case "snapshot": {
         const interactive = Boolean(args.interactive);
+        const selector =
+          typeof args.selector === "string" && args.selector.trim()
+            ? args.selector.trim()
+            : undefined;
+        const ref =
+          typeof args.ref === "string" && args.ref.trim()
+            ? args.ref.trim()
+            : undefined;
+        const scopeArgs = {
+          ...(selector ? { selector } : {}),
+          ...(ref ? { ref } : {}),
+        };
         if (args.delta === true) {
           const tabId = agentTargetId(session);
           const baseline = session.snapshotDeltaBaseline;
           const current =
             baseline &&
             baseline.tabId === tabId &&
-            baseline.interactive === interactive
+            baseline.interactive === interactive &&
+            (baseline.selector ?? "") === (selector ?? "") &&
+            (baseline.ref ?? "") === (ref ?? "")
               ? baseline
               : undefined;
           const request = async (full: boolean) => {
             const result = await runNative(action, {
               interactive,
+              ...scopeArgs,
               delta: true,
               ...(full ? { full: true } : {}),
             });
@@ -426,7 +540,12 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           session.snapshotDeltaBaseline =
             agentTargetId(session) === tabId &&
             session.snapshotDeltaBaseline === baseline
-              ? { tabId, interactive, revision: response.delta.revision }
+              ? {
+                  tabId,
+                  interactive,
+                  ...scopeArgs,
+                  revision: response.delta.revision,
+                }
               : undefined;
           return {
             ...response.delta,
@@ -435,7 +554,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           };
         }
         session.snapshotDeltaBaseline = undefined;
-        const result = await runNative(action, { interactive });
+        const result = await runNative(action, { interactive, ...scopeArgs });
         if (typeof result.snapshot !== "string") {
           throw browserError(
             "BROWSER_AUTOMATION_INVALID_OUTPUT",
@@ -732,18 +851,24 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           typeof args.url === "string" && args.url.trim()
             ? normalizeAgentBrowserURL(args.url)
             : undefined;
-        await runNative(action, { url });
+        await runNative(action, { url }, signal, undefined, args.show === true);
         return agentTabResult(agentEntry(session), true);
       }
       case "tab-select": {
-        await runNative(action, {
-          tabId: stringArg(
-            args,
-            "tabId",
-            "TAB_ID_REQUIRED",
-            "tabId is required",
-          ),
-        });
+        await runNative(
+          action,
+          {
+            tabId: stringArg(
+              args,
+              "tabId",
+              "TAB_ID_REQUIRED",
+              "tabId is required",
+            ),
+          },
+          signal,
+          undefined,
+          args.show === true,
+        );
         return agentTabResult(agentEntry(session), true);
       }
       case "tab-close": {
@@ -767,7 +892,10 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         // The agent closed its own tab: its next command takes the tab in
         // front without reporting `retargeted` (that means the person
         // closed it).
-        if (session.agentTargetTabId === tabId) session.agentTargetTabId = undefined;
+        if (session.agentTargetTabId === tabId) {
+          session.agentTargetTabId = undefined;
+          updateAgentBrowserActivityTab(session, undefined, action, commandId);
+        }
         return { closedTabId: tabId, ...agentTabsResult(session) };
       }
       case "scroll":
@@ -999,6 +1127,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   };
   try {
     const result = await run();
+    revealOnFinish = action === "tab-select" && args.show === true;
     // Delivered: only a successful result that carried it clears the notice.
     if (reportedRetarget) session.agentRetargetPending = false;
     const filler = options.credentialFiller;
@@ -1010,7 +1139,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       ? filler.scrubLive(sessionId, vaultDocumentKey(shown), vaultCdp(shown), result)
       : filler.scrub(sessionId, result);
   } finally {
-    setAgentBrowserActivity(session, activity, false, commandId, "finished");
+    setAgentBrowserActivity(session, activity, false, commandId, "finished", undefined, revealOnFinish);
   }
   };
 }

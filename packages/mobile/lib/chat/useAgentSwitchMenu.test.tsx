@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../config";
@@ -7,12 +8,6 @@ const fixture = vi.hoisted(() => ({
 	signals: [] as AbortSignal[],
 	reads: [] as string[],
 }));
-const pickerFlag = vi.hoisted(() => ({ on: false, listeners: new Set<() => void>(), set(on: boolean) { this.on = on; this.listeners.forEach((listener) => listener()); } }));
-vi.mock("../experiments/store", async () => {
-	const React = await import("react");
-	const subscribe = (listener: () => void) => { pickerFlag.listeners.add(listener); return () => { pickerFlag.listeners.delete(listener); }; };
-	return { useExperiment: (id: string) => React.useSyncExternalStore(subscribe, () => id === "model-picker" && pickerFlag.on) };
-});
 vi.mock("../api", () => ({
 	getAgents: async () => {
 		fixture.reads.push("agents");
@@ -23,12 +18,20 @@ vi.mock("../api", () => ({
 	getSettings: async () => { fixture.reads.push("settings"); return { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex", "cursor"] }; },
 	getAgentModels: fixture.getAgentModels,
 }));
+vi.mock("react-native", () => ({ BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Keyboard: { addListener: () => ({ remove: () => {} }) } }));
 import { useAgentSwitchMenu, type AgentSwitchMenu } from "./useAgentSwitchMenu";
+import { useChatModelWheel } from "./useChatModelWheel";
 
 const config = {} as ServerConfig;
 let renderer: ReactTestRenderer | undefined;
 let menu: AgentSwitchMenu | undefined;
-function Harness() { menu = useAgentSwitchMenu({ cfg: config, current: "claude-code", enabled: true }); return null; }
+function useOpenMenu(input: Parameters<typeof useAgentSwitchMenu>[0]) {
+	const value = useAgentSwitchMenu(input);
+	const request = value?.requestModels;
+	useEffect(() => { request?.(); }, [request]);
+	return value;
+}
+function Harness() { menu = useOpenMenu({ cfg: config, current: "claude-code", enabled: true }); return null; }
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -44,8 +47,39 @@ beforeEach(() => {
 afterEach(() => {
 	act(() => renderer?.unmount());
 	renderer = undefined;
-	pickerFlag.on = false;
 	vi.unstubAllGlobals();
+});
+
+it("keeps reading and typing local to the running agent, then loads alternatives on opening the wheel or showing a fallback menu", async () => {
+	let wheel: ReturnType<typeof useChatModelWheel>;
+	function Picker({ expanded, fallback = false }: { expanded: boolean; fallback?: boolean }) {
+		menu = useAgentSwitchMenu({ cfg: config, current: "claude-code", enabled: true });
+		wheel = useChatModelWheel({
+			snapshot: {
+				conversationId: "c", sessionId: "s", harness: "claude-code", mode: "chat", controller: { state: "ready" },
+				latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, items: [], turns: [], settings: {}, capabilities: [],
+			},
+			models: fallback ? [] : [{ id: "opus", displayName: "Opus", default: true }],
+			options: [], expanded, onSettings: async () => {}, onOption: async () => [],
+			otherAgents: menu && { ...menu, onPick: () => {} },
+		});
+		return null;
+	}
+	await act(async () => { renderer = create(<Picker expanded={false} />); });
+	expect(menu?.agents.map((agent) => agent.id)).toEqual(["codex", "cursor"]);
+	expect(fixture.signals).toHaveLength(0);
+	await act(async () => renderer!.update(<Picker expanded />));
+	expect(wheel!.listsRunning).toBe(true);
+	expect(fixture.signals).toHaveLength(0);
+	await act(async () => wheel!.slider.setOpen(true));
+	expect(wheel!.agents.find((agent) => agent.id === "codex")?.models.map((item) => item.label)).toContain("GPT-6-Sol");
+	await act(async () => { wheel!.slider.setOpen(false); wheel!.slider.setOpen(true); });
+	expect(fixture.signals).toHaveLength(2);
+	await act(async () => renderer!.update(<Picker key="fallback" expanded={false} fallback />));
+	expect(fixture.signals.every((signal) => signal.aborted)).toBe(true);
+	expect(wheel!.listsRunning).toBe(false);
+	await act(async () => renderer!.update(<Picker key="fallback" expanded fallback />));
+	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
 });
 
 it("shows each agent's models as they arrive, without waiting on one still discovering", async () => {
@@ -68,7 +102,7 @@ it("stops discovery when the chat closes", async () => {
 // its agents and their models then, and loaded them again on return.
 it("keeps the agents and their models while the connection is away, and lists them again once it is back", async () => {
 	let cfg: ServerConfig | null = config;
-	function Switching() { menu = useAgentSwitchMenu({ cfg, current: "claude-code", enabled: true }); return null; }
+	function Switching() { menu = useOpenMenu({ cfg, current: "claude-code", enabled: true }); return null; }
 	await act(async () => { renderer = create(<Switching />); });
 	const listed = menu;
 	expect(listed?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
@@ -93,7 +127,7 @@ it("keeps the agents and their models while the connection is away, and lists th
 it("reads the menu again on a return once what it read is old", async () => {
 	vi.useFakeTimers();
 	let cfg: ServerConfig | null = config;
-	function Switching() { menu = useAgentSwitchMenu({ cfg, current: "claude-code", enabled: true }); return null; }
+	function Switching() { menu = useOpenMenu({ cfg, current: "claude-code", enabled: true }); return null; }
 	await act(async () => { renderer = create(<Switching />); });
 	cfg = null;
 	await act(async () => { renderer!.update(<Switching />); });
@@ -112,7 +146,7 @@ it("reads the menu again on a return once what it read is old", async () => {
 it("never offers the running agent from a list kept while the connection is away", async () => {
 	let cfg: ServerConfig | null = config;
 	let current = "claude-code";
-	function Switching() { menu = useAgentSwitchMenu({ cfg, current, enabled: true }); return null; }
+	function Switching() { menu = useOpenMenu({ cfg, current, enabled: true }); return null; }
 	await act(async () => { renderer = create(<Switching />); });
 	expect(menu?.agents.map((agent) => agent.id)).toEqual(["codex", "cursor"]);
 	cfg = null;
@@ -139,7 +173,7 @@ it("reads each agent's models with a Fast mode, and whether its default has one"
 // list the agents read for the agent now running, not the last one's list.
 it("lists the right agents after switching away and back", async () => {
 	let current = "claude-code";
-	function Switching() { menu = useAgentSwitchMenu({ cfg: config, current, enabled: true }); return null; }
+	function Switching() { menu = useOpenMenu({ cfg: config, current, enabled: true }); return null; }
 	await act(async () => { renderer = create(<Switching />); });
 	current = "codex";
 	await act(async () => { renderer!.update(<Switching />); });
@@ -156,7 +190,7 @@ it("lists the right agents after switching away and back", async () => {
 it("keeps an agent's models listed when the other agents change", async () => {
 	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve({ models: [{ id: `${id}-1`, label: `${id} model` }] }));
 	let current = "claude-code";
-	function Switching() { menu = useAgentSwitchMenu({ cfg: config, current, enabled: true }); return null; }
+	function Switching() { menu = useOpenMenu({ cfg: config, current, enabled: true }); return null; }
 	await act(async () => { renderer = create(<Switching />); });
 	expect(menu?.models.cursor?.models.map((model) => model.label)).toEqual(["cursor model"]);
 	current = "codex";
@@ -173,7 +207,7 @@ it("reads an agent's models again on return when the last read failed", async ()
 	fixture.getAgentModels.mockImplementation((_cfg: ServerConfig, id: string) => Promise.resolve(id === "codex"
 		? { models: [], refreshState: "error" }
 		: { models: [{ id: `${id}-1`, label: `${id} model` }] }));
-	function Switching() { menu = useAgentSwitchMenu({ cfg, current: "claude-code", enabled: true }); return null; }
+	function Switching() { menu = useOpenMenu({ cfg, current: "claude-code", enabled: true }); return null; }
 	await act(async () => { renderer = create(<Switching />); });
 	cfg = null;
 	await act(async () => { renderer!.update(<Switching />); });
@@ -190,10 +224,8 @@ it("lists Automatic for an agent whose catalog came back empty", async () => {
 	expect(menu?.models.codex).toBeDefined();
 });
 
-it("builds each agent's full model list only while the model picker is on", async () => {
+it("builds each agent's full model list for the model picker beside the menu's", async () => {
 	await act(async () => { renderer = create(<Harness />); });
 	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
-	expect(menu?.allModels?.codex).toBeUndefined();
-	await act(async () => pickerFlag.set(true));
-	expect(menu?.allModels?.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
+	expect(menu?.allModels?.codex?.().models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
 });

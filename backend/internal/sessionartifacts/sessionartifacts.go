@@ -7,6 +7,7 @@ package sessionartifacts
 import (
 	"context"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,11 +52,34 @@ const MaxVisited = 10000
 // ignored are skipped, as are unreadable entries rather than failing the walk.
 // A cancelled ctx stops the walk and returns its error.
 func List(ctx context.Context, dir string) ([]domain.SessionArtifactFile, error) {
-	return list(ctx, dir, nil, MaxFiles)
+	return list(ctx, dir, nil, MaxFiles, MaxVisited, false)
+}
+
+// ListAll is List without its limits, for a move, which must not leave a file
+// behind unsaid: an entry it cannot read is listed too, with its path alone.
+func ListAll(ctx context.Context, dir string) ([]domain.SessionArtifactFile, error) {
+	return list(ctx, dir, nil, math.MaxInt, math.MaxInt, true)
 }
 
 // errFound stops HasFiles' walk at the first file.
 var errFound = errors.New("found")
+
+// CheckReadable reports the first folder in dir that cannot be read, where
+// List would silently leave out what it holds. A dir that is gone is fine.
+func CheckReadable(ctx context.Context, dir string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil && !errors.Is(walkErr, fs.ErrNotExist) {
+			return walkErr
+		}
+		if d != nil && d.IsDir() && path != dir && (ignored(d.Name()) || (d.Name() == VersionsDir && filepath.Dir(path) == dir)) {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+}
 
 // HasFiles reports whether a session's artifact directory holds any file List
 // would return. It stops at the first one, so a sweep over many sessions does
@@ -133,9 +157,10 @@ func HasFiles(ctx context.Context, dir string) (bool, error) {
 	}
 }
 
-// list is List, stopping after maxFiles files, that also records each file's
-// identity in quick, when quick is not nil.
-func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity, maxFiles int) ([]domain.SessionArtifactFile, error) {
+// list is List, stopping after maxFiles files or maxVisited entries, that also
+// records each file's identity in quick, when quick is not nil. unreadable
+// lists an entry that cannot be read by its path instead of skipping it.
+func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity, maxFiles, maxVisited int, unreadable bool) ([]domain.SessionArtifactFile, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return nil, nil
@@ -146,6 +171,13 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 	}
 	files := make([]domain.SessionArtifactFile, 0)
 	visited := 0
+	// An entry that vanished during the walk is gone, not unreadable.
+	skipped := func(path string, err error) {
+		rel, relErr := filepath.Rel(root, path)
+		if unreadable && relErr == nil && !errors.Is(err, fs.ErrNotExist) {
+			files = append(files, domain.SessionArtifactFile{Path: filepath.ToSlash(rel)})
+		}
+	}
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -154,13 +186,14 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 			if path == root {
 				return walkErr
 			}
+			skipped(path, walkErr)
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		visited++
-		if len(files) >= maxFiles || visited > MaxVisited {
+		if len(files) >= maxFiles || visited > maxVisited {
 			return filepath.SkipAll
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -182,8 +215,12 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil {
+			skipped(path, err)
 			return nil //nolint:nilerr // an entry that cannot be stat'd is skipped, not fatal
+		}
+		if !info.Mode().IsRegular() {
+			return nil
 		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
@@ -192,7 +229,7 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 		rel = filepath.ToSlash(rel)
 		files = append(files, artifactFile(rel, info))
 		if quick != nil {
-			quick[rel] = quickIdentity(info)
+			quick[rel] = quickIdentity(path, info)
 		}
 		return nil
 	})
@@ -206,6 +243,57 @@ func list(ctx context.Context, dir string, quick map[string]domain.FileIdentity,
 		return files[i].Path < files[j].Path
 	})
 	return files, nil
+}
+
+// PendingDir holds the files an archive moved aside to delete, relative to the
+// data directory, each archive's in a directory named <session ID>-<digits>.
+const PendingDir = "artifacts-pending"
+
+// HasPendingFiles reports whether an archive of the session left files in
+// PendingDir, as one interrupted partway does.
+func HasPendingFiles(dataDir string, id domain.SessionID) (bool, error) {
+	entries, err := os.ReadDir(filepath.Join(dataDir, PendingDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		stamp, ok := strings.CutPrefix(entry.Name(), string(id)+"-")
+		return ok && stamp != "" && strings.Trim(stamp, "0123456789") == ""
+	}), nil
+}
+
+// HasUnlistedFiles is HasFiles for files List leaves out too, such as a .git
+// directory's, but not for OS metadata or version history.
+func HasUnlistedFiles(ctx context.Context, dir string) (bool, error) {
+	visited := 0
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		visited++
+		switch {
+		case visited > MaxVisited:
+			return errFound
+		case d.IsDir() && path == filepath.Join(dir, VersionsDir):
+			return filepath.SkipDir
+		case d.IsDir() || IsOSMetadata(d.Name()):
+			return nil
+		}
+		return errFound
+	})
+	if errors.Is(err, errFound) {
+		return true, nil
+	}
+	if _, statErr := os.Lstat(dir); errors.Is(statErr, fs.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 // ignoredNames are OS metadata files and tool directories that List skips,
@@ -228,6 +316,13 @@ func ignored(name string) bool {
 	return strings.HasPrefix(name, "._") || ignoredNames[strings.ToLower(name)]
 }
 
+// IsOSMetadata reports whether the entry at rel is named as a file the system
+// writes beside others, which holds nothing of its own.
+func IsOSMetadata(rel string) bool {
+	name := strings.ToLower(rel[strings.LastIndex(rel, "/")+1:])
+	return strings.HasPrefix(name, "._") || name == ".ds_store" || name == "thumbs.db" || name == "desktop.ini"
+}
+
 // Skips reports whether List leaves out the entry at rel, a slash-separated
 // path inside the artifact directory: anything under VersionsDir, or under or
 // named by an ignored name at any depth.
@@ -239,6 +334,16 @@ func Skips(rel string) bool {
 // bundleSuffixes name directories that are one document on macOS. Keep this in
 // step with BUNDLE_SUFFIXES in packages/shared/artifacts/deliverables.ts.
 var bundleSuffixes = []string{".icon", ".app", ".bundle", ".xcassets"}
+
+// BundleOf is the bundle directory around the file at rel, or "".
+func BundleOf(rel string) string {
+	for i, r := range rel {
+		if r == '/' && IsBundleDir(rel[:i]) {
+			return rel[:i]
+		}
+	}
+	return ""
+}
 
 // IsBundleDir reports whether name is a bundle directory's name.
 func IsBundleDir(name string) bool {
@@ -432,7 +537,7 @@ func Registrable(dir, reference string) (domain.SessionArtifactRegistration, err
 		return domain.SessionArtifactRegistration{}, ErrNotRegistrable //nolint:nilerr // os.Root refuses a path that leaves dir
 	}
 	if info.Mode().IsRegular() || (info.IsDir() && IsBundleDir(info.Name())) {
-		return domain.SessionArtifactRegistration{Path: rel, File: fullIdentity(filepath.Join(dir, filepath.FromSlash(rel)), info)}, nil
+		return domain.SessionArtifactRegistration{Path: rel, File: fullIdentity(filepath.Join(dir, filepath.FromSlash(rel)), info), Bundle: info.IsDir()}, nil
 	}
 	return domain.SessionArtifactRegistration{}, ErrNotRegistrable
 }
@@ -443,11 +548,17 @@ func Registrable(dir, reference string) (domain.SessionArtifactRegistration, err
 // brand.html: a registered path the walk did not reach is added here, which is
 // why the result can pass MaxFiles. A path that names nothing is ignored.
 func ListRegistered(ctx context.Context, dir string, registered []string) ([]domain.SessionArtifactFile, error) {
-	return listRegistered(ctx, dir, registered, nil)
+	return listRegistered(ctx, dir, registered, nil, MaxFiles, MaxVisited, false)
 }
 
-func listRegistered(ctx context.Context, dir string, registered []string, quick map[string]domain.FileIdentity) ([]domain.SessionArtifactFile, error) {
-	files, err := list(ctx, dir, quick, MaxFiles)
+// ListAllRegistered is ListAll with the registrations marked, for a move, which
+// carries every file.
+func ListAllRegistered(ctx context.Context, dir string, registered []string) ([]domain.SessionArtifactFile, error) {
+	return listRegistered(ctx, dir, registered, nil, math.MaxInt, math.MaxInt, true)
+}
+
+func listRegistered(ctx context.Context, dir string, registered []string, quick map[string]domain.FileIdentity, maxFiles, maxVisited int, unreadable bool) ([]domain.SessionArtifactFile, error) {
+	files, err := list(ctx, dir, quick, maxFiles, maxVisited, unreadable)
 	if err != nil || len(registered) == 0 {
 		return files, err
 	}
@@ -506,7 +617,7 @@ func missedFiles(ctx context.Context, dir, rel string, seen map[string]bool, qui
 	}
 	if !info.IsDir() {
 		if quick != nil {
-			quick[path] = quickIdentity(info)
+			quick[path] = quickIdentity(full, info)
 		}
 		return []domain.SessionArtifactFile{artifactFile(path, info)}, nil
 	}
@@ -514,7 +625,7 @@ func missedFiles(ctx context.Context, dir, rel string, seen map[string]bool, qui
 	if quick != nil {
 		inner = make(map[string]domain.FileIdentity)
 	}
-	inside, err := list(ctx, full, inner, MaxFiles)
+	inside, err := list(ctx, full, inner, MaxFiles, MaxVisited, false)
 	if err != nil {
 		return nil, err
 	}

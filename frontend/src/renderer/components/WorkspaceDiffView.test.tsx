@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FileAnnotationComposer, FileAnnotationSendBar, ReviewDiffBody, type FileAnnotationModel } from "./WorkspaceDiffView";
+import { FileAnnotationComposer, FileAnnotationSendBar, fileAnnotationKey, ReviewDiffBody, type FileAnnotationModel } from "./WorkspaceDiffView";
 import type { WorkspaceFileDetail } from "../hooks/useSessionWorkspaceFiles";
 
 const { postMock } = vi.hoisted(() => ({ postMock: vi.fn() }));
@@ -77,6 +77,15 @@ function baseDetail(overrides: Partial<WorkspaceFileDetail> = {}): WorkspaceFile
 		...overrides,
 	};
 }
+
+describe("fileAnnotationKey", () => {
+	it("adds a range's last line only where there is one, so keys saved before ranges stay the same", () => {
+		const line = { path: "app.ts", side: "file" as const, line: 2, surface: "focused" as const };
+		expect(fileAnnotationKey(line)).toBe(["focused", "", "file", 2, "app.ts", "", ""].join("\u0000"));
+		expect(fileAnnotationKey({ ...line, endLine: 4 })).toBe(`${fileAnnotationKey(line)}\u00004`);
+		expect(fileAnnotationKey({ ...line, endLine: 4 })).not.toBe(fileAnnotationKey({ ...line, endLine: 5 }));
+	});
+});
 
 describe("ReviewDiffBody", () => {
 	beforeEach(() => {
@@ -313,6 +322,12 @@ describe("ReviewDiffBody", () => {
 		expect(model.setDraft).toHaveBeenCalledWith(second, "Keep this guard");
 		// With several comments written, the hint says the shortcut sends them all.
 		expect(screen.getByText("⌘/Ctrl + Enter to send all")).toBeInTheDocument();
+		fireEvent.keyDown(secondBox, { key: "Enter", ctrlKey: true, shiftKey: true });
+		fireEvent.keyDown(secondBox, { key: "Enter", metaKey: true, altKey: true });
+		fireEvent.keyDown(secondBox, { key: "Enter", ctrlKey: true, metaKey: true });
+		expect(model.submit).not.toHaveBeenCalled();
+		expect(firstBox).toHaveValue("Rename this");
+		expect(secondBox).toHaveValue("Keep this guard");
 		const [, secondSend] = screen.getAllByRole("button", { name: "Send feedback" });
 		fireEvent.click(secondSend);
 		expect(model.submit).toHaveBeenCalledWith(second, "Keep this guard");

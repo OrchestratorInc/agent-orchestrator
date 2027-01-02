@@ -139,7 +139,7 @@ func (s *server) callMediaPost(ctx context.Context, req *mcp.CallToolRequest) (*
 			return mcpToolError(errors.Errorf("invalid arguments: %w", err)), nil
 		}
 	}
-	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
+	sessionID := s.cfg.sessionID()
 	if sessionID == "" {
 		return mcpToolError(errors.New("ao mcp must run inside an Orchestrator chat session (AO_SESSION_ID is not set)")), nil
 	}

@@ -76,6 +76,10 @@ type Options struct {
 	// ptyregistry.SetRunFilePath. Empty uses the ~/.ao default.
 	RunFilePath string
 
+	// HandlePrefix is saved in front of every handle this runtime returns. A
+	// handle without it names the same session.
+	HandlePrefix string
+
 	// UnregisterHost overrides durable reservation cleanup. It exists for
 	// manager-level fault-contract tests; nil uses the registry adapter.
 	UnregisterHost func(context.Context, string) error
@@ -89,6 +93,7 @@ type Runtime struct {
 	processFinder  func(int) (processKiller, error)
 	registerHost   func(context.Context, ptyregistry.Entry) error
 	unregisterHost func(context.Context, string) error
+	handlePrefix   string
 	destroyWait    time.Duration
 	destroyPoll    time.Duration
 	// processTable reads every process, for RunningWorkloadCommands.
@@ -116,6 +121,7 @@ func New(opts Options) *Runtime {
 		processFinder:  findProcess,
 		registerHost:   ptyregistry.Register,
 		unregisterHost: unregisterHost,
+		handlePrefix:   opts.HandlePrefix,
 		destroyWait:    500 * time.Millisecond,
 		destroyPoll:    25 * time.Millisecond,
 		processTable:   snapshotProcesses,
@@ -128,8 +134,7 @@ func New(opts Options) *Runtime {
 // Returns an error if sessionID is invalid, already exists, or spawn fails.
 func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	id := string(cfg.SessionID)
-	// Keep runtime handles identical to session IDs: the registry and restore
-	// path use the handle as an exact key.
+	// The registry and restore path use the session ID as an exact key.
 	if !sessionid.Valid(id) {
 		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: invalid session id %q: must contain only letters, digits, underscores, hyphens, and internal dots", id))
 	}
@@ -140,22 +145,22 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: argv required"))
 	}
 
-	r.mu.Lock()
-	if _, dup := r.sessions[id]; dup {
-		r.mu.Unlock()
-		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: session %q already exists; destroy before re-creating", id))
-	}
-	r.mu.Unlock()
 	existing, resolveErr := r.resolveWithEvidence(ctx, id)
 	if resolveErr != nil {
 		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: inspect existing ownership for %q: %w", id, resolveErr))
 	}
 	if existing != nil {
-		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: session %q already exists; destroy before re-creating", id))
+		alive, err := r.IsAlive(ctx, ports.RuntimeHandle{ID: id})
+		if err != nil {
+			return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: session %q already exists and cannot be checked: %w", id, err))
+		}
+		if alive {
+			return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: session %q already exists; destroy before re-creating", id))
+		}
 	}
 
 	r.mu.Lock()
-	if _, dup := r.sessions[id]; dup {
+	if current, dup := r.sessions[id]; dup && current != existing {
 		r.mu.Unlock()
 		return ports.RuntimeHandle{}, conptyCreateFailure(errors.Errorf("conpty: session %q already exists; destroy before re-creating", id))
 	}
@@ -183,9 +188,12 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 	spawnedBy := time.Now()
 	if err != nil {
 		cause := errors.Errorf("conpty: spawn pty-host for %q: %w", id, err)
-		handle := ports.RuntimeHandle{ID: id}
+		handle := ports.RuntimeHandle{ID: r.handlePrefix + id}
 		if addr == "" && pid == 0 {
-			if unregisterErr := r.unregisterHost(ctx, id); unregisterErr != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			unregisterErr := r.unregisterHost(cleanupCtx, id)
+			cancel()
+			if unregisterErr != nil {
 				cause = errors.Join(cause, errors.Errorf("remove unused pty-host reservation for %q: %w", id, unregisterErr))
 				// Keep the current-owner reservation in memory when durable
 				// cleanup fails. A later Destroy can safely retry unregistering
@@ -249,7 +257,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		LaunchID:     sess.launchID,
 		RegisteredAt: time.Now().UTC().Format(time.RFC3339),
 	}); err != nil {
-		handle := ports.RuntimeHandle{ID: id}
+		handle := ports.RuntimeHandle{ID: r.handlePrefix + id}
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 		cleanupErr := r.Destroy(cleanupCtx, handle)
 		cancel()
@@ -260,7 +268,7 @@ func (r *Runtime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.Ru
 		return ports.RuntimeHandle{}, conptyPartialCreateFailure(cause, handle, ports.RuntimeCleanupSucceeded)
 	}
 
-	return ports.RuntimeHandle{ID: id}, nil
+	return ports.RuntimeHandle{ID: r.handlePrefix + id}, nil
 }
 
 // Destroy gracefully kills the pty-host, then force-kills it when necessary.
@@ -308,12 +316,13 @@ func (r *Runtime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error
 		return errors.Join(gracefulErr, forceErr, errors.Errorf("conpty: pty-host pid %d is still alive after teardown", sess.pid))
 	}
 
-	if err := r.unregisterHost(ctx, handle.ID); err != nil {
+	id := r.sessionID(handle.ID)
+	if err := r.unregisterHost(ctx, id); err != nil {
 		return errors.Errorf("conpty: unregister destroyed session %q: %w", handle.ID, err)
 	}
 
 	r.mu.Lock()
-	delete(r.sessions, handle.ID)
+	delete(r.sessions, id)
 	r.mu.Unlock()
 	return nil
 }
@@ -361,9 +370,6 @@ func (r *Runtime) waitForPIDExit(ctx context.Context, pid int) (bool, error) {
 //   - (false, err): a TRANSIENT probe failure (loopback timeout, connected-
 //     then-failed I/O). The reaper records ProbeFailed and retries rather than
 //     treating it as a death conclusion.
-//
-// tmux returns a non-nil error for transient failures for the same
-// reason; conpty matches that contract here.
 func (r *Runtime) IsAlive(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
 	sess, err := r.resolveWithEvidence(ctx, handle.ID)
 	if err != nil {
@@ -415,7 +421,8 @@ func (r *Runtime) IsUnsupervisedReviewerAlive(ctx context.Context, handle ports.
 
 // ProbeFencedRuntime returns liveness evidence for the exact fenced runtime identity.
 func (r *Runtime) ProbeFencedRuntime(ctx context.Context, ref ports.FencedRuntimeRef) ports.FencedProbeResult {
-	if ref.Handle.ID == "" || ref.SessionID == "" || ref.Generation == "" || ref.Handle.ID != string(ref.SessionID) {
+	sessionID := r.sessionID(string(ref.SessionID))
+	if sessionID == "" || ref.Generation == "" || r.sessionID(ref.Handle.ID) != sessionID {
 		return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonIdentityMissing}
 	}
 	sess, err := r.resolveWithEvidence(ctx, ref.Handle.ID)
@@ -465,7 +472,7 @@ func (r *Runtime) IsSupervisedProcessAlive(ctx context.Context, handle ports.Run
 	if sess == nil {
 		return false, nil
 	}
-	if ref.SessionID != "" && string(ref.SessionID) != handle.ID {
+	if ref.SessionID != "" && r.sessionID(string(ref.SessionID)) != r.sessionID(handle.ID) {
 		return false, nil
 	}
 	if ref.LaunchID != "" && (sess.launchID == "" || sess.launchID != ref.LaunchID) {
@@ -518,12 +525,6 @@ func (r *Runtime) BoundedProcessRoots(ctx context.Context, handle ports.RuntimeH
 		return nil, errors.Errorf("conpty: no start bound for pty-host %d of %q", sess.pid, handle.ID)
 	}
 	return []ports.ProcessRoot{{PID: sess.pid, StartedBy: sess.startedBy}}, nil
-}
-
-// ServerPID has no equivalent here: ConPTY hosts one pty per session rather
-// than sharing a detached server the way tmux does.
-func (r *Runtime) ServerPID(ctx context.Context) (int, bool) {
-	return 0, false
 }
 
 // HasSupervisedProcessRecord reports whether this handle was created with an
@@ -646,13 +647,18 @@ func (r *Runtime) resolveHostProtocol(ctx context.Context, sess *hostSession) (i
 	return version, nil
 }
 
-// resolveWithEvidence looks up a session by id: first the in-memory map, then
-// the B2 registry (for daemon-restart recovery). It returns nil only when a
+func (r *Runtime) sessionID(handleID string) string {
+	return strings.TrimPrefix(handleID, r.handlePrefix)
+}
+
+// resolveWithEvidence looks up a session by handle or session id: first the
+// in-memory map, then the B2 registry (for daemon-restart recovery). It returns nil only when a
 // complete, uncancelled registry scan proves the session is absent.
 func (r *Runtime) resolveWithEvidence(ctx context.Context, id string) (*hostSession, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	id = r.sessionID(id)
 	r.mu.Lock()
 	sess, exists := r.sessions[id]
 	r.mu.Unlock()

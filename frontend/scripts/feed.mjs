@@ -20,8 +20,15 @@ import { writeBlockmap } from "./blockmap.mjs";
 export function selectInstallers(filenames, version) {
 	const versioned = filenames.filter((f) => f.includes(version));
 	const isDarwinZip = (f) => f.endsWith(".zip") && f.includes("darwin");
+	const win = versioned.filter((f) => f.endsWith(".exe"));
+	// electron-updater has one Windows feed for every architecture: it picks the
+	// entry whose name contains process.arch and otherwise takes the first one.
+	// Keep x64 first because its name carries no arch token and files[0] also
+	// feeds the deprecated top-level path older clients read.
+	const winX64 = win.filter((f) => !f.includes("arm64"));
+	const winArm64 = win.filter((f) => f.includes("arm64"));
 	return {
-		win: versioned.filter((f) => f.endsWith(".exe")),
+		win: [...winX64, ...winArm64],
 		linux: versioned.filter((f) => f.endsWith(".AppImage")),
 		macArm64: versioned.filter((f) => isDarwinZip(f) && f.includes("arm64")),
 		macX64: versioned.filter((f) => isDarwinZip(f) && !f.includes("arm64")),

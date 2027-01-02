@@ -1,19 +1,20 @@
 import { useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Alert, BackHandler, Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Alert, BackHandler, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import type { DashboardSession } from "./api";
 import { canRestore } from "./sessionStatus";
 import { AgentLogo } from "./AgentLogo";
+import { OrchestratorFace } from "./orchestrator/OrchestratorFace";
 import { haptics } from "./haptics";
 import { sessionHostId } from "./hostedRows";
-import { eventAtOf, workerRowPresentation } from "./agentsView";
+import { boardOrderAt, workerRowPresentation, workerUnread } from "./agentsView";
 import { relativeTime } from "./notificationView";
 import { Feather } from "./icons";
 import { toneColor } from "./prView";
 import { statusVisual, type Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { workerRowIndicator, type WorkerRowIndicator, type WorkerRowMarker } from "./workerRowMarker";
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useReducedMotion } from "./useReducedMotion";
 import { workerRowAccessibilityLabel, workerRowPullRequest, type WorkerRowPullRequest } from "./workerRowPullRequest";
 import { prMergeKey, usePRMerges } from "./prMergeTracker";
@@ -22,6 +23,7 @@ import { workerContextActions, type WorkerActionId } from "./worker-action-model
 import { WorkerRowActions } from "./worker-row-actions";
 import { WorkerRowInteraction } from "./worker-row-interaction";
 import { Spinner } from "./Spinner";
+import { BoardRowScope } from "./boardRowVisibility";
 import { LatticeCometLoader } from "./chat/LatticeCometLoader";
 import { normalizeConversationTitle } from "./chat/conversationMenuModel";
 import { useOpenPage } from "./pageNavigation";
@@ -34,6 +36,7 @@ import { isCloudHost } from "./cloud/mapping";
 import { MachineAvatar } from "./MachineIdentity";
 import { AppSymbol } from "./AppSymbol";
 import { sharedAccessLabel } from "./cloud/shared";
+import { previewLine } from "./orchestrator/orchestratorList";
 import type { MachineAppearance } from "./machineAppearance";
 
 export const WorkerListRow = memo(
@@ -42,17 +45,19 @@ export const WorkerListRow = memo(
 	hostId,
 	rowKey,
 	projectName,
+	ownerLook,
 	machine,
 	unreachable = false,
 	isRenaming,
 	activeSwipeId,
-	nowBucket,
+	updated,
 	onSwipeOpen,
 	onSwipeClose,
 	onRenameStart,
 	onRenameCancel,
 	onRename,
 	onSetPinned,
+	onSetRead,
 	onDelete,
 	onResume,
 	onRestore,
@@ -62,6 +67,8 @@ export const WorkerListRow = memo(
 	hostId?: string;
 	rowKey?: string;
 	projectName?: string;
+	/** The look of the V2 orchestrator that started it; `projectName` then reads "by {name}". */
+	ownerLook?: string;
 	machine?: { name: string; appearance: MachineAppearance };
 	/**
 	 * The row's machine can't be reached, so what it shows is the last thing
@@ -70,18 +77,14 @@ export const WorkerListRow = memo(
 	unreachable?: boolean;
 	isRenaming: boolean;
 	activeSwipeId?: string;
-	/**
-	 * The current minute, passed in only so a row re-renders when its relative
-	 * timestamp would read differently — the memo below compares session *values*,
-	 * so nothing else would wake a row whose data has not changed.
-	 */
-	nowBucket: number;
+	updated: string;
 	onSwipeOpen(id: string, close: () => void): void;
 	onSwipeClose(id: string): void;
 	onRenameStart(): void;
 	onRenameCancel(): void;
 	onRename(title: string): Promise<void>;
 	onSetPinned(pinned: boolean): Promise<void>;
+	onSetRead(read: boolean): Promise<void>;
 	onDelete(): void;
 	/** Restart a stopped agent without resurrecting a terminated session. */
 	onResume(): void;
@@ -103,6 +106,7 @@ export const WorkerListRow = memo(
 	// Starts at the title the effect below keeps it at, so a new row does not
 	// render twice: choosing a machine on the board builds every row again.
 	const [renameTitle, setRenameTitle] = useState(row.title);
+	const preview = useMemo(() => session.latestMessage ? previewLine(session.latestMessage) : "", [session.latestMessage]);
 	const visual = statusVisual(t, session.status);
 	const indicator = workerRowIndicator(session);
 	// The subtitle is project and machine alone (no branch: a long worktree path
@@ -113,9 +117,6 @@ export const WorkerListRow = memo(
 	const merges = usePRMerges();
 	const mergeHost = sessionHostId(session) ?? hostId;
 	const pr = workerRowPullRequest(session, (item) => item.url ? merges.get(prMergeKey(mergeHost, item.url))?.status : undefined);
-	// When the worker last changed, the time the board orders it by; `nowBucket`
-	// re-renders the row as the minute turns.
-	const updated = relativeTime(eventAtOf(session));
 	useEffect(() => {
 		if (isRenaming) renameSettled.current = false;
 	}, [isRenaming]);
@@ -207,6 +208,8 @@ export const WorkerListRow = memo(
 		hasPr: Boolean(reviewRoute),
 		cloud: cloudRow,
 		shared,
+		readable: !cloudRow && typeof session.unread === "boolean" && (session.unread || Boolean(session.replyAt)),
+		unread: workerUnread(session),
 	});
 
 	const runAction = useCallback((id: WorkerActionId) => {
@@ -217,6 +220,10 @@ export const WorkerListRow = memo(
 				return void onSetPinned(true);
 			case "unpin":
 				return void onSetPinned(false);
+			case "markRead":
+				return void onSetRead(true);
+			case "markUnread":
+				return void onSetRead(false);
 			case "rename":
 				setRenameTitle(row.title);
 				return onRenameStart();
@@ -227,10 +234,10 @@ export const WorkerListRow = memo(
 			case "openPr":
 				if (reviewRoute) openPage(reviewRoute);
 				return;
-			default:
+			case "delete":
 				return onDelete();
 		}
-	}, [onDelete, onRenameStart, onResume, onRestore, onSetPinned, openPage, reviewRoute, openSession, row.title]);
+	}, [onDelete, onRenameStart, onResume, onRestore, onSetPinned, onSetRead, openPage, reviewRoute, openSession, row.title]);
 
 	return (
 		<WorkerRowInteraction
@@ -254,6 +261,8 @@ export const WorkerListRow = memo(
 				machine: machine?.name,
 				updated,
 				unreachable,
+				unread: workerUnread(session),
+				preview,
 			})}
 			onPress={openSession}
 			actions={contextActions}
@@ -265,10 +274,14 @@ export const WorkerListRow = memo(
 			{isRenaming ? (
 				<WorkerRowContents
 					row={row}
+					preview={preview}
 					indicator={indicator}
+					rowKey={rowKey}
+					readState={session.unread}
 					pr={pr}
 					updated={updated}
 					harness={session.harness}
+					ownerLook={ownerLook}
 					machine={machine}
 					unreachable={unreachable}
 					isRenaming
@@ -283,10 +296,14 @@ export const WorkerListRow = memo(
 			) : (
 				<WorkerRowContents
 					row={row}
+					preview={preview}
 					indicator={indicator}
+					rowKey={rowKey}
+					readState={session.unread}
 					pr={pr}
 					updated={updated}
 					harness={session.harness}
+					ownerLook={ownerLook}
 					machine={machine}
 					unreachable={unreachable}
 					access={access}
@@ -301,9 +318,10 @@ export const WorkerListRow = memo(
 	// Polls retain unchanged session objects. Bound handlers are stable too, but
 	// must be compared so a changed connection never leaves stale actions behind.
 	(prev, next) =>
-		prev.nowBucket === next.nowBucket &&
+		prev.updated === next.updated &&
 		prev.rowKey === next.rowKey &&
 		prev.projectName === next.projectName &&
+		prev.ownerLook === next.ownerLook &&
 		prev.hostId === next.hostId &&
 		prev.machine?.name === next.machine?.name &&
 		prev.machine?.appearance.symbol === next.machine?.appearance.symbol &&
@@ -313,7 +331,7 @@ export const WorkerListRow = memo(
 		prev.session === next.session &&
 		prev.onSwipeOpen === next.onSwipeOpen && prev.onSwipeClose === next.onSwipeClose &&
 		prev.onRenameStart === next.onRenameStart && prev.onRenameCancel === next.onRenameCancel &&
-		prev.onRename === next.onRename && prev.onSetPinned === next.onSetPinned &&
+		prev.onRename === next.onRename && prev.onSetPinned === next.onSetPinned && prev.onSetRead === next.onSetRead &&
 		prev.onDelete === next.onDelete && prev.onResume === next.onResume && prev.onRestore === next.onRestore,
 );
 
@@ -328,8 +346,9 @@ export function workerRowLabel(t: Theme, session: DashboardSession, projectName?
 		statusLabel: statusVisual(t, session.status).label,
 		pr: workerRowPullRequest(session, () => undefined),
 		machine: machine?.name,
-		updated: relativeTime(eventAtOf(session)),
+		updated: relativeTime(boardOrderAt(session)),
 		unreachable: unreachable ?? false,
+		unread: workerUnread(session),
 	});
 }
 
@@ -353,8 +372,9 @@ export function WorkerRowBody({ session, projectName, machine, unreachable, trai
 		<WorkerRowContents
 			row={row}
 			indicator={workerRowIndicator(session)}
+			readState={session.unread}
 			pr={pr}
-			updated={showAge ? relativeTime(eventAtOf(session)) : ""}
+			updated={showAge ? relativeTime(boardOrderAt(session)) : ""}
 			trailing={trailing}
 			harness={session.harness}
 			machine={machine}
@@ -366,12 +386,16 @@ export function WorkerRowBody({ session, projectName, machine, unreachable, trai
 }
 
 function WorkerRowContents({
+	rowKey,
 	row,
+	preview = "",
 	indicator,
+	readState,
 	pr,
 	updated,
 	trailing,
 	harness,
+	ownerLook,
 	machine,
 	unreachable = false,
 	access,
@@ -385,13 +409,19 @@ function WorkerRowContents({
 	styles,
 	t,
 }: {
+	rowKey?: string;
 	row: ReturnType<typeof workerRowPresentation>;
+	/** The chat's latest message on one line; it takes the place of "Standalone", which says less. */
+	preview?: string;
 	indicator: WorkerRowIndicator;
+	/** The machine's read state: true while a reply waits, false once read, absent where none is kept (Cloud, older machines). */
+	readState?: boolean;
 	pr: WorkerRowPullRequest | null;
 	updated: string;
 	/** Takes the age's place at the title line's end, as a picked row's check. */
 	trailing?: ReactNode;
 	harness: DashboardSession["harness"];
+	ownerLook?: string;
 	machine?: { name: string; appearance: MachineAppearance };
 	unreachable?: boolean;
 	access?: { role?: "viewer" | "editor"; via?: string };
@@ -409,6 +439,18 @@ function WorkerRowContents({
 	// One quiet line under the title: project, then the pull request, and the
 	// machine at its far end. The state is the lead mark's alone; the row's accessibility label
 	// still says it in words.
+	const unread = readState === true;
+	// A read worker with nothing to ask of the person steps back, so the unread
+	// ones stand out. A spinner, an alert or a pull request ready to merge keeps
+	// its row at full strength.
+	const quiet = readState === false && (indicator === null || indicator === "merged");
+	const lead = (
+		<View style={styles.lead}>
+			{indicator === "working" ? <LatticeCometLoader color={t.orange} />
+			: indicator ? <WorkerMarkerIcon marker={indicator} t={t} />
+			: <View testID="worker-status-ring" style={styles.ring} />}
+		</View>
+	);
 	return (
 		// The mark leads the title's line; the subtitle runs out to the row's edge
 		// under it rather than indented under the title, so the line has room.
@@ -417,11 +459,7 @@ function WorkerRowContents({
 				{/* The row's state at a glance, as the desktop sidebar draws it: the
 				    lattice while the agent works, an icon only for what asks something
 				    of the user, and a quiet ring for everything else. */}
-				<View style={styles.lead}>
-					{indicator === "working" ? <LatticeCometLoader color={t.orange} />
-					: indicator ? <WorkerMarkerIcon marker={indicator} t={t} />
-					: <View testID="worker-status-ring" style={styles.ring} />}
-				</View>
+				{indicator === "working" && rowKey ? <BoardRowScope rowKey={rowKey}>{lead}</BoardRowScope> : lead}
 				<View style={styles.body}>
 					{isRenaming ? (
 						<View style={styles.titleEditor}>
@@ -444,32 +482,47 @@ function WorkerRowContents({
 								style={styles.renameInput}
 							/>
 							{renameSaving ? <Spinner size={iconSize.md} accessibilityLabel="Saving worker name" /> : null}
+							{/* At the line's end, where it sits before the age. */}
+							{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
 						</View>
 					) : (
 						<View style={styles.titleLine}>
-							<Text style={[styles.title, styles.shrink]} numberOfLines={1}>
+							<Text style={[styles.title, unread && styles.titleUnread, quiet && styles.titleQuiet, styles.shrink]} numberOfLines={1}>
 								{row.title}
 							</Text>
-							{/* When it last changed, quiet at the line's end, as a mail list dates its rows. */}
-							{trailing !== undefined ? <View style={styles.trailing}>{trailing}</View>
-							: updated ? <Text testID="worker-updated" style={styles.updated} numberOfLines={1}>{updated}</Text> : null}
+							{/* When it last changed, quiet at the line's end, as a mail list dates
+							    its rows. The unread dot stays where a picker hides the time or
+							    puts its check there. */}
+							{trailing !== undefined ? (
+								<View style={styles.age}>
+									{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
+									{trailing}
+								</View>
+							) : updated || unread ? (
+								<View testID="worker-age" style={styles.age}>
+									{unread ? <View testID="worker-unread-dot" style={styles.unreadDot} /> : null}
+									{updated ? <Text testID="worker-updated" style={[styles.updated, unread && styles.updatedUnread]} numberOfLines={1}>{updated}</Text> : null}
+								</View>
+							) : null}
 						</View>
 					)}
 				</View>
 			</View>
 			<View style={styles.subtitle}>
 				<AgentLogo harness={harness} size={12} />
+				{ownerLook ? <OrchestratorFace look={ownerLook} size={14} /> : null}
 				{/* Shrinks after the machine, before the pill. */}
-				<Text style={[styles.meta, styles.project]} numberOfLines={1}>{row.project}</Text>
+				{preview && row.standalone ? null : <Text style={[styles.meta, styles.project]} numberOfLines={1}>{row.project}</Text>}
 				{/* The pull request right after its project: number, glyph and colour. */}
 				{pr ? <PullRequestPill pr={pr} t={t} styles={styles} /> : null}
+				{preview ? <Text testID="worker-preview" style={[styles.meta, styles.preview]} numberOfLines={1}>{row.standalone || pr ? preview : `· ${preview}`}</Text> : null}
 				{access ? <SharedAccessTag access={access} t={t} styles={styles} /> : null}
 				{peopleSessionId ? <RowPeople sessionId={peopleSessionId} styles={styles} /> : null}
 				{/* The machine, its glyph leading, at the line's far end, as the age
 				    ends the title's line. */}
 				{machine ? (
 					// On a shared row it is always Cloud, a word: the access tag gives way instead.
-					<View testID="worker-machine-identity" accessibilityLabel={`Machine ${machine.name}`} style={[styles.machineChip, access && styles.machineChipWhole]}>
+					<View testID="worker-machine-identity" accessibilityLabel={`Machine ${machine.name}`} style={[styles.machineChip, preview ? styles.machineChipBesidePreview : null, access && styles.machineChipWhole]}>
 						<MachineAvatar testID="machine-identity-symbol" appearance={machine.appearance} size={14} color={t.textTertiary} />
 						<Text testID="machine-identity-name" style={[styles.meta, styles.shrink]} numberOfLines={1}>{machine.name}</Text>
 					</View>
@@ -496,23 +549,23 @@ const MARKER_ICONS: Record<WorkerRowMarker, { name: "alert-circle" | "git-pull-r
  * A marker that appears while the row is on screen pops in once, as on the
  * desktop; one already there when the row mounts does not.
  */
-function WorkerMarkerIcon({ marker, t }: { marker: WorkerRowMarker; t: Theme }) {
+export function WorkerMarkerIcon({ marker, t }: { marker: WorkerRowMarker; t: Theme }) {
 	const { name, tone, opacity } = MARKER_ICONS[marker];
+	const [initialMarker, setInitialMarker] = useState<WorkerRowMarker | null>(marker);
+	const icon = <Feather name={name} size={15} color={tone(t)} strokeWidth={2.25} />;
+	if (initialMarker === marker) return <View testID="worker-status-marker" style={{ opacity }}>{icon}</View>;
+	if (initialMarker !== null) setInitialMarker(null);
+	return <MarkerPop key={marker} opacity={opacity}>{icon}</MarkerPop>;
+}
+
+function MarkerPop({ opacity, children }: { opacity: number; children: ReactNode }) {
 	const reduceMotion = useReducedMotion();
-	const scale = useSharedValue(1);
-	const previous = useRef(marker);
+	const scale = useSharedValue(reduceMotion ? 1 : 0.6);
 	useEffect(() => {
-		if (previous.current === marker) return;
-		previous.current = marker;
-		if (reduceMotion) return;
-		scale.value = withSequence(withTiming(0.6, { duration: 0 }), withSpring(1, { damping: 9, stiffness: 260, mass: 0.6 }));
-	}, [marker, reduceMotion, scale]);
+		scale.value = reduceMotion ? 1 : withSpring(1, { damping: 9, stiffness: 260, mass: 0.6 });
+	}, [reduceMotion, scale]);
 	const popStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
-	return (
-		<Animated.View testID="worker-status-marker" style={[{ opacity }, popStyle]}>
-			<Feather name={name} size={15} color={tone(t)} strokeWidth={2.25} />
-		</Animated.View>
-	);
+	return <Animated.View testID="worker-status-marker" style={[{ opacity }, popStyle]}>{children}</Animated.View>;
 }
 
 /** `#1253`, or `#1253 +1` for a worker with more than one; null with none. */
@@ -589,7 +642,8 @@ const makeStyles = (t: Theme) =>
 		foreground: { backgroundColor: t.bgBase },
 		row: {
 			minHeight: 64,
-			paddingHorizontal: space.lg,
+			paddingLeft: space.lg,
+			paddingRight: Platform.OS === "android" ? space.sm : space.lg,
 			paddingVertical: space.md,
 			justifyContent: "center",
 		},
@@ -604,17 +658,22 @@ const makeStyles = (t: Theme) =>
 		titleEditor: { minHeight: 22, flexDirection: "row", alignItems: "center", gap: space.xs },
 		renameInput: { fontFamily: "DMSans_500Medium", flex: 1, minWidth: 0, minHeight: 22, paddingHorizontal: space.none, paddingVertical: space.none, borderWidth: 0, backgroundColor: "transparent", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15, includeFontPadding: false, textAlignVertical: "center" },
 		titleLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
-		trailing: { flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
-		updated: { fontFamily: "DMSans_400Regular", flexShrink: 0, marginLeft: "auto", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
+		// The age (or a picker's check), and the unread dot before it, at the title line's end.
+		age: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 0, marginLeft: "auto", alignSelf: "center" },
+		unreadDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: t.textPrimary },
+		updated: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		title: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
+		titleUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+		titleQuiet: { fontFamily: "DMSans_400Regular", fontWeight: "400", color: t.textSecondary },
+		updatedUnread: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary },
 		subtitle: { flexDirection: "row", alignItems: "center", gap: space.xs, minWidth: 0, overflow: "hidden" },
 		meta: { fontFamily: "DMSans_400Regular", flexShrink: 0, color: t.textTertiary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontVariant: ["tabular-nums"] },
-		// Pushed to the line's end. Gives way first when the line runs short: Yoga
-		// weighs shrinking by flexShrink times width, so the machine's far larger
-		// weight empties it before the project gives up much. The pill never shrinks.
-		machineChip: { flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1000, minWidth: 0, marginLeft: "auto", paddingLeft: space.sm },
+		machineChip: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 4, flexShrink: 1000, minWidth: 72, marginLeft: "auto", paddingLeft: space.sm },
 		machineChipWhole: { flexShrink: 0 },
+		machineChipBesidePreview: { flexShrink: 0, minWidth: 0, maxWidth: "35%" },
 		project: { flexShrink: 1, minWidth: 0 },
+		// Gives way before the project and the machine: it is the longest and the least exact.
+		preview: { flexShrink: 1000, minWidth: 0 },
 		shrink: { flexShrink: 1 },
 		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
 		// Quiet, as the desktop's muted pill; a square of its height around the symbol.

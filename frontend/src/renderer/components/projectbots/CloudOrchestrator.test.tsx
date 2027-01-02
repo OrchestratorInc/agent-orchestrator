@@ -5,7 +5,7 @@ import { cloudEnsureChatResult, cloudProjectRepo, orchestratorTargetKey } from "
 import { createCloudCpClient } from "../../lib/cloud-cp";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { CloudRepoPickerDialog, cloudRepoAccount, cloudRepoChoice } from "../bots/CloudRepoSources";
-import { isProjectBotWorkspace } from "./ProjectBotsSidebar";
+import { isProjectBotWorkspace, showsInV2 } from "./ProjectBotsSidebar";
 import { orchestratorTargetOf } from "./ProjectBotView";
 
 // A cloud project is an orchestrator in Orchestrator V2 the same way a local one
@@ -26,6 +26,20 @@ describe("cloud orchestrators", () => {
 		expect(isProjectBotWorkspace(project({ identity: bot }))).toBe(true);
 	});
 
+	it("shows a Cloud project its creator switched to V2 as V2 for everyone, whatever their own mode", () => {
+		expect(showsInV2(project({ kind: "cloud", cloudOrchestratorMode: "v2" }), "v1")).toBe(true);
+		expect(showsInV2(project({ kind: "cloud", cloudOrchestratorMode: "v1" }), "v1")).toBe(false);
+		expect(showsInV2(project({ kind: "cloud", cloudOrchestratorMode: "v1" }), "v2")).toBe(true);
+		expect(showsInV2(project({}), "v1")).toBe(false);
+	});
+
+	it("shows a whole project shared from another organization as an orchestrator once its creator switched it to V2", () => {
+		const guest = { kind: "cloud", cloudOrgId: "org-1", identity: bot, shared: { wholeProject: {} } } as const;
+		expect(isProjectBotWorkspace(project({ ...guest, cloudOrchestratorMode: "v2" }))).toBe(true);
+		expect(isProjectBotWorkspace(project({ ...guest, cloudOrchestratorMode: "v1" }))).toBe(false);
+		expect(isProjectBotWorkspace(project({ ...guest, cloudOrchestratorMode: "v2", shared: { sessions: { s1: {} } } }))).toBe(false);
+	});
+
 	it("targets the control plane for a cloud project and the daemon otherwise", () => {
 		expect(orchestratorTargetOf(project({ kind: "cloud", cloudOrgId: "org-1" }))).toEqual({ cloudOrgId: "org-1" });
 		expect(orchestratorTargetOf(project({}), "host-1")).toEqual({ hostId: "host-1" });
@@ -44,7 +58,7 @@ describe("cloud orchestrators", () => {
 		expect(cloudEnsureChatResult({ state: "failed", reason: "No chat", reasonCode: "chat_unsupported" })).toEqual({ state: "failed", reason: "No chat", reasonCode: "chat_unsupported" });
 	});
 
-	it("keeps every repo of an orchestrator in one GitHub account", async () => {
+	it("adds repos from every GitHub account the app is installed on to one orchestrator", async () => {
 		expect(cloudRepoAccount(["https://github.com/Acme/api", "https://github.com/other/lib"])).toBe("acme");
 		expect(cloudRepoAccount([])).toBeUndefined();
 		const granted = [
@@ -53,15 +67,39 @@ describe("cloud orchestrators", () => {
 			cloudRepoChoice({ githubRepositoryId: "3", name: "lib", fullName: "other/lib", htmlUrl: "https://github.com/other/lib", defaultBranch: "main", visibility: "public", isPrivate: false, isArchived: false, access: "", grantedAt: "" }),
 		];
 		const onAdd = vi.fn(async () => undefined);
-		render(<CloudRepoPickerDialog open onOpenChange={() => undefined} granted={granted} existing={["https://github.com/acme/api"]} account="acme" onAdd={onAdd} onGiveAccess={() => undefined} />);
-		// acme/api is already the bot's; other/lib is another account's.
+		render(<CloudRepoPickerDialog open onOpenChange={() => undefined} granted={granted} existing={["https://github.com/acme/api"]} onAdd={onAdd} onGiveAccess={() => undefined} />);
 		expect(screen.queryByText("acme/api")).toBeNull();
 		const boxes = screen.getAllByRole("checkbox");
 		expect(boxes).toHaveLength(2);
-		expect(boxes[1]).toBeDisabled();
-		await userEvent.click(boxes[0]);
+		for (const box of boxes) {
+			expect(box).toBeEnabled();
+			await userEvent.click(box);
+		}
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
-		expect(onAdd).toHaveBeenCalledWith(["https://github.com/acme/web"]);
+		expect(onAdd).toHaveBeenCalledWith(["https://github.com/acme/web", "https://github.com/other/lib"]);
+	});
+
+	it("holds Add while a picked repo would check out into the same folder as one the orchestrator has", async () => {
+		const granted = [cloudRepoChoice({ githubRepositoryId: "4", name: "api", fullName: "globex/api", htmlUrl: "https://github.com/globex/api", defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, access: "", grantedAt: "" })];
+		render(<CloudRepoPickerDialog open onOpenChange={() => undefined} granted={granted} existing={["https://github.com/acme/api"]} onAdd={vi.fn()} onGiveAccess={() => undefined} />);
+		await userEvent.click(screen.getByRole("checkbox"));
+		expect(screen.getByRole("alert")).toHaveTextContent("globex/api would check out into the same folder as another repository (api).");
+		expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+	});
+
+	it("lets Add retry the repos still to add after some of them saved", async () => {
+		const choice = (fullName: string, id: string) => cloudRepoChoice({ githubRepositoryId: id, name: fullName.split("/")[1]!, fullName, htmlUrl: `https://github.com/${fullName}`, defaultBranch: "main", visibility: "private", isPrivate: true, isArchived: false, access: "", grantedAt: "" });
+		const granted = [choice("acme/web", "2"), choice("other/lib", "3")];
+		const onAdd = vi.fn().mockRejectedValueOnce(new Error("Couldn't add other/lib.")).mockResolvedValue(undefined);
+		const dialog = (existing: string[]) => <CloudRepoPickerDialog open onOpenChange={() => undefined} granted={granted} existing={existing} onAdd={onAdd} onGiveAccess={() => undefined} />;
+		const { rerender } = render(dialog(["https://github.com/acme/api"]));
+		for (const box of screen.getAllByRole("checkbox")) await userEvent.click(box);
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add other/lib.");
+		rerender(dialog(["https://github.com/acme/api", "https://github.com/acme/web"]));
+		expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+		await userEvent.click(screen.getByRole("button", { name: "Add" }));
+		expect(onAdd).toHaveBeenCalledTimes(2);
 	});
 
 	it("calls the control plane's orchestrator routes", async () => {

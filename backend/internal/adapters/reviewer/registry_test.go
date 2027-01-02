@@ -2,6 +2,9 @@ package reviewer
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -136,6 +139,62 @@ func TestCachingReviewersForwardBinaryInvalidation(t *testing.T) {
 		reviewer, _ := resolver.Reviewer(harness)
 		if _, ok := reviewer.(ports.AgentBinaryResolutionInvalidator); !ok {
 			t.Errorf("%s reviewer does not forward binary invalidation", harness)
+		}
+	}
+}
+
+// A chosen model must reach the reviewer's command line or profile, or the
+// adapter must say it cannot take one, so the choice is refused up front.
+func TestEveryTerminalReviewerRunsTheChosenModelOrRefusesIt(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	bin := t.TempDir()
+	for _, name := range []string{"aider", "auggie", "autohand", "cline", "devin", "droid", "grok", "kimi", "kiro-cli", "pi"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil { //nolint:gosec // executable test stub
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/bin:/usr/bin")
+	t.Setenv("HOME", t.TempDir())
+	resolver, err := NewResolver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, harness := range []domain.ReviewerHarness{
+		domain.ReviewerAider, domain.ReviewerAuggie, domain.ReviewerAutohand, domain.ReviewerCline, domain.ReviewerCrush,
+		domain.ReviewerDevin, domain.ReviewerDroid, domain.ReviewerGrok, domain.ReviewerKimi, domain.ReviewerKiro, domain.ReviewerPi,
+	} {
+		reviewer, _ := resolver.Reviewer(harness)
+		if _, fixed := reviewer.(ports.ReviewerModelFixed); fixed {
+			continue
+		}
+		dataDir := t.TempDir()
+		root := filepath.Join(dataDir, "prompts")
+		system := filepath.Join(root, "system.md")
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(system, []byte("review only"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := reviewer.ReviewCommand(context.Background(), ports.ReviewInvocation{
+			ReviewerID: "review-mer-1", WorkerSessionID: "mer-1", RunID: "run-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: strings.Repeat("a", 40),
+			Config: domain.AgentConfig{Model: model}, WorkspacePath: t.TempDir(), DataDir: dataDir,
+			Prompt: "read task", SystemPromptFile: system, TaskPromptFile: system, TaskPromptRoot: root,
+		})
+		if err != nil {
+			t.Errorf("%s: %v", harness, err)
+			continue
+		}
+		found := strings.Contains(strings.Join(cmd.Argv, " "), model)
+		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() {
+				data, _ := os.ReadFile(path)
+				found = found || strings.Contains(string(data), model)
+			}
+			return nil
+		})
+		if !found {
+			t.Errorf("%s: chosen model is dropped: %v", harness, cmd.Argv)
 		}
 	}
 }

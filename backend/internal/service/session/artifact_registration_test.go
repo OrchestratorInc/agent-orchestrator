@@ -75,8 +75,9 @@ func TestRegisterArtifactsReportsOnlyNewFilesBySourceCategoryAndSize(t *testing.
 		}
 		got[ev.Payload["content_category"].(string)+"/"+ev.Payload["size_bucket"].(string)] = ev.Payload["count"]
 	}
-	// The bundle directory is one artifact, sized by the files in it.
-	want := map[string]any{"html/xs": 2, "image/xs": 1, "other/xs": 1, "pdf/m": 1}
+	// The bundle directory is one bundle artifact, whatever its name's
+	// extension, sized by the files in it.
+	want := map[string]any{"html/xs": 2, "image/xs": 1, "bundle/xs": 1, "pdf/m": 1}
 	if !maps.Equal(got, want) {
 		t.Fatalf("counts = %v, want %v", got, want)
 	}
@@ -88,6 +89,23 @@ func TestRegisterArtifactsReportsOnlyNewFilesBySourceCategoryAndSize(t *testing.
 	}
 	if len(sink.events) != 0 {
 		t.Fatalf("re-registration sent %+v", sink.events)
+	}
+}
+
+func TestRegisterArtifactsReportsAnEmptyBundleAsABundle(t *testing.T) {
+	_, st, dir := registrationFixture(t, "brand.html")
+	if err := os.MkdirAll(filepath.Join(dir, "empty.icon"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sink := &fakeTelemetrySink{}
+	svc := NewWithDeps(Deps{Store: st, DataDir: filepath.Dir(filepath.Dir(dir)), Telemetry: sink})
+	if _, err := svc.RegisterArtifacts(context.Background(), "mer-1", "", []string{"empty.icon"}); err != nil {
+		t.Fatal(err)
+	}
+	// The listing has no file inside it, so there is no size band, but
+	// registration saw a bundle directory.
+	if len(sink.events) != 1 || sink.events[0].Payload["content_category"] != "bundle" || sink.events[0].Payload["size_bucket"] != nil {
+		t.Fatalf("events = %+v", sink.events)
 	}
 }
 

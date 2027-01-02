@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { ArtifactSnapshot } from "./api";
-import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
+import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, shareVersionRows, snapshotEditedAt, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
 import { CloudError } from "./cloud/errors";
 import type { CloudArtifactShare } from "./cloud/types";
 
@@ -325,5 +325,47 @@ describe("committedShare", () => {
 		expect(committedShare(before, [share("other", { sha256: "f".repeat(64) })], file)).toBeUndefined();
 		expect(committedShare(before, [share("gone", { revokedAt: "2026-12-08T00:00:00Z" })], file)).toBeUndefined();
 		expect(committedShare(before, [share("x"), share("y")], file)).toBeUndefined();
+	});
+});
+
+describe("shareVersionRows", () => {
+	const now = new Date(2026, 11, 18, 16, 30);
+	const at = (hour: number, minute: number) => new Date(2026, 11, 18, hour, minute).toISOString();
+	const MB = 1024 * 1024;
+
+	it("says when the link's version went up, and the size, while the file is unchanged", () => {
+		expect(shareVersionRows({ updatedAt: at(16, 12), size: 11.2 * MB }, { updatedAt: at(16, 0), size: 11.2 * MB }, false, now, "en-US"))
+			.toEqual({ published: "Today, 4:12 PM", size: "11.2 MB" });
+	});
+
+	it("adds the file's edit and its size then and now once the file changed since", () => {
+		expect(shareVersionRows({ updatedAt: at(15, 40), size: 10.8 * MB }, { updatedAt: at(16, 8), size: 11.2 * MB }, true, now, "en-US"))
+			.toEqual({ published: "Today, 3:40 PM", current: "Today, 4:08 PM", size: "10.8 MB → 11.2 MB" });
+	});
+
+	it("keeps one size when the change doesn't move it", () => {
+		expect(shareVersionRows({ updatedAt: at(15, 40), size: 2048 }, { updatedAt: at(16, 8), size: 2050 }, true, now, "en-US").size).toBe("2 KB");
+	});
+
+	it("leaves out an edit older than the publish: a file the page uses changed, or the file was renamed", () => {
+		expect(shareVersionRows({ updatedAt: at(15, 40), size: 100 }, { updatedAt: at(15, 0), size: 100 }, true, now, "en-US").current).toBeUndefined();
+	});
+
+	it("leaves out a time it doesn't have", () => {
+		expect(shareVersionRows({ size: 100 }, { size: 100 }, true, now, "en-US")).toEqual({ size: "100 B" });
+		expect(shareVersionRows(undefined, { updatedAt: at(16, 8), size: 100 }, false, now, "en-US")).toEqual({ size: "100 B" });
+	});
+});
+
+describe("snapshotEditedAt", () => {
+	it("reads the edit time of the version the machine copied from its fingerprint (size:mtime ms)", () => {
+		expect(snapshotEditedAt("11744051:1797591480000")).toBe(new Date(1797591480000).toISOString());
+	});
+
+	it("has none for a fingerprint it doesn't know", () => {
+		expect(snapshotEditedAt(undefined)).toBeUndefined();
+		expect(snapshotEditedAt("")).toBeUndefined();
+		expect(snapshotEditedAt("abc")).toBeUndefined();
+		expect(snapshotEditedAt("12:0")).toBeUndefined();
 	});
 });

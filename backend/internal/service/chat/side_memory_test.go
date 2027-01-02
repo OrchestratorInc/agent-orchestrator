@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestMemorySideStoreRetainsCreationAliasesUntilLaunchEnds(t *testing.T) {
@@ -259,12 +260,19 @@ func TestMemorySideStoreResolvesProjectedUserInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.UpsertSideActivity("side-1", "g", domain.SideActivity{
-		ID: "activity-1", SideID: "side-1", Kind: "user_input", Status: "pending", RequestID: "request-1",
+		ID: "activity-1", SideID: "side-1", TurnID: "turn-1", Kind: "user_input", Status: "pending", RequestID: "request-1",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.SideInput("side-1", "request-1"); err != nil {
 		t.Fatalf("pending user input unavailable: %v", err)
+	}
+	manager := &sideManager{store: store}
+	runtime := &sideRuntime{side: domain.SideConversation{ID: "side-1", Generation: "g"}}
+	manager.projectSideActivity(runtime, ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: "request-1"})
+	activities := store.SideActivities("side-1", []string{"turn-1"})
+	if len(activities) != 1 || activities[0].Status != "completed" {
+		t.Fatalf("idle resolution lost the original question: %+v", activities)
 	}
 }
 
@@ -465,15 +473,13 @@ func TestSideNamesUseLargestCurrentlyOpenNumber(t *testing.T) {
 		labels    []string
 		closeLast bool
 		want      string
-		limit     bool
 	}{
 		{name: "empty", want: "Side Chat"},
 		{name: "first counts as one", labels: []string{"Side Chat"}, want: "Side Chat 2"},
 		{name: "highest stays open", labels: []string{"Side Chat 3", "Side Chat 4"}, want: "Side Chat 5"},
 		{name: "highest closed", labels: []string{"Side Chat 3", "Side Chat 4"}, closeLast: true, want: "Side Chat 4"},
 		{name: "custom title", labels: []string{"Investigation"}, want: "Side Chat 2"},
-		{name: "last permitted number", labels: []string{"Side Chat 98"}, want: "Side Chat 99"},
-		{name: "limit", labels: []string{"Side Chat 99"}, limit: true},
+		{name: "hundredth chat", labels: []string{"Side Chat 99"}, want: "Side Chat 100"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, now := context.Background(), time.Now()
@@ -489,12 +495,6 @@ func TestSideNamesUseLargestCurrentlyOpenNumber(t *testing.T) {
 			// An unrelated parent session must not reserve this session's numbers.
 			st.sides["other"] = domain.SideConversation{SessionID: "other", Label: "Side Chat 99"}
 			side, _, err := st.CreateSideConversation(ctx, domain.SideConversation{ID: "new", SessionID: "session", MainConversationID: "main", AppRunID: "run", ForceNew: true})
-			if tc.limit {
-				if !errors.Is(err, ErrSideNameLimit) {
-					t.Fatal(err)
-				}
-				return
-			}
 			if err != nil || side.Label != tc.want {
 				t.Fatalf("name=%q want=%q err=%v", side.Label, tc.want, err)
 			}

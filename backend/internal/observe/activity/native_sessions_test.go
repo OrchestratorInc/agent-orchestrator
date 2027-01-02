@@ -256,6 +256,53 @@ func TestNativeSessionOnlyAsksAboutRunningSessions(t *testing.T) {
 	}
 }
 
+type countingNativeSessions struct {
+	fakeSessions
+	loads int
+}
+
+func (c *countingNativeSessions) ListLiveSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	c.loads++
+	return c.fakeSessions.ListLiveSessions(ctx)
+}
+
+func TestNativeSessionLoadsSessionsOnlyForANativeHarness(t *testing.T) {
+	prime := nativeRecord("/work")
+	hooked := nativeRecord("/other")
+	hooked.ID, hooked.Harness = "work-2", domain.HarnessCodex
+	exited := prime
+	exited.Activity.State = domain.ActivityExited
+	noRuntime := prime
+	noRuntime.Metadata.RuntimeHandleID = ""
+	for name, tc := range map[string]struct {
+		rows                  []domain.SessionRecord
+		loads, asked, signals int
+	}{
+		"none":          {},
+		"no prime":      {rows: []domain.SessionRecord{hooked}},
+		"prime":         {rows: []domain.SessionRecord{prime}, loads: 1, asked: 1, signals: 1},
+		"mixed":         {rows: []domain.SessionRecord{hooked, prime}, loads: 1, asked: 1, signals: 1},
+		"exited prime":  {rows: []domain.SessionRecord{hooked, exited}},
+		"prime no pane": {rows: []domain.SessionRecord{hooked, noRuntime}, loads: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sessions := &countingNativeSessions{fakeSessions: fakeSessions{rows: tc.rows}}
+			agent := &nativeAgent{ok: true, snapshots: []ports.NativeSessionSnapshot{nativeSnapshot("/work")}}
+			sink := &fakeSink{}
+			observer := NewNativeSessionObserver(sessions, sink, fakeAgents{domain.HarnessPrimeAgent: agent, domain.HarnessCodex: struct{ ports.Agent }{}}, NativeSessionConfig{DataDir: "/data"})
+			if err := observer.Poll(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if sessions.loads != tc.loads || agent.calls != tc.asked || len(sink.signals) != tc.signals {
+				t.Fatalf("loads = %d, asked = %d, signals = %q; want %d, %d, %d", sessions.loads, agent.calls, events(sink.signals), tc.loads, tc.asked, tc.signals)
+			}
+			if tc.signals > 0 && sink.id != prime.ID {
+				t.Fatalf("signaled %s, want %s", sink.id, prime.ID)
+			}
+		})
+	}
+}
+
 func TestNativeSessionLeavesHookSessionsAlone(t *testing.T) {
 	snapshot := nativeSnapshot("/work")
 	tests := []struct {
@@ -319,6 +366,18 @@ func TestMatchNativeSession(t *testing.T) {
 		rec.Metadata.AgentSessionID = "gone"
 		if got, ok := matchNativeSession(rec, []ports.NativeSessionSnapshot{session("other", target, newer)}); ok {
 			t.Fatalf("match = %#v, want none", got)
+		}
+	})
+	t.Run("another launch's session is not taken", func(t *testing.T) {
+		rec := nativeRecord(target)
+		other, own := session("other", target, newer), session("own", target, older)
+		other.SessionID, other.LaunchID = "other-session", rec.Metadata.RuntimeLaunchID
+		own.SessionID, own.LaunchID = rec.ID, rec.Metadata.RuntimeLaunchID
+		if got, ok := matchNativeSession(rec, []ports.NativeSessionSnapshot{other}); ok {
+			t.Fatalf("match = %#v, want none", got)
+		}
+		if got, _ := matchNativeSession(rec, []ports.NativeSessionSnapshot{other, own}); got.AgentSessionID != "own" {
+			t.Fatalf("match = %q, want own", got.AgentSessionID)
 		}
 	})
 	t.Run("session without a workspace", func(t *testing.T) {

@@ -64,7 +64,7 @@ const query = (item: NotificationDTO) => ({
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
 vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate, useParams: () => ({}) }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate, useParams: () => ({}), useSearch: () => ({}) }));
 vi.mock("../hooks/useNotificationsQuery", () => ({
 	useNotificationsQuery: (_status: NotificationListStatus) => query(local),
 	useMarkAllNotificationsReadMutation: () => ({ isPending: false, mutateAsync: mocks.markLocal }),
@@ -98,6 +98,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		loadedSessionHostIds: remoteSessionsReady ? ["host-a", "host-b"] : ["host-b"], refetch: vi.fn(),
 	}),
 	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	cloudSessionsQueryKey: ["cloud-sessions"],
+	cachedRemoteWorkspaces: () => undefined,
 }));
 vi.mock("../hooks/useCloudNotifications", () => ({
 	useCloudNotifications: () => ({ data: { items: [], unreadCount: 0 }, unreadCount: 0, isLoading: false, markAllRead: vi.fn() }),
@@ -149,6 +152,7 @@ it("combines unread counts while keeping equal notification and session IDs tied
 	expect(mocks.navigate).toHaveBeenCalledWith({
 		to: "/host/$hostId/project/$projectId/session/$sessionId",
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "same-session" },
+		state: { inputNotification: { sessionId: "remote:host-b:same-session", nonce: expect.any(String) } },
 	});
 
 	await user.click(screen.getByRole("button", { name: "3 unread notifications" }));
@@ -271,7 +275,7 @@ it("still offers older notifications from a host when every loaded row is hidden
 	await userEvent.click(screen.getByRole("button", { name: "Notifications" }));
 
 	expect(await screen.findByRole("button", { name: "Load earlier from Host A" })).toBeInTheDocument();
-	expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+	expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 });
 
 it("drops older pages when polling moves the first-page cursor", async () => {
@@ -357,6 +361,7 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 	expect(mocks.navigate).toHaveBeenCalledWith({
 		to: "/host/$hostId/project/$projectId/session/$sessionId",
 		params: { hostId: "host-b", projectId: "same-project", sessionId: "new-session" },
+		state: { inputNotification: { sessionId: "remote:host-b:new-session", nonce: expect.any(String) } },
 	});
 });
 

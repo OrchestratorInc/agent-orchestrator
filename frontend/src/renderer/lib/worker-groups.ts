@@ -92,7 +92,8 @@ export function classifyWorker(child: OrchestratorChildView): ClassifiedWorker {
 		return { ...base, group: "ready", glyph: "ready", urgency: 0 };
 	}
 	if (open.length > 0) return { ...base, group: "in_review", glyph: "review", urgency: 0 };
-	if (child.prs.length > 0 || child.status === "merged") return { ...base, group: "done", glyph: "merged", urgency: 0 };
+	const merged = child.status === "merged" || child.prs.some((pr) => pr.state === "merged");
+	if (merged || child.prs.length > 0) return { ...base, group: "done", glyph: merged ? "merged" : "ended", urgency: 0 };
 	return { ...base, group: "idle", glyph: "idle", urgency: 0 };
 }
 
@@ -112,7 +113,7 @@ export function workerFiltersActive(filters: WorkerFilters): boolean {
 }
 
 /** Every repository the workers' pull requests are on, as owner/name. */
-export function workerRepositories(children: readonly OrchestratorChildView[]): string[] {
+export function workerRepositories(children: readonly Pick<OrchestratorChildView, "prs">[]): string[] {
 	const repositories = new Set<string>();
 	for (const child of children) {
 		for (const pr of child.prs) {
@@ -153,6 +154,11 @@ function compareWorkers(sort: WorkerSort) {
 		if (sort === "urgency" && a.urgency !== b.urgency) return b.urgency - a.urgency;
 		return Date.parse(b.since) - Date.parse(a.since) || a.child.id.localeCompare(b.child.id);
 	};
+}
+
+/** One flat list in the chosen order. */
+export function sortWorkers(workers: readonly ClassifiedWorker[], sort: WorkerSort): ClassifiedWorker[] {
+	return [...workers].sort(compareWorkers(sort));
 }
 
 export type WorkerGroup = { id: WorkerGroupId; workers: ClassifiedWorker[] };

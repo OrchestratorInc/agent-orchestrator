@@ -45,8 +45,10 @@ type ProjectMoveStatus struct {
 	// Intake is "moved" when issue intake now runs there, "failed" when it
 	// could not be handed over, and empty when it was off.
 	Intake string `json:"intake,omitempty" enum:"moved,failed"`
-	Error  string `json:"error,omitempty"`
-	Code   string `json:"code,omitempty"`
+	// Warnings list what did not carry over with a session that moved.
+	Warnings []string `json:"warnings,omitempty"`
+	Error    string   `json:"error,omitempty"`
+	Code     string   `json:"code,omitempty"`
 }
 
 type projectMoveRun struct {
@@ -166,7 +168,9 @@ func runProjectMove(ctx context.Context, s projectMoveSource, intakes ProjectInt
 				Destination: in.Destination, ProjectID: in.ProjectID, TransferID: newTransferID(),
 				StopTurn: !caller, AfterTurn: caller,
 			}, move)
-			if st := move.get(); st.State != "done" {
+			st := move.get()
+			run.set(func(project *ProjectMoveStatus) { project.Warnings = append(project.Warnings, st.Warnings...) })
+			if st.State != "done" {
 				restore()
 				title := cmp.Or(sess.DisplayName, string(sess.ID))
 				fail(st.Code, "Moved "+strconv.Itoa(len(moved))+" of "+strconv.Itoa(total)+", then stopped: \""+title+"\" did not move: "+st.Error)

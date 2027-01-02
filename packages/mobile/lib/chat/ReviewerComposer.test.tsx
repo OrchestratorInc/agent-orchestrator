@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
-const { paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) } }));
+const { paste, platform } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, platform: { OS: "android" } }));
 vi.mock("react-native", () => ({
-	Platform: { OS: "android" },
+	Platform: platform,
 	ActivityIndicator: "ActivityIndicator", Image: "Image", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 }));
@@ -28,6 +28,7 @@ vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 import { launchImageLibraryAsync } from "expo-image-picker";
 import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
 import { HardwareReturn } from "./HardwareReturn";
+import { imageReceiptCases } from "./imageReceiptCases";
 import { ReviewerComposer } from "./ReviewerComposer";
 
 const props = () => ({
@@ -100,6 +101,23 @@ it("sends on hardware Return and gives the field focus back once the send lands"
 	expect(renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props.value).toBe("");
 });
 
+it.each(["button", "keyboard"] as const)("sends what was typed, not the iOS inline prediction the field drops as it blurs (%s)", async (from) => {
+	platform.OS = "ios";
+	const p = { ...props(), attachmentKey: "reviewer.host.prediction" };
+	const field = () => renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props;
+	const native = { focus: vi.fn(), isFocused: () => true, blur: () => setTimeout(() => act(() => { field().onChangeText("Is there a way for it "); field().onBlur(); }), 0) };
+	await act(async () => { renderer = create(<ReviewerComposer {...p} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+	act(() => field().onChangeText("Is there a way for it to"));
+	await act(async () => {
+		if (from === "button") renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props.onPress();
+		else renderer.root.findByType(HardwareReturn).props.onReturn(noModifiers);
+	});
+	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+	platform.OS = "android";
+	expect(p.onSend).toHaveBeenCalledExactlyOnceWith("Is there a way for it", [], []);
+	expect(field().value).toBe("");
+});
+
 it("keeps hardware Return on while the reviewer works, and ignores it there", async () => {
 	const p = { ...props(), busy: true };
 	const focus = vi.fn();
@@ -118,4 +136,69 @@ it("keeps hardware Return on while the reviewer works, and ignores it there", as
 it("turns hardware Return off only when the field cannot be edited", async () => {
 	await act(async () => { renderer = create(<ReviewerComposer {...props()} stopped />); });
 	expect(renderer.root.findByType(HardwareReturn).props.enabled).toBe(false);
+});
+
+it("retries clearing a delivered reply without resending or clearing newer text", async () => {
+	const p = { ...props(), attachmentKey: "reviewer.host.cleanup" };
+	vi.mocked(p.onAcknowledgeSend).mockRejectedValueOnce(new Error("Cannot clear the saved reply"));
+	const completedRetry = { id: "delivered", draftText: "Compare" };
+	await act(async () => { renderer = create(<ReviewerComposer {...p} completedRetry={completedRetry} />); });
+	const field = () => renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props;
+	act(() => field().onChangeText("Compare"));
+	expect(p.onAcknowledgeSend).toHaveBeenCalledOnce();
+	await act(async () => renderer.root.findByProps({ accessibilityLabel: "Retry clearing the saved reply" }).props.onPress());
+	expect(p.onAcknowledgeSend).toHaveBeenNthCalledWith(2, "delivered");
+	await act(async () => renderer.update(<ReviewerComposer {...p} />));
+	expect(field().value).toBe("Compare");
+	expect(p.onSend).not.toHaveBeenCalled();
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Retry clearing the saved reply" })).toHaveLength(0);
+});
+
+it("shows a provider image before encoding, gates Send and retains the same tile through failed delivery and retry", async () => {
+	let selection!: (event: object) => void;
+	const remove = vi.fn();
+	vi.stubGlobal("expo", { modules: { ExponentImagePicker: {
+		addListener: (_: string, handler: typeof selection) => { selection = handler; return { remove }; },
+	} } });
+	try {
+		let finish!: (value: unknown) => void;
+		vi.mocked(launchImageLibraryAsync).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }) as never);
+		let fail!: (cause: Error) => void;
+		const onSend = vi.fn(async () => "sent").mockImplementationOnce(() => new Promise<string>((_, reject) => { fail = reject; }));
+		await act(async () => { renderer = create(<ReviewerComposer {...props()} attachmentKey="reviewer.test.hold" onSend={onSend} />); });
+		act(() => renderer.root.findByType(ChatAttachmentMenu).props.onChoosePhoto());
+		const { localSelectionToken: token } = vi.mocked(launchImageLibraryAsync).mock.calls[0][0] as { localSelectionToken: string };
+		await act(async () => selection({ token, count: 1, index: 0, thumbnail: "data:image/jpeg;base64,YQ==", mimeType: "image/png" }));
+		const send = () => renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props.onPress();
+		const tile = () => renderer.root.findAll((node) => !!node.props.recyclingKey)[0];
+		const key = tile().props.recyclingKey;
+		expect(tile().props.source.uri).toBe("data:image/jpeg;base64,YQ==");
+		act(() => { send(); });
+		expect(onSend).not.toHaveBeenCalled();
+		await act(async () => finish({ canceled: false, assets: [{ uri: "file:///x.png", mimeType: "image/png", base64: "/9j/4AAQSkZJRgAB" }] }));
+		expect(remove).toHaveBeenCalledOnce();
+		act(() => { send(); });
+		expect(onSend).toHaveBeenCalledExactlyOnceWith("", [{ mimeType: "image/jpeg", data: "/9j/4AAQSkZJRgAB" }], []);
+		expect(tile().props.recyclingKey).toBe(key);
+		await act(async () => fail(Error("offline")));
+		expect(tile().props.recyclingKey).toBe(key);
+		await act(async () => send());
+		expect(onSend).toHaveBeenCalledTimes(2);
+		expect(tile()).toBeUndefined();
+	} finally { vi.unstubAllGlobals(); }
+});
+
+imageReceiptCases(true, (_host, key) => {
+	const p = { ...props(), attachmentKey: key };
+	let mounted = false;
+	return {
+		...p, renderer: () => renderer,
+		field: () => renderer.root.findByProps({ accessibilityLabel: "Reply to reviewer" }).props,
+		render(completedRetry) {
+			const composer = <ReviewerComposer {...p} completedRetry={completedRetry} />;
+			if (mounted) renderer.update(composer);
+			else renderer = create(composer);
+			mounted = true;
+		},
+	};
 });

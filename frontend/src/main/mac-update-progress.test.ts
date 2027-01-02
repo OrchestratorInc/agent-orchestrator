@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { acknowledgeMacUpdateRestart, startMacUpdateProgress } from "./mac-update-progress";
+import { acknowledgeMacUpdateRestart, hasInFlightMacUpdateRestart, isShipItActivelyInstalling, startMacUpdateProgress } from "./mac-update-progress";
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn }));
@@ -35,6 +35,8 @@ async function attemptPath() {
 
 it("copies signed bytes outside the app and waits for its detached window before handing off", async () => {
 	const progress = await start();
+	const active = JSON.parse(await readFile(path.join(root, "update-restart", "active.json"), "utf8"));
+	expect(typeof active.startedAt).toBe("number");
 	const attempt = await attemptPath();
 	expect(spawn).toHaveBeenCalledWith(path.join(attempt, "ao-update-progress"), [attempt], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
 	expect(await readFile(path.join(attempt, "ao-update-progress"), "utf8")).toBe("signed executable bytes");
@@ -70,4 +72,35 @@ it("ignores old, future and malformed attempts without preventing app startup", 
 	expect(await acknowledgeMacUpdateRestart(options)).toBe(false);
 	await writeFile(path.join(root, "update-restart", "active.json"), 'broken');
 	expect(await acknowledgeMacUpdateRestart(options)).toBe(false);
+});
+
+it("detects an in-flight macOS update restart while ShipIt is installing and clears once settled or updated", async () => {
+	await start();
+	const active = JSON.parse(await readFile(path.join(root, "update-restart", "active.json"), "utf8"));
+	const shipItLog = path.join(root, "ShipIt_stderr.log");
+	const pad = (n: number, len = 2) => String(n).padStart(len, "0");
+	const fmt = (d: Date) =>
+		`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+	const base = { stateDir: root, appPath, version: "1.0.0", pid: process.pid + 1, shipItLogPath: shipItLog, now: active.startedAt + 5_000 };
+
+	// Recent attempt without ShipIt log yet stays protected within the 60s window.
+	expect(await hasInFlightMacUpdateRestart(base)).toBe(true);
+	expect(await hasInFlightMacUpdateRestart({ ...base, now: active.startedAt + 61_000 })).toBe(false);
+
+	// Active ShipIt copy extends protection even past 60s, and stops as soon as ShipIt quits.
+	const beginLine = `${fmt(new Date(active.startedAt + 1_000))} ShipIt[44:1] Beginning installation\n`;
+	await writeFile(shipItLog, beginLine);
+	expect(isShipItActivelyInstalling(beginLine, active.startedAt)).toBe(true);
+	expect(await hasInFlightMacUpdateRestart({ ...base, now: active.startedAt + 90_000 })).toBe(true);
+
+	const quitLog = `${beginLine}${fmt(new Date(active.startedAt + 4_000))} ShipIt[44:1] Installation cancelled: App Still Running Error\n${fmt(new Date(active.startedAt + 4_010))} ShipIt[44:1] ShipIt quitting\n`;
+	await writeFile(shipItLog, quitLog);
+	expect(isShipItActivelyInstalling(quitLog, active.startedAt)).toBe(false);
+	expect(await hasInFlightMacUpdateRestart(base)).toBe(false);
+
+	// Running the updated target version or an already-acknowledged attempt is never treated as in-flight.
+	await writeFile(shipItLog, beginLine);
+	expect(await hasInFlightMacUpdateRestart({ ...base, version: "2.0.0" })).toBe(false);
+	expect(await acknowledgeMacUpdateRestart({ stateDir: root, appPath, version: "2.0.0", pid: process.pid + 1 })).toBe(true);
+	expect(await hasInFlightMacUpdateRestart(base)).toBe(false);
 });

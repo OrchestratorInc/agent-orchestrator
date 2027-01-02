@@ -3,10 +3,12 @@ package chat
 import (
 	"cmp"
 	"context"
+	"os"
 	"sort"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -22,6 +24,9 @@ type artifactStamp struct {
 func snapshotArtifacts(ctx context.Context, dir string) (map[string]artifactStamp, bool) {
 	if dir == "" {
 		return nil, false
+	}
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return map[string]artifactStamp{}, true
 	}
 	files, err := sessionartifacts.List(ctx, dir)
 	if err != nil {
@@ -66,6 +71,31 @@ func (s *Service) sessionArtifactDir(ctx context.Context, id domain.SessionID) s
 	return cmp.Or(record.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id))
 }
 
+func artifactDirIsEmpty(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return err == nil && len(entries) == 0
+}
+
+func (c *Controller) tryFastEmptyArtifactBaseline() bool {
+	c.mu.Lock()
+	fresh := c.freshEmptyArtifacts
+	c.freshEmptyArtifacts = false
+	c.mu.Unlock()
+	if !fresh || c.artifactDir == "" || !artifactDirIsEmpty(c.artifactDir) {
+		return false
+	}
+	c.mu.Lock()
+	c.openArtifactTurnLocked(map[string]artifactStamp{})
+	c.mu.Unlock()
+	return true
+}
+
 // captureArtifactBaseline records the artifact directory as a turn starts, so
 // its end can tell which files the turn wrote, whatever wrote them: a provider
 // edit tool, a shell command, or `ao artifact add`. replace false keeps a
@@ -85,10 +115,23 @@ func (c *Controller) captureArtifactBaseline(ctx context.Context, replace bool) 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !ok {
-		c.artifactBaseline = nil
+		c.dropArtifactTurnLocked()
 		return
 	}
-	c.artifactBaseline = stamps
+	c.openArtifactTurnLocked(stamps)
+}
+
+func (c *Controller) openArtifactTurnLocked(baseline map[string]artifactStamp) {
+	c.dropArtifactTurnLocked()
+	c.artifactBaseline = baseline
+	if c.artifactTurns != nil {
+		c.artifactTurn = c.artifactTurns.begin(&artifactTurn{})
+	}
+}
+
+func (c *Controller) dropArtifactTurnLocked() {
+	c.artifactTurns.end(c.artifactTurn)
+	c.artifactBaseline, c.artifactTurn = nil, nil
 }
 
 // recordTurnArtifacts stores, on the turn that just ended, the artifact files
@@ -96,9 +139,10 @@ func (c *Controller) captureArtifactBaseline(ctx context.Context, replace bool) 
 // daemon restart in between) records nothing rather than guessing.
 func (c *Controller) recordTurnArtifacts(ctx context.Context, providerTurnID string) error {
 	c.mu.Lock()
-	before := c.artifactBaseline
-	c.artifactBaseline = nil
+	before, turn := c.artifactBaseline, c.artifactTurn
+	c.artifactBaseline, c.artifactTurn = nil, nil
 	c.mu.Unlock()
+	defer c.artifactTurns.end(turn)
 	if before == nil || providerTurnID == "" {
 		return nil
 	}
@@ -110,6 +154,12 @@ func (c *Controller) recordTurnArtifacts(ctx context.Context, providerTurnID str
 	if len(changes) == 0 {
 		return nil
 	}
-	_, err := c.store.SetTurnArtifacts(ctx, c.conversation.ID, providerTurnID, changes)
-	return err
+	save := func(ctx context.Context, files []domain.ConversationTurnArtifact) error {
+		_, err := c.store.SetTurnArtifacts(ctx, c.conversation.ID, providerTurnID, files)
+		return err
+	}
+	if turn == nil {
+		return save(ctx, changes)
+	}
+	return c.artifactTurns.record(ctx, turn, changes, save)
 }

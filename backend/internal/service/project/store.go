@@ -18,6 +18,8 @@ type Store interface {
 	ListWorkspaceRepos(ctx context.Context, projectID string) ([]domain.WorkspaceRepoRecord, error)
 	UpdateProjectSettings(ctx context.Context, id string, displayName string, config domain.ProjectConfig) (bool, error)
 	SetProjectPermissions(ctx context.Context, id string, permissions domain.PermissionMode) (domain.ProjectRecord, bool, error)
+	SetProjectReviews(ctx context.Context, id string, reviewer *domain.ReviewerConfig, ask bool, prURLs []string, now time.Time) (domain.ProjectRecord, bool, error)
+	HasWorkerReviewerPermissions(ctx context.Context, id domain.ProjectID, prURLs []string) (bool, error)
 	SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules *string) (domain.ProjectRecord, bool, error)
 	ArchiveProject(ctx context.Context, id string, at time.Time) (bool, error)
 	OwnProjectRoot(ctx context.Context, change domain.OwnedRootChange) error
@@ -26,6 +28,10 @@ type Store interface {
 	UpdateWorkspaceRepoSetup(ctx context.Context, projectID, name string, setup domain.WorkspaceRepoSetup) (bool, error)
 	ReplaceProjectConfig(ctx context.Context, id string, config domain.ProjectConfig) (bool, error)
 	ReplaceProjectConfigAt(ctx context.Context, id, baseRevision string, config domain.ProjectConfig) (bool, error)
-	SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity) (bool, error)
+	SetProjectIdentity(ctx context.Context, id string, edit domain.OrchestratorIdentityEdit) (bool, error)
 	EnsureProjectOrchestratorID(ctx context.Context, id string) (string, error)
+	ListRepositoryRenames(ctx context.Context) ([]domain.RepositoryRename, error)
+	AddMoveCloneFolder(ctx context.Context, path string, at time.Time) error
+	RemoveMoveCloneFolder(ctx context.Context, path string) error
+	ListMoveCloneFolders(ctx context.Context) ([]string, error)
 }

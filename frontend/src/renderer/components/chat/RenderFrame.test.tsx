@@ -3,11 +3,14 @@ import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within }
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setApiBaseUrl } from "../../lib/api-client";
+import { useWorkspaceSession } from "../../hooks/useWorkspaceQuery";
+import { setApiBaseUrl, setApiDaemonStatus } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { connectHost, disconnectHost } from "../../lib/host-clients";
 import { useUiStore } from "../../stores/ui-store";
 import type { ConversationActivity } from "../../types/conversation";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
+import { SessionArtifactsView } from "../SessionArtifactsView";
 import { TooltipProvider } from "../ui/tooltip";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ActivityRow } from "./ChatTimelineItems";
@@ -50,7 +53,7 @@ vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 });
 
 function render(ui: ReactElement) {
-	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
+	return rtlRender(<QueryClientProvider client={new QueryClient()}><TooltipProvider>{ui}</TooltipProvider></QueryClientProvider>);
 }
 
 function renderActivity(height = 300, heights?: Array<[number, number]>): ConversationActivity {
@@ -180,12 +183,15 @@ describe("render activity", () => {
 			vi.spyOn(aoBridge.remotes, "previewUrl")
 				.mockResolvedValueOnce(`${renderOrigin}/r1`)
 				.mockReturnValueOnce(new Promise((resolve) => (resolveNext = resolve)));
+			const client = new QueryClient();
 			const chat = (baseUrl: string) => (
-				<TooltipProvider>
-					<ChatImageSourceProvider sessionId="proj-1" assetBaseUrl={baseUrl} remoteHost hostId="h_box">
-						<ActivityRow activity={renderActivity()} />
-					</ChatImageSourceProvider>
-				</TooltipProvider>
+				<QueryClientProvider client={client}>
+					<TooltipProvider>
+						<ChatImageSourceProvider sessionId="proj-1" assetBaseUrl={baseUrl} remoteHost hostId="h_box">
+							<ActivityRow activity={renderActivity()} />
+						</ChatImageSourceProvider>
+					</TooltipProvider>
+				</QueryClientProvider>
 			);
 			const { rerender } = rtlRender(chat("http://127.0.0.1:4000/tok123"));
 			await waitFor(() => expect(frame().getAttribute("src")).toContain(renderOrigin));
@@ -845,7 +851,7 @@ describe("artifact activity", () => {
 	const sessionArtifact = (path: string): SessionArtifact => ({ kind: "html", name: "Q3 (final).html", path, previewUrl, inlineUrl, size: 9, updatedAt: "2026-10-08T10:00:00Z" });
 	// What a local session lists for the row's file.
 	const listed = [sessionArtifact("q3/Q3 (final).html")];
-	const openButton = () => screen.getByRole("button", { name: "Artifact Q3 (final).html" });
+	const openButton = () => screen.getByRole("button", { name: "Artifact Q3 (final) Page" });
 
 	function renderArtifact(artifacts: SessionArtifact[] | undefined = listed, hostId?: string) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -869,7 +875,7 @@ describe("artifact activity", () => {
 		expect(document.querySelector("iframe")).toBeNull();
 		const row = screen.getByTestId("reported-artifact-row");
 		expect(row).toHaveTextContent("Artifact");
-		expect(row).toHaveTextContent("Q3 (final).html");
+		expect(row).toHaveTextContent("Q3 (final)");
 	});
 
 	it("opens the artifact in the Artifacts tab from the row", async () => {
@@ -917,7 +923,7 @@ describe("artifact activity", () => {
 	it("mutes a row whose file the session does not list, and says why instead of offering a dead click", () => {
 		renderArtifact([sessionArtifact("other.html")]);
 		const row = screen.getByTestId("reported-artifact-row");
-		expect(row).toHaveTextContent("Q3 (final).html");
+		expect(row).toHaveTextContent("Q3 (final)");
 		expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
 		expect(row).toHaveAttribute("title", "This page is no longer in the session's artifacts.");
 		expect(screen.queryByRole("button")).toBeNull();
@@ -934,7 +940,7 @@ describe("artifact activity", () => {
 			</QueryClientProvider>,
 		);
 		const row = screen.getByTestId("reported-artifact-row");
-		expect(row).toHaveTextContent("Q3 (final).html");
+		expect(row).toHaveTextContent("Q3 (final)");
 		expect(row).not.toHaveTextContent("This page is no longer in the session's artifacts.");
 		expect(row).not.toHaveAttribute("title");
 		expect(screen.queryByRole("button")).toBeNull();
@@ -1136,6 +1142,19 @@ describe("InlineMedia", () => {
 		expect(screen.getByRole("img", { name: "Thin" }).style.width).toBe("0.384px");
 	});
 
+	it("releases the recorded box when a JPEG decodes in the opposite orientation", () => {
+		render(<ActivityRow activity={mediaActivity({ mimeType: "image/jpeg", width: 300, height: 900 })} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		expect(img.style.width).toBe("128px");
+		expect(img.style.aspectRatio).toBe("300 / 900");
+
+		Object.defineProperties(img, { naturalWidth: { value: 900 }, naturalHeight: { value: 300 } });
+		fireEvent.load(img);
+		expect(img.style.width).toBe("");
+		expect(img.style.aspectRatio).toBe("");
+		expect(img).toHaveClass("h-auto", "max-h-96", "max-w-full");
+	});
+
 	it("replaces a photo that fails to load with an error and a retry", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={mediaActivity()} />);
@@ -1175,6 +1194,28 @@ describe("InlineMedia", () => {
 		}
 	});
 
+	it("holds a sized video's frame before it loads and loads a small local one whole", () => {
+		render(<ActivityRow activity={mediaActivity({ id: "m5.mp4", kind: "video", mimeType: "video/mp4", title: "Small", bytes: 360_000, width: 1280, height: 800, path: "/api/v1/sessions/proj-1/media/m5.mp4" })} />);
+		const small = screen.getByLabelText("Small") as HTMLVideoElement;
+		// Its own 16:10 shape, not the element's 300x150 default.
+		expect(small.style.getPropertyValue("--video-aspect-ratio")).toBe("1280 / 800");
+		expect(small).toHaveClass("aspect-(--video-aspect-ratio)");
+		expect(small.getAttribute("preload")).toBe("auto");
+
+		render(<ActivityRow activity={mediaActivity({ id: "m6.mp4", kind: "video", mimeType: "video/mp4", title: "Large", bytes: 40_000_000, path: "/api/v1/sessions/proj-1/media/m6.mp4" })} />);
+		expect(screen.getByLabelText("Large")).toHaveAttribute("preload", "metadata");
+	});
+
+	it("loads local media from its own loopback host while the daemon serves [::1]", () => {
+		setApiDaemonStatus({ state: "ready", port: 3001, pid: 1, ipv6Loopback: true });
+		try {
+			render(<ActivityRow activity={mediaActivity()} />);
+			expect(screen.getByRole("img", { name: "Sidebar fix" })).toHaveAttribute("src", "http://ao-media.localhost:3001/api/v1/sessions/proj-1/media/m1.png");
+		} finally {
+			setApiDaemonStatus({ state: "stopped" });
+		}
+	});
+
 	it("shows a fallback message when a remote host is disconnected", () => {
 		render(
 			<ChatImageSourceProvider sessionId="proj-1" remoteHost hostId="h_box">
@@ -1182,5 +1223,142 @@ describe("InlineMedia", () => {
 			</ChatImageSourceProvider>,
 		);
 		expect(screen.getByText(/Open this session on its host to see the media/i)).toBeInTheDocument();
+	});
+});
+
+describe("saving to artifacts with the session's Artifacts tab open", () => {
+	const files = new Map<string, string[]>();
+	let saved = 0;
+
+	const saveRow = (kind: "image" | "document", sessionId = "proj-1"): ConversationActivity => ({
+		kind: "activity",
+		id: `act-${kind}`,
+		sequence: 1,
+		revision: 0,
+		activityKind: "system",
+		status: "completed",
+		summary: kind,
+		createdAt: "2026-10-06T10:00:00Z",
+		detail: kind === "image"
+			? { event: "media", media: { id: "m1.png", kind: "image", mimeType: "image/png", title: "Shot", bytes: 10, path: `/api/v1/sessions/${sessionId}/media/m1.png` } }
+			: { event: "render", render: { id: "r1", title: "Page", height: 300, path: `/api/v1/sessions/${sessionId}/renders/r1` } },
+	});
+
+	function ArtifactsTab({ sessionId, hostId }: { sessionId: string; hostId?: string }) {
+		const { data: session } = useWorkspaceSession(sessionId, hostId);
+		return (
+			<section aria-label={`${hostId ?? "local"} ${sessionId}`}>
+				{session ? <SessionArtifactsView session={session} hostId={hostId} /> : null}
+			</section>
+		);
+	}
+
+	function names(tab: string): string[] {
+		const panel = screen.getByRole("region", { name: tab, hidden: true });
+		const files: Record<string, string> = { Shot: "Shot.png", Page: "Page.html", Draft: "draft.md" };
+		return within(panel).queryAllByRole("listitem", { hidden: true }).flatMap((item) => (/Shot|Page|Draft/.exec(item.textContent ?? "") ?? []).map((title) => files[title]!));
+	}
+
+	beforeEach(() => {
+		files.clear();
+		saved = 0;
+		useUiStore.setState({ inspectorSessions: {} });
+		vi.stubGlobal("IntersectionObserver", class {
+			constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+			observe() { this.callback([{ isIntersecting: true }]); }
+			disconnect() {}
+		});
+		setApiBaseUrl("http://127.0.0.1:3001");
+		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const request = new Request(input, init);
+			const { origin, pathname } = new URL(request.url);
+			const host = origin.endsWith(":4000") ? "remote" : "local";
+			const save = /\/sessions\/([^/]+)\/(media|renders)\/[^/]+\/artifact$/.exec(pathname);
+			if (save) {
+				const key = `${host} ${save[1]}`;
+				const name = save[2] === "media" ? "Shot.png" : "Page.html";
+				if (!files.get(key)?.includes(name)) files.set(key, [...(files.get(key) ?? []), name]);
+				saved += 1;
+				return Response.json({ path: name, name }, { status: 201 });
+			}
+			if (pathname.endsWith("/api/v1/projects")) return Response.json({ projects: [{ id: "proj", name: "Project", kind: "single_repo", path: "/repo" }] });
+			if (pathname.endsWith("/api/v1/sessions")) {
+				return Response.json({
+					sessions: ["proj-1", "proj-2"].map((id) => ({
+						id,
+						projectId: "proj",
+						kind: "worker",
+						status: "idle",
+						prs: [],
+						artifactFiles: (files.get(`${host} ${id}`) ?? []).map((name) => ({ kind: "file", name, path: name, size: 10, updatedAt: "2026-10-06T10:00:00Z" })),
+					})),
+				});
+			}
+			return Response.json({}, { status: 404 });
+		}));
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+		setApiBaseUrl(null);
+		useUiStore.getState().clearGlobalToast();
+	});
+
+	async function saveOpened(kind: "image" | "document", user: ReturnType<typeof userEvent.setup>) {
+		await user.click(screen.getByRole("button", { name: kind === "image" ? "Open image: Shot" : "Expand page" }));
+		const dialog = await screen.findByRole("dialog");
+		const before = saved;
+		await user.click(within(dialog).getByRole("button", { name: "Save as artifact" }));
+		await waitFor(() => expect(saved).toBe(before + 1));
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save as artifact" })).toBeEnabled());
+	}
+
+	it.each([["image", "Shot.png"], ["document", "Page.html"]] as const)("lists a saved %s at once, once, and only in its session", async (kind, name) => {
+		files.set("local proj-1", ["draft.md"]);
+		files.set("local proj-2", ["draft.md"]);
+		const user = userEvent.setup();
+		render(
+			<>
+				<ActivityRow activity={saveRow(kind)} />
+				<ArtifactsTab sessionId="proj-1" />
+				<ArtifactsTab sessionId="proj-2" />
+			</>,
+		);
+		await waitFor(() => expect(names("local proj-1")).toEqual(["draft.md"]));
+
+		await saveOpened(kind, user);
+		await waitFor(() => expect(names("local proj-1").sort()).toEqual([name, "draft.md"].sort()));
+		await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save as artifact" }));
+		await waitFor(() => expect(saved).toBe(2));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+		expect(names("local proj-1").sort()).toEqual([name, "draft.md"].sort());
+		expect(names("local proj-2")).toEqual(["draft.md"]);
+	});
+
+	it("lists an image saved on a remote host in that host's session, not in this computer's of the same ID", async () => {
+		vi.spyOn(aoBridge.remotes, "connect").mockResolvedValue({ hostId: "h_box", url: "http://box.test", base: "http://127.0.0.1:4000/tok", label: "Box" } as never);
+		vi.spyOn(aoBridge.remotes, "disconnect").mockResolvedValue(undefined as never);
+		await connectHost("http://box.test", "h_box");
+		files.set("local proj-1", ["draft.md"]);
+		files.set("remote proj-1", ["draft.md"]);
+		const user = userEvent.setup();
+		try {
+			render(
+				<>
+					<ChatImageSourceProvider sessionId="proj-1" assetBaseUrl="http://127.0.0.1:4000/tok" remoteHost hostId="h_box">
+						<ActivityRow activity={saveRow("image")} />
+					</ChatImageSourceProvider>
+					<ArtifactsTab sessionId="proj-1" hostId="h_box" />
+					<ArtifactsTab sessionId="proj-1" />
+				</>,
+			);
+			await waitFor(() => expect(names("h_box proj-1")).toEqual(["draft.md"]));
+
+			await saveOpened("image", user);
+			await waitFor(() => expect(names("h_box proj-1").sort()).toEqual(["Shot.png", "draft.md"]));
+			expect(names("local proj-1")).toEqual(["draft.md"]);
+		} finally {
+			await disconnectHost("h_box");
+		}
 	});
 });

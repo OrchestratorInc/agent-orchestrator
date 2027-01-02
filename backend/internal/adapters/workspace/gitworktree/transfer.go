@@ -137,20 +137,21 @@ func gitSaid(out []byte) string {
 	return text
 }
 
-// CheckTransfer refuses a worktree whose work a move cannot carry.
-func (w *Workspace) CheckTransfer(ctx context.Context, info ports.WorkspaceInfo) error {
+// CheckTransfer refuses a worktree a move cannot carry and names its checked-out branch.
+func (w *Workspace) CheckTransfer(ctx context.Context, info ports.WorkspaceInfo) (string, error) {
 	path, err := w.validateManagedPath(info.Path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := w.checkMovable(ctx, path); err != nil {
-		return err
+		return "", err
 	}
-	out, err := w.run(ctx, w.binary, "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err != nil || strings.TrimSpace(string(out)) != info.Branch {
-		return errors.Errorf("%w: %s", ports.ErrDetachedHead, info.Branch)
+	out, err := w.run(ctx, w.binary, "-C", path, "symbolic-ref", "--quiet", "HEAD")
+	branch, onBranch := strings.CutPrefix(strings.TrimSpace(string(out)), "refs/heads/")
+	if err != nil || !onBranch || branch == "" {
+		return "", ports.ErrDetachedHead
 	}
-	return nil
+	return branch, nil
 }
 
 // BundleTransfer writes to bundlePath what origin may not have of the
@@ -166,8 +167,10 @@ func (w *Workspace) BundleTransfer(ctx context.Context, info ports.WorkspaceInfo
 	if !strings.HasPrefix(remotePreservedRef, "refs/ao/preserved/") {
 		return "", false, false, errors.Errorf("gitworktree: invalid preserved ref %q", remotePreservedRef)
 	}
-	if err := w.CheckTransfer(ctx, info); err != nil {
+	if branch, err := w.CheckTransfer(ctx, info); err != nil {
 		return "", false, false, err
+	} else if branch != info.Branch {
+		return "", false, false, errors.Errorf("gitworktree: the folder switched from %s to %s during the move", info.Branch, branch)
 	}
 	if head, err = w.revParse(ctx, path, "HEAD"); err != nil {
 		return "", false, false, err

@@ -1,6 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { aoBridge } from "./bridge";
+import { isLocalOnly } from "./local-only";
 import { noteCloudSession } from "./cloud-telemetry";
+import { forgetSidebarSnapshots, keepOnlySidebarSnapshot, resumeSidebarSnapshots } from "./sidebar-snapshot";
 import type { CloudAccount } from "../../shared/cloud-account";
 
 export type { CloudAccount };
@@ -18,12 +20,12 @@ export interface UseCloudSessionResult {
 // The WorkOS AuthKit client id is public configuration (it appears in every
 // sign-in URL), so a baked default keeps sign-in working without build-time
 // setup; VITE_WORKOS_CLIENT_ID overrides it per build when needed.
-const DEFAULT_WORKOS_CLIENT_ID = "client_01KZ3VRKC374HS91XGRDPT3671";
+const DEFAULT_WORKOS_CLIENT_ID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
 
 export function isCloudSignInConfigured(
   clientId = import.meta.env.VITE_WORKOS_CLIENT_ID ?? DEFAULT_WORKOS_CLIENT_ID,
 ): boolean {
-  return Boolean(clientId?.trim());
+  return Boolean(clientId?.trim()) && !isLocalOnly();
 }
 
 // One store for the whole renderer. Many components read the session at once
@@ -137,6 +139,8 @@ function subscribe(listener: () => void): () => void {
       // A change that brings a new signed-in user is a completed sign-in;
       // token refreshes re-send the same user and are not counted.
       noteCloudSession(s, false);
+      // Main signed the account out by itself, such as after a revoked sign-in.
+      if (!s && snapshot.session) keepOnlySidebarSnapshot(undefined);
       publishChange(s);
     });
   }
@@ -150,6 +154,29 @@ function subscribe(listener: () => void): () => void {
 
 const getSnapshot = () => snapshot;
 
+/** Aborts once `accountId` is no longer the signed-in account, also after the caller unmounts. */
+export function watchSignedInAccount(accountId: string): { signal: AbortSignal; stop: () => void } {
+  const controller = new AbortController();
+  const check = () => {
+    if (snapshot.session?.user.id !== accountId) controller.abort();
+  };
+  const stop = subscribe(check);
+  check();
+  return { signal: controller.signal, stop };
+}
+
+async function signOut(): Promise<void> {
+  const startedAt = changes;
+  // A close right after main signed out would otherwise leave the account's sidebar on disk.
+  forgetSidebarSnapshots();
+  try {
+    await aoBridge.cloud.signOut();
+    if (startedAt === changes) publishChange(null);
+  } finally {
+    resumeSidebarSnapshots();
+  }
+}
+
 export function useCloudSession(): UseCloudSessionResult {
   const configured = isCloudSignInConfigured();
   const { session, status } = useSyncExternalStore(subscribe, getSnapshot);
@@ -160,11 +187,6 @@ export function useCloudSession(): UseCloudSessionResult {
 
   const signIn = () => {
     void aoBridge.cloud.signIn();
-  };
-
-  const signOut = async () => {
-    await aoBridge.cloud.signOut();
-    publishChange(null);
   };
 
   return { configured, session, status, signIn, signOut };

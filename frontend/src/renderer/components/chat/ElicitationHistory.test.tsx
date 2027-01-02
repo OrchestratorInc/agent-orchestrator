@@ -45,15 +45,7 @@ describe("ElicitationHistory", () => {
 		expect(text?.textContent).toContain("Pick one:\nA) keep\nB) delete");
 	});
 
-	it("retains the full prompt, selected option labels, and verbatim feedback", () => {
-		render(<ElicitationHistory activity={question()} />);
-		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
-		expect(screen.getByText("fix/login, fix/settings")).toBeVisible();
-		expect(screen.getByText("Keep fix/settings until I check it.\nShow me the names first.", { normalizer: (value) => value })).toBeVisible();
-		expect(screen.queryByRole("button")).not.toBeInTheDocument();
-	});
-
-	it("shows only the question and the picked answer once answered", () => {
+	it("shows the question and the picked option without the form's title, hints or Recommended tag", () => {
 		render(<ElicitationHistory activity={question({
 			detail: { inputMode: "form", message: "What should the new agent work on?", schema: { properties: {
 				question_0: { type: "string", title: "Agent task", oneOf: [
@@ -140,17 +132,24 @@ describe("ElicitationHistory", () => {
 		expect(screen.queryByText("Note")).not.toBeInTheDocument();
 	});
 
-	it("retains URL consent as a read-only record", () => {
-		render(<ElicitationHistory activity={question({
+	it.each([false, true])("retains URL consent as a read-only record (bubbles: %s)", (bubbles) => {
+		render(<BubbleReplies.Provider value={bubbles}><ElicitationHistory activity={question({
 			detail: { inputMode: "url", message: "Connect the account", url: "https://example.com/connect" },
 			inputResponse: { action: "accept" },
-		})} />);
+		})} /></BubbleReplies.Provider>);
 		expect(screen.getByText("Connect the account")).toBeVisible();
-		expect(screen.getByText("https://example.com/connect")).toBeVisible();
 		expect(screen.queryByText("Answer unavailable")).not.toBeInTheDocument();
+		if (!bubbles) {
+			expect(screen.getByText("https://example.com/connect")).toBeVisible();
+			return;
+		}
+		// The chip shows the site; the whole address, which a server chose, is its name and tooltip.
+		const link = screen.getByRole("link", { name: "https://example.com/connect" });
+		expect(link).toHaveTextContent(/^example\.com$/);
+		expect(link).toHaveAttribute("title", "https://example.com/connect");
 	});
 
-	it("draws the question as the bot's bubble and the answer as the user's in a bubbles chat", () => {
+	it("draws a bot's answered question as one card, the pick ticked and the other options dimmed", () => {
 		const { container } = render(
 			<BubbleReplies.Provider value>
 				<ElicitationHistory harness="claude-code" activity={question({
@@ -161,32 +160,42 @@ describe("ElicitationHistory", () => {
 				})} />
 			</BubbleReplies.Provider>,
 		);
-		expect(container.querySelector("[data-history-question]")).toHaveClass("chat-reply-bubble");
-		expect(container.querySelector("[data-history-answer] .cursor-chat-human-message")).toHaveTextContent("Skip the review for now");
-		// Both bubbles copy on hover; the question also says when it was asked.
-		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
-		expect(container.querySelector("[data-bubble-copy] [aria-label^='Sent ']")).not.toBeNull();
-		expect(container.querySelector("[data-history-answer]")!.contains(screen.getByRole("button", { name: "Copy user message" }))).toBe(true);
-		expect(screen.queryByText("Fix origin")).not.toBeInTheDocument();
+		expect(container.querySelectorAll("[data-testid=bot-question-answered]")).toHaveLength(1);
+		expect(container.querySelector("[data-history-question]")).toHaveTextContent("How should I proceed?");
+		expect(container.querySelector("[data-history-answer]")).toHaveTextContent("Skip the review for now");
+		// The option not picked stays listed, dimmed, as the card showed it.
+		expect(screen.getByText("Fix origin")).toHaveClass("text-passive");
+		expect(container.querySelectorAll("[data-history-answer]")).toHaveLength(1);
+		expect(container.querySelector(".cursor-chat-human-message")).toBeNull();
 	});
 
-	it("says a skipped question was skipped under its bubble, not in the user's bubble", () => {
+	it.each([false, true])("keeps the prompt, every pick and a written answer on the card (bubbles: %s)", (bubbles) => {
 		const { container } = render(
+			<BubbleReplies.Provider value={bubbles}>
+				<ElicitationHistory activity={question()} />
+			</BubbleReplies.Provider>,
+		);
+		expect(container.querySelectorAll("[data-testid=bot-question-answered]")).toHaveLength(1);
+		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
+		expect([...container.querySelectorAll("[data-history-answer]")].map((row) => row.querySelector(".flex-1")?.textContent)).toEqual([
+			"fix/login", "fix/settings", "Keep fix/settings until I check it.\nShow me the names first.",
+		]);
+	});
+
+	it("says on the card how a question ended without an answer", () => {
+		const { rerender } = render(
 			<BubbleReplies.Provider value>
 				<ElicitationHistory activity={question({ inputResponse: { action: "decline" } })} />
 			</BubbleReplies.Provider>,
 		);
-		expect(screen.getByText("Skipped")).toHaveClass("chat-reply-bubble");
-		expect(container.querySelector("[data-history-answer]")).toBeNull();
-	});
-
-	it("says a question that closed unanswered was not answered, in a bubble of the bot's", () => {
-		render(
+		expect(screen.getByText("Skipped")).toHaveAttribute("data-history-ending");
+		expect(document.querySelector("[data-history-answer]")).toBeNull();
+		rerender(
 			<BubbleReplies.Provider value>
 				<ElicitationHistory activity={question({ inputResponse: undefined })} />
 			</BubbleReplies.Provider>,
 		);
 		expect(screen.queryByText("Question closed")).toBeNull();
-		expect(screen.getByText("This question was not answered.")).toHaveClass("chat-reply-bubble");
+		expect(screen.getByText("This question was not answered.")).toHaveAttribute("data-history-ending");
 	});
 });

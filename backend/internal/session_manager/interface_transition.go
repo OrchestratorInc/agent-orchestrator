@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -51,6 +53,8 @@ type interfaceTransitionStore interface {
 	EnqueueSessionInterfaceTransitionMessage(context.Context, string, string, string, time.Time, ports.MessageDeliveryOptions) error
 	ListPendingSessionInterfaceTransitionMessages(context.Context, string) ([]domain.SessionInterfaceTransitionMessage, error)
 	MarkSessionInterfaceTransitionMessageDelivered(context.Context, int64, time.Time) error
+	ListSessionInterfaceTransitionsAwaitingResume(context.Context) ([]domain.SessionInterfaceTransition, error)
+	FinishSessionInterfaceTransitionResume(context.Context, string) error
 }
 
 type chatHandoffLauncher interface {
@@ -72,6 +76,8 @@ type runtimeInterrupter interface {
 type interfaceTransitionRun struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	// carriesWork is set for an orchestrator whose terminal work goes on in Chat.
+	carriesWork bool
 }
 
 // InterfaceTransitionStatus is the controller-facing view used by desktop and
@@ -101,9 +107,9 @@ func (m *Manager) InterfaceTransitionStatus(
 	}
 	target := oppositeSessionMode(rec.Mode)
 	status := InterfaceTransitionStatus{TargetMode: target}
-	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
-		status.ReasonCode = "BOT_CHAT_ONLY"
-		status.Reason = "A bot's home session runs in Chat only. Its workers can switch to Terminal UI."
+	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+		status.ReasonCode = "ORCHESTRATOR_CHAT_ONLY"
+		status.Reason = "An orchestrator runs in Chat only. Its workers can switch to Terminal UI."
 	} else if rec.Kind == domain.KindSubagent {
 		status.ReasonCode = "SUBAGENT_CHAT_ONLY"
 		status.Reason = "A subagent runs in Chat only."
@@ -183,6 +189,25 @@ func (m *Manager) StartInterfaceTransition(
 	policy domain.SessionInterfaceTransitionPolicy,
 	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
 ) (domain.SessionInterfaceTransition, error) {
+	return m.startInterfaceTransition(ctx, id, target, policy, historyPolicy, "", "")
+}
+
+// MoveWorkToChat moves an orchestrator's terminal to Chat without waiting for its turn, and has note be the first
+// thing its agent reads there. The note waits in the durable outbox, so the agent gets it once, however the move ends.
+func (m *Manager) MoveWorkToChat(ctx context.Context, id domain.SessionID, kind domain.OrchestratorMoveNoteKind, note string) (domain.SessionInterfaceTransition, error) {
+	return m.startInterfaceTransition(ctx, id, domain.SessionModeChat, domain.SessionInterfaceTransitionInterrupt,
+		domain.SessionInterfaceTransitionHistoryStrict, kind, note)
+}
+
+func (m *Manager) startInterfaceTransition(
+	ctx context.Context,
+	id domain.SessionID,
+	target domain.SessionMode,
+	policy domain.SessionInterfaceTransitionPolicy,
+	historyPolicy domain.SessionInterfaceTransitionHistoryPolicy,
+	noteKind domain.OrchestratorMoveNoteKind,
+	note string,
+) (domain.SessionInterfaceTransition, error) {
 	if !target.Valid() {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("target mode %q is invalid", target)
 	}
@@ -199,12 +224,14 @@ func (m *Manager) StartInterfaceTransition(
 	if !found {
 		return domain.SessionInterfaceTransition{}, ErrNotFound
 	}
-	// A bot's workers switch like any session; its home session stays a chat.
-	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
-		return domain.SessionInterfaceTransition{}, ErrBotChatOnly
+	if target == domain.SessionModeTUI && m.chatOnlyOrchestrator(ctx, rec.Kind) {
+		return domain.SessionInterfaceTransition{}, ErrOrchestratorChatOnly
 	}
 	if rec.Kind == domain.KindSubagent {
 		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: a subagent runs in Chat only", ErrSubagentInvalid)
+	}
+	if ports.InRemovedCloudSandbox(rec.Metadata.WorkspacePath) {
+		return domain.SessionInterfaceTransition{}, ports.ErrCloudSandboxRemoved
 	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
@@ -293,7 +320,14 @@ func (m *Manager) StartInterfaceTransition(
 	if !created {
 		return transition, ErrInterfaceTransitionInProgress
 	}
-	if err := m.launchInterfaceTransition(ctx, transition); err != nil {
+	if note != "" {
+		if err := store.EnqueueSessionInterfaceTransitionMessage(ctx, transition.ID,
+			domain.OrchestratorMoveNoteMessageID(noteKind, transition.ID), note, now, ports.MessageDeliveryOptions{}); err != nil {
+			_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, "TRANSITION_STATE_FAILED", err.Error())
+			return domain.SessionInterfaceTransition{}, err
+		}
+	}
+	if err := m.launchInterfaceTransition(ctx, transition, note != ""); err != nil {
 		return domain.SessionInterfaceTransition{}, err
 	}
 	return transition, nil
@@ -301,7 +335,7 @@ func (m *Manager) StartInterfaceTransition(
 
 // launchInterfaceTransition fences a Chat source and starts the handoff worker
 // for a freshly claimed transition.
-func (m *Manager) launchInterfaceTransition(ctx context.Context, transition domain.SessionInterfaceTransition) error {
+func (m *Manager) launchInterfaceTransition(ctx context.Context, transition domain.SessionInterfaceTransition, carriesWork bool) error {
 	if transition.SourceMode == domain.SessionModeChat {
 		handoff, ok := m.chat.(chatHandoffLauncher)
 		if !ok {
@@ -322,6 +356,16 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 			}
 			err = handoff.ArmChatHandoff(ctx, transition.SessionID, transition.Policy)
 		}
+		if resumer, ok := m.chat.(accountMoveResumer); err == nil && ok && transition.ResumeTurnID != "" {
+			// Another resume may have run the request before the source was armed. None can from here.
+			pending, readErr := resumer.ResumePending(ctx, transition.SessionID, transition.ResumeTurnID)
+			if err = readErr; err == nil && !pending {
+				err = ErrResumeTurnChanged
+			}
+			if err != nil {
+				m.abortSourceHandoff(transition)
+			}
+		}
 		if err != nil {
 			finishErr := m.finishInterfaceTransition(transition.ID,
 				domain.SessionInterfaceTransitionFailed, "SOURCE_FENCE_FAILED", err.Error())
@@ -333,7 +377,7 @@ func (m *Manager) launchInterfaceTransition(ctx context.Context, transition doma
 	}
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{})}
+	run := &interfaceTransitionRun{cancel: cancel, done: make(chan struct{}), carriesWork: carriesWork}
 	m.transitionMu.Lock()
 	m.transitions[transition.SessionID] = run
 	m.transitionMu.Unlock()
@@ -535,7 +579,14 @@ func (m *Manager) runInterfaceTransition(
 		fail("TRANSITION_STATE_FAILED", err)
 		return
 	}
-	if err := m.prepareSourceHandoff(ctx, rec, transition.Policy, lastTerminalInputAt); err != nil {
+	var queued []ports.QueuedTerminalMessage
+	if err := func() (err error) {
+		if run.carriesWork {
+			queued, err = m.stopTerminalWork(ctx, rec, lastTerminalInputAt)
+			return err
+		}
+		return m.prepareSourceHandoff(ctx, rec, transition.Policy, lastTerminalInputAt)
+	}(); err != nil {
 		code := "SOURCE_QUIESCE_FAILED"
 		switch {
 		case errors.Is(err, errDrainQuiescenceUnverified):
@@ -561,8 +612,7 @@ func (m *Manager) runInterfaceTransition(
 	// fresh (fresh Chat for TUI→Chat; native terminal or fresh TUI for
 	// Chat→TUI), and the gate would only re-refuse the switch it admitted.
 	degradedIdentityReset := transition.DegradedKind == domain.SessionInterfaceTransitionDegradedIdentityReset
-	if !degradedIdentityReset &&
-		(transition.SourceMode == domain.SessionModeTUI || transition.NativeConversationID == "") {
+	if !degradedIdentityReset {
 		current, found, refreshErr := m.store.GetSession(ctx, rec.ID)
 		if refreshErr != nil || !found {
 			if refreshErr == nil {
@@ -592,6 +642,7 @@ func (m *Manager) runInterfaceTransition(
 			fail(interfaceTransitionErrorCode(recoveryErr), recoveryErr)
 			return
 		}
+		rec = current
 		transition.NativeConversationID = resolvedID
 	}
 	if err := m.moveInterfaceTransitionWithNativeID(
@@ -610,6 +661,7 @@ func (m *Manager) runInterfaceTransition(
 	// Retry the idempotent stop under fresh bounded contexts. If it still cannot
 	// be proven stopped, do not launch either controller: recovery is safer than
 	// two writers racing on one native conversation.
+	m.saveTerminalHistory(rec)
 	if err := m.stopSourceControllerConclusive(rec); err != nil {
 		detail := "Orchestrator could not prove that the old controller stopped. Restart Orchestrator to reconcile this session before sending more work: " + err.Error()
 		_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionRecovery,
@@ -617,6 +669,10 @@ func (m *Manager) runInterfaceTransition(
 		return
 	}
 	sourceStopped = true
+	if err := m.carryQueuedMessages(transition, queued); err != nil {
+		fail("TRANSITION_STATE_FAILED", err)
+		return
+	}
 	if err := m.moveInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionSourceStopped, "", ""); err != nil {
 		fail("TRANSITION_STATE_FAILED", err)
 		return
@@ -632,7 +688,14 @@ func (m *Manager) runInterfaceTransition(
 			m.applyImportedConfigEnv(ctx, rec, env)
 			if bridgeErr := storageBridge.PrepareInterfaceHandoffStorage(ctx, ports.SessionRef{
 				ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
-				Metadata: map[string]string{ports.MetadataKeyAgentSessionID: transition.NativeConversationID},
+				Metadata: map[string]string{
+					ports.MetadataKeyAgentSessionID: transition.NativeConversationID,
+					"providerConversationId":        rec.Metadata.ProviderConversationID,
+					"latestUserPrompt":              rec.Metadata.LatestUserPrompt,
+					"latestAssistantUpdate":         rec.Metadata.LatestAssistantUpdate,
+					"model":                         rec.Metadata.Model,
+					"effort":                        rec.Metadata.Effort,
+				},
 			}, transition.SourceMode, transition.TargetMode, transition.NativeConversationID, env); bridgeErr != nil {
 				fail("HANDOFF_STORAGE_BRIDGE_FAILED", bridgeErr)
 				return
@@ -746,13 +809,18 @@ func (m *Manager) runInterfaceTransition(
 			"TRANSITION_STATE_FAILED", err.Error())
 		return
 	}
+	if m.movedToChat != nil && transition.SourceMode == domain.SessionModeTUI && transition.TargetMode == domain.SessionModeChat {
+		m.movedToChat(ctx, transition.SessionID, run.carriesWork)
+	}
 	if err := m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionCompleted, "", ""); err != nil {
 		m.logger.Error("interface transition completed but durable completion failed",
 			"sessionID", rec.ID, "transitionID", transition.ID, "error", err)
 		captureBackgroundFault(context.WithoutCancel(ctx), err, "interface_transition", "durable_completion")
 		return
 	}
-	m.deliverQueuedAfterAccountMove(transition)
+	if transition.ResumeTurnID == "" {
+		m.deliverQueuedAfterAccountMove(transition)
+	}
 }
 
 // hermesNativeConversationID reads the native state.db session id the
@@ -907,7 +975,10 @@ func (m *Manager) nativeConversationID(
 	mode := domain.NormalizeSessionMode(rec.Mode)
 	ref := ports.SessionRef{
 		ID: string(rec.ID), WorkspacePath: rec.Metadata.WorkspacePath,
-		Metadata: map[string]string{ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID},
+		Metadata: map[string]string{
+			ports.MetadataKeyAgentSessionID: rec.Metadata.AgentSessionID,
+			"dataDir":                       m.dataDir,
+		},
 	}
 	id, ok, err := handoff.NativeConversationID(ctx, ref, mode, rec.Metadata.ProviderConversationID)
 	if err != nil {
@@ -1099,11 +1170,8 @@ func (m *Manager) preflightInterfaceTarget(
 		if err != nil {
 			return err
 		}
-		launch, err := m.launchSourceFor(ctx, rec, project)
-		if err != nil {
-			return err
-		}
-		permissions := effectiveAgentConfig(rec.Harness, rec.Kind, project.Config).Permissions
+		launch := launchSource{env: project.Config.Env}
+		permissions := m.importedChatPermissions(ctx, rec, restoredAgentConfig(rec, project.Config).Permissions)
 		if _, err := m.loadHarnessEndpointEnv(rec.Harness, launch.env, envKeysCaseInsensitive); err != nil {
 			return err
 		}
@@ -1117,10 +1185,7 @@ func (m *Manager) preflightInterfaceTarget(
 	if err != nil {
 		return err
 	}
-	launch, err := m.launchSourceFor(ctx, rec, project)
-	if err != nil {
-		return err
-	}
+	launch := launchSource{env: project.Config.Env}
 	config := restoredAgentConfig(rec, project.Config)
 	env, err := m.sourceRuntimeEnv(rec, launch, rec.Harness)
 	if err != nil {
@@ -1164,10 +1229,7 @@ func (m *Manager) preflightTerminalLaunch(
 	nativeConversationID string,
 	env map[string]string,
 ) error {
-	launch, err := m.launchSourceFor(ctx, rec, project)
-	if err != nil {
-		return err
-	}
+	launch := launchSource{env: project.Config.Env}
 	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, false)
 	if err != nil {
 		return err
@@ -1209,6 +1271,21 @@ func (m *Manager) preflightTerminalLaunch(
 	return m.validateAgentBinary(cmd)
 }
 
+// cancelTerminalTurn cancels a waiting question with the agent's own key for it, and anything else as an interrupt.
+func (m *Manager) cancelTerminalTurn(ctx context.Context, rec domain.SessionRecord) error {
+	if awaits, err := m.TerminalAwaitsAnswer(ctx, rec.ID); err == nil && awaits {
+		agent, _ := m.agents.Agent(rec.Harness)
+		canceller, cancels := agent.(ports.AgentQuestionCancelInputProvider)
+		sender, sends := m.runtime.(interface {
+			SendInput(context.Context, ports.RuntimeHandle, string) error
+		})
+		if cancels && sends {
+			return sender.SendInput(ctx, runtimeHandle(rec.Metadata), canceller.QuestionCancelInput())
+		}
+	}
+	return m.interruptTerminal(ctx, rec)
+}
+
 func (m *Manager) prepareSourceHandoff(
 	ctx context.Context,
 	rec domain.SessionRecord,
@@ -1236,7 +1313,7 @@ func (m *Manager) prepareSourceHandoff(
 		// Explicit Stop now is authoritative even when the durable activity row
 		// says idle: approval screens can be user-blocked while that row is idle.
 		// Sending the interrupt is what makes “Cancel request and switch” true.
-		if err := m.interruptTerminal(ctx, rec); err != nil {
+		if err := m.cancelTerminalTurn(ctx, rec); err != nil {
 			return err
 		}
 		// Let the provider observe cancellation and begin flushing its native history
@@ -1263,14 +1340,17 @@ func (m *Manager) prepareSourceHandoff(
 			if !found {
 				return ErrNotFound
 			}
-			if current.Activity.State == domain.ActivityExited || tuiIdleAfterInput(current, lastTerminalInputAt) {
+			if current.Activity.State == domain.ActivityExited {
 				return nil
+			}
+			if tuiIdleAfterInput(current, lastTerminalInputAt) {
+				return m.terminateInterruptedTerminal(ctx, current)
 			}
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-deadline.C:
-				return nil
+				return m.terminateInterruptedTerminal(ctx, current)
 			case <-ticker.C:
 			}
 		}
@@ -1446,6 +1526,14 @@ func tuiIdleAfterInput(rec domain.SessionRecord, lastInputAt time.Time) bool {
 	return lastInputAt.IsZero() || !rec.Activity.LastActivityAt.Before(lastInputAt)
 }
 
+// terminateInterruptedTerminal stops the native session an interrupt switch left running:
+// cancelling the turn does not end a shell command it already started.
+func (m *Manager) terminateInterruptedTerminal(ctx context.Context, rec domain.SessionRecord) error {
+	ctx, cancel := context.WithTimeout(ctx, interfaceTransitionStopLimit)
+	defer cancel()
+	return m.terminateNativeSession(ctx, rec)
+}
+
 func (m *Manager) abortSourceHandoff(transition domain.SessionInterfaceTransition) {
 	if transition.SourceMode != domain.SessionModeChat {
 		return
@@ -1471,7 +1559,7 @@ func (m *Manager) stopSourceController(ctx context.Context, rec domain.SessionRe
 
 // stopSourceControllerConclusive makes one retry because both shipped runtime
 // teardown and Chat stop are idempotent. A TUI liveness probe can turn a failed
-// tmux command into a conclusive success when the process did in fact exit. Chat
+// stop into a conclusive success when the process did in fact exit. Chat
 // Service retains a controller whose event stream has not stopped, so its retry
 // waits for the same process rather than losing the only handle to it.
 func (m *Manager) stopSourceControllerConclusive(rec domain.SessionRecord) error {
@@ -1523,7 +1611,10 @@ func (m *Manager) startTransitionTarget(
 	if err != nil {
 		return err
 	}
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return err
+	}
 	// A genuinely fresh target has nothing to replay. Every resumed TUI -> Chat
 	// handoff must import native history before activation; rollback and ordinary
 	// daemon restore deliberately use the normal context-resume policy.
@@ -1635,7 +1726,9 @@ func (m *Manager) rollbackInterfaceTransition(
 		return
 	}
 	_ = m.finishInterfaceTransition(transition.ID, domain.SessionInterfaceTransitionFailed, code, cause.Error())
-	m.deliverQueuedAfterAccountMove(transition)
+	if !m.queueWaitsForResume(ctx, transition.SessionID, transition.CreatedAt) {
+		m.deliverQueuedAfterAccountMove(transition)
+	}
 }
 
 // chatHoldsProviderConversation reports whether the session durably holds a
@@ -1743,8 +1836,11 @@ func (m *Manager) deliverTransitionMessages(
 	ctx context.Context,
 	transition domain.SessionInterfaceTransition,
 ) (err error) {
-	m.transitionDeliveryAttemptMu.Lock()
-	defer m.transitionDeliveryAttemptMu.Unlock()
+	attempt, _ := m.transitionDeliveryAttempts.LoadOrStore(transition.SessionID, &sync.Mutex{})
+	if one, ok := attempt.(*sync.Mutex); ok {
+		one.Lock()
+		defer one.Unlock()
+	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
 		return errors.WithStack(ports.ErrChatUnsupported)
@@ -1771,14 +1867,23 @@ func (m *Manager) deliverTransitionMessages(
 	}()
 	var messages []domain.SessionInterfaceTransitionMessage
 	for _, message := range pending {
-		if message.ClientMessageID != boundaryID {
+		switch {
+		case message.ClientMessageID == boundaryID:
+			boundaryErr = m.deliverTransitionBoundary(ctx, store, transition, message)
+		case strings.HasPrefix(message.ClientMessageID, domain.OrchestratorGreetingMessagePrefix) && transition.Phase != domain.SessionInterfaceTransitionCompleted:
+			// The move failed, so the terminal is back: the next move writes a note of its own.
+			if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
+				return errors.Errorf("drop transition %s note: %w", transition.ID, err)
+			}
+		default:
 			messages = append(messages, message)
-			continue
 		}
-		boundaryErr = m.deliverTransitionBoundary(ctx, store, transition, message)
 	}
 	if len(messages) == 0 {
 		return nil
+	}
+	if first, err := resumesFirst(ctx, store, transition.SessionID); err != nil || first {
+		return err
 	}
 	rec, err := m.waitForTransitionDeliveryReady(ctx, transition.SessionID, time.Time{})
 	if err != nil {
@@ -1798,7 +1903,10 @@ func (m *Manager) deliverTransitionMessages(
 	// error that leaves the message pending in this durable outbox for the next
 	// delivery attempt, so nothing is lost or concatenated.
 	for _, message := range messages {
-		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, InteractionAt: message.CreatedAt}); err != nil {
+		if first, err := resumesFirst(ctx, store, transition.SessionID); err != nil || first {
+			return err
+		}
+		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, SenderName: message.SenderName, SenderHost: message.SenderHost, InteractionAt: message.CreatedAt}); err != nil {
 			return errors.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
 		}
 		if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
@@ -1901,6 +2009,11 @@ func (m *Manager) queueDuringInterfaceTransition(
 	if err != nil || !active {
 		return false, err
 	}
+	// The transition outbox stores only text. Let the CLI retry with the
+	// same handle and the complete native input once the handoff finishes.
+	if options.ClientMessageID != "" || len(options.Content) > 0 {
+		return false, ErrInterfaceTransitionInProgress
+	}
 	if strings.TrimSpace(clientMessageID) == "" {
 		clientMessageID = "interface-transition:" + m.newLaunchID()
 	}
@@ -1913,6 +2026,8 @@ func (m *Manager) queueDuringInterfaceTransition(
 	); err != nil {
 		return true, err
 	}
+	// The move may have ended since it was read, after its last look at what is queued.
+	m.wakeTransitionMessageDispatcher()
 	return true, nil
 }
 
@@ -1934,8 +2049,11 @@ func (m *Manager) settleTransitionMessages(transition domain.SessionInterfaceTra
 		m.wakeTransitionMessageDispatcher()
 		return
 	}
+	if ok && current.Phase.Terminal() && current.ResumeTurnID != "" && !m.finishAccountMoveResume(store, current) {
+		return
+	}
+	defer m.wakeTransitionMessageDispatcher()
 	if !ok || !current.Phase.Terminal() {
-		m.wakeTransitionMessageDispatcher()
 		return
 	}
 	if err := m.deliverTransitionMessages(context.Background(), current); err != nil {
@@ -1943,7 +2061,12 @@ func (m *Manager) settleTransitionMessages(transition domain.SessionInterfaceTra
 			"transitionID", transition.ID, "error", err)
 		captureBackgroundFault(context.Background(), err, "interface_transition", "queued_delivery")
 	}
-	m.wakeTransitionMessageDispatcher()
+}
+
+// resumesFirst holds messages sent during a move until its stopped request resumed.
+func resumesFirst(ctx context.Context, store interfaceTransitionStore, id domain.SessionID) (bool, error) {
+	awaiting, err := store.ListSessionInterfaceTransitionsAwaitingResume(ctx)
+	return slices.ContainsFunc(awaiting, func(move domain.SessionInterfaceTransition) bool { return move.SessionID == id }), err
 }
 
 func (m *Manager) deliverAllTransitionMessages(ctx context.Context) error {
@@ -1951,15 +2074,36 @@ func (m *Manager) deliverAllTransitionMessages(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
+	awaiting, err := store.ListSessionInterfaceTransitionsAwaitingResume(ctx)
+	if err != nil {
+		return err
+	}
+	for _, transition := range awaiting {
+		if transition.Phase.Terminal() {
+			go m.settleTransitionMessages(transition) //nolint:gosec // It outlives this pass, as after a live move.
+		}
+	}
 	transitions, err := store.ListDeliverableSessionInterfaceTransitions(ctx)
 	if err != nil {
 		return err
 	}
-	var failures []error
+	bySession := make(map[domain.SessionID][]domain.SessionInterfaceTransition)
 	for _, transition := range transitions {
-		if err := m.deliverTransitionMessages(ctx, transition); err != nil {
-			failures = append(failures, err)
-		}
+		bySession[transition.SessionID] = append(bySession[transition.SessionID], transition)
+	}
+	results := make(chan error, len(bySession))
+	for _, own := range bySession {
+		go func() {
+			var failures []error
+			for _, transition := range own {
+				failures = append(failures, m.deliverTransitionMessages(ctx, transition))
+			}
+			results <- errors.Join(failures...)
+		}()
+	}
+	var failures []error
+	for range bySession {
+		failures = append(failures, <-results)
 	}
 	return errors.Join(failures...)
 }

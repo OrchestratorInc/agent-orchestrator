@@ -3,10 +3,12 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
-import { useSessionLinkNavigation } from "./use-session-link-navigation";
+import { noteSettingsNavigation } from "./app-links";
+import { SessionLinkFallbackContext, useSessionLinkNavigation } from "./use-session-link-navigation";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), routerNavigate: vi.fn(), location: { pathname: "/" } }));
 vi.mock("./navigate-to-session", async (original) => ({ ...await original<typeof import("./navigate-to-session")>(), useNavigateToSession: () => mocks.navigate }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ baseUrl: "cp", userId: "me" }) }));
 vi.mock("../hooks/useRestoreSession", () => ({ useRestoreSession: () => mocks.restore }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
@@ -74,6 +76,18 @@ describe("useSessionLinkNavigation", () => {
 		expect(mocks.cloudSessions).not.toHaveBeenCalled();
 	});
 
+	it("hands the shell a remote chat's link its host does not have, artifacts included", () => {
+		queryClient.setQueryData(["remote-workspaces", "box-a"], [{ id: "project", sessions: [] }]);
+		const open = vi.fn();
+		const withShell = ({ children }: { children: ReactNode }) => wrapper({ children: <SessionLinkFallbackContext.Provider value={{ open, cancel: vi.fn() }}>{children}</SessionLinkFallbackContext.Provider> });
+		const { result } = renderHook(() => useSessionLinkNavigation("box-a"), { wrapper: withShell });
+		for (const url of ["ao://sessions/project/session", "ao://sessions/project/session/artifacts/plan.md"]) {
+			act(() => expect(result.current(url)).toBe(true));
+			expect(open).toHaveBeenLastCalledWith(url, false);
+		}
+		expect(mocks.navigate).not.toHaveBeenCalled();
+	});
+
 	it("resolves a Cloud chat link without querying local or remote workspaces", () => {
 			mocks.workspace.mockReturnValue({ isSuccess: false, data: undefined });
 			mocks.cloudProjects.mockReturnValue({ isSuccess: true, data: [{ id: "project" }] });
@@ -100,6 +114,21 @@ describe("useSessionLinkNavigation", () => {
 		await act(async () => finish({ status: "success" }));
 		expect(queryClient.isMutating()).toBe(0);
 		expect(useUiStore.getState().globalToasts).toEqual([]);
+	});
+
+	it("restores an archived session a link names on this computer, unless another link was opened meanwhile", async () => {
+		queryClient.setQueryData(["machine-id"], "this-mac");
+		queryClient.setQueryData(["workspaces"], [{ id: "project", sessions: [{ id: "terminated", isTerminated: true }] }]);
+		const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+		await act(async () => {
+			result.current("ao://sessions/project/terminated?host=this-mac");
+			result.current("ao://sessions/other-project/other-session");
+		});
+		expect(mocks.navigate.mock.calls).toEqual([["other-project", "other-session"]]);
+		expect(mocks.restore).not.toHaveBeenCalled();
+		await act(async () => { result.current("ao://sessions/project/terminated?host=this-mac"); });
+		expect(mocks.navigate).toHaveBeenLastCalledWith("project", "terminated");
+		expect(mocks.restore).toHaveBeenCalledWith("terminated", undefined);
 	});
 
 	it("shows why a terminated session could not restore", async () => {
@@ -161,7 +190,7 @@ describe("useSessionLinkNavigation", () => {
 		const loadEveryList = () => {
 			queryClient.setQueryData(["workspaces"], [{ id: "project", sessions: [] }]);
 			queryClient.setQueryData(["cloud-projects", "cp", "org-1"], [{ id: "cloud-project" }]);
-			queryClient.setQueryData(["cloud-shared-workspaces", "cp"], [{ id: "shared-project", kind: "cloud", sessions: [] }]);
+			queryClient.setQueryData(["cloud-shared-workspaces", "cp", "me"], [{ id: "shared-project", kind: "cloud", sessions: [] }]);
 		};
 		const notices = () => useUiStore.getState().globalToasts.map((toast) => toast.title);
 
@@ -177,6 +206,8 @@ describe("useSessionLinkNavigation", () => {
 
 		it("lands on Home and says so once every list shows the project gone; shared and Cloud projects open", () => {
 			loadEveryList();
+			queryClient.setQueryData(["cloud-shared-workspaces", "cp", "other"], [{ id: "gone" }]);
+			queryClient.setQueryData(["cloud-shared-workspaces", "elsewhere", "me"], [{ id: "gone" }]);
 			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
 			act(() => { result.current("ao://projects/gone"); });
 			expect(mocks.routerNavigate).toHaveBeenLastCalledWith({ to: "/" });
@@ -213,6 +244,102 @@ describe("useSessionLinkNavigation", () => {
 			act(() => { result.current("ao://settings/general#nowhere"); });
 			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
 			expect(notices()).toEqual([expect.stringContaining("Couldn't find \"nowhere\"")]);
+		});
+
+		it("stays invalidated if Settings is closed and reopened to the same section between polls", async () => {
+			vi.useFakeTimers();
+			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+			act(() => { result.current("ao://settings/general#nowhere"); });
+			act(() => {
+				useUiStore.getState().closeSettings();
+				useUiStore.getState().openGlobalSettings("general");
+			});
+			await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+			expect(notices()).toEqual([]);
+		});
+
+		const mountSettingsBody = (section: string) => {
+			const body = document.createElement("div");
+			body.className = "settings-dialog-body";
+			body.dataset.settingsSection = section;
+			body.getClientRects = () => [{ width: 100, height: 100 }] as unknown as DOMRectList;
+			document.body.appendChild(body);
+			return body;
+		};
+
+		it("cancels a pending Settings anchor lookup when switching sidebar sections", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("general");
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/general#demo-missing-heading"); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+				body.dataset.settingsSection = "shortcuts";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("never highlights or focuses a matching heading on another Settings section after switching", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("shortcuts");
+			const heading = document.createElement("h2");
+			heading.textContent = "Appearance";
+			heading.scrollIntoView = vi.fn();
+			body.appendChild(heading);
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#appearance"); });
+				body.dataset.settingsSection = "general";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+				expect(heading.scrollIntoView).not.toHaveBeenCalled();
+				expect(document.activeElement).not.toBe(heading);
+				expect(document.querySelector("[data-ao-link-highlight]")).toBeNull();
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("stays invalidated if the user leaves before the first poll and later returns", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("general");
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#demo-missing-heading"); });
+				noteSettingsNavigation();
+				body.dataset.settingsSection = "general";
+				await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+				body.dataset.settingsSection = "shortcuts";
+				await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+				expect(notices()).toEqual([]);
+			} finally {
+				body.remove();
+			}
+		});
+
+		it("preserves the retry window while the requested Settings section is still loading", async () => {
+			vi.useFakeTimers();
+			const body = mountSettingsBody("general");
+			try {
+				const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+				act(() => { result.current("ao://settings/shortcuts#appearance"); });
+				await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+				body.dataset.settingsSection = "shortcuts";
+				const heading = document.createElement("h2");
+				heading.textContent = "Appearance";
+				heading.scrollIntoView = vi.fn();
+				body.appendChild(heading);
+				await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+				expect(heading.scrollIntoView).toHaveBeenCalledTimes(1);
+				expect(document.activeElement).toBe(heading);
+				expect(notices()).toEqual([]);
+			} finally {
+				document.querySelectorAll("[data-ao-link-highlight]").forEach((el) => el.remove());
+				body.remove();
+			}
 		});
 	});
 });

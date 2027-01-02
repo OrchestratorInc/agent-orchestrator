@@ -12,6 +12,7 @@ import type { components } from "../../api/schema";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import {
 	buildRankedAgentOptions,
+	listedAgentId,
 	isLaunchableAgent,
 	DEFAULT_AGENT_PRIORITY_RANK,
 	type AgentInfo,
@@ -267,24 +268,17 @@ export function CreateProjectAgentSheet({
 							type="submit"
 							variant="primary"
 							disabled={!canSubmit}
-							className={cn(
-								"gap-2",
-								(isCreating || isInitializing) && "before:size-icon-sm before:shrink-0 before:animate-spin before:rounded-full before:border-2 before:border-current before:border-r-transparent before:content-['']",
-							)}
+							loading={isCreating || isInitializing}
+							loadingLabel={t(isInitializing ? "createProject.settingUp" : action === "clone" ? "createProject.cloning" : "createProject.creating")}
+							className="gap-2"
 						>
-							{
-								preparedClonePath && error && !isBusy ? t("createProject.cloneRetrySetup") : isInitializing
-									? t("createProject.settingUp")
-									: isCreating
-										? action === "clone"
-											? t("createProject.cloning")
-											: t("createProject.creating")
-										: action === "clone"
-											? t("createProject.clone")
-											: kind === "workspace"
-												? t("createProject.createWorkspaceAndStart")
-												: t("createProject.createAndStart")
-							}
+							{preparedClonePath && error && !isBusy
+								? t("createProject.cloneRetrySetup")
+								: action === "clone"
+									? t("createProject.clone")
+									: kind === "workspace"
+										? t("createProject.createWorkspaceAndStart")
+										: t("createProject.createAndStart")}
 						</Button>
 					}
 				/>
@@ -330,8 +324,9 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	managementLabel: managementLabelOverride,
 	labelClassName,
 	contentClassName,
-	value,
+	value: savedValue,
 	variant = "stacked",
+	noneLabel,
 }: {
 	agents?: AgentInfo[];
 	disabled?: boolean;
@@ -355,8 +350,11 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	contentClassName?: string;
 	value: string;
 	variant?: "stacked" | "settings-row" | "settings-control" | "chip";
+	/** Settings variants: a first choice with an empty value, for "no agent chosen". */
+	noneLabel?: string;
 }) {
 	const { t } = useTranslation();
+	const value = listedAgentId(savedValue, agents);
 	const fallbackAgents: AgentInfo[] = AGENT_OPTIONS.map((agent) => unknownAgentReadiness(agent, agentLabel(agent)));
 	const options = buildRankedAgentOptions({
 		agents,
@@ -376,11 +374,14 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	const setupHint = needsSetup ? <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null;
 
 	if (variant === "settings-row" || variant === "settings-control") {
-		const menuOptions = visibleOptions.map((agent) => ({
-			value: agent.id,
-			label: agent.label,
-			disabled: agent.disabled,
-		}));
+		const menuOptions = [
+			...(noneLabel ? [{ value: "", label: noneLabel }] : []),
+			...visibleOptions.map((agent) => ({
+				value: agent.id,
+				label: agent.label,
+				disabled: agent.disabled,
+			})),
+		];
 
 		const control = (
 				<SettingsOptionMenu

@@ -69,10 +69,7 @@ func (m *Manager) LaunchColdChatSwitch(
 	// The launch describes the target, never the exited source.
 	targetRec := rec
 	targetRec.Harness = target
-	launch, err := m.launchSourceFor(ctx, rec, project)
-	if err != nil {
-		return errors.Errorf("switch %s: %w", id, err)
-	}
+	launch := launchSource{env: project.Config.Env}
 	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, true)
 	if err != nil {
 		return errors.Errorf("switch %s: system prompt: %w", id, err)
@@ -104,14 +101,13 @@ func (m *Manager) LaunchColdChatSwitch(
 		Permissions:             sourcePermissions,
 		SystemPrompt:            systemPrompt,
 		AdditionalDirectories:   additionalDirectories,
-		MCPServers:              m.aoMCPServers(ctx, target, env),
+		MCPServers:              m.aoMCPServers(ctx, target, rec.Kind, env),
 		ExpectedControllerOwner: rec.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			_, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, targetRec, launch.env, expected)
 			if prepareErr != nil {
 				return nil, prepareErr
 			}
-			launch.tag(launchEnv)
 			if hasAgent {
 				m.augmentAgentRuntimeEnv(agent, launchEnv)
 			}

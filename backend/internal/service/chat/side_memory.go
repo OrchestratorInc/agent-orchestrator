@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,8 +26,6 @@ var (
 	ErrSideLaunchUnclaimed = errors.New("desktop launch has not claimed side chats")
 	// ErrSideIdempotencyConflict indicates that a request key was reused for another question.
 	ErrSideIdempotencyConflict = errors.New("side request key belongs to another question")
-	// ErrSideNameLimit indicates that the highest open default name is already 99.
-	ErrSideNameLimit = errors.New("side chat numbering has reached 99; close or rename the highest-numbered tab before creating another")
 )
 
 // memorySideStore is deliberately process-local. Electron owns recovery across
@@ -376,9 +375,6 @@ func (m *memorySideStore) CreateSideConversation(_ context.Context, side domain.
 		}
 		side.Label = "Side Chat"
 		if open {
-			if largest >= 99 {
-				return domain.SideConversation{}, false, ErrSideNameLimit
-			}
 			side.Label = fmt.Sprintf("Side Chat %d", largest+1)
 		}
 	}
@@ -410,6 +406,9 @@ func (m *memorySideStore) SideConversationByCreateKey(_ context.Context, session
 	return domain.SideConversation{}, false, nil
 }
 
+// maxSideChatNumber keeps a renamed tab's huge number from overflowing the next one.
+const maxSideChatNumber = 1_000_000
+
 func sideChatNumber(label string) int {
 	if label == "Side Chat" {
 		return 1
@@ -418,7 +417,7 @@ func sideChatNumber(label string) int {
 		return 0
 	}
 	number, err := strconv.Atoi(strings.TrimPrefix(label, "Side Chat "))
-	if err != nil || number < 1 || number > 99 {
+	if err != nil || number < 1 || number > maxSideChatNumber {
 		return 0
 	}
 	return number
@@ -431,6 +430,16 @@ func (m *memorySideStore) SideConversation(_ context.Context, id string) (domain
 		return side, ErrSideClosed
 	}
 	return side, nil
+}
+func (m *memorySideStore) sideByHostID(hostID string) (domain.SideConversation, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, side := range m.sides {
+		if side.ProviderHostID == hostID && side.ClosedAt == nil {
+			return side, true
+		}
+	}
+	return domain.SideConversation{}, false
 }
 func (m *memorySideStore) ListSideConversations(_ context.Context, session domain.SessionID, runID string) ([]domain.SideConversation, error) {
 	m.mu.Lock()
@@ -731,6 +740,29 @@ func (m *memorySideStore) SettleSideTurn(_ context.Context, sideID, turnID, gene
 	}
 	return ErrSideClosed
 }
+func (m *memorySideStore) SetSideTurnArtifacts(_ context.Context, sideID, turnID, generation string, files []domain.ConversationTurnArtifact) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if side, ok := m.sides[sideID]; !ok || side.Generation != generation {
+		return ErrSideClosed
+	}
+	for i := range m.turns[sideID] {
+		turn := &m.turns[sideID][i]
+		if turn.ID != turnID {
+			continue
+		}
+		// A retry reuses the turn, so files from its earlier attempt stay on it.
+		merged := slices.Clone(turn.Artifacts)
+		for _, file := range files {
+			if !slices.ContainsFunc(merged, func(kept domain.ConversationTurnArtifact) bool { return kept.Path == file.Path }) {
+				merged = append(merged, file)
+			}
+		}
+		turn.Artifacts = merged
+		return nil
+	}
+	return ErrSideClosed
+}
 func (m *memorySideStore) RequeueSideTurn(_ context.Context, sideID, turnID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -917,7 +949,7 @@ func (m *memorySideStore) SideApproval(sideID, requestID string) (domain.SideAct
 			return item, nil
 		}
 	}
-	return domain.SideActivity{}, ErrSideClosed
+	return domain.SideActivity{}, ports.ErrChatRequestNotPending
 }
 func (m *memorySideStore) SideInput(sideID, requestID string) (domain.SideActivity, error) {
 	m.mu.Lock()
@@ -927,7 +959,7 @@ func (m *memorySideStore) SideInput(sideID, requestID string) (domain.SideActivi
 			return item, nil
 		}
 	}
-	return domain.SideActivity{}, ErrSideClosed
+	return domain.SideActivity{}, ports.ErrChatRequestNotPending
 }
 func (m *memorySideStore) SetSideDraft(_ context.Context, sideID, runID, content string, _ time.Time) error {
 	m.mu.Lock()

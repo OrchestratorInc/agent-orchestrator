@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAppActive, subscribeAppActive } from "../appStatePoll";
 import type { ConversationSnapshot } from "../chat/types";
 import type { CloudClient } from "./client";
 import { appendCloudEvents, cloudConversationSnapshot } from "./conversation";
@@ -65,36 +66,83 @@ export function useCloudReviewerConversation(input: {
 	const [events, setEvents] = useState<CloudClientEvent[]>();
 	const [error, setError] = useState<string>();
 	const held = useRef<CloudClientEvent[]>([]);
-	const loading = useRef(false);
+	const identityToken = useRef(0);
+	const currentIdentity = useRef({ client, orgId, sessionId, reviewRunId });
+	currentIdentity.current = { client, orgId, sessionId, reviewRunId };
+	const loadingToken = useRef<number | null>(null);
+	const pendingRefresh = useRef(false);
+	const mounted = useRef(true);
+	const activeRef = useRef(active);
+	activeRef.current = active;
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+			identityToken.current += 1;
+			loadingToken.current = null;
+			pendingRefresh.current = false;
+		};
+	}, []);
 
-	const refresh = useCallback(async () => {
-		if (!orgId || !sessionId || !reviewRunId || loading.current) return;
-		loading.current = true;
+	const refresh = useCallback(async (retainIfBusy = false) => {
+		if (!orgId || !sessionId || !reviewRunId) return;
+		const latest = currentIdentity.current;
+		if (latest.client !== client || latest.orgId !== orgId || latest.sessionId !== sessionId || latest.reviewRunId !== reviewRunId) return;
+		const token = identityToken.current;
+		if (loadingToken.current === token) {
+			if (retainIfBusy) pendingRefresh.current = true;
+			return;
+		}
+		loadingToken.current = token;
 		try {
 			const next = await loadReviewChatEvents(client, orgId, sessionId, reviewRunId, held.current);
+			if (token !== identityToken.current) return;
 			held.current = next;
 			setEvents(next);
 			setError(undefined);
 		} catch (cause) {
+			if (token !== identityToken.current) return;
 			setError(cloudErrorMessage(cause));
 			setEvents((current) => current ?? held.current);
 		} finally {
-			loading.current = false;
+			if (loadingToken.current === token) loadingToken.current = null;
+			if (token === identityToken.current && pendingRefresh.current && mounted.current && activeRef.current && isAppActive()) {
+				pendingRefresh.current = false;
+				void refresh();
+			} else if (token === identityToken.current) {
+				pendingRefresh.current = false;
+			}
 		}
 	}, [client, orgId, reviewRunId, sessionId]);
 
 	// A different review starts from nothing.
 	useEffect(() => {
+		identityToken.current += 1;
+		loadingToken.current = null;
+		pendingRefresh.current = false;
 		held.current = [];
 		setEvents(undefined);
 		setError(undefined);
-	}, [orgId, reviewRunId, sessionId]);
+	}, [client, orgId, reviewRunId, sessionId]);
 
 	useEffect(() => {
 		if (!active) return;
-		void refresh();
-		const timer = setInterval(() => void refresh(), POLL_MS);
-		return () => clearInterval(timer);
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const start = () => {
+			void refresh(true);
+			if (!timer) timer = setInterval(() => void refresh(), POLL_MS);
+		};
+		const stop = () => {
+			if (!timer) return;
+			clearInterval(timer);
+			timer = undefined;
+		};
+		if (isAppActive()) start();
+		const unsubscribe = subscribeAppActive((appActive) => {
+			if (appActive) start();
+			else stop();
+		});
+		return () => { pendingRefresh.current = false; stop(); unsubscribe(); };
 	}, [active, refresh]);
 
 	const snapshot = useMemo(() => {
@@ -105,24 +153,26 @@ export function useCloudReviewerConversation(input: {
 
 	const send = useCallback(async (text: string) => {
 		if (!orgId || !sessionId) throw new Error("Sign in to Orchestrator Cloud first.");
+		const token = identityToken.current;
 		const key = newKey();
 		try {
 			await client.sendReviewChatMessage(orgId, sessionId, reviewRunId, text, key);
 		} catch (cause) {
 			throw new Error(cloudErrorMessage(cause), { cause });
 		}
-		void refresh();
+		if (token === identityToken.current) void refresh();
 		return key;
 	}, [client, newKey, orgId, refresh, reviewRunId, sessionId]);
 
 	const interrupt = useCallback(async () => {
 		if (!orgId || !sessionId) return;
+		const token = identityToken.current;
 		try {
 			await client.interruptReviewChat(orgId, sessionId, reviewRunId);
 		} catch (cause) {
 			throw new Error(cloudErrorMessage(cause), { cause });
 		}
-		void refresh();
+		if (token === identityToken.current) void refresh();
 	}, [client, orgId, refresh, reviewRunId, sessionId]);
 
 	return { snapshot, loading: events === undefined && !error, error, send, interrupt, refresh };

@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
-import { useArtifactCommentQueue, useQueuedArtifactAnnotation } from "../hooks/useArtifactCommentQueue";
-import { useArtifactCommentsStore } from "../stores/artifact-comments-store";
-import { LocalArtifactCommentMarks, LocalArtifactCommentsBar } from "./artifact-comments/LocalArtifactComments";
-import { LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { useArtifactCommentQueue, useQueuedArtifactAnnotation, type ArtifactIdentity } from "../hooks/useArtifactCommentQueue";
+import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
+import { artifactDraftKeys, promoteArtifactDraft } from "../stores/artifact-drafts-store";
+import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
+import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
+import { LocalMediaBoxLayerContext, LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { useMoreArtifacts } from "../hooks/useMoreArtifacts";
 import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
-import { FileContentPane, type FileViewMode } from "./FileContentPane";
+import { SharedDocumentSelections } from "./SharedArtifactSelection";
+import { FileContentPane, type DocumentView, type FileViewMode } from "./FileContentPane";
+import { LocalDoc } from "./LocalDoc";
+import { LocalArtifactFileContext } from "./MediaContextMenu";
 import { isDelimitedTextPath } from "../lib/delimited-text";
+import { officeKind } from "../lib/office-files";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
-import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
+import { isMarkdownFilePath, isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
 import { useArtifactZoomRegistration } from "../lib/artifact-zoom";
 import { fileMediaKind } from "../lib/file-media";
+import { LOCAL_HOST } from "../lib/hosts";
 import { cn } from "../lib/utils";
 
 // Mirrors FileContentPane's own canRender* extension checks: a markdown, SVG,
@@ -39,6 +47,7 @@ function initialModeFor(path: string): FileViewMode {
  */
 export function ArtifactFileView({
 	active = true,
+	artifact,
 	artifactName,
 	feedbackRequestKey,
 	initialEditing = false,
@@ -48,9 +57,11 @@ export function ArtifactFileView({
 	rawUrl,
 	readOnly = false,
 	noFeedback = false,
-	published = false,
+	canSend = true,
+	onSent,
+	publishedSlug = null,
+	publishedWithoutComments = false,
 	commentsElsewhere = false,
-	commentButton = false,
 	cloud = false,
 	artifactRoot,
 	onAccessRefused,
@@ -63,6 +74,8 @@ export function ArtifactFileView({
 }: {
 	/** False while the view is mounted but hidden, such as a closed inspector: a video pauses then. */
 	active?: boolean;
+	/** Who the file is beyond its path, so its comments follow a rename. */
+	artifact?: ArtifactIdentity;
 	artifactName: string;
 	feedbackRequestKey?: number;
 	initialEditing?: boolean;
@@ -72,18 +85,18 @@ export function ArtifactFileView({
 	rawUrl?: string;
 	/** Hides the edit action, as for a cloud session's artifacts. */
 	readOnly?: boolean;
-	/** Offers no feedback to the worker, as for an archived session's files. */
+	/** Takes no new comments, as a file not registered as an artifact; the ones it has still show, to reply to, resolve or delete. */
 	noFeedback?: boolean;
-	/** The file has a published link: its comments are the published ones, so feedback here goes straight to the agent, as before local comments. */
-	published?: boolean;
+	/** The session takes messages: unset for an archived or deleted one, whose comments stay but cannot be sent. */
+	canSend?: boolean;
+	/** Runs once comments were sent from here, as the Artifacts page opens the session. */
+	onSent?: () => void;
+	/** The file's published link, whose threads its comments are. */
+	publishedSlug?: string | null;
+	/** The file is published on a link that takes no comments. */
+	publishedWithoutComments?: boolean;
 	/** Another view of the file takes its comments (its HTML page, over this hidden view): none here, or both lists would open and close each other. */
 	commentsElsewhere?: boolean;
-	/**
-	 * The header offers the Comments button for this file, so selecting text
-	 * comments only in comment mode. Without the button (an earlier version,
-	 * a page's source, a kind with no comments) a selection opens feedback.
-	 */
-	commentButton?: boolean;
 	/** Told whenever the file enters or leaves edit mode. */
 	onEditingChange?: (editing: boolean) => void;
 	/** Fetches rawUrl through the cloud control-plane bridge. */
@@ -102,11 +115,12 @@ export function ArtifactFileView({
 	/** The host's file menu, which takes the mode and action buttons instead of the header. */
 	menuActions?: ArtifactMenuActions;
 }) {
-	const boxes = useFileAnnotation(sessionId, { hostId, source: artifactName, sendMessage });
-	// An unpublished file's comments wait on its list until sent together (or one, with Send to agent).
-	const local = !noFeedback && !published && !commentsElsewhere;
-	const queue = useArtifactCommentQueue({ focused: active && local, hostId, name: artifactName, path, sendMessage, sessionId });
+	const boxes = useFileAnnotation(sessionId, { draftsKey: commentsElsewhere ? undefined : artifactCommentsKey(sessionId, path, hostId), hostId, source: artifactName, sendMessage });
+	// The file's comments are threads on it (on its link once published), sent to the agent from here.
+	const local = !commentsElsewhere;
+	const queue = useArtifactCommentQueue({ artifact, canSend, hostId, name: artifactName, noFeedback, onSent, path, publishedSlug: local ? publishedSlug : null, publishedWithoutComments, sendMessage, sessionId });
 	const annotation = useQueuedArtifactAnnotation(boxes, queue, local);
+	const hasThreads = local && queue.threads.length > 0;
 	// Comment mode, from the header's Comments button: a click picks a block of the page.
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === queue.key) && local;
 	const stopPicking = useCallback(() => useArtifactCommentsStore.getState().setPicking(null), []);
@@ -115,11 +129,35 @@ export function ArtifactFileView({
 	useEffect(() => () => {
 		if (useArtifactCommentsStore.getState().pickingFor === queueKey) useArtifactCommentsStore.getState().setPicking(null);
 	}, [queueKey]);
+	// Compared by value: each rewrite of the file brings a new identity object, which must not reach an open editor.
+	const draftKeyList = readOnly ? "null" : JSON.stringify(artifactDraftKeys(sessionId, path, hostId, artifact));
+	const draftKeys = useMemo(() => (JSON.parse(draftKeyList) as string[] | null) ?? undefined, [draftKeyList]);
+	useEffect(() => {
+		if (draftKeys) promoteArtifactDraft(draftKeys);
+	}, [draftKeys]);
+	// Another file at the same path is not the one being edited. A file only getting its identity still is.
+	const shown = useRef({ id: artifact?.id, replaced: 0 });
+	if (shown.current.id !== artifact?.id) shown.current = { id: artifact?.id, replaced: shown.current.replaced + (shown.current.id ? 1 : 0) };
 	const source = useMemo(
 		() => ({ kind: "artifact" as const, rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save }),
 		[rawUrl, readOnly, noFeedback, cloud, artifactRoot, onAccessRefused, save],
 	);
+	const onThisComputer = !cloud && (!hostId || hostId === LOCAL_HOST);
+	const localFile = useMemo(() => (onThisComputer ? { sessionId, path } : null), [onThisComputer, sessionId, path]);
+	const moreArtifacts = useMoreArtifacts();
+	const settleDoc = useRef<(() => Promise<boolean>) | null>(null);
+	const [writingDoc, setWritingDoc] = useState(false);
+	const unsavedDoc = useRef(false);
+	const setUnsavedDoc = useCallback((unsaved: boolean) => { unsavedDoc.current = unsaved; }, []);
+	const revision = artifact?.version ?? "";
+	const documentView = useMemo<DocumentView | undefined>(() => (moreArtifacts && onThisComputer && !readOnly && !save && isMarkdownFilePath(path) ? {
+		show: (rendered, draw) => <LocalDoc draw={draw} key={`${sessionId}:${path}`} onUnsaved={setUnsavedDoc} onWriting={setWritingDoc} path={path} rawUrl={rawUrl} revision={revision} sessionId={sessionId} settle={settleDoc}>{rendered}</LocalDoc>,
+		settle: async () => (await settleDoc.current?.()) ?? true,
+		unsaved: () => unsavedDoc.current,
+	} : undefined), [moreArtifacts, onThisComputer, path, rawUrl, readOnly, revision, save, sessionId, setUnsavedDoc]);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const [mediaDrawn, setMediaDrawn] = useState(false);
+	const [mediaBoxLayer, setMediaBoxLayer] = useState<HTMLElement | null>(null);
 	// The Send bar sits under the scrolling content, so the zoom never scales or moves it.
 	const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
 	const [editing, setEditing] = useState(initialEditing && !readOnly);
@@ -127,10 +165,14 @@ export function ArtifactFileView({
 		setEditing(next);
 		onEditingChange?.(next);
 	}, [onEditingChange]);
+	// Media and Office files fill the view and scroll in their own viewers.
+	const scrollsItself = Boolean(fileMediaKind(path) || officeKind(path));
 	// A document scales with a transform and pans by the pane's scroll; media
 	// zoom in their own viewers, and an open editor keeps its own size.
 	// Applied straight to the DOM, so a pinch does not re-render the document.
-	const zoomController = useArtifactZoomRegistration(!fileMediaKind(path) && !editing);
+	// Long code is drawn from measured line heights, which a scale would throw off.
+	const [longCode, setLongCode] = useState(false);
+	const zoomController = useArtifactZoomRegistration(!scrollsItself && !editing && !longCode);
 	const contentRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const element = scrollRef.current;
@@ -173,20 +215,30 @@ export function ArtifactFileView({
 
 	return (
 		<div className={cn("relative flex h-full min-h-0 flex-col", !fileMediaKind(path) && !isSvgPath(path) ? "ao-document-surface" : "bg-background")}>
-			{/* The app shell is unselectable; an artifact's text is meant to be selected. */}
-			{/* Its scroll is remembered for a return to the file; media files scroll in their own viewers (a PDF marks its own). */}
-			<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={fileMediaKind(path) ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
-				{/* Room under the end of the file, so the comments bar never covers its last lines. */}
-				<div className={cn("h-full origin-top-left", local && queue.comments.length > 0 && "pb-16")} ref={contentRef}>
-					<LocalMediaCommentsContext.Provider value={local ? queue : null}>
-					<FileContentPane active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} />
-					</LocalMediaCommentsContext.Provider>
+			<div className="relative flex min-h-0 flex-1 flex-col" ref={setMediaBoxLayer}>
+				{/* The app shell is unselectable; an artifact's text is meant to be selected. */}
+				{/* Its scroll is remembered for a return to the file; media and Office files scroll in their own viewers (a PDF or an Office file marks its own). */}
+				<div className={cn("board-scrollbar relative min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain", picking && "cursor-crosshair")} data-artifact-scroll={scrollsItself ? undefined : ""} data-artifact-selection-scope="" ref={scrollRef}>
+					{/* Room under the last lines for the threads bar, which floats over the file: the box grows with a document, or its padding would add nothing. */}
+					<div className={cn("origin-top-left", hasThreads && !scrollsItself ? "min-h-full" : "h-full", hasThreads && "pb-16")} ref={contentRef}>
+						<LocalMediaBoxLayerContext.Provider value={mediaBoxLayer}>
+						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
+						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
+						<LocalArtifactFileContext.Provider value={localFile}>
+						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} onLongCodeChange={setLongCode} draftKeys={draftKeys} documentView={documentView} />
+						</LocalArtifactFileContext.Provider>
+						</LocalMediaDrawnContext.Provider>
+						</LocalMediaCommentsContext.Provider>
+						</LocalMediaBoxLayerContext.Provider>
+					</div>
 				</div>
 			</div>
+			{local ? <LocalArtifactThreadsFooter key={queue.key} queue={queue} /> : null}
 			<div className="shrink-0" ref={setFooterHost} />
-			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} selectOnlyWhilePicking={local && commentButton} />}
+			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} writing={writingDoc} />}
+			{cloud ? <SharedDocumentSelections containerRef={scrollRef} path={path} /> : null}
 			{local ? <LocalArtifactCommentMarks containerRef={scrollRef} queue={queue} /> : null}
-			{local ? <LocalArtifactCommentsBar containerRef={scrollRef} queue={queue} /> : null}
+			{local ? <LocalUnplacedNote mediaDrawn={mediaDrawn} queue={queue} /> : null}
 		</div>
 	);
 }

@@ -220,6 +220,7 @@ func TestOlderForkPointFindsTheNextTurn(t *testing.T) {
 		{ID: "t1", State: domain.TurnStateCompleted},
 		{ID: "t2", State: domain.TurnStateCompleted},
 		{ID: "t2b", State: domain.TurnStateCompleted, RolledBackAt: &now},
+		{ID: "removed-draft", State: domain.TurnStateCancelled},
 		{ID: "t3", State: domain.TurnStateFailed},
 		{ID: "t4", State: domain.TurnStateCompleted},
 	}}
@@ -257,16 +258,24 @@ func TestLastAssistantAPIMessageID(t *testing.T) {
 // then: the ones named in messages of that turn and the turns before it.
 func TestAttachmentsUpToTurnLeavesOutLaterOnes(t *testing.T) {
 	rows := ConversationRows{
-		Turns: []domain.ConversationTurn{{ID: "t1"}, {ID: "t2"}, {ID: "t3"}},
+		Turns: []domain.ConversationTurn{
+			{ID: "t1"},
+			{ID: "t2", ProviderInputText: "Read .ao/attachments/attachment-updates-1.md for the full text"},
+			{ID: "t3", ProviderInputText: "Read .ao/attachments/attachment-updates-3.md for the full text"},
+		},
 		Messages: []domain.ConversationMessage{
 			{TurnID: "t1", Text: "look at .ao/attachments/image-aaa.png please"},
 			{TurnID: "t2", Text: "and this", DeliveryContentJSON: `[{"type":"image","path":".ao/attachments/attachment-bbb.pdf"}]`},
 			{TurnID: "t2", Text: "no attachment here"},
 			{TurnID: "t3", Text: "later: .ao/attachments/image-ccc.png"},
 		},
+		Activities: []domain.ConversationActivity{
+			{TurnID: "t2", Kind: domain.ActivityKindSystem, Detail: []byte(`{"event":"steer","text":"full","providerInputText":"Read .ao/attachments/attachment-updates-2.md"}`)},
+			{TurnID: "t3", Kind: domain.ActivityKindSystem, Detail: []byte(`{"event":"steer","text":"full","providerInputText":"Read .ao/attachments/attachment-updates-4.md"}`)},
+		},
 	}
 	got := attachmentsUpToTurn(rows, "t2")
-	want := []string{"attachment-bbb.pdf", "image-aaa.png"}
+	want := []string{"attachment-bbb.pdf", "attachment-updates-1.md", "attachment-updates-2.md", "image-aaa.png"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("attachments = %v, want %v", got, want)
 	}
@@ -293,5 +302,36 @@ func TestClaudeLatestTurnForkStopsAtThatTurn(t *testing.T) {
 	}
 	if driver.gotUpTo != "msg_LATEST" {
 		t.Fatalf("copy cut at %q, want the forked turn's last reply", driver.gotUpTo)
+	}
+}
+
+type forkResetStore struct{ Store }
+
+func (forkResetStore) ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error) {
+	return domain.ConversationRecord{ID: "conversation"}, nil
+}
+
+func (forkResetStore) ListTerminalTurns(context.Context, domain.SessionID) ([]domain.HandoffTurn, error) {
+	return nil, nil
+}
+
+func TestHistoricalForkIncludesItsReleaseReset(t *testing.T) {
+	now := time.Now()
+	selected := domain.ConversationTurn{ID: "selected", State: domain.TurnStateRecovered, RequestedAt: now, ReleasedAfterSequence: 3}
+	rows := ConversationRows{
+		Turns: []domain.ConversationTurn{{ID: "old", State: domain.TurnStateRecovered}, selected},
+		Messages: []domain.ConversationMessage{
+			{TurnID: "old", Sequence: 1, Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "cleared", CreatedAt: now},
+			{TurnID: "selected", Sequence: 2, Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "keep", CreatedAt: now},
+		},
+		Activities: []domain.ConversationActivity{
+			{Sequence: 3, Kind: domain.ActivityKindSystem, CreatedAt: now.Add(time.Second), Detail: []byte(`{"event":"context_reset"}`)},
+			{Sequence: 4, Kind: domain.ActivityKindSystem, CreatedAt: now.Add(2 * time.Second), Detail: []byte(`{"event":"context_reset"}`)},
+		},
+	}
+	s := &Service{store: forkResetStore{}, reader: SnapshotReaderFunc(func(context.Context, string) (ConversationRows, error) { return rows, nil })}
+	turns, reset, err := s.sessionTurns(context.Background(), "source", true, now, &selected)
+	if err != nil || !reset || len(turns) != 1 || turns[0].UserRequest != "keep" {
+		t.Fatalf("turns=%+v reset=%v err=%v", turns, reset, err)
 	}
 }

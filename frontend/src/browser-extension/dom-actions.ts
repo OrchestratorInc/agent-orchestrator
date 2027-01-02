@@ -83,6 +83,7 @@ export function typeText(element: Element, text: string): void {
 	assertEnabled(element);
 	htmlElement(element).focus?.();
 	if (isTextControl(element)) {
+		if (element.readOnly) throw new BridgeError("ELEMENT_NOT_EDITABLE", "The field is read-only");
 		const start = element.selectionStart ?? element.value.length;
 		const end = element.selectionEnd ?? start;
 		const next = element.value.slice(0, start) + text + element.value.slice(end);

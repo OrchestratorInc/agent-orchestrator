@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -92,9 +93,9 @@ so that the answer goes to the one you read.`,
 			}
 			switch {
 			case len(pending) == 0:
-				return fmt.Errorf("%s is not waiting for that answer; `ao session answer %[1]s` shows what it waits on", id)
+				return errors.New(ctx.onHost(fmt.Sprintf("%s is not waiting for that answer; `ao session answer %[1]s` shows what it waits on", id)))
 			case request == "" && (len(pending) > 1 || pending[0].Kind == "approval"):
-				return usageError{fmt.Errorf("say which one with --request; `ao session answer %s` shows what it waits on", id)}
+				return usageError{errors.New(ctx.onHost(fmt.Sprintf("say which one with --request; `ao session answer %s` shows what it waits on", id)))}
 			}
 			if err := ctx.answerPending(cmd, pending[0], args[1:], decline); err != nil {
 				return err
@@ -119,6 +120,23 @@ func (c *commandContext) pendingRequests(cmd *cobra.Command, id string) ([]pendi
 	if err := c.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/conversation", &conversation); err != nil {
 		return nil, err
 	}
+	if c.onCloud() && !c.daemonHosted() {
+		open, err := c.cloudOpenQuestions(cmd.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		for _, question := range open {
+			if slices.ContainsFunc(conversation.Activities, func(shown pendingRequest) bool { return shown.RequestID == question.RequestID }) {
+				continue
+			}
+			var older pendingRequest
+			data, _ := json.Marshal(question)
+			if err := json.Unmarshal(data, &older); err != nil {
+				return nil, err
+			}
+			conversation.Activities = append(conversation.Activities, older)
+		}
+	}
 	pending := []pendingRequest{}
 	for _, activity := range conversation.Activities {
 		if activity.Status == "pending" && (activity.Kind == "approval" || activity.Kind == "user_input") {
@@ -135,7 +153,7 @@ func (c *commandContext) pendingRequests(cmd *cobra.Command, id string) ([]pendi
 		return pending, nil //nolint:nilerr // Its own requests are the answer.
 	}
 	for _, subagent := range subagents.Sessions {
-		if subagentState(subagent) != "needs_input" {
+		if subagent.StartedByUser || subagentState(subagent) != "needs_input" {
 			continue
 		}
 		asked, err := c.pendingRequests(cmd, subagent.ID)
@@ -152,14 +170,14 @@ func (c *commandContext) answerPending(cmd *cobra.Command, request pendingReques
 	path := "sessions/" + url.PathEscape(id) + "/conversation/"
 	requestID := url.PathEscape(request.RequestID)
 	if request.Kind == "approval" {
-		if c.fromSession != "" {
+		if c.fromSession != "" && !c.daemonHosted() {
 			return exitError{code: exitNeedsInput, err: errors.New("only the user approves what an agent does: ask them to answer it in Orchestrator")}
 		}
 		at := slices.IndexFunc(request.Detail.Decisions, func(decision pendingDecision) bool {
 			return len(answers) == 1 && (decision.ID == answers[0] || strings.EqualFold(decision.Label, answers[0]))
 		})
 		if at < 0 {
-			return usageError{fmt.Errorf("give one of the answers `ao session answer %s` lists", id)}
+			return usageError{errors.New(c.onHost(fmt.Sprintf("give one of the answers `ao session answer %s` lists", id)))}
 		}
 		return c.postJSON(cmd.Context(), path+"approvals/"+requestID+"/resolve", map[string]string{"decisionId": request.Detail.Decisions[at].ID}, nil)
 	}
@@ -174,7 +192,12 @@ func (c *commandContext) answerPending(cmd *cobra.Command, request pendingReques
 			body["content"] = content
 		}
 	}
-	return c.postJSON(cmd.Context(), path+"inputs/"+requestID+"/resolve", body, nil)
+	err := c.postJSON(cmd.Context(), path+"inputs/"+requestID+"/resolve", body, nil)
+	var refused apiResponseError
+	if errors.As(err, &refused) && refused.ErrorBody.Code == "CHAT_REVIEW_USER_ONLY" {
+		return exitError{code: exitNeedsInput, err: err}
+	}
+	return err
 }
 
 // questions returns the fields a question asks for, in order, and for each the
@@ -182,8 +205,7 @@ func (c *commandContext) answerPending(cmd *cobra.Command, request pendingReques
 func (d pendingDetail) questions() (names []string, ownWords map[string]string) {
 	ownWords = map[string]string{}
 	for name := range d.Schema.Properties {
-		base := strings.TrimSuffix(strings.TrimSuffix(name, "_custom"), "_other")
-		if _, asked := d.Schema.Properties[base]; asked && base != name {
+		if base := d.ownWordsQuestion(name); base != "" {
 			ownWords[base] = name
 			continue
 		}
@@ -197,6 +219,21 @@ func (d pendingDetail) questions() (names []string, ownWords map[string]string) 
 		return strings.Compare(a, b)
 	})
 	return names, ownWords
+}
+
+func (d pendingDetail) ownWordsQuestion(name string) string {
+	base := strings.TrimSuffix(strings.TrimSuffix(name, "_custom"), "_other")
+	if _, asked := d.Schema.Properties[base]; asked && base != name {
+		return base
+	}
+	if own := d.Schema.Properties[name]; strings.HasPrefix(name, "codex_other_") {
+		for asked, question := range d.Schema.Properties {
+			if len(question.options()) > 0 && question.Description == own.Description && strings.HasPrefix(own.Title, question.Title) {
+				return asked
+			}
+		}
+	}
+	return ""
 }
 
 func (f questionField) options() []questionOption {

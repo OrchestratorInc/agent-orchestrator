@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../../api/schema";
-import { sideConversationSnapshot } from "./sideConversation";
+import { sideConversationSnapshot, sideMainSettings, sideQueue } from "./sideConversation";
 
 type SideSnapshot = components["schemas"]["SideSnapshot"];
 
@@ -38,7 +38,7 @@ describe("sideConversationSnapshot", () => {
 		const conversation = sideConversationSnapshot({
 			side,
 			hasMore: false,
-			turns: [turn("done", "completed", 1), turn("waiting", "queued", 3)],
+			turns: [turn("done", "running", 1), turn("waiting", "queued", 3)],
 			messages: [
 				message("done-user", "done", "user", "first", 1, 1),
 				message("done-answer", "done", "assistant", "answer", 2, 2),
@@ -48,6 +48,24 @@ describe("sideConversationSnapshot", () => {
 		});
 		expect(conversation.turns.map((entry) => entry.id)).toEqual(["done"]);
 		expect(conversation.items.map((item) => item.id)).toEqual(["done-user", "done-answer"]);
+	});
+
+	it("shows a message sent to an idle side chat in the conversation, and queues only what waits behind it", () => {
+		const idle = { side, hasMore: false, activities: [], turns: [turn("done", "completed", 1), turn("next", "queued", 3), turn("later", "queued", 4)],
+			messages: [message("next-user", "next", "user", "now", 3, 2), message("later-user", "later", "user", "then", 4, 3)] } as SideSnapshot;
+		const conversation = sideConversationSnapshot(idle);
+		expect(conversation.items.map((item) => item.id)).toEqual(["next-user"]);
+		expect(conversation.turns.at(-1)).toMatchObject({ id: "next", state: "running", unclaimed: true });
+		expect(conversation.controller.state).toBe("busy");
+	});
+
+	it("keeps the queue behind a failed turn only where that turn can be retried", () => {
+		const failed = { side, hasMore: false, activities: [], messages: [], turns: [turn("bad", "failed", 1, { errorMessage: "rate limited" }), turn("next", "queued", 2)] } as SideSnapshot;
+		expect(sideQueue(failed, true)).toEqual({ next: undefined, busy: true });
+		expect(sideQueue(failed, false).next?.id).toBe("next");
+		const stopped = { ...failed, turns: [turn("bad", "failed", 1, { errorMessage: "Stopped." }), turn("next", "queued", 2)] } as SideSnapshot;
+		expect(sideQueue(stopped, true).next?.id).toBe("next");
+		expect(sideQueue({ ...failed, turns: [turn("done", "completed", 1)] }, true)).toEqual({ next: undefined, busy: false });
 	});
 
 	it("merges older pages in time order and keeps the newest copy of a message", () => {
@@ -153,5 +171,16 @@ describe("sideConversationSnapshot", () => {
 			role: "user",
 			content: [{ type: "excerpt", text: "quoted", sourceConversationId: "main", sourceMessageId: "source", sourceRevision: 3 }],
 		});
+	});
+});
+
+describe("sideMainSettings", () => {
+	const option = (id: string, category: string, currentValue: string) => ({ id, name: id, category, type: "select" as const, currentValue, choices: [] });
+
+	it("takes a pick the provider's options already hold over the saved settings", () => {
+		const saved = { model: "old", reasoningEffort: "low" };
+		expect(sideMainSettings(saved, [option("model", "model", "new"), option("effort", "thought_level", "high")])).toEqual({ model: "new", reasoningEffort: "high" });
+		expect(sideMainSettings(saved, [option("model", "model", "new")])).toEqual({ model: "new", reasoningEffort: undefined });
+		expect(sideMainSettings(saved, [option("mode", "mode", "plan")])).toBe(saved);
 	});
 });

@@ -323,7 +323,7 @@ func TestImportedPendingSessionCanBeArchivedAndRestored(t *testing.T) {
 				t.Fatal("session did not archive")
 			}
 			failedLaunch := st.sessions[rec.ID]
-			failedLaunch.Metadata.RuntimeHandleID = "tmux-failed-first-launch"
+			failedLaunch.Metadata.RuntimeHandleID = "pane-failed-first-launch"
 			st.sessions[rec.ID] = failedLaunch
 			restored, err := m.RestoreWithMode(context.Background(), rec.ID)
 			if err != nil {

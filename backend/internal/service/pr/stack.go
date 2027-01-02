@@ -412,9 +412,7 @@ func (s *ActionService) recordStackLayer(ctx context.Context, fresh ports.SCMObs
 	if status == ports.SCMStackMerged {
 		s.recordMerge(ctx, tracked, fresh, "", at)
 	}
-	if s.refresher != nil {
-		s.refresher.RequestReviewRefresh(tracked.URL)
-	}
+	s.requestRefresh(tracked.URL)
 }
 
 func (s *ActionService) loadStackPR(ctx context.Context, prID, prURL string) (domain.PullRequest, ports.SCMRepo, error) {

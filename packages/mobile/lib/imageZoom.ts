@@ -54,3 +54,17 @@ export function backdropOpacity(translationY: number, viewport: number): number 
 	"worklet";
 	return clamp(1 - Math.abs(translationY) / Math.max(1, viewport * 0.6), 0.2, 1);
 }
+
+/** A swipe past this much of the width, let go, moves on to the next image. */
+const PAGE_DISTANCE = 0.35;
+/** A flick this fast moves on from any distance. */
+const PAGE_VELOCITY = 500;
+
+/** Which of `count` images a sideways drag of the unzoomed one, let go here, lands on. */
+export function pageAfterDrag(page: number, count: number, translationX: number, velocityX: number, viewport: number): number {
+	"worklet";
+	// A flick back towards the start of the drag takes it back.
+	const flicked = Math.abs(velocityX) > PAGE_VELOCITY;
+	const moved = flicked ? velocityX * translationX > 0 : Math.abs(translationX) > viewport * PAGE_DISTANCE;
+	return moved ? clamp(page + (translationX < 0 ? 1 : -1), 0, count - 1) : page;
+}

@@ -11,12 +11,14 @@ import (
 )
 
 type authProbeFixture struct {
-	env          map[string]string
-	home         string
-	goos         string
-	keychainHit  bool
-	keychainErr  error
-	keychainHits int
+	env             map[string]string
+	home            string
+	goos            string
+	keychainHit     bool
+	keychainFound   map[string]bool
+	keychainErr     error
+	keychainHits    int
+	keychainLookups []string
 	// loginStatusOK is what `agy login --status` answers; statusChecks
 	// counts its runs and statusBinary records the binary it ran.
 	loginStatusOK bool
@@ -42,8 +44,12 @@ func (f *authProbeFixture) install(t *testing.T) {
 	authGOOS = f.goos
 	keychainItemExists = func(_ context.Context, service, account string) (bool, error) {
 		f.keychainHits++
-		if service != keychainService || account != keychainAccount {
-			t.Errorf("keychain lookup = (%q, %q), want (%q, %q)", service, account, keychainService, keychainAccount)
+		f.keychainLookups = append(f.keychainLookups, account)
+		if service != keychainService || (account != keychainUnifiedAccount && account != keychainAccount) {
+			t.Errorf("keychain lookup = (%q, %q), want service %q and account %q or %q", service, account, keychainService, keychainUnifiedAccount, keychainAccount)
+		}
+		if f.keychainFound != nil {
+			return f.keychainFound[account], f.keychainErr
 		}
 		return f.keychainHit, f.keychainErr
 	}
@@ -75,12 +81,26 @@ func authStatus(t *testing.T) ports.AgentAuthStatus {
 }
 
 func TestAuthStatusAuthorizedWhenGoogleSignInIsInKeychain(t *testing.T) {
-	f := newAuthProbeFixture(t)
-	f.keychainHit = true
-	f.install(t)
+	for _, tc := range []struct {
+		name     string
+		found    map[string]bool
+		wantHits int
+	}{
+		{"unified", map[string]bool{keychainUnifiedAccount: true}, 1},
+		{"legacy fallback", map[string]bool{keychainAccount: true}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAuthProbeFixture(t)
+			f.keychainFound = tc.found
+			f.install(t)
 
-	if got := authStatus(t); got != ports.AgentAuthStatusAuthorized {
-		t.Fatalf("status = %q, want authorized", got)
+			if got := authStatus(t); got != ports.AgentAuthStatusAuthorized {
+				t.Fatalf("status = %q, want authorized", got)
+			}
+			if f.keychainHits != tc.wantHits {
+				t.Fatalf("keychain probed %d times (%v), want %d", f.keychainHits, f.keychainLookups, tc.wantHits)
+			}
+		})
 	}
 }
 
@@ -137,45 +157,48 @@ func TestAuthStatusUnknownWhenKeychainProbeFails(t *testing.T) {
 
 func TestAuthStatusOnWindowsReadsCredentialManagerEntry(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		hit  bool
-		want ports.AgentAuthStatus
+		name     string
+		found    map[string]bool
+		want     ports.AgentAuthStatus
+		wantHits int
 	}{
-		{"found", true, ports.AgentAuthStatusAuthorized},
-		{"missing", false, ports.AgentAuthStatusUnknown},
+		{"unified found", map[string]bool{keychainUnifiedAccount: true}, ports.AgentAuthStatusAuthorized, 1},
+		{"legacy found", map[string]bool{keychainAccount: true}, ports.AgentAuthStatusAuthorized, 2},
+		{"missing", map[string]bool{}, ports.AgentAuthStatusUnknown, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAuthProbeFixture(t)
 			f.goos = "windows"
-			f.keychainHit = tc.hit
+			f.keychainFound = tc.found
 			f.install(t)
 
 			if got := authStatus(t); got != tc.want {
 				t.Fatalf("status = %q, want %q", got, tc.want)
 			}
-			if f.keychainHits != 1 {
-				t.Fatalf("credential store probed %d times, want 1", f.keychainHits)
+			if f.keychainHits != tc.wantHits {
+				t.Fatalf("credential store probed %d times (%v), want %d", f.keychainHits, f.keychainLookups, tc.wantHits)
 			}
 		})
 	}
 }
 
 func TestCmdkeyListsTarget(t *testing.T) {
-	const target = "gemini:antigravity"
 	for _, tc := range []struct {
-		name string
-		out  string
-		want bool
+		name   string
+		target string
+		out    string
+		want   bool
 	}{
-		{"filtered hit", "Currently stored credentials for gemini:antigravity:\r\n\r\n    Target: gemini:antigravity\r\n    Type: Generic \r\n    User: antigravity\r\n    Local machine persistence\r\n", true},
-		{"unfiltered hit", "Currently stored credentials:\r\n\r\n    Target: LegacyGeneric:target=gemini:antigravity\r\n    Type: Generic \r\n    User: antigravity\r\n", true},
-		{"localized labels", "Derzeit gespeicherte Anmeldeinformationen für gemini:antigravity:\r\n\r\n    Ziel: gemini:antigravity\r\n    Typ: Generisch\r\n", true},
-		{"none", "\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n* NONE *\r\n", false},
-		{"other target", "Currently stored credentials for gemini:anti*:\r\n\r\n    Target: gemini:antigravity-old\r\n    User: antigravity\r\n", false},
-		{"empty", "", false},
+		{"filtered hit", "gemini:antigravity", "Currently stored credentials for gemini:antigravity:\r\n\r\n    Target: gemini:antigravity\r\n    Type: Generic \r\n    User: antigravity\r\n    Local machine persistence\r\n", true},
+		{"unified filtered hit", "gemini:antigravity-unified", "Currently stored credentials for gemini:antigravity-unified:\r\n\r\n    Target: LegacyGeneric:target=gemini:antigravity-unified\r\n    Type: Generic \r\n    User: antigravity-unified\r\n", true},
+		{"unfiltered hit", "gemini:antigravity", "Currently stored credentials:\r\n\r\n    Target: LegacyGeneric:target=gemini:antigravity\r\n    Type: Generic \r\n    User: antigravity\r\n", true},
+		{"localized labels", "gemini:antigravity", "Derzeit gespeicherte Anmeldeinformationen für gemini:antigravity:\r\n\r\n    Ziel: gemini:antigravity\r\n    Typ: Generisch\r\n", true},
+		{"none", "gemini:antigravity", "\r\nCurrently stored credentials for gemini:antigravity:\r\n\r\n* NONE *\r\n", false},
+		{"other target", "gemini:antigravity", "Currently stored credentials for gemini:anti*:\r\n\r\n    Target: gemini:antigravity-old\r\n    User: antigravity\r\n", false},
+		{"empty", "gemini:antigravity", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := cmdkeyListsTarget(tc.out, target); got != tc.want {
+			if got := cmdkeyListsTarget(tc.out, tc.target); got != tc.want {
 				t.Fatalf("cmdkeyListsTarget = %v, want %v", got, tc.want)
 			}
 		})

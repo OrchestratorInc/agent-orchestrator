@@ -48,6 +48,7 @@ describe("planAppLink", () => {
 	it("maps section names to pages", () => {
 		expect(planAppLink(parseAppLink("ao://settings/Agents")!)).toEqual({ open: "settings", section: "harness" });
 		expect(planAppLink(parseAppLink("ao://settings/computer-use#x")!)).toEqual({ open: "settings", section: "computerUse", anchor: "x" });
+		expect(planAppLink(parseAppLink("ao://settings/secrets")!)).toEqual({ open: "settings", section: "secrets" });
 		expect(planAppLink(parseAppLink("ao://projects/app/settings/environment")!, exists)).toEqual({ open: "projectSettings", projectId: "app", section: "environment" });
 		expect(planAppLink(parseAppLink("ao://artifacts#top")!)).toEqual({ open: "/artifacts", anchor: "top" });
 		expect(planAppLink(parseAppLink("ao://projects/app")!, exists)).toEqual({ open: "project", projectId: "app" });
@@ -60,6 +61,8 @@ describe("planAppLink", () => {
 		// A page only Cloud projects have, or one a remote host's project lacks.
 		expect(planAppLink(parseAppLink("ao://projects/app/settings/sharing")!, exists)).toEqual({ open: "projectSettings", projectId: "app", notice: expect.stringContaining("\"sharing\"") });
 		expect(planAppLink(parseAppLink("ao://projects/cloud-app/settings/sharing")!, exists)).toEqual({ open: "projectSettings", projectId: "cloud-app", section: "sharing" });
+		expect(planAppLink(parseAppLink("ao://projects/cloud-app/settings/secrets")!, exists)).toEqual({ open: "projectSettings", projectId: "cloud-app", section: "secrets" });
+		expect(planAppLink(parseAppLink("ao://projects/app/settings/secrets")!, exists)).toEqual({ open: "projectSettings", projectId: "app", notice: expect.stringContaining("\"secrets\"") });
 		expect(planAppLink(parseAppLink("ao://projects/app/settings/scripts")!, exists, true)).toEqual({ open: "projectSettings", projectId: "app", notice: expect.stringContaining("\"scripts\"") });
 		// Projects could not be listed: the link is trusted.
 		expect(planAppLink(parseAppLink("ao://projects/gone")!)).toEqual({ open: "project", projectId: "gone" });

@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 func TestPostHogSinkCapturesEvent(t *testing.T) {
@@ -532,7 +533,7 @@ func TestPostHogSinkStampsAppVersionWhenSupplied(t *testing.T) {
 func TestReviewPayloadAllowlistCoversTheReviewFunnel(t *testing.T) {
 	want := map[string][]string{
 		"ao.reviews.triggered":      {"harness", "created_runs", "trigger", "rerun"},
-		"ao.reviews.trigger_failed": {"error_kind", "trigger"},
+		"ao.reviews.trigger_failed": {"error_kind", "error_type", "trigger"},
 		"ao.reviews.submitted":      {"harness", "verdict", "duration_ms", "posted_to_provider", "trigger", "body_bytes", "auto_inject"},
 		"ao.reviews.cancelled":      {"cancelled_runs"},
 	}
@@ -574,7 +575,7 @@ func TestReviewPayloadAllowlistRejectsIdentifyingKeys(t *testing.T) {
 // would export stripped.
 func TestHarnessUpdatePayloadAllowlistCoversTheRolloutMetrics(t *testing.T) {
 	want := map[string][]string{
-		"ao.harnesses.updated":          {"harness", "level", "live_sessions", "result"},
+		"ao.harnesses.updated":          {"failure_cause", "harness", "level", "live_sessions", "result"},
 		"ao.harness.update_idle_wait":   {"harness", "sessions", "wait_ms"},
 		"ao.harnesses.version_switched": {"harness", "latency_ms", "mode", "result"},
 	}
@@ -772,6 +773,13 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	if len(got) != 4 || got["source"] != "artifacts_tab" || got["content_category"] != "html" || got["size_bucket"] != "s" || got["count"] != int64(2) {
 		t.Fatalf("registered payload = %#v", got)
 	}
+	bands := domain.NewArtifactVideoBands(500<<20, 1800, 1920)
+	video := map[string]any{"video_size": bands.Size, "video_length": bands.Length, "video_side": bands.Side, "video_bitrate": bands.Bitrate}
+	maps.Copy(video, leaks)
+	got = sanitizeRemotePayload("ao.artifacts.registered", video)
+	if len(got) != 4 || got["video_size"] != "500mb_1gb" || got["video_length"] != "30_60m" || got["video_side"] != "1281_1920" || got["video_bitrate"] != "2_4mbps" {
+		t.Fatalf("video payload = %#v", got)
+	}
 	failed := map[string]any{"source": "worker", "reason": "outside_dir"}
 	maps.Copy(failed, leaks)
 	got = sanitizeRemotePayload("ao.artifacts.register_failed", failed)
@@ -780,6 +788,7 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	}
 	for key, hostile := range map[string]any{
 		"source": "mer-1", "content_category": "/Users/alice/a.html", "size_bucket": "2048", "count": "/Users/alice/report.html",
+		"video_size": "524288001", "video_length": "1801.5",
 	} {
 		if got := sanitizeRemotePayload("ao.artifacts.registered", map[string]any{key: hostile}); len(got) != 0 {
 			t.Fatalf("accepted %s %#v: %#v", key, hostile, got)
@@ -792,6 +801,21 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	}
 	if got := sanitizeRemotePayload("ao.artifacts.register_failed", map[string]any{"reason": "ARTIFACT_PATH_OUTSIDE_DIR: /Users/alice"}); len(got) != 0 {
 		t.Fatalf("accepted a raw error as reason: %#v", got)
+	}
+}
+
+func TestBrowserRunPayloadIsClosedVocabulary(t *testing.T) {
+	got := sanitizeRemotePayload("ao.browser_runs.finished", map[string]any{
+		"outcome": "script_error", "error_code": "ELEMENT_NOT_FOUND", "duration_ms": int64(12), "harness": "codex", "engine_version": "0.5.15", "step_open_tab": 2,
+		"code": "page.goto()", "title": "Checking Alice's bank", "message": "https://bank.example",
+	})
+	if len(got) != 6 || got["outcome"] != "script_error" || got["error_code"] != "ELEMENT_NOT_FOUND" || got["step_open_tab"] != int64(2) || got["engine_version"] != "0.5.15" {
+		t.Fatalf("payload = %#v", got)
+	}
+	for _, key := range telemetrymeta.BrowserRunKeys() {
+		if got := sanitizeRemotePayload("ao.browser_runs.finished", map[string]any{key: "alice@bank.example"}); len(got) != 0 {
+			t.Fatalf("accepted a page's text as %s: %#v", key, got)
+		}
 	}
 }
 
@@ -830,5 +854,38 @@ func TestOfficialBuildStampAndReleaseChannels(t *testing.T) {
 				t.Fatalf("official stamp = %v, present = %v, want %v", got, exists, official)
 			}
 		}
+	}
+}
+
+func TestEmitAndCloseDoNotWaitOnABlockedLifetimeSessionsRead(t *testing.T) {
+	sink, err := NewPostHogSink(t.TempDir(), "phc_test", "https://us.i.posthog.com", "", "", roundTripClient(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}, nil
+	}), nil)
+	if err != nil {
+		t.Fatalf("NewPostHogSink: %v", err)
+	}
+	reading := make(chan struct{})
+	sink.SetLifetimeSessions(func(ctx context.Context) (int64, error) {
+		close(reading)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	})
+	emitted := make(chan struct{})
+	go func() {
+		defer close(emitted)
+		sink.Emit(context.Background(), ports.TelemetryEvent{Name: "ao.sessions.spawned", OccurredAt: time.Now().UTC(), Level: ports.TelemetryLevelInfo})
+	}()
+	<-reading
+	closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	started := time.Now()
+	_ = sink.Close(closeCtx)
+	if took := time.Since(started); took > 1500*time.Millisecond {
+		t.Fatalf("Close took %v while a lifetime sessions read was blocked", took)
+	}
+	select {
+	case <-emitted:
+	case <-time.After(lifetimeSessionsReadTimeout + time.Second):
+		t.Fatal("Emit stayed blocked on the lifetime sessions read")
 	}
 }

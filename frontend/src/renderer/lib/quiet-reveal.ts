@@ -5,8 +5,8 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
  * A view kept alive under `<Activity>` is hidden with `display: none`, and a
  * kept view's top-bar container is taken out of the document. When it is shown
  * again the browser starts every CSS animation in it from the beginning: a sent
- * message's entrance, an open fold's slide, the transcript's fade, the header's
- * arrival. Those already played. Finishing them before the frame paints brings
+ * message's entrance, an open fold's slide, the transcript's fade. Those already
+ * played. Finishing them before the frame paints brings
  * the view back as it was left. Looping animations (spinners, shimmers) are
  * left running.
  */

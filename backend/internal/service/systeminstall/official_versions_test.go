@@ -25,6 +25,7 @@ func TestParseOfficialVersionReadsEachVendorFormat(t *testing.T) {
 		{name: "goose stable release", target: TargetGoose, body: `{"version":"1.61.1","minimumMacOSVersion":"13.0.0","minimumSystemVersion":"22.0.0"}`, want: "1.61.1"},
 		{name: "opencode 2 release document", target: TargetOpencodeV2, body: `{"channel":"latest","name":"cli","distribution":"npm","version":"2.1.4","metadata":{"package":"@opencode/cli"}}`, want: "2.1.4"},
 		{name: "install script url", target: TargetCursor, body: `DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.10.01-e373342/${OS}/${ARCH}/agent-cli-package.tar.gz"`, want: "2026.10.01-e373342"},
+		{name: "signed installer url", target: TargetPerplexity, body: `'https://releases.perplexity.ai/artifacts/pplx-maven/com/perplexity/devx/perplexity/2026.12.26.1798306066+b2010ee/perplexity-2026.12.26.1798306066+b2010ee-install.sh'`, want: "2026.12.26.1798306066+b2010ee"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			source, ok := officialSourceFor(tt.target, "darwin", "arm64")
@@ -205,14 +206,14 @@ func TestOfficialGitHubVersionReadsReleaseRedirect(t *testing.T) {
 	client := &http.Client{Transport: managerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		requests = append(requests, request.Method+" "+request.URL.String())
 		response := managerHTTPResponse(http.StatusFound, "")
-		response.Header.Set("Location", "https://github.com/memcode-ai/memcode/releases/tag/v0.47.4")
+		response.Header.Set("Location", "https://github.com/getkimchi/kimchi/releases/tag/v0.47.4")
 		return response, nil
 	})}
-	got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetMemcode)
+	got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetKimchi)
 	if err != nil || got != "0.47.4" {
 		t.Fatalf("version=%q err=%v", got, err)
 	}
-	if want := []string{"HEAD https://github.com/memcode-ai/memcode/releases/latest"}; !slices.Equal(requests, want) {
+	if want := []string{"HEAD https://github.com/getkimchi/kimchi/releases/latest"}; !slices.Equal(requests, want) {
 		t.Fatalf("requests = %v, want %v", requests, want)
 	}
 }

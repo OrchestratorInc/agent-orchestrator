@@ -1,16 +1,17 @@
-import { createContext, useContext, useState, type ComponentProps, type ReactElement } from "react";
+import { createContext, useContext, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Box, Folder } from "@/components/app-icons";
 import { isMarkdownFilePath } from "../../lib/markdown-frontmatter";
 import type { MarkdownFilePreviewSource } from "../../lib/markdown-file-preview";
-import { parseSessionLink } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import { cn } from "../../lib/utils";
 import type { ChatSkill } from "../../types/conversation";
-import { AgentAvatar } from "../AgentAvatar";
+import { AOMascot } from "../AOMascot";
 import { SessionLinkPreviewCard } from "../SessionLinkPreviewCard";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/hover-card";
+import { PreviewCard, PreviewCardContent, PreviewCardDescription } from "../PreviewCard";
+import { HoverCard, HoverCardTrigger } from "../ui/hover-card";
 import { MarkdownFrontmatterPreview } from "./MarkdownFrontmatterPreview";
+import { LinkedSession } from "./LinkedSession";
 import { composerFileIcon } from "./composerFileIcon";
 import { ComposerFeatureIcon, featureChipId, featureDescription } from "./composerFeatures";
 
@@ -22,10 +23,14 @@ import { ComposerFeatureIcon, featureChipId, featureDescription } from "./compos
 export type ComposerChipKind = "skill" | "file" | "session";
 
 /** The pill every composer chip sits on. */
-export const COMPOSER_CHIP_CLASS = "relative mx-0.5 inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 align-middle text-control font-medium leading-5 whitespace-nowrap";
+export const COMPOSER_CHIP_CLASS = "relative inline-flex h-5 max-w-full items-baseline gap-1 rounded bg-interactive-active px-1.5 text-control font-medium leading-5 whitespace-nowrap";
 
 /** A chip that is also a link (a sent session) brightens under the pointer like a pull request chip. */
 export const COMPOSER_CHIP_LINK_CLASS = "no-underline transition-colors hover:bg-[color-mix(in_oklch,var(--color-text-primary)_11%,transparent)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring";
+
+export const IMAGE_CHIP_CLASS = cn(COMPOSER_CHIP_CLASS, "gap-1.5 rounded-sm pl-0.5 text-foreground");
+
+export const IMAGE_CHIP_THUMB_CLASS = "h-4 w-6 shrink-0 self-center rounded-xs object-cover";
 
 export function composerChipClass(kind: ComposerChipKind): string {
 	return cn(COMPOSER_CHIP_CLASS, kind === "skill" ? "text-logo-accent-text" : "text-foreground", kind === "session" && "max-w-64");
@@ -47,42 +52,54 @@ export type ComposerChipSources = {
 export const ComposerChipSourcesContext = createContext<ComposerChipSources>({});
 
 /**
+ * A chip's label over the message's own text (`children`), which find, excerpts,
+ * copy and screen readers use. The chip around it must be `relative`.
+ */
+export function ChipLabel({ label, children, ...props }: { label: ReactNode; children: ReactNode } & ComponentProps<"span">) {
+	return (
+		<>
+			<span {...props} aria-hidden="true" data-chip-label="" className="min-w-0 overflow-clip text-ellipsis select-none">{label}</span>
+			{/* The text lies over the whole chip, invisible like the PDF text layer:
+			    any selection that touches the chip takes all of it, whichever way it runs.
+			    Pressing a link chip opens it, so that selects nothing. */}
+			<span data-chip-text="" className="absolute inset-0 overflow-hidden whitespace-nowrap text-transparent select-all [a:active_&]:select-none selection:bg-(--color-term-selection-light) selection:text-transparent **:bg-transparent! **:text-transparent!">{children}</span>
+		</>
+	);
+}
+
+/**
  * The chip's mark and label, inside whatever element is the chip. A sent chip
  * passes `text`, what the message itself says there (`src/app.ts`, a feature's
  * instruction): it lies invisibly over the chip, so find, excerpts and copy
  * read the message as it was sent, while the label shows and is skipped.
  */
-export function ComposerChipFace({ kind, value, label, text, provider }: { kind: ComposerChipKind; value: string; label: string; text?: string; provider?: string }) {
+export function ComposerChipFace({ kind, value, label, text, mark }: { kind: ComposerChipKind; value: string; label: string; text?: string; mark?: ReactNode }) {
 	const feature = kind === "skill" ? featureChipId(value) : undefined;
 	const Icon = kind === "skill" ? Box : value.endsWith("/") ? Folder : composerFileIcon(value);
 	return (
 		<>
 			{kind === "session"
-				? provider ? <AgentAvatar className="size-icon-sm! shrink-0 self-center" decorative provider={provider} /> : null
+				? mark
 				: feature
 					? <ComposerFeatureIcon id={feature} className="size-icon-sm shrink-0 self-center" />
 					: <Icon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />}
 			{text !== undefined && text !== label ? (
-				<>
-					<span aria-hidden="true" data-chip-label="" className="min-w-0 overflow-clip text-ellipsis select-none">{label}</span>
-					{/* The sent text lies over the whole chip, invisible like the PDF text layer:
-					    any selection that touches the chip takes all of it, whichever way it runs. */}
-					<span data-chip-text="" className="absolute inset-0 overflow-hidden whitespace-nowrap text-transparent select-all selection:bg-(--color-term-selection-light) selection:text-transparent">{text}</span>
-				</>
+				<ChipLabel label={label}>{text}</ChipLabel>
 			) : <span className="min-w-0 overflow-clip text-ellipsis">{label}</span>}
 		</>
 	);
 }
 
 /** A chip as a pill of its own (the composer's, and a sent skill or file). */
-export function ComposerChip({ kind, value, label, text, provider, className, ...props }: {
+export function ComposerChip({ kind, value, label, text, mark, className, ...props }: {
 	kind: ComposerChipKind;
 	/** The skill name (or `feature:<id>`), the workspace path, or the session link. */
 	value: string;
 	label: string;
 	/** What the message says where a sent chip stands, when it differs from the label. */
 	text?: string;
-	provider?: string;
+	/** A session's mark: its agent's logo, or its bot's mascot. */
+	mark?: ReactNode;
 } & ComponentProps<"span">) {
 	return (
 		<span
@@ -91,34 +108,39 @@ export function ComposerChip({ kind, value, label, text, provider, className, ..
 			title={kind === "file" && value !== label ? value : undefined}
 			{...props}
 		>
-			<ComposerChipFace kind={kind} value={value} label={label} text={text} provider={provider} />
+			<ComposerChipFace kind={kind} value={value} label={label} text={text} mark={mark} />
 		</span>
 	);
 }
 
 /**
- * A sent session link's chip face: its agent's logo once the session list has
- * it, and its words, or the session's title for a bare link.
+ * A sent session link's chip face: its agent's logo (a bot's mascot) once a
+ * session list has it, Orchestrator's mascot until then, and its words, or the session's name for a bare link.
  */
-export function LinkedSessionChipFace({ href, label, sourceHostId, sourceKind }: { href: string; label: string; sourceHostId?: string; sourceKind?: "cloud" }) {
+export function LinkedSessionChipFace({ href, label, bare, sourceHostId, sourceKind }: { href: string; label: string; bare: boolean; sourceHostId?: string; sourceKind?: "cloud" }) {
 	const source = useSessionLinkSource(sourceHostId, sourceKind);
-	const target = parseSessionLink(href);
-	const session = target
-		? source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId)
-		: undefined;
-	const name = label === href ? session?.title.trim() || label : label;
-	return <ComposerChipFace kind="session" value={href} label={name} text={label} provider={session?.provider} />;
+	return (
+		<LinkedSession href={href} workspaces={source.workspaces} ready={source.ready}>
+			{({ title, mark }) => <ComposerChipFace kind="session" value={href} label={bare ? title || label : label} text={label} mark={mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />} />}
+		</LinkedSession>
+	);
 }
 
 /** A skill's or feature's name over what it does, as the `/` menu describes it. */
-function SkillPreviewCard({ name, description }: { name: string; description: string }) {
+function SkillPreviewCard({ name, description, feature }: { name: string; description: string; feature?: ComponentProps<typeof ComposerFeatureIcon>["id"] }) {
+	const { t } = useTranslation();
 	return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="max-h-48 w-auto max-w-72 overflow-y-auto p-3">
-			<div className="space-y-1" role="status" aria-label={`${name}. ${description}`}>
-				<p className="truncate text-sm font-semibold text-foreground">{name}</p>
-				<p className="line-clamp-4 break-words text-xs leading-4 text-muted-foreground">{description}</p>
-			</div>
-		</HoverCardContent>
+		<PreviewCardContent>
+			<PreviewCard
+				role="status"
+				aria-label={`${name}. ${description}`}
+				icon={feature ? <ComposerFeatureIcon id={feature} className="text-logo-accent-text" /> : <Box aria-hidden="true" className="text-logo-accent-text" />}
+				title={name}
+				meta={feature ? t("shell.orchestrator") : t("composerMenu.skill")}
+			>
+				<PreviewCardDescription>{description}</PreviewCardDescription>
+			</PreviewCard>
+		</PreviewCardContent>
 	);
 }
 
@@ -144,7 +166,7 @@ function useChipPreview(kind: ComposerChipKind, value: string, label: string, hr
 			? featureDescription(feature, t)
 			: sources.skills?.find((skill) => skill.name === value)?.description?.trim();
 		if (!description) return undefined;
-		return () => <SkillPreviewCard name={label} description={description} />;
+		return () => <SkillPreviewCard name={label} description={description} feature={feature} />;
 	}
 	const source = sources.markdownFileSource;
 	if (!source || value.endsWith("/") || !isMarkdownFilePath(value)) return undefined;

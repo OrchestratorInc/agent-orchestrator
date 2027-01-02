@@ -208,7 +208,7 @@ it("shows the first load inside the list", () => {
 	fixture.hostStates = fixture.hostStates.map((host) => ({ ...host, sessions: [], loading: true }));
 	act(() => { renderer = create(<PRsScreen />); });
 	const list = renderer!.root.findByType("SectionList" as never);
-	expect(list.props.ListEmptyComponent.props.children.props.accessibilityLabel).toBe("Loading pull requests");
+	expect(list.props.ListEmptyComponent.props.children.props.label).toBe("Loading pull requests");
 });
 
 it("heads the list with the Open / Merged / All filter and its counts", () => {

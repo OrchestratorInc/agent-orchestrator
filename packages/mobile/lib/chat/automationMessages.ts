@@ -10,9 +10,10 @@
 // ponytail: parses the daemon's prompt text, as the desktop does; structured rows on the message would end the guess on both clients.
 
 import type { ConversationItem } from "./types";
-import { readCloudFeedbackText, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../shared/chat/pull-request-automation";
+import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type PullRequestState, type ReviewComment } from "../../../shared/chat/pull-request-automation";
+import { firstLineTime, LOGIN, pullRequestLineFacts, pullRequestLineKey, pullRequestRef, readPullRequestMessage } from "../../../shared/chat/pull-request-watch";
 
-export type { FailedCheck, PullRequestRef, ReviewComment };
+export type { FailedCheck, PullRequestAutomation, PullRequestRef, PullRequestState, ReviewComment };
 
 /* -------------------------------------------------------------------------- */
 /* worker reports                                                              */
@@ -71,9 +72,26 @@ export function humanVisibleText(text: string): string {
 	return reportStart < 0 ? text : text.slice(0, reportStart);
 }
 
+const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
+
+/** The user's own message shared from their chat with another orchestrator, and that orchestrator's name. */
+export const sharedFrom = cachedBy((item): { name: string; body: string } | null => {
+	const [raw, sender] = item.kind === "message"
+		? item.role === "user" && item.origin === "automation" && item.authoredByUser && !item.senderSessionId ? [item.text, item.senderDisplayName] : []
+		: item.detail?.event === "steer" && !item.detail.senderSessionId ? [item.detail.text ?? item.summary, item.detail.senderDisplayName] : [];
+	if (raw === undefined || !sender?.trim()) return null;
+	const text = humanVisibleText(raw);
+	const via = VIA_PREFIX.exec(text);
+	if (!via) return null;
+	const body = text.slice(via[0].length);
+	// The agent may have typed its own header after the one `ao send` wrote.
+	const host = item.kind === "message" ? item.senderHost : item.detail?.senderHost;
+	return { name: sender.trim(), body: host?.sessionId ? stripSenderPrefix(body, host.sessionId) : body };
+});
+
 export function stripSenderPrefix(text: string, senderSessionId: string): string {
 	const escaped = senderSessionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return text.replace(new RegExp(`^\\[from (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*`), "");
+	return text.replace(new RegExp(`^(?:\\[(?:from|via) (?:worker\\s+)?${escaped}(?:\\s+"[^"]*")?\\]\\s*)+`), "");
 }
 
 /** Items never change in place, so each is parsed once however often the timeline renders. */
@@ -83,6 +101,11 @@ function cachedBy<T>(read: (item: ConversationItem) => T): (item: ConversationIt
 		if (!cache.has(item)) cache.set(item, read(item));
 		return cache.get(item)!;
 	};
+}
+
+/** AO Cloud's copy of a message that mentioned this orchestrator in another chat. Someone waits for its answer, so it and the reply show. */
+export function isRelayedMention(item: ConversationItem): boolean {
+	return item.kind === "message" && item.role === "user" && item.origin === "automation" && Boolean(item.clientMessageId?.startsWith("orchestrator-mention:"));
 }
 
 /** What a worker sent, when this message is one: a direct `ao send` or a batch of reports. */
@@ -100,7 +123,8 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			createdAt: item.createdAt,
 		}];
 	}
-	if (item.role !== "user" || item.origin === "human") return [];
+	// A relayed mention names the chat it came from, but a person wrote it, not that chat's agent.
+	if (item.role !== "user" || item.origin === "human" || isRelayedMention(item)) return [];
 	const prefix = SENDER_PREFIX.exec(item.text);
 	const sender = item.senderSessionId?.trim() || prefix?.[1];
 	if (sender) {
@@ -188,33 +212,7 @@ export type Automation =
 	| PullRequestAutomation
 	| { kind: "notice"; notice: AutomationNotice };
 
-// `PR #12 "title" (source → target)`, as lifecycle's prIdentity writes it.
-const PR_IDENTITY = /PR #(\d+)(?: ("(?:[^"\\\n]|\\.)*"))?(?: \([^\n]*? → [^\n]*?\))?/;
 const PR_LINE = /\nPR: (\S+)\s*$/;
-// A GitHub or GitLab login, or the daemon's stand-in. Never markup.
-const LOGIN = String.raw`[\w.-]+(?:\[bot\])?|unknown reviewer`;
-// The forge time lifecycle ends a nudge's first line with, in providerEventTime's
-// UTC RFC 3339. AO writes it after the PR identity, whose title is quoted and
-// whose branch names hold no spaces, so a title cannot end the line with one.
-const EVENT_TIME = String.raw`(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\.$`;
-
-function firstLineTime(text: string, lead: string): string | undefined {
-	return new RegExp(String.raw` ${lead} ${EVENT_TIME}`).exec(text.split("\n", 1)[0]!)?.[1];
-}
-
-function pullRequest(text: string, url?: string): PullRequestRef | undefined {
-	const match = PR_IDENTITY.exec(text.split("\n", 1)[0]!);
-	if (!match) return undefined;
-	let title: string | undefined;
-	if (match[2]) {
-		try {
-			title = JSON.parse(match[2]) as string;
-		} catch {
-			title = match[2].slice(1, -1);
-		}
-	}
-	return { number: Number(match[1]), title, url };
-}
 
 // One check as lifecycle's formatCIFailureMessage writes it. The log tail's fence is
 // longer than any backtick run inside it, so a log line cannot end the section.
@@ -261,27 +259,27 @@ function changesRequested(text: string): { body: string; url?: string } | null {
 	return { body: bodyAt < 0 ? "" : rest.slice(bodyAt + "\n\nReview body:\n".length).trim(), url: url?.[1] };
 }
 
-function readPullRequestNudge(text: string): Automation | null {
+function readPullRequestUpdate(text: string): PullRequestAutomation | null {
 	const prURL = PR_LINE.exec(text)?.[1];
 	if (text.startsWith("There are merge conflicts on ")) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		return pr ? { kind: "mergeConflict", pr } : null;
 	}
 	if (text.startsWith("CI is failing on ")) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		const checks = pr ? failedChecks(text) : null;
 		return pr && checks ? { kind: "ciFailing", pr, checks } : null;
 	}
 	const announced = /^The following (\d+) unresolved review comment\(s\) are on /.exec(text);
 	if (announced) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		const comments = pr ? reviewComments(text, Number(announced[1])) : null;
 		return pr && comments ? { kind: "reviewComments", pr, comments, at: firstLineTime(text, "Newest comment posted at") } : null;
 	}
 	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on `).exec(text);
 	if (reviewer) {
 		const review = changesRequested(text.replace(PR_LINE, ""));
-		const pr = review ? pullRequest(text, review.url ?? prURL) : undefined;
+		const pr = review ? pullRequestRef(text, review.url ?? prURL) : undefined;
 		return pr && review ? { kind: "changesRequested", pr, author: reviewer[1], body: review.body, at: firstLineTime(text, "Submitted at") } : null;
 	}
 	// AO's own reviewer, before its findings became GitHub reviews; only old history carries these.
@@ -426,7 +424,7 @@ function readNotice(text: string): Automation | null {
 export function readAutomation(text: string): Automation | null {
 	const trimmed = text.trim();
 	// AO Cloud's own wording, for its feedback brought back by a session moved here.
-	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
+	return readUserAction(trimmed) ?? readPullRequestMessage(trimmed, readPullRequestUpdate) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
 }
 
 // A message an agent sent is the agent's, whatever its text says. A pull request
@@ -436,30 +434,42 @@ export const automationOf = cachedBy((item): Automation | null =>
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
+/** What an automation steer is, read as `automationOf` reads a message: null for a person's or an agent's steer. */
+export const steeredAutomationOf = cachedBy((item): Automation | null => {
+	const detail = item.kind === "activity" ? item.detail : undefined;
+	if (detail?.origin !== "automation" || detail.senderSessionId) return null;
+	const text = detail.text ?? "";
+	return detail.pullRequestEvent ?? (/^\s*\[from /.test(text) ? null : readAutomation(text));
+});
+
 /* -------------------------------------------------------------------------- */
 /* pull request feedback                                                       */
 /* -------------------------------------------------------------------------- */
 
-export type PullRequestFeedback = Extract<Automation, { kind: "reviewComments" | "ciFailing" }>;
-
 /**
- * Review comments and failing CI: what a PR asks the agent to fix. Only AO's own
- * nudges count, so a human message that reads like one stays a bubble and the
- * feedback after it cannot hide behind it.
+ * What AO reports of a PR: review comments, failing CI, changes requested,
+ * merge conflicts, a watch's result. Only AO's own nudges count, so a human
+ * message that reads like one stays a bubble and the feedback after it cannot
+ * hide behind it.
  */
-function feedbackOf(item: ConversationItem | undefined): PullRequestFeedback | null {
+function feedbackOf(item: ConversationItem | undefined): PullRequestAutomation | null {
 	if (item?.kind !== "message" || item.origin !== "automation") return null;
 	const automation = automationOf(item);
-	return automation?.kind === "reviewComments" || automation?.kind === "ciFailing" ? automation : null;
+	return automation && "pr" in automation ? automation : null;
 }
 
 /**
- * The PR a message carries review comments or failing CI for, when it is AO's
- * nudge. Compare two with `samePullRequest`: the same number in another
- * repository is another PR.
+ * The PR a message carries feedback for, when it is AO's nudge. Compare two
+ * with `samePullRequest`: the same number in another repository is another PR.
  */
 export function pullRequestFeedbackOf(item: ConversationItem | undefined): PullRequestRef | undefined {
 	return feedbackOf(item)?.pr;
+}
+
+/** Whether two messages draw as one line, as the desktop groups them. */
+export function samePullRequestLine(a: ConversationItem | undefined, b: ConversationItem | undefined): boolean {
+	const [first, second] = [feedbackOf(a), feedbackOf(b)];
+	return Boolean(first && second && samePullRequest(first.pr, second.pr) && pullRequestLineKey(first) === pullRequestLineKey(second));
 }
 
 // The same check twice in one report (the daemon can list a check run twice) is
@@ -499,24 +509,52 @@ export type PullRequestFeedbackSummary = {
 	at: string;
 	/** Every comment, file by file. */
 	comments: FeedbackComment[];
+	/** How many comments the line counts: a watch can count comments it does not carry. */
+	commentCount: number;
 	/** The newest CI report's failing checks: an older report's check may pass since. */
 	checks: FailedCheck[];
+	/** How many checks the line counts, with those a watch left unnamed. */
+	checkCount: number;
 	/** Who commented, people before bots. */
 	authors: string[];
+	/** Who requested changes; an empty name is AO's own reviewer. */
+	reviewers: string[];
+	/** Each review's summary, when it has one. */
+	reviews: FeedbackComment[];
+	approvers: string[];
+	/** The agent's notes on the PR watches the messages answer. */
+	notes: string[];
+	/** The newest message, which says what a line without comments or checks is about. */
+	last: PullRequestAutomation;
 };
 
+type PullRequestEntry = { id: string; feedback: PullRequestAutomation; at: string };
+
 /**
- * A PR's review comments and failing CI that came in back to back, as the one
- * line the desktop draws them as: "3 comments from coderabbitai on #9120".
+ * What AO reported of a PR back to back, as the one line the desktop draws it
+ * as: "3 comments from coderabbitai on #9120".
  */
 export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]): PullRequestFeedbackSummary | null {
-	const each = messages.flatMap((message) => {
+	return summaryOf(messages.flatMap((message) => {
 		const feedback = feedbackOf(message);
-		if (!feedback || message.kind !== "message") return [];
-		// When it happened on the forge, not when AO delivered it: AO holds PR
-		// nudges while the agent works, so delivery can lag by a lot.
-		return [{ id: message.id, feedback, at: (feedback.kind === "reviewComments" && feedback.at) || message.createdAt }];
-	});
+		return feedback ? [entryOf(message.id, feedback, message.createdAt)] : [];
+	}));
+}
+
+/** The same line for one event, such as one steered into the running turn. */
+export function pullRequestEventSummary(feedback: PullRequestAutomation, createdAt: string): PullRequestFeedbackSummary {
+	return summaryOf([entryOf("event", feedback, createdAt)])!;
+}
+
+// When it happened on the forge, not when AO delivered it: AO holds PR
+// nudges while the agent works, so delivery can lag by a lot.
+function entryOf(id: string, feedback: PullRequestAutomation, createdAt: string): PullRequestEntry {
+	return { id, feedback, at: ("at" in feedback && feedback.at) || createdAt };
+}
+
+const peopleFirst = (logins: Iterable<string>) => [...new Set(logins)].sort((a, b) => Number(isBotLogin(a)) - Number(isBotLogin(b)));
+
+function summaryOf(each: readonly PullRequestEntry[]): PullRequestFeedbackSummary | null {
 	const last = each.at(-1);
 	if (!last) return null;
 	// A forge time and a delivery time differ in their fractional seconds, so compare instants, not strings.
@@ -524,20 +562,29 @@ export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]
 	const comments = each.flatMap(({ id, feedback }) => (feedback.kind === "reviewComments"
 		? feedback.comments.map((comment, index): FeedbackComment => ({ ...comment, key: `${id}:${index}` }))
 		: []));
-	const report = [...each].reverse().find(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
+	const requested = each.flatMap(({ id, feedback }) => (feedback.kind === "changesRequested" ? [{ id, feedback }] : []));
+	const report = each.findLast(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
 	const pr: PullRequestRef = { number: last.feedback.pr.number };
 	for (const { feedback } of each) {
 		if (feedback.pr.title) pr.title = feedback.pr.title;
 		if (feedback.pr.url) pr.url = feedback.pr.url;
 		if (feedback.pr.repository) pr.repository = feedback.pr.repository;
 	}
-	const authors = [...new Set(comments.map((comment) => comment.author))].sort((a, b) => Number(isBotLogin(a)) - Number(isBotLogin(b)));
+	const { unread, unlistedChecks, reviewers, approvers, notes } = pullRequestLineFacts(each.map(({ feedback }) => feedback));
+	const checks = report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [];
 	return {
 		pr,
 		at,
 		comments: byFile(comments),
-		checks: report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [],
-		authors,
+		commentCount: comments.length || (unread?.count ?? 0),
+		checks,
+		checkCount: checks.length + unlistedChecks,
+		authors: peopleFirst([...comments.map((comment) => comment.author), ...(unread?.authors ?? []), ...reviewers]),
+		reviewers: peopleFirst(requested.flatMap(({ feedback }) => feedback.authors ?? [feedback.author ?? ""])),
+		reviews: requested.flatMap(({ id, feedback }) => (feedback.body.trim() ? [{ key: `${id}:review`, author: feedback.author ?? "", body: feedback.body }] : [])),
+		approvers: peopleFirst(approvers),
+		notes,
+		last: last.feedback,
 	};
 }
 
@@ -610,6 +657,9 @@ export function inlineRuns(text: string): InlineRun[] {
 	return runs;
 }
 
+/** A session linked under a title. An escaped bracket matches alone, so a title never starts at one and the search stays linear. */
+export const SESSION_LINK = /\\[[\]\\]|\[((?:\\.|[^[\]\\\n])+)\]\((ao:\/\/sessions\/[^\s()]+)\)/g;
+
 /** The project and session an `ao://sessions/<project>/<session>` link names. */
 export function sessionLink(href: string): { projectId: string; sessionId: string } | undefined {
 	const match = /^ao:\/\/sessions\/([^/?#\s]+)\/([^/?#\s]+)\/?$/.exec(href);
@@ -619,6 +669,25 @@ export function sessionLink(href: string): { projectId: string; sessionId: strin
 	} catch {
 		return undefined;
 	}
+}
+
+/** The artifact an `ao://sessions/{project}/{session}/artifacts/{path}` link names, read as the desktop's parseArtifactLink reads it. */
+export function artifactLink(href: string): { projectId: string; sessionId: string; path: string } | undefined {
+	if (!href.startsWith("ao://sessions/") || /[?#]/.test(href)) return undefined;
+	const segments = href.slice("ao://sessions/".length).split("/");
+	if (segments.length < 4 || segments[2] !== "artifacts") return undefined;
+	const decoded: string[] = [];
+	for (const segment of segments) {
+		let value: string;
+		try {
+			value = decodeURIComponent(segment);
+		} catch {
+			return undefined;
+		}
+		if (!value.trim() || value === "." || value === ".." || /[/\\]/.test(value)) return undefined;
+		decoded.push(value);
+	}
+	return { projectId: decoded[0]!, sessionId: decoded[1]!, path: decoded.slice(3).join("/") };
 }
 
 /**
@@ -672,30 +741,48 @@ export function reportBlocks(text: string): ReportBlock[] {
 	return blocks;
 }
 
-const CODE_SPAN = /`[^`\n]*`/g;
+// A run of backticks closed by the same run, or one pair. `ChatMarkdown` draws both as code; a longer
+// span holding backticks of its own it does not, so that one is made safe like any text.
+const CODE_SPAN = /(?<!`)(`+)[^`\n]+\1(?!`)|`[^`\n]*`/g;
 // Innermost first: `[![a](x)](y)` loses its image before its link is read.
 const IMAGE = /!\[([^\[\]\n]*)\]\(([^()\s]*)\)/g;
-// Links, autolinks, and the bare web URLs ChatMarkdown would otherwise link.
-const LINK = /\[([^\]\n]+)\]\(([^)\s]+)\)|<((?:https?|ao):\/\/[^\s>]+)>|(https?:\/\/[^\s<]+)/g;
+/** Images nested deeper than this keep their brackets, so each one's pass over the text stays bounded. */
+const MAX_IMAGE_DEPTH = 64;
+// Links, autolinks, and the bare web URLs ChatMarkdown would otherwise link. One pass:
+// a label stops at the next `[`, and a target with no `)` is taken whole, not retried from every `[` in it.
+const URLS = String.raw`<((?:https?|ao):\/\/[^\s<>]+)>|(https?:\/\/[^\s<]+)`;
+const LINK = new RegExp(String.raw`\[([^[\]\n]+)\]\(([^)\s]+)(\)?)|${URLS}`, "g");
+const URL_ONLY = new RegExp(URLS, "g");
+const URL_END = new Set(".,;:!?'\")]");
+
+/** A web address outside a link: left to be linked where `safeLink` allows, else drawn as code. */
+function safeUrl(match: string, auto: string | undefined, bare: string | undefined): string {
+	const url = auto ?? bare!;
+	let end = url.length;
+	while (end > 0 && URL_END.has(url[end - 1]!)) end--;
+	if (safeLink(url.slice(0, end))) return match;
+	return url.includes("`") ? `\`\` ${url} \`\`` : `\`${url}\``;
+}
 
 /** One stretch of Markdown outside code fences, made safe. */
 function safeInline(text: string): string {
 	// Code spans are set aside, not split on, so a link whose label holds code stays one link.
 	const spans: string[] = [];
 	let out = text.replace(/\u0000/g, "").replace(CODE_SPAN, (span) => `\u0000${spans.push(span) - 1}\u0000`);
-	for (let previous = ""; previous !== out;) {
+	for (let depth = 0, previous = ""; previous !== out && depth < MAX_IMAGE_DEPTH; depth++) {
 		previous = out;
 		out = out.replace(IMAGE, (_image, alt: string) => alt);
 	}
-	out = out.replace(LINK, (match, label: string | undefined, href: string | undefined, auto: string | undefined, bare: string | undefined) => {
+	// Any left (an unmatched parenthesis in its address, say) ChatMarkdown could still load: escaped, it reads as text.
+	out = out.replace(/(?<!\\)!(?=\[)/g, "\\!");
+	out = out.replace(LINK, (match, label: string | undefined, href: string | undefined, closed: string | undefined, auto: string | undefined, bare: string | undefined) => {
 		if (label !== undefined && href !== undefined) {
+			if (!closed) return `[${label}](${href.replace(URL_ONLY, safeUrl)}`;
 			const target = safeLink(href);
 			if (!target) return label;
 			return target.kind === "web" && label !== href ? `${match} (${target.host})` : match;
 		}
-		const url = auto ?? bare!;
-		if (safeLink(url.replace(/[.,;:!?'")\]]+$/, ""))) return match;
-		return url.includes("`") ? `\`\` ${url} \`\`` : `\`${url}\``;
+		return safeUrl(match, auto, bare);
 	});
 	return out.replace(/\u0000(\d+)\u0000/g, (_token, index: string) => spans[Number(index)]!);
 }
@@ -709,8 +796,11 @@ function safeInline(text: string): string {
  * where the text points. Code is left as written.
  */
 export function safeMarkdown(text: string): string {
+	return splitFences(text).map((part, index) => index % 2 === 1 ? part : safeInline(part)).join("");
+}
+
+/** Markdown around its code fences: the odd parts are fences, drawn as written. */
+export function splitFences(text: string): string[] {
 	// A fence runs to its closing fence, or to the end of the text when it has none.
-	return text.split(/(^ {0,3}(?:`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n {0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|(?![\s\S]))|(?![\s\S])))/m)
-		.map((part, index) => index % 2 === 1 ? part : safeInline(part))
-		.join("");
+	return text.split(/(^ {0,3}(?:`{3,}(?!`)|~{3,}(?!~))[^\n]*\n[\s\S]*?(?:\n {0,3}(?:`{3,}|~{3,})[ \t]*(?=\n|(?![\s\S]))|(?![\s\S])))/m);
 }

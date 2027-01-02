@@ -8,6 +8,7 @@ import { useUiStore, type BackgroundTaskTab } from "../stores/ui-store";
 import { lineTone, outputLines, outputSummary } from "../lib/output-lines";
 import { cn } from "../lib/utils";
 import { backgroundTaskName, elapsed, isLive, useNow, useTaskStops } from "./BackgroundTasks";
+import { EmptyState } from "./EmptyState";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -145,7 +146,7 @@ function BackgroundTaskRow({ entry, now, onClick }: { entry: BackgroundTaskTab; 
 		>
 			<TaskMark entry={entry} />
 			<span className="min-w-0 truncate text-foreground">{backgroundTaskName(entry.task, t)}</span>
-			<span className="flex flex-1 items-center justify-end gap-2">
+			<span className="ml-auto flex shrink-0 items-center gap-2">
 				<TaskState entry={entry} />
 				{time ? <span className="shrink-0 text-caption tabular-nums text-passive">{time}</span> : null}
 				<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 text-passive group-hover/task:text-muted-foreground" />
@@ -333,9 +334,14 @@ export function BackgroundTaskPanel({ sessionId, hostId, tab, isVisible, onBack,
 						{shown.lastRead ? <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{t("backgroundTasks.output.lastRead")}</p> : null}
 						{output.isError ? <p role="status" className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{t("backgroundTasks.output.error")}</p> : null}
 						{shown.output === "" ? (
-							<p className="px-3 py-2.5 text-xs text-muted-foreground">
-								{shown.logOutsideWorkspace ? t("backgroundTasks.output.outsideWorkspace") : t("backgroundTasks.output.empty")}
-							</p>
+							shown.logOutsideWorkspace ? (
+								<p className="px-3 py-2.5 text-xs text-muted-foreground">{t("backgroundTasks.output.outsideWorkspace")}</p>
+							) : output.isError ? (
+								// A failed refresh is a failed state: plain line, no drawing.
+								<p className="px-3 py-2.5 text-xs text-muted-foreground">{t("backgroundTasks.output.empty")}</p>
+							) : (
+								<EmptyState className="flex-1 justify-center px-3 py-8" scene="taskOutput" size="panel" title={t("backgroundTasks.output.empty")} />
+							)
 						) : (
 							<TailedOutput key={task.id} label={t("backgroundTasks.output.label")} text={shown.output} truncated={Boolean(shown.truncated)} />
 						)}

@@ -21,7 +21,7 @@ export function WorkersIdleState({ onNewAgent, ...input }: WorkersIdleInput & { 
 			</View>
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={s.title}>{copy.title}</Text>
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={s.line}>{`${copy.status}\n${copy.history}`}</Text>
-			<Button title="New agent" icon="plus" variant="secondary" onPress={onNewAgent} style={s.action} />
+			<Button title="New task" icon="plus" variant="secondary" onPress={onNewAgent} style={s.action} />
 		</Animated.View>
 	);
 }

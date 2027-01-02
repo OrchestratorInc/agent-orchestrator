@@ -2,6 +2,7 @@ package ports
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -34,6 +35,9 @@ type SpawnConfig struct {
 	// failure, as for any other manual start, and telemetry reports it as
 	// created by the user rather than the schedule.
 	ManualStart bool
+	// Admit is asked once nothing is left to wait for before the session starts.
+	// Its error refuses the spawn and is returned as it is. Nil admits.
+	Admit func(context.Context) error
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
 	ClientRequestHash string
@@ -41,15 +45,13 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
-	// BotID binds the spawn to a local bot. Callers never choose it: the bot
-	// service sets it for a bot's home session, and Spawn derives it from a
-	// bot-owned parent session for everything a bot starts.
-	BotID domain.BotID
 	// CreatedBy names an unattended source the daemon cannot infer from the
 	// other fields (tracker intake sets automation). Empty derives it: an
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any
 	// other parent session is automation, and everything else is user.
 	CreatedBy domain.SessionCreator
+	// MovedHere marks a session that continues one from another computer or Cloud, whose starter is unknown here.
+	MovedHere bool
 	// TrackerProvider is the issue-tracker provider hint from the CLI's
 	// --tracker-provider flag (defaults to "github"). It is used as a fallback
 	// when the project's SCM origin cannot be classified by the configured
@@ -74,6 +76,15 @@ type SpawnConfig struct {
 	// EffortOverride preserves the distinction between an omitted task override
 	// and an explicit empty value meaning provider default.
 	EffortOverride bool
+	// ModelFromSettings marks an AgentConfig model (and effort) the daemon took
+	// from a saved Settings default, not from the request. One the agent
+	// refuses is dropped so the session starts on the agent's own default.
+	ModelFromSettings bool
+	// EffortFromSettings marks an AgentConfig effort the daemon took from a
+	// saved Settings default. One the model refuses is dropped; a refused
+	// effort the request named still fails.
+	EffortFromSettings bool
+	StandsInForRole    bool
 	// AgentConfigResolved means AgentConfig already contains the fully merged
 	// project/role/task settings and may intentionally clear inherited values.
 	AgentConfigResolved bool
@@ -111,6 +122,8 @@ type SpawnConfig struct {
 	// consume inline binary data). Any file type is accepted except for
 	// explicitly blocked types (e.g., SVG for security reasons).
 	Attachments []SpawnAttachment
+	// RetainAttachmentSpace holds the request’s disk reservation for async projection.
+	RetainAttachmentSpace func() func() `json:"-"`
 
 	// Async asks for a Chat spawn that answers as soon as the session row and
 	// its conversation exist, leaving the worktree and the agent controller to
@@ -126,16 +139,29 @@ type SpawnConfig struct {
 	// IsolateSubagent gives a subagent its own worktree instead of its
 	// parent's folder.
 	IsolateSubagent bool
-	// SenderSessionID is the session whose agent starts a subagent, if one
-	// does. Its parent is sent the result only when it is that one.
+	// SenderSessionID is the session whose agent started this one, if one
+	// did: it wrote the opening prompt. A subagent's parent is sent the result
+	// only when it is that one.
 	SenderSessionID domain.SessionID
 	// AwaitSubagent says the caller reads the subagent's result itself.
 	AwaitSubagent bool
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
+	// CloudOrigin is the Cloud session that asked for this one.
+	CloudOrigin *domain.CloudOrigin
+	// BrowserTemporary opens the session's browser signed out, with its own data.
+	BrowserTemporary bool
+	// Folder is the id or name of the folder a new worker is filed in, in the list that shows it. A new name makes
+	// the folder. The session service resolves it into FileIn.
+	Folder string
+	FileIn *domain.SessionFolder
 	// Transfer, when set, continues a session moved from another machine
 	// instead of starting a new conversation.
 	Transfer *SpawnTransfer
+	// BeforeStart, when set, runs once the session has its worktree and artifact
+	// directory, before its agent starts; an error ends the spawn. An Async
+	// spawn does not call it.
+	BeforeStart func(ctx context.Context, rec domain.SessionRecord) error
 	// FastMode and AutoCompactWindow are a Chat session's starting Fast mode
 	// and auto-compaction ("200k", "500k", "1m" or "off"), saved with its new
 	// conversation. They are chat settings, not launch options: a spawn that
@@ -143,6 +169,12 @@ type SpawnConfig struct {
 	// is refused when the agent it launches cannot take them.
 	FastMode          bool
 	AutoCompactWindow string
+}
+
+// OpensTabChat reports a subagent start with no task or sender: a chat the user opens in a tab to type in.
+func (c SpawnConfig) OpensTabChat() bool {
+	return c.Kind == domain.KindSubagent && strings.TrimSpace(c.Prompt) == "" && len(c.Attachments) == 0 &&
+		c.SenderSessionID == "" && !c.IsolateSubagent && !c.AwaitSubagent
 }
 
 // SpawnFork describes a fork of an existing session. The source's worktree and
@@ -233,7 +265,31 @@ type SpawnTransfer struct {
 type SpawnAttachment struct {
 	// Ext is the file extension (including the leading dot, e.g. ".png")
 	// inferred from the attachment's declared MIME type, or ".bin" for unknown types.
-	Ext    string
-	Data   []byte
-	Upload string
+	Ext         string
+	Data        []byte
+	Upload      string
+	Fingerprint string
+	// OriginalName is a display hint. The daemon generates the storage path.
+	OriginalName string
+	Image        *ChatContent
+}
+
+// AttachmentNames keeps the display names in the order of the staged paths.
+func AttachmentNames(files []SpawnAttachment) []string {
+	names := make([]string, len(files))
+	for i, file := range files {
+		names[i] = file.OriginalName
+	}
+	return names
+}
+
+// AttachmentImages lists the native image inputs in attachment order.
+func AttachmentImages(files []SpawnAttachment) []ChatContent {
+	var images []ChatContent
+	for _, file := range files {
+		if file.Image != nil {
+			images = append(images, *file.Image)
+		}
+	}
+	return images
 }

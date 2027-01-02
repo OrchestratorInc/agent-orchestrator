@@ -1,4 +1,5 @@
-import { act, fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrictMode, type ReactElement, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,8 +9,11 @@ import {
 	ApprovalCard,
 	AssistantMessage,
 	ChatHostId,
+	formatMessageTimestamp,
+	formatTime,
 	HumanMessage,
 	BubbleReplies,
+	classifyTurnError,
 	LiveResponseStatus,
 	SteerMessage,
 	liveTaskLabel,
@@ -18,13 +22,15 @@ import {
 	TurnActions,
 	TurnActionsCopyOnly,
 	TurnOutcome,
+	updateStreamGraphemes,
 } from "./ChatTimelineItems";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
-import type { ConversationMessage } from "../../types/conversation";
+import { orchestratorTellText, type ConversationActivity, type ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
+import { formatArtifactBatchesWithMessage } from "../../../shared/artifact-comment-batch";
 
 function render(ui: ReactElement) {
 	const result = rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -92,27 +98,62 @@ function drain(from = 0, limitMs = 5000) {
 	return now - from;
 }
 
+describe("A bot's reply while it streams", () => {
+	it("marks only the bubble still being written, so it wraps plainly until it lands", () => {
+		const text = "Run this first.\n\n```sh\nnpm test\n```\n\nThen tell me what fails";
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const bubbles = (ui: ReactNode) => <QueryClientProvider client={client}><BubbleReplies.Provider value>{ui}</BubbleReplies.Provider></QueryClientProvider>;
+		const view = render(bubbles(<AssistantMessage message={message({ text, streaming: false })} />));
+		expect(document.querySelector("[data-bubble-streaming]")).toBeNull();
+		view.rerender(bubbles(<AssistantMessage message={message({ text, streaming: true, revision: 2 })} />));
+		const parts = [...document.querySelectorAll("[data-bubble-part]")];
+		expect(parts.length).toBeGreaterThan(1);
+		expect(parts.map((part) => part.hasAttribute("data-bubble-streaming"))).toEqual([...parts.slice(1).map(() => false), true]);
+	});
+});
+
 describe("SteerMessage in a bubbles chat", () => {
 	const steer = (createdAt: string) => ({
 		kind: "activity" as const, id: "steer-1", turnId: "t", sequence: 2, revision: 0,
 		activityKind: "system" as const, status: "completed" as const, summary: "go left", detail: { event: "steer" as const, text: "go left" }, createdAt,
 	});
 
-	it("shows no Steered mark: one just sent gets Delivered, one from history gets nothing", () => {
-		const fresh = render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+	it("shows no Steered mark and no Delivered or Read, just sent or not", () => {
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
 		expect(screen.getByText("go left")).toBeInTheDocument();
 		expect(screen.queryByText("Steered")).toBeNull();
-		expect(document.querySelector("[data-message-delivered]")).not.toBeNull();
-		fresh.unmount();
+		expect(screen.queryByText("Delivered")).toBeNull();
+		expect(screen.queryByText("Read")).toBeNull();
+	});
 
-		render(<BubbleReplies.Provider value><SteerMessage activity={steer("2026-01-01T00:00:00Z")} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
-		expect(screen.queryByText("Steered")).toBeNull();
-		expect(document.querySelector("[data-message-delivered]")).toBeNull();
+	it("offers Copy on right-click, as the other bubbles do", async () => {
+		render(<BubbleReplies.Provider value><SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} /></BubbleReplies.Provider>);
+		fireEvent.contextMenu(screen.getByText("go left"));
+		expect(await screen.findByRole("menuitem", { name: "Copy" })).toBeInTheDocument();
 	});
 
 	it("keeps Steered in any other chat", () => {
 		render(<SteerMessage activity={steer(new Date().toISOString())} sessionId="s" apiBaseUrl={null} />);
 		expect(screen.getByText("Steered")).toBeInTheDocument();
+	});
+});
+
+describe("Slack in the chat", () => {
+	const base = { turnId: "t", sequence: 1, revision: 1, createdAt: "2026-12-28T10:00:00Z" };
+
+	it("says where a message was sent, with its text", () => {
+		const row = (to: string) => ({ ...base, kind: "activity", id: to, activityKind: "system", status: "completed", summary: "x", detail: { event: "slack_sent", slackSent: { to, text: "It **works**" } } }) as const;
+		render(<><ActivityRow activity={row("#dev")} /><ActivityRow activity={row("me")} /></>);
+		expect(screen.getByText("Sent to #dev in Slack")).toBeInTheDocument();
+		expect(screen.getByText("Sent to you in Slack")).toBeInTheDocument();
+		expect(screen.getAllByText("works")).toHaveLength(2);
+	});
+
+	it("labels only what the user wrote in Slack, with where", () => {
+		const said = (id: string, clientMessageId: string, slackPlace?: string): ConversationMessage => ({ ...base, slackPlace, kind: "message", id, role: "user", origin: "human", text: id, streaming: false, delivery: "accepted", clientMessageId });
+		const steer = { ...base, kind: "activity", id: "steer", activityKind: "system", status: "completed", summary: "x", detail: { event: "steer", text: "and now?", clientMessageId: "slack-message:b:D1:2" } } as const;
+		render(<><HumanMessage message={said("slack", "slack-message:b:C1:1", "#dev")} sessionId="s" /><HumanMessage message={said("typed", "typed-1")} sessionId="s" /><SteerMessage activity={steer} sessionId="s" apiBaseUrl={null} /></>);
+		expect(screen.getAllByText(/answers go there too/).map((label) => label.textContent)).toEqual(["From #dev in Slack · answers go there too", "From a Slack direct message · answers go there too"]);
 	});
 });
 
@@ -187,23 +228,68 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
 	});
 
-	it("draws Retry as an icon button sized like copy and roll back beside it", () => {
+	it("gives a failed turn a labelled Retry in its notice, and keeps copy and undo on its row", () => {
 		render(<TurnOutcome state="failed" retry={{ onRetry: vi.fn() }} copyText="Edited the file" onRollback={vi.fn()} />);
 		const retry = screen.getByTestId("retry-turn");
-		const copy = screen.getByRole("button", { name: "Copy message as markdown" });
-		const rollback = screen.getByRole("button", { name: "Roll back to here" });
-		// No word beside the icon; its name is for screen readers and the tooltip.
-		expect(retry).toHaveTextContent(/^$/);
+		expect(retry).toHaveTextContent("Retry");
 		expect(retry).toHaveAccessibleName("Retry this turn");
-		expect(retry).not.toHaveAttribute("title");
-		for (const button of [retry, copy, rollback]) expect(button.className).toContain("size-control-md");
-		expect(retry.querySelector("svg")).toHaveClass("size-icon-sm");
+		expect(retry.closest("[data-testid=turn-error]")).toBeInTheDocument();
+		expect(retry.closest("[data-turn-actions]")).toBeNull();
+		const row = screen.getByRole("button", { name: "Copy message as markdown" }).closest("[data-turn-actions]");
+		expect(row).toContainElement(screen.getByRole("button", { name: "Roll back to here" }));
 	});
 
-	it("shows a refused login with no way to log in as the plain failure", () => {
+	it("shows a refused login with no way to log in as an auth failure", () => {
 		render(<TurnOutcome state="failed" failureCode="auth_required" error="Not logged in · Please run /login" />);
-		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("The AI service refused the agent's login")).toBeInTheDocument();
+		expect(screen.getByText("Not logged in · Please run /login").closest("details")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Log in" })).not.toBeInTheDocument();
+	});
+
+	it("titles the common failures in plain words and keeps the provider's text as a detail", () => {
+		const raw = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+		const onRetry = vi.fn();
+		render(<TurnOutcome state="failed" error={raw} retry={{ onRetry }} />);
+		expect(screen.getByTestId("turn-error")).toHaveAttribute("data-turn-error", "network");
+		expect(screen.getByText("Couldn't reach the AI service")).toBeInTheDocument();
+		expect(screen.getByText("Check your internet connection, then retry.")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Retry this turn" }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it("classifies network, rate limit, auth and overload errors from any agent", () => {
+		const cases = [
+			["API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", "network"],
+			["stream disconnected before completion: error sending request for url (https://api.openai.com/v1/responses)", "network"],
+			["fetch failed", "network"],
+			['API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}', "rate_limit"],
+			["exceeded retry limit, last status: 429 Too Many Requests", "rate_limit"],
+			['API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}', "auth"],
+			["Invalid API key · Please run /login", "auth"],
+			['API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', "overloaded"],
+			["stream disconnected before completion: 503 Service Unavailable", "overloaded"],
+			["stream disconnected before completion: 429 Too Many Requests", "rate_limit"],
+			["stream disconnected before completion: 401 Unauthorized", "auth"],
+			["429 insufficient_quota: You exceeded your current quota, please check your plan and billing details", "other"],
+			["The model is not supported.", "other"],
+			[undefined, "other"],
+		] as const;
+		for (const [error, kind] of cases) expect(classifyTurnError(error), String(error)).toBe(kind);
+		expect(classifyTurnError("Something else", "auth_required")).toBe("auth");
+	});
+
+	it("draws a bubbles chat's failed turn as the same notice, not a bubble of the bot's", () => {
+		render(
+			<BubbleReplies.Provider value>
+				<TurnOutcome state="failed" error="API Error: 529 Overloaded" retry={{ onRetry: vi.fn() }} />
+			</BubbleReplies.Provider>,
+		);
+		const notice = screen.getByTestId("turn-error");
+		expect(notice).toHaveAttribute("data-turn-error", "overloaded");
+		expect(screen.getByText("The AI service is overloaded")).toBeInTheDocument();
+		expect(notice.closest(".chat-reply-bubble")).toBeNull();
+		expect(screen.getByRole("button", { name: "Retry this turn" })).toHaveTextContent("Retry");
 	});
 
 	it("leaves generic ACP failures without configuration guidance", () => {
@@ -249,13 +335,13 @@ describe("TurnOutcome", () => {
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
 	});
 
-	it.each([{ pending: true }, { disabled: true }])("keeps limited-prompt retry errors visible while recovery is unavailable: %j", (control) => {
+	it.each([["Working", { pending: true }], ["Resume", { disabled: true }]] as const)("keeps limited-prompt retry errors visible while recovery is unavailable: %s", (name, control) => {
 		const onRetry = vi.fn();
 		render(<TurnOutcome state="failed" usageLimit={{ autoResume: false }} retry={{ onRetry, error: "Stop the current turn before retrying this one", ...control }} />);
 
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
-		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
-		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(screen.getByRole("button", { name })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name }));
 		expect(onRetry).not.toHaveBeenCalled();
 	});
 
@@ -275,7 +361,7 @@ describe("TurnOutcome", () => {
 		);
 	});
 
-	it("closes a failed turn on one action row: retry, copy, then undo", () => {
+	it("closes a failed turn with Retry in its notice, then copy and undo on one row", () => {
 		const onRetry = vi.fn();
 		const onRollback = vi.fn();
 		render(
@@ -288,8 +374,10 @@ describe("TurnOutcome", () => {
 			/>,
 		);
 
+		expect(screen.getByText("The AI service refused the agent's login")).toBeInTheDocument();
+		const retry = screen.getByRole("button", { name: "Retry this turn" });
+		expect(retry.closest("[data-testid=turn-error]")).toBeInTheDocument();
 		const actions = [
-			screen.getByRole("button", { name: "Retry this turn" }),
 			screen.getByRole("button", { name: "Copy message as markdown" }),
 			screen.getByRole("button", { name: "Roll back to here" }),
 		];
@@ -297,8 +385,8 @@ describe("TurnOutcome", () => {
 		expect(rows.size).toBe(1);
 		expect(rows.has(null)).toBe(false);
 
-		fireEvent.click(actions[0]!);
-		fireEvent.click(actions[2]!);
+		fireEvent.click(retry);
+		fireEvent.click(actions[1]!);
 		expect(onRetry).toHaveBeenCalledOnce();
 		expect(onRollback).toHaveBeenCalledOnce();
 	});
@@ -377,11 +465,11 @@ describe("TurnOutcome", () => {
 	});
 
 	it("extracts a readable summary from ACP JSON-RPC errors and tucks raw details behind a disclosure", () => {
-		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model is temporarily overloaded","data":{"error":"overloaded"}}';
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model returned an invalid tool call","data":{"error":"invalid_tool_call"}}';
 		render(<TurnOutcome state="failed" error={raw} />);
 
 		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
-		expect(screen.getByText("Model is temporarily overloaded")).toBeInTheDocument();
+		expect(screen.getByText("Model returned an invalid tool call")).toBeInTheDocument();
 		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
 	});
 
@@ -475,6 +563,73 @@ describe("AssistantMessage streaming", () => {
 		expect(frames.size).toBe(0);
 	});
 
+	it("renders opening whitespace and first words immediately without waiting for animation frames", () => {
+		const view = render(<AssistantMessage message={message({ text: "\n" })} />);
+		view.rerender(<AssistantMessage message={message({ text: "\nHello" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Hello");
+		expect(frames.size).toBe(0);
+
+		view.rerender(<AssistantMessage message={message({ text: "\nHello world, here is the start" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Hello world, here is the start");
+		expect(frames.size).toBe(0);
+
+		const full = "\nHello world, here is the start of a much longer assistant response that smoothly streams after the opening burst.";
+		view.rerender(<AssistantMessage message={message({ text: full })} />);
+		const partial = document.querySelector("p")?.textContent ?? "";
+		expect(partial.startsWith("Hello world, here is the start")).toBe(true);
+		expect(partial.length).toBeLessThan(full.trim().length);
+		expect(frames.size).toBeGreaterThan(0);
+
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe(full.trim());
+		expect(frames.size).toBe(0);
+	});
+
+	it("does not truncate an already visible opening snapshot with combining marks on spaces", () => {
+		const initial = "a".repeat(28) + " \u0301 \u0301X";
+		const full = initial + "Y and more streaming text";
+		const view = render(<AssistantMessage message={message({ text: initial })} />);
+		expect(document.querySelector("p")?.textContent).toBe(initial);
+
+		view.rerender(<AssistantMessage message={message({ text: full })} />);
+		const partial = document.querySelector("p")?.textContent ?? "";
+		expect(partial.startsWith(initial)).toBe(true);
+		expect(partial).toBe(initial + "Y");
+		expect(frames.size).toBeGreaterThan(0);
+
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe(full);
+		expect(frames.size).toBe(0);
+	});
+
+	it("preserves opening completion across a short provider rollback and resets on a new message id", () => {
+		const view = render(<AssistantMessage message={message({ text: "Hi" })} />);
+		view.rerender(<AssistantMessage message={message({ text: "Hey" })} />);
+		view.rerender(<AssistantMessage message={message({ text: "Hey there" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Hey there");
+		expect(frames.size).toBe(0);
+
+		const opening = "Hey there, this reaches the opening burst threshold and keeps streaming.";
+		view.rerender(<AssistantMessage message={message({ text: opening })} />);
+		expect(frames.size).toBeGreaterThan(0);
+
+		view.rerender(<AssistantMessage message={message({ text: "Short" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Short");
+		expect(frames.size).toBe(0);
+
+		view.rerender(<AssistantMessage message={message({ text: "Short continuation" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Short");
+		expect(frames.size).toBeGreaterThan(0);
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe("Short continuation");
+		expect(frames.size).toBe(0);
+
+		view.rerender(<AssistantMessage message={message({ id: "assistant-2", text: "\n" })} />);
+		view.rerender(<AssistantMessage message={message({ id: "assistant-2", text: "\nFresh opening" })} />);
+		expect(document.querySelector("p")?.textContent).toBe("Fresh opening");
+		expect(frames.size).toBe(0);
+	});
+
 	it("shows a provider correction immediately and starts a fresh drain afterward", () => {
 		const view = render(<AssistantMessage message={message()} />);
 		view.rerender(<AssistantMessage message={message({ text: "a".padEnd(2000, "x") })} />);
@@ -491,15 +646,35 @@ describe("AssistantMessage streaming", () => {
 		expect(document.querySelector("p")?.textContent).toBe("Corrected text");
 	});
 
+	it("cancels a pending drain when a streaming correction matches the already visible text", () => {
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening, streaming: true })} />);
+		expect(document.querySelector("p")?.textContent).toBe(opening);
+
+		view.rerender(<AssistantMessage message={message({ text: opening + "bcd", streaming: true, revision: 2 })} />);
+		expect(frames.size).toBeGreaterThan(0);
+		expect(document.querySelector("p")?.textContent).toBe(opening);
+
+		view.rerender(<AssistantMessage message={message({ text: opening, streaming: true, revision: 3 })} />);
+		expect(frames.size).toBe(0);
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe(opening);
+
+		view.rerender(<AssistantMessage message={message({ text: opening + "XYZ", streaming: true, revision: 4 })} />);
+		drain();
+		expect(document.querySelector("p")?.textContent).toBe(opening + "XYZ");
+	});
+
 	it("does not force a character on high-refresh frames", () => {
-		const view = render(<AssistantMessage message={message()} />);
-		view.rerender(<AssistantMessage message={message({ text: "abcdefghij" })} />);
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening })} />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "bcdefghij" })} />);
 
 		runFrame(0);
 		runFrame(8);
 
-		expect(screen.getByText("a")).toBeInTheDocument();
-		expect(screen.queryByText("ab")).not.toBeInTheDocument();
+		expect(screen.getByText(opening)).toBeInTheDocument();
+		expect(screen.queryByText(opening + "b")).not.toBeInTheDocument();
 	});
 
 	it("shows the current snapshot immediately when an occluded tab resumes", () => {
@@ -621,37 +796,40 @@ describe("AssistantMessage streaming", () => {
 	});
 
 	it("keeps emoji and combining sequences intact while streaming", () => {
-		const view = render(<AssistantMessage message={message()} />);
-		view.rerender(<AssistantMessage message={message({ text: "a👨‍👩‍👧‍👦e\u0301" })} />);
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening })} />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "👨‍👩‍👧‍👦e\u0301" })} />);
 
 		runFrame(0);
 		runFrame(1000);
 
-		expect(document.querySelector("p")?.textContent).toBe("a👨‍👩‍👧‍👦e\u0301");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "👨‍👩‍👧‍👦e\u0301");
 	});
 
 	it("reconciles a grapheme when a later snapshot adds a ZWJ", () => {
-		const view = render(<AssistantMessage message={message()} />);
-		view.rerender(<AssistantMessage message={message({ text: "a👨" })} />);
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening })} />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "👨" })} />);
 		drain();
-		expect(document.querySelector("p")?.textContent).toBe("a👨");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "👨");
 
-		view.rerender(<AssistantMessage message={message({ text: "a👨‍👩" })} />);
-		expect(document.querySelector("p")?.textContent).toBe("a");
+		view.rerender(<AssistantMessage message={message({ text: opening + "👨‍👩" })} />);
+		expect(document.querySelector("p")?.textContent).toBe(opening);
 		drain();
 
-		expect(document.querySelector("p")?.textContent).toBe("a👨‍👩");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "👨‍👩");
 	});
 
 	it("reconciles a later combining mark without skipping the following grapheme", () => {
-		const view = render(<AssistantMessage message={message({ text: "ae" })} />);
-		view.rerender(<AssistantMessage message={message({ text: "ae\u0301z" })} />);
-		expect(document.querySelector("p")?.textContent).toBe("a");
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening + "e" })} />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "e\u0301z" })} />);
+		expect(document.querySelector("p")?.textContent).toBe(opening);
 		runFrame(0);
 		runFrame(20);
-		expect(document.querySelector("p")?.textContent).toBe("ae\u0301");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "e\u0301");
 		runFrame(40);
-		expect(document.querySelector("p")?.textContent).toBe("ae\u0301z");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "e\u0301z");
 	});
 
 	it("shows the latest snapshot immediately when reduced motion is requested", () => {
@@ -673,27 +851,29 @@ describe("AssistantMessage streaming", () => {
 	});
 
 	it("flushes buffered text when streaming completes and restores actions", () => {
-		const view = render(<AssistantMessage message={message()} showCopy />);
-		view.rerender(<AssistantMessage message={message({ text: "aThe complete answer", streaming: true })} showCopy />);
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening })} showCopy />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "The complete answer", streaming: true })} showCopy />);
 		runFrame(0);
 		view.rerender(
-			<AssistantMessage message={message({ text: "aThe complete answer", streaming: false })} showCopy />,
+			<AssistantMessage message={message({ text: opening + "The complete answer", streaming: false })} showCopy />,
 		);
 
 		// The fade spans linger briefly after the stream settles, so match the paragraph.
-		expect(document.querySelector("p")?.textContent).toBe("aThe complete answer");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "The complete answer");
 		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
 	});
 
 	it("in Cloud chat, plays out a finished reply's buffered text quickly", () => {
-		const view = render(<Cloud><AssistantMessage message={message()} showCopy /></Cloud>);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: "aThe complete answer", streaming: true })} showCopy /></Cloud>);
+		const opening = "a".repeat(32);
+		const view = render(<Cloud><AssistantMessage message={message({ text: opening })} showCopy /></Cloud>);
+		view.rerender(<Cloud><AssistantMessage message={message({ text: opening + "The complete answer", streaming: true })} showCopy /></Cloud>);
 		runFrame(0);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: "aThe complete answer", streaming: false })} showCopy /></Cloud>);
+		view.rerender(<Cloud><AssistantMessage message={message({ text: opening + "The complete answer", streaming: false })} showCopy /></Cloud>);
 		// The remainder plays out over a few frames rather than landing at once.
-		expect(document.querySelector("p")?.textContent).not.toBe("aThe complete answer");
+		expect(document.querySelector("p")?.textContent).not.toBe(opening + "The complete answer");
 		drain(32);
-		expect(document.querySelector("p")?.textContent).toBe("aThe complete answer");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "The complete answer");
 		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
 	});
 
@@ -768,10 +948,24 @@ describe("AssistantMessage streaming", () => {
 			<AssistantMessage message={message({ createdAt: yesterday, streaming: false })} showCopy />,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent Yesterday · ${formatTime(yesterday)}`)).toBeInTheDocument();
 		view.rerender(<AssistantMessage message={message({ createdAt: older, streaming: false })} showCopy />);
 		expect(screen.queryByLabelText(/^Sent Yesterday ·/)).toBeNull();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent ${formatMessageTimestamp(older)}`)).toBeInTheDocument();
+	});
+
+	it("formats message times with the date on any day but today", () => {
+		const now = new Date(2026, 11, 2, 15, 0);
+		const at = (year: number, month: number, day: number) => new Date(year, month, day, 9, 30);
+		// The runtime locale picks the order and separators, so build each expected label with it.
+		const expected = (date: Date, parts: Intl.DateTimeFormatOptions) =>
+			new Intl.DateTimeFormat(undefined, { ...parts, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+		const shown = (date: Date) => formatMessageTimestamp(date.toISOString(), now);
+
+		expect(shown(at(2026, 11, 2))).toBe(expected(at(2026, 11, 2), {}));
+		expect(formatMessageTimestamp(at(2026, 11, 1).toISOString(), now, "de")).toMatch(/^Gestern · /);
+		expect(shown(at(2026, 10, 28))).toBe(expected(at(2026, 10, 28), { month: "short", day: "numeric" }));
+		expect(shown(at(2025, 10, 28))).toBe(expected(at(2025, 10, 28), { year: "numeric", month: "short", day: "numeric" }));
 	});
 
 	it("survives StrictMode effect cleanup and keeps draining", () => {
@@ -944,6 +1138,18 @@ describe("HumanMessage", () => {
 
 		rerender(<HumanMessage message={human()} sessionId="s1" queued />);
 		expect(container.querySelector(".cursor-chat-human-message")).toHaveAttribute("data-queued");
+	});
+
+	it("draws the notes a message carried on two files as one line per file, above what was typed", () => {
+		const formatted = formatArtifactBatchesWithMessage([
+			{ path: "docs/rca-template.html", name: "rca-template.html", comments: [{ place: { kind: "selection", quote: "What happened" }, feedback: "Rename to Impact." }] },
+			{ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "line", line: 4 }, feedback: "Add the recovery time." }] },
+		], "Fix both, please", 100_000);
+		render(<HumanMessage message={human({ text: formatted!.message })} sessionId="s1" />);
+		const lines = screen.getAllByTestId("artifact-comments-line");
+		expect(lines.map((line) => line.textContent)).toEqual([expect.stringContaining("1 comment on rca-template.html"), expect.stringContaining("1 comment on notes.md")]);
+		expect(screen.getByText("Fix both, please")).toBeInTheDocument();
+		expect(screen.queryByText(/The user left/)).toBeNull();
 	});
 
 	describe("attachments", () => {
@@ -1128,6 +1334,151 @@ describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
 
+	it("keeps image bytes out of expanded MCP output and preserves accompanying text", () => {
+		const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+		const image = { type: "image", mimeType: "image/png", data };
+		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
+		const blocks = [
+			image,
+			{ ...image, data: `data:image/png;base64,${data}` },
+			{ type: "content", content: { ...image, text: "Legend" } },
+			{ type: "image", mimeType: "image/jpeg", bytes: 2048 },
+			...content("Summary"),
+		];
+		const { container } = render(
+			<ActivityRow activity={{
+				...base, id: "chart", status: "completed", summary: "Chart",
+				detail: {
+					content: blocks,
+					result: {
+						content: [
+							{ source: { media_type: "image/png", data } },
+							{ type: "image", mimeType: "image/tiff", data: tiff, bytes: 123, source: { type: "base64", media_type: "image/png", data } },
+							{ ...image, source: { type: "base64", media_type: "image/tiff", data: tiff, truncated: true } },
+						],
+						page: 2,
+					},
+				},
+			}} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Chart/ }));
+		expect(container.textContent).not.toContain("iVBOR");
+		expect(container.textContent).toContain('"page": 2');
+		expect(screen.getByText("image/jpeg (2 KB)")).toBeInTheDocument();
+		expect(container.querySelector('[data-tool-box="output"] pre')?.textContent).toBe("Legend\nSummary");
+		const images = screen.getAllByRole("img");
+		expect(container.textContent).not.toContain(tiff);
+		expect(images).toHaveLength(6);
+		for (const image of images) {
+			expect(image).toHaveAttribute("src", `data:image/png;base64,${data}`);
+			expect(image).toHaveAttribute("alt", "image/png (68 B)");
+		}
+		fireEvent.error(images[0]!);
+		expect(screen.getByText("image/png (68 B)")).toBeInTheDocument();
+		expect(container.textContent).not.toContain("iVBOR");
+	});
+
+	it("removes inline bytes from structured results without losing metadata or inventing a missing size", () => {
+		const data = "iVBORw0KGgo=";
+		const chart = { uri: "file:///chart.png", mimeType: "image/png" };
+		const other = { type: "resource", resource: { uri: "file:///note.txt", mimeType: "text/plain", blob: "YWJj" } };
+		const result = {
+			truncated: true, bytes: 16384,
+			content: [{ type: "image", mimeType: "image/jpeg" }, { type: "resource", resource: { ...chart, blob: data } }, other],
+			structuredContent: {
+				preview: { type: "image", mimeType: "image/png", data, _meta: { page: 2 } },
+				source: { media_type: "image/png", uri: "file:///input.png" },
+				output: "Detected invoice", confidence: 0.97,
+			},
+		};
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "invoice", status: "completed", summary: "Invoice", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Invoice/ }));
+		expect(screen.getAllByRole("img").map((image) => image.getAttribute("src"))).toEqual(Array(2).fill(`data:image/png;base64,${data}`));
+		expect(screen.getByText("image/jpeg")).toBeInTheDocument();
+		expect(container.textContent).toContain("16 KB");
+		expect(container.textContent).not.toContain(data);
+		expect(JSON.parse(container.querySelector("pre code")!.textContent!)).toEqual({
+			content: [{ type: "resource", resource: chart }, other],
+			structuredContent: { ...result.structuredContent, preview: { _meta: { page: 2 } } },
+		});
+	});
+
+	it("recognizes a JSON text copy of structured images without discarding unrelated asset data", () => {
+		const data = "iVBORw0KGgo=";
+		const source = { type: "sensor", data: "camera" };
+		const asset = { type: "image", data: { width: 1024, height: 768, caption: "sample" } };
+		const references = [
+			{ type: "image", data: "https://cdn.example.com/photo.jpg" },
+			{ type: "image", uri: "file:///input.png", mimeType: "image/png", bytes: 1087 },
+			{ type: "image", mimeType: "image/png", data: "/api/images/42?size=small" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
+			{ type: "image", mimeType: "image/png", data: "assets/chart" },
+			{ type: "image", mimeType: "image/png", data: "logo" },
+			{ type: "image", mimeType: "image/png", data: "/api/images/" },
+			{ type: "image", mimeType: "image/png", data: "//server/share" },
+			{ type: "image", mimeType: "image/png", data: "screenshots/chart.png" },
+		];
+		const deep = JSON.parse("[".repeat(510) + "0" + "]".repeat(510));
+		const structuredContent = { preview: { type: "image", mimeType: "image/png", data, source }, asset, references, deep };
+		const mirror = { type: "text", text: JSON.stringify(structuredContent) };
+		const result = { structuredContent, content: [mirror, { type: "content", content: mirror }, { type: "text", text: "Summary" }] };
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "capture", status: "completed", summary: "Capture", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Capture/ }));
+		expect(screen.getByRole("img")).toHaveAttribute("src", `data:image/png;base64,${data}`);
+		expect(container.textContent).not.toContain(data);
+		const kept = JSON.parse(container.querySelector("pre code")!.textContent!);
+		expect(JSON.stringify(kept.structuredContent)).toBe(JSON.stringify({ preview: { source }, asset, references, deep }));
+		expect(kept.content[0].text).toBe(JSON.stringify(kept.structuredContent));
+		expect(kept.content[1].content.text).toBe(JSON.stringify(kept.structuredContent));
+		expect(kept.content[2]).toEqual({ type: "text", text: "Summary" });
+	});
+
+	it("preserves deeply nested fields and omits unsupported image bytes", () => {
+		const tiff = btoa("II\x2a\x00" + "\x00".repeat(119));
+		const svg = btoa("<svg></svg>");
+		const deep = JSON.parse("[".repeat(1500) + '"retained"' + "]".repeat(1500));
+		const result = {
+			content: [
+				{ type: "image", mimeType: "image/svg+xml", data: svg },
+				{ type: "image", mimeType: "image/png", data: "/wAAAA==" },
+				{ source: { type: "base64", media_type: "image/tiff", data: "////" } },
+				{ type: "image", mimeType: "image/png", data: "/api/images/1234" },
+			],
+			structuredContent: { deep, preview: { type: "image", mimeType: "image/tiff", data: tiff } },
+		};
+		const { container } = render(
+			<ActivityRow activity={{ ...base, id: "archive", status: "completed", summary: "Archive", detail: { result } }} />,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Archive/ }));
+		expect(screen.queryByRole("img")).toBeNull();
+		expect(screen.getByText("image/tiff (3 B)")).toBeInTheDocument();
+		expect(container.textContent).not.toContain("////");
+		expect(screen.getByText("image/tiff (123 B)")).toBeInTheDocument();
+		expect(screen.getByText("image/svg+xml (11 B)")).toBeInTheDocument();
+		expect(container.textContent).toContain("/api/images/1234");
+		expect(container.textContent).toContain("retained");
+		expect(container.textContent).not.toContain("/wAAAA==");
+		expect(container.textContent).not.toContain(tiff);
+		expect(container.textContent).not.toContain(svg);
+	});
+
+	it("keeps text and unified diffs in their respective output views", () => {
+		const { container } = render(
+			<>
+				<ActivityRow activity={{ ...base, id: "text", status: "completed", summary: "Summary", detail: { content: content("Done") } }} />
+				<ActivityRow activity={{ ...base, id: "diff", status: "completed", summary: "Patch", detail: { content: content("@@ -1 +1 @@\n-old\n+new") } }} />
+			</>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /Summary/ }));
+		fireEvent.click(screen.getByRole("button", { name: /Patch/ }));
+		expect(container.querySelector("pre code")?.textContent).toBe("Done");
+		expect([...container.querySelectorAll("[data-tool-diff-row]")].map((row) => row.textContent?.trim())).toEqual(["@@ -1 +1 @@", "-old", "+new"]);
+	});
+
 	it("names a Claude Code page preview in plain words and opens onto its console errors", () => {
 		const report = JSON.stringify({ width: 720, contentHeight: 87, consoleMessages: [{ level: "error", text: "test error" }] });
 		render(
@@ -1216,6 +1567,27 @@ describe("TurnActions", () => {
 	});
 });
 
+describe("orchestratorTellText", () => {
+	const target = "ao://sessions/orchestrators-issue-triage/orchestrators-issue-triage-13/artifacts/pr-12322-before-after.png";
+	it("rejoins a tell that was cut inside a link's text", () => {
+		expect(orchestratorTellText("Nothing merged: [before and…", `after](${target}).\n\nThe V2 pickers changed.`))
+			.toBe(`Nothing merged: [before and after](${target}).\n\nThe V2 pickers changed.`);
+	});
+	it("rejoins a tell that ended on a line break inside a link's text", () => {
+		expect(orchestratorTellText("Nothing merged: [before and", `after](${target}).`)).toBe(`Nothing merged: [before and\nafter](${target}).`);
+	});
+	it("rejoins a tell that was cut inside a link's target", () => {
+		const head = `${"a".repeat(204)} [shot](ao://sessions/orchestrators-`;
+		expect([...head]).toHaveLength(240);
+		expect(orchestratorTellText(`${head}…`, "issue-triage/s/artifacts/a.png) is up.")).toBe(`${head}issue-triage/s/artifacts/a.png) is up.`);
+	});
+	it("keeps a whole tell and its detail as two paragraphs", () => {
+		expect(orchestratorTellText(`See [the shot](${target}).`, "More [here](https://example.com).")).toBe(`See [the shot](${target}).\n\nMore [here](https://example.com).`);
+		expect(orchestratorTellText("A long sentence that was cut…", "short] (not a link)")).toBe("A long sentence that was cut…\n\nshort] (not a link)");
+		expect(orchestratorTellText("Only a tell.")).toBe("Only a tell.");
+	});
+});
+
 describe("markdownPreview", () => {
 	it("closes a code fence the cut leaves open, so the rest is not read as code", () => {
 		const text = `Ran it:\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\`\nAll done.`;
@@ -1272,5 +1644,106 @@ describe("ApprovalCard outside the composer", () => {
 		expect(screen.queryByText("Command")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Copy plan" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /No, keep planning/ })).toBeInTheDocument();
+	});
+
+	const commandApproval = (detail: ConversationActivity["detail"]): ConversationActivity => ({
+		kind: "activity",
+		id: "approval-command",
+		turnId: "turn-1",
+		sequence: 1,
+		revision: 0,
+		activityKind: "approval",
+		status: "pending",
+		summary: "cd build\nrm -rf out/*",
+		requestId: "command-request",
+		decisions: [
+			{ id: "allow-once", label: "Yes", kind: "allow_once" },
+			{ id: "reject", label: "No", kind: "reject_once" },
+		],
+		detail: { protocol: "acp", subjectKind: "command", ...detail },
+		createdAt: "2026-08-08T00:00:00Z",
+	});
+
+	it("shows an ACP agent's reason as plain text beside the question", () => {
+		const reason = "Dangerous rm on 'out/*' and [a link](https://example.com) *here*";
+		const { rerender } = render(<ApprovalCard embedded activity={commandApproval({ reason })} />);
+		const card = screen.getByRole("group", { name: "Do you want to run this command?" });
+		expect(within(card).getByText(reason)).toBeInTheDocument();
+		expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+		expect(card).toHaveAccessibleDescription(expect.stringContaining(reason));
+
+		rerender(<ApprovalCard embedded activity={commandApproval({})} />);
+		expect(screen.queryByText(reason)).not.toBeInTheDocument();
+		expect(screen.getByRole("group", { name: "Do you want to run this command?" })).toHaveAccessibleDescription(expect.stringMatching(/^cd build\s+rm -rf out/));
+	});
+
+	it.each([true, false])("says when a command continues past the card (embedded: %s)", async (embedded) => {
+		const scrollHeight = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(300);
+		const clientHeight = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(160);
+		try {
+			const onDecide = vi.fn();
+			render(<ApprovalCard embedded={embedded} activity={commandApproval({})} onDecide={onDecide} />);
+			const toggle = screen.getByRole("button", { name: "Show more" });
+			expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")).toHaveTextContent("rm -rf out/*");
+			await userEvent.click(toggle);
+			expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+			await userEvent.keyboard("{Enter}");
+			expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
+			expect(onDecide).not.toHaveBeenCalled();
+			await userEvent.keyboard("{Escape}");
+			expect(onDecide).toHaveBeenCalledWith("command-request", "reject");
+		} finally {
+			scrollHeight.mockRestore();
+			clientHeight.mockRestore();
+		}
+	});
+});
+
+describe("updateStreamGraphemes", () => {
+	const fullGraphemes = (text: string) =>
+		Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), ({ segment }) => segment);
+
+	it("segments only the seam and appended suffix on strict growth", () => {
+		const cache = { text: "", graphemes: [] as string[] };
+		const base = "a".repeat(500);
+		expect(updateStreamGraphemes(cache, base)).toEqual(fullGraphemes(base));
+
+		const segmentSpy = vi.spyOn(Intl.Segmenter.prototype, "segment");
+		const next = `${base}bc`;
+		let actual: string[];
+		try {
+			actual = updateStreamGraphemes(cache, next);
+			expect(segmentSpy).toHaveBeenCalledTimes(1);
+			expect(segmentSpy).toHaveBeenCalledWith("abc");
+		} finally {
+			segmentSpy.mockRestore();
+		}
+		expect(actual).toEqual(fullGraphemes(next));
+	});
+
+	it("preserves grapheme clusters across combining marks, ZWJ emojis, flags, surrogates, and rollbacks", () => {
+		const cache = { text: "", graphemes: [] as string[] };
+		const steps = [
+			"Cafe",
+			"Cafe\u0301",
+			"Cafe\u0301 👨",
+			"Cafe\u0301 👨‍👩‍👧",
+			"Cafe\u0301 👨‍👩‍👧 🇺",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 \uD83D",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 \uD83D\uDE00",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺\uD83C",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺\uD83C\uDDF8",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋\uD83C",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋\uD83C\uDFFD",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋🏽 👩\u200D\uD83D",
+			"Cafe\u0301 👨‍👩‍👧 🇺🇸🇺🇸 😀 🇺🇸 👋🏽 👩\u200D\uD83D\uDCBB",
+			"Rolled back",
+		];
+		for (const step of steps) {
+			expect(updateStreamGraphemes(cache, step)).toEqual(fullGraphemes(step));
+		}
 	});
 });

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestProjectEnvMergeAndRedaction(t *testing.T) {
@@ -35,6 +37,23 @@ func TestProjectEnvMergeAndRedaction(t *testing.T) {
 	}
 	if !errors.Is(redacted, sentinel) {
 		t.Fatalf("redacted error = %v lost its sentinel", redacted)
+	}
+}
+
+func TestRedactErrorKeepsAgentUpdateDetails(t *testing.T) {
+	configured := map[string]string{"DEBUG": "1"}
+	tooOld := &ports.ChatAgentVersionError{Harness: "copilot", Product: "GitHub Copilot CLI", Installed: "1.0.80", Minimum: "1.0.93"}
+	redacted := RedactError(fmt.Errorf("spawn: %w: %w", ports.ErrChatDriverIncompatible, tooOld), configured)
+	var got *ports.ChatAgentVersionError
+	if !errors.As(redacted, &got) || got == tooOld || got.Harness != "copilot" {
+		t.Fatalf("redacted error %v = %+v, want a separate copy of the update details", redacted, got)
+	}
+	if got.Minimum != "1.0.93" || strings.Contains(got.Installed, "1") {
+		t.Fatalf("update details %+v, want the minimum kept and the installed version redacted", got)
+	}
+	var reached interface{ Unwrap() []error }
+	if errors.As(redacted, &reached) {
+		t.Fatal("redacted error exposes its original cause")
 	}
 }
 
@@ -176,6 +195,43 @@ func TestProcessEnvForLaunchBinaryAddsNodeForNPMLauncher(t *testing.T) {
 	}
 	if !kept {
 		t.Fatal("process environment was not preserved")
+	}
+}
+
+func TestNodeRuntimeDirHonorsNumericNVMDefaultAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("nvm layout is Unix-specific")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	versions := filepath.Join(home, ".nvm", "versions", "node")
+	for _, version := range []string{"v22.23.1", "v20.9.0", "v20.11.1", "v2.0.0"} {
+		dir := filepath.Join(versions, version, "bin")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "node"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(home, ".nvm", "alias", "default")
+	if err := os.MkdirAll(filepath.Dir(alias), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notFound := func(string) (string, error) { return "", os.ErrNotExist }
+	for _, tc := range []struct{ alias, want string }{
+		{"v20.11.1", "v20.11.1"},
+		{"20", "v20.11.1"},
+		{"v20.9", "v20.9.0"},
+		{"2", "v2.0.0"},
+		{"18", "v22.23.1"},
+	} {
+		if err := os.WriteFile(alias, []byte(tc.alias+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := nodeRuntimeDir(context.Background(), notFound), filepath.Join(versions, tc.want, "bin"); got != want {
+			t.Fatalf("alias %q: runtime dir = %q, want %q", tc.alias, got, want)
+		}
 	}
 }
 

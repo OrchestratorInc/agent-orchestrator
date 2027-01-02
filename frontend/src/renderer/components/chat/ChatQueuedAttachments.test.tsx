@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
@@ -6,7 +6,7 @@ import { purgeFileAttachmentsForSession, useFileAttachments } from "../../hooks/
 import { readChatSessionDraft } from "../../lib/chat-drafts";
 import { chatFixture } from "../../lib/chat-fixture";
 import { typeInLexicalEditor } from "../../test/lexical";
-import { TooltipProvider } from "../ui/tooltip";
+import { renderChat as render } from "../../test/render-chat";
 import type { ConversationContentSummary, ConversationSnapshot } from "../../types/conversation";
 
 beforeEach(() => {
@@ -42,16 +42,14 @@ function setup(text = "inspect this", content: ConversationContentSummary[] = []
 		],
 	};
 	const view = render(
-		<TooltipProvider>
-			<ChatWorkspace
-				snapshot={snapshot}
-				onSend={send}
-				onEditQueuedTurn={edit}
-				onCancelQueuedTurn={cancel}
-				onStageAttachments={stage}
-				nativeImages={nativeImages}
-			/>
-		</TooltipProvider>,
+		<ChatWorkspace
+			snapshot={snapshot}
+			onSend={send}
+			onEditQueuedTurn={edit}
+			onCancelQueuedTurn={cancel}
+			onStageAttachments={stage}
+			nativeImages={nativeImages}
+		/>,
 	);
 	return {
 		unmount: view.unmount,
@@ -63,16 +61,14 @@ function setup(text = "inspect this", content: ConversationContentSummary[] = []
 		field: screen.getByRole("combobox"),
 		rerenderSnapshot: (next: ConversationSnapshot) =>
 			view.rerender(
-				<TooltipProvider>
-					<ChatWorkspace
-						snapshot={next}
-						onSend={send}
-						onEditQueuedTurn={edit}
-						onCancelQueuedTurn={cancel}
-						onStageAttachments={stage}
-						nativeImages={nativeImages}
-					/>
-				</TooltipProvider>,
+				<ChatWorkspace
+					snapshot={next}
+					onSend={send}
+					onEditQueuedTurn={edit}
+					onCancelQueuedTurn={cancel}
+					onStageAttachments={stage}
+					nativeImages={nativeImages}
+				/>,
 			),
 	};
 }
@@ -129,7 +125,7 @@ describe("queued message attachments", () => {
 		expect(readChatSessionDraft(chatFixture.sessionId).queuedEdit).toBeUndefined();
 	});
 
-	it.each(["cancel", "escape", "replace", "delete"])("preserves an unresolved queued receipt through %s and remount", async (exit) => {
+	it.each(["cancel", "escape"])("preserves an unresolved queued receipt through %s and remount", async (exit) => {
 		const { edit, cancel, unmount } = setup();
 		edit.mockRejectedValue(new Error("response lost"));
 		await beginEdit();
@@ -137,12 +133,9 @@ describe("queued message attachments", () => {
 		await screen.findByText("response lost");
 		const pending = readChatSessionDraft(chatFixture.sessionId).queuedEdit;
 		expect(pending?.clientMessageId).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Edit queued message" })).toBeDisabled();
-		expect(screen.getByRole("button", { name: "Delete queued message" })).toBeDisabled();
+		expect(screen.queryByTestId("queued-message-q1")).not.toBeInTheDocument();
 		if (exit === "cancel") await userEvent.click(screen.getByRole("button", { name: "Cancel edit" }));
 		if (exit === "escape") fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
-		if (exit === "replace") await beginEdit();
-		if (exit === "delete") await userEvent.click(screen.getByRole("button", { name: "Delete queued message" }));
 		expect(readChatSessionDraft(chatFixture.sessionId).queuedEdit).toEqual(pending);
 		expect(cancel).not.toHaveBeenCalled();
 		unmount();
@@ -258,7 +251,7 @@ describe("queued message attachments", () => {
 		expect(screen.getByLabelText("Remove unrelated.png")).toBeInTheDocument();
 	});
 
-	it.each(["cancel", "save", "replace", "unmount", "failed cleanup"])(
+	it.each(["cancel", "save", "unmount", "failed cleanup"])(
 		"retires only completed queue attachment owners after %s", async (action) => {
 			const view = setup();
 			await typeInLexicalEditor(screen.getByRole("combobox"), "ordinary draft");
@@ -271,8 +264,6 @@ describe("queued message attachments", () => {
 				if (action === "save") {
 					await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 					await waitFor(() => expect(readChatSessionDraft(chatFixture.sessionId).queuedEdit).toBeUndefined());
-				} else if (action === "replace") {
-					await beginEdit();
 				} else if (action !== "unmount") {
 					if (action === "failed cleanup") {
 						storage = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("disk full"); });
@@ -479,7 +470,7 @@ describe("queued message attachments", () => {
 		let failWriteProof = true;
 		let failWrite = false;
 		const read = vi.spyOn(storage, "getItem").mockImplementation((key) => {
-			if (failRead) { failRead = false; throw new Error("read unavailable"); }
+			if (failRead && key.startsWith("ao.chat.draft")) { failRead = false; throw new Error("read unavailable"); }
 			return getItem(key);
 		});
 		const write = vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
@@ -506,7 +497,7 @@ describe("queued message attachments", () => {
 		const getItem = storage.getItem.bind(storage);
 		let failRead = false;
 		const read = vi.spyOn(storage, "getItem").mockImplementation((key) => {
-			if (failRead) { failRead = false; throw new Error("read unavailable"); }
+			if (failRead && key.startsWith("ao.chat.draft")) { failRead = false; throw new Error("read unavailable"); }
 			return getItem(key);
 		});
 		edit.mockImplementationOnce(async () => { failRead = true; });

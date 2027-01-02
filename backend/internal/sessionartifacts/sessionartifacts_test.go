@@ -148,6 +148,9 @@ func TestList_BoundsFileCount(t *testing.T) {
 	if len(files) != MaxFiles {
 		t.Fatalf("len = %d, want %d", len(files), MaxFiles)
 	}
+	if all, err := ListAll(context.Background(), dir); err != nil || len(all) != MaxFiles+25 {
+		t.Fatalf("ListAll = %d files, %v; want %d", len(all), err, MaxFiles+25)
+	}
 }
 
 func TestList_SkipsUnreadableSubdirInsteadOfFailing(t *testing.T) {
@@ -172,6 +175,13 @@ func TestList_SkipsUnreadableSubdirInsteadOfFailing(t *testing.T) {
 	}
 	if len(files) != 1 || files[0].Path != "ok.md" {
 		t.Fatalf("files = %+v, want only ok.md", files)
+	}
+	if os.Getuid() == 0 {
+		return // root reads the folder whatever its mode
+	}
+	// A move counts what it leaves behind, so it hears of the folder.
+	if all, err := ListAll(context.Background(), dir); err != nil || len(all) != 2 || all[0].Path != "locked" {
+		t.Fatalf("ListAll = %+v, %v; want the locked folder too", all, err)
 	}
 }
 

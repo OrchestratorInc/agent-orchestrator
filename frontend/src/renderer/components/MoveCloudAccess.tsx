@@ -10,7 +10,6 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "@/components/app-icons";
 import type { MoveAccess } from "../hooks/useSessionMove";
 import { useCloudSession } from "../lib/cloud-session";
 import { noteSignInSource } from "../lib/cloud-telemetry";
@@ -23,7 +22,7 @@ const SIGN_IN_WAIT_MS = 2 * 60_000;
 
 export function MoveCloudAccess({ access, repos }: {
 	access: MoveAccess;
-	/** The repositories (owner/name) the move needs GitHub access to; the first is named. */
+	/** The repositories (owner/name) the move needs GitHub access to. */
 	repos?: readonly string[];
 }) {
 	return access === "sign_in" ? <MoveSignIn /> : <MoveGitHubAccess repos={repos ?? []} />;
@@ -62,6 +61,7 @@ function MoveSignIn() {
 		<div className="flex flex-col items-start gap-2" data-testid="move-sign-in">
 			<p className="text-sm text-settings-muted">{waiting ? t("move.signingIn") : t("move.signedOut")}</p>
 			<Button
+				loading={waiting} loadingLabel={t("cloudSuggest.signingInShort")}
 				type="button"
 				size="sm"
 				variant="primary"
@@ -69,7 +69,6 @@ function MoveSignIn() {
 				disabled={disabled}
 				onClick={start}
 			>
-				{waiting ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
 				{t("move.signIn")}
 			</Button>
 		</div>
@@ -77,24 +76,24 @@ function MoveSignIn() {
 }
 
 function MoveGitHubAccess({ repos }: { repos: readonly string[] }) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const { signIn } = useCloudSession();
 	const connection = useCloudGitHubAppConnection(signIn);
-	const repo = repos[0];
+	const repo = repos.length > 0 ? new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(repos) : undefined;
 	// GitHub is connected but the App does not reach this repository: install it there.
 	const appConnected = connection.appConnected;
 	const message = !repo
 		? t("move.githubNeededAny")
 		: appConnected
-			? t("move.githubAppNeeded", { repo })
+			? repos.length > 1 ? t("move.githubAppNeededSeveral", { repos: repo }) : t("move.githubAppNeeded", { repo })
 			: t("move.githubConnectNeeded", { repo });
 	return (
 		<div className="flex flex-col items-start gap-2" data-testid="move-github-access">
 			<p className="text-sm text-settings-muted">{connection.busy ? t("move.githubFinishInBrowser") : message}</p>
 			<div className="flex items-center gap-2">
-				<Button type="button" size="sm" variant="primary" disabled={connection.busy} onClick={() => void connection.connect()}>
-					{connection.busy ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : <GitHubIcon className="size-icon-sm" />}
-					{connection.busy ? t("move.githubWaiting") : appConnected && repo ? t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
+				<Button type="button" size="sm" variant="primary" loading={connection.busy} loadingLabel={t("move.githubWaiting")} onClick={() => void connection.connect()}>
+					<GitHubIcon className="size-icon-sm" />
+					{appConnected && repo ? repos.length > 1 ? t("move.githubInstallAppSeveral") : t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
 				</Button>
 				{!connection.busy && appConnected ? (
 					<Button type="button" size="sm" variant="quiet" disabled={connection.repositories.isFetching} onClick={() => void connection.repositories.refetch()}>

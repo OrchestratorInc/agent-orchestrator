@@ -6,6 +6,7 @@ import { useUiStore } from "../stores/ui-store";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { SettingsDialog } from "./SettingsPageTestHarness";
+import { TooltipProvider } from "./ui/tooltip";
 import { globalSettingsItemsFor, teamsPageFor, type TeamsPage, visibleGlobalSettings } from "./settings/settingsCatalog";
 import { CloudCpError } from "../lib/cloud-cp";
 
@@ -16,7 +17,7 @@ const { getMock, putMock, postMock, cloudProjectsState, localWorkspacesState } =
 	putMock: vi.fn(),
 	postMock: vi.fn(),
 	cloudProjectsState: {
-		data: [] as Array<{ id: string; orgId?: string; displayName: string }> | undefined,
+		data: [] as Array<{ id: string; orgId?: string; displayName: string; orchestratorMode?: "v1" | "v2"; identity?: { name: string } }> | undefined,
 		isLoading: false,
 		isError: false,
 		error: null as Error | null,
@@ -111,19 +112,13 @@ vi.mock("./ProjectScriptsSettings", () => ({
 }));
 
 vi.mock("./ProjectInstructionsSettings", () => ({
-	ProjectInstructionsSettings: ({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: { phase: string; dirty?: boolean }) => void }) => (
-		<div data-testid="project-instructions-settings">
-			{projectId}
-			<button type="button" onClick={() => onSaveState?.({ phase: "idle", dirty: true })}>Mark instructions dirty</button>
-			<button type="button" onClick={() => onSaveState?.({ phase: "saved", dirty: false })}>Mark instructions clean</button>
-		</div>
-	),
+	ProjectInstructionsSettings: ({ projectId, hostId }: { projectId: string; hostId?: string }) => <div data-testid="project-instructions-settings" data-host={hostId}>{projectId}</div>,
 }));
 
 // The dialog reads the cloud gate to decide whether the Cloud nav page exists;
 // mocked so these tests need no QueryClientProvider (same pattern as Sidebar).
 // Cloud is off unless a test turns it on (then the org can share, as for Teams).
-const teamsGate = vi.hoisted(() => ({ cloudEnabled: false, teams: true, myTeamsAsked: [] as boolean[] }));
+const teamsGate = vi.hoisted(() => ({ cloudEnabled: false, teams: true, myTeamsAsked: [] as boolean[], secretsOrgs: [] as string[] }));
 vi.mock("../hooks/useCloudGate", () => ({
 	useCloudGate: () => ({ cloudEnabled: teamsGate.cloudEnabled, localEnabled: true }),
 }));
@@ -131,7 +126,14 @@ vi.mock("../hooks/useCloudGate", () => ({
 // The dialog reads the org's offering to gate the Coder and Upgrade pages.
 // Nothing resolved here (signed out), so neither page is visible.
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ customCoder: false, selfServeBilling: false, ...(teamsGate.cloudEnabled ? { features: ["share"], org: { id: "org-1" } } : {}) }),
+	useCloudOffering: (_enabled?: boolean, forOrgId?: string) => {
+		const orgId = forOrgId || "org-1";
+		return { customCoder: false, selfServeBilling: false, ...(teamsGate.cloudEnabled ? { features: ["share", ...(teamsGate.secretsOrgs.includes(orgId) ? ["secrets"] : [])], org: { id: orgId } } : {}) };
+	},
+}));
+
+vi.mock("./settings/SecretsSection", () => ({
+	SecretsSection: ({ orgId, scope }: { orgId: string; scope: { projectId: string } }) => <div data-testid="secrets-section">{orgId}/{scope.projectId}</div>,
 }));
 vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => teamsGate.teams }));
 vi.mock("../hooks/useTeams", async (importOriginal) => ({
@@ -152,6 +154,7 @@ describe("SettingsDialog", () => {
 		postMock.mockReset().mockResolvedValue({ data: { operationId: "login-1", status: "cancelled" } });
 		useUiStore.setState({ developerMode: false, settingsModal: null, navigationGestures: true });
 		cloudProjectsState.data = [];
+		teamsGate.secretsOrgs = [];
 		cloudProjectsState.isLoading = false;
 		cloudProjectsState.isError = false;
 		cloudProjectsState.error = null;
@@ -185,7 +188,7 @@ describe("SettingsDialog", () => {
 	afterEach(() => vi.restoreAllMocks());
 
 	function settingsTree(props: { routedProjectIsCloud?: boolean } = {}, queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
-		return <QueryClientProvider client={queryClient}><SettingsDialog {...props} /></QueryClientProvider>;
+		return <QueryClientProvider client={queryClient}><TooltipProvider><SettingsDialog {...props} /></TooltipProvider></QueryClientProvider>;
 	}
 
 	function renderSettingsDialog(props: { routedProjectIsCloud?: boolean } = {}) {
@@ -312,28 +315,6 @@ describe("SettingsDialog", () => {
 		expect(screen.queryByRole("button", { name: "Workspace cleanup" })).not.toBeInTheDocument();
 	});
 
-	it("gates the local Instructions page behind Developer mode and the Project instructions flag", async () => {
-		useUiStore.setState({ developerMode: false, projectInstructions: false });
-		useUiStore.getState().openProjectSettings("proj-1", { section: "instructions" });
-		renderSettingsDialog();
-		expect(await screen.findByRole("button", { name: "Scripts" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
-
-		act(() => useUiStore.setState({ developerMode: true, projectInstructions: true }));
-		expect(await screen.findByRole("button", { name: "Instructions" })).toHaveAttribute("aria-current", "page");
-		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
-
-		// Unsaved drafts stay mounted if the flag is disabled from global settings until saved/cleared.
-		await userEvent.click(screen.getByRole("button", { name: "Mark instructions dirty" }));
-		act(() => useUiStore.setState({ projectInstructions: false }));
-		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
-		await userEvent.click(screen.getByRole("button", { name: "Mark instructions clean" }));
-		expect(screen.queryByTestId("project-instructions-settings")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
-		act(() => useUiStore.setState({ developerMode: false, projectInstructions: false }));
-	});
-
 	it("does not dismiss project settings while a save is pending", async () => {
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderSettingsDialog();
@@ -355,6 +336,48 @@ describe("SettingsDialog", () => {
 
 		await userEvent.click(await screen.findByRole("button", { name: "Trigger failed save" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Display name must be 100 characters or fewer");
+	});
+
+	it("in Orchestrator V2 titles every project's settings as an orchestrator's and adds a Pull requests page in place of Instructions", async () => {
+		const projectGet = getMock.getMockImplementation()!;
+		getMock.mockImplementation(async (path: string, init?: unknown) => path === "/api/v1/settings" ? { data: { orchestratorMode: "v2" } } : projectGet(path, init));
+		localWorkspacesState.ids = ["proj-1"];
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		useUiStore.getState().openProjectSettings("proj-1", { section: "instructions" });
+		const { unmount } = render(settingsTree({}, client));
+		const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+		expect(await within(nav).findByRole("button", { name: "Pull requests" })).toBeInTheDocument();
+		expect(within(nav).queryByRole("button", { name: "Instructions" })).toBeNull();
+		expect(within(nav).getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByText("Orchestrator settings")).toBeInTheDocument();
+		expect(screen.queryByText("Project settings")).toBeNull();
+		unmount();
+
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		render(settingsTree({}, client));
+		expect(await screen.findByTestId("cloud-project-settings")).toHaveTextContent("org-1");
+		expect(await screen.findByText("Orchestrator settings")).toBeInTheDocument();
+	});
+
+	it("shows a Cloud project in V2 as its orchestrator's settings, whatever this desktop's own mode", async () => {
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing", orchestratorMode: "v2", identity: { name: "Nova" } }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		renderSettingsDialog();
+		expect(await screen.findByText("Orchestrator settings")).toBeInTheDocument();
+		const nav = screen.getByRole("navigation", { name: "Settings sections" });
+		expect(within(nav).getByRole("button", { name: "Pull requests" })).toBeInTheDocument();
+		expect(within(nav).queryByRole("button", { name: "Instructions" })).toBeNull();
+	});
+
+	it("keeps Project settings, Instructions and no Pull requests page in Orchestrator V1", async () => {
+		useUiStore.getState().openProjectSettings("proj-1");
+		renderSettingsDialog();
+		const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+		expect(within(nav).queryByRole("button", { name: "Pull requests" })).toBeNull();
+		await userEvent.click(within(nav).getByRole("button", { name: "Instructions" }));
+		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
+		expect(screen.getByText("Project settings")).toBeInTheDocument();
 	});
 
 	it("loads a cloud project's settings from the control plane, not the local daemon", async () => {
@@ -412,6 +435,21 @@ describe("SettingsDialog", () => {
 		expect(screen.queryByRole("button", { name: "Sharing" })).not.toBeInTheDocument();
 	});
 
+	it("shows a cloud project's Secrets by the offering of the project's own organization", async () => {
+		teamsGate.cloudEnabled = true;
+		teamsGate.secretsOrgs = ["org-2"];
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		const first = renderSettingsDialog();
+		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Secrets" })).not.toBeInTheDocument();
+		first.unmount();
+
+		useUiStore.getState().openProjectSettings("cloud-2", { cloudOrgId: "org-2", section: "secrets" });
+		renderSettingsDialog();
+		expect(await screen.findByTestId("secrets-section")).toHaveTextContent("org-2/cloud-2");
+	});
+
 	it("opens a cloud project's Scripts page from the control plane", async () => {
 		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
 		useUiStore.getState().openProjectSettings("cloud-1", { section: "scripts" });
@@ -454,16 +492,15 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("button", { name: "Start pending save" })).toBeInTheDocument();
 	});
 
-	it("does not offer local environment or workspace scripts for a remote project", async () => {
-		useUiStore.setState({ developerMode: true, projectInstructions: true });
+	it("offers Instructions but no environment or workspace scripts for a remote project", async () => {
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
 
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Scripts" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
-		useUiStore.setState({ developerMode: false, projectInstructions: false });
+		await userEvent.click(screen.getByRole("button", { name: "Instructions" }));
+		expect(screen.getByTestId("project-instructions-settings")).toHaveAttribute("data-host", "box-a");
 	});
 
 	it("opens the requested global settings page", async () => {

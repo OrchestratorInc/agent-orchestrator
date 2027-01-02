@@ -46,6 +46,22 @@ type PRFacts struct {
 	StackParent int
 	Host        string
 	Repo        string
+	Title       string
+	Additions   int
+	Deletions   int
+	// ChangedFiles is 0 until the provider's diff totals have been read.
+	ChangedFiles int
+	// Checks counts the head commit's checks; only an open PR has them.
+	Checks PRCheckCounts
+}
+
+// PRCheckCounts is how many of a PR's checks stand where.
+type PRCheckCounts struct {
+	Passed    int
+	Failed    int
+	Running   int
+	Skipped   int
+	Cancelled int
 }
 
 // PullRequest is the app-level representation of one tracked pull request as
@@ -120,8 +136,9 @@ type PullRequest struct {
 	ReviewObservedAt time.Time
 	// ReviewPartial records that the latest review-thread observation hit the
 	// provider's thread-window cap, so stored thread rows are a partial view.
-	ReviewPartial bool
-	AutoInjectCI  bool
+	ReviewPartial       bool
+	AutoInjectCI        bool
+	AutoInjectConflicts bool
 
 	// Details is the PR's description, labels, requested reviewers and commits
 	// from the latest observation. It is a write carrier: nil means the
@@ -195,12 +212,16 @@ const MaxPullRequestCommentBodyBytes = 8 * 1024
 // PullRequestConversationComment is one top-level (non-review) comment on a
 // pull request's conversation.
 type PullRequestConversationComment struct {
-	ID        string    `json:"id"`
-	Author    string    `json:"author"`
-	IsBot     bool      `json:"isBot,omitempty"`
-	Body      string    `json:"body"`
-	URL       string    `json:"url,omitempty"`
-	CreatedAt time.Time `json:"createdAt,omitempty"`
+	ID     string `json:"id"`
+	Author string `json:"author"`
+	IsBot  bool   `json:"isBot,omitempty"`
+	Body   string `json:"body"`
+	// BodyTruncated is set when Body was cut to MaxPullRequestCommentBodyBytes;
+	// BodyHash then identifies the whole body, so an edit past the cut counts.
+	BodyTruncated bool      `json:"bodyTruncated,omitempty"`
+	BodyHash      string    `json:"bodyHash,omitempty"`
+	URL           string    `json:"url,omitempty"`
+	CreatedAt     time.Time `json:"createdAt,omitempty"`
 }
 
 // PullRequestDetails is the slow-changing, view-only part of a pull request.

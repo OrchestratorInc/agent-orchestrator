@@ -1,10 +1,14 @@
 package domain
 
 import (
+	"cmp"
+	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -15,15 +19,15 @@ import (
 const (
 	MaxOrchestratorNameLength      = 64
 	MaxOrchestratorObjectiveBytes  = 16 << 10
+	MaxOrchestratorObjectiveRules  = 8 << 10
 	MaxOrchestratorColorLength     = 32
-	DefaultOrchestratorColor       = "blue"
 	orchestratorColorCharacterPart = `[a-z][a-z0-9-]*`
 )
 
 // OrchestratorDefaultColors are the colors orchestrators show before the user
 // picks one, handed out in this order so they start apart. They are the app's
 // palette names (frontend lib/bot-palette.ts), starting at the default.
-var OrchestratorDefaultColors = []string{"blue", "green", "violet", "amber", "teal", "pink", "orange", "red"}
+var OrchestratorDefaultColors = []string{"blue", "green", "violet", "amber", "teal", "pink", "lime", "red"}
 
 // ErrProjectConfigUnreadable refuses a config write over a stored config that
 // cannot be parsed, so the stored one is left as it is.
@@ -31,6 +35,9 @@ var ErrProjectConfigUnreadable = errors.New("stored project config cannot be rea
 
 // ErrProjectConfigChanged refuses a config write made against an older read of the config.
 var ErrProjectConfigChanged = errors.New("project config changed since it was read")
+
+// ErrNoObjectiveSuggestion refuses an objective suggested by an orchestrator that has none left to suggest.
+var ErrNoObjectiveSuggestion = errors.New("this orchestrator has no objective to suggest: only one that became an orchestrator on the move to V2 suggests one, once, while it has none")
 
 var orchestratorColorPattern = regexp.MustCompile(`^` + orchestratorColorCharacterPart + `(\.` + orchestratorColorCharacterPart + `)?$`)
 
@@ -44,13 +51,49 @@ type OrchestratorIdentity struct {
 	Color string `json:"color,omitempty"`
 	// Objective is what the orchestrator works toward.
 	Objective string `json:"objective,omitempty"`
+	// ObjectiveTemplate is the ready objective it was made from, empty for one the user wrote.
+	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
+	// ObjectiveRulesFor is the earlier objective the rules were written for; empty when they are for this one.
+	ObjectiveRulesFor string `json:"objectiveRulesFor,omitempty"`
+	// ObjectiveReview is a change of objective the orchestrator still has to be told of. Only the store writes it.
+	ObjectiveReview *ObjectiveReview `json:"objectiveReview,omitempty"`
+	// PreviousSetup is the setup for the objective it had before. Only the store writes it.
+	PreviousSetup *ObjectiveSetup `json:"previousSetup,omitempty"`
+	// ObjectiveRules is how the orchestrator works toward the objective: its template's rules, or ones it wrote itself.
+	// They are separate from orchestratorRules, which are the user's and win over these.
+	ObjectiveRules string `json:"objectiveRules,omitempty"`
+	// PRWatch attaches the PR watch tool. Only an orchestrator whose objective needs it has it.
+	PRWatch bool `json:"prWatch,omitempty"`
+	// PRWatchLimit is deprecated and ignored: any number of PRs can be watched. Older configs still carry it.
+	PRWatchLimit int `json:"prWatchLimit,omitempty"`
 	// SetUp records that the user saved or skipped the first-open setup.
 	SetUp bool `json:"setUp,omitempty"`
 	// V2Marked records that the orchestrator's conversation has the "V1 → V2"
 	// marker of its current stay in V2, or needed none (it had no history).
 	// Going back to V1 clears it, so the next move to V2 is marked again.
 	V2Marked bool `json:"v2Marked,omitempty"`
+	// FirstFocus is where a project that became an orchestrator on the move to V2 stands with the one question it asks
+	// when it has no objective: what to focus on today, then whether to keep that as its objective. Only the store writes it.
+	FirstFocus FirstFocus `json:"firstFocus,omitempty"`
+	// StoppedWork is the orchestrator whose unfinished request the one replacing it has not got yet. Only the store writes it.
+	StoppedWork *StoppedOrchestratorWork `json:"stoppedWork,omitempty"`
 }
+
+// StoppedOrchestratorWork names an orchestrator stopped mid-request to be replaced. Its session keeps the request.
+type StoppedOrchestratorWork struct {
+	SessionID SessionID `json:"sessionId"`
+	StoppedAt time.Time `json:"stoppedAt"`
+}
+
+// FirstFocus is a step of a converted orchestrator's first question. Empty means there is nothing (more) to ask.
+type FirstFocus string
+
+const (
+	// FirstFocusAsk means it has not asked the user what to focus on yet.
+	FirstFocusAsk FirstFocus = "ask"
+	// FirstFocusAsked means it asked, and may suggest one objective from the answer.
+	FirstFocusAsked FirstFocus = "asked"
+)
 
 // OrchestratorV2Event is the system activity event that marks where a
 // project's orchestrator conversation moved from Orchestrator V1 to V2.
@@ -94,6 +137,9 @@ func (i OrchestratorIdentity) Validate() error {
 	if len(i.Objective) > MaxOrchestratorObjectiveBytes {
 		return errors.Errorf("orchestrator objective must be %d KB or less", MaxOrchestratorObjectiveBytes>>10)
 	}
+	if len(i.ObjectiveRules) > MaxOrchestratorObjectiveRules {
+		return errors.Errorf("orchestrator objective rules must be %d KB or less", MaxOrchestratorObjectiveRules>>10)
+	}
 	return nil
 }
 
@@ -101,4 +147,88 @@ func (i OrchestratorIdentity) Validate() error {
 // It lives under the data dir so it never dirties a repo checkout.
 func ProjectObjectivePath(dataDir string, id ProjectID) string {
 	return filepath.Join(dataDir, "project-files", string(id), ProjectObjectiveFileName)
+}
+
+// NewOrchestratorDefaultColors picks a default color for each project with neither a chosen nor a saved one, in
+// registration order: the palette color fewest projects use, earliest in the palette on a tie. A chosen color counts
+// once however many chose it, so with nothing saved yet this is the order the colors were always shown in.
+func NewOrchestratorDefaultColors(projects []ProjectRecord) map[string]string {
+	ordered := slices.Clone(projects)
+	slices.SortStableFunc(ordered, func(a, b ProjectRecord) int { return a.RegisteredAt.Compare(b.RegisteredAt) })
+	uses := map[string]int{}
+	chosen := map[string]bool{}
+	for _, project := range ordered {
+		if identity := project.Config.Identity; identity != nil && identity.Color != "" {
+			base, _, _ := strings.Cut(identity.Color, ".")
+			chosen[base] = true
+		} else if project.DefaultColor != "" {
+			uses[project.DefaultColor]++
+		}
+	}
+	for base := range chosen {
+		uses[base]++
+	}
+	out := map[string]string{}
+	for _, project := range ordered {
+		if identity := project.Config.Identity; (identity != nil && identity.Color != "") || project.DefaultColor != "" {
+			continue
+		}
+		pick := OrchestratorDefaultColors[0]
+		for _, color := range OrchestratorDefaultColors[1:] {
+			if uses[color] < uses[pick] {
+				pick = color
+			}
+		}
+		out[project.ID] = pick
+		uses[pick]++
+	}
+	return out
+}
+
+// OrchestratorNames is the name each project's orchestrator goes by, never the same for two, ignoring case.
+func OrchestratorNames(projects []ProjectRecord) map[string]string {
+	ordered := slices.Clone(projects)
+	slices.SortStableFunc(ordered, func(a, b ProjectRecord) int { return a.RegisteredAt.Compare(b.RegisteredAt) })
+	names := make(map[string]string, len(ordered))
+	taken := map[string]bool{}
+	chosen := func(project ProjectRecord) string {
+		if project.Config.Identity == nil {
+			return ""
+		}
+		return project.Config.Identity.Name
+	}
+	for _, project := range ordered {
+		if name := chosen(project); name != "" && !taken[strings.ToLower(name)] {
+			names[project.ID], taken[strings.ToLower(name)] = name, true
+		}
+	}
+	for _, project := range ordered {
+		if names[project.ID] != "" {
+			continue
+		}
+		base := cmp.Or(chosen(project), project.DisplayName)
+		if strings.TrimSpace(base) == "" {
+			base = project.ID
+		}
+		name := base
+		for i := 2; taken[strings.ToLower(name)]; i++ {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		names[project.ID], taken[strings.ToLower(name)] = name, true
+	}
+	return names
+}
+
+// ErrNoteTurnFailed means a hidden note reached the chat and its turn failed.
+var ErrNoteTurnFailed = errors.New("the turn of the note failed")
+
+// OpeningQuestion is where a note that has an orchestrator ask the user something stands.
+type OpeningQuestion struct {
+	// MessageID is the client message id it was sent under, or is to be sent under.
+	MessageID string
+	Sent      bool
+	// Running means its turn has not asked yet.
+	Running bool
+	// Lost means an earlier note ended before the user saw a question.
+	Lost bool
 }

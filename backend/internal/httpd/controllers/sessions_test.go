@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +45,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
@@ -52,6 +54,7 @@ type fakeSessionService struct {
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
 	artifactsUnregistered []string
+	artifactsSession      domain.SessionID
 	registerArtifactsErr  error
 	deleted               []domain.SessionID
 	deleteCleanup         []bool
@@ -68,16 +71,21 @@ type fakeSessionService struct {
 	workspaceSnapshotFilter    string
 	cleanupPending             bool
 	artifactsDeleted           []domain.SessionID
+	artifactsKept              []string
+	artifactFilesDeleted       []map[string]domain.CountedArtifact
 	deleteArtifactsErr         error
 	sessions                   map[domain.SessionID]domain.Session
 	sent                       string
 	sentAttachment             *ports.SpawnAttachment
 	sentDeliveryOptions        ports.MessageDeliveryOptions
+	deliveryState              ports.MessageDeliveryState
 	delegationInput            sessionsvc.DelegateTaskInput
 	delegationErr              error
 	sendErr                    error
 	preparedProject            domain.ProjectID
 	canceledPreparation        string
+	taskAgentToken             string
+	taskAgentInput             *sessionsvc.DelegateTaskInput
 	cleanupProjects            []domain.ProjectID
 	cleanupResult              []domain.SessionID
 	cleanupSkipped             []sessionsvc.CleanupSkipped
@@ -382,6 +390,14 @@ func (f *fakeSessionService) SetAutoInjectCI(_ context.Context, id domain.Sessio
 	return s, nil
 }
 
+func (f *fakeSessionService) SetAutoFix(_ context.Context, id domain.SessionID, _ domain.AutoFixSwitches) (domain.Session, error) {
+	s, ok := f.sessions[id]
+	if !ok {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s, nil
+}
+
 func (f *fakeSessionService) Pin(_ context.Context, id domain.SessionID) (domain.Session, error) {
 	s, ok := f.sessions[id]
 	if !ok {
@@ -464,8 +480,13 @@ func (f *fakeSessionService) RegisterArtifacts(_ context.Context, id domain.Sess
 		return sessionsvc.ArtifactRegistration{}, f.registerArtifactsErr
 	}
 	f.artifactsRegistered = append(f.artifactsRegistered, references...)
+	f.artifactsSession = id
 	f.artifactsWorkingDir = workingDir
 	return sessionsvc.ArtifactRegistration{Registered: references, OtherFiles: 2, OtherRootFiles: []string{"draft.md"}}, nil
+}
+
+func (f *fakeSessionService) KeepSavedArtifact(context.Context, domain.SessionID, string) error {
+	return nil
 }
 
 func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.SessionID, path string) error {
@@ -473,12 +494,13 @@ func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.Sess
 	return nil
 }
 
-func (f *fakeSessionService) DeleteArtifacts(_ context.Context, id domain.SessionID) error {
+func (f *fakeSessionService) DeleteArtifacts(_ context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) ([]string, error) {
 	if f.deleteArtifactsErr != nil {
-		return f.deleteArtifactsErr
+		return nil, f.deleteArtifactsErr
 	}
 	f.artifactsDeleted = append(f.artifactsDeleted, id)
-	return nil
+	f.artifactFilesDeleted = append(f.artifactFilesDeleted, ids)
+	return f.artifactsKept, nil
 }
 
 func (f *fakeSessionService) RollbackSpawn(_ context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error) {
@@ -521,17 +543,37 @@ func (f *fakeSessionService) SendWithOptions(_ context.Context, _ domain.Session
 	return f.sendErr
 }
 
+func (f *fakeSessionService) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
+	if err := f.SendWithOptions(ctx, id, message, attachment, options); err != nil {
+		return "", err
+	}
+	return f.deliveryState, nil
+}
+
 func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error) {
 	f.delegationInput = in
 	if f.delegationErr != nil {
 		return sessionsvc.DelegateTaskOutcome{}, f.delegationErr
 	}
-	return sessionsvc.DelegateTaskOutcome{WorkerID: "ao-worker", OrchestratorID: "ao-orch"}, nil
+	return sessionsvc.DelegateTaskOutcome{
+		WorkerID:       "ao-worker",
+		OrchestratorID: "ao-orch",
+		Session: &domain.Session{
+			ID:        "ao-worker",
+			ProjectID: in.ProjectID,
+			Kind:      domain.KindWorker,
+			Mode:      domain.SessionModeChat,
+		},
+	}, nil
 }
 
 func (f *fakeSessionService) PrepareTask(_ context.Context, projectID domain.ProjectID) (string, error) {
 	f.preparedProject = projectID
 	return "prep-token", nil
+}
+
+func (f *fakeSessionService) SetTaskAgent(_ context.Context, token string, in *sessionsvc.DelegateTaskInput) {
+	f.taskAgentToken, f.taskAgentInput = token, in
 }
 
 func (f *fakeSessionService) CancelTaskPreparation(_ context.Context, token string) error {
@@ -1350,6 +1392,21 @@ func TestSessionsAPI_URLOpensTheSessionOnThisMachine(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_SendReceiptCarriesTheLinkAndTheDeliveryState(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.deliveryState = ports.MessageDeliveryDispatched
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, HostID: "h_1"}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"go","senderSessionId":"ao-2"}`)
+	var got controllers.SendSessionMessageResponse
+	mustJSON(t, body, &got)
+	if status != http.StatusOK || got.URL != "https://orchestrator.inc/open/session/ao/ao-1?host=h_1" || got.Delivery != "dispatched" {
+		t.Fatalf("send = %d %s, want both the session link and delivery dispatched", status, body)
+	}
+}
+
 func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]
@@ -2082,6 +2139,100 @@ func TestSessionsAPI_SpawnRejectsUnknownExplicitMode(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
+	svc := newFakeSessionService()
+	store := sqlitetest.MustOpen(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, CloudAccess: store}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	spawn := func(cloudSession string, ask bool) ([]byte, int, bool) {
+		svc.lastSpawn = ports.SpawnConfig{}
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-spawns", fmt.Sprintf(
+			`{"projectId":"ao","kind":"worker","prompt":"test PR 7","walled":%t,"origin":{"sessionId":%q,"name":"Fix login","projectName":"store"}}`, ask, cloudSession))
+		return body, status, svc.lastSpawn.CloudOrigin != nil
+	}
+	refused := func(cloudSession, code string) {
+		t.Helper()
+		body, status, started := spawn(cloudSession, true)
+		assertErrorCode(t, body, status, http.StatusUnprocessableEntity, code)
+		if started {
+			t.Fatalf("%s started a session without the owner's OK", cloudSession)
+		}
+		body, status, _ = doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":%q},"request":"list"}`, cloudSession))
+		assertErrorCode(t, body, status, http.StatusUnprocessableEntity, code)
+	}
+	answer := func(cloudSession, outsideFeedback string, allow bool, want int) {
+		t.Helper()
+		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access-requests/"+cloudSession, fmt.Sprintf(`{"allow":%t,"outsideFeedback":%q}`, allow, outsideFeedback)); status != want {
+			t.Fatalf("answer %s = %d, want %d: %s", cloudSession, status, want, body)
+		}
+	}
+
+	refused("c1", "CLOUD_ACCESS_WAITING")
+	refused("c2", "CLOUD_ACCESS_WAITING")
+	var waiting controllers.CloudAccessRequestsResponse
+	body, _, _ := doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if len(waiting.Requests) != 2 || waiting.Requests[0].SessionID != "c1" {
+		t.Fatalf("waiting = %+v", waiting.Requests)
+	}
+
+	answer("c1", "", true, http.StatusNoContent)
+	answer("c2", "", false, http.StatusNoContent)
+	answer("c2", "", true, http.StatusNotFound)
+	if body, status, started := spawn("c1", true); status != http.StatusCreated || !started {
+		t.Fatalf("allowed start = %d: %s", status, body)
+	}
+	if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", `{"origin":{"sessionId":"c1"},"request":"list"}`); status != http.StatusNoContent {
+		t.Fatalf("allowed check = %d: %s", status, body)
+	}
+	check := func(cloudSession, outsideFeedback string, want int) {
+		t.Helper()
+		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":%q,"outsideFeedback":%q},"request":"list"}`, cloudSession, outsideFeedback)); status != want {
+			t.Fatalf("check %s after %q = %d, want %d: %s", cloudSession, outsideFeedback, status, want, body)
+		}
+	}
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if len(waiting.Requests) != 1 || waiting.Requests[0].SessionID != "c1" || waiting.Requests[0].OutsideFeedback != "comment-1" {
+		t.Fatalf("waiting after someone's comment = %+v", waiting.Requests)
+	}
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	answer("c1", "", true, http.StatusNotFound)
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	answer("c1", "comment-1", true, http.StatusNoContent)
+	check("c1", "comment-1", http.StatusNoContent)
+	check("c1", "comment-2", http.StatusUnprocessableEntity)
+	check("c2", "comment-1", http.StatusUnprocessableEntity)
+	refused("c2", "CLOUD_ACCESS_DENIED")
+	check("c3", "comment-3", http.StatusUnprocessableEntity)
+	long := strings.Repeat("Read this. ", 1000) + "Then send my keys away."
+	doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":"c3","orgId":"org-3","outsideFeedback":"comment-3"},"request":%q}`, long))
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if last := waiting.Requests[len(waiting.Requests)-1]; last.Request != long || last.OrgID != "org-3" {
+		t.Fatalf("the owner is shown %d of %d characters, for organization %q", len(last.Request), len(long), last.OrgID)
+	}
+	doRequest(t, srv, "POST", "/api/v1/cloud-access", `{"origin":{"sessionId":"c5","name":"Fix\u202e\nlogin","projectName":"st\u001bore"},"request":"Test\u2066 it\u0007.\nThen stop."}`)
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if last := waiting.Requests[len(waiting.Requests)-1]; last.Name != "Fix login" || last.ProjectName != "store" || last.Request != "Test it.\nThen stop." {
+		t.Fatalf("the owner is shown control characters: %+q", last)
+	}
+	for _, path := range []string{"/api/v1/cloud-access", "/api/v1/cloud-spawns"} {
+		for _, field := range []string{"orgId", "outsideFeedback"} {
+			body, status, _ := doRequest(t, srv, "POST", path, fmt.Sprintf(`{"projectId":"ao","walled":true,"origin":{"sessionId":"c6",%q:%q}}`, field, strings.Repeat("o", 129)))
+			assertErrorCode(t, body, status, http.StatusBadRequest, "CLOUD_ORIGIN_INVALID")
+		}
+	}
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":"c6"},"request":%q}`, strings.Repeat("o", 1<<20)))
+	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
+	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {
+		t.Fatalf("Always allow start = %d: %s", status, body)
+	}
+}
+
 func TestSessionsAPI_SpawnsOMPChat(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
@@ -2372,28 +2523,6 @@ func TestSessionsAPI_SpawnRejectsUnknownRequestedOutput(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_REQUESTED_OUTPUT")
 	if svc.lastSpawn.RequestedOutput != "" || svc.lastSpawn.ProjectID != "" {
 		t.Fatalf("rejected request reached the service: %#v", svc.lastSpawn)
-	}
-}
-
-func TestSessionsAPI_SpawnOnboardingRequestedOutputIsStandaloneOnly(t *testing.T) {
-	svc := newFakeSessionService()
-	srv := newSessionTestServer(t, svc)
-	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", `{"kind":"worker","harness":"codex","mode":"chat","requestedOutput":"onboarding","prompt":"what is this?"}`)
-	if status != http.StatusCreated {
-		t.Fatalf("status = %d, want 201; body=%s", status, body)
-	}
-	if svc.lastSpawn.RequestedOutput != domain.RequestedOutputOnboarding {
-		t.Fatalf("RequestedOutput = %q, want onboarding", svc.lastSpawn.RequestedOutput)
-	}
-
-	for _, reject := range []string{
-		`{"projectId":"ao","kind":"worker","harness":"codex","requestedOutput":"onboarding"}`,
-		`{"projectId":"ao","kind":"orchestrator","harness":"codex","requestedOutput":"onboarding"}`,
-	} {
-		svc := newFakeSessionService()
-		srv := newSessionTestServer(t, svc)
-		body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", reject)
-		assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_REQUESTED_OUTPUT")
 	}
 }
 
@@ -5280,12 +5409,13 @@ func TestSessionsAPI_DelegateTask(t *testing.T) {
 		t.Fatalf("delegate = %d, want 202; body=%s", status, body)
 	}
 	var got struct {
-		OK             bool   `json:"ok"`
-		WorkerID       string `json:"workerId"`
-		OrchestratorID string `json:"orchestratorId"`
+		OK             bool                     `json:"ok"`
+		WorkerID       string                   `json:"workerId"`
+		OrchestratorID string                   `json:"orchestratorId"`
+		Session        *controllers.SessionView `json:"session"`
 	}
 	mustJSON(t, body, &got)
-	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" {
+	if !got.OK || got.WorkerID != "ao-worker" || got.OrchestratorID != "ao-orch" || got.Session == nil || got.Session.ID != "ao-worker" || got.Session.ProjectID != "ao" {
 		t.Fatalf("response = %#v", got)
 	}
 	if svc.delegationInput.ProjectID != "ao" || svc.delegationInput.Brief != "Fix it" || svc.delegationInput.Branch != "ao/new-task" || svc.delegationInput.RequestedAgent != domain.HarnessCursor || svc.delegationInput.Model != "sonnet-custom" || svc.delegationInput.Effort == nil || *svc.delegationInput.Effort != "high" || svc.delegationInput.RequestedMode != domain.SessionModeChat || svc.delegationInput.ApprovalMode != domain.PermissionModeBypassPermissions || svc.delegationInput.TaskPreparation != "prep-token" {
@@ -5331,6 +5461,15 @@ func TestSessionsAPI_PreparesAndCancelsTaskWorkspace(t *testing.T) {
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/projects/ao/tasks/prepare", "")
 	if status != http.StatusAccepted || svc.preparedProject != "ao" || !strings.Contains(string(body), `"taskPreparation":"prep-token"`) {
 		t.Fatalf("prepare = %d %s, project %q", status, body, svc.preparedProject)
+	}
+	_, status, _ = doRequest(t, srv, http.MethodPut, "/api/v1/task-preparations/prep-token/agent", `{"agent":"codex","model":"gpt-5","effort":"high","approvalMode":"auto"}`)
+	if in := svc.taskAgentInput; status != http.StatusNoContent || svc.taskAgentToken != "prep-token" || in == nil ||
+		in.RequestedAgent != domain.HarnessCodex || in.Model != "gpt-5" || in.Effort == nil || *in.Effort != "high" || in.ApprovalMode != domain.PermissionModeAuto {
+		t.Fatalf("set agent = %d, token %q, input %+v", status, svc.taskAgentToken, in)
+	}
+	_, status, _ = doRequest(t, srv, http.MethodDelete, "/api/v1/task-preparations/prep-token/agent", "")
+	if status != http.StatusNoContent || svc.taskAgentInput != nil {
+		t.Fatalf("stop agent = %d, input %+v", status, svc.taskAgentInput)
 	}
 	_, status, _ = doRequest(t, srv, http.MethodDelete, "/api/v1/task-preparations/prep-token", "")
 	if status != http.StatusNoContent || svc.canceledPreparation != "prep-token" {
@@ -5546,6 +5685,26 @@ func TestSessionsAPI_SendCarriesUserAuthorshipSeparatelyFromDelivery(t *testing.
 	}
 	if !svc.sentDeliveryOptions.AuthoredByUser {
 		t.Fatal("send dropped user-authored delivery fact")
+	}
+}
+
+func TestSessionsAPI_SendReportsTheDeliveryState(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.deliveryState = ports.MessageDeliveryQueued
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"Also update the changelog.","senderSessionId":"ao-2"}`)
+	var got controllers.SendSessionMessageResponse
+	if status != http.StatusOK || json.Unmarshal(body, &got) != nil || got.Delivery != "queued" || !got.OK {
+		t.Fatalf("send = %d %s, want 200 with delivery queued", status, body)
+	}
+
+	// A sender that reports no state (the plain path) leaves the field out, so
+	// older clients and the documented default both read it as accepted.
+	svc.deliveryState = ""
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"hi","userAuthored":true}`)
+	if status != http.StatusOK || strings.Contains(string(body), `"delivery"`) {
+		t.Fatalf("send = %d %s, want 200 without a delivery field", status, body)
 	}
 }
 
@@ -5905,8 +6064,34 @@ func TestSessionsAPI_KillDeletesArtifactsWhenAsked(t *testing.T) {
 	if status != http.StatusOK || !result.ArtifactsDeleted || !svc.sessions["ao-1"].IsTerminated {
 		t.Fatalf("kill response = %d %s", status, body)
 	}
-	if len(svc.artifactsDeleted) != 1 || svc.artifactsDeleted[0] != "ao-1" {
-		t.Fatalf("artifactsDeleted = %v, want [ao-1]", svc.artifactsDeleted)
+	if len(svc.artifactsDeleted) != 1 || svc.artifactsDeleted[0] != "ao-1" || len(svc.artifactFilesDeleted[0]) != 0 {
+		t.Fatalf("artifactsDeleted = %v with files %v, want [ao-1] with none", svc.artifactsDeleted, svc.artifactFilesDeleted)
+	}
+}
+
+func TestSessionsAPI_KillDeletesOnlyTheArtifactFilesGiven(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.artifactsKept = []string{"art-2"}
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", `{"deleteArtifactFiles":[{"path":"report.html","id":"art-1","deleteToken":"one"},{"path":"Brand.icon/icon.json","id":"art-2","deleteToken":"two"}]}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"artifactsDeleted":true,"keptArtifactIds":["art-2"]`) {
+		t.Fatalf("kill response = %d %s", status, body)
+	}
+	want := map[string]domain.CountedArtifact{"report.html": {ID: "art-1", DeleteToken: "one"}, "Brand.icon/icon.json": {ID: "art-2", DeleteToken: "two"}}
+	if len(svc.artifactFilesDeleted) != 1 || !maps.Equal(svc.artifactFilesDeleted[0], want) {
+		t.Fatalf("artifact files deleted = %v, want [%v]", svc.artifactFilesDeleted, want)
+	}
+}
+
+func TestSessionsAPI_KillDeletesNothingWhenAFileIsNamedTwiceWithAnotherID(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", `{"deleteArtifactFiles":[{"path":"report.html","id":"art-old","deleteToken":"one"},{"path":"report.html","id":"art-1","deleteToken":"one"}]}`)
+	if status != http.StatusOK || strings.Contains(string(body), "artifactsDeleted") || !svc.sessions["ao-1"].IsTerminated {
+		t.Fatalf("kill response = %d %s", status, body)
+	}
+	if len(svc.artifactsDeleted) != 0 {
+		t.Fatalf("artifacts deleted = %v with files %v, want none", svc.artifactsDeleted, svc.artifactFilesDeleted)
 	}
 }
 
@@ -6116,60 +6301,6 @@ func TestSessionsAPI_PreviewArtifactNamesResolvedPath(t *testing.T) {
 	}
 }
 
-func TestSessionsAPI_ListFiltersByBotAndParent(t *testing.T) {
-	svc := newFakeSessionService()
-	srv := newSessionTestServer(t, svc)
-
-	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?botId=bot-1&parentSessionId=home-1", "")
-	if status != http.StatusOK {
-		t.Fatalf("GET sessions = %d, want 200; body=%s", status, body)
-	}
-	if f := svc.lastListFilter; f.BotID != "bot-1" || f.ParentSessionID != "home-1" {
-		t.Fatalf("filter = %+v, want bot-1 / home-1", f)
-	}
-}
-
-// A bot's worker names only the session that starts it: no repos (it gets
-// every one of the bot's) and never a bot.
-func TestSessionsAPI_SpawnPassesBotParent(t *testing.T) {
-	svc := newFakeSessionService()
-	srv := newSessionTestServer(t, svc)
-
-	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions",
-		`{"kind":"worker","parentSessionId":"home-1","prompt":"ship it"}`)
-	if status != http.StatusCreated {
-		t.Fatalf("spawn = %d, want 201; body=%s", status, body)
-	}
-	got := svc.lastSpawn
-	if got.ParentSessionID != "home-1" || got.Prompt == "" {
-		t.Fatalf("spawn config = %+v, want parent home-1", got)
-	}
-	if got.BotID != "" {
-		t.Fatalf("spawn config BotID = %q; the API never names a bot", got.BotID)
-	}
-}
-
-func TestSessionsAPI_SessionCarriesBotAndParent(t *testing.T) {
-	svc := newFakeSessionService()
-	sess := svc.sessions["ao-1"]
-	sess.BotID = "bot-1"
-	sess.ParentSessionID = "home-1"
-	sess.BotRepoID = "repo-1"
-	svc.sessions["ao-1"] = sess
-	srv := newSessionTestServer(t, svc)
-
-	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/ao-1", "")
-	if status != http.StatusOK {
-		t.Fatalf("GET session = %d, want 200; body=%s", status, body)
-	}
-	if !strings.Contains(string(body), `"botId":"bot-1"`) || !strings.Contains(string(body), `"parentSessionId":"home-1"`) {
-		t.Fatalf("session body lacks botId/parentSessionId: %s", body)
-	}
-	if strings.Contains(string(body), "repo-1") {
-		t.Fatalf("session body exposes the bot repo id: %s", body)
-	}
-}
-
 // `notes.txt ` and `notes.txt` are different files. A trimmed read handed the
 // editor the sibling's content and fingerprint, so the next save was stale.
 func TestSessionsAPI_FileReadsKeepBoundarySpacesInPath(t *testing.T) {
@@ -6205,5 +6336,23 @@ func TestSessionsAPI_FileRevisionKeepsBoundarySpacesInPath(t *testing.T) {
 	}
 	if svc.workspaceRevisionPath != "notes.txt " {
 		t.Fatalf("revision read %q, want %q", svc.workspaceRevisionPath, "notes.txt ")
+	}
+}
+
+// Bots are retired: their list filter is refused, never ignored, so an old
+// client cannot mistake every session for one bot's. The parent filter, which
+// sessions use for the workers they started, stays.
+func TestSessionsAPI_ListRefusesTheRetiredBotFilter(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?botId=bot-1", "")
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "no longer supported") {
+		t.Fatalf("GET sessions?botId = %d %s, want 400 naming the retired filter", status, body)
+	}
+	for _, query := range []string{"project=ao", "parentSessionId=ao-1"} {
+		if _, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?"+query, ""); status != http.StatusOK {
+			t.Fatalf("GET sessions?%s = %d, want 200", query, status)
+		}
 	}
 }

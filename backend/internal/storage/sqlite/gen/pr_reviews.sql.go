@@ -24,15 +24,6 @@ func (q *Queries) DeletePRReview(ctx context.Context, arg DeletePRReviewParams) 
 	return err
 }
 
-const deletePRReviews = `-- name: DeletePRReviews :exec
-DELETE FROM pr_reviews WHERE pr_url = ?
-`
-
-func (q *Queries) DeletePRReviews(ctx context.Context, prUrl string) error {
-	_, err := q.db.ExecContext(ctx, deletePRReviews, prUrl)
-	return err
-}
-
 const listPRReviews = `-- name: ListPRReviews :many
 SELECT pr_url, review_id, author, state, url, is_bot, submitted_at, body, auto_inject_review, target_sha
 FROM pr_reviews WHERE pr_url = ? ORDER BY submitted_at, review_id

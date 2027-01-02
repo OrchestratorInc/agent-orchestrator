@@ -27,6 +27,8 @@ describe("mobile conversation action errors", () => {
 		expect(conversationErrorCode(error)).toBe("CHAT_STEER_UNSUPPORTED");
 		expect(conversationActionUnsupported("steer", conversationErrorCode(error))).toBe(true);
 		expect(conversationActionUnsupported("compact", conversationErrorCode(error))).toBe(false);
+		expect(conversationActionUnsupported("retry", "ROUTE_NOT_FOUND")).toBe(true);
+		expect(conversationActionUnsupported("retry", "CHAT_RETRY_TURN_NOT_FOUND")).toBe(false);
 	});
 
 	it("treats only the losing concurrent approval response as settled", async () => {
@@ -55,6 +57,6 @@ describe("message edit failures", () => {
 		const { readFileSync } = await import("node:fs");
 		const source = readFileSync(new URL("./useConversation.ts", import.meta.url), "utf8");
 		expect(source).toContain("if (banner) setActionError(message);");
-		expect(source).toContain('runAction("edit", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId)), true, false)');
+		expect(source).toContain('runAction("edit", () => trackMessageSent("chat", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId))), true, false)');
 	});
 });

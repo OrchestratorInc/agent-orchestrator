@@ -197,6 +197,51 @@ func TestCancelledIdleUpdateLeavesSessionsUntouched(t *testing.T) {
 	}
 }
 
+type stalledReviewerProbe struct {
+	reviewerChildren
+	started chan struct{}
+	release <-chan struct{}
+}
+
+func (p stalledReviewerProbe) ProbeFencedRuntime(ctx context.Context, _ ports.FencedRuntimeRef) ports.FencedProbeResult {
+	close(p.started)
+	select {
+	case <-ctx.Done():
+	case <-p.release:
+	}
+	return ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: ports.FencedReasonProbeFailed}
+}
+
+func TestCancelledIdleUpdateInterruptsReviewerProbe(t *testing.T) {
+	s, coordinator, ran := windowsIdleService(t, false)
+	started, release := make(chan struct{}), make(chan struct{})
+	defer func() {
+		close(release)
+		s.stop()
+		s.workers.Wait()
+	}()
+	s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{
+		SessionID: "auggie-1", Harness: domain.ReviewerHarness(TargetAuggie), HandleID: "reviewer", LaunchID: "launch",
+	}}}
+	s.reviewerRuntime = stalledReviewerProbe{started: started, release: release}
+	if _, err := s.startIdleUpdate(t.Context(), Plan{Target: TargetAuggie}, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("reviewer probe did not start")
+	}
+	job, err := s.CancelAgentOperation(t.Context(), TargetAuggie)
+	if err != nil || job.Status != StatusInterrupted {
+		t.Fatalf("cancel during reviewer probe = %+v, %v, want interrupted", job, err)
+	}
+	s.workers.Wait()
+	if coordinator.stops != 0 || len(coordinator.resumed) != 0 || len(*ran) != 0 {
+		t.Fatalf("cancel touched sessions: stops=%d resumed=%v ran=%v", coordinator.stops, coordinator.resumed, *ran)
+	}
+}
+
 func TestIdleUpdateNeverRunsNPMWhileASessionStillRuns(t *testing.T) {
 	s, coordinator, ran := windowsIdleService(t, false)
 	// Stopping fails, so a session keeps running.

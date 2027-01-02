@@ -12,25 +12,23 @@ export function Tabs({ items, children }: { items?: string[]; children: ReactNod
   const labels = items ?? tabs.map((tab, index) => tab.props.value ?? `Tab ${index + 1}`);
 
   return (
-    <div className="my-6 overflow-hidden rounded-[var(--radius-control)] border border-[var(--docs-line)]">
-      <div className="flex flex-wrap gap-1 border-b border-[var(--docs-line)] bg-[var(--docs-fill)] p-1">
+    <div className="my-6 overflow-hidden rounded-[var(--radius-card)] border border-[var(--border)] bg-card">
+      <div className="not-prose flex flex-wrap gap-1 border-b border-[var(--border-subtle)] px-2 py-2">
         {labels.map((label, index) => (
           <button
             key={label}
             type="button"
             onClick={() => setActive(index)}
             aria-pressed={index === active}
-            className={`h-[var(--size-control-md)] rounded-[var(--radius-md)] px-2.5 text-[0.8125rem] ${
-              index === active
-                ? "bg-[var(--color-interactive-active)] text-foreground"
-                : "text-muted-foreground hover:bg-[var(--color-interactive-hover)] hover:text-foreground"
+            className={`h-7 rounded-[var(--radius-md)] px-2.5 text-[13px] font-medium transition-colors duration-[var(--duration-fast)] ${
+              index === active ? "bg-[var(--selected)] text-foreground" : "text-muted-foreground hover:bg-[var(--hover)] hover:text-foreground"
             }`}
           >
             {label}
           </button>
         ))}
       </div>
-      <div className="prose prose-invert max-w-none px-4 py-4 prose-p:my-2 prose-pre:my-2">
+      <div className="docs-prose docs-tab-panel prose mt-0 max-w-none px-4 py-3">
         {tabs[active]?.props.children}
       </div>
     </div>

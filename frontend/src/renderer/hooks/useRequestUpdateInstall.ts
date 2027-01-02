@@ -1,19 +1,30 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { aoBridge } from "../lib/bridge";
 import { sessionsAtRiskFromInstall } from "../lib/update-install-risk";
 import { useUiStore } from "../stores/ui-store";
 import { workspaceQueryOptions } from "./useWorkspaceQuery";
 import type { WorkspaceSummary } from "../types/workspace";
 
-export function useRequestUpdateInstall(): () => void {
+export function useRequestUpdateInstall(onPendingChange?: (pending: boolean) => void): () => void {
 	const openPrompt = useUiStore((state) => state.openUpdateInstallPrompt);
 	const queryClient = useQueryClient();
 	const pending = useRef(false);
+	const mounted = useRef(true);
+	const onPendingChangeRef = useRef(onPendingChange);
+	onPendingChangeRef.current = onPendingChange;
+
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 
 	return useCallback(() => {
 		if (pending.current) return;
 		pending.current = true;
+		onPendingChangeRef.current?.(true);
 		void (async () => {
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			try {
@@ -34,6 +45,7 @@ export function useRequestUpdateInstall(): () => void {
 			} finally {
 				clearTimeout(timer);
 				pending.current = false;
+				if (mounted.current) onPendingChangeRef.current?.(false);
 			}
 		})();
 	}, [openPrompt, queryClient]);

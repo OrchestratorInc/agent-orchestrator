@@ -74,9 +74,11 @@ type sessionRenameRequest struct {
 }
 
 type sessionDTO struct {
-	ID            string               `json:"id"`
-	ProjectID     string               `json:"projectId"`
-	URL           string               `json:"url,omitempty"`
+	ID        string `json:"id"`
+	ProjectID string `json:"projectId"`
+	URL       string `json:"url,omitempty"`
+	// Link is the session's in-app link, set by the CLI.
+	Link          string               `json:"link,omitempty"`
 	IssueID       string               `json:"issueId,omitempty"`
 	Kind          string               `json:"kind"`
 	Harness       string               `json:"harness,omitempty"`
@@ -103,9 +105,10 @@ type sessionDTO struct {
 	ProvisionState  string `json:"provisionState,omitempty"`
 	ProvisionError  string `json:"provisionError,omitempty"`
 	StatusReadiness string `json:"statusReadiness,omitempty"`
-	// BotID and ParentSessionID are set on a bot's sessions.
-	BotID           string `json:"botId,omitempty"`
+	// ParentSessionID is the session that started this one.
 	ParentSessionID string `json:"parentSessionId,omitempty"`
+	// StartedByUser marks, on a subagent, a chat the user opened in a tab.
+	StartedByUser bool `json:"startedByUser,omitempty"`
 	// LastTurnError is the error of the latest Chat turn when it failed, for
 	// example a model the agent's account cannot use. The session then reads
 	// idle although its request was never answered.
@@ -171,7 +174,9 @@ func (c *commandContext) sessionURL(ctx context.Context, id string) string {
 }
 
 type deleteSessionResponse struct {
-	SessionID string `json:"sessionId"`
+	SessionID   string        `json:"sessionId"`
+	ClosedLinks []deletedLink `json:"closedLinks,omitempty"`
+	LiveLinks   []deletedLink `json:"liveLinks,omitempty"`
 }
 
 // killSessionRequest names the AO session running the command, so the session
@@ -250,6 +255,7 @@ type sessionListEntry struct {
 	ID             string          `json:"id"`
 	ProjectID      string          `json:"projectId"`
 	URL            string          `json:"url,omitempty"`
+	Link           string          `json:"link,omitempty"`
 	Role           string          `json:"role"`
 	DisplayName    string          `json:"displayName,omitempty"`
 	Status         string          `json:"status,omitempty"`
@@ -333,7 +339,7 @@ func newSessionListCommand(ctx *commandContext) *cobra.Command {
 	ctx.bindJSON(cmd, &opts.json)
 	f.StringVar(&opts.agent, "agent", "", "Only sessions running this agent, for example claude-code")
 	f.BoolVarP(&opts.quiet, "quiet", "q", false, "Print only session ids, one per line")
-	f.BoolVar(&opts.mine, "mine", false, "Inside a bot's session: only the sessions this session started")
+	f.BoolVar(&opts.mine, "mine", false, "Inside a session: only the sessions this session started")
 	return cmd
 }
 
@@ -527,7 +533,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 		Use:   "delete <id>",
 		Short: "Permanently delete a terminated session",
 		Long: "Permanently delete a terminated session's record and its Orchestrator history (conversation, PR facts and attachments). " +
-			"Its artifact files are kept, view only, on the Artifacts page, the way the desktop app keeps them; pass --delete-artifacts to delete them too. " +
+			"Its artifact files are kept on the Artifacts page, the way the desktop app keeps them: they can't be edited, and comments on them don't go to an agent. Pass --delete-artifacts to delete them too. " +
 			"The session must be terminated and its worktree cleaned up first (ao session cleanup, or --cleanup). Git branches, pull requests and agent account usage totals are kept.",
 		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -541,7 +547,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVar(&opts.cleanup, "cleanup", false, "Clean up a worktree still on disk first (never forced; a dirty or locked one refuses the delete)")
-	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them, view only, on the Artifacts page")
+	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them on the Artifacts page")
 	ctx.bindJSON(cmd, &opts.json)
 	cmd.Flags().BoolVar(&opts.keepArtifacts, "keep-artifacts", false, "Keep the session's artifact files (the default)")
 	_ = cmd.Flags().MarkHidden("keep-artifacts")
@@ -559,8 +565,8 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
 			"Claiming updates PR ownership metadata only; it does not check out the PR branch. Verify the workspace branch and HEAD before editing.\n\n" +
 			"With --review, the session claims someone else's PR to review it, not to work on it. It implies --no-takeover, so it never takes the PR from a session working on it. Before the claim, Orchestrator turns off the session's " +
 			"automatic fixing of CI failures, merge conflicts and review comments, and its native auto-review, so none of the PR's feedback reaches the agent. " +
-			"These are the session's \"Automatically fix\" switches, so they cover every PR it owns; use one session per review. " +
-			"To take the PR over later, claim it again with --review=false, which turns CI and review-comment fixing back on. " +
+			"These are the session's \"Auto fix PR\" switches, so they cover every PR it owns; use one session per review. " +
+			"To take the PR over later, claim it again with --review=false, which turns that fixing back on. " +
 			"Review comments posted while fixing was off are not sent, so read them on the PR.",
 		Example: `  # From inside a worker session
   ao session claim-pr 88
@@ -593,7 +599,7 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the PR")
-	cmd.Flags().BoolVar(&review, "review", false, "Claim to review someone else's PR: turn off automatic CI and review-comment fixing and native auto-review first, and refuse if another active session owns it (implies --no-takeover). --review=false turns fixing back on to take it over")
+	cmd.Flags().BoolVar(&review, "review", false, "Claim to review someone else's PR: turn off automatic CI, merge-conflict and review-comment fixing and native auto-review first, and refuse if another active session owns it (implies --no-takeover). --review=false turns fixing back on to take it over")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
@@ -606,12 +612,17 @@ type sessionAutoInjectReviewRequest struct {
 	AutoInjectReview bool `json:"autoInjectReview"`
 }
 
+type sessionAutoFixRequest struct {
+	AutoInjectConflicts bool `json:"autoInjectConflicts"`
+}
+
 type sessionAutoReviewRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
 // setSessionSwitches sets the session's CI and review-comment switches and its
-// native auto-review. A nil value leaves that switch unchanged.
+// native auto-review. A nil value leaves that switch unchanged. The CI route
+// sets merge conflicts too, on daemons with and without a switch for them.
 func (c *commandContext) setSessionSwitches(ctx context.Context, id string, ci, reviews, autoReview *bool) error {
 	base := "sessions/" + url.PathEscape(id)
 	if ci != nil {
@@ -633,8 +644,8 @@ func (c *commandContext) setSessionSwitches(ctx context.Context, id string, ci, 
 }
 
 // setSessionReview sets the switches a review claim controls. review turns
-// the session's automatic CI and review-comment fixing and its native
-// auto-review off; !review turns CI and review-comment fixing back on to take
+// the session's automatic CI, merge-conflict and review-comment fixing and its
+// native auto-review off; !review turns that fixing back on to take
 // the PR over and leaves native auto-review as it is.
 func (c *commandContext) setSessionReview(ctx context.Context, id string, review bool) error {
 	fix := !review
@@ -650,6 +661,8 @@ type sessionSwitchesResponse struct {
 		AutoInjectCI      bool `json:"autoInjectCI"`
 		AutoInjectReview  bool `json:"autoInjectReview"`
 		AutoReviewEnabled bool `json:"autoReviewEnabled"`
+		// AutoInjectConflicts is nil from a daemon without that switch.
+		AutoInjectConflicts *bool `json:"autoInjectConflicts"`
 	} `json:"session"`
 }
 
@@ -724,6 +737,11 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 			if restoreErr := c.setSessionSwitches(ctx, id, &prev.AutoInjectCI, &prev.AutoInjectReview, autoReview); restoreErr != nil {
 				return fmt.Errorf("%w; restoring the session's automatic fixing switches also failed: %w", err, restoreErr)
 			}
+			if conflicts := prev.AutoInjectConflicts; conflicts != nil && *conflicts != prev.AutoInjectCI {
+				if restoreErr := c.patchJSON(ctx, "sessions/"+url.PathEscape(id)+"/auto-fix", sessionAutoFixRequest{AutoInjectConflicts: *conflicts}, nil); restoreErr != nil {
+					return fmt.Errorf("%w; restoring automatic merge-conflict fixing also failed: %w", err, restoreErr)
+				}
+			}
 			return err
 		}
 		if err := c.setSessionReview(ctx, id, *opts.review); err != nil {
@@ -742,10 +760,18 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
-	return writeClaimPRResult(cmd, res, opts.review)
+	asked := ""
+	if c.daemonHosted() {
+		asked = resolvedRef
+	}
+	return writeClaimPRResult(cmd, res, opts.review, asked)
 }
 
 func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (projectDetails, error) {
+	if c.host != "" && c.daemonHosted() {
+		defer func(host string) { c.host = host }(c.host)
+		c.host = ""
+	}
 	var res projectGetResult
 	if err := c.getJSON(ctx, "projects/"+url.PathEscape(id), &res); err != nil {
 		return projectDetails{}, err
@@ -753,9 +779,13 @@ func (c *commandContext) fetchProjectDetails(ctx context.Context, id string) (pr
 	return res.Project, nil
 }
 
-func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool) error {
+func writeClaimPRResult(cmd *cobra.Command, res claimPRResponse, review *bool, asked string) error {
 	out := cmd.OutOrStdout()
-	if len(res.PRs) == 0 {
+	if len(res.PRs) == 0 && asked != "" {
+		if _, err := fmt.Fprintf(out, "asked session %s to claim PR %s; it runs the claim itself\n", res.SessionID, asked); err != nil {
+			return err
+		}
+	} else if len(res.PRs) == 0 {
 		if _, err := fmt.Fprintf(out, "session %s claimed PR\n", res.SessionID); err != nil {
 			return err
 		}
@@ -796,7 +826,7 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	}
 	parent := ""
 	if opts.mine {
-		if parent, err = c.mineParent(ctx, opts.project); err != nil {
+		if parent, err = mineParent(opts.project); err != nil {
 			return err
 		}
 	}
@@ -849,12 +879,15 @@ func (c *commandContext) listSessions(ctx context.Context, cmd *cobra.Command, o
 	}
 	if opts.json {
 		out := sessionListOutput{Data: sessionListEntries(sessions, prSummaries)}
+		for i := range out.Data {
+			out.Data[i].Link = c.sessionLink(sessions[i])
+		}
 		out.Meta.HiddenTerminatedCount = hiddenTerminatedCount
 		out.Meta.HiddenOrchestratorCount = hiddenOrchestratorCount
-		out.Meta.Hint = hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount)
+		out.Meta.Hint = c.onHost(hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount))
 		return writeJSON(cmd.OutOrStdout(), out)
 	}
-	return writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
+	return c.writeSessionList(cmd, sessions, prSummaries, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount, c.deps.Now())
 }
 
 // listSessionPRSummaries fetches rich PR facts concurrently from the daemon.
@@ -874,22 +907,15 @@ func sessionListParams(project, parent string) url.Values {
 	return params
 }
 
-// mineParent is the calling session for --mine. Only a bot's sessions record
-// the sessions they start, so --mine works only inside one.
-func (c *commandContext) mineParent(ctx context.Context, project string) (string, error) {
+// mineParent is the calling session for --mine, which lists the sessions it
+// started.
+func mineParent(project string) (string, error) {
 	if project != "" {
 		return "", usageError{fmt.Errorf("--mine cannot be used with --project")}
 	}
 	id := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if id == "" {
-		return "", usageError{fmt.Errorf("--mine works only inside a bot's session (AO_SESSION_ID is not set)")}
-	}
-	self, err := c.fetchScopedSession(ctx, id, "")
-	if err != nil {
-		return "", err
-	}
-	if self.BotID == "" {
-		return "", usageError{fmt.Errorf("--mine works only inside a bot's session")}
+		return "", usageError{fmt.Errorf("--mine works only inside a session (AO_SESSION_ID is not set)")}
 	}
 	return id, nil
 }
@@ -949,6 +975,39 @@ func (c *commandContext) countHiddenTerminated(ctx context.Context, project, par
 	return len(filterAndSortSessions(res.Sessions, includeOrchestrators)), hiddenOrchestratorCount, nil
 }
 
+// sessionReportDTO is a worker's report as `ao session get` shows it.
+type sessionReportDTO struct {
+	State     string    `json:"state,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	Message   string    `json:"message,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	Outputs   []struct {
+		Kind      string `json:"kind"`
+		Reference string `json:"reference"`
+	} `json:"outputs,omitempty"`
+}
+
+type sessionDetailsResponse struct {
+	Session      sessionDTO        `json:"session"`
+	LatestReport *sessionReportDTO `json:"latestReport,omitempty"`
+}
+
+// latestReport is a worker's newest report, or nil. The session's own details do not depend on it, so a failed read
+// only leaves it out.
+func (c *commandContext) latestReport(ctx context.Context, sess sessionDTO) *sessionReportDTO {
+	if sess.Kind != "worker" || sess.ProjectID == "" {
+		return nil
+	}
+	var got struct {
+		Reports []sessionReportDTO `json:"reports"`
+	}
+	query := url.Values{"projectId": {sess.ProjectID}, "sessionId": {sess.ID}}
+	if err := c.getJSON(ctx, "reports?"+query.Encode(), &got); err != nil || len(got.Reports) == 0 {
+		return nil
+	}
+	return &got.Reports[len(got.Reports)-1]
+}
+
 func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
 	req, err := transcriptRequestFrom(cmd)
 	if err != nil {
@@ -958,11 +1017,12 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	if err != nil {
 		return err
 	}
+	sess.Link = c.sessionLink(sess)
 	if !req.enabled {
 		if opts.json {
-			return writeJSON(cmd.OutOrStdout(), sessionResponse{Session: sess})
+			return writeJSON(cmd.OutOrStdout(), sessionDetailsResponse{Session: sess, LatestReport: c.latestReport(ctx, sess)})
 		}
-		return writeSessionDetails(cmd, sess)
+		return writeSessionDetails(cmd, sess, c.latestReport(ctx, sess))
 	}
 	if sess.Mode == sessionModeTUI {
 		return transcriptUnavailable(id)
@@ -980,7 +1040,7 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), sessionTranscriptResponse{Session: sess, Transcript: view})
 	}
-	if err := writeSessionDetails(cmd, sess); err != nil {
+	if err := writeSessionDetails(cmd, sess, nil); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
@@ -1047,8 +1107,21 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 			return err
 		}
 	}
+	var links []linkToClose
+	closesLinks := opts.deleteArtifacts && !c.onCloud() && !c.dryRun
+	if closesLinks {
+		var err error
+		if links, err = c.linksToClose(ctx, id); err != nil {
+			return err
+		}
+	}
 	out := cmd.OutOrStdout()
 	if !opts.yes {
+		if len(links) > 0 {
+			if _, err := fmt.Fprintf(out, "Its published links stop opening too:%s\n", listLinks(links)); err != nil {
+				return err
+			}
+		}
 		what := " and its history"
 		if opts.deleteArtifacts {
 			what = ", its history and its artifact files"
@@ -1060,6 +1133,17 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 		if !confirmed {
 			_, err := fmt.Fprintln(out, "aborted")
 			return err
+		}
+		if closesLinks {
+			shown := links
+			if links, err = c.linksToClose(ctx, id); err != nil {
+				return err
+			}
+			if added := linksNotIn(links, shown); len(added) > 0 {
+				if _, err := fmt.Fprintf(out, "Published since you were asked, so these links stop opening too:%s\n", listLinks(added)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	params := url.Values{}
@@ -1075,11 +1159,20 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 	if err := c.deleteJSON(ctx, apiPath("sessions/"+url.PathEscape(id), params), &res); err != nil {
 		return err
 	}
+	closed, live, liveErr := c.closeLinks(ctx, id, links)
+	res.ClosedLinks, res.LiveLinks = deletedLinks(closed), deletedLinks(live)
 	if opts.json {
-		return writeJSON(out, res)
+		return cmp.Or(writeJSON(out, res), liveErr)
 	}
-	_, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID)
-	return err
+	if _, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID); err != nil {
+		return err
+	}
+	if len(closed) > 0 {
+		if _, err := fmt.Fprintf(out, "Unpublished its links:%s\n", listLinks(closed)); err != nil {
+			return err
+		}
+	}
+	return liveErr
 }
 
 // restorePicks are the model and effort a restore relaunches on in place of
@@ -1125,9 +1218,17 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 }
 
 func (c *commandContext) postRestore(ctx context.Context, id string, picks restorePicks) (restoreSessionResponse, error) {
-	var res restoreSessionResponse
-	err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res)
-	return res, err
+	var res struct {
+		restoreSessionResponse
+		OK bool `json:"ok"`
+	}
+	if err := c.postSetupJSON(ctx, "sessions/"+url.PathEscape(id)+"/restore", picks, &res); err != nil {
+		return restoreSessionResponse{}, err
+	}
+	if !res.OK || res.SessionID != id || res.Session.ID != id || res.Session.IsTerminated || res.Session.ProvisionState == "failed" {
+		return restoreSessionResponse{}, fmt.Errorf("restore of session %s was not confirmed. Check %s before retrying", id, c.sessionGetCommand(id))
+	}
+	return res.restoreSessionResponse, nil
 }
 
 func (c *commandContext) exitSessionAgent(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
@@ -1361,6 +1462,25 @@ func (c *commandContext) fetchScopedSession(ctx context.Context, id, project str
 	return res.Session, nil
 }
 
+// sessionLink is the in-app link to a session this command read. With --host it names that machine by ID, or Cloud, and is
+// empty when the daemon resolved the machine and its ID is not known here.
+func (c *commandContext) sessionLink(sess sessionDTO) string {
+	project := cmp.Or(sess.ProjectID, string(domain.StandaloneLinkProject))
+	link := "ao://sessions/" + url.PathEscape(project) + "/" + url.PathEscape(sess.ID)
+	c.hostMu.Lock()
+	hostID := c.hostID
+	c.hostMu.Unlock()
+	switch {
+	case c.onCloud():
+		return link + "?host=cloud"
+	case c.host == "":
+		return link
+	case hostID == "":
+		return ""
+	}
+	return link + "?host=" + url.QueryEscape(hostID)
+}
+
 func filterAndSortSessions(sessions []sessionDTO, includeOrchestrators bool) []sessionDTO {
 	out := make([]sessionDTO, 0, len(sessions))
 	for _, sess := range sessions {
@@ -1457,7 +1577,7 @@ func cleanupLabel(sess sessionDTO, scopedProject string) string {
 	return sess.ID
 }
 
-func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount int, now time.Time) error {
+func (c *commandContext) writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[string][]sessionPRSummaryDTO, hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount int, now time.Time) error {
 	out := cmd.OutOrStdout()
 	if len(sessions) == 0 {
 		// An orchestrator that was just spawned is active but hidden by default;
@@ -1498,7 +1618,7 @@ func writeSessionList(cmd *cobra.Command, sessions []sessionDTO, summaries map[s
 		}
 	}
 	if hint := hiddenSessionsHint(hiddenTerminatedCount, hiddenOrchestratorCount, hiddenTerminatedOrchestratorCount); hint != "" {
-		_, err := fmt.Fprintln(out, hint)
+		_, err := fmt.Fprintln(out, c.onHost(hint))
 		return err
 	}
 	return nil
@@ -1614,7 +1734,7 @@ func sessionAge(now, at time.Time) string {
 	return formatSessionAge(now.Sub(at)) + " ago"
 }
 
-func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
+func writeSessionDetails(cmd *cobra.Command, sess sessionDTO, report *sessionReportDTO) error {
 	out := cmd.OutOrStdout()
 	model := sess.Model
 	if sess.ModelPending {
@@ -1631,6 +1751,7 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 		{"id", sess.ID},
 		{"project", sess.ProjectID},
 		{"name", sess.DisplayName},
+		{"link", sess.Link},
 		{"role", sessionRole(sess)},
 		{"status", sess.Status},
 		{"activity", sess.Activity.State},
@@ -1659,6 +1780,16 @@ func writeSessionDetails(cmd *cobra.Command, sess sessionDTO) error {
 	if !sess.UpdatedAt.IsZero() {
 		if _, err := fmt.Fprintf(out, "updated: %s\n", sess.UpdatedAt.Format(time.RFC3339)); err != nil {
 			return err
+		}
+	}
+	if report != nil {
+		if _, err := fmt.Fprintf(out, "latest report: %s at %s: %s\n", cmp.Or(report.State, "information"), report.CreatedAt.Format(time.RFC3339), cmp.Or(report.Note, report.Message)); err != nil {
+			return err
+		}
+		for _, output := range report.Outputs {
+			if _, err := fmt.Fprintf(out, "  %s: %s\n", output.Kind, output.Reference); err != nil {
+				return err
+			}
 		}
 	}
 	if len(sess.ArtifactFiles) > 0 {

@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -11,13 +12,14 @@ import { userFacingError } from "../../../lib/connectionError";
 import { rowDividerWidth } from "../../../lib/divider";
 import { haptics } from "../../../lib/haptics";
 import { hostRouteMatches, machineState } from "../../../lib/hostRoute";
+import { MachineOfflineState } from "../../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../../lib/MachineRejectedState";
 import { retryWhenVerified, useOpenWhenVerified, useVerifiedOnMount } from "../../../lib/heldBackend";
 import { ImageViewer } from "../../../lib/ImageViewer";
 import { usePressFeedback } from "../../../lib/pressFeedback";
 import { useGlassBarInset } from "../../../lib/useHeaderOverlap";
 import { Spinner } from "../../../lib/Spinner";
-import { HostScope, useApp } from "../../../lib/store";
+import { HostScope, useAppSelector } from "../../../lib/store";
 import type { Theme } from "../../../lib/theme";
 import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { ToastHost } from "../../../lib/Toast";
@@ -27,7 +29,7 @@ import { useToast } from "../../../lib/useToast";
 import type { FileRead, WorkspaceFileDetail } from "../../../lib/files/api";
 import type { FilesBackend, WorkspaceImageSource } from "../../../lib/files/backend";
 import { useFilesBackend } from "../../../lib/files/useFilesBackend";
-import { CODE_LINE_HEIGHT, codeContentWidth, DiffLine, FoldRow, gutterWidth, InlineComment, LineCounts, MARKER_WIDTH, SelectionComposer, useCodeScale, type ComposerAction } from "../../../lib/files/components";
+import { CODE_LINE_HEIGHT, codeContentWidth, DiffLine, FoldRow, gutterWidth, InlineComment, LineCounts, MARKER_WIDTH, SelectionComposer, codeScale as scaleForFont, type ComposerAction } from "../../../lib/files/components";
 import { fileIcon } from "../../../lib/files/fileIcons";
 import {
 	annotationTarget,
@@ -102,17 +104,18 @@ function SessionFileContent() {
 	const path = String(params.path ?? "");
 	const router = useRouter();
 	const navigation = useNavigation();
-	const app = useApp();
-	const { currentHostId, loading: appLoading } = app;
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const appLoading = useAppSelector((state) => state.loading);
+	const appMachine = useAppSelector(machineState);
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, signedOut, unreachable } = useFilesBackend();
 	const hostMatches = hostRouteMatches(params.hostId, currentHostId);
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const { width, height } = useWindowDimensions();
+	const { width, height, fontScale } = useWindowDimensions();
 	// The list's own height, under the header and the notes above it.
 	const [bodyHeight, setBodyHeight] = useState(0);
-	const codeScale = useCodeScale();
+	const codeScale = scaleForFont(fontScale);
 
 	const { manifest } = useWorkspaceManifest(hostMatches ? backend : null, id, hostMatches);
 	const branchBackend = useBranchBackend(hostMatches ? backend : null, pick.branch);
@@ -380,7 +383,8 @@ function SessionFileContent() {
 	// as fast as line 1. A wrapped row, or a comment card, has no known height;
 	// such a list is laid out by measuring, as before.
 	const rowHeight = CODE_LINE_HEIGHT * codeScale;
-	const uniformRows = !wrap && rows.every((row) => row.type === "line");
+	const uniformRows = useMemo(() => !wrap && rows.every((row) => row.type === "line"), [rows, wrap]);
+	const contentWidth = useMemo(() => wrap ? 0 : codeContentWidth(rows, digits, codeScale), [codeScale, digits, rows, wrap]);
 	const rowLayout = useCallback((_: ArrayLike<DisplayRow> | null | undefined, index: number) => ({ length: rowHeight, offset: rowHeight * index, index }), [rowHeight]);
 	// A cited line past the part that arrived opens where that part ends.
 	const citedPast = Boolean(citedLine && preview && effectiveMode === "file" && citedIndex < 0 && rows.length && citedLine > preview.length);
@@ -436,7 +440,7 @@ function SessionFileContent() {
 	const renderDiffRow = useCallback(({ item, index }: { item: DisplayRow; index: number }) => item.type === "fold" ? (
 		<FoldRow hidden={item.hidden} section={item.section} expandable={item.expandable} onExpand={() => expand(item.id)} />
 	) : item.type === "comment" ? (
-		commentById.get(item.commentId) ? <InlineComment comment={commentById.get(item.commentId)!} digits={digits} onRemove={review.remove} /> : null
+		commentById.get(item.commentId) ? <InlineComment comment={commentById.get(item.commentId)!} digits={digits} scale={codeScale} onRemove={review.remove} /> : null
 	) : (
 		<DiffLine
 			row={item.row}
@@ -444,6 +448,7 @@ function SessionFileContent() {
 			language={language}
 			wrap={wrap}
 			digits={digits}
+			scale={codeScale}
 			selected={index >= selectionStart && index <= selectionEnd}
 			cited={index === citedIndex && !selection}
 			edge={index === selectionStart && index === selectionEnd ? "both" : index === selectionStart ? "start" : index === selectionEnd ? "end" : undefined}
@@ -452,19 +457,19 @@ function SessionFileContent() {
 			onSelect={onSelect}
 			onExtend={onExtend}
 		/>
-	), [citedIndex, commentById, commented, digits, expand, language, onExtend, onSelect, review.remove, selection, selectionEnd, selectionStart, wrap]);
+	), [citedIndex, codeScale, commentById, commented, digits, expand, language, onExtend, onSelect, review.remove, selection, selectionEnd, selectionStart, wrap]);
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="monitor" title="This file belongs to another machine" message="Open it from that machine's session." action={<Button title="Open board" icon="workers" onPress={() => router.dismissTo("/")} />} /></View>;
 	// A cold start (a deep link, a notification) lands before the saved pairing
 	// loads; that is not "offline" yet.
 	if (signedOut) return <View style={styles.center}>{headerItems}<EmptyState icon="cloud" title="Signed out of Orchestrator Cloud" message="Sign in from Settings to see this file." /></View>;
-	if (unreachable) return <View style={styles.center}>{headerItems}<EmptyState icon="cloud" title="Can't reach Orchestrator Cloud" message={unreachable.message} action={<Button title="Retry" icon="refresh" onPress={unreachable.retry} />} /></View>;
-	if (!backend && (appLoading || cloud)) return <View style={styles.center}>{headerItems}<Spinner size="large" accessibilityLabel="Connecting" /></View>;
+	if (unreachable) return <View style={styles.center}>{headerItems}<EmptyState icon="cloud" title="Can't reach Orchestrator Cloud" message={unreachable.message} action={<Button title="Retry" icon="refresh" loading={unreachable.retrying} onPress={unreachable.retry} />} /></View>;
+	if (!backend && (appLoading || cloud)) return <View style={styles.center}>{headerItems}<LoadingState label="Connecting" /></View>;
 	// Not for a connection an app switch closed: that one reconnects. A machine
 	// that refused this phone says so rather than spinning (see machineState).
-	const machine = !backend ? machineState(app) : "ok";
+	const machine = !backend ? appMachine : "ok";
 	if (machine === "rejected") return <View style={styles.center}>{headerItems}<MachineRejectedState /></View>;
-	if (machine === "offline") return <View style={styles.center}>{headerItems}<EmptyState icon="wifi-off" title="Machine offline" message="The file loads once the app reconnects." /></View>;
+	if (machine === "offline") return <View style={styles.center}>{headerItems}<MachineOfflineState message="The file loads once the app reconnects." /></View>;
 
 	// Where the file lives and how much changed, under the title that names it;
 	// then the one control over how it reads. iOS adds the file's place among the
@@ -548,8 +553,9 @@ function SessionFileContent() {
 				keyExtractor={diffRowKey}
 				extraData={`${selection?.anchor}:${selection?.focus}:${wrap}:${commented.size}:${commentById.size}`}
 				initialNumToRender={28}
-				maxToRenderPerBatch={24}
-				windowSize={7}
+				maxToRenderPerBatch={Platform.OS === "android" ? 22 : 24}
+				updateCellsBatchingPeriod={Platform.OS === "android" ? 16 : undefined}
+				windowSize={Platform.OS === "android" && !wrap ? 13 : 7}
 				onViewableItemsChanged={onViewable}
 				getItemLayout={uniformRows ? rowLayout : undefined}
 				initialScrollIndex={uniformRows && openAt > 0 ? openAt : undefined}
@@ -561,7 +567,7 @@ function SessionFileContent() {
 		);
 		body = wrap ? listView : (
 			<ScrollView horizontal bounces={false} contentContainerStyle={{ minWidth: width }}>
-				<View style={{ width: Math.max(width, codeContentWidth(rows, digits, codeScale)) }}>{listView}</View>
+				<View style={{ width: Math.max(width, contentWidth) }}>{listView}</View>
 			</ScrollView>
 		);
 	}

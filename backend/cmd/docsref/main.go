@@ -1,4 +1,5 @@
-// docsref exports shipped agent capabilities without probing the local machine.
+// docsref exports shipped agent capabilities, and with `cli` the public ao
+// command tree, without probing the local machine.
 package main
 
 import (
@@ -59,7 +60,11 @@ func writeReferences(w io.Writer) error {
 }
 
 func main() {
-	if err := writeReferences(os.Stdout); err != nil {
+	write := writeReferences
+	if len(os.Args) > 1 && os.Args[1] == "cli" {
+		write = writeCLIReference
+	}
+	if err := write(os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "docsref:", err)
 		os.Exit(1)
 	}

@@ -13,7 +13,7 @@ type fakeSessions struct {
 	err  error
 }
 
-func (f fakeSessions) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (f fakeSessions) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
 	return f.rows, f.err
 }
 
@@ -93,6 +93,6 @@ func TestPoll_PropagatesListSessionsError(t *testing.T) {
 	o := New(sessions, &fakeSink{}, nil, Config{})
 
 	if err := o.Poll(context.Background()); err == nil {
-		t.Fatal("want error from ListAllSessions to propagate")
+		t.Fatal("want error from ListLiveSessions to propagate")
 	}
 }

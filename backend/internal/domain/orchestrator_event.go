@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,6 +39,7 @@ const (
 	OrchestratorEventCheckpoint    OrchestratorEventKind = "checkpoint"
 	OrchestratorEventNeedsInput    OrchestratorEventKind = "needs_input"
 	OrchestratorEventStuck         OrchestratorEventKind = "stuck"
+	OrchestratorEventBlocked       OrchestratorEventKind = "blocked"
 	OrchestratorEventDone          OrchestratorEventKind = "done"
 	OrchestratorEventWaiting       OrchestratorEventKind = "waiting"
 	OrchestratorEventSilent        OrchestratorEventKind = "silent"
@@ -75,6 +77,8 @@ func ReportEventKind(state ReportState) OrchestratorEventKind {
 		return OrchestratorEventNeedsInput
 	case ReportStuck:
 		return OrchestratorEventStuck
+	case ReportBlocked:
+		return OrchestratorEventBlocked
 	case ReportDone:
 		return OrchestratorEventDone
 	case ReportWaiting:
@@ -141,6 +145,9 @@ type FollowUpDuePayload struct {
 	Unless      bool          `json:"unless,omitempty"`
 	Attempt     int           `json:"attempt,omitempty"`
 	MaxAttempts int           `json:"maxAttempts,omitempty"`
+	// PR is set on a PR watch that matched: the PR as owner/repo#12. Event is what it waited for and Outcome what happened.
+	PR      string `json:"pr,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
 }
 
 // FollowUpDueEvent is the event of a timer follow-up that is due.
@@ -148,8 +155,17 @@ func FollowUpDueEvent(f OrchestratorFollowUp, now time.Time) OrchestratorEvent {
 	payload, _ := json.Marshal(FollowUpDuePayloadOf(f))
 	return OrchestratorEvent{
 		Source: OrchestratorEventSourceFollowUp, Kind: OrchestratorEventFollowUpDue, ProjectID: f.ProjectID,
-		DedupeKey: "follow_up:" + f.ID, Payload: payload, OccurredAt: now,
+		DedupeKey: f.FiringKey(), Payload: payload, OccurredAt: now,
 	}
+}
+
+// FiringKey names one firing of a follow-up, so its message is sent once. A PR watch fires again, each time with its own key.
+func (f OrchestratorFollowUp) FiringKey() string {
+	key := "follow_up:" + f.ID
+	if f.ForPR() && f.Attempts > 0 {
+		key += ":" + strconv.Itoa(f.Attempts)
+	}
+	return key
 }
 
 // WorkersIdlePayload is the payload of a workers.idle event.
@@ -283,6 +299,9 @@ func FollowUpDuePayloadOf(f OrchestratorFollowUp) FollowUpDuePayload {
 	}
 	if f.Kind == FollowUpEventWatch {
 		p.WatchState = f.MatchState
+	}
+	if f.ForPR() {
+		p.PR, p.Event, p.Outcome = f.RelatedRef, f.MatchEvent, f.Outcome
 	}
 	if f.ForUser() {
 		p.User, p.Event, p.Unless = true, f.MatchEvent, f.FireMode == FollowUpUnlessEventBy

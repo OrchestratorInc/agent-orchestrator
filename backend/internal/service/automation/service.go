@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
@@ -55,6 +57,10 @@ type Service struct {
 	clock     func() time.Time
 	newID     func() string
 	kick      chan struct{}
+
+	launchSlots chan struct{}
+	launchMu    sync.Mutex
+	launching   map[domain.AutomationRunID]int
 }
 
 // New constructs the daemon-owned automation service.
@@ -68,7 +74,7 @@ func New(deps Deps) *Service {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1), launching: map[domain.AutomationRunID]int{}, launchSlots: make(chan struct{}, maxConcurrentLaunches)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -471,7 +477,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 // left for the run to check.
 func checkEffort(harness domain.AgentHarness, effort string) error {
 	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
-		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+		refusal := apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+		refusal.Cause = sentryobs.ErrCallerInput
+		return refusal
 	}
 	return nil
 }

@@ -9,6 +9,8 @@ import type { CloneProgress } from "../hooks/usePreparedClone";
 import type { MessageKey } from "../i18n/messages";
 import { apiErrorMessage } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
+import { isLocalOnly } from "../lib/local-only";
+import { ipcErrorMessage } from "../lib/ipc-error-message";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { AnimatedStepBody, FirstRunGitHubStep, type GitHubState, FirstRunImport, FirstRunSources, FirstRunWelcome, NO_GITHUB_STATE, WithGitHubState, WithImportOffer } from "./FirstRunSteps";
 import { GitHubRepoPicker } from "./GitHubRepoPicker";
@@ -35,6 +37,21 @@ type DestinationCheck =
 	| { kind: "error"; key: string; message: string };
 
 export const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
+
+/** Each machine remembers its own last folder. */
+export function cloneParentKey(hostId?: string) {
+	return hostId ? `${LAST_CLONE_DESTINATION_KEY}.${hostId}` : LAST_CLONE_DESTINATION_KEY;
+}
+
+export function lastCloneParent(hostId?: string): { parent: string; remembered: boolean } {
+	try {
+		const parent = window.localStorage.getItem(cloneParentKey(hostId));
+		if (parent) return { parent, remembered: true };
+	} catch {
+		// Storage can be blocked; the default folder still works.
+	}
+	return { parent: "~/ao/projects", remembered: false };
+}
 
 export default function CloneRepositoryDialog({
 	firstRun = false,
@@ -241,7 +258,7 @@ export default function CloneRepositoryDialog({
 			onChange({ ...value, destinationParent: selected });
 		} catch (err) {
 			if (requestId !== destinationPickerRequest.current) return;
-			const message = err instanceof Error ? err.message : t("createProject.couldNotAdd");
+			const message = ipcErrorMessage(err, t("createProject.couldNotAdd"));
 			setDestinationPickerError(message);
 			triggerShake();
 			onError?.(message);
@@ -492,8 +509,8 @@ export default function CloneRepositoryDialog({
 					<div className="flex shrink-0 justify-end gap-2 px-4 pb-4 pt-3">
 						<div className="flex items-center justify-end gap-3">
 							{activity === "cloning" ? <Button type="button" variant="secondary" onClick={onCancel}>{t("createProject.cloneCancel")}</Button> : null}
-							<Button type="submit" variant="primary" disabled={!canContinue}>
-								{cloning && !activity ? <><LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.cloning")}</> : t(activity ? "createProject.cloneWorking" : error ? "createProject.retry" : "createProject.cloneContinue")}
+							<Button loading={cloning || Boolean(activity)} loadingLabel={t(activity ? "createProject.cloneWorking" : "createProject.cloning")} type="submit" variant="primary" disabled={!canContinue}>
+								{t(error ? "createProject.retry" : "createProject.cloneContinue")}
 							</Button>
 						</div>
 					</div>
@@ -668,6 +685,7 @@ export function repositoryAvatarFromGitUrl(raw: string): { owner: string; url: s
 			// Azure DevOps and self-hosted providers do not share one public avatar
 			// endpoint. Unavatar knows the common provider URL shapes and the
 			// initials fallback keeps this non-blocking when it cannot resolve one.
+			if (isLocalOnly()) return null;
 			return { owner: remote.owner, url: `https://unavatar.io/${encodeURIComponent(remote.host)}/${encodedOwner}` };
 	}
 }

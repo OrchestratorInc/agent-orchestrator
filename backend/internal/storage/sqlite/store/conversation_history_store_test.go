@@ -938,7 +938,7 @@ func TestConversationSnapshotKeepsHumanPromptFactOutsidePage(t *testing.T) {
 	}{{"turn-human", domain.MessageOriginHuman}, {"turn-automation", domain.MessageOriginAutomation}, {"turn-automation-2", domain.MessageOriginAutomation}}
 	for _, turn := range turns {
 		created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
-			ID: "message-" + turn.id, Text: "finish the task", Origin: turn.origin,
+			ID: "message-" + turn.id, Text: "finish the task", Origin: turn.origin, AuthoredByUser: turn.id == "turn-automation-2",
 		}, turn.id, histClock)
 		if err != nil || !created {
 			t.Fatalf("append %s: created=%v err=%v", turn.id, created, err)
@@ -994,6 +994,9 @@ func TestConversationSnapshotKeepsHumanPromptFactOutsidePage(t *testing.T) {
 			}
 			if turn.HasEventPrompt == wantHuman {
 				t.Errorf("%s turn=%s hasEventPrompt=%v, want %v", name, turn.ID, turn.HasEventPrompt, !wantHuman)
+			}
+			if wrote := turn.ID != "turn-automation"; turn.UserPrompted != wrote {
+				t.Errorf("%s turn=%s userPrompted=%v, want %v", name, turn.ID, turn.UserPrompted, wrote)
 			}
 		}
 	}
@@ -2022,7 +2025,7 @@ func TestFailPendingInputsDoesNotTouchApprovals(t *testing.T) {
 			t.Fatalf("UpsertActivity(%s): %v", activity.ID, err)
 		}
 	}
-	if err := s.FailPendingInputs(ctx, conversation, histClock.Add(time.Minute)); err != nil {
+	if err := s.FailPendingInputs(ctx, conversation, "", histClock.Add(time.Minute)); err != nil {
 		t.Fatalf("FailPendingInputs: %v", err)
 	}
 	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
@@ -2063,7 +2066,7 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	}
 
 	owned, err := s.CleanupOwnedControllerWork(
-		ctx, session, conversation, "stale-generation", histClock.Add(time.Minute))
+		ctx, session, conversation, "stale-generation", true, histClock.Add(time.Minute))
 	if err != nil || owned {
 		t.Fatalf("stale CleanupOwnedControllerWork: owned=%v err=%v", owned, err)
 	}
@@ -2095,7 +2098,7 @@ func TestCleanupOwnedControllerWorkIsGenerationFenced(t *testing.T) {
 	assertCleanupState(domain.TurnStateRunning, domain.ActivityStatusPending)
 
 	owned, err = s.CleanupOwnedControllerWork(
-		ctx, session, conversation, "gen-1", histClock.Add(2*time.Minute))
+		ctx, session, conversation, "gen-1", true, histClock.Add(2*time.Minute))
 	if err != nil || !owned {
 		t.Fatalf("owned CleanupOwnedControllerWork: owned=%v err=%v", owned, err)
 	}
@@ -2178,7 +2181,7 @@ func TestSettleOrphanedTurnsFailsTurnlessCompaction(t *testing.T) {
 		}
 	}
 
-	if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
+	if err := s.SettleOrphanedTurns(ctx, session, "", histClock.Add(time.Minute)); err != nil {
 		t.Fatalf("SettleOrphanedTurns: %v", err)
 	}
 	snapshot, err := s.LoadConversationSnapshot(ctx, conversation)
@@ -2272,7 +2275,7 @@ func TestCleanupOwnedControllerWorkOnlySettlesReboundSessionWork(t *testing.T) {
 	seedWork(newSession, "new-generation", "new", histClock.Add(time.Minute))
 
 	owned, err := s.CleanupOwnedControllerWork(ctx, oldSession, conversation.ID,
-		"old-generation", histClock.Add(2*time.Minute))
+		"old-generation", true, histClock.Add(2*time.Minute))
 	if err != nil || !owned {
 		t.Fatalf("CleanupOwnedControllerWork(old): owned=%v err=%v", owned, err)
 	}
@@ -2413,7 +2416,7 @@ func TestUpsertActivityReplayDoesNotReopenAFailedQuestion(t *testing.T) {
 	if err := s.UpsertActivity(ctx, conversation, "", activity, histClock); err != nil {
 		t.Fatalf("UpsertActivity: %v", err)
 	}
-	if err := s.FailPendingInputs(ctx, conversation, histClock.Add(time.Minute)); err != nil {
+	if err := s.FailPendingInputs(ctx, conversation, "", histClock.Add(time.Minute)); err != nil {
 		t.Fatalf("FailPendingInputs: %v", err)
 	}
 

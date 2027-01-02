@@ -19,7 +19,8 @@ import type {
 } from "../../shared/browser-profiles";
 import type { KeybindingOverrides } from "../../shared/shortcuts";
 import type { RemoteTabReport } from "../../shared/remote-tab";
-import type { AgentBrowserRuntime } from "../agent-browser-runtime";
+import type { ElementPicker } from "./element-picker";
+import type { AgentBrowserDebugger, BrowserAutomationRuntime } from "./engine-contract";
 import type { CredentialFiller } from "../browser-vault-fill";
 import type { BrowserProfileStore } from "../browser-profile-store";
 import type { BrowserHistoryStore } from "../browser-history-store";
@@ -34,6 +35,7 @@ import type {
   BrowserRemoteTabAction,
 } from "../browser-live-types";
 import type { BrowserScreencast } from "../browser-screencast";
+import type { BrowserRuntimeExecuteContext } from "../browser-runtime-link";
 import type { NavigationUsageState } from "./navigation-usage";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
@@ -42,6 +44,8 @@ export type BrowserNavState = {
   viewId: string;
   instanceId?: number;
   url: string;
+  /** Destination URL of an in-flight navigation before the document commits. */
+  pendingUrl?: string;
   title: string;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -54,8 +58,10 @@ export type BrowserNavState = {
 export type BrowserTabState = {
   id: string;
   url: string;
+  pendingUrl?: string;
   title: string;
   active: boolean;
+  isLoading?: boolean;
   favicon?: string;
   // Whether this tab's page is currently muted (person's choice) and whether
   // it is playing sound right now. The tab strip shows a mute toggle on a tab
@@ -66,6 +72,8 @@ export type BrowserTabState = {
   // shows ("" until its viewer first reports).
   remote?: { tabId: string };
   preview?: boolean;
+  // BrowserEntry.blankPopup: about:blank here is a page, not an empty tab.
+  blankPopup?: boolean;
 };
 
 export type BrowserTabsState = {
@@ -100,12 +108,33 @@ export type BrowserFindStopInput = {
   focusPage?: boolean;
 };
 
+/** One session's turn as the app sees it: the agent is mid-turn, and a composer can give its browser back. */
+export type BrowserAgentTurn = {
+  sessionId: string;
+  turn: boolean;
+  composer: boolean;
+  /** The agent asked the person something and waits for the answer. */
+  waiting?: boolean;
+  /** When the person last wrote to this session. */
+  userMessageAt?: string;
+};
+
 export type BrowserAgentActivityState = {
   viewId: string;
   active: boolean;
+  /** A command, or "entered": a view opened this session while its agent was using the browser. */
   action: string;
   phase?: "started" | "finished";
   commandId?: string;
+  tabId?: string;
+  /**
+   * A person has the browser; the agent waits. `holdId` names this hold so a
+   * stale Give back cannot end a newer one.
+   */
+  personControl?: { holdId: string };
+  /** The tab the agent used last in its current turn, while it thinks between commands. */
+  turnTabId?: string;
+  reveal?: boolean;
 };
 
 export type BrowserRuntimeState = {
@@ -177,6 +206,9 @@ export type BrowserOpenTabInput = {
   viewId: string;
   url?: string;
   preview?: boolean;
+  show?: boolean;
+  // With show: loads in the sandbox page that opens, whatever tab is in front by then.
+  address?: string;
 };
 
 export type BrowserShortcutInput = {
@@ -250,7 +282,9 @@ export type BrowserWebContents = Pick<
     | "setCertificateVerifyProc"
     | "webRequest"
   >;
-};
+} & Partial<
+  Pick<WebContents, "off" | "removeListener" | "listeners" | "emit" | "setZoomFactor" | "getZoomMode" | "setZoomMode" | "getOSProcessId">
+>;
 
 export type BrowserElectronSession = NonNullable<BrowserWebContents["session"]>;
 
@@ -336,6 +370,7 @@ export type BrowserViewHostOptions = {
   isAgentBrowserUrl?: (url: string) => boolean;
   mainWindow: BrowserWindowLike;
   shellWebContents?: WebContents;
+  emptyPageColor?: () => string;
   ipcMain: Pick<IpcMain, "handle" | "on" | "removeHandler" | "off">;
   shell: ShellLike;
   WebContentsView: WebContentsViewConstructor;
@@ -346,7 +381,7 @@ export type BrowserViewHostOptions = {
   isMac?: boolean;
   getKeybindingOverrides?: () => KeybindingOverrides;
   isKeybindingRecording?: () => boolean;
-  agentBrowserRuntime?: AgentBrowserRuntime;
+  agentBrowserRuntime?: BrowserAutomationRuntime;
   // Fills vault credentials at the edge and scrubs filled secrets from every
   // result returned to the agent.
   credentialFiller?: CredentialFiller;
@@ -360,6 +395,8 @@ export type BrowserViewHostOptions = {
   /** Which browser openInUserBrowser would use, to name the action. */
   describeUserBrowser?: () => Promise<UserBrowser>;
   openSessionLink?: (url: string) => void;
+  /** Sites whose shared-artifact links the panel hands to the app; production only when unset. */
+  artifactViewerOrigins?: readonly string[];
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
   routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
@@ -373,12 +410,9 @@ export type BrowserViewHostOptions = {
   // Test hook: how long a tab's initial about:blank load may take before
   // awaiting callers get a typed failure instead of hanging forever.
   entryReadyTimeoutMs?: number;
-  // True when the session's project opts every session into Temporary. Asked
+  // True when the session, or every session of its project, starts in Temporary. Asked
   // once before a session's browser is created; a failure counts as false.
   isProjectBrowserTemporary?: (sessionId: string) => Promise<boolean>;
-  // Test hook: how long a never-shown agent tab is put on screen (1px at the
-  // window edge) before it is parked offscreen. See keepAgentTabPainted.
-  agentTabPrimeMs?: number;
   // Test hook: how long the agent's queue stays idle before its tab stops
   // drawing out of sight. See releaseIdleAgentTabs.
   agentIdleReleaseMs?: number;
@@ -393,6 +427,7 @@ export type BrowserViewHost = {
     action: string,
     args?: Record<string, unknown>,
     signal?: AbortSignal,
+    context?: BrowserRuntimeExecuteContext,
   ) => Promise<unknown>;
   // webContents of the most recently focused browser panel (or null); the titlebar menu targets it for Edit/Reload/Zoom/DevTools.
   getLastFocusedPanelContents: () => WebContents | null;
@@ -426,11 +461,6 @@ export type BrowserViewHost = {
   isAnnotationDictationSender: (contents: Pick<WebContents, "id">) => boolean;
   // Whether any Browser panel is on screen with a page in it.
   hasVisiblePanel: () => boolean;
-  // Refresh the live page after raising the transparent shell for an overlay.
-  // Hide immediately, then restore visibility with the bounds nudge on the next
-  // tick — a same-turn hide/show can coalesce into a no-op on macOS and leave
-  // the page blank for the whole overlay lifetime.
-  refreshLastFocusedPanelSurface: () => void;
 	startLiveStream: (sessionId: string, streamId: number, sink: BrowserLiveSink) => Promise<BrowserLiveState>;
 	stopLiveStream: (sessionId: string, streamId: number) => Promise<void>;
 	stopAllLiveStreams: () => Promise<void>;
@@ -459,22 +489,40 @@ export type TabDriver = {
   close: (signal?: AbortSignal) => Promise<BrowserTabsState>;
 };
 
+export type TabZoomPolicy = "desktop-fit" | "explicit-viewport" | "user-override";
+
 export type BrowserEntry = {
   sessionId: string;
   tabId: string;
   view: BrowserViewLike;
+  picker?: ElementPicker;
+  // What the agent drives this tab through (watchPersonInput).
+  agentDebugger?: AgentBrowserDebugger;
   // This tab's driver (tabDriver), picked on each call: a tab is bound to an
   // agent page after it is made.
   driver: () => TabDriver;
   ready: Promise<void>;
-  // Drawn on screen at least once. Chromium routes CDP input to a view only
-  // after that, so an agent tab that never was is shown briefly first.
-  painted?: boolean;
+  // A page opened this tab blank and may write into it: about:blank is its page
+  // here, not AO's empty tab. Until the tab goes to an address.
+  blankPopup?: boolean;
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
-  // Focus emulation is on (emulateAgentFocus); releaseAgentTab turns it off.
-  focusEmulated?: boolean;
+  // Current debugger attachment's focus enable, pending or acknowledged.
+  focusEmulation?: symbol;
+  // Opened via window.open / target=_blank popup flow (may legitimately
+  // redirect through about:blank or blob: URLs).
+  isPopup?: boolean;
+  // True when opened by the agent (openTab with forAgent=true or a popup from
+  // an agent-owned opener). User-opened tabs leave this falsy and are treated
+  // as "borrowed" by the REPL so closeTab detaches instead of closing them.
+  openedByAgent?: boolean;
+  // Shows page dialogs held for the agent natively (js-dialogs.ts); set once
+  // the tab's dialogs are wired.
+  releaseHeldDialogs?: () => void;
+  // Zoom policy for agent-opened tabs (managed by tab-zoom.ts). Undefined for
+  // user-opened / borrowed tabs so desktop-fit never touches them.
+  zoomPolicy?: TabZoomPolicy;
   state: BrowserNavState;
   // Set on a tab that shows the agent's own browser: the agent browser tab it
   // shows, for life ("" until its viewer first reports).
@@ -487,6 +535,8 @@ export type BrowserEntry = {
   // (openAgentTab). Until then it has no viewer, so no socket or CDP session
   // on the agent's host.
   viewer?: string;
+  // An address typed before the viewer reached the agent's browser.
+  pendingRemoteURL?: string;
   // Its page as the viewers' tab lists show it: what the tab shows until its
   // own viewer reports.
   listed?: { title: string; url: string };
@@ -502,8 +552,12 @@ export type BrowserEntry = {
   // first response arrives, getURL() still returns the previous page, so the
   // switch reloads this URL instead of dropping the page the user asked for.
   // Compared by identity: an older, aborted load of the same URL must not clear
-  // a newer one.
-  pendingNavigation?: { url: string };
+  // a newer one. `adopted` marks an Electron-owned popup guest whose navigation
+  // is not driven by loadEntry and is cleared by webContents lifecycle events.
+  pendingNavigation?: { url: string; adopted?: boolean };
+  // Main-frame navigation started inside the page (clicking a link, script
+  // location change, reload) before the document commits or finishes loading.
+  navigatingUrl?: string;
   /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
@@ -563,10 +617,6 @@ export type BrowserSessionEntry = {
   // Stops the agent's tab drawing once its command queue has been idle a while
   // (releaseIdleAgentTabs).
   agentIdleTimer?: ReturnType<typeof setTimeout>;
-  // The never-drawn agent tab being primed (keepAgentTabPainted): a
-  // selection during those moments parks it, so it cannot cover the tab the
-  // person picked.
-  primingTabId?: string;
   nextTabNumber: number;
   // Automatic mobile preview selection only owns the initial unused tab.
   // Keep this across reconnects so user-created blank tabs stay blank.
@@ -581,6 +631,11 @@ export type BrowserSessionEntry = {
   layoutRevision: number;
   networkTabId?: string;
   agentBrowserCommands: number;
+  lastAgentActivityTabId?: string;
+  lastAgentActivityAction?: string;
+  lastAgentActivityCommandId?: string;
+  agentNavigatingCommands: number;
+  agentPreserveShellFocus?: boolean;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
   idleWaiters: Array<() => void>;
@@ -598,14 +653,18 @@ export type BrowserSessionEntry = {
   // A tab ID left here after its tab closed (IDs are never reused) makes the
   // agent's next command fall back to the tab in front and say so.
   agentTargetTabId?: string;
-  // Set while the agent's own `tab new` runs: the tab it creates opens behind
-  // the person's tab and becomes the agent's.
-  agentOpeningTab?: boolean;
+  // Tabs agent commands used since the session's turn last started or ended, and the latest.
+  turnTabIds?: Set<string>;
+  turnTabId?: string;
   // The agent's tab closed and its commands fell back to the tab in front:
   // the next result that carries a `target` reports `retargeted: true`, once.
   // `tabs` (no target) leaves it pending.
   agentRetargetPending?: boolean;
   nativeActiveTabId?: string;
+  heldPage?: BrowserEntry;
+  drawing?: Promise<void>;
+  leaving?: Promise<void>;
+  nativeFrameScoped?: boolean;
   // Agent browser pages whose tabs closed here: they are closing, so the
   // agent tab sync must not bring them back meanwhile. A page a person closed
   // (closePage) stays closed for as long as reports still list it.
@@ -613,9 +672,19 @@ export type BrowserSessionEntry = {
   // Agent tabs are numbered apart (a1, a2, ...) and kept from agent-browser:
   // it numbers the tabs it knows t1, t2, ... and AO relies on those matching.
   agentTabNumber?: number;
+  // A Cloud session: the person's new tabs open in the sandbox's browser.
+  newTabsInCloud?: boolean;
+  // New sandbox pages the person asked for that no viewer has listed yet.
+  personAgentPages?: Array<{
+    resolve: (entry: BrowserEntry) => void;
+    reject: (error: unknown) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }>;
   snapshotDeltaBaseline?: {
     tabId: string;
     interactive: boolean;
+    selector?: string;
+    ref?: string;
     revision: number;
   };
   nativeOperationQueue: Promise<void>;
@@ -763,9 +832,17 @@ export const REMOTE_PREVIEW_URL = /^https:\/\/ao-preview-[0-9a-f]{32}\.localhost
 // entire command queue (#5369 wedge family). The default sits above the 55s
 // wait-action ceiling, so only a genuinely stuck load trips it.
 export const DEFAULT_ENTRY_READY_TIMEOUT_MS = 60_000;
-export const DEFAULT_AGENT_TAB_PRIME_MS = 300;
+export const LINK_INPUT_WINDOW_MS = 1_000;
+const LINK_POINTER_TYPES: ReadonlySet<string> = new Set(["mouseUp", "gestureTap", "touchEnd"]);
+const LINK_KEY_TYPES: ReadonlySet<string> = new Set(["rawKeyDown", "keyDown"]);
+export function isLinkInput(input: { type: string; key?: string }): boolean {
+  return LINK_POINTER_TYPES.has(input.type) || (LINK_KEY_TYPES.has(input.type) && (input.key === "Enter" || input.key === " "));
+}
 // A tab drawing out of sight is a page that never throttles: once the agent
 // has sent nothing for this long, its tab stops drawing until the next command.
+// How long an agent command waits for a person to give the browser back. The
+// daemon must allow more than this plus the longest script (browserCommandBudget).
+export const PERSON_CONTROL_WAIT_MS = 6 * 60_000;
 export const DEFAULT_AGENT_IDLE_RELEASE_MS = 15_000;
 // A screencast keeps Chromium drawing a view parked outside the window, so CDP
 // screenshots of it stay fresh. At this size and rate it delivers next to
@@ -814,7 +891,8 @@ export type SnapshotDelta =
       revision: number;
       baseRevision: number;
       changes: unknown[];
-      treeChange: unknown;
+      unifiedDiff?: string;
+      treeChange?: unknown;
     };
 
 // Curved pointer movement needs painted frames: an offscreen panel would take

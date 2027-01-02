@@ -1,16 +1,17 @@
 import { ChevronLeft, ChevronRight } from "@/components/app-icons";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, botColorVar } from "../../lib/bot-palette";
+import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter } from "../../lib/bot-palette";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { BotMascot } from "./BotMascot";
 
 const SIZES = {
-	// The pop-up that makes a bot: a stage with the character large over its shadow.
 	lg: { current: "h-[8.1rem] w-[9.5rem]", side: "size-12", tile: "h-[10rem] w-[11rem]", sideTile: "size-16" },
 	// The look popover on a bot's page and in its details.
 	md: { current: "size-16", side: "size-9", tile: "size-[5.75rem]", sideTile: "size-[3.25rem]" },
+	// An orchestrator's General settings card, which names the bot itself under the carousel.
+	hero: { current: "size-24", side: "size-12", tile: "h-28 w-32", sideTile: "size-16" },
 } as const;
 
 /**
@@ -63,9 +64,8 @@ export function BotCharacterPicker({ color, value, onChange, size = "lg", disabl
 						<ChevronLeft aria-hidden="true" />
 					</Button>
 					{side(previous)}
-					<div className={cn("relative flex shrink-0 items-end justify-center pb-3", dims.tile)}>
-						<span aria-hidden="true" className="absolute bottom-1 h-5 w-[10rem] rounded-[50%]" style={{ backgroundColor: `color-mix(in oklch, ${botColorVar(color)} 42%, black)` }} />
-						<BotMascot color={color} character={value} className={cn("relative", dims.current)} />
+					<div className={cn("flex shrink-0 items-end justify-center pb-3", dims.tile)}>
+						<BotMascot color={color} character={value} className={dims.current} />
 					</div>
 					{side(next)}
 					<Button type="button" variant="quiet" size="icon-sm" shape="pill" className="size-9 shrink-0 border border-border" disabled={disabled} aria-label={t("bots.character.next")} onClick={() => onChange(next)}>
@@ -78,22 +78,20 @@ export function BotCharacterPicker({ color, value, onChange, size = "lg", disabl
 	}
 	return (
 		<div className="flex flex-col items-center gap-1.5">
-			<div role="group" aria-label={t("bots.character")} className="flex items-center justify-center gap-2" onKeyDown={onKeyDown}>
+			<div role="group" aria-label={t("bots.character")} className={cn("flex items-center justify-center", size === "hero" ? "gap-4" : "gap-2")} onKeyDown={onKeyDown}>
 				<Button type="button" variant="quiet" size="icon-sm" shape="pill" disabled={disabled} aria-label={t("bots.character.previous")} onClick={() => onChange(previous)}>
 					<ChevronLeft aria-hidden="true" />
 				</Button>
 				{side(previous)}
-				<div className={cn("relative flex shrink-0 items-end justify-center pb-2", dims.tile)}>
-					{/* The same oval shadow as the large picker, scaled to this size. */}
-					<span aria-hidden="true" className="absolute bottom-1.5 h-2.5 w-[4.25rem] rounded-[50%]" style={{ backgroundColor: `color-mix(in oklch, ${botColorVar(color)} 42%, black)` }} />
-					<BotMascot color={color} character={value} className={cn("relative", dims.current)} />
+				<div className={cn("flex shrink-0 items-end justify-center pb-2", dims.tile)}>
+					<BotMascot color={color} character={value} className={dims.current} />
 				</div>
 				{side(next)}
 				<Button type="button" variant="quiet" size="icon-sm" shape="pill" disabled={disabled} aria-label={t("bots.character.next")} onClick={() => onChange(next)}>
 					<ChevronRight aria-hidden="true" />
 				</Button>
 			</div>
-			<div className="flex flex-col items-center gap-0.5 text-center" aria-live="polite">
+			<div className={cn("flex flex-col items-center gap-0.5 text-center", size === "hero" && "sr-only")} aria-live="polite">
 				<span className="text-sm font-semibold text-foreground">{t(BOT_CHARACTER_LABEL_KEYS[value].name)}</span>
 			</div>
 		</div>

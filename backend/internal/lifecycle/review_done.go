@@ -250,8 +250,10 @@ func (m *Manager) reviewNoticeRetryDue(run domain.ReviewRun) bool {
 	return !m.clock().Before(run.WorkerNoticeAttemptedAt.Add(delay))
 }
 
-// SweepReviewDoneNotices retries every worker's pending notices once.
+// SweepReviewDoneNotices retries every worker's pending notices once, and
+// re-runs the PRs whose comment-only review waited for a review pass.
 func (m *Manager) SweepReviewDoneNotices(ctx context.Context) {
+	defer m.RelayHeldFeedback(ctx)
 	store, ok := m.store.(reviewNoticeStore)
 	if !ok {
 		return
@@ -272,20 +274,30 @@ func (m *Manager) SweepReviewDoneNotices(ctx context.Context) {
 // interval (DefaultReviewNoticeSweepInterval when not positive) until ctx is
 // cancelled. The returned channel closes on exit.
 func (m *Manager) StartReviewDoneSweep(ctx context.Context, interval time.Duration) <-chan struct{} {
+	return m.StartReviewDoneSweepStaggered(ctx, interval, 0)
+}
+
+// StartReviewDoneSweepStaggered is StartReviewDoneSweep with startDelay added before the first periodic tick.
+func (m *Manager) StartReviewDoneSweepStaggered(ctx context.Context, interval, startDelay time.Duration) <-chan struct{} {
 	if interval <= 0 {
 		interval = DefaultReviewNoticeSweepInterval
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		firstWait := interval
+		if startDelay > 0 {
+			firstWait += startDelay
+		}
+		timer := time.NewTimer(firstWait)
+		defer timer.Stop()
 		for {
 			m.SweepReviewDoneNotices(ctx)
 			select {
 			case <-ctx.Done():
 				return
-			case <-ticker.C:
+			case <-timer.C:
+				timer.Reset(interval)
 			}
 		}
 	}()
@@ -294,6 +306,9 @@ func (m *Manager) StartReviewDoneSweep(ctx context.Context, interval time.Durati
 
 func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
 	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt))
+	if err == nil && !found {
+		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt)+".watch")
+	}
 	if err == nil && !found {
 		// An attempt an older daemon made was recorded under the legacy id.
 		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, legacyReviewFeedbackClientID(key, sig, attempt))
@@ -335,6 +350,9 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		return sendOnceAccounted, nil
 	}
 	clientID := reviewFeedbackClientID(key, sig, attempts)
+	if strings.HasSuffix(ports.ClientMessageIDFromContext(ctx), ".watch") {
+		clientID += ".watch"
+	}
 	handedOff := m.handOffFeedback(rec, clientID, fb)
 	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, clientID), id, msg)
 	if outcome != sessionguard.Sent {

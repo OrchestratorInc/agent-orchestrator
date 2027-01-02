@@ -21,6 +21,7 @@ func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
 	}{
 		{name: "reported needs input", state: domain.TurnStateCompleted, activity: domain.ActivityIdle, reportState: domain.ReportNeedsInput},
 		{name: "reported stuck", state: domain.TurnStateCompleted, activity: domain.ActivityIdle, reportState: domain.ReportStuck},
+		{name: "reported blocked", state: domain.TurnStateCompleted, activity: domain.ActivityIdle, reportState: domain.ReportBlocked},
 		{name: "success", state: domain.TurnStateCompleted, activity: domain.ActivityIdle, want: true},
 		{name: "running", state: domain.TurnStateRunning, activity: domain.ActivityIdle},
 		{name: "failed", state: domain.TurnStateFailed, activity: domain.ActivityIdle},

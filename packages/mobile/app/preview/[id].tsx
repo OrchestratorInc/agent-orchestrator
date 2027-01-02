@@ -10,11 +10,12 @@ import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
 import { rowDividerWidth } from "../../lib/divider";
 import { heldPreview, hostRouteMatches, machineState } from "../../lib/hostRoute";
+import { MachineOfflineState } from "../../lib/MachineOfflineState";
 import { MachineRejectedState } from "../../lib/MachineRejectedState";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { LoadingBar } from "../../lib/preview/LoadingBar";
 import { previewModeMenu, type PreviewMode } from "../../lib/preview/previewModeMenu";
-import { HostScope, useApp } from "../../lib/store";
+import { HostScope, useApp, useAppSelector } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles, useThemeState } from "../../lib/ThemeProvider";
 import { toolbarIcon } from "../../lib/toolbarIcon";
@@ -33,8 +34,9 @@ function SessionPreviewContent() {
 	const sessionID = String(rawID ?? "");
 	const navigation = useNavigation();
 	const router = useRouter();
-	const app = useApp();
-	const { config, currentHostId } = app;
+	// Read via useApp() so preview requests queue ahead of selector-driven covered chats on resume.
+	const { config, currentHostId } = useApp();
+	const appMachine = useAppSelector(machineState);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const t = useTheme();
 	const { scheme } = useThemeState();
@@ -109,7 +111,7 @@ function SessionPreviewContent() {
 	const paneRoute = `${routeHostId ?? ""}|${sessionID}`;
 	const browserMountedFor = useRef<string | null>(null);
 	const browserHeld = !config && browserMountedFor.current === paneRoute;
-	const machine = !config ? machineState(app) : "ok";
+	const machine = !config ? appMachine : "ok";
 	const screenWaits = !hostMatches || (!preview && (machine !== "ok" || (!config && !browserHeld)));
 	useEffect(() => { browserMountedFor.current = !screenWaits && showingBrowser ? paneRoute : null; });
 	const [browserTitle, setBrowserTitle] = useState<string>();
@@ -195,7 +197,7 @@ function SessionPreviewContent() {
 	// machine that is really gone says so, and one that refused this phone says
 	// that rather than spinning (see machineState).
 	if (!preview && machine === "rejected") return <View style={styles.center}><MachineRejectedState /></View>;
-	if (!preview && machine === "offline") return <View style={styles.center}><EmptyState icon="wifi-off" title="Machine offline" message="This preview loads once the app reconnects." /></View>;
+	if (!preview && machine === "offline") return <View style={styles.center}><MachineOfflineState message="This preview loads once the app reconnects." /></View>;
 	if (!config && !preview && !browserHeld) return <View style={styles.center}><EmptyState busy title="Connecting to this machine…" /></View>;
 
 	return <View style={[styles.screen, { paddingTop: glassInset }]}>
@@ -263,5 +265,5 @@ function previewHttpErrorCopy(status: number): string {
 	if (status === 404 || status === 410) return "This page wasn't found. The agent may have moved or removed it.";
 	if (status === 401 || status === 403) return "This page needs access this phone doesn't have.";
 	if (status >= 500) return "The page's server hit an error. Check that the agent's dev server is running, then retry.";
-	return "This page didn't load. Retry, or check it on that machine.";
+	return "This page didn't load. Check it on that machine.";
 }

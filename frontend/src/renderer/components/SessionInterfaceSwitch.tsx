@@ -198,20 +198,16 @@ export function SessionInterfaceSwitchButton({
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<span className="inline-flex">
-					<Button size={showLabel ? "sm" : "icon-sm"}
+					<Button loading={pending} size={showLabel ? "sm" : "icon-sm"}
 						data-interface-switch=""
 						aria-label={label}
 						className={className}
-						disabled={!supported || pending}
+						disabled={!supported}
 						onClick={onClick}
 						type="button"
 						variant="quiet"
 					>
-						{pending ? (
-							<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-						) : (
-							<RoundedInterfaceIcon target={target} className="size-icon-sm" />
-						)}
+						<RoundedInterfaceIcon target={target} className="size-icon-sm" />
 						{showLabel ? <span data-compact-label>{target === "tui" ? "Terminal UI" : "Chat UI"}</span> : null}
 					</Button>
 				</span>
@@ -504,24 +500,23 @@ export function SessionInterfaceTransitionNotice({
 						size="sm"
 						variant="secondary"
 						className="mt-2 text-caption"
-						disabled={interrupting}
+						loading={interrupting} loadingLabel="Switching"
 						onClick={onSwitchWithInterrupt}
 					>
-						{interrupting ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : null}
 						{interactiveSourceUnverified ? "Terminate and then switch" : "Cancel request and switch"}
 					</Button>
 				) : null}
 				{historyRecoveryPolicy && onRetry ? (
 					<div className="mt-2 flex flex-wrap items-center gap-2">
 						<Button
+							loading={retrying} loadingLabel="Retrying"
 							type="button"
 							size="sm"
 							variant="secondary"
 							className="text-caption"
-							disabled={retrying || dismissing}
+							disabled={dismissing}
 							onClick={onRetry}
 						>
-							{retrying ? <Loader2 aria-hidden="true" className="size-icon-xs animate-spin" /> : null}
 							Retry switch to Chat UI
 						</Button>
 						{historyRecoveryPolicy === "provider_history" && onUseProviderHistory ? (
@@ -573,14 +568,10 @@ function NoticeDismissButton({ dismissing, onDismiss }: { dismissing?: boolean; 
 			size="icon-sm"
 			className="size-control-xs rounded"
 			onClick={onDismiss}
-			disabled={dismissing}
+			loading={dismissing}
 			aria-label={t("session.dismissInterfaceNotice")}
 		>
-			{dismissing ? (
-				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-			) : (
-				<X aria-hidden="true" className="size-icon-sm" />
-			)}
+			<X aria-hidden="true" className="size-icon-sm" />
 		</Button>
 	);
 }

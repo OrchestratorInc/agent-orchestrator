@@ -40,6 +40,23 @@ func TestSnapshotCarriesBatchedDeliveries(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A follow-up whose wake waited in that queue belongs to the turn that took it.
+	rec, _, err := s.GetSession(ctx, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateOrchestratorFollowUp(ctx, domain.OrchestratorFollowUp{
+		ID: "follow-up-1", ProjectID: rec.ProjectID, Kind: domain.FollowUpTimer, DueAt: histClock, Instruction: "look again", CreatedAt: histClock,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOrchestratorFollowUpFiredTurn(ctx, "follow-up-1", batch[1].TurnID); err != nil {
+		t.Fatal(err)
+	}
+	if followUps, err := s.ListOrchestratorFollowUps(ctx, rec.ProjectID); err != nil || len(followUps) != 1 || followUps[0].FiredTurnID != batch[0].TurnID {
+		t.Fatalf("follow-ups = %+v, %v; want fired turn %s", followUps, err, batch[0].TurnID)
+	}
+
 	// A row with no detail at all, as a provider's reasoning step can be, must not
 	// break reading the steers.
 	reasoning := domain.ConversationActivity{ID: "reasoning-1", Kind: domain.ActivityKindReasoning, Status: domain.ActivityStatusCompleted}
@@ -97,6 +114,8 @@ func TestClaimStopsAtAMessageSentToAnotherAgent(t *testing.T) {
 		{ID: "message-ahead", Text: "ahead", ClientMessageID: "ahead", Origin: domain.MessageOriginHuman},
 		{ID: "message-switch", Text: "for the other agent", ClientMessageID: "switch", Origin: domain.MessageOriginHuman, ProviderSwitchJSON: `{"targetHarness":"codex"}`},
 		{ID: "message-behind", Text: "behind", ClientMessageID: "behind", Origin: domain.MessageOriginHuman},
+		{ID: "message-reset", Text: "reset", ClientMessageID: "reset", Origin: domain.MessageOriginHuman, ProviderSwitchJSON: `{"targetHarness":"claude-code","resetContext":true}`},
+		{ID: "message-later", Text: "later", ClientMessageID: "later", Origin: domain.MessageOriginHuman, ProviderSwitchJSON: `{"targetHarness":"codex"}`},
 	} {
 		if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", queued, queued.ClientMessageID, histClock.Add(time.Duration(i+1)*time.Second)); err != nil || !created {
 			t.Fatalf("append %s: created=%v err=%v", queued.ClientMessageID, created, err)
@@ -110,12 +129,16 @@ func TestClaimStopsAtAMessageSentToAnotherAgent(t *testing.T) {
 	if err != nil || next.TurnID != "switch" || next.ProviderSwitchJSON != `{"targetHarness":"codex"}` {
 		t.Fatalf("next queued = %+v, %v, want the message waiting on its switch", next, err)
 	}
-	if err := s.ClearQueuedTurnProviderSwitch(ctx, conversation, "switch"); err != nil {
+	if err := s.ReleaseQueuedComposerSwitch(ctx, conversation, next.ProviderSwitchJSON); err != nil {
 		t.Fatal(err)
 	}
 	released, err := s.ClaimQueuedBatch(ctx, conversation, false, 0, histClock.Add(2*time.Minute))
 	if err != nil || len(released) != 2 || released[0].TurnID != "switch" || released[1].TurnID != "behind" {
 		t.Fatalf("claim after the switch = %+v, %v, want the message and the one behind it", released, err)
+	}
+	remaining, err := s.ListQueuedBatch(ctx, conversation, 0)
+	if err != nil || len(remaining) != 2 || remaining[0].TurnID != "reset" || remaining[1].ProviderSwitchJSON != next.ProviderSwitchJSON {
+		t.Fatalf("waiting after release = %+v, %v, want reset and the later switch", remaining, err)
 	}
 }
 
@@ -212,5 +235,72 @@ func TestPagedSnapshotCarriesOnlyItsOwnBatches(t *testing.T) {
 			seen[delivery.TurnID] = true
 		}
 		before = snapshot.OldestSequence
+	}
+}
+
+// Someone may move a late message ahead of an early one, so that the page holds
+// only the batch's leading message.
+func TestPageCarriesABatchWhoseEarlierMessageIsFarBack(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	appendQueued := func(id string, at time.Duration) {
+		t.Helper()
+		if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+			domain.ConversationMessage{ID: "message-" + id, Text: id, ClientMessageID: id, Origin: domain.MessageOriginHuman}, id, histClock.Add(at)); err != nil || !created {
+			t.Fatalf("append %s: created=%v err=%v", id, created, err)
+		}
+	}
+	appendQueued("early", time.Second)
+	const limit = 20
+	for i := range limit {
+		id := fmt.Sprintf("between-%d", i)
+		seedTurn(t, s, conversation, session, id, id, histClock.Add(2*time.Second))
+	}
+	appendQueued("late", 3*time.Second)
+	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"late", "early"}); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := s.ClaimQueuedBatch(ctx, conversation, true, 0, histClock.Add(time.Minute))
+	if err != nil || len(batch) != 2 || batch[0].TurnID != "late" {
+		t.Fatalf("claim = %+v, %v", batch, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "late", "p-late", histClock.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteQueuedBatch(ctx, conversation, []string{"early"}, "p-late", "", histClock.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range page.Messages {
+		if message.TurnID == "early" {
+			t.Fatal("the early message is on the page too")
+		}
+	}
+	want := domain.ConversationBatchedDelivery{TurnID: "early", DeliveredWithTurnID: "late"}
+	if len(page.BatchedDeliveries) != 1 || page.BatchedDeliveries[0] != want {
+		t.Fatalf("deliveries = %+v, want %+v", page.BatchedDeliveries, want)
+	}
+}
+
+func TestQueuedBatchKeepsUserAuthoredAutomation(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	if created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "message-feedback", Text: "move this control", ClientMessageID: "feedback",
+		Origin: domain.MessageOriginAutomation, AuthoredByUser: true,
+	}, "feedback", histClock.Add(time.Second)); err != nil || !created {
+		t.Fatalf("append: created=%v err=%v", created, err)
+	}
+
+	preview, err := s.ListQueuedBatch(ctx, conversation, 0)
+	if err != nil || len(preview) != 1 || !preview[0].AuthoredByUser {
+		t.Fatalf("list = %+v, %v; want the user-authored message", preview, err)
+	}
+	batch, err := s.ClaimQueuedBatch(ctx, conversation, true, 0, histClock.Add(time.Minute))
+	if err != nil || len(batch) != 1 || !batch[0].AuthoredByUser {
+		t.Fatalf("claim = %+v, %v; want the user-authored message", batch, err)
 	}
 }

@@ -37,6 +37,8 @@ import {
   type SnapshotDelta,
 } from "./types";
 
+export const ENGINE_VERSION = process.env.AO_BROWSER_ENGINE_VERSION || undefined;
+
 export function browserShortcutAction(
   input: BrowserShortcutInput,
   isMac: boolean,
@@ -258,8 +260,10 @@ export function withDefaultScheme(raw: string): string {
 
 // Treat input as a navigable host when the authority (the part before any
 // path/query/fragment) is an IPv6 literal, carries an explicit :port, or has a
-// dot (a domain). Bare words like "hi" fail this and become a search instead.
+// dot (a domain). Bare words like "hi" fail this and become a search instead,
+// as do bare numbers like "2.5" or "1.2.3" that the URL parser expands to IPv4.
 export function looksLikeHost(raw: string): boolean {
+  if (/^\d+(?:\.\d+){1,2}$/.test(raw)) return false;
   const host = raw.split(/[/?#]/, 1)[0];
   if (host === "") return false;
   if (host.startsWith("[") && host.includes("]")) return true;
@@ -396,7 +400,7 @@ export function agentCommandOnTab(session: BrowserSessionEntry, entry: BrowserEn
 
 export function isBlankBrowserEntry(entry: BrowserEntry): boolean {
   const url = entry.view.webContents.getURL();
-  return !url || url === "about:blank";
+  return !url || (url === "about:blank" && entry.blankPopup !== true);
 }
 
 // agent-browser-runtime.ts's parseAgentBrowserJSON throws this exact code for
@@ -461,14 +465,19 @@ export function tabResult(
   entry: BrowserEntry,
   active: boolean,
 ): BrowserTabState & { untrustedExternalContent: true } {
-  const { url, title } = entry.driver().page();
+  const { url, title, isLoading } = entry.driver().page();
+  const effectiveUrl = url === "about:blank" ? "" : url;
+  const pendingUrl = entry.agentTab === undefined ? (entry.pendingNavigation?.url ?? entry.navigatingUrl) : undefined;
   return {
     id: entry.tabId,
     url,
+    ...(pendingUrl && pendingUrl !== effectiveUrl ? { pendingUrl } : {}),
     title,
     active,
+    ...(isLoading ? { isLoading: true } : {}),
     muted: entry.view.webContents.isAudioMuted(),
     ...(entry.audible ? { audible: true } : {}),
+    ...(entry.blankPopup ? { blankPopup: true } : {}),
     ...(entry.favicon ? { favicon: entry.favicon } : {}),
     ...(entry.agentTab !== undefined ? { remote: { tabId: entry.agentTab } } : {}),
     untrustedExternalContent: true,
@@ -486,6 +495,7 @@ export function agentTabResult(
   return {
     ...tab,
     url: sanitizeBrowserURL(tab.url),
+    ...(tab.pendingUrl ? { pendingUrl: sanitizeBrowserURL(tab.pendingUrl) } : {}),
     title: sanitizeBrowserTitle(tab.title),
   };
 }
@@ -551,7 +561,12 @@ export function parseSnapshotDelta(value: unknown): SnapshotDelta {
       revision,
       baseRevision,
       changes: snapshot.changes,
-      treeChange: snapshot.treeChange,
+      ...(typeof snapshot.unifiedDiff === "string"
+        ? { unifiedDiff: snapshot.unifiedDiff }
+        : {}),
+      ...(snapshot.treeChange !== undefined
+        ? { treeChange: snapshot.treeChange }
+        : {}),
     };
   }
   throw invalid();
@@ -561,6 +576,7 @@ export function agentNavState(state: BrowserNavState): BrowserNavState {
   return {
     ...state,
     url: sanitizeBrowserURL(state.url),
+    ...(state.pendingUrl ? { pendingUrl: sanitizeBrowserURL(state.pendingUrl) } : {}),
     title: sanitizeBrowserTitle(state.title),
     ...(state.error ? { error: sanitizeURLsInText(state.error) } : {}),
   };
@@ -640,13 +656,16 @@ export function isHardReloadShortcut(input: BrowserShortcutInput, isMac: boolean
 
 export function readNavState(entry: BrowserEntry): BrowserNavState {
   const page = entry.driver().page();
+  const url = page.url === "about:blank" && entry.blankPopup !== true ? "" : page.url;
+  const pendingUrl = entry.agentTab === undefined ? (entry.pendingNavigation?.url ?? entry.navigatingUrl) : undefined;
   return {
     viewId: entry.state.viewId,
     ...page,
     // about:blank is the cleared/blank state — surface it as an empty url so
     // the panel renders its "enter a URL" empty state and the address bar is
     // blank rather than showing "about:blank".
-    url: page.url === "about:blank" ? "" : page.url,
+    url,
+    ...(pendingUrl && pendingUrl !== url ? { pendingUrl } : {}),
     // Only while the tab is still on the refusing site.
     ...(entry.siteBlock && hostOf(page.url) === entry.siteBlock.host ? { siteBlock: entry.siteBlock } : {}),
   };

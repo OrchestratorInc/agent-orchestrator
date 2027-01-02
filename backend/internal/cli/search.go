@@ -85,6 +85,8 @@ func newSearchCommand(ctx *commandContext) *cobra.Command {
 			"every matching message). Ranking is BM25: words may be asked as a question (\"how did we fix the flaky\n" +
 			"login test\"); word forms match (\"failing\" finds \"failed\"). One score per session blends its name and\n" +
 			"branch with its content: the name weighs most, then your own words and the agent's reply, then tool output.\n" +
+			"Recently used sessions rank a little higher and very long ones a little lower. A mistyped word also matches\n" +
+			"session names one letter away.\n" +
 			"Operators work the same way they do in the desktop palette:\n\n" +
 			"  harness:codex  project:api  path:src/auth  status:killed\n" +
 			"  before:2026-08-01  after:2026-07-01  sort:recent\n" +

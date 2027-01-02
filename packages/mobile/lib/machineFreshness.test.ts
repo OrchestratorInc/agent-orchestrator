@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_LINK_TRACKER, recordPoll, UNREACHABLE_AFTER_FAILURES, UNREACHABLE_AFTER_MS, type LinkTracker, type PollOutcome } from "./linkHealth";
-import { freshnessByHost, freshnessKey, freshnessLine, machineFreshness, type FreshnessInput } from "./machineFreshness";
+import { composerMachineState, composerMachineStateKey, freshnessByHost, freshnessKey, freshnessLine, machineFreshness, type FreshnessInput } from "./machineFreshness";
 import { STALE_AFTER_MS } from "./screenState";
 
 const online = { connected: true, internet: true };
@@ -99,5 +99,36 @@ describe("freshnessLine", () => {
 
 	it("puts the phone being offline first, with no retry", () => {
 		expect(freshnessLine({ ...base, freshness: "unreachable", phoneOffline: true })).toEqual({ tone: "muted", text: "You're offline · updated 3m ago", retry: false });
+	});
+});
+
+describe("composerMachineState", () => {
+	const base = { machine: "Mac", lastSyncAt: NOW - 180_000, phoneOffline: false, now: NOW };
+
+	it("says nothing while the machine answers", () => {
+		expect(composerMachineState({ ...base, freshness: "live" })).toBeNull();
+		expect(composerMachineState({ ...base, freshness: undefined })).toBeNull();
+	});
+
+	// The shimmer says it is being worked on; an age beside it would read as stuck.
+	it("reconnects while the machine lags, with or without an age", () => {
+		expect(composerMachineState({ ...base, freshness: "lagging" })).toEqual({ kind: "reconnecting", text: "Reconnecting to Mac…" });
+		expect(composerMachineState({ ...base, freshness: "lagging", lastSyncAt: NOW - 5_000 })).toEqual({ kind: "reconnecting", text: "Reconnecting to Mac…" });
+	});
+
+	it("is down, with the board's words, once the machine can't be reached", () => {
+		expect(composerMachineState({ ...base, freshness: "unreachable" })).toEqual({ kind: "unreachable", text: "Can't reach Mac · updated 3m ago" });
+	});
+
+	it("puts the phone being offline first", () => {
+		expect(composerMachineState({ ...base, freshness: "unreachable", phoneOffline: true })).toEqual({ kind: "offline", text: "You're offline · updated 3m ago" });
+		expect(composerMachineState({ ...base, machine: undefined, freshness: undefined, phoneOffline: true, lastSyncAt: 0 })).toEqual({ kind: "offline", text: "You're offline" });
+	});
+
+	it("keys on the state and its words only", () => {
+		expect(composerMachineStateKey(null)).toBe("");
+		const down = composerMachineState({ ...base, freshness: "unreachable" });
+		expect(composerMachineStateKey(down)).toBe(composerMachineStateKey({ kind: "unreachable", text: "Can't reach Mac · updated 3m ago" }));
+		expect(composerMachineStateKey(down)).not.toBe(composerMachineStateKey(composerMachineState({ ...base, freshness: "unreachable", lastSyncAt: NOW - 240_000 })));
 	});
 });

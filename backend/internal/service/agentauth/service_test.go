@@ -578,14 +578,36 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 			if !reflect.DeepEqual(opener.input.Argv, want) {
 				t.Fatalf("argv = %v, want %v", opener.input.Argv, want)
 			}
-			if tc.agent == "opencode-v2" && (opener.input.Env["OPENCODE_DB"] != "opencode.db" ||
-				opener.input.Env["XDG_DATA_HOME"] != filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home")) {
+			if _, overridesXDG := opener.input.Env["XDG_DATA_HOME"]; tc.agent == "opencode-v2" && (overridesXDG ||
+				opener.input.Env["OPENCODE_DB"] != filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home", "opencode", "opencode.db")) {
 				t.Fatal("native logout would not affect the isolated accounts")
 			}
 			if result.Action != "logout" || result.Terminal.HandleID != "logout-terminal" || result.TerminalInput != "" || opener.input.InitialInput != "" {
 				t.Fatalf("unexpected logout: %+v, input %+v", result, opener.input)
 			}
 		})
+	}
+}
+
+// Connecting gives the account's web sessions access to this computer, so only
+// the reviewed command may run, and never from the deleted auth workspace.
+func TestConnectRunsOnlyTheReviewedCommandFromHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opener := &recordingTerminalOpener{terminal: shellterm.ShellTerminal{HandleID: "connect-terminal"}}
+	svc := NewWithAgentResolver(nil, managedExecutableResolver{agentID: "perplexity", path: "/managed/perplexity"}, opener, "")
+	result, err := svc.Connect(context.Background(), "perplexity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/managed/perplexity", "connect", "--cwd", home}; !reflect.DeepEqual(opener.input.Argv, want) || result.Action != ActionConnect {
+		t.Fatalf("argv = %v, want %v; action %q", opener.input.Argv, want, result.Action)
+	}
+	var apiErr *apierr.Error
+	if _, err := svc.Connect(context.Background(), "codex"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_CONNECT_UNSUPPORTED" || opener.calls != 1 {
+		t.Fatalf("codex connect error = %v, terminals opened = %d", err, opener.calls)
 	}
 }
 

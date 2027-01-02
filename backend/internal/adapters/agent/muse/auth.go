@@ -36,7 +36,9 @@ func museLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 		return ports.AgentAuthStatusUnknown, false, err
 	}
 	status, ok, err := museStoredAuthStatus(ctx)
-	if err == nil && ok && status.HasCredential() {
+	// Only a verified stored result wins outright; a configured keychain
+	// record still lets META_API_KEY decide.
+	if err == nil && ok && status == ports.AgentAuthStatusAuthorized {
 		return status, true, nil
 	}
 	if authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, museAPIKeyEnvVar) != "" {
@@ -51,7 +53,7 @@ func museStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, err
 		return ports.AgentAuthStatusUnknown, false, nil
 	}
 	status, identity, ok, err := museAuthJSON(path)
-	if status == ports.AgentAuthStatusAuthorized {
+	if status.HasCredential() {
 		ports.RecordAuthEvidence(ctx, identity.Merge(authprobe.FileSource(path)))
 	}
 	return status, ok, err
@@ -96,6 +98,7 @@ func museAuthJSON(path string) (ports.AgentAuthStatus, domain.AgentAccountIdenti
 		Providers struct {
 			Meta struct {
 				Mechanism    string `json:"mechanism"`
+				Storage      string `json:"storage"`
 				AccessToken  string `json:"access_token"`
 				APIKey       string `json:"api_key"`
 				UserEmail    string `json:"user_email"`
@@ -109,8 +112,18 @@ func museAuthJSON(path string) (ports.AgentAuthStatus, domain.AgentAccountIdenti
 	meta := auth.Providers.Meta
 	switch strings.ToLower(strings.TrimSpace(meta.Mechanism)) {
 	case "oauth":
+		identity := domain.AgentAccountIdentity{Email: meta.UserEmail, Name: meta.UserFullName, Method: domain.AgentAccountMethodAccount}
 		if strings.TrimSpace(meta.AccessToken) != "" {
-			return ports.AgentAuthStatusAuthorized, domain.AgentAccountIdentity{Email: meta.UserEmail, Name: meta.UserFullName, Method: domain.AgentAccountMethodAccount}, true, nil
+			return ports.AgentAuthStatusAuthorized, identity, true, nil
+		}
+		// Muse 1.5+ keeps the OAuth token in the OS keychain and leaves only
+		// "storage":"keychain" plus the account in auth.json. That record is
+		// local evidence of a login, not a verified credential, so it reports
+		// configured.
+		keychainLogin := strings.EqualFold(strings.TrimSpace(meta.Storage), "keychain") &&
+			(strings.TrimSpace(meta.UserEmail) != "" || strings.TrimSpace(meta.UserFullName) != "")
+		if keychainLogin {
+			return ports.AgentAuthStatusConfigured, identity, true, nil
 		}
 		return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, false, nil
 	case "api_key", "api-key", "apikey":

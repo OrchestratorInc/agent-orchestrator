@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -17,9 +18,6 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 	// An imported history has no workspace until it is opened; it is not an interrupted spawn.
 	if rec.ProvisionState.WithDefault() != domain.SessionProvisionReady || rec.NeedsImportResume() {
 		return nil
-	}
-	if m.isBotSession(rec) {
-		return m.checkBotSessionHealth(ctx, rec)
 	}
 	if rec.BorrowsWorkspace() {
 		return m.checkSubagentHealth(ctx, rec)
@@ -52,14 +50,72 @@ func (m *Manager) checkSessionHealth(ctx context.Context, rec domain.SessionReco
 		if rec.Metadata.ProviderConversationID == "" {
 			return errors.Errorf("check session %s: %w", rec.ID, ErrIncompleteHandle)
 		}
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			return err
+		}
 		_, err = m.resumeChatController(ctx, "check session", rec, project,
-			workspaceInfo(rec), false, true, "", domain.SessionInterfaceTransitionHistoryStrict)
+			ws, false, true, "")
+		if rec.Kind == domain.KindOrchestrator &&
+			(errors.Is(err, ports.ErrChatLaunchChanged) || errors.Is(err, persistenthost.ErrIncompatible)) {
+			return m.relaunchChangedOrchestrator(ctx, rec)
+		}
+		if rec.Kind == domain.KindSubagent && errors.Is(err, persistenthost.ErrIncompatible) {
+			return m.stopIncompatibleSubagent(ctx, rec)
+		}
+		if errors.Is(err, ports.ErrCloudSandboxRemoved) {
+			if err := persistenthost.Shutdown(ctx, m.dataDir, string(rec.ID)); err != nil {
+				return errors.Errorf("stop session %s of the removed Cloud sandbox: %w", rec.ID, err)
+			}
+			return m.recordAgentExited(ctx, rec)
+		}
 		if errors.Is(err, ports.ErrChatHostNotRunning) {
 			return m.recordAgentExited(ctx, rec)
 		}
 		return err
 	}
 	return m.checkTerminalHealth(ctx, rec)
+}
+
+// relaunchChangedOrchestrator replaces an orchestrator whose provider was
+// launched for a configuration AO no longer gives it (Orchestrator V2's fixed
+// permissions and artifacts-only edits). Such a host can never be adopted, so
+// rather than leave the orchestrator stopped until the user resumes it, the old
+// host is stopped and the orchestrator starts again once this check ends.
+func (m *Manager) relaunchChangedOrchestrator(ctx context.Context, rec domain.SessionRecord) error {
+	if err := persistenthost.Shutdown(ctx, m.dataDir, string(rec.ID)); err != nil {
+		return errors.Errorf("stop orchestrator %s launched with an old configuration: %w", rec.ID, err)
+	}
+	if err := m.recordAgentExited(ctx, rec); err != nil {
+		return err
+	}
+	if m.backgroundContext == nil {
+		// Nothing owns a background resume: the user resumes it.
+		return nil
+	}
+	m.logger.Info("reconcile: relaunching orchestrator whose launch changed", "sessionID", rec.ID)
+	go m.resumeAfterReconcile(m.backgroundContext, rec.ID)
+	return nil
+}
+
+// resumeAfterReconcile resumes a session once the startup check that holds it
+// lets go, giving up after a bounded wait.
+func (m *Manager) resumeAfterReconcile(ctx context.Context, id domain.SessionID) {
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		_, err := m.ResumeAgentWithMode(ctx, id)
+		if !errors.Is(err, ErrResumeInProgress) || time.Now().After(deadline) {
+			if err != nil {
+				m.logger.Warn("reconcile: orchestrator relaunch failed", "sessionID", id, "error", err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 // checkTerminalHealth observes a Terminal UI session's runtime at startup,
@@ -212,13 +268,17 @@ func (m *Manager) rollbackLegacyClientSetup(ctx context.Context, rec domain.Sess
 	if err != nil {
 		return true, current, err
 	}
+	root, err := m.workspaceFor(ctx, current)
+	if err != nil {
+		return true, current, err
+	}
 	var info *ports.WorkspaceProjectInfo
 	if isProject {
-		info = &ports.WorkspaceProjectInfo{Root: workspaceInfo(current), Worktrees: rows}
+		info = &ports.WorkspaceProjectInfo{Root: root, Worktrees: rows}
 	}
 	// The old build saved this unacknowledged path; clear it so the seed row
 	// can be deleted once the worktree is gone.
 	m.clearProvisionedWorkspace(ctx, current.ID, current.Metadata.WorkspacePath)
-	m.rollbackSeedSpawnWorkspace(ctx, current, workspaceInfo(current), info, false, false)
+	m.rollbackSeedSpawnWorkspace(ctx, current, root, info, false, false)
 	return true, current, nil
 }

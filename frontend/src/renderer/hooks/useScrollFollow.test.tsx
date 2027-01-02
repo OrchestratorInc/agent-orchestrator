@@ -15,7 +15,7 @@ describe("useScrollFollow", () => {
 		const node = viewport({ scrollHeight: 2000, clientHeight: 500, scrollTop: 100 });
 		const { result } = renderHook(() => useScrollFollow(() => node));
 		// Tests snap (no layout to animate): the plain snap writes scrollHeight.
-		result.current.glideToEnd();
+		result.current.scrollToEnd("smooth");
 		expect(node.scrollTop).toBe(2000);
 		expect(result.current.isOwnScroll(2000)).toBe(true);
 		// A reader scroll lands somewhere else, however soon after the write.
@@ -45,7 +45,7 @@ describe("useScrollFollow", () => {
 		result.current.hold(10_000);
 		result.current.followEnd();
 		expect(node.scrollTop).toBe(100);
-		result.current.glideToEnd();
+		result.current.scrollToEnd("smooth");
 		expect(node.scrollTop).toBe(2000);
 	});
 });
@@ -67,17 +67,32 @@ describe("useScrollFollow when it can animate", () => {
 	it("glides a short way to the end", () => {
 		const { node, scrollTo } = animated({ scrollHeight: 2000, clientHeight: 500, scrollTop: 1200 });
 		const { result } = renderHook(() => useScrollFollow(() => node));
-		result.current.glideToEnd();
+		result.current.scrollToEnd("smooth");
 		expect(scrollTo).toHaveBeenCalledWith({ top: 1500, behavior: "smooth" });
 		expect(node.scrollTop).toBe(1200);
 		expect(result.current.isGliding()).toBe(true);
 	});
 
-	// A send or Jump to latest from far up used to ride smoothly through every screen.
+	it("lands a send immediately even during a smooth follow or a wheel hold", () => {
+		const { node, scrollTo } = animated({ scrollHeight: 2000, clientHeight: 500, scrollTop: 1200 });
+		const { result } = renderHook(() => useScrollFollow(() => node));
+		result.current.followEnd();
+		expect(result.current.isFlying()).toBe(true);
+		result.current.scrollToEnd("instant");
+		expect(node.scrollTop).toBe(2000);
+		expect(result.current.isFlying()).toBe(false);
+
+		result.current.hold(10_000);
+		node.scrollTop = 100;
+		result.current.scrollToEnd("instant");
+		expect(node.scrollTop).toBe(2000);
+		expect(scrollTo).toHaveBeenCalledTimes(1);
+	});
+
 	it("cuts to a screen short of a far end before gliding the rest", () => {
 		const { node, scrollTo } = animated({ scrollHeight: 5000, clientHeight: 500, scrollTop: 100 });
 		const { result } = renderHook(() => useScrollFollow(() => node));
-		result.current.glideToEnd();
+		result.current.scrollToEnd("smooth");
 		expect(node.scrollTop).toBe(4000);
 		expect(scrollTo).toHaveBeenCalledWith({ top: 4500, behavior: "smooth" });
 		expect(result.current.isOwnScroll(4000)).toBe(true);
@@ -98,7 +113,7 @@ describe("useScrollFollow when it can animate", () => {
 	it("moves the view and the glide in flight together when rows above change", () => {
 		const { node, scrollTo, resize } = animated({ scrollHeight: 2000, clientHeight: 500, scrollTop: 1200 });
 		const { result } = renderHook(() => useScrollFollow(() => node));
-		result.current.glideToEnd();
+		result.current.scrollToEnd("smooth");
 		resize(2300);
 		result.current.shift(300);
 		expect(node.scrollTop).toBe(1500);
@@ -110,7 +125,7 @@ describe("useScrollFollow when it can animate", () => {
 	it("ends the glide when a shift puts the view on the end", () => {
 		const { node, scrollTo, resize } = animated({ scrollHeight: 2000, clientHeight: 500, scrollTop: 1200 });
 		const { result } = renderHook(() => useScrollFollow(() => node));
-		result.current.glideToEnd();
+		result.current.scrollToEnd("smooth");
 		// The glide reached the end; then a row above grew.
 		node.scrollTop = 1500;
 		resize(2300);

@@ -80,6 +80,13 @@ describe("restoreAction", () => {
 		expect(restoreAction("/session/old", "/session/old", "/session/abc?hostId=h_1")).toBe("replace");
 	});
 
+	it("goes back to the board rather than stacking a second one", () => {
+		expect(restoreAction("/session/old", "/session/old", "/")).toBe("board");
+		expect(restoreAction("/session/old", "/session/old", "/projects")).toBe("board");
+		expect(restoreAction("/", "/", "/projects")).toBe("board");
+		expect(restoreAction("/", "/", "/")).toBe("none");
+	});
+
 	it("does nothing when the reload already landed on the page", () => {
 		expect(restoreAction("/settings/theme", "/settings/theme", "/settings/theme")).toBe("none");
 	});

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useUiStore } from "../stores/ui-store";
 import type {
 	BrowserAgentActivityState,
 	BrowserDevToolsPlacement,
@@ -99,11 +100,15 @@ type UseBrowserViewOptions = {
 
 export type BrowserViewModel = {
 	viewId: string;
+	/** The page is coming back into the panel and has not drawn yet. */
+	awaitingPage?: boolean;
 	navState: BrowserNavState;
 	slotRef: (node: HTMLDivElement | null) => void;
 	navigate: (url: string) => Promise<void>;
 	/** An address the person typed: a Cloud session's localhost goes to its sandbox's browser. */
 	navigateFromAddress?: (url: string) => Promise<void>;
+	/** A live Cloud session: a new tab opens in its sandbox's browser. */
+	cloudSession?: boolean;
 	goBack: () => Promise<void>;
 	goForward: () => Promise<void>;
 	reload: () => Promise<void>;
@@ -113,16 +118,19 @@ export type BrowserViewModel = {
 	findInPage: (query: string, forward: boolean, newSession: boolean) => Promise<void>;
 	stopFindInPage: (focusPage?: boolean) => Promise<void>;
 	tabs: BrowserTabState[];
+	/** False until the session's tabs have been read. */
+	tabsLoaded?: boolean;
 	activeTabId: string;
 	tabNotice: string;
 	selectTab: (tabId: string) => Promise<void>;
 	closeTab: (tabId: string) => Promise<void>;
 	muteTab: (tabId: string, muted: boolean) => Promise<void>;
-	openTab: (url?: string) => Promise<void>;
+	/** False when no tab opened. */
+	openTab: (url?: string, options?: { ifEmpty?: boolean }) => Promise<boolean>;
 	openLink: (url: string) => Promise<void>;
 	reorderTabs: (orderedIds: string[]) => void;
 	closedTabs: ClosedBrowserTab[];
-	reopenClosedTab: (tabId?: string) => Promise<void>;
+	reopenClosedTab: (tabId?: string) => Promise<boolean>;
 	devtoolsState: BrowserDevToolsState;
 	profileState: BrowserProfileViewState;
 	openDevTools: () => Promise<void>;
@@ -250,15 +258,13 @@ function claimLayoutRevision(): number {
 	return nextLayoutRevision;
 }
 
-// The macOS translucent window tints the shell over the vibrancy blur. The live
-// page sits below the shell, so styles.css cuts the tint out over this rect
-// rather than tinting the page. Last visible view owns the hole.
+// The live page sits below the transparent shell. styles.css paints the chrome
+// (or the translucent window's tint) everywhere except this rect. Last visible
+// view owns the hole.
 let browserHoleOwner: string | null = null;
 
 function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	const root = document.documentElement;
-	// Only the translucent window needs the hole.
-	if (rect && root.dataset.windowTranslucent !== "true") rect = null;
 	if (!rect) {
 		if (browserHoleOwner !== viewId) return;
 		browserHoleOwner = null;
@@ -269,7 +275,7 @@ function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 	root.dataset.browserHole = "true";
 	// This runs on every frame of an inspector slide. The hole properties are
 	// registered non-inheriting (styles.css) and live on the shell root, whose
-	// tint pseudo-element alone reads them, so a write restyles that one element
+	// fill pseudo-element alone reads them, so a write restyles that one element
 	// instead of the whole document, as :root custom properties did.
 	const shell = document.querySelector<HTMLElement>(".app-shell-root");
 	if (!shell) return;
@@ -370,7 +376,8 @@ export function useBrowserView({
 	isRemoteOrCloudRef.current = Boolean(origin || cloudAgentBrowser || isCloudSession || remoteOrCloudSessions.has(sessionId));
 	const lifecycleRef = useRef({ sessionId, sessionEnded: Boolean(sessionEnded) });
 	lifecycleRef.current = { sessionId, sessionEnded: Boolean(sessionEnded) };
-	const transientClosedRef = useRef(false);
+	const ensureViewRef = useRef<(() => Promise<string | undefined>) | null>(null);
+	const initialTabsRef = useRef<Promise<void> | undefined>(undefined);
 	const [lifecycleSync, setLifecycleSync] = useState(() => ({
 		sessionId,
 		sessionEnded: Boolean(sessionEnded),
@@ -403,7 +410,7 @@ export function useBrowserView({
 	const activeRef = useRef(active);
 	const poppedOutRef = useRef(poppedOut);
 	const frameRef = useRef<number | null>(null);
-	const appliedLayoutRevisionRef = useRef(0);
+	const [drawnViewId, setDrawnViewId] = useState("");
 	const settleTimerRef = useRef<number | null>(null);
 	// What the last setBounds told main, so a scroll that moved nothing sends nothing.
 	const lastSentBoundsRef = useRef<{ viewId: string; rect: BrowserRect; visible: boolean } | null>(null);
@@ -428,13 +435,14 @@ export function useBrowserView({
 	}, [annotationMode]);
 
 	const showTabNotice = useCallback((message: string) => {
+		if (lifecycleRef.current.sessionId !== sessionId) return;
 		setTabNotice(message);
 		if (tabNoticeTimerRef.current !== null) window.clearTimeout(tabNoticeTimerRef.current);
 		tabNoticeTimerRef.current = window.setTimeout(() => {
 			tabNoticeTimerRef.current = null;
 			setTabNotice("");
 		}, 3_000);
-	}, []);
+	}, [sessionId]);
 
 	// Single choke point for every closedTabs mutation, so the module-level
 	// per-session cache (closedTabsBySession) can never drift from what's
@@ -444,7 +452,8 @@ export function useBrowserView({
 			const current = closedTabsBySession.get(sessionId) ?? [];
 			const next = updater(current);
 			closedTabsBySession.set(sessionId, next);
-			setClosedTabs(next);
+			// A failed reopen can restore an entry after its session left the screen.
+			if (lifecycleRef.current.sessionId === sessionId) setClosedTabs(next);
 		},
 		[sessionId],
 	);
@@ -560,10 +569,8 @@ export function useBrowserView({
 			const gap = node.closest(".session-split")?.querySelector("[data-slot='inspector-gap']");
 			if (gap) observer.observe(gap);
 			observerRef.current = observer;
-			// Ref handoffs run old-node -> null -> new-node in one React commit. Send
-			// the replacement geometry immediately so the native view is restored in
-			// the same event-loop turn instead of remaining parked for a painted frame.
-			measureAndSend();
+			// Returning to the panel, the toolbar is still inline at commit; the first frame has the final rect.
+			if (!poppedOutRef.current) measureAndSend();
 			scheduleMeasure();
 		},
 		[measureAndSend, scheduleMeasure, sendHiddenBounds],
@@ -571,14 +578,12 @@ export function useBrowserView({
 
 	useEffect(() => {
 		return window.ao?.browser.onBoundsApplied((result) => {
-			if (result.viewId !== viewIdRef.current || result.revision <= appliedLayoutRevisionRef.current) return;
-			appliedLayoutRevisionRef.current = result.revision;
+			setDrawnViewId((current) => (result.visible ? result.viewId : current === result.viewId ? "" : current));
 		});
 	}, []);
 
 	useEffect(() => {
 		let disposed = false;
-		transientClosedRef.current = false;
 		// Preview revisions are scoped to a session. A native view survives session
 		// switches, so seed from the per-session consumed trigger to avoid
 		// reasserting previewUrl over manual navigation on switch-back.
@@ -591,7 +596,7 @@ export function useBrowserView({
 		if (hasNativeBrowser && carriedTrigger && carriedTrigger !== consumedTrigger) {
 			consumedPreviewTriggers.set(sessionId, carriedTrigger);
 		}
-		const cached = hasNativeBrowser ? nativeViewBySession.get(sessionId) : undefined;
+		let cached = hasNativeBrowser ? nativeViewBySession.get(sessionId) : undefined;
 		// The view this run owns, so its cleanup never hides or clears the next
 		// session's view, which the switch below may already have shown.
 		let ownViewId = cached?.viewId ?? "";
@@ -651,7 +656,8 @@ export function useBrowserView({
 				viewIdRef.current = "";
 			};
 		}
-		void window.ao?.browser.ensure(sessionId, false).then(async (state) => {
+		const createView = async () => {
+			const state = await window.ao!.browser.ensure(sessionId, false);
 			if (disposed) {
 				if (transient) {
 					window.ao?.browser.destroy(state.viewId);
@@ -676,6 +682,14 @@ export function useBrowserView({
 					previewTriggerRef.current = null;
 					closedTabsBySession.delete(sessionId);
 					nativeViewBySession.delete(sessionId);
+					cached = undefined;
+					ownViewId = "";
+					viewIdRef.current = "";
+					viewInstanceIdRef.current = undefined;
+					setViewId("");
+					setViewInstanceId(undefined);
+					setNavState(EMPTY_NAV_STATE);
+					setTabsState(EMPTY_TABS_STATE);
 					setClosedTabs([]);
 					const fresh = await window.ao?.browser.ensure(sessionId, false);
 					if (!fresh || disposed) return;
@@ -711,10 +725,14 @@ export function useBrowserView({
 					})
 					.catch(() => undefined);
 			}
-			void window.ao?.browser
+			const tabsAtStart = tabsStateRef.current;
+			initialTabsRef.current = window.ao?.browser
 				.getTabs(activeState.viewId)
 				.then((tabs) => {
-					if (!disposed && viewIdRef.current === tabs.viewId) setTabsState(tabs);
+					if (disposed || viewIdRef.current !== tabs.viewId) return;
+					if (tabsStateRef.current !== tabsAtStart && tabsStateRef.current.viewId === tabs.viewId) return;
+					tabsStateRef.current = tabs;
+					setTabsState(tabs);
 				})
 				.catch(() => undefined);
 			void window.ao?.browser
@@ -724,11 +742,24 @@ export function useBrowserView({
 				})
 				.catch(() => undefined);
 			scheduleSettleMeasure();
-		});
+			return activeState.viewId;
+		};
+		let pending: Promise<string | undefined> | undefined;
+		ensureViewRef.current = () => {
+			pending ??= createView()
+				.catch((error) => {
+					if (!disposed) console.warn("Unable to create browser view", error);
+					return undefined;
+				})
+				.finally(() => { pending = undefined; });
+			return pending;
+		};
+		void ensureViewRef.current();
 		return () => {
 			disposed = true;
+			ensureViewRef.current = null;
+			initialTabsRef.current = undefined;
 			if (transient) {
-				transientClosedRef.current = true;
 				consumedPreviewTriggers.delete(sessionId);
 				closedTabsBySession.delete(sessionId);
 				nativeViewBySession.delete(sessionId);
@@ -951,6 +982,7 @@ export function useBrowserView({
 				refreshCachedNativeView(state.viewId, { tabsState: state });
 				return;
 			}
+			tabsStateRef.current = state;
 			setTabsState(state);
 			const change = state.change;
 			if (change?.kind === "popup") {
@@ -981,7 +1013,9 @@ export function useBrowserView({
 
 	const tabs = useMemo(() => {
 		const byId = new Map(tabsState.tabs.map((tab) => [tab.id, tab]));
-		return tabOrder.map((id) => byId.get(id)).filter((tab): tab is BrowserTabState => Boolean(tab));
+		const ordered = tabOrder.map((id) => byId.get(id)).filter((tab): tab is BrowserTabState => Boolean(tab));
+		// tabOrder learns of a new tab one render late; without it here, that render falls back to the first tab.
+		return [...ordered, ...tabsState.tabs.filter((tab) => !tabOrder.includes(tab.id))];
 	}, [tabOrder, tabsState.tabs]);
 
 	const reorderTabs = useCallback((orderedIds: string[]) => setTabOrder(orderedIds), []);
@@ -1033,18 +1067,8 @@ export function useBrowserView({
 	}, [active, navState.url, poppedOut, scheduleSettleMeasure, sendHiddenBounds]);
 
 	useEffect(() => {
-		if (poppedOutRef.current === poppedOut) return;
 		poppedOutRef.current = poppedOut;
-		if (!hasNativeBrowser || !activeRef.current) {
-			scheduleSettleMeasure();
-			return;
-		}
-		measureAndSend();
-		window.setTimeout(() => {
-			measureAndSend();
-		}, 0);
-		scheduleSettleMeasure();
-	}, [hasNativeBrowser, measureAndSend, poppedOut, scheduleSettleMeasure]);
+	}, [poppedOut]);
 
 	useEffect(() => {
 		if (!hasNativeBrowser) return;
@@ -1164,9 +1188,16 @@ export function useBrowserView({
 	const withView = useCallback(async (fn: (id: string) => Promise<BrowserNavState | void>) => {
 		const id = viewIdRef.current;
 		if (!id) return;
+		const tabId = tabsStateRef.current.activeTabId;
 		try {
 			const next = await fn(id);
-			if (next) setNavState(next);
+			if (
+				next &&
+				viewIdRef.current === next.viewId &&
+				(!tabId || !tabsStateRef.current.activeTabId || tabsStateRef.current.activeTabId === tabId)
+			) {
+				setNavState(next);
+			}
 		} catch {
 			// navigation errors are handled by the did-fail-load event channel
 		}
@@ -1216,13 +1247,19 @@ export function useBrowserView({
 			if (!viewId || !hasNativeBrowser) return;
 			try {
 				const state = await window.ao!.browser.selectTab({ viewId, tabId });
-				if (viewIdRef.current === state.viewId) setTabsState(state);
+				if (viewIdRef.current === state.viewId) {
+					tabsStateRef.current = state;
+					setTabsState(state);
+				}
 			} catch {
 				// The native view may already have switched before automation
 				// synchronization fails. Read the actual selection back instead of
 				// showing a misleading switch-failure notice in the toolbar.
 				const state = await window.ao!.browser.getTabs(viewId).catch(() => undefined);
-				if (state && viewIdRef.current === state.viewId) setTabsState(state);
+				if (state && viewIdRef.current === state.viewId) {
+					tabsStateRef.current = state;
+					setTabsState(state);
+				}
 			}
 		},
 		[hasNativeBrowser],
@@ -1240,6 +1277,7 @@ export function useBrowserView({
 			try {
 				const state = await window.ao!.browser.closeTab({ viewId, tabId });
 				if (viewIdRef.current !== state.viewId) return;
+				tabsStateRef.current = state;
 				setTabsState(state);
 				// Only remember it once the main process confirms it's actually gone —
 				// closeTab can silently no-op (the tab stays in state.tabs), and
@@ -1289,41 +1327,60 @@ export function useBrowserView({
 		[hasNativeBrowser],
 	);
 
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const cloudSession = Boolean(cloudAgentBrowser || isCloudSession) && !sessionEnded;
+	const cloudSessionRef = useRef(cloudSession);
+	cloudSessionRef.current = cloudSession;
+	useEffect(() => {
+		if (hasNativeBrowser && viewId) window.ao!.browser.setNewTabsInCloud?.(viewId, cloudSession);
+	}, [cloudSession, hasNativeBrowser, viewId]);
 	const openTab = useCallback(
-		async (url?: string, preview?: boolean) => {
-			if (!hasNativeBrowser || transientClosedRef.current) return;
-			let viewId = viewIdRef.current;
-			if (!viewId) {
-				const ensured = await window.ao!.browser.ensure(sessionId, false);
-				if (transientClosedRef.current) {
-					window.ao?.browser.destroy(ensured.viewId);
-					return;
+		async (url?: string, { ifEmpty, preview, address }: { ifEmpty?: boolean; preview?: boolean; address?: string } = {}) => {
+			if (!hasNativeBrowser || lifecycleRef.current.sessionId !== sessionId) return false;
+			const viewId = viewIdRef.current || (await ensureViewRef.current?.());
+			if (!viewId || viewIdRef.current !== viewId) return false;
+			if (ifEmpty) {
+				const initialTabs = initialTabsRef.current;
+				await initialTabs;
+				if (viewIdRef.current !== viewId || initialTabsRef.current !== initialTabs) return false;
+				if (tabsStateRef.current.viewId === viewId && tabsStateRef.current.tabs.length > 0) return false;
+			}
+			if (cloudSession && !url) {
+				const agentUrl = cloudAgentBrowser
+					? await aoBridge.cloudCp
+						.agentBrowserUrl(cloudAgentBrowser.baseUrl, cloudAgentBrowser.orgId, cloudAgentBrowser.sessionId, true)
+						.catch(() => "")
+					: "";
+				if (viewIdRef.current !== viewId || !cloudSessionRef.current) return false;
+				const opened = agentUrl && agentUrl !== "forbidden"
+					? await window.ao!.browser.openTab({ viewId, url: agentUrl, show: true, ...(address ? { address } : {}) }).catch(() => undefined)
+					: undefined;
+				if (viewIdRef.current !== viewId) return false;
+				if (opened) {
+					tabsStateRef.current = opened;
+					setTabsState(opened);
 				}
-				viewId = ensured.viewId;
-				viewIdRef.current = viewId;
-				setViewId(viewId);
-				setNavState(ensured);
+				else showGlobalToast(
+					appI18n.t(agentUrl === "forbidden" ? "browser.cloudBrowserForbidden" : "browser.cloudBrowserUnavailable"),
+					undefined,
+					{ tone: "error", placement: "top-center" },
+				);
+				return Boolean(opened);
 			}
 			const state = await window.ao!.browser.openTab({ viewId, url, ...(preview ? { preview } : {}) });
-			if (viewIdRef.current === state.viewId) setTabsState(state);
+			if (viewIdRef.current === state.viewId) {
+				tabsStateRef.current = state;
+				setTabsState(state);
+			}
+			return true;
 		},
-		[hasNativeBrowser, sessionId],
+		[cloudAgentBrowser?.baseUrl, cloudAgentBrowser?.orgId, cloudAgentBrowser?.sessionId, cloudSession, hasNativeBrowser, sessionId, showGlobalToast],
 	);
 	const openLink = useCallback(
 		async (url: string) => {
-			if (!hasNativeBrowser || transientClosedRef.current) return;
-			let id = viewIdRef.current;
-			if (!id) {
-				const ensured = await window.ao!.browser.ensure(sessionId, false);
-				if (transientClosedRef.current) {
-					window.ao?.browser.destroy(ensured.viewId);
-					return;
-				}
-				id = ensured.viewId;
-				viewIdRef.current = id;
-				setViewId(id);
-				setNavState(ensured);
-			}
+			if (!hasNativeBrowser || lifecycleRef.current.sessionId !== sessionId) return;
+			const id = viewIdRef.current || (await ensureViewRef.current?.());
+			if (!id || viewIdRef.current !== id) return;
 			let tabs = tabsStateRef.current.tabs;
 			// The native tab host is authoritative. The renderer cache can lag after
 			// navigation/title updates, so refresh it before deciding whether this URL
@@ -1331,22 +1388,35 @@ export function useBrowserView({
 			try {
 				const next = await window.ao!.browser.getTabs(id);
 				tabs = next.tabs;
-				if (viewIdRef.current === id) setTabsState(next);
+				if (viewIdRef.current === id) {
+					tabsStateRef.current = next;
+					setTabsState(next);
+				}
 			} catch {
 				// Keep the last known tabs as a fallback if the native host is briefly
 				// unavailable; opening the link remains better than dropping the click.
 			}
-			if (transientClosedRef.current) return;
+			if (viewIdRef.current !== id) return;
 			// A link is the person's: it never selects or loads into an agent tab.
-			const existingTab = tabs.find((tab) => !tab.remote && !isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url));
+			const existingTab = tabs.find(
+				(tab) =>
+					!tab.remote &&
+					((!isBlankTabUrl(tab.url) && sameBrowserURL(tab.url, url)) ||
+						(isBlankTabUrl(tab.url) && Boolean(tab.pendingUrl) && sameBrowserURL(tab.pendingUrl!, url))),
+			);
 			if (existingTab) {
 				await selectTab(existingTab.id);
 				return;
 			}
 			const activeTab = tabs.find((tab) => tab.active);
-			if (activeTab && !activeTab.remote && isBlankTabUrl(activeTab.url)) {
+			if (activeTab && !activeTab.remote && !activeTab.blankPopup && isBlankTabUrl(activeTab.url) && !activeTab.pendingUrl && !activeTab.isLoading) {
 				const state = await window.ao!.browser.navigate({ viewId: id, url });
-				if (viewIdRef.current === state.viewId) setNavState(state);
+				if (
+					viewIdRef.current === state.viewId &&
+					(!tabsStateRef.current.activeTabId || tabsStateRef.current.activeTabId === activeTab.id)
+				) {
+					setNavState(state);
+				}
 				return;
 			}
 			await openTab(url);
@@ -1355,18 +1425,19 @@ export function useBrowserView({
 	);
 
 	const reopenClosedTab = useCallback(
-		async (tabId?: string) => {
+		async (tabId?: string): Promise<boolean> => {
 			const current = closedTabsBySession.get(sessionId) ?? [];
 			const entry = tabId ? current.find((tab) => tab.id === tabId) : current[0];
-			if (!entry) return;
+			if (!entry) return false;
 			updateClosedTabs((tabs) => tabs.filter((tab) => tab.id !== entry.id));
-			try {
-				await openTab(entry.url);
-			} catch {
-				// Restore the entry instead of losing it when tab creation fails.
+			const opened = await openTab(entry.url).catch(() => false);
+			if (!opened) {
+				// A session switch can cancel creation without throwing.
 				updateClosedTabs((tabs) => [entry, ...tabs.filter((tab) => tab.id !== entry.id)].slice(0, MAX_CLOSED_TABS));
 				showTabNotice("Couldn't reopen that tab");
+				return false;
 			}
+			return true;
 		},
 		[openTab, sessionId, showTabNotice, updateClosedTabs],
 	);
@@ -1407,6 +1478,7 @@ export function useBrowserView({
 	useEffect(() => {
 		const offState = window.ao?.browser.onAnnotationState((payload) => {
 			if (payload.viewId !== viewIdRef.current) return;
+			setAnnotationModeState(payload.enabled);
 			setAnnotationState({
 				count: payload.count,
 				screenshotCount: payload.screenshotCount,
@@ -1439,9 +1511,8 @@ export function useBrowserView({
 	);
 
 	// A Cloud session's localhost is its sandbox's, not this computer's. An
-	// address typed for it loads in the agent's browser tab, which drives the
-	// sandbox's Chromium; with that browser not up yet it opens here, and says so.
-	const cloudSession = Boolean(cloudAgentBrowser) && !sessionEnded;
+	// address typed for it, or with no page in front, loads in the sandbox's
+	// Chromium, never here.
 	const navigateFromAddress = useCallback(
 		async (url: string) => {
 			if (!hasNativeBrowser) return navigate(url);
@@ -1454,11 +1525,17 @@ export function useBrowserView({
 				if (expectedActiveTabId && tabsStateRef.current.activeTabId !== expectedActiveTabId) return;
 				const activeTab = tabs?.find((tab) => tab.active);
 				if (expectedActiveTabId && activeTab && activeTab.id !== expectedActiveTabId) return;
-				if (activeTab?.remote) return openTab(url);
+				if (activeTab?.remote) {
+					await openTab(url);
+					return;
+				}
 				return navigate(url);
 			}
-			if (!cloudSession || !hostLoopbackUrl(url)) return navigate(url);
-			if (!id) return navigate(url);
+			if (!cloudSession) return navigate(url);
+			if (!id) {
+				await openTab(undefined, { address: url });
+				return;
+			}
 			const expectedActiveTabId = tabsStateRef.current.activeTabId;
 			const tabs = (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs;
 			if (viewIdRef.current !== id) return;
@@ -1466,31 +1543,17 @@ export function useBrowserView({
 			const activeTab = tabs?.find((tab) => tab.active);
 			if (expectedActiveTabId && activeTab && activeTab.id !== expectedActiveTabId) return;
 			if (activeTab?.remote) return navigate(url);
-			const agentTab = tabs?.find((tab) => tab.remote);
+			const loopback = Boolean(hostLoopbackUrl(url));
+			if (activeTab && !isBlankTabUrl(activeTab.url) && !loopback) return navigate(url);
+			const agentTab = loopback ? tabs?.find((tab) => tab.remote) : undefined;
 			if (agentTab) {
 				await selectTab(agentTab.id);
 				if (viewIdRef.current !== id) return;
 				return navigate(url);
 			}
-			showTabNotice(appI18n.t("browser.localhostOnThisComputer"));
-			return navigate(url);
+			await openTab(undefined, { address: url });
 		},
-		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded, showTabNotice],
-	);
-
-	// A preview never lands in an agent tab: it goes to the person's preview
-	// tab (one on its origin or another preview's), else to a new tab.
-	const showPreview = useCallback(
-		async (url: string) => {
-			const id = viewIdRef.current;
-			const tabs = hasNativeBrowser && id ? (await window.ao!.browser.getTabs(id).catch(() => null))?.tabs : undefined;
-			if (!tabs?.find((tab) => tab.active)?.remote) return navigate(url, true);
-			const own = tabs.find((tab) => !tab.remote && (sameBrowserOrigin(tab.url, url) || tab.preview));
-			if (!own) return openTab(url, true);
-			await selectTab(own.id);
-			return navigate(url, true);
-		},
-		[hasNativeBrowser, navigate, openTab, selectTab],
+		[cloudSession, hasNativeBrowser, navigate, openTab, selectTab, sessionEnded],
 	);
 
 	// A remote or cloud session's agent browser (the host's or sandbox's
@@ -1610,23 +1673,42 @@ export function useBrowserView({
 		const sameLifecycle = previous?.sessionEnded === Boolean(sessionEnded);
 		if (sameLifecycle && previous?.revision === revision && previous.target === target && previous.origin === source) return;
 		if (sameLifecycle && revision !== null && previous?.revision === revision && previous.origin === source) return;
-		const consumed: PreviewTrigger = { revision, target, origin: source, sessionEnded: Boolean(sessionEnded) };
-		previewTriggerRef.current = consumed;
-		if (hasNativeBrowser) consumedPreviewTriggers.set(sessionId, consumed);
-		if (target) {
-			let cancelled = false;
-			const resolved = origin
-				? aoBridge.remotes.previewUrl(origin.hostId, origin.sessionId, target)
-				: Promise.resolve(target);
-			void resolved.then((url) => {
-				return cancelled ? undefined : showPreview(url);
-			}).catch((error) => console.warn("Unable to open browser preview", error));
-			return () => { cancelled = true; };
-		} else if ((revision !== null && revision > 0) || previous?.target) {
-			void clear();
+		// Only consume a preview when dispatching it. A switch during lookup
+		// must leave it available when the user returns to this session.
+		const consume = () => {
+			const consumed = { revision, target, origin: source, sessionEnded: Boolean(sessionEnded) };
+			previewTriggerRef.current = consumed;
+			if (hasNativeBrowser) consumedPreviewTriggers.set(sessionId, consumed);
+		};
+		if (!target) {
+			consume();
+			if ((revision !== null && revision > 0) || previous?.target) void clear();
+			return;
 		}
-		return undefined;
-	}, [clear, hasNativeBrowser, lifecycleSync.sessionEnded, lifecycleSync.sessionId, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUnavailable, previewUrl, sessionEnded, sessionId, showPreview, viewId, viewInstanceId]);
+		let cancelled = false;
+		const isCurrent = () => !cancelled && viewIdRef.current === viewId && viewInstanceIdRef.current === viewInstanceId;
+		const showPreview = async () => {
+			const url = origin ? await aoBridge.remotes.previewUrl(origin.hostId, origin.sessionId, target) : target;
+			if (!isCurrent()) return;
+			const tabs = hasNativeBrowser ? (await window.ao!.browser.getTabs(viewId).catch(() => null))?.tabs : undefined;
+			if (!isCurrent()) return;
+			// A preview belongs in the person's own tab, never an agent tab.
+			if (tabs?.find((tab) => tab.active)?.remote) {
+				const own = tabs.find((tab) => !tab.remote && (sameBrowserOrigin(tab.url, url) || tab.preview));
+				if (!own) {
+					consume();
+					await openTab(url, { preview: true });
+					return;
+				}
+				await selectTab(own.id);
+				if (!isCurrent()) return;
+			}
+			consume();
+			return navigate(url, true);
+		};
+		void showPreview().catch((error) => console.warn("Unable to open browser preview", error));
+		return () => { cancelled = true; };
+	}, [clear, hasNativeBrowser, lifecycleSync.sessionEnded, lifecycleSync.sessionId, navigate, openTab, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUnavailable, previewUrl, selectTab, sessionEnded, sessionId, viewId, viewInstanceId]);
 
 	const destroy = useCallback(() => {
 		const id = viewIdRef.current;
@@ -1661,6 +1743,7 @@ export function useBrowserView({
 	const modelFindState = stateBelongsToSession ? findState : EMPTY_FIND_STATE;
 	const modelFindOpenRequest = stateBelongsToSession ? findOpenRequest : 0;
 	const modelTabs = stateBelongsToSession ? tabs : (switchingTo?.tabsState.tabs ?? EMPTY_TABS);
+	const modelTabsLoaded = !hasNativeBrowser || (stateBelongsToSession ? tabsState : switchingTo?.tabsState)?.viewId === modelViewId && modelViewId !== "";
 	const modelActiveTabId = stateBelongsToSession ? tabsState.activeTabId : (switchingTo?.tabsState.activeTabId ?? "");
 	const modelTabNotice = stateBelongsToSession ? tabNotice : "";
 	const modelClosedTabs = stateBelongsToSession ? closedTabs : EMPTY_CLOSED_TABS;
@@ -1682,10 +1765,12 @@ export function useBrowserView({
 	return useMemo<BrowserViewModel>(
 		() => ({
 			viewId: modelViewId,
+			awaitingPage: hasNativeBrowser && drawnViewId !== modelViewId,
 			navState: modelNavState,
 			slotRef,
 			navigate,
 			navigateFromAddress,
+			cloudSession,
 			goBack,
 			goForward,
 			reload,
@@ -1695,6 +1780,7 @@ export function useBrowserView({
 			findInPage,
 			stopFindInPage,
 			tabs: modelTabs,
+			tabsLoaded: modelTabsLoaded,
 			activeTabId: modelActiveTabId,
 			tabNotice: modelTabNotice,
 			selectTab,
@@ -1719,8 +1805,8 @@ export function useBrowserView({
 			annotationAction,
 		}),
 		[
-			modelViewId, modelNavState, slotRef, navigate, navigateFromAddress, goBack, goForward, reload, stop, modelFindState,
-			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
+			modelViewId, hasNativeBrowser, drawnViewId, modelNavState, slotRef, navigate, navigateFromAddress, cloudSession, goBack, goForward, reload, stop, modelFindState,
+			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelTabsLoaded, modelActiveTabId, modelTabNotice, selectTab,
 			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
 			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,
 			modelAgentBrowserActivity, destroy, annotationMode, annotationState, setAnnotationMode, annotationAction,

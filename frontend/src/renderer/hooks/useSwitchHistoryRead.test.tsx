@@ -3,7 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { conversationQueryKey } from "./useConversation";
-import { useSwitchHistoryRead } from "./useSwitchHistoryRead";
+import { useHistoryReadHold, useSwitchHistoryRead } from "./useSwitchHistoryRead";
 import { workspaceQueryKey } from "./useWorkspaceQuery";
 
 const { reads, refreshes } = vi.hoisted(() => ({
@@ -32,8 +32,10 @@ vi.mock("./useConversation", async (importOriginal) => {
 			getNextPageParam: () => undefined,
 			retry: false,
 		}),
-		refreshLocalConversationOnce: (_queryClient: QueryClient, sessionId: string) => {
+		refreshLocalConversationOnce: (queryClient: QueryClient, sessionId: string) => {
 			if (activeRefreshes.has(sessionId)) return;
+			// As the real read does, it takes the stale mark off as it starts.
+			queryClient.getQueryCache().find({ queryKey: actual.conversationQueryKey(sessionId), exact: true })?.setState({ isInvalidated: false });
 			activeRefreshes.add(sessionId);
 			notify();
 			refreshes.set(sessionId, () => {
@@ -120,5 +122,83 @@ describe("useSwitchHistoryRead", () => {
 
 		act(() => refreshes.get("chat")?.());
 		expect(hook.result.current).toBe(false);
+	});
+});
+
+describe("useHistoryReadHold", () => {
+	async function staleCachedChat(sessionId: string) {
+		queryClient.setQueryData(conversationQueryKey(sessionId), { pages: [{}], pageParams: [undefined] });
+		await queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId), refetchType: "none" });
+	}
+
+	it("holds a chat that changed while closed until its catch-up lands, so its first frame is final", async () => {
+		await staleCachedChat("bot-home");
+
+		const hook = renderHook(() => useHistoryReadHold("bot-home", 500), { wrapper });
+		expect(refreshes.has("bot-home")).toBe(true);
+		expect(hook.result.current).toBe("blank");
+
+		act(() => refreshes.get("bot-home")?.());
+		expect(hook.result.current).toBe("none");
+	});
+
+	it("shows the loading state past the limit, and still waits for the read", async () => {
+		vi.useFakeTimers();
+		try {
+			await staleCachedChat("bot-home");
+			const hook = renderHook(() => useHistoryReadHold("bot-home", 500), { wrapper });
+			act(() => vi.advanceTimersByTime(500));
+			expect(hook.result.current).toBe("loading");
+
+			act(() => refreshes.get("bot-home")?.());
+			expect(hook.result.current).toBe("none");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not hold a chat whose cached copy is current", () => {
+		queryClient.setQueryData(conversationQueryKey("bot-home"), { pages: [{}], pageParams: [undefined] });
+
+		expect(renderHook(() => useHistoryReadHold("bot-home", 500), { wrapper }).result.current).toBe("none");
+		expect(refreshes.size).toBe(0);
+	});
+
+	it("never takes a shown chat off screen for a later read, but holds again after a switch away and back", async () => {
+		await staleCachedChat("bot-home");
+		const hook = renderHook(({ sessionId }) => useHistoryReadHold(sessionId, 500), { initialProps: { sessionId: "bot-home" as string | undefined }, wrapper });
+		act(() => refreshes.get("bot-home")?.());
+		expect(hook.result.current).toBe("none");
+
+		await act(async () => staleCachedChat("bot-home"));
+		hook.rerender({ sessionId: "bot-home" });
+		expect(hook.result.current).toBe("none");
+
+		queryClient.setQueryData(conversationQueryKey("other"), { pages: [{}], pageParams: [undefined] });
+		hook.rerender({ sessionId: "other" });
+		expect(hook.result.current).toBe("none");
+		await act(async () => staleCachedChat("bot-home"));
+		hook.rerender({ sessionId: "bot-home" });
+		expect(hook.result.current).toBe("blank");
+	});
+
+	it("catches up once more when an event lands during the held read, and only once", async () => {
+		await staleCachedChat("bot-home");
+		const hook = renderHook(() => useHistoryReadHold("bot-home", 500), { wrapper });
+		const missEvent = () => queryClient.invalidateQueries({ queryKey: conversationQueryKey("bot-home"), refetchType: "none" });
+
+		await act(missEvent);
+		act(() => refreshes.get("bot-home")?.());
+		expect(hook.result.current).toBe("blank");
+		expect(refreshes.has("bot-home")).toBe(true);
+
+		await act(missEvent);
+		act(() => refreshes.get("bot-home")?.());
+		expect(hook.result.current).toBe("none");
+		expect(refreshes.has("bot-home")).toBe(false);
+	});
+
+	it("holds nothing without a readable chat", () => {
+		expect(renderHook(() => useHistoryReadHold(undefined, 500), { wrapper }).result.current).toBe("none");
 	});
 });

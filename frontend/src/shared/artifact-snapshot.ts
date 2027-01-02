@@ -9,14 +9,14 @@
  * straight from the cache.
  */
 
-/** The snapshot's size in pixels: medium resolution, 16:9 like a gallery card, sharp at 2x. */
+/** The snapshot's size in pixels: medium resolution, 16:9, sharp at 2x. */
 export const ARTIFACT_SNAPSHOT_WIDTH = 640;
 export const ARTIFACT_SNAPSHOT_HEIGHT = 360;
 /**
  * The shapes a snapshot is rendered in, each the shape of the cards that show it, so none is
- * cropped: 16:9 for the Artifacts page's cards, 5:4 for the chat's and the Summary's tiles, whose
- * HTML page is laid out 1000 by 800, and 16:10 for Quick Details, the live preview's own 1000 by
- * 625. A page's height is its layout height when the shape needs one other than the live preview's own.
+ * cropped: 16:9 when a job names none, 5:4 for the chat's and the Summary's tiles, whose HTML
+ * page is laid out 1000 by 800, and 16:10 for the Artifacts page's cards, Quick Details and file
+ * hover cards, the live preview's own 1000 by 625. A page's height is its layout height when the shape needs one other than the live preview's own.
  */
 export const ARTIFACT_SNAPSHOT_SIZES = {
 	"16:9": { width: ARTIFACT_SNAPSHOT_WIDTH, height: ARTIFACT_SNAPSHOT_HEIGHT, pageHeight: undefined },
@@ -24,7 +24,7 @@ export const ARTIFACT_SNAPSHOT_SIZES = {
 	"16:10": { width: 640, height: 400, pageHeight: undefined },
 } as const satisfies Record<string, { width: number; height: number; pageHeight: number | undefined }>;
 export type ArtifactSnapshotSize = keyof typeof ARTIFACT_SNAPSHOT_SIZES;
-/** The shape of a job that names none: the Artifacts page's, whose cache files predate the others. */
+/** The shape of a job that names none, whose cache files predate the others. */
 export const DEFAULT_ARTIFACT_SNAPSHOT_SIZE: ArtifactSnapshotSize = "16:9";
 
 /** The pixel size, and page height, a snapshot is rendered at. */
@@ -40,7 +40,7 @@ export const ARTIFACT_SNAPSHOT_QUALITY = 0.8;
 /** A snapshot that failed is not tried again for this long; a card asks again once it has passed. */
 export const ARTIFACT_SNAPSHOT_RETRY_MS = 60_000;
 /** Bump when the rendering or encoding changes, so older snapshots are not reused. */
-export const ARTIFACT_SNAPSHOT_VERSION = 1;
+export const ARTIFACT_SNAPSHOT_VERSION = 3;
 /** The host id of this computer's own sessions. */
 export const LOCAL_SNAPSHOT_HOST = "local";
 /** The scheme main serves cached snapshots on: `ao-artifact-preview://cache/?…`. */
@@ -69,10 +69,12 @@ export type ArtifactSnapshotJob = {
 	styleTheme: string;
 	/** The shape the snapshot is rendered in; absent for 16:9. */
 	size?: ArtifactSnapshotSize;
+	/** The view of its own the artifact is drawn in, such as "sheet"; absent for the page or file it is. */
+	view?: string;
 };
 
-/** What names a snapshot: the file, its version, the theme and the shape. Its URLs are not part of it. */
-export type ArtifactSnapshotIdentity = Pick<ArtifactSnapshotJob, "hostId" | "cloud" | "sessionId" | "path" | "updatedAt" | "theme" | "styleTheme" | "size">;
+/** What names a snapshot: the file, its version, the theme, the shape and the view. Its URLs are not part of it. */
+export type ArtifactSnapshotIdentity = Pick<ArtifactSnapshotJob, "hostId" | "cloud" | "sessionId" | "path" | "updatedAt" | "theme" | "styleTheme" | "size" | "view">;
 
 const MAX_FIELD = 4_096;
 
@@ -105,6 +107,8 @@ export function parseArtifactSnapshotJob(value: unknown): ArtifactSnapshotJob | 
 	if (cloud !== undefined && (typeof cloud !== "object" || cloud === null || typeof (cloud as { orgId?: unknown }).orgId !== "string")) return undefined;
 	const size = isArtifactSnapshotSize(input.size) ? input.size : undefined;
 	if (input.size !== undefined && !size) return undefined;
+	const view = input.view;
+	if (view !== undefined && (typeof view !== "string" || view.length > MAX_FIELD)) return undefined;
 	return {
 		sessionId: input.sessionId as string,
 		path: input.path as string,
@@ -120,6 +124,7 @@ export function parseArtifactSnapshotJob(value: unknown): ArtifactSnapshotJob | 
 		theme: input.theme,
 		styleTheme: input.styleTheme as string,
 		size: size === DEFAULT_ARTIFACT_SNAPSHOT_SIZE ? undefined : size,
+		view: view || undefined,
 	};
 }
 
@@ -130,6 +135,7 @@ export function artifactSnapshotUrl(identity: ArtifactSnapshotIdentity): string 
 	if (identity.cloud) params.set("o", identity.cloud.orgId);
 	// A 16:9 snapshot's URL names no shape, as it did before there were others.
 	if (identity.size && identity.size !== DEFAULT_ARTIFACT_SNAPSHOT_SIZE) params.set("z", identity.size);
+	if (identity.view) params.set("w", identity.view);
 	return `${ARTIFACT_SNAPSHOT_SCHEME}://${SNAPSHOT_URL_HOST}/?${params}`;
 }
 
@@ -158,5 +164,6 @@ export function parseArtifactSnapshotUrl(value: string): ArtifactSnapshotIdentit
 		hostId: hostId || undefined,
 		cloud: orgId !== undefined ? { orgId } : undefined,
 		size: size === DEFAULT_ARTIFACT_SNAPSHOT_SIZE ? undefined : size,
+		view: field("w") || undefined,
 	};
 }

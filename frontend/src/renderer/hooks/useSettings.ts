@@ -8,19 +8,31 @@
 
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
-import { clientForHost } from "../lib/host-clients";
+import { useEffect } from "react";
+import { apiClient, apiErrorMessage, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
+import { getEventsConnectionState } from "../lib/events-connection";
+import { backgroundCIClient, clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
+import { setOrchestratorModeSnapshot } from "../lib/orchestrator-mode-snapshot";
 import { captureRendererEvent, type ArchiveOnMergeChangeSource } from "../lib/telemetry";
 import type { SessionMode } from "../types/workspace";
 
-/** `disabledModels` lists the models pickers leave out; empty or unset means every catalog model. */
-export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels">;
+/**
+ * `disabledModels` lists the models pickers leave out; empty or unset means every catalog model.
+ * `permissions` is the mode new sessions start in when nothing closer sets one.
+ * `defaultModel` and `defaultEffort` are what a session on the agent starts with when neither the
+ * composer nor the project role names one.
+ */
+export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disabledModels" | "permissions" | "defaultModel" | "defaultEffort">;
+
+/** The agent, model and effort a session without a project starts with; an empty agent keeps the last one used. */
+export type StandaloneDefault = Pick<components["schemas"]["StandaloneDefault"], "agent" | "model" | "effort">;
 
 export const settingsQueryKey = ["settings"] as const;
 
 export interface Settings {
 	harnessDefaults?: Record<string, HarnessDefault>;
+	standaloneDefault?: StandaloneDefault;
 	/** Applies to sessions created from now on; never to an existing one. */
 	defaultSessionMode: SessionMode;
 	/** Agents that can run in chat mode today. Empty means chat is unavailable. */
@@ -43,19 +55,25 @@ export interface Settings {
 	claudeInChrome?: "follow" | "on" | "off";
 	/** Orchestrator attribution beta: new sessions credit Orchestrator on commits and PRs. */
 	commitAttribution?: boolean;
+	moreArtifacts?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
+	/** Agents can run scripts in the Browser panel. Absent where the switch would do nothing. */
+	browserScripts?: boolean;
 	/** A worker session is archived once all its pull requests merge. */
 	archiveOnMerge?: boolean;
-	/** Developer mode: the design canvas. New chat sessions get its tools and the app shows the Canvas tab. */
-	canvas?: boolean;
-	/** The app shows bots. Off hides every bot surface; the daemon gates nothing on it. */
-	botsExperience?: boolean;
+	backgroundCi?: boolean;
+	/** The daemon's copy of the Notifications revamp switch. Absent on a daemon that predates it. */
+	notificationsRevamp?: boolean;
 	/** Which interface the app shows: V1 (projects) or V2 (bots). Absent on a daemon that predates V2. */
 	orchestratorMode?: "v1" | "v2";
+	/** Which V2 orchestrator messages notify. Absent on a daemon that predates it. */
+	orchestratorNotifications?: { needsYou: boolean; routines: boolean };
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
+	localOnly?: boolean;
+	localOnlyForced?: boolean;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -65,7 +83,10 @@ const settingsReadTimeoutMs = 10_000;
 // ("AO daemon is starting"); without a refetch the whole cloud offering stays
 // hidden until a manual reload. Poll like the workspace query so it self-heals
 // once the daemon is ready.
-const settingsRefetchInterval = 15_000;
+const settingsRefetchInterval = (query: Query<Settings>) => {
+	if (query.state.status === "error" || query.state.data === undefined) return 15_000;
+	return query.queryKey.length > 1 || getEventsConnectionState() !== "connected" ? 15_000 : 60_000;
+};
 
 export function settingsQueryOptions(hostId?: string) {
 	return {
@@ -82,10 +103,14 @@ export function settingsQueryOptions(hostId?: string) {
 			});
 			if (error) throw error;
 			// This computer's setting rides the daily ao.app.active heartbeat.
-			if (!hostId) setArchiveOnMergeSnapshot(data?.archiveOnMerge);
+			if (!hostId) {
+				setArchiveOnMergeSnapshot(data?.archiveOnMerge);
+				setOrchestratorModeSnapshot(data?.orchestratorMode);
+			}
 			return {
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
 				harnessDefaults: data?.harnessDefaults ?? {},
+				standaloneDefault: data?.standaloneDefault ?? {},
 				chatHarnesses: data?.chatHarnesses ?? [],
 				client: data?.client ?? "",
 				// Offering gates fail closed for cloud and open for local, so a daemon
@@ -102,19 +127,24 @@ export function settingsQueryOptions(hostId?: string) {
 				claudeInChrome: data?.claudeInChrome ?? "follow",
 				// A daemon that predates the beta never adds attribution.
 				commitAttribution: data?.commitAttribution ?? false,
+				moreArtifacts: data?.moreArtifacts ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
+				browserScripts: data?.browserScripts ?? undefined,
 				// Absent on a daemon that predates the setting, which hides the row.
 				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
-				canvas: data?.canvas,
-				// A daemon that predates bots has none to show.
-				botsExperience: data?.botsExperience ?? false,
+				backgroundCi: data?.backgroundCi,
+				// Absent on a daemon that predates it, which has nothing to sync.
+				notificationsRevamp: data?.notificationsRevamp,
 				// Absent on a daemon that predates V2, which keeps the switch hidden.
 				orchestratorMode: data?.orchestratorMode,
+				orchestratorNotifications: data?.orchestratorNotifications,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
+				localOnly: data?.localOnly,
+				localOnlyForced: data?.localOnlyForced,
 			};
 		},
 	};
@@ -151,10 +181,21 @@ export function useSettings(hostId?: string, enabled = true) {
 }
 
 /**
- * Drives the local settings poll from one place. Mounted once by the shell; it
+ * Drives the local settings poll from one place. Mounted once at the root; it
  * never re-renders its host (notifyOnChangeProps: []), it only keeps the timer.
  */
 export function useSettingsPolling() {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		// A read from before the daemon's address was known waits out its retries, up to 16 s: read again once it is.
+		const readNow = (addressChanged: boolean) => {
+			const state = queryClient.getQueryState(settingsQueryKey);
+			if (!hasTrustedApiBaseUrl() || !state || state.data !== undefined || (!addressChanged && state.fetchFailureCount === 0)) return;
+			void queryClient.cancelQueries({ queryKey: settingsQueryKey, exact: true }).then(() => queryClient.refetchQueries({ queryKey: settingsQueryKey, exact: true }));
+		};
+		readNow(false);
+		return subscribeApiBaseUrl(() => readNow(true));
+	}, [queryClient]);
 	useQuery({ ...settingsQueryOptions(), refetchInterval: settingsRefetchInterval, notifyOnChangeProps: [] });
 }
 
@@ -180,14 +221,14 @@ export function useUpdateSessionInterface() {
 	};
 }
 
-/** Saves which models one harness offers without replacing other harnesses' entries. */
+/** Saves one harness's preferences; a field left out keeps its saved value. */
 export function useUpdateHarnessDefault(hostId?: string) {
 	const queryClient = useQueryClient();
 	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
-		mutationFn: async ({ agentId, disabledModels }: { agentId: string; disabledModels: string[] }) => {
+		mutationFn: async ({ agentId, ...body }: { agentId: string } & components["schemas"]["UpdateHarnessDefaultRequest"]) => {
 			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PATCH("/api/v1/settings/harness-defaults/{agent}", {
-				params: { path: { agent: agentId } }, body: { disabledModels },
+				params: { path: { agent: agentId } }, body,
 			});
 			if (error) throw error;
 			return data;
@@ -197,7 +238,25 @@ export function useUpdateHarnessDefault(hostId?: string) {
 			await queryClient.invalidateQueries({ queryKey: key, exact: true });
 		},
 	});
-	return { update: mutation.mutateAsync, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+	return { update: mutation.mutateAsync, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
+}
+
+/** Saves the default agent, model and effort for sessions without a project. */
+export function useUpdateStandaloneDefault(hostId?: string) {
+	const queryClient = useQueryClient();
+	const key = hostId ? ["settings", hostId] : settingsQueryKey;
+	const mutation = useMutation({
+		mutationFn: async (body: { agent: string; model?: string; effort?: string }) => {
+			const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/settings/standalone-default", { body });
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: async (data) => {
+			queryClient.setQueryData<Settings>(key, (current) => current ? { ...current, standaloneDefault: data?.standaloneDefault ?? {} } : current);
+			await queryClient.invalidateQueries({ queryKey: key, exact: true });
+		},
+	});
+	return { update: mutation.mutateAsync, pending: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export function useUpdateVersionRefresh() {
@@ -284,12 +343,11 @@ export function useUpdateCommitAttribution() {
 	};
 }
 
-/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
-export function useUpdateSkillSharing() {
+function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts" | "/api/v1/settings/more-artifacts") {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/skill-sharing", {
+			const { data, error } = await apiClient.PATCH(path, {
 				body: { enabled },
 			});
 			if (error) throw error;
@@ -305,6 +363,15 @@ export function useUpdateSkillSharing() {
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
 }
+
+/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
+export const useUpdateSkillSharing = () => useSettingSwitch("/api/v1/settings/skill-sharing");
+
+/** Switches agents' browser scripts, from the next browser command. */
+export const useUpdateBrowserScripts = () => useSettingSwitch("/api/v1/settings/browser-scripts");
+
+/** Switches the More Artifacts preview. Sessions started afterwards are told how to write slides. */
+export const useUpdateMoreArtifacts = () => useSettingSwitch("/api/v1/settings/more-artifacts");
 
 /** Switches archiving worker sessions once all their pull requests merge; a
  * saved change is reported with where it was made. */
@@ -332,26 +399,20 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 	};
 }
 
-/** Switches the design canvas (Developer mode). Sessions already running keep the tools they started with. */
-export function useUpdateCanvas() {
+export function useUpdateBackgroundCI(hostId?: string) {
 	const queryClient = useQueryClient();
+	const key = hostId ? ["settings", hostId] : settingsQueryKey;
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/canvas", {
+			const { data, error } = await backgroundCIClient(hostId).PATCH("/api/v1/settings/background-ci", {
 				body: { enabled },
 			});
 			if (error) throw error;
 			return data;
 		},
-		// The daemon is the source of truth: refetch instead of assuming the write.
-		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: key, exact: true }),
 	});
-
-	return {
-		update: (enabled: boolean) => mutation.mutate(enabled),
-		saving: mutation.isPending,
-		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
-	};
+	return { update: mutation.mutate, saving: mutation.isPending, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
 
 export type ClaudeInChromeMode = components["schemas"]["ControllersUpdateClaudeInChromeRequest"]["mode"];
