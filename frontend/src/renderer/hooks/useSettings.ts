@@ -385,7 +385,6 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 			if (error) throw error;
 			return data;
 		},
-		// Not awaited: the notice closes on the save, not on the refetch.
 		onSuccess: (_data, enabled) => {
 			void captureRendererEvent("ao.sessions.archive_on_merge_changed", { enabled, source });
 			void queryClient.invalidateQueries({ queryKey: settingsQueryKey });
@@ -393,7 +392,7 @@ export function useUpdateArchiveOnMerge(source: ArchiveOnMergeChangeSource) {
 	});
 
 	return {
-		update: (enabled: boolean, options?: { onSuccess?: () => void }) => mutation.mutate(enabled, options),
+		update: (enabled: boolean) => mutation.mutate(enabled),
 		saving: mutation.isPending,
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};

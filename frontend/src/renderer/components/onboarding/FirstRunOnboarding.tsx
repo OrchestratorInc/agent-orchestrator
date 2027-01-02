@@ -202,7 +202,6 @@ export function FirstRunOnboarding({ shellReady = true }: {
 	// landing can tell whether it added any (null: never opened).
 	const projectsBeforeImport = useRef<number | null>(null);
 	const setOnboardingOpen = useUiStore((state) => state.setFirstRunOnboardingOpen);
-	const markArchiveOnMergeNoticeSeen = useUiStore((state) => state.markArchiveOnMergeNoticeSeen);
 	useEffect(() => {
 		setOnboardingOpen(open);
 		return () => setOnboardingOpen(false);
@@ -340,8 +339,6 @@ export function FirstRunOnboarding({ shellReady = true }: {
 				if (!skipped) saveProjectDefaults({});
 				setOpen(false);
 				markSeen();
-				// A new install starts with archive on merge; the change notice is for existing users.
-				markArchiveOnMergeNoticeSeen();
 				if (replaySimulated.current) {
 					replaySimulated.current = false;
 					setFreshMachineSim(false);

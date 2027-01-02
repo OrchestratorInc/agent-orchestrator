@@ -36,7 +36,7 @@ export function OrchestratorV2IntroHost() {
 	const leaveSettings = useLeaveSettingsForOrchestrator();
 
 	const offerDue = useUiStore((state) =>
-		state.firstRunOnboardingSettled && !state.firstRunOnboardingOpen && state.archiveOnMergeNoticeSeen && state.settingsModal === null)
+		state.firstRunOnboardingSettled && !state.firstRunOnboardingOpen && state.settingsModal === null)
 		&& mode === "v1" && !seen && openedFrom === null && !usesPreviewWorkspaceData && !skipIntroScreens;
 	useEffect(() => {
 		if (!offerDue) return;

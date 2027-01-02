@@ -30,7 +30,6 @@ function launch() {
 		orchestratorV2Intro: null,
 		firstRunOnboardingSettled: true,
 		firstRunOnboardingOpen: false,
-		archiveOnMergeNoticeSeen: true,
 		settingsModal: null,
 	});
 	return render(
@@ -139,17 +138,16 @@ describe("OrchestratorV2IntroHost", () => {
 		expect(daemon.patch).toHaveBeenCalledExactlyOnceWith("/api/v1/settings/orchestrator-mode", { body: { mode: "v1" } });
 	});
 
-	it("waits for first-run setup, the archive notice, Settings and any open dialog", async () => {
+	it("waits for first-run setup, Settings and any open dialog", async () => {
 		launch();
-		act(() => useUiStore.setState({ firstRunOnboardingSettled: false, archiveOnMergeNoticeSeen: false }));
+		act(() => useUiStore.setState({ firstRunOnboardingSettled: false }));
 		await findToggle();
 		await pastTheOffer();
-		act(() => useUiStore.setState({ firstRunOnboardingSettled: true }));
-		await pastTheOffer();
+		expect(useUiStore.getState().orchestratorV2Intro).toBeNull();
 		const other = document.body.appendChild(document.createElement("div"));
 		other.setAttribute("role", "dialog");
 		other.dataset.state = "open";
-		act(() => useUiStore.setState({ archiveOnMergeNoticeSeen: true }));
+		act(() => useUiStore.setState({ firstRunOnboardingSettled: true }));
 		await pastTheOffer();
 		expect(useUiStore.getState().orchestratorV2Intro).toBeNull();
 		other.remove();

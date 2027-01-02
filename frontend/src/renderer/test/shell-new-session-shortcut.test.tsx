@@ -461,7 +461,6 @@ vi.mock("../lib/shell-context", () => ({
 // First-run onboarding and the funnel after it load their own queries;
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
-vi.mock("../components/ArchiveOnMergeNotice", () => ({ ArchiveOnMergeNotice: () => null }));
 vi.mock("../components/projectbots/OrchestratorV2IntroHost", () => ({ OrchestratorV2IntroHost: () => null }));
 vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
@@ -876,17 +875,6 @@ describe("shell workspace startup", () => {
 			expect(screen.getByTestId("harness-update-notice")).toHaveAttribute("data-enabled", "true");
 		} finally {
 			vi.useRealTimers();
-		}
-	});
-
-	it("keeps the harness update notice mounted while a one-time notice modal is open so in-flight update state is preserved", async () => {
-		useUiStore.setState({ archiveOnMergeNoticeOpen: true });
-		try {
-			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
-			await renderShell();
-			expect(screen.getByTestId("harness-update-notice")).toBeInTheDocument();
-		} finally {
-			useUiStore.setState({ archiveOnMergeNoticeOpen: false });
 		}
 	});
 

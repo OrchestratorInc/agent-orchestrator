@@ -34,7 +34,6 @@
 	"no-arbitrary-values": {
 		"src/renderer/artifact-snapshot-main.tsx": 1,
 		"src/renderer/components/AccountBadge.tsx": 4,
-		"src/renderer/components/ArchiveOnMergeNotice.tsx": 13,
 		"src/renderer/components/ArtifactActionsMenu.tsx": 1,
 		"src/renderer/components/ArtifactGalleryCard.tsx": 7,
 		"src/renderer/components/ArtifactHistory.tsx": 1,
@@ -348,7 +347,6 @@
 		"src/renderer/routes/_shell.tsx": 2
 	},
 	"no-restyle": {
-		"src/renderer/components/ArchiveOnMergeNotice.tsx": 1,
 		"src/renderer/components/ArtifactActionsMenu.tsx": 14,
 		"src/renderer/components/ArtifactGalleryCard.tsx": 9,
 		"src/renderer/components/ArtifactHistory.tsx": 4,
@@ -556,7 +554,6 @@
 		"src/renderer/hooks/useSessionInterfaceSwitch.tsx": 2
 	},
 	"require-static-classes": {
-		"src/renderer/components/ArchiveOnMergeNotice.tsx": 1,
 		"src/renderer/components/ArtifactActionsMenu.tsx": 3,
 		"src/renderer/components/ArtifactPreviewModal.tsx": 1,
 		"src/renderer/components/AutomationsView.tsx": 3,

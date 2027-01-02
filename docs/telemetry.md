@@ -560,9 +560,8 @@ Orchestrator.inc sends structured events in a few broad categories:
 - Whether worker sessions are archived once all their pull requests merge: a
   boolean `archive_on_merge` on the daily `ao.app.active` heartbeat once the
   app has read the setting, and `ao.sessions.archive_on_merge_changed`
-  (`enabled` boolean and `source`: `notice_modal` or `settings`) when you
-  choose in the one-time notice or change it in Settings. Never a session,
-  project, or path
+  (`enabled` boolean and `source`: `settings`) when you change it in Settings.
+  Never a session, project, or path
 - Whether the app shows Orchestrator V1 or V2: `orchestrator_mode` (`v1` or
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
   setting, or the value this app last read when the daemon has not answered
