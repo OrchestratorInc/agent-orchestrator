@@ -26,6 +26,7 @@ being listed in the contract layer does not make their prose drift-proof.
 | [docs/README.md](README.md)                                 | Index of the repository's architecture and reference docs.                   |
 | [docs/architecture.md](architecture.md)                     | Backend mental model, lifecycle, persistence/CDC, status derivation.         |
 | [docs/backend-code-structure.md](backend-code-structure.md) | Package ownership rules for the Go backend.                                  |
+| [docs/state-machines/](state-machines/README.md)            | State machine inventory ranked by risk, and TLA+ models with their results.  |
 | [docs/development.md](development.md)                       | Prerequisites, build, test, and troubleshooting for local development.       |
 | [docs/STATUS.md](STATUS.md)                                 | What ships on `main` today and what is in flight.                            |
 | [docs/documentation-coverage.md](documentation-coverage.md) | Public-manual coverage, release baseline, and unverified hands-on paths.     |
