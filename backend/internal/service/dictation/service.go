@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -162,6 +163,12 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 		b.buf = append(b.buf[:0], b.buf[len(b.buf)-b.max:]...)
 	}
 	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(bytes.TrimSpace(b.buf))
 }
 
 func (b *tailBuffer) lastLine() string {
@@ -589,13 +596,7 @@ func (s *Service) ensureWorker(m modelSpec) error {
 			}
 		}
 		if waitErr := cmd.Wait(); waitErr != nil && workerCtx.Err() == nil {
-			if msg := stderr.lastLine(); msg != "" {
-				select {
-				case w.events <- Event{Type: "error", Message: msg}:
-				case <-workerCtx.Done():
-				default:
-				}
-			}
+			slog.Warn("dictation engine stopped unexpectedly", "model", m.id, "err", waitErr, "stderr", stderr.String())
 		}
 		s.mu.Lock()
 		if s.worker == w {

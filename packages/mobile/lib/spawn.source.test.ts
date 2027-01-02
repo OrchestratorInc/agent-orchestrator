@@ -87,7 +87,7 @@ describe("spawn composer", () => {
 	});
 
 	it("keeps Start task disabled while a stopped dictation waits for its final result", () => {
-		// stop() is asynchronous: the hook stays in recording until onFinal runs.
+		// stop() is asynchronous: the hook does not go idle until onFinal runs.
 		const finish = voiceInput.slice(voiceInput.indexOf("const finish = useCallback"), voiceInput.indexOf("const pressIn = useCallback"));
 		expect(finish).toContain('if (current !== "recording") return;');
 		expect(finish).toContain("device.stop();");

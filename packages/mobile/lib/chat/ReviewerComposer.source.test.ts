@@ -41,7 +41,7 @@ describe("reviewer attachment composer", () => {
 	// must be too.
 	it("disables dictation while it cannot take text", () => {
 		expect(source).toContain("disabled={stopped || submitting}");
-		expect(readFileSync(new URL("../voice/MicKey.tsx", import.meta.url), "utf8")).toContain("(disabledByOwner && !live)");
+		expect(readFileSync(new URL("../voice/MicKey.tsx", import.meta.url), "utf8")).toContain("(disabledByOwner && !live && !transcribing)");
 	});
 
 	it("rides the keyboard like the session composer", () => {

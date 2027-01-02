@@ -16,7 +16,7 @@ vi.mock("react-native", () => ({
 	Linking: { openSettings: fixtures.openSettings },
 }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn() } }));
-vi.mock("./deviceProvider", () => ({ getDeviceVoiceProvider: () => { throw new Error("tests inject a provider"); } }));
+vi.mock("./desktopProvider", () => ({ getVoiceProvider: () => { throw new Error("tests inject a provider"); } }));
 
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import type { VoiceCallbacks, VoiceMode, VoiceProvider } from "./types";
@@ -69,6 +69,50 @@ it("latches hands-free dictation on one activation and finishes it on the next",
 	act(() => started[0].callbacks.onFinal("ship it"));
 	expect(onTranscript).toHaveBeenCalledWith("ship it");
 	expect(voice.current.state).toBe("idle");
+});
+
+it("follows a paired desktop that appears or leaves, but not mid-recording", async () => {
+	const { provider, started } = fakeProvider();
+	let available = false;
+	const listeners = new Set<() => void>();
+	provider.available = () => available;
+	provider.onAvailabilityChange = (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+	const change = (next: boolean) => act(() => { available = next; for (const listener of [...listeners]) listener(); });
+	const voice = mount(provider);
+	expect(voice.current.state).toBe("unavailable");
+	change(true);
+	expect(voice.current.state).toBe("idle");
+
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[0].callbacks.onReady());
+	change(false);
+	expect(voice.current.state).toBe("recording");
+	act(() => started[0].callbacks.onFinal("done"));
+	expect(voice.current.state).toBe("unavailable");
+});
+
+it("opens Settings on the next tap when permission is refused after starting", async () => {
+	const { provider, started } = fakeProvider();
+	const voice = mount(provider);
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[0].callbacks.onDenied());
+	expect(voice.current.state).toBe("denied");
+	expect(voice.current.error).toBe(DENIED_MESSAGE);
+	vi.mocked(provider.checkPermission).mockResolvedValue(false);
+	await act(async () => voice.current.toggleLatched());
+	expect(fixtures.openSettings).toHaveBeenCalledOnce();
+	expect(started).toHaveLength(1);
+
+	vi.mocked(provider.checkPermission).mockResolvedValue(true);
+	await act(async () => { voice.current.pressIn(); voice.current.pressOut(); });
+	expect(voice.current.state).toBe("idle");
+	expect(started).toHaveLength(1);
+
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[1].callbacks.onDenied());
+	await act(async () => voice.current.toggleLatched());
+	expect(started).toHaveLength(3);
+	expect(fixtures.openSettings).toHaveBeenCalledOnce();
 });
 
 // The key taps for every press, so the double tap that latches must not tap
@@ -172,14 +216,14 @@ describe("when microphone access is off", () => {
 		const voice = mount(provider);
 		await act(async () => voice.current.toggleLatched());
 
-		act(() => voice.current.toggleLatched());
+		await act(async () => voice.current.toggleLatched());
 		expect(fixtures.openSettings).toHaveBeenCalledOnce();
 		expect(provider.requestPermission).toHaveBeenCalledOnce();
 		// The notice is gone while the user is off in Settings.
 		expect(voice.current.error).toBeNull();
 
 		// The older hold gesture goes to Settings too, and its release changes nothing.
-		act(() => voice.current.pressIn());
+		await act(async () => voice.current.pressIn());
 		act(() => voice.current.pressOut());
 		expect(fixtures.openSettings).toHaveBeenCalledTimes(2);
 		expect(voice.current.state).toBe("denied");
@@ -190,7 +234,7 @@ describe("when microphone access is off", () => {
 		const { provider, started } = deniedProvider();
 		const voice = mount(provider);
 		await act(async () => voice.current.toggleLatched());
-		act(() => voice.current.toggleLatched());
+		await act(async () => voice.current.toggleLatched());
 
 		vi.mocked(provider.checkPermission).mockResolvedValue(true);
 		vi.mocked(provider.requestPermission).mockResolvedValue(true);
@@ -227,7 +271,7 @@ describe("when microphone access is off", () => {
 		expect(provider.checkPermission).toHaveBeenCalledOnce();
 		expect(voice.current.error).toBeNull();
 
-		act(() => voice.current.toggleLatched());
+		await act(async () => voice.current.toggleLatched());
 		await leaveAndReturn();
 		expect(voice.current.state).toBe("denied");
 		expect(voice.current.error).toBe(DENIED_MESSAGE);
@@ -248,6 +292,20 @@ describe("when microphone access is off", () => {
 		fixtures.openSettings.mockRejectedValueOnce(new Error("no settings"));
 		await act(async () => { voice.current.toggleLatched(); await Promise.resolve(); });
 		expect(voice.current.error).toBe(DENIED_MESSAGE);
+	});
+
+	it("does not start recording when access is confirmed after the app went to the background", async () => {
+		const { provider, started } = deniedProvider();
+		const voice = mount(provider);
+		await act(async () => voice.current.toggleLatched());
+		let confirm = (_granted: boolean) => {};
+		vi.mocked(provider.checkPermission).mockReturnValueOnce(new Promise((resolve) => { confirm = resolve; }));
+		act(() => voice.current.toggleLatched());
+		act(() => { for (const listener of [...fixtures.appState]) listener("background"); });
+		await act(async () => confirm(true));
+		expect(started).toHaveLength(0);
+		expect(provider.requestPermission).toHaveBeenCalledOnce();
+		expect(voice.current.state).toBe("denied");
 	});
 
 	it("leaves a granted mic alone when the app comes back", async () => {
@@ -300,6 +358,53 @@ it("releases the screen when the app leaves the foreground mid-dictation", async
 	act(() => { for (const listener of [...fixtures.appState]) listener("background"); });
 	expect(provider.abort).toHaveBeenCalledOnce();
 	expect(deactivateKeepAwake).toHaveBeenCalledExactlyOnceWith("dictation");
+});
+
+it("shows a stopped recording as transcribing until its text lands, and drops it on leaving the app", async () => {
+	const { provider, started } = fakeProvider();
+	const onTranscript = vi.fn();
+	const voice = mount(provider, onTranscript);
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[0].callbacks.onReady());
+	act(() => voice.current.toggleLatched());
+	act(() => started[0].callbacks.onTranscribing?.());
+	expect(voice.current.state).toBe("transcribing");
+	act(() => { voice.current.toggleLatched(); voice.current.pressIn(); voice.current.pressOut(); });
+	expect(voice.current.state).toBe("transcribing");
+	expect(started).toHaveLength(1);
+	expect(provider.abort).not.toHaveBeenCalled();
+	expect(deactivateKeepAwake).not.toHaveBeenCalled();
+	act(() => started[0].callbacks.onFinal("ship it"));
+	expect(onTranscript).toHaveBeenCalledExactlyOnceWith("ship it");
+	expect(voice.current.state).toBe("idle");
+
+	await act(async () => voice.current.toggleLatched());
+	act(() => started[1].callbacks.onReady());
+	act(() => started[1].callbacks.onTranscribing?.());
+	act(() => { for (const listener of [...fixtures.appState]) listener("background"); });
+	expect(provider.abort).toHaveBeenCalledOnce();
+	expect(voice.current.state).toBe("idle");
+});
+
+it("cancels a transcription on a tap, but not on the second half of a double tap", async () => {
+	vi.useFakeTimers();
+	try {
+		const { provider, started } = fakeProvider();
+		const voice = mount(provider);
+		await act(async () => voice.current.toggleLatched());
+		act(() => started[0].callbacks.onReady());
+		act(() => voice.current.toggleLatched());
+		act(() => started[0].callbacks.onTranscribing?.());
+		act(() => { vi.advanceTimersByTime(299); voice.current.toggleLatched(); });
+		expect(voice.current.state).toBe("transcribing");
+		act(() => { vi.advanceTimersByTime(1); voice.current.toggleLatched(); });
+		expect(provider.abort).toHaveBeenCalledOnce();
+		expect(voice.current.state).toBe("idle");
+		await act(async () => voice.current.toggleLatched());
+		expect(started).toHaveLength(2);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 it("releases the screen when the composer unmounts mid-dictation", async () => {

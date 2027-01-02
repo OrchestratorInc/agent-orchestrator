@@ -2,12 +2,48 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, type ServerConfig } from "../config";
 import { request } from "../request";
-import { getSharedDictationLanguage, setSharedDictationLanguage } from "./deviceProvider";
+import { getDictationLanguage, getSharedDictationLanguage, setSharedDictationLanguage } from "./deviceProvider";
 
 const LANGUAGE_CACHE_KEY = "ao.dictation.language";
 let syncVersion = 0;
 let activeHost: string | undefined;
 let pendingSave = 0;
+let desktop: { cfg: ServerConfig | null; status: RemoteDictationStatus | null } = { cfg: null, status: null };
+const desktopListeners = new Set<() => void>();
+
+// Phones and speech models name some languages differently.
+const LANGUAGE_ALIASES: Record<string, string> = { nb: "no", fil: "tl", cmn: "zh", iw: "he", jv: "jw" };
+
+function baseLanguage(tag: string): string {
+	const base = tag.toLowerCase().split(/[-_]/)[0];
+	return LANGUAGE_ALIASES[base] ?? base;
+}
+
+export function desktopEngineReady(status: RemoteDictationStatus | null, language = getDictationLanguage()): boolean {
+	const model = status?.models.find((m) => m.id === status.selected);
+	if (!model?.installed || model.id === "native-macos") return false;
+	return !model.languages?.length || model.languages.some((supported) => baseLanguage(supported) === baseLanguage(language));
+}
+
+export function getDesktopDictationTarget(): ServerConfig | null {
+	return desktopEngineReady(desktop.status) ? desktop.cfg : null;
+}
+
+export function getDesktopDictationStatus(): RemoteDictationStatus | null {
+	return desktop.status;
+}
+
+export function subscribeDesktopDictation(listener: () => void): () => void {
+	desktopListeners.add(listener);
+	return () => {
+		desktopListeners.delete(listener);
+	};
+}
+
+function setDesktop(cfg: ServerConfig | null, status: RemoteDictationStatus | null): void {
+	desktop = { cfg, status };
+	for (const listener of desktopListeners) listener();
+}
 
 function hostKey(cfg: ServerConfig | null, owner?: string): string | undefined {
 	return owner || cfg?.hostId || cfg?.host;
@@ -94,12 +130,14 @@ export async function saveDictationLanguage(cfg: ServerConfig | null, language: 
 	try {
 		const local = normalizePreference(language);
 		setSharedDictationLanguage(local);
+		setDesktop(desktop.cfg, desktop.status);
 		await saveCachedDictationLanguage(local, host);
 		if (!cfg?.host || version !== syncVersion) return null;
 		const status = await postDictationLanguage(cfg, local ?? "");
 		if (version !== syncVersion) return null;
 		const synced = typeof status.language === "string" ? normalizePreference(status.language) : local;
 		setSharedDictationLanguage(synced);
+		setDesktop(cfg, status);
 		await saveCachedDictationLanguage(synced, host);
 		return version === syncVersion ? status : null;
 	} finally {
@@ -133,6 +171,7 @@ export async function syncSharedDictationLanguage(cfg: ServerConfig | null, owne
 	status: RemoteDictationStatus | null;
 }> {
 	const host = hostKey(cfg, owner);
+	if (cfg !== desktop.cfg) setDesktop(cfg, null);
 	if (host !== activeHost) {
 		activeHost = host;
 		syncVersion++;
@@ -148,10 +187,12 @@ export async function syncSharedDictationLanguage(cfg: ServerConfig | null, owne
 		const remote = normalizePreference(status.language);
 		if (remote !== null || status.languageConfigured) {
 			setSharedDictationLanguage(remote);
+			setDesktop(cfg, status);
 			await saveCachedDictationLanguage(remote, host);
 			return { language: getSharedDictationLanguage(), status };
 		}
 	}
 	setSharedDictationLanguage(cached);
+	setDesktop(cfg, status);
 	return { language: cached, status };
 }

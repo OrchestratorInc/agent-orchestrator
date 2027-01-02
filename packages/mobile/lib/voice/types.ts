@@ -1,7 +1,7 @@
 // The seam between the mic UI and whatever actually turns speech into text.
 //
-// Only an on-device recogniser ships today (see `deviceProvider.ts`), but the
-// interface is deliberately shaped so a cloud provider — Wispr Flow, Deepgram —
+// The phone recogniser (`deviceProvider.ts`) and the paired desktop's engine
+// (`desktopProvider.ts`) ship today. The interface is shaped so a cloud provider — Wispr Flow, Deepgram —
 // is an additive file rather than a rewrite. The mic is always the phone's and
 // never the harness's — see the note in `app/session/[id].tsx` for why.
 
@@ -9,9 +9,8 @@ export type VoiceState =
 	| "idle"
 	| "starting"
 	| "recording"
-	// Audio captured, text not back yet. Unreachable for the on-device provider
-	// (which streams), but present from day one so a later batch/cloud provider —
-	// which does have a gap between release and text — needs no UI change.
+	// Audio captured, text not back yet. Only a desktop recording gets here;
+	// the phone recogniser streams and stays in `recording` until it settles.
 	| "transcribing"
 	| "denied"
 	| "unavailable";
@@ -42,10 +41,14 @@ export type VoiceCallbacks = {
 	onReady(): void;
 	/** Live, not-yet-final text. A batch provider simply never calls this. */
 	onPartial(text: string): void;
+	/** Recording has stopped and the finished transcript is still on its way. */
+	onTranscribing?(): void;
 	/** The finished transcript. Called at most once per `start`. */
 	onFinal(text: string): void;
 	/** Human-readable failure. The provider is back to idle once this fires. */
 	onError(message: string): void;
+	/** Permission was refused after `start`. The provider is back to idle once this fires. */
+	onDenied(): void;
 	/**
 	 * How loud the input is right now, 0 (silence) to 1, a few times a second
 	 * while capturing. Drives the composer's waveform; a provider without a
@@ -55,9 +58,11 @@ export type VoiceCallbacks = {
 };
 
 export interface VoiceProvider {
-	readonly id: "device" | "cloud";
+	readonly id: "device" | "desktop" | "cloud";
 	/** False when this device/build can't transcribe at all — the mic key hides. */
 	available(): boolean;
+	/** Reports that `available()` or the needed permission may have changed; returns the unsubscribe. */
+	onAvailabilityChange?(listener: () => void): () => void;
 	/** Resolved recognition locale, or null before it has been determined. */
 	language(): string | null;
 	/** Prompts on first call. Resolves false if the user declined. */

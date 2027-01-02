@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { AppState, Linking } from "react-native";
 import { haptics } from "../haptics";
-import { getDeviceVoiceProvider } from "./deviceProvider";
+import { getVoiceProvider } from "./desktopProvider";
 import type { VoiceMode, VoiceProvider, VoiceState } from "./types";
 
 // Dictation, decoupled from any screen. Owns permission, the recording
@@ -27,6 +27,10 @@ const RESTART_DELAY_MS = 120;
 export const DENIED_NOTICE_MS = 5000;
 export const DENIED_MESSAGE = "Microphone access is off. Tap the mic to turn it on in Settings.";
 
+function inProgress(state: VoiceState): boolean {
+	return state === "starting" || state === "recording" || state === "transcribing";
+}
+
 export type UseVoiceInput = {
 	state: VoiceState;
 	/** Which gesture started the current recording. */
@@ -38,14 +42,15 @@ export type UseVoiceInput = {
 	 * notice also clears itself after `DENIED_NOTICE_MS`.
 	 */
 	error: string | null;
-	/** Finger down on the mic key. While denied, opens Settings instead. */
+	/** Finger down on the mic key. While permission is still denied, opens Settings instead. */
 	pressIn(): void;
 	/** Finger up off the mic key. */
 	pressOut(): void;
 	/**
 	 * Starts hands-free dictation, or finishes it when it is already running:
-	 * what a tap on the mic does, and a screen reader's activation. While
-	 * permission is denied it opens the app's page in Settings instead.
+	 * what a tap on the mic does, and a screen reader's activation. While the
+	 * text is still on its way it cancels the dictation instead. While
+	 * permission is still denied it opens the app's page in Settings instead.
 	 */
 	toggleLatched(): void;
 	/**
@@ -61,10 +66,10 @@ export function useVoiceInput({
 	provider,
 }: {
 	onTranscript: (text: string) => void;
-	/** Injectable for tests; defaults to the on-device recogniser. */
+	/** Injectable for tests; defaults to the paired desktop's engine, then the phone's recogniser. */
 	provider?: VoiceProvider;
 }): UseVoiceInput {
-	const device = useMemo(() => provider ?? getDeviceVoiceProvider(), [provider]);
+	const device = useMemo(() => provider ?? getVoiceProvider(), [provider]);
 
 	const [state, setState] = useState<VoiceState>("idle");
 	const [mode, setMode] = useState<VoiceMode>("push");
@@ -75,12 +80,15 @@ export function useVoiceInput({
 	// handlers and timers that resolve far faster than React re-renders.
 	const modeRef = useRef<VoiceMode>("push");
 	const pressStartRef = useRef(0);
+	const pressedRef = useRef(false);
+	const deniedRetryRef = useRef(0);
 	// Non-null while a tap is waiting to see if it becomes a double-tap.
 	const tapWindowRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const restartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// True for the single press that switched us into latched mode, so its own
 	// release doesn't immediately stop the recording it just started.
 	const startedLatchedRef = useRef(false);
+	const transcribingSinceRef = useRef(0);
 	const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// Set when a tap on the denied mic sent the user to Settings, so the return
 	// to the app can tell them if access is still off. Any other return stays quiet.
@@ -125,11 +133,25 @@ export function useVoiceInput({
 		});
 	}, [clearNotice, showDeniedNotice]);
 
-	// Availability is a device fact, not a permission — check it once so the mic
-	// key can hide entirely rather than failing on press.
+	// A paired desktop can come and go, so availability is re-read between recordings.
 	useEffect(() => {
-		if (!device.available()) setPhase("unavailable");
-	}, [device, setPhase]);
+		if (inProgress(state)) return;
+		const update = () => {
+			if (!device.available()) setPhase("unavailable");
+			else if (stateRef.current === "unavailable") setPhase("idle");
+		};
+		update();
+		return device.onAvailabilityChange?.(() => {
+			if (inProgress(stateRef.current)) return;
+			update();
+			if (stateRef.current !== "denied") return;
+			void device.checkPermission().then((granted) => {
+				if (!granted || !mountedRef.current || stateRef.current !== "denied") return;
+				clearNotice();
+				setPhase("idle");
+			});
+		});
+	}, [device, state, setPhase, clearNotice]);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -144,6 +166,14 @@ export function useVoiceInput({
 			device.abort();
 		};
 	}, [device]);
+
+	const discard = useCallback(() => {
+		device.abort();
+		modeRef.current = "push";
+		setMode("push");
+		setPartial("");
+		setPhase("idle");
+	}, [device, setPhase]);
 
 	// Backgrounding the app must also close the mic: iOS will interrupt the audio
 	// session anyway, and leaving the UI stuck in `recording` is worse than
@@ -168,35 +198,45 @@ export function useVoiceInput({
 				});
 				return;
 			}
-			if (stateRef.current !== "recording" && stateRef.current !== "starting") return;
-			device.abort();
-			modeRef.current = "push";
-			setMode("push");
-			setPartial("");
-			setPhase("idle");
+			deniedRetryRef.current++;
+			if (inProgress(stateRef.current)) discard();
 		});
 		return () => sub.remove();
-	}, [device, setPhase, clearNotice, showDeniedNotice]);
+	}, [device, setPhase, clearNotice, showDeniedNotice, discard]);
 
 	// Talking is not touching: the OS idle timer only resets on touch, so without
 	// this a hands-free dictation dims and locks the screen at the auto-lock
 	// timeout, and the lock backgrounds the app, which aborts the recording above
-	// and drops the words. Held only while the mic is open, so the phone sleeps
+	// and drops the words. Held until the transcript lands, so the phone sleeps
 	// normally again the moment dictation ends. Keyed on `state`, which every
 	// exit path (stop, abort, error, backgrounding, unmount) settles through.
-	const micOpen = state === "starting" || state === "recording";
+	const dictating = inProgress(state);
 	useEffect(() => {
-		if (!micOpen) return;
+		if (!dictating) return;
 		activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
 		return () => {
 			deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
 		};
-	}, [micOpen]);
+	}, [dictating]);
+
+	const retryDenied = useCallback((start: () => void) => {
+		const retry = ++deniedRetryRef.current;
+		void device.checkPermission().then((granted) => {
+			if (retry !== deniedRetryRef.current || !mountedRef.current || stateRef.current !== "denied") return;
+			if (!granted) {
+				openSettings();
+				return;
+			}
+			clearNotice();
+			setPhase("idle");
+			start();
+		});
+	}, [device, openSettings, clearNotice, setPhase]);
 
 	const beginRecording = useCallback(
 		(mode: VoiceMode) => {
 		const current = stateRef.current;
-		if (current === "unavailable" || current === "starting" || current === "recording") return;
+		if (current === "unavailable" || inProgress(current)) return;
 
 		modeRef.current = mode;
 		setMode(mode);
@@ -254,6 +294,12 @@ export function useVoiceInput({
 				onLevel: (level) => {
 					if (mountedRef.current && stateRef.current === "recording") emitLevel(level);
 				},
+				onTranscribing: () => {
+					if (!mountedRef.current || stateRef.current !== "recording") return;
+					transcribingSinceRef.current = Date.now();
+					setPhase("transcribing");
+					emitLevel(0);
+				},
 				onFinal: (text) => {
 					modeRef.current = "push";
 					if (!mountedRef.current) return;
@@ -264,6 +310,14 @@ export function useVoiceInput({
 					// An empty transcript means silence or a stray tap: a no-op, not an
 					// error, and nothing should reach the composer.
 					if (text) onTranscriptRef.current(text);
+				},
+				onDenied: () => {
+					modeRef.current = "push";
+					if (!mountedRef.current) return;
+					setMode("push");
+					setPartial("");
+					setPhase("denied");
+					showDeniedNotice();
 				},
 				onError: (message) => {
 					modeRef.current = "push";
@@ -299,14 +353,20 @@ export function useVoiceInput({
 			return;
 		}
 		if (current !== "recording") return;
-		// Stays in `recording` until the provider settles, so the UI doesn't flash
-		// idle while the final result is still in flight.
+		// The provider moves it on from `recording`, so the UI doesn't flash idle
+		// while the final result is still in flight.
 		device.stop();
 	}, [device, setPhase]);
 
 	const pressIn = useCallback(() => {
+		pressedRef.current = true;
 		if (stateRef.current === "denied") {
-			openSettings();
+			retryDenied(() => {
+				if (!pressedRef.current) return;
+				startedLatchedRef.current = false;
+				pressStartRef.current = Date.now();
+				beginRecording("push");
+			});
 			return;
 		}
 		// While latched the key is a stop button — the finger is not holding
@@ -338,11 +398,12 @@ export function useVoiceInput({
 		startedLatchedRef.current = false;
 		pressStartRef.current = Date.now();
 		beginRecording("push");
-	}, [beginRecording, finish, openSettings]);
+	}, [beginRecording, finish, retryDenied]);
 
 	const pressOut = useCallback(() => {
+		pressedRef.current = false;
 		// The press went to Settings; there is no recording to end.
-		if (stateRef.current === "denied") return;
+		if (stateRef.current === "denied" || stateRef.current === "transcribing") return;
 		// The press that armed latched mode; releasing it must not stop anything.
 		if (startedLatchedRef.current) return;
 		// Latched recording ignores the finger entirely.
@@ -365,7 +426,15 @@ export function useVoiceInput({
 
 	const toggleLatched = useCallback(() => {
 		if (stateRef.current === "denied") {
-			openSettings();
+			retryDenied(() => {
+				startedLatchedRef.current = false;
+				beginRecording("latched");
+			});
+			return;
+		}
+		if (stateRef.current === "transcribing") {
+			// The second half of a double tap on Stop must not throw the words away.
+			if (Date.now() - transcribingSinceRef.current >= DOUBLE_TAP_MS) discard();
 			return;
 		}
 		if (modeRef.current === "latched" && stateRef.current !== "idle") {
@@ -378,7 +447,7 @@ export function useVoiceInput({
 		}
 		startedLatchedRef.current = false;
 		beginRecording("latched");
-	}, [beginRecording, finish, openSettings]);
+	}, [beginRecording, finish, retryDenied, discard]);
 
 	return { state, mode, partial, error, pressIn, pressOut, toggleLatched, subscribeLevel };
 }

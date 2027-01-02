@@ -64,6 +64,52 @@ describe("shared dictation language sync", () => {
 		expect(storage.values.has("ao.dictation.language:b")).toBe(false);
 	});
 
+	it("streams only to the current machine while its selected model is installed", async () => {
+		const models = [{ id: "whisper-small", installed: true }];
+		const a = host("a");
+		reply({ selected: "whisper-small", models });
+		await settings.syncSharedDictationLanguage(a);
+		expect(settings.getDesktopDictationTarget()).toBe(a);
+		const seen: (string | undefined)[] = [];
+		const unsubscribe = settings.subscribeDesktopDictation(() => seen.push(settings.getDesktopDictationStatus()?.selected));
+
+		requestMock.mockRejectedValueOnce(new Error("unreachable"));
+		const switching = settings.syncSharedDictationLanguage(host("b"));
+		expect(settings.getDesktopDictationTarget()).toBeNull();
+		await switching;
+		expect(settings.getDesktopDictationTarget()).toBeNull();
+
+		reply({ selected: "native-macos", models: [{ id: "native-macos", installed: true }] });
+		await settings.syncSharedDictationLanguage(host("b"));
+		expect(settings.getDesktopDictationTarget()).toBeNull();
+		expect(seen[0]).toBeUndefined();
+		expect(seen.at(-1)).toBe("native-macos");
+		unsubscribe();
+	});
+
+	it("streams only in a language the selected model supports", async () => {
+		const locale = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ locale: "en-IN" } as Intl.ResolvedDateTimeFormatOptions);
+		const a = host("a");
+		const models = [{ id: "phonon-2.5-en", installed: true, languages: ["en"] }];
+		const seen: boolean[] = [];
+		settings.subscribeDesktopDictation(() => seen.push(settings.getDesktopDictationTarget() !== null));
+		const sync = async (language: string) => {
+			reply({ selected: "phonon-2.5-en", language, languageConfigured: true, models });
+			await settings.syncSharedDictationLanguage(a);
+			expect(seen.at(-1)).toBe(settings.getDesktopDictationTarget() !== null);
+			return settings.getDesktopDictationTarget();
+		};
+		expect(await sync("en-GB")).toBe(a);
+		expect(await sync("hi-IN")).toBeNull();
+		expect(await sync("")).toBe(a);
+		locale.mockReturnValue({ locale: "hi-IN" } as Intl.ResolvedDateTimeFormatOptions);
+		expect(await sync("")).toBeNull();
+		locale.mockRestore();
+		const whisper = { selected: "w", models: [{ id: "w", name: "W", installed: true, available: true, languages: ["no", "tl", "zh", "he", "jw"] }] };
+		for (const tag of ["nb-NO", "fil-PH", "cmn-Hans-CN", "iw-IL", "jv-ID"]) expect(settings.desktopEngineReady(whisper, tag), tag).toBe(true);
+		expect(settings.desktopEngineReady(whisper, "hi-IN")).toBe(false);
+	});
+
 	it("uses the selected machine's cache when its status request fails", async () => {
 		reply({ selected: "whisper-small", language: "it", models: [] });
 		await settings.syncSharedDictationLanguage(host("a"));

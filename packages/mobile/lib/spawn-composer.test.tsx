@@ -275,7 +275,7 @@ describe("SpawnComposer", () => {
 		const button = primary(await render(props));
 		expect(button.props.testID).toBe("spawn-dictate");
 		expect(button.props.accessibilityLabel).toBe("Turn on microphone access in Settings");
-		expect(button.props.disabled).toBe(false);
+		expect(button.props.disabled).not.toBe(true);
 		expect(button.findByProps({ name: "micOff" })).toBeTruthy();
 		await act(async () => button.props.onPress());
 		expect(props.voice.onToggleLatched).toHaveBeenCalledOnce();

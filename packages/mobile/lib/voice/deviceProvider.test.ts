@@ -75,7 +75,7 @@ function harness() {
 	const onPartial = vi.fn();
 	const onFinal = vi.fn();
 	const onError = vi.fn();
-	return { cb: { onReady, onPartial, onFinal, onError }, onReady, onPartial, onFinal, onError };
+	return { cb: { onReady, onPartial, onFinal, onError, onDenied: vi.fn() }, onReady, onPartial, onFinal, onError };
 }
 
 const result = (transcript: string, isFinal: boolean) => ({

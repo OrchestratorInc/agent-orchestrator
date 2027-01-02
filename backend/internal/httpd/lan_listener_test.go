@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -395,6 +396,45 @@ func TestLANManagerAllowsAuthenticatedDictationAndBlocksModelManagement(t *testi
 	if hostileResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("LAN hostile origin = %d, want 403", hostileResp.StatusCode)
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	streamURL := "ws" + strings.TrimPrefix(base, "http") + "/api/v1/dictation/stream"
+	for _, tc := range []struct {
+		name, bearer, origin string
+		want                 int
+	}{
+		{"no credential", "", "http://localhost", http.StatusUnauthorized},
+		{"preview origin", "Bearer secret12", "http://ao-preview.hostile.localhost:17018", http.StatusForbidden},
+	} {
+		header := http.Header{"Origin": {tc.origin}}
+		if tc.bearer != "" {
+			header.Set("Authorization", tc.bearer)
+		}
+		conn, resp, err := websocket.Dial(ctx, streamURL, &websocket.DialOptions{HTTPHeader: header})
+		if err == nil {
+			_ = conn.CloseNow()
+			t.Fatalf("LAN stream with %s connected", tc.name)
+		}
+		if resp == nil || resp.StatusCode != tc.want {
+			t.Fatalf("LAN stream with %s = %v (%v), want %d", tc.name, resp, err, tc.want)
+		}
+	}
+	conn, _, err := websocket.Dial(ctx, streamURL, &websocket.DialOptions{HTTPHeader: http.Header{
+		"Origin": {"http://localhost"}, "Authorization": {"Bearer secret12"},
+	}})
+	if err != nil {
+		t.Fatalf("paired LAN stream: %v", err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event dictation.Event
+	if err := json.Unmarshal(data, &event); err != nil || event.Type != "error" || event.Message == "" {
+		t.Fatalf("paired LAN stream without a model = %s (%v), want an engine error", data, err)
+	}
 }
 
 func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
@@ -429,7 +469,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/system/install/cua-driver",
 		"/api/v1/computer-use/status",
 		"/api/v1/dictation/other",
-		"/api/v1/dictation/stream",
+		"/api/v1/dictation/stream/other",
 		"/api/v1/storage",
 		"/api/v1/storage/delete",
 		"/api/v1/computer-use/call",

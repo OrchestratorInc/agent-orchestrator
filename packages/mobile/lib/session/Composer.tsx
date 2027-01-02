@@ -98,9 +98,8 @@ export function Composer({
 		</Pressable>
 		: <Pressable
 			accessibilityRole="button"
-			accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Transcribing" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
-			accessibilityState={{ disabled: transcribing, busy: transcribing }}
-			disabled={transcribing}
+			accessibilityLabel={primary === "stopDictation" ? "Stop dictating" : primary === "transcribing" ? "Cancel transcription" : micDenied ? "Turn on microphone access in Settings" : "Dictate a message"}
+			accessibilityState={{ busy: transcribing }}
 			android_ripple={sendFeedback.android_ripple}
 			onPress={() => { if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}
 			style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed]}
