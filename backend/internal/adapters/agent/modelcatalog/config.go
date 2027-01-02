@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -380,6 +381,48 @@ func readModelConfig(path string) ([]byte, error) {
 	return raw, nil
 }
 
+func codexCatalogFingerprint(workingDir string, env map[string]string) string {
+	home, err := nativeconfig.Resolve(env, "CODEX_HOME", ".codex")
+	if err != nil {
+		return ""
+	}
+	if !filepath.IsAbs(home) {
+		home = filepath.Join(workingDir, home)
+	}
+	configPath := filepath.Join(home, "config.toml")
+	if info, err := os.Stat(configPath); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	raw, err := readModelConfig(configPath)
+	if err != nil {
+		return ""
+	}
+	var config struct {
+		ModelCatalogJSON string `toml:"model_catalog_json"`
+	}
+	if toml.Unmarshal(raw, &config) != nil || config.ModelCatalogJSON == "" {
+		return ""
+	}
+	path := config.ModelCatalogJSON
+	if rest, ok := strings.CutPrefix(filepath.ToSlash(path), "~/"); ok {
+		userHome := modelCatalogUserHome(env)
+		if userHome == "" {
+			return ""
+		}
+		path = filepath.Join(userHome, rest)
+	} else if !filepath.IsAbs(path) {
+		path = filepath.Join(home, path)
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	if info.Size() > modelConfigReadLimit {
+		return fmt.Sprintf("catalog-stat=%s:%d-%d", path, info.Size(), info.ModTime().UnixNano())
+	}
+	return "catalog=" + fingerprintConfigPaths([]string{path})
+}
+
 // openInterpreterModelCatalogFiles returns the model_catalog_json files named by
 // Open Interpreter config layers. Native resolves a relative path against the
 // directory of the config file that sets it.
@@ -403,7 +446,7 @@ func openInterpreterModelCatalogFiles(configs []string, env map[string]string) [
 		// Native AbsolutePathBuf expands "~/" against the home directory before
 		// resolving other relative paths against the config file's directory.
 		if rest, ok := strings.CutPrefix(file, "~/"); ok {
-			home := openInterpreterUserHome(env)
+			home := modelCatalogUserHome(env)
 			if home == "" {
 				continue
 			}
@@ -420,9 +463,7 @@ func openInterpreterModelCatalogFiles(configs []string, env map[string]string) [
 // point it at a fixture.
 var openInterpreterSystemConfig = openinterpreter.SystemConfigPath
 
-// openInterpreterUserHome is the home directory a session's native process
-// sees: the session environment's override first, then the daemon's.
-func openInterpreterUserHome(env map[string]string) string {
+func modelCatalogUserHome(env map[string]string) string {
 	key := "HOME"
 	if runtime.GOOS == "windows" {
 		key = "USERPROFILE"
