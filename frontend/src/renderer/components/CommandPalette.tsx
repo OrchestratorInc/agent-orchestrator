@@ -28,6 +28,7 @@ import {
 	namedPullRequestSessions,
 	unpolledPullRequestUrls,
 	buildWorkspaceFileCommands,
+	parseFileSearchQuery,
 	goToCommands,
 	findSubmenuEntries,
 	menuEntryCommands,
@@ -434,13 +435,18 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// Workspace file search lives in Go to file (Cmd+P), not the root Cmd+K list.
 	const activeFileTarget = view.mode === "file-search" ? view.target : undefined;
 	const normalizedFileQuery = debouncedQuery.trim();
+	const parsedFileQuery = useMemo(
+		() => parseFileSearchQuery(normalizedFileQuery),
+		[normalizedFileQuery],
+	);
+	const fileSearchTerm = parsedFileQuery.path;
 	const normalizedSessionQuery = debouncedSessionQuery.trim();
 	const fileSearchEnabled = isOpen
 		&& normalizedFileQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS
 		&& commandPaletteFileSearchAvailable(activeFileTarget, cloud.ready);
 	const fileSearchOptions = commandPaletteFileSearchQueryOptions({
 		target: activeFileTarget ?? { projectId: "", sessionId: "" },
-		query: normalizedFileQuery,
+		query: fileSearchTerm,
 		errorMessage: t("command.searchFilesError"),
 	});
 	// Each search keeps its last answer on screen until the next one lands, so
@@ -451,7 +457,17 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		...fileSearchOptions,
 		enabled: fileSearchEnabled,
 		placeholderData: (previous, previousQuery) =>
-			sameSearchTarget(previousQuery?.queryKey, fileSearchOptions.queryKey, normalizedFileQuery) ? previous : undefined,
+			sameSearchTarget(previousQuery?.queryKey, fileSearchOptions.queryKey, fileSearchTerm) ? previous : undefined,
+	});
+	const exactFileSearchEnabled = fileSearchEnabled && parsedFileQuery.line !== undefined;
+	const exactFileSearchOptions = commandPaletteFileSearchQueryOptions({
+		target: activeFileTarget ?? { projectId: "", sessionId: "" },
+		query: normalizedFileQuery,
+		errorMessage: t("command.searchFilesError"),
+	});
+	const exactFileSearchQuery = useQuery<CommandPaletteFileSearchResponse>({
+		...exactFileSearchOptions,
+		enabled: exactFileSearchEnabled,
 	});
 	// File contents and chats are searched beside file names.
 	const searchQueryReady = isOpen && normalizedFileQuery.length >= PALETTE_FILE_SEARCH_MIN_CHARS;
@@ -797,11 +813,22 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		() => filePickerWorkspace ? buildFileSessionCommands(filePickerWorkspace) : [],
 		[filePickerWorkspace],
 	);
-	const fileItems = useMemo(
-		() => activeFileTarget && fileSearchEnabled && fileSearchQuery.data
-			? buildWorkspaceFileCommands(activeFileTarget, fileSearchQuery.data.results)
+	const exactFileMatches = useMemo(
+		() => exactFileSearchEnabled && exactFileSearchQuery.data
+			? exactFileSearchQuery.data.results.filter((file) =>
+				file.path === normalizedFileQuery || file.path.split("/").pop() === normalizedFileQuery)
 			: [],
-		[activeFileTarget, fileSearchEnabled, fileSearchQuery.data],
+		[exactFileSearchEnabled, exactFileSearchQuery.data, normalizedFileQuery],
+	);
+	const fileItems = useMemo(
+		() => activeFileTarget && fileSearchEnabled
+			? exactFileMatches.length > 0
+				? buildWorkspaceFileCommands(activeFileTarget, exactFileMatches)
+				: fileSearchQuery.data
+					? buildWorkspaceFileCommands(activeFileTarget, fileSearchQuery.data.results, parsedFileQuery.line)
+					: []
+			: [],
+		[activeFileTarget, exactFileMatches, fileSearchEnabled, fileSearchQuery.data, parsedFileQuery.line],
 	);
 	const contentItems = useMemo(
 		() => contentTarget && contentSearchEnabled && contentSearchQuery.data
@@ -948,6 +975,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// answers, but are never picked for Enter on their own.
 	const searchStale = normalizedFileQuery !== query.trim()
 		|| fileSearchQuery.isPlaceholderData
+		|| (exactFileSearchEnabled && exactFileSearchQuery.isPending)
 		|| contentSearchQuery.isPlaceholderData
 		|| chatSearchQuery.isPlaceholderData
 		|| cloudChatSearchQuery.isPlaceholderData;
@@ -1531,6 +1559,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		&& (view.mode === "root" || view.mode === "file-search");
 	const searching = searchCatchingUp
 		|| (fileSearchEnabled && fileSearchQuery.isFetching)
+		|| (exactFileSearchEnabled && exactFileSearchQuery.isFetching)
 		|| (contentSearchEnabled && contentSearchQuery.isFetching)
 		|| (chatSearchEnabled && (chatSearchQuery.isFetching || cloudChatSearchQuery.isFetching));
 	const searchingPastSessions = sessionSearchEnabled && sessionSearchSettled && sessionSearchPending;
