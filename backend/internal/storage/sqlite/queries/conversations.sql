@@ -872,17 +872,22 @@ SET status = CASE WHEN turn_id IS NULL THEN 'failed'
         ELSE detail_json END,
     revision = revision + 1,
     updated_at = sqlc.arg(updated_at)
-WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
-  AND status = 'running'
+-- Filter in the covering index before fetching potentially large activity bodies.
+WHERE rowid IN (
+    SELECT candidate.rowid
+    FROM conversation_activities AS candidate INDEXED BY idx_conversation_activities_pending
+    WHERE candidate.conversation_id = sqlc.arg(conversation_id)
+      AND candidate.status = 'running'
+)
   -- An AO action runs on the daemon's clock, not the turn's: one recorded after
   -- its turn settled is still in flight, and its terminal update skips a row that
   -- is no longer running, so settling it here would lose the real outcome.
   AND kind <> 'ao_action'
-  AND (turn_id IN (
-      -- Every settled turn in the conversation, including turns an earlier
-      -- session handled before a handoff kept them in this timeline.
-      SELECT owner.id FROM conversation_turns AS owner
-      WHERE owner.conversation_id = sqlc.arg(conversation_id)
+  AND (EXISTS (
+      -- Look up only the candidate's turn, including turns from earlier sessions.
+      SELECT 1 FROM conversation_turns AS owner
+      WHERE owner.id = conversation_activities.turn_id
+        AND owner.conversation_id = sqlc.arg(conversation_id)
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
   ) OR (
       turn_id IS NULL AND kind = 'system'
@@ -901,8 +906,13 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
 -- name: FailDetachedSubagentActivities :exec
 UPDATE conversation_activities
 SET status = 'failed', revision = revision + 1, updated_at = sqlc.arg(updated_at)
-WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
-  AND status = 'running'
+-- Filter in the covering index before fetching potentially large activity bodies.
+WHERE rowid IN (
+    SELECT candidate.rowid
+    FROM conversation_activities AS candidate INDEXED BY idx_conversation_activities_pending
+    WHERE candidate.conversation_id = sqlc.arg(conversation_id)
+      AND candidate.status = 'running'
+)
   AND turn_id IS NULL
   AND kind <> 'ao_action'
   AND json_valid(detail_json)

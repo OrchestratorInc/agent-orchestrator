@@ -824,8 +824,12 @@ func (q *Queries) DropQueuedConversationTurns(ctx context.Context, arg DropQueue
 const failDetachedSubagentActivities = `-- name: FailDetachedSubagentActivities :exec
 UPDATE conversation_activities
 SET status = 'failed', revision = revision + 1, updated_at = ?1
-WHERE conversation_activities.conversation_id = ?2
-  AND status = 'running'
+WHERE rowid IN (
+    SELECT candidate.rowid
+    FROM conversation_activities AS candidate INDEXED BY idx_conversation_activities_pending
+    WHERE candidate.conversation_id = ?2
+      AND candidate.status = 'running'
+)
   AND turn_id IS NULL
   AND kind <> 'ao_action'
   AND json_valid(detail_json)
@@ -854,6 +858,7 @@ type FailDetachedSubagentActivitiesParams struct {
 // working forever. Only a launch with a run is touched. Another driver's child
 // rows with no turn (Claude Code's, in a provider cycle) end through whichever
 // controller sees the child's next update, also one that reconnected live.
+// Filter in the covering index before fetching potentially large activity bodies.
 func (q *Queries) FailDetachedSubagentActivities(ctx context.Context, arg FailDetachedSubagentActivitiesParams) error {
 	_, err := q.db.ExecContext(ctx, failDetachedSubagentActivities, arg.UpdatedAt, arg.ConversationID)
 	return err
@@ -7781,17 +7786,21 @@ SET status = CASE WHEN turn_id IS NULL THEN 'failed'
         ELSE detail_json END,
     revision = revision + 1,
     updated_at = ?1
-WHERE conversation_activities.conversation_id = ?2
-  AND status = 'running'
+WHERE rowid IN (
+    SELECT candidate.rowid
+    FROM conversation_activities AS candidate INDEXED BY idx_conversation_activities_pending
+    WHERE candidate.conversation_id = ?2
+      AND candidate.status = 'running'
+)
   -- An AO action runs on the daemon's clock, not the turn's: one recorded after
   -- its turn settled is still in flight, and its terminal update skips a row that
   -- is no longer running, so settling it here would lose the real outcome.
   AND kind <> 'ao_action'
-  AND (turn_id IN (
-      -- Every settled turn in the conversation, including turns an earlier
-      -- session handled before a handoff kept them in this timeline.
-      SELECT owner.id FROM conversation_turns AS owner
-      WHERE owner.conversation_id = ?2
+  AND (EXISTS (
+      -- Look up only the candidate's turn, including turns from earlier sessions.
+      SELECT 1 FROM conversation_turns AS owner
+      WHERE owner.id = conversation_activities.turn_id
+        AND owner.conversation_id = ?2
         AND owner.state IN ('completed', 'recovered', 'interrupted', 'failed', 'cancelled')
   ) OR (
       turn_id IS NULL AND kind = 'system'
@@ -7805,6 +7814,7 @@ type SettleStrandedConversationActivitiesParams struct {
 }
 
 // Settle rows on finished turns and idle compactions with no restored outcome.
+// Filter in the covering index before fetching potentially large activity bodies.
 func (q *Queries) SettleStrandedConversationActivities(ctx context.Context, arg SettleStrandedConversationActivitiesParams) error {
 	_, err := q.db.ExecContext(ctx, settleStrandedConversationActivities, arg.UpdatedAt, arg.ConversationID)
 	return err
