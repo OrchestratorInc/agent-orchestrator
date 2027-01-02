@@ -29,8 +29,14 @@ vi.mock("../../hooks/useCloudCp", () => ({
 vi.mock("../../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: [], isError: false }) }));
 type CatalogFixture = Pick<AgentModelCatalog, "models" | "refreshState" | "warning">;
 const catalogOverrides = vi.hoisted(() => new Map<string, () => CatalogFixture | Promise<CatalogFixture>>());
+const probeModelEfforts = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/useAgentModelsQuery", async (importOriginal) => ({
 	...await importOriginal<typeof import("../../hooks/useAgentModelsQuery")>(),
+	agentModelEffortsQueryOptions: (agent: string, scope: string, model: string, hostId?: string) => ({
+		queryKey: ["agent-model-efforts", hostId, agent, scope, model],
+		queryFn: () => probeModelEfforts(agent, model),
+		enabled: agent !== "" && model !== "",
+	}),
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["agent-models", agent],
 		queryFn: async () => catalogOverrides.get(agent)?.() ?? (agent === "droid" ? {
@@ -94,6 +100,7 @@ describe("AgentModelPicker", () => {
 		ensureReadiness.mockReset();
 		readiness.agents = [];
 		catalogOverrides.clear();
+		probeModelEfforts.mockReset().mockImplementation(async (_agent: string, model: string) => ({ model, efforts: [] }));
 		hostSettings.value = undefined;
 		window.localStorage.clear();
 		forgetLastModels();
@@ -592,6 +599,22 @@ describe("AgentModelPicker", () => {
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: /^GPT Y/ }));
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({
 			harness: "codex", model: "gpt-y", effort: "low", approvalMode: "bypass-permissions",
+		}));
+	});
+
+	it("lets an existing chat pick an effort for a pending OpenCode model missing catalog levels", async () => {
+		const user = userEvent.setup();
+		const model = "test/glm-5.2";
+		catalogOverrides.set("opencode-v2", () => ({ models: [{ id: model, label: "GLM-5.2" }] }));
+		probeModelEfforts.mockResolvedValue({ model, efforts: ["low", "medium", "high", "max"], defaultEffort: "medium" });
+		const { onPendingChange } = open({ harness: "opencode-v2", model, approvalMode: "default" }, false, "codex");
+
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.click(await screen.findByRole("menuitem", { name: /Effort.*Medium/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "Max" }));
+
+		expect(onPendingChange).toHaveBeenLastCalledWith(expect.objectContaining({
+			harness: "opencode-v2", model, effort: "max", approvalMode: "default",
 		}));
 	});
 

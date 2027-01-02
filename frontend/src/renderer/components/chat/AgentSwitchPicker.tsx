@@ -9,7 +9,7 @@ import type { TFunction } from "i18next";
 import { ArrowRight, Brain, Check, ChevronRight, Loader2, Settings2, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
 import { Fragment, memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
+import { agentModelEffortsQueryOptions, agentModelsQueryOptions, isRefreshingCatalog, type AgentModelCatalog } from "../../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../../hooks/useAgentManagementMenu";
 import { canStartSessions } from "../../../../../packages/shared/session/session-unavailable-agents";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
@@ -20,6 +20,7 @@ import { agentModelDisplayLabel, mergeSameNamedModels, offeredCatalogModels, rec
 import { agentLabel, otherOpenCode } from "../../lib/agent-options";
 import { unknownAgentReadiness, withOneOpenCode, type AgentInfo } from "../../lib/agent-select-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
+import { modelCatalogScope } from "../../lib/cloud-agents";
 import { normalizeModelSearch } from "../../lib/model-search";
 import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
 import {
@@ -432,16 +433,34 @@ export function AgentModelPicker({
 	const catalogs = useQueries({
 		queries: others.map((agent) => ({ ...catalogOptions(agent.id), enabled: open })),
 	});
+	const pendingHarness = pending?.harness ?? "";
+	const pendingModel = catalogs[others.findIndex((agent) => agent.id === pendingHarness)]?.data?.models
+		.find((model) => model.id === pending?.model);
+	const effortProbeModel = !terminal && !agentSwitch.cloudOrgId && !agentSwitch.endpointCatalogs?.[pendingHarness] &&
+		modelCatalogScope(projectId) === "" && (pendingHarness === "opencode" || pendingHarness === "opencode-v2") &&
+		pendingModel && !pendingModel.unavailableReason && pendingModel.efforts === undefined
+		? pendingModel.id
+		: "";
+	const { data: probedEfforts } = useQuery({
+		...agentModelEffortsQueryOptions(pendingHarness, projectId, effortProbeModel, hostId),
+		enabled: open && effortProbeModel !== "",
+	});
 	// A pending agent offers the models its own session will, so the catalog is narrowed to match.
-	const otherSource = (harness: string, held?: PendingAgentSwitch, onPick: (next: PendingAgentSwitch) => void = onPendingChange) => otherAgentSource(
-		harness,
-		offeredCatalogModels(
+	const otherSource = (harness: string, held?: PendingAgentSwitch, onPick: (next: PendingAgentSwitch) => void = onPendingChange) => {
+		const models = offeredCatalogModels(
 			catalogs[others.findIndex((agent) => agent.id === harness)]?.data,
 			hostSettings?.harnessDefaults?.[harness]?.disabledModels,
 			[held?.model],
-		),
-		held, onPick, t,
-	);
+		);
+		const efforts = probedEfforts && harness === pendingHarness && held?.model === effortProbeModel ? probedEfforts : undefined;
+		return otherAgentSource(
+			harness,
+			efforts ? models.map((model) => model.id === effortProbeModel
+				? { ...model, efforts: efforts.efforts, defaultEffort: efforts.defaultEffort ?? model.defaultEffort }
+				: model) : models,
+			held, onPick, t,
+		);
+	};
 	// The effort last picked for the agent, where the switch's model offers it. Its other settings stay.
 	const withRememberedEffort = (held: PendingAgentSwitch): PendingAgentSwitch => {
 		const picked = { next: held };
