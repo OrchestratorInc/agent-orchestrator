@@ -13,9 +13,13 @@ export function decodePath(path: string): string {
 	}
 }
 
+const COLON_LOCATION = /:(\d+)(?:[:-]\d+)?$/;
+
 export function isBareFileLineReference(reference: string): boolean {
-	const name = /^([^/\\:]+):\d+(?::\d+)?$/.exec(reference)?.[1];
-	if (!name) return false;
+	const location = COLON_LOCATION.exec(reference);
+	if (!location) return false;
+	const name = reference.slice(0, location.index);
+	if (/[/\\:]/.test(name)) return false;
 	const extension = /.\.([A-Za-z\d][A-Za-z\d_+-]*)$/.exec(name)?.[1];
 	if (!extension) return false;
 	// A bare hostname and port have the same shape. Require a familiar file
@@ -48,7 +52,7 @@ export function normalizeWorkspaceFileReference(reference: string): string {
 	}
 	path = decodePath(path)
 		.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i, "")
-		.replace(/:\d+(?::\d+)?$/, "");
+		.replace(COLON_LOCATION, "");
 	return normalizeWorkspacePath(path);
 }
 
@@ -57,7 +61,7 @@ export function workspaceFileReferenceLine(reference: string, fragment?: string)
 	const decoded = decodePath(reference.trim());
 	const hash = fragment === undefined ? decoded.slice(decoded.lastIndexOf("#")) : decodePath(fragment);
 	const match = hash.match(/^#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i)
-		?? decoded.match(/:(\d+)(?::\d+)?$/);
+		?? decoded.match(COLON_LOCATION);
 	if (!match) return undefined;
 	const line = Number(match[1]);
 	return Number.isSafeInteger(line) && line > 0 ? line : undefined;
@@ -384,7 +388,7 @@ export function namedPath(
 	const raw = text.trim();
 	if (!raw || raw.length > 260 || /\s/.test(raw) || raw.startsWith("-")) return undefined;
 	if (/[(){}[\]<>=,;'"`*?|$&!^+]/.test(raw)) return undefined;
-	const located = raw.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i, "").replace(/:\d+(?::\d+)?$/, "");
+	const located = raw.replace(/#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i, "").replace(COLON_LOCATION, "");
 	// After the position is gone, so `cart.js:42` is not read as a `cart.js:` scheme.
 	if (hasNonFileScheme(located)) return undefined;
 	// A Windows path (`src\cart.js`) reads like its slash-separated twin.

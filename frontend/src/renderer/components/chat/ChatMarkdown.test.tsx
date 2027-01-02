@@ -481,20 +481,24 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "/other-repo/README.md", 3);
 	});
 
-	it("opens a top-level file link or inline path with a line suffix in Files", async () => {
+	it("opens file links and inline paths at the first referenced line in Files", async () => {
 		const onFileOpen = vi.fn();
 		renderWithLinkHandler(
-			"See [README.md:5](README.md:5) and `main.go:42:3`.",
+			"See [README.md:5](README.md:5), `main.go:42:3`, [root](README.md:42-51) and [nested](src/app.ts:12-18).",
 			vi.fn(),
-			["README.md", "main.go"],
+			["README.md", "main.go", "src/app.ts"],
 			onFileOpen,
 		);
 
 		await userEvent.click(screen.getByRole("link", { name: "README.md:5" }));
 		await userEvent.click(screen.getByRole("button", { name: "Open main.go in Files" }));
+		await userEvent.click(screen.getByRole("link", { name: "root" }));
+		await userEvent.click(screen.getByRole("link", { name: "nested" }));
 
 		expect(onFileOpen).toHaveBeenNthCalledWith(1, "README.md", 5);
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "main.go", 42);
+		expect(onFileOpen).toHaveBeenNthCalledWith(3, "README.md", 42);
+		expect(onFileOpen).toHaveBeenNthCalledWith(4, "src/app.ts", 12);
 	});
 
 	it("opens an HTML file link with a line in Files instead of the Browser", async () => {
