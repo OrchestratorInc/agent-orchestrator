@@ -236,6 +236,20 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 	const paint = useSyncExternalStore(subscribe, () => enabled ? readPaint(key) : undefined);
 	const image = paint === "denied" ? undefined : paint;
 	const localPage = !bound && row.kind === "html";
+	const cloud = Boolean(row.cloud);
+	const [attemptKey, setAttemptKey] = useState<string>();
+	const [fallback, setFallback] = useState<string>();
+	useEffect(() => {
+		if (!enabled || attemptKey !== key || paint) {
+			setFallback(undefined);
+			return;
+		}
+		if (fallback === key) return;
+		const timer = setTimeout(() => {
+			if (expiresAt > Date.now()) setFallback(key);
+		}, 150);
+		return () => clearTimeout(timer);
+	}, [attemptKey, key, enabled, expiresAt, paint, fallback]);
 	const live = useLiveLease(liveKey(job), localPage && !paint);
 	const container = useRef<HTMLSpanElement>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -243,7 +257,9 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 		if (image) canvas.current?.getContext("2d")?.drawImage(image, 0, 0);
 	}, [image]);
 
-	const refresh = useEffectEvent(async () => {
+	const checkedAccessAt = useRef(access.dataUpdatedAt);
+	const refresh = useEffectEvent(async (allowRenewal = true) => {
+		checkedAccessAt.current = access.dataUpdatedAt;
 		const owner = { sessionId: row.sessionId, path: row.path, hostId: row.hostId, cloud: Boolean(row.cloud) };
 		const url = row.cloud && access.data ? cloudArtifactFileUrl(access.data, row.path, row.updatedAt) : artifactContentUrl(row.sessionId, row.path, row.rawUrl);
 		return refreshPaint(key, owner, expiresAt, async () => {
@@ -252,7 +268,7 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 				const response = row.cloud ? await cloudCpFetch(url, { method: "HEAD", signal }, userId) : await fetch(url, { cache: "no-store", signal });
 				await response.body?.cancel().catch(() => undefined);
 				if ([401, 403, 404, 409, 410].includes(response.status)) {
-					if (row.cloud && response.status === 401) void access.refetch({ cancelRefetch: false });
+					if (allowRenewal && row.cloud && response.status === 401) void access.refetch({ cancelRefetch: false });
 					return "denied";
 				}
 				if (!response.ok) return null;
@@ -260,6 +276,10 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 			return aoBridge.artifactSnapshot.paint(job, userId);
 		});
 	});
+	useEffect(() => {
+		if (!cloud || !enabled || attemptKey !== key || paint !== "denied") return;
+		if (checkedAccessAt.current !== access.dataUpdatedAt) void refresh(false);
+	}, [cloud, enabled, attemptKey, key, paint, access.dataUpdatedAt]);
 	useEffect(() => {
 		if (denied) {
 			invalidatePaints((owner) => Boolean(owner.cloud) && owner.sessionId === row.sessionId);
@@ -271,28 +291,33 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 		let generation = 0;
 		const observer = new IntersectionObserver(([entry]) => {
 			clearTimeout(timer);
+			setAttemptKey(undefined);
 			const current = ++generation;
 			if (!entry?.isIntersecting) return;
 			let attempts = 0;
 			const attempt = async () => {
 				if (current !== generation || element.querySelector('[data-preview-state="unavailable"]')) return;
+				if (cloud && attempts === 0) setAttemptKey(key);
 				const result = await refresh();
-				if (result === "retry" && current === generation && ++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
+				if (current !== generation) return;
+				if (result === "retry" && ++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
 			};
-			timer = setTimeout(attempt, readPaint(key) ? 0 : 150);
-		});
+			if (readPaint(key)) void attempt();
+			else timer = setTimeout(attempt, 12);
+		}, { root: element.closest('[role="log"]'), rootMargin: "800px 0px" });
 		observer.observe(element);
 		return () => {
 			generation++;
 			clearTimeout(timer);
+			setAttemptKey(undefined);
 			observer.disconnect();
 		};
-	}, [key, enabled, expiresAt, denied, row.sessionId]);
+	}, [key, enabled, denied, row.sessionId, cloud]);
 
 	return (
 		<span ref={container} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
 			{image ? <canvas ref={canvas} width={tileSize.width} height={tileSize.height} className="size-full" />
-				: signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
+				: (cloud && (!enabled || fallback !== key)) || signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
 				: <ArtifactThumbnail key={key} row={row} pageHeight={tileSize.pageHeight} view={view} />}
 		</span>
 	);

@@ -101,8 +101,18 @@ describe("render activity", () => {
 
 	it("follows the daemon to a new port, so a frame never points at a dead one", () => {
 		render(<ActivityRow activity={renderActivity()} />);
+		const previous = frame().contentWindow;
+		const size = { jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 610 } };
+		post(size, previous);
+		expect(frame().classList.contains("invisible")).toBe(false);
 		act(() => setApiBaseUrl("http://127.0.0.1:3555"));
+		post(size, previous);
+		expect(frame().classList.contains("invisible")).toBe(true);
 		expect(frame().getAttribute("src")).toMatch(/^http:\/\/127\.0\.0\.1:3555\/api\/v1\/sessions\/proj-1\/renders\/r1#ao-theme=/);
+		act(() => setApiBaseUrl("http://127.0.0.1:3001"));
+		expect(frame().classList.contains("invisible")).toBe(true);
+		fireEvent.load(frame());
+		expect(frame().classList.contains("invisible")).toBe(false);
 	});
 
 	it("opens an image the reader clicks in the page at full size, only from the frame in use", async () => {
@@ -195,10 +205,17 @@ describe("render activity", () => {
 			);
 			const { rerender } = rtlRender(chat("http://127.0.0.1:4000/tok123"));
 			await waitFor(() => expect(frame().getAttribute("src")).toContain(renderOrigin));
+			await userEvent.setup().click(screen.getByRole("button", { name: "Expand page" }));
+			const dialog = screen.getByRole("dialog");
+			expect(within(dialog).getByTitle("Turns by day").getAttribute("src")).toContain(renderOrigin);
 			rerender(chat("http://127.0.0.1:4001/tok456"));
+			expect(within(dialog).getByRole("status")).toHaveTextContent(/loading/i);
+			expect(within(dialog).getByRole("button", { name: "View source" })).toBeDisabled();
+			expect(within(dialog).getByRole("button", { name: "Save page" })).toBeDisabled();
 			expect(document.querySelector("iframe")).toBeNull();
 			act(() => resolveNext("http://ao-preview-4567.localhost:4001/r1"));
-			await waitFor(() => expect(frame().getAttribute("src")).toMatch(/^http:\/\/ao-preview-4567\.localhost:4001\/r1#/));
+			await waitFor(() => expect(within(dialog).getByTitle("Turns by day").getAttribute("src")).toMatch(/^http:\/\/ao-preview-4567\.localhost:4001\/r1#/));
+			expect(within(dialog).getByRole("status")).toBeEmptyDOMElement();
 		});
 
 		it("shows the note while the host is not connected", () => {
@@ -249,6 +266,33 @@ describe("render activity", () => {
 		expect(frame().style.height).toBe("640px");
 		post(size(9000), frame().contentWindow);
 		expect(frame().style.height).toBe("2000px");
+	});
+
+	it("restores a virtualized page at its last height for this width only", () => {
+		const rect = vi.spyOn(HTMLIFrameElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 640 } as DOMRect);
+		try {
+			const client = new QueryClient();
+			const page = (show: boolean) => (
+				<QueryClientProvider client={client}><TooltipProvider>
+					<ChatImageSourceProvider sessionId="proj-1">{show && <ActivityRow activity={renderActivity()} />}</ChatImageSourceProvider>
+				</TooltipProvider></QueryClientProvider>
+			);
+			const view = rtlRender(page(true));
+			post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 610 } }, frame().contentWindow);
+			view.rerender(page(false));
+			rect.mockReturnValue({ width: 320 } as DOMRect);
+			view.rerender(page(true));
+			expect(frame().style.height).toBe("300px");
+			view.rerender(page(false));
+			rect.mockReturnValue({ width: 640 } as DOMRect);
+			view.rerender(page(true));
+			expect(frame().style.height).toBe("610px");
+			expect(frame().parentElement?.querySelector("[aria-busy=true]")).toBeTruthy();
+			fireEvent.load(frame());
+			expect(frame().parentElement?.querySelector("[aria-busy=true]")).toBeNull();
+		} finally {
+			rect.mockRestore();
+		}
 	});
 
 	it("opens at the height measured for the frame's width, follows the width, and fits the page once it reports", () => {
@@ -608,6 +652,19 @@ describe("cloud render activity", () => {
 			unmount();
 		}
 		expect(access).not.toHaveBeenCalled();
+	});
+
+	it("drops the loaded document and its access path when accounts change", async () => {
+		const { access } = renderCloud(grants(600_000));
+		await waitFor(() => expect(srcOf(frame())).toContain("token-1"));
+		fireEvent.load(frame());
+		cloudCp.override = () => ({ client: { createSessionRenderAccess: access }, ready: true, baseUrl: "https://cloud.example/", userId: "u-2" });
+		act(() => cloudCp.update());
+		expect(document.querySelector("iframe")).toBeNull();
+		await waitFor(() => expect(srcOf(frame())).toContain("token-2"));
+		cloudCp.override = () => ({ ready: false, baseUrl: "https://cloud.example/", userId: "" });
+		act(() => cloudCp.update());
+		expect(document.querySelector("iframe")).toBeNull();
 	});
 
 	it("does not frame an expired path a remounted row finds in the cache, but asks for a new one", async () => {

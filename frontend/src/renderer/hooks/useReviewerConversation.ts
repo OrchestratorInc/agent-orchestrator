@@ -19,8 +19,10 @@ export function reviewerConversationQueryKey(reviewId: string, hostId?: string) 
 }
 
 export function useReviewerConversation(reviewId: string | undefined, hostId?: string) {
+	const queryClient = useQueryClient();
+	const queryKey = reviewerConversationQueryKey(reviewId ?? "", hostId);
 	const query = useInfiniteQuery({
-		queryKey: reviewerConversationQueryKey(reviewId ?? "", hostId),
+		queryKey,
 		enabled: Boolean(reviewId),
 		initialPageParam: undefined as number | undefined,
 		queryFn: async ({ pageParam }) => {
@@ -43,7 +45,16 @@ export function useReviewerConversation(reviewId: string | undefined, hostId?: s
 		hasOlder: query.hasNextPage,
 		isLoadingOlder: query.isFetchingNextPage,
 		// Never cancel a live refresh in flight; see useConversation.
-		loadOlder: () => void query.fetchNextPage({ cancelRefetch: false }),
+		loadOlder: () => {
+			const state = queryClient.getQueryState(queryKey);
+			const refreshing = state?.fetchStatus === "fetching" && !state.fetchMeta?.fetchMore;
+			const asked = query.fetchNextPage({ cancelRefetch: false });
+			if (refreshing) void asked.then(() => {
+				if (queryClient.getQueryCache().find({ queryKey })?.isActive()) {
+					void query.fetchNextPage({ cancelRefetch: false });
+				}
+			});
+		},
 	};
 }
 

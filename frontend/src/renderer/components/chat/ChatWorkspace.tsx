@@ -5515,7 +5515,6 @@ export function Timeline({
 	const durableTurn = activeTurn(snapshot);
 	const restingAtEnd = useRef(true);
 	const [scrollbar, setScrollbar] = useState({
-		percent: 0,
 		/** Nothing below the viewport: there is no "latest" left to jump to. */
 		atEnd: true,
 		markers: [] as Array<{
@@ -6893,7 +6892,16 @@ export function Timeline({
 
 	// Long transcripts use measured/estimated row positions for the full minimap,
 	// including turns that are currently outside the mounted viewport.
-	const anchorGeometry = useRef<{ height: number; width: number; tops: number[] } | null>(null);
+	const anchorGeometry = useRef<{
+		height: number;
+		width: number;
+		viewport: number;
+		trackHeight: number;
+		tops: number[];
+		measurements?: typeof virtualizer.measurementsCache;
+		groups: typeof groups;
+		markers: typeof scrollbar.markers;
+	} | null>(null);
 	const contentMutations = useRef<MutationObserver | null>(null);
 
 	const updateScrollbar = useCallback(() => {
@@ -6904,9 +6912,14 @@ export function Timeline({
 		const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight);
 		const trackHeight = track.clientHeight;
 		const fraction = maxScroll > 0 ? Math.min(1, Math.max(0, node.scrollTop / maxScroll)) : 0;
+		const percent = String(Math.round(fraction * 100));
+		if (track.getAttribute("aria-valuenow") !== percent) track.setAttribute("aria-valuenow", percent);
 		if (contentMutations.current?.takeRecords().length) anchorGeometry.current = null;
 		let geometry = anchorGeometry.current;
-		if (virtualized || !geometry || geometry.height !== node.scrollHeight || geometry.width !== node.clientWidth) {
+		const measurements = virtualized ? virtualizer.measurementsCache : undefined;
+		if (!geometry || geometry.measurements !== measurements || geometry.groups !== groupsRef.current ||
+			geometry.height !== node.scrollHeight || geometry.width !== node.clientWidth ||
+			geometry.viewport !== node.clientHeight || geometry.trackHeight !== trackHeight) {
 			const tops: number[] = [];
 			if (virtualized) {
 				groupsRef.current.forEach((group, index) => {
@@ -6925,25 +6938,27 @@ export function Timeline({
 					tops.push(top);
 				}
 			}
-			geometry = { height: node.scrollHeight, width: node.clientWidth, tops };
+			// 8px is the existing 2px dash + 6px gap cadence.
+			const markerGap = tops.length > 1 ? Math.min(8, (trackHeight - 12) / (tops.length - 1)) : 0;
+			const markerStart = (trackHeight - markerGap * Math.max(0, tops.length - 1)) / 2;
+			// A tick parks its prompt where the latest prompt rests, a band below the top.
+			// Centering the whole turn landed mid-reply, or on the next prompt, for any
+			// turn that was not about one viewport tall.
+			const inset = promptTopInset(node.clientHeight);
+			const markers = tops.map((contentY, index) => ({
+				top: markerStart + index * markerGap,
+				scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
+			}));
+			geometry = {
+				height: node.scrollHeight, width: node.clientWidth, viewport: node.clientHeight, trackHeight,
+				tops, markers, measurements, groups: groupsRef.current,
+			};
 			anchorGeometry.current = geometry;
 		}
-		const { tops } = geometry;
-		// 8px is the existing 2px dash + 6px gap cadence.
-		const markerGap = tops.length > 1 ? Math.min(8, (trackHeight - 12) / (tops.length - 1)) : 0;
-		const markerStart = (trackHeight - markerGap * Math.max(0, tops.length - 1)) / 2;
-		// A tick parks its prompt where the latest prompt rests, a band below the top.
-		// Centering the whole turn landed mid-reply, or on the next prompt, for any
-		// turn that was not about one viewport tall.
-		const inset = promptTopInset(node.clientHeight);
-		const markers = tops.map((contentY, index) => ({
-			top: markerStart + index * markerGap,
-			scrollTop: Math.min(maxScroll, Math.max(0, contentY - inset)),
-		}));
+		const { tops, markers } = geometry;
 		const atEnd = maxScroll - node.scrollTop <= 2;
 		restingAtEnd.current = atEnd;
 		const next = {
-			percent: Math.round(fraction * 100),
 			atEnd,
 			markers,
 			current: currentScrollMarker(tops, {
@@ -6953,7 +6968,7 @@ export function Timeline({
 			}),
 		};
 		setScrollbar((current) => {
-			const sameMarkers =
+			const sameMarkers = current.markers === markers ||
 				current.markers.length === next.markers.length &&
 				current.markers.every((marker, index) => {
 					const candidate = next.markers[index];
@@ -6966,8 +6981,7 @@ export function Timeline({
 			if (
 				sameMarkers &&
 				current.atEnd === next.atEnd &&
-				current.current === next.current &&
-				current.percent === next.percent
+				current.current === next.current
 			) return current;
 			// The ticks keep their array while only the thumb moves, so they are not redrawn on every scroll frame.
 			return sameMarkers ? { ...next, markers: current.markers } : next;
@@ -7392,11 +7406,12 @@ export function Timeline({
 		// adds it to the position it noted then.
 		const moved = node.scrollTop - anchor.scrollTop;
 		if (Math.abs(moved) < 0.5) return;
+		if (virtualized) virtualizer.scrollOffset = node.scrollTop;
 		historyShift.current = moved;
 		queueMicrotask(() => { historyShift.current = 0; });
 		lastScrollTop.current = node.scrollTop;
 		updateScrollbar();
-	}, [shiftScroll, updateScrollbar]);
+	}, [shiftScroll, updateScrollbar, virtualized, virtualizer]);
 
 	// A disclosure animation changes the content box but is not new conversation
 	// content. Re-measure it without re-pinning the viewport to the bottom; doing
@@ -7461,6 +7476,7 @@ export function Timeline({
 
 	useEffect(() => {
 		const content = scrollContent.current;
+		if (virtualized) return;
 		const mutations = new MutationObserver(() => { anchorGeometry.current = null; });
 		if (content) mutations.observe(content, {
 			subtree: true, childList: true, attributes: true,
@@ -7472,7 +7488,7 @@ export function Timeline({
 			contentMutations.current = null;
 			anchorGeometry.current = null;
 		};
-	}, []);
+	}, [virtualized]);
 
 	// Read through a ref so a streamed chunk (new `groups` identity) does not tear
 	// down and re-arm the observer, which would re-run a full layout per chunk.
@@ -7488,15 +7504,38 @@ export function Timeline({
 	// A history too short to scroll never produces the scroll that loads older
 	// pages, so keep loading them until the chat fills the view or runs out. Once
 	// per page: a page that failed or added nothing is not asked for again here;
-	// an upward wheel at the top and the button above the first turn still ask.
+	// a fresh upward gesture or the button can retry.
 	const olderPages = useRef({ hasOlder, loadingOlder, onLoadOlder });
 	olderPages.current = { hasOlder, loadingOlder, onLoadOlder };
 	// The oldest loaded row: an older page moves it (or oldestSequence when a page
 	// held only hidden items), while live rows and turns do not.
-	const oldestRow = `${groups[0]?.key ?? ""}:${groups[0]?.items[0]?.id ?? ""}:${snapshot.oldestSequence}`;
+	const oldestRow = `${uiSessionId}:${groups[0]?.key ?? ""}:${groups[0]?.items[0]?.id ?? ""}:${snapshot.oldestSequence}`;
 	const oldestRowRef = useRef(oldestRow);
 	oldestRowRef.current = oldestRow;
-	const fillRequestedFor = useRef<string | undefined>(undefined);
+	const requestedFor = useRef<string | undefined>(undefined);
+	const startedOlder = useRef(false);
+	const lastUp = useRef(-Infinity);
+	function noteUpwardGesture(discrete = false) {
+		const now = performance.now();
+		if (startedOlder.current && !loadingOlder && (discrete || now - lastUp.current > 200)) requestedFor.current = undefined;
+		lastUp.current = now;
+	}
+	const upward = useRef<{ session: string; at: number; lead: number; pending?: string } | undefined>(undefined);
+	const requestOlder = useCallback((manual = false) => {
+		const { hasOlder, loadingOlder, onLoadOlder } = olderPages.current;
+		if (!hasOlder || loadingOlder || !onLoadOlder || (!manual && requestedFor.current === oldestRowRef.current)) return;
+		startedOlder.current = false;
+		requestedFor.current = oldestRowRef.current;
+		onLoadOlder();
+	}, []);
+	useEffect(() => {
+		if (loadingOlder) startedOlder.current = true;
+		const motion = upward.current;
+		const node = scroller.current;
+		if (!motion?.pending || loadingOlder || motion.pending === oldestRow || motion.session !== uiSessionId) return;
+		motion.pending = undefined;
+		if (node?.clientHeight && performance.now() - motion.at < 150 && node.scrollTop < motion.lead) requestOlder();
+	}, [loadingOlder, oldestRow, requestOlder, uiSessionId]);
 	const loadOlderToFill = useCallback(() => {
 		const node = scroller.current;
 		const { hasOlder, loadingOlder, onLoadOlder } = olderPages.current;
@@ -7504,10 +7543,8 @@ export function Timeline({
 		if (!node || !hasOlder || loadingOlder || !onLoadOlder || node.clientHeight === 0) return;
 		// Within 2px, an upward scroll cannot register as one (see onScroll).
 		if (node.scrollHeight - node.clientHeight > 2) return;
-		if (fillRequestedFor.current === oldestRowRef.current) return;
-		fillRequestedFor.current = oldestRowRef.current;
-		onLoadOlder();
-	}, []);
+		requestOlder();
+	}, [requestOlder]);
 	useEffect(() => loadOlderToFill(), [loadOlderToFill, oldestRow, hasOlder, loadingOlder]);
 
 	useEffect(() => {
@@ -7672,12 +7709,14 @@ export function Timeline({
 		const node = scroller.current;
 		if (!node) return;
 		const top = node.scrollTop;
-		const movedUp = top < lastScrollTop.current - 1;
+		const own = isOwnScroll(top);
+		const travel = lastScrollTop.current - top;
+		const movedUp = travel > 1;
 		lastScrollTop.current = top;
 		const distance = node.scrollHeight - top - node.clientHeight;
 		// Moved off where a tick click parked it, by anything but our own writes: the
 		// click is over, and its re-aim must not pull the view back.
-		if (markerParkedAt.current !== undefined && Math.abs(top - markerParkedAt.current) > 1 && !isOwnScroll(top)) {
+		if (markerParkedAt.current !== undefined && Math.abs(top - markerParkedAt.current) > 1 && !own) {
 			markerParkedAt.current = undefined;
 			cancelMarkerReaim();
 		}
@@ -7687,7 +7726,7 @@ export function Timeline({
 		// (so a small nudge up is not pulled straight back). A scroll that only clamps
 		// to the end after content shrank is not the reader leaving.
 		// Any scroll of the reader's own ends a settled turn's hold on their row.
-		if (!isOwnScroll(top)) {
+		if (!own) {
 			releaseSettleHold();
 			// The reader moved: the next resize anchors where they are now.
 			resizeRunAnchor.current = undefined;
@@ -7698,7 +7737,7 @@ export function Timeline({
 				viewportResize.current = undefined;
 			}
 		}
-		if (isOwnScroll(top) || findPausedFollow.current) {
+		if (own || findPausedFollow.current) {
 			// Ours: no change.
 		} else if (distance >= 64 || (movedUp && distance > 2)) {
 			if (pinnedRef.current) releaseFollow();
@@ -7714,13 +7753,17 @@ export function Timeline({
 			skipRelatchFollow.current = true;
 			setPinnedNow(true);
 		}
-		// Older history loads as the reader scrolls up within a screen of the top,
-		// before they reach it. A history too short to scroll loads on its own
-		// (loadOlderToFill); the button above the first turn shows the loading state
-		// and retries a page that failed.
-		// A scroll that only clamps to the end after content shrank (a reload dropping
-		// the oldest rows) is not the reader moving up, and must not load a page above them.
-		if (movedUp && distance > 2 && !isOwnScroll(top) && top < node.clientHeight && hasOlder && !loadingOlder) onLoadOlder?.();
+		if (!own && hasOlder) {
+			if (movedUp && distance > 2 && !findPausedFollow.current && markerParkedAt.current === undefined) {
+				const at = performance.now();
+				noteUpwardGesture();
+				const elapsed = at - (upward.current?.at ?? -Infinity);
+				const speed = elapsed < 150 ? travel / Math.max(16, elapsed) : 0;
+				const lead = Math.min(8 * node.clientHeight, 3 * node.clientHeight + speed * 700);
+				upward.current = { session: uiSessionId, at, lead, pending: loadingOlder && requestedFor.current === oldestRow ? oldestRow : undefined };
+				if (top < lead) requestOlder();
+			} else if (travel < -1) upward.current = undefined;
+		}
 		if (initialLayoutDone.current && !pendingReading.current) {
 			const row = pinnedRef.current ? undefined : virtualizer.getVirtualItemForOffset(top);
 			rememberReadingPosition(uiSessionId, row ? { key: row.key, offset: row.start - top } : undefined);
@@ -7730,14 +7773,15 @@ export function Timeline({
 
 	// Already at the top, an upward wheel or key moves nothing, so no scroll comes
 	// to load older history by: ask for it here.
-	function loadOlderAtTop(target: EventTarget) {
+	function loadOlderAtTop(target: EventTarget, discrete = false) {
 		const node = scroller.current;
-		if (!node || !hasOlder || loadingOlder || !onLoadOlder || node.scrollTop > 1) return;
+		if (!node || !hasOlder || !onLoadOlder || node.scrollTop > 1) return;
 		// A nested scroller (a code block) that can still move up takes the input.
 		for (let element = target instanceof Element ? target : null; element && element !== node; element = element.parentElement) {
 			if (element.scrollTop > 0) return;
 		}
-		onLoadOlder();
+		noteUpwardGesture(discrete);
+		requestOlder();
 	}
 
 	function onViewportWheel(event: ReactWheelEvent<HTMLDivElement>) {
@@ -7748,6 +7792,7 @@ export function Timeline({
 		// moves the log, so it must not unpin it.
 		// Either direction is newer navigation than a tick click's pending re-aim.
 		if (event.deltaY !== 0) cancelMarkerReaim();
+		if (event.deltaY > 0) upward.current = undefined;
 		if (event.deltaY < 0) {
 			noteReaderIntent();
 			holdScrollFollow(READER_INTENT_HOLD_MS);
@@ -7769,7 +7814,7 @@ export function Timeline({
 		if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home" || (event.key === " " && event.shiftKey)) {
 			noteReaderIntent();
 			holdScrollFollow(READER_INTENT_HOLD_MS);
-			loadOlderAtTop(target);
+			loadOlderAtTop(target, !event.repeat);
 		}
 	}
 
@@ -8086,7 +8131,7 @@ export function Timeline({
 								size="sm"
 								variant="quiet"
 								loading={loadingOlder} loadingLabel="Loading"
-								onClick={onLoadOlder}
+								onClick={() => requestOlder(true)}
 							>
 								Load earlier messages
 							</Button>
@@ -8301,7 +8346,7 @@ export function Timeline({
 				aria-orientation="vertical"
 				aria-valuemin={0}
 				aria-valuemax={100}
-				aria-valuenow={scrollbar.percent}
+				aria-valuenow={0}
 				onPointerDown={onScrollbarPointerDown}
 				onPointerMove={onScrollbarPointerMove}
 				onPointerUp={stopScrollbarDrag}

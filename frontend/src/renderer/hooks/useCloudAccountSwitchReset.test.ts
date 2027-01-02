@@ -55,6 +55,7 @@ describe("useCloudAccountSwitchReset", () => {
 		queryClient.setQueryData(cloudChatEventsKey("org-1", "session-1"), [{ sessionId: "session-1", sequence: 1, type: "chat.user_message", payload: { text: "hi" }, createdAt: "2026-11-08T10:00:00Z" }]);
 		queryClient.setQueryData(cloudChatHistoryKey("org-1", "session-1"), { hasOlder: true, nextBefore: 1, recentPending: false, loadingOlder: false, generation: 1 });
 		queryClient.setQueryData(["cloud-script-steps", "org-1", "session-1"], []);
+		queryClient.setQueryData(["cloud-render-access", "org-1", "session-1"], { url: "expired" });
 		const { rerender } = render({ userId: "user-a" });
 		// A token refresh of the same account keeps them.
 		rerender({ userId: "user-a", ready: true, onLocalPage: false });
@@ -63,6 +64,7 @@ describe("useCloudAccountSwitchReset", () => {
 		expect(queryClient.getQueryData(cloudChatEventsKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(cloudChatHistoryKey("org-1", "session-1"))).toBeUndefined();
 		expect(queryClient.getQueryData(["cloud-script-steps", "org-1", "session-1"])).toBeUndefined();
+		expect(queryClient.getQueryData(["cloud-render-access", "org-1", "session-1"])).toBeUndefined();
 	});
 
 	it.each(["user-b", null])("drops direct session reads on account change to %s, including pending reads", async (userId) => {

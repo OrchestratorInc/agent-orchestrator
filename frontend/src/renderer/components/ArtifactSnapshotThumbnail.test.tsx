@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRow } from "../lib/artifacts";
 import { ArtifactSnapshotThumbnail, ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 
-const mocks = vi.hoisted(() => ({ userId: "alice", head: vi.fn(), paint: vi.fn(), request: vi.fn(), state: "content" }));
+const mocks = vi.hoisted(() => ({ userId: "alice", renew: vi.fn(), head: vi.fn(), paint: vi.fn(), request: vi.fn(), state: "content" }));
 
 vi.mock("../lib/bridge", () => ({ aoBridge: { artifactSnapshot: { paint: mocks.paint, request: mocks.request } } }));
 vi.mock("../lib/cloud-cp/renderer-client", () => ({ cloudCpFetch: mocks.head }));
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ ready: true, baseUrl: "https://example.test", userId: mocks.userId }),
+	useCloudCp: () => ({ client: { createSessionArtifactAccess: mocks.renew }, ready: true, baseUrl: "https://example.test", userId: mocks.userId }),
 }));
 vi.mock("./ArtifactThumbnail", () => ({
 	ArtifactThumbnail: ({ pageHeight }: { pageHeight?: number }) => <div data-testid="live-thumbnail" data-page-height={pageHeight} data-preview-state={mocks.state} />,
@@ -321,7 +321,7 @@ it("draws the decoded chat tile on remount and never reuses it for a recycled ro
 	const tile = (artifact: ArtifactRow) => <QueryClientProvider client={client}><ArtifactTileThumbnail chat row={artifact} /></QueryClientProvider>;
 	const cold = render(tile(file));
 	scrollIntoView();
-	await act(() => vi.advanceTimersByTimeAsync(200));
+	await act(() => vi.advanceTimersByTimeAsync(16));
 	expect(mocks.paint).toHaveBeenCalledWith(expect.objectContaining({ size: "5:4", path: file.path }), "alice");
 	cold.unmount();
 	drawImage.mockClear();
@@ -378,4 +378,115 @@ it("keeps local and remote chat images separate across host and theme changes", 
 		else document.documentElement.dataset.styleTheme = theme;
 		client.clear();
 	}
+});
+
+it("skips passing chat cards and keeps the delayed live fallback mounted across snapshot retries", async () => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/files/", expiresAt: Date.now() + 600_000 });
+	mocks.paint.mockResolvedValue(null);
+	const tile = (id: string) => <QueryClientProvider client={client}><ArtifactTileThumbnail chat row={{ ...file, id }} /></QueryClientProvider>;
+	const view = render(tile("first"));
+	scrollIntoView();
+	scrollIntoView(false);
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	expect.soft(mocks.paint).not.toHaveBeenCalled();
+	expect.soft(screen.queryByTestId("live-thumbnail")).toBeNull();
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(12));
+	await act(() => vi.advanceTimersByTimeAsync(149));
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	const live = screen.getByTestId("live-thumbnail");
+	for (const [index, delay] of [2_000 - 150, 4_000, 6_000].entries()) {
+		await act(() => vi.advanceTimersByTimeAsync(delay));
+		expect(mocks.paint).toHaveBeenCalledTimes(index + 2);
+		expect.soft(screen.queryByTestId("live-thumbnail")).toBe(live);
+	}
+	await act(() => vi.advanceTimersByTimeAsync(150));
+	expect(screen.getByTestId("live-thumbnail")).toBe(live);
+	act(() => {
+		client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/renewed/", expiresAt: Date.now() + 600_000 });
+	});
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	expect(screen.queryByTestId("live-thumbnail")).toBe(live);
+	view.rerender(tile("second"));
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	view.unmount();
+	client.clear();
+});
+
+it.each(["visible", "hidden", "expired grant"])("restores an expired Cloud thumbnail only with visibility and access (%s)", async (state) => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/files/", expiresAt: Date.now() + (state === "expired grant" ? 300_100 : 600_000) });
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+	vi.stubGlobal("createImageBitmap", async () => ({ width: 640, height: 512, close: vi.fn() }));
+	mocks.paint.mockResolvedValue(new Uint8Array([1]));
+	const view = render(<QueryClientProvider client={client}><ArtifactTileThumbnail chat row={file} /></QueryClientProvider>);
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(12));
+	expect(view.container.querySelector("canvas")).toBeTruthy();
+	if (state === "hidden") scrollIntoView(false);
+	await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+	expect(view.container.querySelector("canvas")).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(150));
+	expect(Boolean(screen.queryByTestId("live-thumbnail"))).toBe(state === "visible");
+	view.unmount();
+	client.clear();
+});
+
+it("rearms a missing live preview when Cloud access renews after the fallback deadline", async () => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	const grantKey = ["cloud-artifact-access", "https://example.test", "org", "s1"];
+	client.setQueryData(grantKey, { root: "https://example.test/files/", expiresAt: Date.now() + 100 });
+	mocks.paint.mockResolvedValue(null);
+	const view = render(<QueryClientProvider client={client}><ArtifactTileThumbnail chat row={file} /></QueryClientProvider>);
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(12));
+	await act(() => vi.advanceTimersByTimeAsync(150));
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	act(() => {
+		client.setQueryData(grantKey, { root: "https://example.test/renewed/", expiresAt: Date.now() + 600_000 });
+	});
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	await act(() => vi.advanceTimersByTimeAsync(150));
+	expect(screen.queryByTestId("live-thumbnail")).toBeTruthy();
+	view.unmount();
+	client.clear();
+});
+
+it.each(["allowed", "same URL", "denied", "hidden"])("rechecks a denied Cloud thumbnail once after renewal (%s)", async (state) => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/files/", expiresAt: Date.now() + 600_000 });
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+	vi.stubGlobal("createImageBitmap", async () => ({ width: 640, height: 512, close: vi.fn() }));
+	mocks.paint.mockResolvedValue(new Uint8Array([1]));
+	const view = render(<QueryClientProvider client={client}><ArtifactTileThumbnail chat row={file} /></QueryClientProvider>);
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(16));
+	expect(view.container.querySelector("canvas")).toBeTruthy();
+	scrollIntoView(false);
+	let renew!: (grant: { filesPrefix: string; expiresAt: string }) => void;
+	mocks.renew.mockReturnValueOnce(new Promise((resolve) => { renew = resolve; }));
+	mocks.head.mockResolvedValueOnce(new Response(null, { status: 401 }))
+		.mockResolvedValue(new Response(null, { status: state === "denied" ? 401 : 200 }));
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(16));
+	expect(view.container.querySelector("canvas")).toBeNull();
+	if (state === "hidden") scrollIntoView(false);
+	const filesPrefix = state === "same URL" ? "/files/" : "/renewed/";
+	await act(async () => {
+		renew({ filesPrefix, expiresAt: new Date(Date.now() + 600_000).toISOString() });
+		await vi.advanceTimersByTimeAsync(16);
+	});
+	expect(mocks.renew).toHaveBeenCalledTimes(1);
+	expect(mocks.head).toHaveBeenCalledTimes(state === "hidden" ? 1 : 2);
+	if (state !== "hidden") expect(mocks.head.mock.calls[1][0]).toContain(filesPrefix);
+	expect(Boolean(view.container.querySelector("canvas"))).toBe(state === "allowed" || state === "same URL");
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	view.unmount();
+	client.clear();
 });

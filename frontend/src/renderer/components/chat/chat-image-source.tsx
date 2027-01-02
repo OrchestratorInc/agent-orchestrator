@@ -8,6 +8,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCloudSession } from "../../lib/cloud-session";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { fetchWorkspaceFileRevision } from "../../hooks/useSessionWorkspaceFiles";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
@@ -17,7 +18,7 @@ import { attachmentURL } from "./messageAttachments";
 import type { ArtifactRow } from "../../lib/artifacts";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
 
-type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded: boolean; cloud?: WorkspaceSession["cloud"] };
+type ChatImageSource = { renderHeights: Map<string, number>; sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded: boolean; cloud?: WorkspaceSession["cloud"] };
 
 const ChatImageSourceContext = createContext<ChatImageSource | undefined>(undefined);
 
@@ -34,7 +35,10 @@ export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = 
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
 	const baseUrl = remoteHost ? assetBaseUrl : assetBaseUrl ?? localBaseUrl;
 	const loaded = artifactsLoaded ?? artifacts !== undefined;
-	const value = useMemo(() => ({ sessionId, version, baseUrl, remoteHost, hostId, artifacts, artifactsLoaded: loaded, cloud }), [sessionId, version, baseUrl, remoteHost, hostId, artifacts, loaded, cloud]);
+	const userId = useCloudSession().session?.user.id;
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- Discard all measurements when the chat, host or account changes.
+	const renderHeights = useMemo(() => new Map<string, number>(), [sessionId, hostId, baseUrl, cloud?.orgId, userId]);
+	const value = useMemo(() => ({ renderHeights, sessionId, version, baseUrl, remoteHost, hostId, artifacts, artifactsLoaded: loaded, cloud }), [renderHeights, sessionId, version, baseUrl, remoteHost, hostId, artifacts, loaded, cloud]);
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
 }
 
