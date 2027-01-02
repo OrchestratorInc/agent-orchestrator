@@ -27,9 +27,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 			ports.ChatCapabilityHistory: true,
 			ports.ChatCapabilityPlans:   true,
 		},
-		Configure:       configure,
-		SessionPreamble: sessionPreamble,
-		SessionOptions:  sessionOptions,
+		Configure:           configure,
+		SessionPreamble:     sessionPreamble,
+		SessionOptions:      sessionOptions,
+		ReplaceResumedModel: replaceResumedModel,
 		// Subagents are read from Kimi's session store; see subagents.go.
 		SubagentJournal:      subagentJournal(plugin),
 		ValidateTurnSettings: validateTurnSettings,
@@ -67,6 +68,15 @@ func sessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 	return []acpsdk.ContentBlock{acpdriver.StandingInstructionsBlock(standing)}
 }
 
+// replaceResumedModel moves a session begun on a saved key to the default model
+// once the user has a provider of their own and that key's model is gone.
+func replaceResumedModel(cfg acpdriver.LaunchConfig, current string) string {
+	if current != kimi.EnvModelAlias || (cfg.Model != "" && cfg.Model != kimi.EnvModelAlias) {
+		return ""
+	}
+	return kimi.DefaultModel(cfg.Env["KIMI_CODE_HOME"])
+}
+
 func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSettings) error {
 	if mode := ports.NormalizePermissionMode(settings.Approval); mode != ports.PermissionModeDefault {
 		return errors.Errorf("%w: Kimi ACP does not offer other session modes; requested %q",
@@ -79,7 +89,8 @@ func validateTurnSettings(_ ports.PermissionMode, settings ports.ChatTurnSetting
 // model selector. The generic ACP transport routes it through session/set_model.
 func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	var options []acpdriver.SessionOption
-	if settings.Model != "" {
+	// The saved key's model is never a choice: it is the only one while it exists.
+	if settings.Model != "" && settings.Model != kimi.EnvModelAlias {
 		options = append(options, acpdriver.SessionOption{ID: "model", Value: settings.Model})
 	}
 	return options

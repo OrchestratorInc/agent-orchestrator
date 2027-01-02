@@ -69,6 +69,7 @@ type Config struct {
 	// LaunchSessionOptions, RequireAdvertisedOptions, and
 	// CloseSessionBeforeReload: see acpdriver.Config.
 	LaunchSessionOptions     func(acpdriver.LaunchConfig) []acpdriver.SessionOption
+	ReplaceResumedModel      func(cfg acpdriver.LaunchConfig, current string) string // see acpdriver.Config
 	RequireAdvertisedOptions bool
 	CloseSessionBeforeReload bool
 	// ValidateInitialize optionally admits only the ACP agent and version the
@@ -247,6 +248,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		SplitModelVariant:            cfg.SplitModelVariant,
 		PromptFailureCode:            cfg.PromptFailureCode,
 		LaunchSessionOptions:         cfg.LaunchSessionOptions,
+		ReplaceResumedModel:          cfg.ReplaceResumedModel,
 		RequireAdvertisedOptions:     cfg.RequireAdvertisedOptions,
 		CloseSessionBeforeReload:     cfg.CloseSessionBeforeReload,
 		ValidateInitialize:           cfg.ValidateInitialize,

@@ -122,6 +122,10 @@ func TestSessionOptionsMapModelsButDoNotInventPermissionModes(t *testing.T) {
 			want:     []acpdriver.SessionOption{{ID: "model", Value: "kimi-code/kimi-for-coding"}},
 		},
 		{
+			name:     "saved key's model",
+			settings: ports.ChatTurnSettings{Model: kimi.EnvModelAlias},
+		},
+		{
 			name:     "accept edits",
 			settings: ports.ChatTurnSettings{Approval: ports.PermissionModeAcceptEdits},
 		},
@@ -234,4 +238,42 @@ func TestFailureOriginStack(t *testing.T) {
 		t.Fatalf("error = %v, want wrapped cause", err)
 	}
 	errorstest.RequireOriginStack(t, err, "adapters/chatdriver/kimiacp")
+}
+
+// A chat on a saved key can be resumed after the user has set up Kimi. The
+// resume installs no hooks, so configure itself must bring the provider in.
+func TestConfigureCopiesProviderAddedSinceTheLastLaunch(t *testing.T) {
+	userHome, dataDir := t.TempDir(), t.TempDir()
+	t.Setenv("KIMI_CODE_HOME", userHome)
+	launch := func() string {
+		t.Helper()
+		if _, _, err := configure(context.Background(), acpdriver.LaunchConfig{
+			WorkspacePath: t.TempDir(), DataDir: dataDir, Permissions: ports.PermissionModeDefault,
+		}); err != nil {
+			t.Fatalf("configure: %v", err)
+		}
+		copied, err := os.ReadFile(filepath.Join(dataDir, "kimi", "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(copied)
+	}
+	launch()
+	if err := os.WriteFile(filepath.Join(userHome, "config.toml"), []byte("default_model = \"mine\"\n[providers.moonshot]\napi_key = \"test-key\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := launch(); !strings.Contains(got, "test-key") {
+		t.Fatalf("new provider was not copied:\n%s", got)
+	}
+	env := map[string]string{"KIMI_CODE_HOME": filepath.Join(dataDir, "kimi")}
+	for _, tc := range []struct{ saved, current, want string }{
+		{"", kimi.EnvModelAlias, "mine"},
+		{kimi.EnvModelAlias, kimi.EnvModelAlias, "mine"},
+		{"picked", kimi.EnvModelAlias, ""},
+		{"", "removed", ""},
+	} {
+		if got := replaceResumedModel(acpdriver.LaunchConfig{Env: env, Model: tc.saved}, tc.current); got != tc.want {
+			t.Errorf("model for a session on %q with %q saved = %q, want %q", tc.current, tc.saved, got, tc.want)
+		}
+	}
 }

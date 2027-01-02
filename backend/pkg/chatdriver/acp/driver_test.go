@@ -895,6 +895,7 @@ type fakeAgent struct {
 	afterNewSession     func(conn *acpsdk.AgentSideConnection)
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
+	loadConfig          []acpsdk.SessionConfigOption
 	newModes            *acpsdk.SessionModeState
 	setConfig           []acpsdk.SessionConfigOption
 	setCalls            int
@@ -1250,7 +1251,7 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 			return acpsdk.LoadSessionResponse{}, err
 		}
 	}
-	return acpsdk.LoadSessionResponse{}, nil
+	return acpsdk.LoadSessionResponse{ConfigOptions: a.loadConfig}, nil
 }
 func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
 	a.mu.Lock()
@@ -8956,6 +8957,37 @@ func TestACPDriverAppliesLaunchSessionOptionsOnStartAndResume(t *testing.T) {
 	defer agent.mu.Unlock()
 	if agent.options["agent"] != "ao-sess1" {
 		t.Errorf("after Resume: agent option = %q, want ao-sess1", agent.options["agent"])
+	}
+}
+
+// A resumed session whose own model is gone is moved to the replacement; one
+// whose model is still offered is left alone.
+func TestACPDriverReplacesAResumedModelTheAgentNoLongerOffers(t *testing.T) {
+	for offered, want := range map[string]string{"new": "new", "old": ""} {
+		agent := &fakeAgent{capabilities: &acpsdk.AgentCapabilities{LoadSession: true}, loadConfig: []acpsdk.SessionConfigOption{selectConfigOption("model", "Model", "model", "old", offered)}}
+		driver := New(Config{
+			Harness:      domain.HarnessKimi,
+			Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
+			Probe:        func(context.Context) error { return nil },
+			Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+				return []SessionOption{{ID: "model", Value: settings.Model}}
+			},
+			ReplaceResumedModel: func(LaunchConfig, string) string { return "new" },
+		}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		driver.useTestProcess(fakeSpawn(agent))
+		conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+			SessionID: "worker-1", ProviderConversationID: "provider-session-1", WorkspacePath: t.TempDir(),
+		})
+		if err != nil {
+			t.Fatalf("Resume with %q offered: %v", offered, err)
+		}
+		conv.Close()
+		agent.mu.Lock()
+		if got := agent.options["model"]; got != want {
+			t.Errorf("with %q offered, resume set model %q, want %q", offered, got, want)
+		}
+		agent.mu.Unlock()
 	}
 }
 

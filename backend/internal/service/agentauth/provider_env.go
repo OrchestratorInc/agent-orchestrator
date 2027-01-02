@@ -30,7 +30,7 @@ var providerEnvironment = map[string][]LoginMethod{
 	"continue":     {{"env_CONTINUE_API_KEY", "Continue API key", true}, {"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_GEMINI_API_KEY", "Gemini API key", true}, {"env_OPENROUTER_API_KEY", "OpenRouter API key", true}, {"env_DEEPSEEK_API_KEY", "DeepSeek API key", true}},
 	"devin":        {{"env_DEVIN_API_KEY", "Devin API key", true}},
 	"cline":        {{"env_CLINE_API_KEY", "Cline API key", true}},
-	"kimi":         {{"env_KIMI_API_KEY", "Kimi API key", true}, {"env_MOONSHOT_API_KEY", "Moonshot API key", true}},
+	"kimi":         {{"env_KIMI_API_KEY", "Kimi Platform API key (platform.kimi.ai)", true}, {"env_MOONSHOT_API_KEY", "Moonshot API key", true}},
 	"muse":         {{"env_META_API_KEY", "Meta API key", true}},
 	"kiro":         {{"env_KIRO_API_KEY", "Kiro API key", true}},
 	"kilocode":     {{"env_KILO_API_KEY", "Kilo API key", true}, {"env_OPENAI_API_KEY", "OpenAI API key", true}, {"env_ANTHROPIC_API_KEY", "Anthropic API key", true}, {"env_OPENROUTER_API_KEY", "OpenRouter API key", true}},

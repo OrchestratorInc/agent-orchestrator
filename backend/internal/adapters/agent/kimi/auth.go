@@ -54,6 +54,107 @@ func kimiLocalAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, erro
 	return status, found, err
 }
 
+// kimiSavedKeyModel is the model a saved key runs, since Kimi has no default
+// model until a provider is configured.
+const kimiSavedKeyModel = "kimi-k3"
+
+// EnvModelAlias is the name Kimi gives a model set through KIMI_MODEL_*. A
+// session keeps it, although it exists only while those variables are set.
+const EnvModelAlias = "__kimi_env_model__"
+
+// DefaultModel is the default model in the config of a Kimi home, or "".
+func DefaultModel(home string) string {
+	var config struct {
+		DefaultModel string `toml:"default_model"`
+	}
+	data, err := os.ReadFile(filepath.Join(home, "config.toml")) //nolint:gosec // AO's own Kimi home.
+	if err != nil || toml.Unmarshal(data, &config) != nil {
+		return ""
+	}
+	return config.DefaultModel
+}
+
+// useSavedKimiAPIKey hands a launch's Kimi or Moonshot key to Kimi Code, which
+// reads only KIMI_MODEL_* without a configured provider. Kimi's own sign-in or
+// provider, and a model the user set through the environment, stay in charge.
+func useSavedKimiAPIKey(env map[string]string) {
+	for _, name := range []string{"KIMI_MODEL_NAME", "KIMI_MODEL_API_KEY"} {
+		value, launched := env[name]
+		if !launched {
+			value = os.Getenv(name)
+		}
+		if strings.TrimSpace(value) != "" {
+			return
+		}
+	}
+	key := savedKimiAPIKey(env)
+	if key == "" || kimiLaunchHasProvider(env[kimiCodeHomeEnv]) {
+		return
+	}
+	env["KIMI_MODEL_API_KEY"] = key
+	env["KIMI_MODEL_NAME"] = kimiSavedKeyModel
+}
+
+// dropSavedKimiAPIKey undoes useSavedKimiAPIKey for an imported conversation,
+// which runs its own provider. The session manager selects the imported home
+// only after the first augmentation, so the key may already be in env. Empty
+// values, not missing ones, keep the app's own from coming back.
+func dropSavedKimiAPIKey(env map[string]string) {
+	if key := savedKimiAPIKey(env); key != "" && env["KIMI_MODEL_API_KEY"] == key && env["KIMI_MODEL_NAME"] == kimiSavedKeyModel {
+		env["KIMI_MODEL_API_KEY"], env["KIMI_MODEL_NAME"] = "", ""
+	}
+}
+
+// savedKimiAPIKey skips a Moonshot key that comes with its own address: Kimi
+// does not read that address and would send the key to Moonshot.
+func savedKimiAPIKey(env map[string]string) string {
+	if key := strings.TrimSpace(env["KIMI_API_KEY"]); key != "" {
+		return key
+	}
+	if strings.TrimSpace(env["MOONSHOT_BASE_URL"]) != "" {
+		return ""
+	}
+	return strings.TrimSpace(env["MOONSHOT_API_KEY"])
+}
+
+// kimiLaunchHasProvider reports whether a launch from AO's Kimi home has a
+// provider of the user's: one already configured there, or the config the launch
+// hooks are about to copy in. A signed-out OAuth provider does not count. A
+// config that cannot be read does, so a saved key never overrides it.
+func kimiLaunchHasProvider(home string) bool {
+	path := filepath.Join(home, "config.toml")
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return true
+	}
+	seeded, seeds, err := kimiSeedConfig(path, data)
+	if err != nil {
+		return true
+	}
+	if seeds {
+		data = seeded
+	}
+	var config kimiAuthConfig
+	if toml.Unmarshal(data, &config) != nil {
+		return true
+	}
+	homes := []string{home}
+	if source, ok := kimiCodeHome(); ok {
+		homes = append(homes, source)
+	}
+	for _, provider := range config.Providers {
+		if provider.OAuth == nil || strings.TrimSpace(provider.APIKey) != "" {
+			return true
+		}
+		for _, dir := range homes {
+			if _, found, err := kimiCredentialsAuthStatus(kimiOAuthCredentialPath(dir, provider.OAuth.Key)); err != nil || found {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func kimiStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, error) {
 	homes, ok := kimiAuthHomes()
 	if !ok {

@@ -418,6 +418,42 @@ func TestKimiPreparationRefusesInvalidMedia(t *testing.T) {
 	}
 }
 
+func TestKimiImportedRuntimeNeverUsesTheSavedKeyAsItsOwn(t *testing.T) {
+	r := kimiImportFixture(t)
+	ref, err := prepareKimiImport(t.Context(), r, "2.4.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(r.ConfigDir, "config.toml")
+	data, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Replace(data, []byte("api_key = 'synthetic-private-key'"), []byte("api_key_env = 'KIMI_MODEL_API_KEY'"), 1)
+	if err := os.WriteFile(config, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KIMI_MODEL_NAME", "")
+	for name, tc := range map[string]struct {
+		app  string
+		env  map[string]string
+		want string
+	}{
+		"saved key":                  {"", map[string]string{"KIMI_API_KEY": "saved"}, ""},
+		"project's own key":          {"", map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_API_KEY": "own"}, "own"},
+		"app's key turned off there": {"app", map[string]string{"KIMI_API_KEY": "saved", "KIMI_MODEL_API_KEY": ""}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("KIMI_MODEL_API_KEY", tc.app)
+			(&Plugin{}).AugmentRuntimeEnv(tc.env, t.TempDir())
+			got, _, err := ImportedRuntimeEnv(t.Context(), ref.ConfigDir, r.DataDir, r.NativeSessionID, r.LaunchCWD, "", tc.env)
+			if got["AO_KIMI_IMPORT_API_KEY"] != tc.want || (err == nil) != (tc.want != "") {
+				t.Fatalf("import key = %q, err %v, want %q", got["AO_KIMI_IMPORT_API_KEY"], err, tc.want)
+			}
+		})
+	}
+}
+
 func TestKimiImportedRuntimeDoesNotPersistKeys(t *testing.T) {
 	r := kimiImportFixture(t)
 	ref, err := prepareKimiImport(t.Context(), r, "2.4.1")

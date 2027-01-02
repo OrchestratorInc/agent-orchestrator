@@ -62,7 +62,13 @@ func (p *Plugin) AugmentRuntimeEnv(env map[string]string, dataDir string) {
 	if strings.TrimSpace(dataDir) == "" {
 		return
 	}
+	imported := IsImportedHome(env[kimiCodeHomeEnv], dataDir)
 	env[kimiCodeHomeEnv] = kimiCodeHomeDir(dataDir)
+	if imported {
+		dropSavedKimiAPIKey(env)
+		return
+	}
+	useSavedKimiAPIKey(env)
 }
 
 // Manifest returns the adapter's static self-description.
