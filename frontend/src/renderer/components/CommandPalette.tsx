@@ -591,8 +591,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const reviewStatesForCommands = isOpen && reviewActionsReady ? reviewStatesSnapshot : EMPTY_REVIEW_STATES;
 
 	const unpolledUrls = useStableArray(useMemo(
-		() => (isOpen && view.mode === "root" ? unpolledPullRequestUrls(workspaces, debouncedQuery) : []),
-		[debouncedQuery, isOpen, view.mode, workspaces],
+		() => (isOpen && view.mode === "root" ? unpolledPullRequestUrls([...workspaces, ...remoteWorkspaces], debouncedQuery) : []),
+		[debouncedQuery, isOpen, remoteWorkspaces, view.mode, workspaces],
 	));
 	const pullRequestStates = useQueries({
 		queries: unpolledUrls.map((url) => pullRequestPreviewQueryOptions(url)),
@@ -1985,7 +1985,10 @@ function PaletteRow({
 			) : null}
 		</CommandItem>
 	);
-	return item.pullRequest && item.action?.kind === "navigate" ? <PullRequestContextMenu onOpen={onSelect} url={item.pullRequest.url}>{row}</PullRequestContextMenu> : row;
+	if (!item.pullRequest || item.action?.kind !== "navigate") return row;
+	const { target } = item.action;
+	const owner = "params" in target && "sessionId" in target.params ? target.params : undefined;
+	return <PullRequestContextMenu hostId={owner && "hostId" in owner ? owner.hostId : undefined} onOpen={onSelect} ownerId={owner?.sessionId} url={item.pullRequest.url}>{row}</PullRequestContextMenu>;
 }
 
 /** The open session's actions the blank list shows; the others wait for a search. */

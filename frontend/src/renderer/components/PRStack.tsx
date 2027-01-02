@@ -78,7 +78,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 			{current ? (
 				<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground"><LayerName layer={layer} /></span>
 			) : layer.sessionId ? (
-				<PullRequestContextMenu hostId={hostId} onOpen={open} sessionId={session.id} url={layer.url}>
+				<PullRequestContextMenu hostId={hostId} onOpen={open} ownerId={layer.sessionId} sessionId={session.id} url={layer.url}>
 					<Pressable className={cn("text-center", linkClass)} onClick={open} type="button"><LayerName layer={layer} /></Pressable>
 				</PullRequestContextMenu>
 			) : layer.url ? (

@@ -312,6 +312,8 @@ function isFromRow(event: FocusEvent | PointerEvent) {
 	return event.currentTarget.contains(event.target as Node);
 }
 
+const pointedAt = (...elements: (HTMLElement | null)[]) => elements.some((element) => element?.matches(":hover"));
+
 /**
  * Open state for one row's hover preview. The row owns its pointer and focus
  * events through `triggerProps`; the preview opens as soon as the pointer
@@ -391,7 +393,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		if (!openRef.current) return;
 		clearTimeout(leaveTimerRef.current);
 		leaveTimerRef.current = setTimeout(() => {
-			if (!closeWhenReleased(leave)) hide();
+			if (!closeWhenReleased(() => { if (!pointedAt(rowElRef.current, cardRef.current)) leave(); })) hide();
 		}, LEAVE_GRACE_MS);
 	}, [hide]);
 
@@ -484,7 +486,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 					return;
 				}
 				clickSuppressedRef.current = false;
-				if (!closeWhenReleased(leave)) hide();
+				if (!closeWhenReleased(() => { if (!pointedAt(rowElRef.current, cardRef.current)) leave(); })) hide();
 			},
 			// Focus moved here from another control previews the row. Focus from
 			// nowhere is the archive confirm handing it back on close: with the pointer

@@ -38,6 +38,8 @@ type Place = {
 	session?: WorkspaceSession;
 	sessionId?: string;
 	hostId?: string;
+	/** The session the place opens, when several hold the pull request. */
+	ownerId?: string;
 };
 
 const stop = (event: SyntheticEvent) => event.stopPropagation();
@@ -102,7 +104,7 @@ export function PullRequestContextMenu({ children, ...place }: Place & { childre
 	);
 }
 
-function usePullRequestSession({ url, session, sessionId, hostId }: Place): WorkspaceSession | undefined {
+function usePullRequestSession({ url, session, sessionId, hostId, ownerId }: Place): WorkspaceSession | undefined {
 	const workspaces = useWorkspaceQuery({ enabled: false }).data;
 	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false }).data;
 	return useMemo(() => {
@@ -110,10 +112,13 @@ function usePullRequestSession({ url, session, sessionId, hostId }: Place): Work
 		const owners = [...(workspaces ?? []), ...remoteWorkspaces]
 			.flatMap((workspace) => workspace.sessions)
 			.filter((candidate) => candidate.prs?.some((pr) => samePRUrl(pr.url, url)));
-		return owners.find((candidate) => candidate.id === sessionId && (candidate.hostId ?? "") === (hostId ?? ""))
-			?? owners.find((candidate) => !isOrchestratorSession(candidate) && !isArchivedSession(candidate))
+		const active = (candidate: WorkspaceSession) => !isOrchestratorSession(candidate) && !isArchivedSession(candidate);
+		const here = owners.filter((candidate) => (candidate.hostId ?? "") === (hostId ?? ""));
+		return here.find((candidate) => candidate.id === (ownerId ?? sessionId))
+			?? here.find(active)
+			?? owners.find(active)
 			?? owners[0];
-	}, [hostId, remoteWorkspaces, session, sessionId, url, workspaces]);
+	}, [hostId, ownerId, remoteWorkspaces, session, sessionId, url, workspaces]);
 }
 
 function PullRequestMenu({ onLoading, ...place }: Place & { onLoading: (loading: boolean) => void }) {
@@ -133,7 +138,8 @@ function PullRequestMenu({ onLoading, ...place }: Place & { onLoading: (loading:
 	useEffect(() => onLoading(reading), [onLoading, reading]);
 
 	const pageUrl = place.copyUrl ?? (pr?.htmlUrl || url);
-	const branch = (pr?.sourceBranch ?? preview.data?.sourceBranch)?.trim();
+	// Without a head this is only the session's own facts, whose branch may be another pull request's.
+	const branch = ((pr?.headSha ? pr.sourceBranch : undefined) ?? preview.data?.sourceBranch)?.trim();
 	const number = pr?.number ?? facts?.number ?? preview.data?.number ?? Number(/\/(?:pull|merge_requests)\/(\d+)/.exec(url)?.[1]);
 	const provider = pr?.provider ?? detectProviderFromUrl(url);
 	const showSession = () => {
@@ -204,17 +210,18 @@ function PullRequestActions({ facts, onActions, pr, session }: {
 	const blockReason = mergeable && !canMerge ? prSummaryBlockReason(pr) : undefined;
 	// Asked only for a blocked GitHub PR. Bypassing skips checks and reviews, not conflicts.
 	const { canBypass, loading } = usePRMergeAccess(pr, hostId, !cloud && mergeable && !canMerge && blockReason !== "conflict" && pr.provider === "github" && Boolean(pr.headSha));
-	const { mutate: mergeNow, reset: resetMerge } = merge;
-	const { mutate: changeState, reset: resetChange } = change;
+	// The promise reports a failure even after the card that held the menu is gone.
+	const { mutateAsync: mergeNow, reset: resetMerge } = merge;
+	const { mutateAsync: changeState, reset: resetChange } = change;
 	const expectedHeadSha = pr.headSha;
 	const closable = pr.state === "open" || pr.state === "draft";
 	const method = { repo: pr.repo, url: pr.url };
 	const actions = useMemo<Actions>(() => {
 		const toastError = (title: string) => (error: unknown) => showGlobalToast(title, error instanceof Error ? error.message : undefined, "error");
-		const stateChange = (action: "ready" | "reopen") => () => changeState(action, { onError: toastError(t(`pr.state.failed.${action}`, { number: pr.number })) });
+		const stateChange = (action: "ready" | "reopen") => () => void changeState(action).catch(toastError(t(`pr.state.failed.${action}`, { number: pr.number })));
 		const entries: MenuEntry[] = [];
 		const blocked = t(blockedSentence[blockReason ?? "provider"]);
-		if (mergeable && canMerge) entries.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => mergeNow({ method: prMergeMethod(method), expectedHeadSha }, { onError: toastError(t("pr.merge.failed", { number: pr.number })) }) });
+		if (mergeable && canMerge) entries.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: busy, onSelect: () => void mergeNow({ method: prMergeMethod(method), expectedHeadSha }).catch(toastError(t("pr.merge.failed", { number: pr.number }))) });
 		// No letter: bypassing the rules is never one key away.
 		else if (mergeable && canBypass) entries.push({ kind: "item", id: "pr-merge-anyway", label: t("pr.merge.admin"), title: blocked, disabled: busy, onSelect: () => { resetMerge(); setConfirm({ kind: "admin", expectedHeadSha }); } });
 		else if (mergeable) entries.push({ kind: "item", id: "pr-merge", label: t("pr.merge.action"), accelerator: "m", disabled: true, title: blocked });
@@ -236,7 +243,7 @@ function PullRequestActions({ facts, onActions, pr, session }: {
 				error={confirm?.kind === "admin" && merge.error instanceof Error ? merge.error.message : null}
 				initialFocus="cancel"
 				onConfirm={() => {
-					if (confirm?.kind === "admin") mergeNow({ method: prMergeMethod(pr), expectedHeadSha: confirm.expectedHeadSha, admin: true });
+					if (confirm?.kind === "admin") merge.mutate({ method: prMergeMethod(pr), expectedHeadSha: confirm.expectedHeadSha, admin: true });
 				}}
 				onOpenChange={(next) => { if (!next) { setConfirm(null); resetMerge(); } }}
 				open={confirm?.kind === "admin"}
@@ -248,7 +255,7 @@ function PullRequestActions({ facts, onActions, pr, session }: {
 				description={t("pr.state.confirmCloseDescription", { number: pr.number })}
 				destructive
 				error={confirm?.kind === "close" && change.error instanceof Error ? change.error.message : null}
-				onConfirm={() => changeState("close")}
+				onConfirm={() => change.mutate("close")}
 				onOpenChange={(next) => { if (!next) { setConfirm(null); resetChange(); } }}
 				open={confirm?.kind === "close"}
 				title={t("pr.state.confirmCloseTitle", { number: pr.number })}
