@@ -75,6 +75,12 @@ export function useCloudCustomModels(orgId: string | undefined, enabled = true) 
 		},
 		remove: async (connectionId: string) => {
 			await client.deleteCustomModelConnection(org, connectionId);
+			await queryClient.cancelQueries({ queryKey, exact: true });
+			queryClient.setQueryData<CloudCpCustomModelConnectionList>(queryKey, (list) => list && ({
+				...list,
+				connections: list.connections.filter((item) => item.id !== connectionId),
+				harnessDefaults: list.harnessDefaults.filter((item) => item.connectionId !== connectionId),
+			}));
 			await queryClient.invalidateQueries({ queryKey });
 		},
 		refresh: async (connectionId: string) => {
