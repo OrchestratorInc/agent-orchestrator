@@ -77,8 +77,8 @@ function MessageMenu({ menu, onClosed, onSelectText }: { menu: OpenMenu; onClose
 	const reacts = Boolean(target?.role === "assistant" && actions?.react);
 	const rows: { title: string; icon: AppSymbolName; run(): void; after?: boolean }[] = [
 		...(target && actions?.reply ? [{ title: "Reply", icon: "reply" as const, after: true, run: () => actions.reply?.(target) }] : []),
-		{ title: "Copy", icon: "copy", run: () => { void Clipboard.setStringAsync(menu.copyText.trim()); haptics.success(); } },
-		...(wholeText ? [{ title: "Copy all", icon: "copy" as const, run: () => { void Clipboard.setStringAsync(wholeText.trim()); haptics.success(); } }] : []),
+		{ title: "Copy", icon: "copy", run: () => { void Clipboard.setStringAsync(menu.copyText); haptics.success(); } },
+		...(wholeText ? [{ title: "Copy all", icon: "copy" as const, run: () => { void Clipboard.setStringAsync(wholeText); haptics.success(); } }] : []),
 		{ title: "Select text", icon: "selectText", after: true, run: () => onSelectText(menu) },
 	];
 
