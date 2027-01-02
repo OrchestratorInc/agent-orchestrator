@@ -37,6 +37,8 @@ export type FilesBackend = {
 	/** Set on a backend that reads another branch or a pull request instead of the worktree. */
 	view?: WorkspaceView;
 	manifest(sessionId: string, signal?: AbortSignal): Promise<WorkspaceManifest>;
+	/** Calls `onChange` when the machine reports a change to the session, such as its worktree being made. */
+	watch?(sessionId: string, onChange: () => void): () => void;
 	file(sessionId: string, path: string, read?: FileRead, signal?: AbortSignal): Promise<WorkspaceFileDetail>;
 	tree(sessionId: string, dir: string, signal?: AbortSignal): Promise<WorkspaceTree>;
 	search(sessionId: string, query: string, signal?: AbortSignal): Promise<{ results: WorkspaceSearchResult[]; truncated: boolean }>;
@@ -70,13 +72,14 @@ export type FilesGit = {
 	at(view: WorkspaceView | undefined): FilesBackend;
 };
 
-export function daemonFilesBackend(config: ServerConfig, view?: WorkspaceView): FilesBackend {
+export function daemonFilesBackend(config: ServerConfig, view?: WorkspaceView, watch?: FilesBackend["watch"]): FilesBackend {
 	const machine = JSON.stringify([config.hostId, config.host, config.httpPort, config.secure, config.password]);
 	return {
 		key: view ? `${machine}|${JSON.stringify(view)}` : machine,
 		cloud: false,
 		...(view ? { view } : {}),
 		manifest: (sessionId, signal) => getWorkspaceManifest(config, sessionId, { signal }),
+		...(watch ? { watch } : {}),
 		file: (sessionId, path, read, signal) => getWorkspaceFile(config, sessionId, path, read, view, { signal }),
 		tree: (sessionId, dir, signal) => getWorkspaceTree(config, sessionId, dir, view, { signal }),
 		search: (sessionId, query, signal) => searchWorkspaceFiles(config, sessionId, query, view, { signal }),
@@ -90,7 +93,7 @@ export function daemonFilesBackend(config: ServerConfig, view?: WorkspaceView): 
 				if (!view) throw new Error("The checked-out branch's commits are in its manifest.");
 				return getWorkspaceRangeFiles(config, sessionId, view, { signal });
 			},
-			at: (next) => daemonFilesBackend(config, next),
+			at: (next) => daemonFilesBackend(config, next, watch),
 		},
 	};
 }
