@@ -165,10 +165,11 @@ func prepareCueShell(dataDir string, argv []string, env map[string]string, comma
 		result.cleanup = func() { _ = os.Remove(result.file); _ = os.RemoveAll(wrapper) }
 	case "pwsh.exe", "powershell.exe":
 		// -Command runs after the profile; preserve the user's prompt function.
+		// Set-Content fails while waitForCueShellReady has the file open; WriteAllText does not.
 		file := powershellSingleQuote(result.file)
 		script := "$global:aoCueOriginalPrompt = (Get-Command prompt -CommandType Function).ScriptBlock; " +
 			"function global:prompt { if (-not $global:aoCueReadySent) { " +
-			"Set-Content -LiteralPath " + file + " -Value ready -NoNewline; $global:aoCueReadySent = $true }; " +
+			"[IO.File]::WriteAllText(" + file + ", 'ready'); $global:aoCueReadySent = $true }; " +
 			"& $global:aoCueOriginalPrompt }"
 		result.argv = append(result.argv, "-NoExit", "-Command", script)
 	case "cmd.exe":
