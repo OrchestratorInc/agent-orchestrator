@@ -46,6 +46,9 @@ export const saveSideChatDraft = local.save;
 export const readSideChatDraft = local.read;
 
 const COPY_PREFIX = "ao.remoteSideChatDraft:";
+/** The side chat is gone or can never take this text, so sending it again is pointless. */
+const PERMANENT_REJECTIONS = new Set([400, 404, 410, 413, 422]);
+const settled = ({ error, response }: Result) => !error || (response !== undefined && PERMANENT_REJECTIONS.has(response.status));
 
 /** Drafts on another machine, with a copy kept here until that machine has it. */
 export function createRemoteSideChatDrafts(hostId: string, client: () => typeof apiClient) {
@@ -78,9 +81,8 @@ export function createRemoteSideChatDrafts(hostId: string, client: () => typeof 
 		const contentJson = copy(key);
 		if (contentJson === undefined) return true;
 		const result = await reach(() => writer.put(sessionId, sideId, contentJson));
-		if (!result) return false;
-		const status = result.response?.status;
-		if (!result.error || (status !== undefined && status >= 400 && status < 500)) drop(key);
+		if (!result || !settled(result)) return false;
+		drop(key);
 		return true;
 	};
 	return {
@@ -100,6 +102,7 @@ export function createRemoteSideChatDrafts(hostId: string, client: () => typeof 
 					return { error: undefined };
 				}
 				if (!result.error) drop(key);
+				else if (!settled(result)) keep(key, contentJson);
 				return result;
 			}),
 		read: (sessionId: string, sideId: string) =>

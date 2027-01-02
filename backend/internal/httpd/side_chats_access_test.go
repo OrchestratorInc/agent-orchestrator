@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -148,7 +149,10 @@ func TestSideChatsOverTheNetworkNeedFullAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.changes <- struct{}{}
-	rest, _ := io.ReadAll(lines)
+	rest, err := io.ReadAll(lines)
+	if os.IsTimeout(err) {
+		t.Fatal("the stream stayed open after its device was removed")
+	}
 	if strings.Contains(string(rest), "changed") {
 		t.Fatalf("a removed device still gets changes: %q", rest)
 	}

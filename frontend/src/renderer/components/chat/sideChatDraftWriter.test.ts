@@ -77,3 +77,19 @@ it("keeps a draft while the other machine is away, and refuses a send receipt th
 	await drafts.read("session", "side");
 	expect(put).toHaveBeenCalledTimes(1);
 });
+
+it.each([401, 403, 409, 500])("keeps the newest draft when the other machine answers %i, until it is saved", async (status) => {
+	const drafts = createRemoteSideChatDrafts(`host-${status}`, () => ({ PUT: put, GET: get }) as unknown as typeof apiClient);
+	put.mockRejectedValueOnce(new Error("offline"));
+	await drafts.save("session", "side", "older");
+	const refused = { error: { code: "REFUSED" }, response: { status } };
+	put.mockResolvedValue(refused);
+	expect((await drafts.save("session", "side", "newest")).error).toEqual(refused.error);
+	expect((await drafts.read("session", "side")).data?.contentJson).toBe("newest");
+	expect(get).not.toHaveBeenCalled();
+	put.mockClear();
+	put.mockResolvedValue({ response: { status: 204 } });
+	await drafts.read("session", "side");
+	expect(put.mock.calls[0][1].body.contentJson).toBe("newest");
+	expect(get).toHaveBeenCalledOnce();
+});
