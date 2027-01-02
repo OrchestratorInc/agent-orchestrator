@@ -7799,6 +7799,7 @@
 	"move.warnTranscript": "A conversa não foi movida para a nuvem ({{reason}}). A sessão lá começa com uma nota de resumo; a conversa completa fica neste computador.",
 	"move.warnSidecar": "As transcrições de subagentes e a saída salva das ferramentas não foram movidas ({{reason}}). Elas ficam neste computador.",
 	"move.warnInterface": "O Orchestrator Cloud não consegue executar {{agent}} no chat, então a sessão continua no terminal de lá.",
+	"move.warnAutoFix": "As opções de {{label}} da sessão não chegaram à nuvem, onde todas estão ativadas. Altere-as na sessão de lá.",
 	"move.sidecarTooLarge": "As transcrições de subagentes e a saída salva das ferramentas passam do limite de envio do Orchestrator Cloud, então ficam neste computador.",
 	"move.summaryExisting": "Esta sessão e toda a conversa vão para o seu projeto do Cloud <project>{{project}}</project>. Neste computador, ela é arquivada.",
 	"move.summaryNew": "Esta sessão e toda a conversa vão para um novo projeto do Cloud <project>{{project}}</project>. Neste computador, ela é arquivada.",

@@ -1042,6 +1042,7 @@ export interface CloudCpSession {
 	movedAway?: boolean;
 	autoInjectCI?: boolean;
 	autoInjectReview?: boolean;
+	autoInjectConflicts?: boolean;
 	terminateOnPrMerge?: boolean;
 	prs: CloudCpSessionPullRequest[];
 	/**

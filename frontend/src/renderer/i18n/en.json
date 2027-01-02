@@ -7623,6 +7623,7 @@
 	"move.warnTranscript": "The conversation did not move to the cloud ({{reason}}). The session there starts from a summary note; the full conversation stays on this computer.",
 	"move.warnSidecar": "Subagent transcripts and saved tool output did not move ({{reason}}). They stay on this computer.",
 	"move.warnInterface": "Orchestrator Cloud can't run {{agent}} in Chat, so the session continues in its terminal there.",
+	"move.warnAutoFix": "The session's {{label}} choices did not reach the cloud, where all of them are on. Change them in the session there.",
 	"move.sidecarTooLarge": "Subagent transcripts and saved tool output are over Orchestrator Cloud's upload limit, so they stay on this computer.",
 	"move.summaryExisting": "This session and its full conversation move to your <project>{{project}}</project> Cloud project. It's archived on this computer.",
 	"move.summaryNew": "This session and its full conversation move to a new <project>{{project}}</project> Cloud project. It's archived on this computer.",

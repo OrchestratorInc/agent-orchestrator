@@ -7799,6 +7799,7 @@
 	"move.warnTranscript": "La conversación no se movió a la nube ({{reason}}). La sesión allí empieza con una nota de resumen; la conversación completa se queda en este ordenador.",
 	"move.warnSidecar": "Las transcripciones de subagentes y la salida guardada de herramientas no se movieron ({{reason}}). Se quedan en este ordenador.",
 	"move.warnInterface": "Orchestrator Cloud no puede ejecutar {{agent}} en el chat, así que la sesión continúa allí en su terminal.",
+	"move.warnAutoFix": "Las opciones de {{label}} de la sesión no llegaron a la nube, donde todas están activadas. Cámbialas allí, en la sesión.",
 	"move.sidecarTooLarge": "Las transcripciones de subagentes y la salida guardada de herramientas superan el límite de subida de Orchestrator Cloud, así que se quedan en este ordenador.",
 	"move.summaryExisting": "Esta sesión y toda su conversación pasan a tu proyecto de Cloud <project>{{project}}</project>. En este equipo se archiva.",
 	"move.summaryNew": "Esta sesión y toda su conversación pasan a un nuevo proyecto de Cloud <project>{{project}}</project>. En este equipo se archiva.",

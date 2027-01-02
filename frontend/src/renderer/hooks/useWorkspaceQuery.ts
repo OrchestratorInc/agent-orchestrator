@@ -870,6 +870,7 @@ export function toCloudWorkspaceSession(
 		isTerminated: session.isTerminated,
 		autoInjectCI: session.autoInjectCI ?? true,
 		autoInjectReview: session.autoInjectReview ?? true,
+		autoInjectConflicts: session.autoInjectConflicts,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? true,
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
 		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),

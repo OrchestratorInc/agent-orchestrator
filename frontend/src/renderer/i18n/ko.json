@@ -7559,6 +7559,7 @@
 	"move.warnTranscript": "대화가 클라우드로 이동하지 않았습니다({{reason}}). 그곳의 세션은 요약 메모로 시작하며, 전체 대화는 이 컴퓨터에 남습니다.",
 	"move.warnSidecar": "서브에이전트 기록과 저장된 도구 출력이 이동하지 않았습니다({{reason}}). 이 컴퓨터에 남습니다.",
 	"move.warnInterface": "Orchestrator Cloud는 채팅에서 {{agent}}를 실행할 수 없어 세션이 그곳의 터미널에서 계속됩니다.",
+	"move.warnAutoFix": "세션의 {{label}} 설정이 클라우드로 전달되지 않아 그곳에서는 모두 켜져 있습니다. 클라우드의 세션에서 변경하세요.",
 	"move.sidecarTooLarge": "서브에이전트 기록과 저장된 도구 출력이 Orchestrator Cloud의 업로드 한도를 넘어 이 컴퓨터에 남습니다.",
 	"move.summaryExisting": "이 세션과 전체 대화가 Cloud 프로젝트 <project>{{project}}</project>(으)로 이동합니다. 이 컴퓨터에서는 보관됩니다.",
 	"move.summaryNew": "이 세션과 전체 대화가 새 Cloud 프로젝트 <project>{{project}}</project>(으)로 이동합니다. 이 컴퓨터에서는 보관됩니다.",

@@ -1922,7 +1922,7 @@ function AutoFixPRControl({ session, hostId }: { session: WorkspaceSession; host
 	useEffect(() => setDraft((current) => ({ ...current, autoInjectCI: undefined })), [session.autoInjectCI]);
 	useEffect(() => setDraft((current) => ({ ...current, autoInjectReview: undefined })), [session.autoInjectReview]);
 	useEffect(() => setDraft((current) => ({ ...current, autoInjectConflicts: undefined })), [session.autoInjectConflicts]);
-	// An older daemon, and Cloud, have no switch for conflicts: they follow the CI one.
+	// An older daemon or Cloud has no switch for conflicts: they follow the CI one.
 	const ownConflicts = session.autoInjectConflicts !== undefined;
 	const mutationKey = ["session-auto-fix", uiKey];
 	const save = useMutation({
@@ -1931,7 +1931,9 @@ function AutoFixPRControl({ session, hostId }: { session: WorkspaceSession; host
 		mutationFn: async (patch: AutoFixPatch) => {
 			if (usePreviewData) return;
 			if (session.cloud) {
-				await cloudClient.updateSessionPreferences(session.cloud.orgId, session.id, patch);
+				// Cloud reads a CI choice sent alone as both, as older apps mean it.
+				const keepConflicts = ownConflicts && patch.autoInjectCI !== undefined ? { autoInjectConflicts: isOn("autoInjectConflicts") } : {};
+				await cloudClient.updateSessionPreferences(session.cloud.orgId, session.id, { ...keepConflicts, ...patch });
 				return;
 			}
 			const client = clientForSessionHost(hostId);

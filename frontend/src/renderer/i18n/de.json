@@ -7559,6 +7559,7 @@
 	"move.warnTranscript": "Die Unterhaltung wurde nicht in die Cloud verschoben ({{reason}}). Die Sitzung dort beginnt mit einer Zusammenfassung; die vollständige Unterhaltung bleibt auf diesem Computer.",
 	"move.warnSidecar": "Subagent-Transkripte und gespeicherte Tool-Ausgaben wurden nicht verschoben ({{reason}}). Sie bleiben auf diesem Computer.",
 	"move.warnInterface": "Die Orchestrator Cloud kann {{agent}} nicht im Chat ausführen, daher läuft die Sitzung dort im Terminal weiter.",
+	"move.warnAutoFix": "Die Auswahl der Sitzung unter „{{label}}“ kam nicht in der Cloud an; dort ist alles eingeschaltet. Ändere sie dort in der Sitzung.",
 	"move.sidecarTooLarge": "Subagent-Transkripte und gespeicherte Tool-Ausgaben überschreiten das Upload-Limit der Orchestrator Cloud und bleiben daher auf diesem Computer.",
 	"move.summaryExisting": "Diese Sitzung und ihr vollständiger Verlauf wechseln in dein Cloud-Projekt <project>{{project}}</project>. Auf diesem Computer wird sie archiviert.",
 	"move.summaryNew": "Diese Sitzung und ihr vollständiger Verlauf wechseln in ein neues Cloud-Projekt <project>{{project}}</project>. Auf diesem Computer wird sie archiviert.",

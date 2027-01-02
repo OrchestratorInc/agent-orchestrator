@@ -7541,6 +7541,7 @@
 	"move.warnTranscript": "对话没有移动到云端（{{reason}}）。那里的会话会从一条摘要笔记开始；完整对话保留在这台电脑上。",
 	"move.warnSidecar": "子智能体记录和保存的工具输出没有移动（{{reason}}）。它们保留在这台电脑上。",
 	"move.warnInterface": "Orchestrator Cloud 无法在聊天中运行 {{agent}}，因此会话在那里的终端中继续。",
+	"move.warnAutoFix": "会话的“{{label}}”设置未能转移到云端，那里的各项均已开启。请在云端的会话中更改。",
 	"move.sidecarTooLarge": "子智能体记录和保存的工具输出超出了 Orchestrator Cloud 的上传上限，因此保留在这台电脑上。",
 	"move.summaryExisting": "此会话及其完整对话将移到你的 Cloud 项目 <project>{{project}}</project>。它在这台电脑上会被归档。",
 	"move.summaryNew": "此会话及其完整对话将移到新的 Cloud 项目 <project>{{project}}</project>。它在这台电脑上会被归档。",
