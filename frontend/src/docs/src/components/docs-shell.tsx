@@ -116,12 +116,12 @@ function ChangelogLink() {
   );
 }
 
-function DownloadLink({ installUrl }: { installUrl: string }) {
+function DownloadLink({ installUrl, onClick }: { installUrl: string; onClick?: () => void }) {
   const { i18n } = useLingui();
   const platform = usePlatform();
   const Mark = platform && PLATFORM_MARK[platform];
   return (
-    <Link href={installUrl} className="docs-cta">
+    <Link href={installUrl} className="docs-cta" onClick={onClick}>
       {Mark && <Mark className="size-4" />}
       {i18n._(msg({ message: "Download", context: "header" }))}
     </Link>
@@ -373,7 +373,7 @@ function MobileMenu({ open, installUrl, stars, onClose }: { open: boolean; insta
           <MainSiteLink />
         </div>
         <div className="docs-mobile-links">
-          <DownloadLink installUrl={installUrl} />
+          <DownloadLink installUrl={installUrl} onClick={onClose} />
           <ChangelogLink />
           <Community stars={stars} />
         </div>
