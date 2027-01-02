@@ -822,11 +822,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		() => activeFileTarget && fileSearchEnabled
 			? exactFileMatches.length > 0
 				? buildWorkspaceFileCommands(activeFileTarget, exactFileMatches)
-				: fileSearchQuery.data
-					? buildWorkspaceFileCommands(activeFileTarget, fileSearchQuery.data.results, parsedFileQuery.line)
-					: []
+				: exactFileSearchEnabled && !exactFileSearchQuery.isSuccess
+					? []
+					: fileSearchQuery.data
+						? buildWorkspaceFileCommands(activeFileTarget, fileSearchQuery.data.results, parsedFileQuery.line)
+						: []
 			: [],
-		[activeFileTarget, exactFileMatches, fileSearchEnabled, fileSearchQuery.data, parsedFileQuery.line],
+		[activeFileTarget, exactFileMatches, exactFileSearchEnabled, exactFileSearchQuery.isSuccess, fileSearchEnabled, fileSearchQuery.data, parsedFileQuery.line],
 	);
 	const contentItems = useMemo(
 		() => contentTarget && contentSearchEnabled && contentSearchQuery.data
@@ -973,7 +975,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// answers, but are never picked for Enter on their own.
 	const searchStale = normalizedFileQuery !== query.trim()
 		|| fileSearchQuery.isPlaceholderData
-		|| (exactFileSearchEnabled && exactFileSearchQuery.isPending)
+		|| (exactFileSearchEnabled && !exactFileSearchQuery.isSuccess)
 		|| contentSearchQuery.isPlaceholderData
 		|| chatSearchQuery.isPlaceholderData
 		|| cloudChatSearchQuery.isPlaceholderData;
@@ -1561,8 +1563,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		|| (contentSearchEnabled && contentSearchQuery.isFetching)
 		|| (chatSearchEnabled && (chatSearchQuery.isFetching || cloudChatSearchQuery.isFetching));
 	const searchingPastSessions = sessionSearchEnabled && sessionSearchSettled && sessionSearchPending;
-	const fileSearchError = fileSearchActive && !searchCatchingUp && fileSearchQuery.error
-		? (fileSearchQuery.error instanceof Error ? fileSearchQuery.error.message : t("command.searchFilesError"))
+	const activeFileSearchError = fileSearchQuery.error ?? (exactFileSearchEnabled ? exactFileSearchQuery.error : null);
+	const fileSearchError = fileSearchActive && !searchCatchingUp && activeFileSearchError
+		? (activeFileSearchError instanceof Error ? activeFileSearchError.message : t("command.searchFilesError"))
 		: null;
 	const contentSearchError = contentSearchEnabled && !searchCatchingUp && contentSearchQuery.error
 		? (contentSearchQuery.error instanceof Error ? contentSearchQuery.error.message : t("command.searchContentError"))
