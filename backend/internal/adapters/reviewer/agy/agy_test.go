@@ -44,6 +44,37 @@ func signInReviewer(models string, modelsErr error) *Reviewer {
 	return r
 }
 
+func TestReviewCommandProbesAndLaunchesTheSavedAgyAccount(t *testing.T) {
+	dataDir := t.TempDir()
+	home := filepath.Join(dataDir, "account")
+	flag := "--gemini_dir=" + home
+	r := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18")
+	r.resolveBinary = func(context.Context) (string, error) { return filepath.Join(dataDir, "agy"), nil }
+	base := r.run
+	var probed bool
+	r.run = func(ctx context.Context, env map[string]string, binary string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "models") {
+			probed = true
+			if !slices.Contains(args, flag) || env["GEMINI_HOME"] != home || env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] != "true" {
+				t.Fatalf("saved account probe: %v", args)
+			}
+			return []byte("model"), nil
+		}
+		return base(ctx, env, binary, args...)
+	}
+	cmd, err := r.ReviewCommand(t.Context(), ports.ReviewInvocation{
+		DataDir: dataDir, ReviewerID: "review-worker", TaskPromptRoot: dataDir,
+		AccountEnv: map[string]string{"GEMINI_HOME": home, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "true"},
+	})
+	if err != nil || !probed || !slices.Contains(cmd.Argv, flag) {
+		t.Fatalf("probe=%t, argv=%v, err=%v", probed, cmd.Argv, err)
+	}
+	path := filepath.Join(home, "antigravity-cli", "cache", "onboarding.json")
+	if data, err := os.ReadFile(path); err != nil || !strings.Contains(strings.ReplaceAll(string(data), " ", ""), `"onboardingComplete":true`) {
+		t.Fatalf("saved account onboarding: %s, %v", data, err)
+	}
+}
+
 func TestReviewCommandSignInProbe(t *testing.T) {
 	inv := func(dataDir string) ports.ReviewInvocation {
 		return ports.ReviewInvocation{DataDir: dataDir, ReviewerID: "review-worker-1", TaskPromptRoot: "/ao/prompts", WorkspacePath: "/worker", Prompt: "p"}
@@ -442,7 +473,7 @@ func TestSeedOnboardingCompletePreservesExistingState(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"consumerOnboardingComplete":false,"enterpriseOnboardingComplete":false,"onboardingComplete":false,"other":"kept"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedOnboardingComplete(root); err != nil {
+	if err := seedOnboardingComplete(filepath.Join(root, ".gemini")); err != nil {
 		t.Fatalf("seedOnboardingComplete: %v", err)
 	}
 	state := assertOnboardingComplete(t, path)
@@ -454,7 +485,7 @@ func TestSeedOnboardingCompletePreservesExistingState(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedOnboardingComplete(root); err != nil {
+	if err := seedOnboardingComplete(filepath.Join(root, ".gemini")); err != nil {
 		t.Fatalf("seedOnboardingComplete(corrupt): %v", err)
 	}
 	assertOnboardingComplete(t, path)
@@ -463,7 +494,7 @@ func TestSeedOnboardingCompletePreservesExistingState(t *testing.T) {
 	if err := os.Chmod(path, 0o200); err != nil {
 		t.Fatal(err)
 	}
-	if err := seedOnboardingComplete(root); err != nil {
+	if err := seedOnboardingComplete(filepath.Join(root, ".gemini")); err != nil {
 		t.Fatalf("seedOnboardingComplete(unreadable): %v", err)
 	}
 	info, err := os.Stat(path)

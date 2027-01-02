@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,7 +95,12 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	envVars := env.TUIEnvironment()
 	envVars["AO_DATA_DIR"] = env.DataDir
-	if err := seedOnboardingComplete(env.ConfigRoot); err != nil {
+	accountHome := strings.TrimSpace(inv.AccountEnv[agentagy.GeminiHomeEnv])
+	geminiDir := filepath.Join(env.ConfigRoot, ".gemini")
+	if accountHome != "" {
+		geminiDir = accountHome
+	}
+	if err := seedOnboardingComplete(geminiDir); err != nil {
 		return ports.ReviewCommandSpec{}, errors.Errorf("agy reviewer: seed first-run state: %w", err)
 	}
 	if err := seedTrustedWorkspace(env.ConfigRoot, inv.WorkspacePath); err != nil {
@@ -106,7 +112,8 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	}
 	// Probe with the pane's environment: project env under the reviewer roots,
 	// as the launcher merges it, so project-level gateway settings count.
-	if err := r.verifySignedIn(ctx, binary, env.ConfigRoot, agentlaunch.MergeEnv(inv.ProjectEnv, envVars)); err != nil {
+	probeEnv := agentlaunch.MergeEnv(agentlaunch.MergeEnv(inv.ProjectEnv, envVars), inv.AccountEnv)
+	if err := r.verifySignedIn(ctx, binary, env.ConfigRoot, accountHome, probeEnv); err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
 	settingsJSON, err := reviewerSettingsJSON(inv.WorkerSessionID)
@@ -117,8 +124,12 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if strings.TrimSpace(inv.SystemPromptFile) != "" {
 		prompt = "Read and follow the reviewer system instructions at `" + filepath.ToSlash(inv.SystemPromptFile) + "`, then " + prompt
 	}
+	argv := interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, settingsJSON, prompt)
+	if accountHome != "" {
+		argv = slices.Insert(argv, 1, agentagy.GeminiDirFlag(accountHome))
+	}
 	return ports.ReviewCommandSpec{
-		Argv:             interactiveArgv(binary, inv.WorkspacePath, inv.TaskPromptRoot, inv.Config.Model, settingsJSON, prompt),
+		Argv:             argv,
 		Env:              envVars,
 		WorkingDirectory: inv.WorkspacePath,
 	}, nil
@@ -168,12 +179,19 @@ const signInProbeTimeout = 20 * time.Second
 // `agy models` starts no login. It exits 0 even when signed out, so only its
 // sign-in message counts as signed out; any other result, including a probe
 // error, is inconclusive and the launch proceeds as before.
-func (r *Reviewer) verifySignedIn(ctx context.Context, binary, configRoot string, env map[string]string) error {
+func (r *Reviewer) verifySignedIn(ctx context.Context, binary, configRoot, accountHome string, env map[string]string) error {
 	probeCtx, cancel := context.WithTimeout(ctx, signInProbeTimeout)
 	defer cancel()
-	out, _ := r.run(probeCtx, env, binary, "models")
+	args := []string{"models"}
+	if accountHome != "" {
+		args = append(args, agentagy.GeminiDirFlag(accountHome))
+	}
+	out, _ := r.run(probeCtx, env, binary, args...)
 	if !strings.Contains(strings.ToLower(string(out)), "please sign in") {
 		return nil
+	}
+	if accountHome != "" {
+		return &ports.ReviewerAuthRequiredError{Guidance: "Sign in to the selected Agy account in Agent Accounts, then retry the review."}
 	}
 	home := shellQuote(configRoot)
 	bin := shellQuote(binary)
@@ -231,8 +249,8 @@ var onboardingFlags = []string{"consumerOnboardingComplete", "enterpriseOnboardi
 // isolated reviewer home. Without it the reviewer TUI opens on the setup
 // wizard (theme picker), which nobody can answer, so no verdict is returned
 // (#8862). Existing keys written by Agy are preserved.
-func seedOnboardingComplete(configRoot string) error {
-	dir := filepath.Join(configRoot, ".gemini", agentagy.CLIStorageDir, "cache")
+func seedOnboardingComplete(geminiDir string) error {
+	dir := filepath.Join(geminiDir, agentagy.CLIStorageDir, "cache")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

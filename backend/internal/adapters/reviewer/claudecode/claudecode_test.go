@@ -343,8 +343,7 @@ func TestReviewRestoreCommandEmitsResumeWithPolicySystemPromptAndTask(t *testing
 	if err := os.WriteFile(binary, []byte("stub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("PATH", binDir)
 
 	persistedID := workeragent.SessionUUID("review-w1")
@@ -365,6 +364,7 @@ func TestReviewRestoreCommandEmitsResumeWithPolicySystemPromptAndTask(t *testing
 		RunID:            "run-2",
 		AgentSessionID:   persistedID,
 		Prompt:           "read the new task file",
+		AccountEnv:       map[string]string{"CLAUDE_CONFIG_DIR": filepath.Join(home, ".claude")},
 		SystemPromptFile: systemPromptFile,
 	})
 	if err != nil || !ok {
