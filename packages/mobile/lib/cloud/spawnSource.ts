@@ -65,9 +65,8 @@ export function cloudNewTaskCatalog(agentId: string, catalog: CloudChatModels): 
 	if (!start || !listed.models.some((model) => model.id === start.model && !model.unavailableReason)) return listed;
 	return {
 		...listed,
-		cloudAppliesDefault: true,
 		models: listed.models.map((model) => model.id === start.model
-			? { ...model, isDefault: true, ...(start.reasoningEffort ? { defaultEffort: start.reasoningEffort } : {}) }
+			? { ...model, isDefault: true, cloudStart: { ...(start.reasoningEffort ? { effort: start.reasoningEffort } : {}) } }
 			: { ...model, isDefault: false }),
 	};
 }
