@@ -45,14 +45,14 @@ export function DocsSearchDialog(props: SharedProps) {
 
   return (
     <SearchDialog search={search} onSearchChange={setSearch} isLoading={query.isLoading} {...props}>
-      <SearchDialogOverlay />
-      <SearchDialogContent className="docs-search-dialog">
-        <SearchDialogHeader>
+      <SearchDialogOverlay className="z-60" />
+      <SearchDialogContent className="docs-search-dialog z-60">
+        <SearchDialogHeader className="shrink-0">
           <SearchDialogIcon />
           <SearchDialogInput />
           <SearchDialogClose />
         </SearchDialogHeader>
-        <SearchDialogList items={query.data === "empty" ? null : query.data} />
+        <SearchDialogList className="docs-search-results" items={query.data === "empty" ? null : query.data} />
       </SearchDialogContent>
     </SearchDialog>
   );
