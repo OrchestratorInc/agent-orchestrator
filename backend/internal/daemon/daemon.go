@@ -646,6 +646,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				BranchPoints:                     rows.BranchPoints,
 				BranchedFromEarlierMessage:       rows.BranchedFromEarlierMessage,
 				BatchedDeliveries:                rows.BatchedDeliveries,
+				LastRequest:                      rows.LastRequest,
 			}, nil
 		}),
 		PageReader: chatsvc.SnapshotPageReaderFunc(func(ctx context.Context, conversationID string, beforeSequence, afterSequence, limit int64) (chatsvc.ConversationRows, error) {
@@ -668,6 +669,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				HasMoreBefore:                    rows.HasMoreBefore,
 				AfterSequence:                    rows.AfterSequence,
 				OpenQuestions:                    rows.OpenQuestions,
+				LastRequest:                      rows.LastRequest,
 			}, nil
 		}),
 		Drivers: chatDrivers,

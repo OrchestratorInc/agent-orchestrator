@@ -33523,6 +33523,19 @@ components:
       - mimeType
       - data
       type: object
+    ConversationLastRequestResponse:
+      properties:
+        opening:
+          type: boolean
+        repliedTo:
+          $ref: '#/components/schemas/ConversationRequestItemResponse'
+        requests:
+          items:
+            $ref: '#/components/schemas/ConversationRequestItemResponse'
+          type: array
+      required:
+      - requests
+      type: object
     ConversationMCPServerPayload:
       properties:
         error:
@@ -33785,6 +33798,32 @@ components:
       - primaryUsedPercent
       - secondaryUsedPercent
       type: object
+    ConversationRequestItemResponse:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - message
+          - steer
+          type: string
+        sequence:
+          format: int64
+          type: integer
+        text:
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - id
+      - kind
+      - sequence
+      - text
+      - createdAt
+      type: object
     ConversationResourceContentRequest:
       properties:
         mimeType:
@@ -33910,6 +33949,8 @@ components:
           type: boolean
         keepsSlackChannelsApart:
           type: boolean
+        lastRequest:
+          $ref: '#/components/schemas/ConversationLastRequestResponse'
         latestSequence:
           format: int64
           type: integer

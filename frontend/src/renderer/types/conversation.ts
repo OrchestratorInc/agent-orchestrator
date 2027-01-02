@@ -808,6 +808,7 @@ export interface SystemEventDetail {
 	slackPlace?: string;
 	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
 	authorName?: string;
+	continuation?: boolean;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	/** steer: an answer to a question, edited in the queue before it went in. */
@@ -1192,6 +1193,21 @@ export interface McpServer {
 	origin?: string;
 }
 
+export interface ConversationRequestItem {
+	id: string;
+	kind: "message" | "steer";
+	sequence: number;
+	text: string;
+	truncated?: boolean;
+	createdAt: string;
+}
+
+export interface ConversationLastRequest {
+	requests: ConversationRequestItem[];
+	repliedTo?: ConversationRequestItem;
+	opening?: boolean;
+}
+
 export interface ConversationSnapshot {
 	switchingTurnId?: string;
 	supportsFileReferences?: boolean;
@@ -1227,6 +1243,7 @@ export interface ConversationSnapshot {
 	/** Undefined until the provider reports. Distinct from a conversation using
 	 *  nothing, so the meter is withheld rather than drawn empty. */
 	usage?: ConversationUsage;
+	lastRequest?: ConversationLastRequest;
 	/**
 	 * When history was last summarized to reclaim context, or absent if never.
 	 *

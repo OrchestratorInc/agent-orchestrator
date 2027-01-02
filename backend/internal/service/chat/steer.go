@@ -374,6 +374,7 @@ func (c *Controller) promoteQueuedTurnLocked(ctx context.Context, turnID, note s
 		AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
 		SenderDisplayName: queued.SenderDisplayName,
 		SenderHost:        queued.SenderHost,
+		Continuation:      queued.Continuation,
 	}
 	edited, err := c.answerEdited(ctx, queued.ClientMessageID)
 	if err != nil {
@@ -1108,6 +1109,9 @@ func makeSteerActivity(
 	}
 	if sourceTurnID != "" {
 		detail["sourceTurnId"] = sourceTurnID
+	}
+	if msg.Continuation {
+		detail["continuation"] = true
 	}
 	if len(providerInputs) > 0 {
 		detail["providerInputCaptured"] = true
