@@ -6,7 +6,7 @@ import { createArtifactFindEngine, type ArtifactFindAdapter } from "../lib/artif
 /** Search every page's text without eagerly painting its canvas or text layer. */
 export function usePdfArtifactFind(pdf: PDFDocumentProxy | undefined, root: RefObject<HTMLDivElement | null>, enabled: boolean): void {
 	const register = useArtifactFindRegistration();
-	const engine = useMemo(createArtifactFindEngine, []);
+	const engine = useMemo(() => createArtifactFindEngine({ pdfLineWraps: true }), []);
 	useEffect(() => {
 		const element = root.current;
 		if (!register || !pdf || !element || !enabled) return;
