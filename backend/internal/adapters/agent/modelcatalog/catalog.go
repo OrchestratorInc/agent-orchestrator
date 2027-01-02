@@ -160,8 +160,9 @@ var commandSpecs = map[string]commandSpec{
 	// contract every opencode ships; dropping the flag lists an identical catalog
 	// (and still honors the provider-presence env used for cloud scoping) without
 	// betting on a flag that can be rejected.
-	"opencode":    {args: []string{"models"}, parser: parseProviderIDLines},
-	"opencode-v2": {args: []string{"models"}, parser: parseProviderIDLines, retryEmpty: true},
+	"opencode": {args: []string{"models"}, parser: parseProviderIDLines},
+	// OpenCode 2's shared service has a fixed port and keeps its first caller's env.
+	"opencode-v2": {args: []string{"models", "--standalone"}, parser: parseProviderIDLines, retryEmpty: true},
 	"grok":        {args: []string{"--no-auto-update", "models"}, parser: parseGrokModels},
 	"cursor":      {args: []string{"models"}, parser: parseCursorModels},
 	"agy":         {args: []string{"models"}, argsForEnv: agyModelArgs, parser: parseAgyModels},
@@ -470,6 +471,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 			env[key] = value
 		}
 		opencodev2.SetDataHome(env, dataHome)
+		env = withOpenCodeCredentialPresence(env, request.CredentialType)
 	}
 	return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, env, request.CredentialType == "")
 }
