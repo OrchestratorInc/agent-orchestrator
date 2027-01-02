@@ -556,7 +556,7 @@ export function FileContentPane({
 	}
 
 	if (query.isPending) {
-		return <PanelMessage>{t("files.loadingDiff")}</PanelMessage>;
+		return <PanelMessage>{t(mode === "diff" && !singleView ? "files.loadingDiff" : "common.loading")}</PanelMessage>;
 	}
 	const cloudSessionUnavailable = ["SESSION_PAUSED", "SESSION_TERMINATED", "WORKER_UNAVAILABLE"].includes(apiErrorCode(query.error?.cause) ?? "");
 	// A document being written in stays through a failed refresh.
