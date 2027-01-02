@@ -167,7 +167,11 @@ describe("ChatWorkspace retry", () => {
 		const view = render(<ChatWorkspace snapshot={{ ...snapshot, settingsUnconfirmed: true }} retryControl={retryControl} />);
 		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Cancel auto-resume" })).toBeEnabled();
-		view.rerender(<ChatWorkspace snapshot={snapshot} retryControl={retryControl} />);
+		const model = { id: "model", name: "Model", type: "select" as const, currentValue: "mini", choices: [] };
+		view.rerender(<ChatWorkspace snapshot={snapshot} configOptions={[{ ...model, unconfirmed: true }]} retryControl={retryControl} />);
+		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Cancel auto-resume" })).toBeEnabled();
+		view.rerender(<ChatWorkspace snapshot={snapshot} configOptions={[model]} retryControl={retryControl} />);
 		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeEnabled();
 	});
 

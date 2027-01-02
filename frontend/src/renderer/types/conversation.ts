@@ -1069,6 +1069,7 @@ export interface ChatModel {
 /** One provider-owned setting advertised for this live chat session. */
 export interface ChatConfigOption {
 	id: string;
+	unconfirmed?: boolean;
 	name: string;
 	description?: string;
 	/** ACP's semantic category, such as model, thought_level, or mode. */

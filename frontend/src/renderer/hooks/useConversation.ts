@@ -1320,7 +1320,16 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 const LOCAL_TAIL_ATTEMPTS = 3;
 const CONVERSATION_SETTINGS_MUTATION_KEY = ["conversation-settings"];
 class SettingsRejected extends Error {}
+
+function settingsWriteError(error: unknown, status: number | undefined): unknown {
+	return status && status >= 400 && status < 500 && status !== 408
+		? new SettingsRejected(apiErrorMessage(error), { cause: error })
+		: error;
+}
+
+type SettingsSelection = Pick<ConversationSnapshot, "conversationId" | "harness" | "settings" | "settingsUnconfirmed">;
 interface SettingsBatch {
+	selection?: SettingsSelection;
 	latest: number;
 	pending: boolean;
 	settings?: TurnSettings;
@@ -1328,7 +1337,7 @@ interface SettingsBatch {
 }
 const settingsBatches = new WeakMap<QueryClient, Map<string, SettingsBatch>>();
 
-function keepCurrentSettings(page: ConversationSnapshot, current: ConversationSnapshot | undefined): ConversationSnapshot {
+function keepCurrentSettings(page: ConversationSnapshot, current: SettingsSelection | undefined): ConversationSnapshot {
 	if (!current || current.conversationId !== page.conversationId || current.harness !== page.harness) return page;
 	return { ...page, settings: current.settings, settingsUnconfirmed: current.settingsUnconfirmed };
 }
@@ -1340,8 +1349,11 @@ function guardSettingsRead(client: QueryClient, key: QueryKey) {
 	const started = batch();
 	const pending = started?.pending;
 	return (page: ConversationSnapshot) => {
-		if (!pending && started === batch()) return page;
-		return keepCurrentSettings(page, cachedLivePage(client, key));
+		const latest = batch();
+		if (!pending && started === latest) return page;
+		const current = cachedLivePage(client, key);
+		if (!current && !latest?.pending) scheduleEvictedInitialReadRefresh(client, key);
+		return keepCurrentSettings(page, current ?? (latest ?? started)?.selection);
 	};
 }
 
@@ -1502,8 +1514,7 @@ function selectLiveDeltaEvictionCandidate(
 	return bySession.keys().next().value;
 }
 
-function scheduleEvictedInitialReadRefresh(queryClient: QueryClient, sessionId: string): void {
-	const key = conversationQueryKey(sessionId);
+function scheduleEvictedInitialReadRefresh(queryClient: QueryClient, key: QueryKey): void {
 	const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
 	const pending = query?.promise;
 	if (!pending) return;
@@ -2278,7 +2289,14 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 	const current = shown && !hostId ? { ...shown, pages: storedConversationPages(shown.pages) } : shown;
 	const live = current?.pages[0];
 	// Streamed frames can reuse settings from before the write, even after it settles.
-	const pendingSettings = live?.settingsUnconfirmed || (!hostId && settingsPickPending(queryClient, sessionId)) ? live : undefined;
+	const reconcileSettings = (page: ConversationSnapshot) => {
+		if (!live || page.conversationId !== live.conversationId || page.harness !== live.harness) return page;
+		if (live.settingsUnconfirmed || (!hostId && settingsPickPending(queryClient, sessionId))) return keepCurrentSettings(page, live);
+		if (!settingsBatches.get(queryClient)?.has(hashKey(key)) || deepEqualValue(page.settings, live.settings)) return page;
+		if (frame.mode === "rows" && frame.set?.settings === undefined && !frame.unset?.includes("settings")) return keepCurrentSettings(page, live);
+		reread();
+		return { ...page, settings: live.settings, settingsUnconfirmed: true };
+	};
 	if (frame.mode === "error" || (frame.mode === "page" && !frame.page)) {
 		envelopes.delete(chat);
 		reread();
@@ -2295,7 +2313,7 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 			const before = held.get(`${item.kind}:${item.id}`);
 			return before && sameConversationItem(before, item) ? before : item;
 		});
-		const page = keepCurrentSettings({ ...latest, items }, pendingSettings);
+		const page = reconcileSettings({ ...latest, items });
 		if (PAGE_KEEPS_OLDER_PAGES.has(frame.reason ?? "")) {
 			const overlaid = hostId ? page : applyLiveDeltaOverlayToPage(queryClient, sessionId, page);
 			if (overlaid !== page) liveDeltaOrigin.set(overlaid, page);
@@ -2377,7 +2395,7 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 	for (const field of Object.keys(fields)) {
 		if (field !== "items" && field !== "turns" && deepEqualValue(held[field], fields[field])) fields[field] = held[field];
 	}
-	pages[0] = keepCurrentSettings(next, pendingSettings);
+	pages[0] = reconcileSettings(next);
 	writeConversationRows(queryClient, key, sessionId, hostId, { ...current, pages }, frame.from);
 	if (frame.rowsDigest && conversationRowsDigest(pages, from) !== frame.rowsDigest) {
 		if (!rowsDigestMismatchWarned) {
@@ -2839,7 +2857,7 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 						fetched = await fetchConversationPage(sessionId, hostId, pageParam);
 					}
 					if (consumeEvictedPendingFetchOverlay(client, sessionId)) {
-						scheduleEvictedInitialReadRefresh(client, sessionId);
+						scheduleEvictedInitialReadRefresh(client, conversationQueryKey(sessionId));
 					}
 				}
 			} catch (err) {
@@ -2852,7 +2870,7 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 			if (!hostId && pageParam === undefined) bumpConversationNonDeltaEpoch(client, sessionId);
 			const page = !hostId && pageParam === undefined ? applyLiveDeltaOverlayToPage(client, sessionId, fetched) : fetched;
 			if (!hostId && pageParam === undefined && consumeEvictedPendingFetchOverlay(client, sessionId)) {
-				scheduleEvictedInitialReadRefresh(client, sessionId);
+				scheduleEvictedInitialReadRefresh(client, conversationQueryKey(sessionId));
 			}
 			if (page !== fetched) liveDeltaOrigin.set(page, fetched);
 			if (!hostId && pageParam !== undefined) {
@@ -3483,12 +3501,13 @@ export function useConversationCommands(
 			const key = hashKey(queryKey);
 			const previous = batches.get(key);
 			const page = cachedLivePage(queryClient, queryKey);
-			const batch = previous?.pending ? previous : {
+			const batch: SettingsBatch = previous?.pending ? previous : {
 				latest: 0,
 				pending: true,
 				settings: page?.settings,
 				unconfirmed: Boolean(page?.settingsUnconfirmed),
 			};
+			if (page) batch.selection = { conversationId: page.conversationId, harness: page.harness, settings, settingsUnconfirmed: true };
 			batches.set(key, batch);
 			const optimistic = setSnapshotSettings(targetSessionId, settings, true)?.pages[0]?.settings;
 			return { batch, write: ++batch.latest, optimistic };
@@ -3502,12 +3521,7 @@ export function useConversationCommands(
 					signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
 				},
 			);
-			if (error) {
-				if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-					throw new SettingsRejected(apiErrorMessage(error), { cause: error });
-				}
-				throw error;
-			}
+			if (error) throw settingsWriteError(error, response?.status);
 			return data;
 		},
 		// Reconcile before enabling Resume or Remember, even if the refetch stalls.
@@ -3525,6 +3539,9 @@ export function useConversationCommands(
 			}
 			if (write !== batch.latest) return;
 			batch.pending = false;
+			if (batch.selection && batch.settings) {
+				batch.selection = { ...batch.selection, settings: batch.settings, settingsUnconfirmed: batch.unconfirmed };
+			}
 			if (!queryClient.getQueryState(queryKey)) settingsBatches.get(queryClient)?.delete(hashKey(queryKey));
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey)?.pages[0]?.settings;
 			if (batch.settings && (!(error instanceof SettingsRejected) || current === optimistic)) {
@@ -4346,7 +4363,10 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		queryKey,
 		enabled: readEnabled,
 		retry: false,
-		refetchInterval: () => (writes.current.open > 0 || (!hostId && getEventsConnectionState() === "connected") ? false : 5_000),
+		refetchInterval: (catalog) => {
+			if (writes.current.open > 0) return false;
+			return hostId || getEventsConnectionState() !== "connected" || catalog.state.data?.some((option) => option.unconfirmed) ? 5_000 : false;
+		},
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/conversation/config-options",
@@ -4380,13 +4400,19 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			writes.current.pendingByOption.set(optionId, (writes.current.pendingByOption.get(optionId) ?? 0) + 1);
 			await queryClient.cancelQueries({ queryKey });
 			const previous = queryClient.getQueryData<ChatConfigOption[]>(queryKey);
+			const model = previous?.some((option) => option.id === optionId && (option.category === "model" || option.id === "model"));
 			queryClient.setQueryData<ChatConfigOption[]>(queryKey, previous?.map((option) => option.id !== optionId ? option
-				: "value" in value ? { ...option, currentValue: value.value } : { ...option, currentBoolean: value.enabled }));
-			return { previous, write: ++writes.current.latest, controllerEpoch: conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId)) };
+				: "value" in value ? { ...option, currentValue: value.value, ...(model && { unconfirmed: true }) } : { ...option, currentBoolean: value.enabled }));
+			return { previous, model, write: ++writes.current.latest, controllerEpoch: conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId)) };
 		},
-		onError: (_error, { optionId }, context) => {
+		onError: (error, { optionId }, context) => {
 			// A switch since the pick replaced the list; the old agent's must not come back.
 			if (!context?.previous || context.controllerEpoch !== conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId))) return;
+			if (context.model && !(error instanceof SettingsRejected)) {
+				writes.current.confirmed = undefined;
+				configOptionsChangedWhileWriting.add(JSON.stringify(queryKey));
+				return;
+			}
 			if (context.write === writes.current.latest) {
 				queryClient.setQueryData(queryKey, writes.current.confirmed ?? context.previous);
 				return;
@@ -4434,14 +4460,14 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		// with other efforts), sending it would only be refused, so it is dropped instead.
 		const confirmed = writes.current.confirmed;
 		if (confirmed && "value" in value && confirmed.some((option) => option.id === optionId && option.type === "select" && option.choices.length === 0)) {
-			throw new Error(appI18n.t("chat.configOption.noChoices"));
+			throw new SettingsRejected(appI18n.t("chat.configOption.noChoices"));
 		}
 		if (confirmed && !offersValue(confirmed, optionId, value)) return { controllerEpoch, options: confirmed };
 		// A read already in flight when the user picked would otherwise land
 		// after this mutation's setQueryData and put the pre-change catalog
 		// back, reverting the picker to the old value until the next poll.
 		await queryClient.cancelQueries({ queryKey });
-		const { data, error } = await clientForSessionHost(hostId).PATCH(
+		const { data, error, response } = await clientForSessionHost(hostId).PATCH(
 			"/api/v1/sessions/{sessionId}/conversation/config-options/{configId}",
 			{
 				params: {
@@ -4455,7 +4481,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 				signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
 			},
 		);
-		if (error) throw error;
+		if (error) throw settingsWriteError(error, response?.status);
 		const options = toChatConfigOptions(data?.options);
 		writes.current.confirmed = options;
 		return { controllerEpoch, options };

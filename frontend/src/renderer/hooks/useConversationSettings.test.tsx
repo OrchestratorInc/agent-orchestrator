@@ -10,7 +10,7 @@ vi.mock("../lib/api-client", () => ({
 	getApiBaseUrl: () => "",
 	apiErrorMessage: () => "Failed", apiErrorCode: () => undefined,
 }));
-import { applyConversationRows, conversationQueryKey, isLocalConversationRefreshing, refreshLocalConversationOnce, refreshRemoteConversation, useConversationCommands } from "./useConversation";
+import { applyConversationRows, conversationQueryKey, conversationQueryOptions, useConversationConfigOptions, isLocalConversationRefreshing, refreshLocalConversationOnce, refreshRemoteConversation, useConversationCommands } from "./useConversation";
 
 describe("confirmed conversation settings", () => {
 	beforeEach(() => { patch.mockReset(); get.mockReset(); });
@@ -47,6 +47,67 @@ describe("confirmed conversation settings", () => {
 		await fresh;
 		await waitFor(() => expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "accepted" } }] }));
 		expect(client.getQueryData(key)).not.toMatchObject({ pages: [{ settingsUnconfirmed: true }] });
+		const reread = vi.fn();
+		applyConversationRows(client, host, {
+			v: 1, sessionId: snapshot.sessionId, mode: "rows", set: { settings: snapshot.settings, title: "Late frame" },
+		}, reread);
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ title: "Late frame", settings: { model: "accepted" }, settingsUnconfirmed: true }] });
+		expect(reread).toHaveBeenCalledOnce();
+		get.mockResolvedValueOnce({ data: { ...snapshot, controller: "ready", settings: { model: "current" } } });
+		await refresh();
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "current" } }] });
+		expect(client.getQueryData(key)).not.toMatchObject({ pages: [{ settingsUnconfirmed: true }] });
+	});
+
+	it("keeps a pick unconfirmed when an evicted chat reopens during a lost write", async () => {
+		const client = new QueryClient();
+		const key = conversationQueryKey("session-a");
+		const snapshot = { ...chatFixtureEmpty, sessionId: "session-a", settings: { model: "old" } };
+		client.setQueryData(key, { pages: [snapshot], pageParams: [undefined] });
+		const write = Promise.withResolvers<unknown>();
+		const stale = Promise.withResolvers<unknown>();
+		patch.mockReturnValueOnce(write.promise);
+		get.mockReturnValueOnce(stale.promise);
+		const wrapper = ({ children }: { children: ReactNode }) =>
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => useConversationCommands("session-a"), { wrapper });
+		act(() => result.current.chooseSettings({ model: "new" }));
+		await waitFor(() => expect(patch).toHaveBeenCalledOnce());
+		client.removeQueries({ queryKey: key, exact: true });
+		const reopen = client.fetchInfiniteQuery(conversationQueryOptions("session-a"));
+		await waitFor(() => expect(get).toHaveBeenCalledOnce());
+		write.reject(new TypeError("Connection lost"));
+		await waitFor(() => expect(result.current.error).toBe("Failed"));
+		stale.resolve({ data: { ...snapshot, controller: "ready" } });
+		await reopen;
+		expect(client.getQueryData(key)).toMatchObject({ pages: [{ settings: { model: "new" }, settingsUnconfirmed: true }] });
+		get.mockResolvedValueOnce({ data: { ...snapshot, controller: "ready", settings: { model: "new" } } });
+		await client.fetchInfiniteQuery({ ...conversationQueryOptions("session-a"), staleTime: 0 });
+		expect(client.getQueryData(key)).not.toMatchObject({ pages: [{ settingsUnconfirmed: true }] });
+	});
+
+	it("rolls back a rejected provider model but waits for a new catalog after a lost response", async () => {
+		const client = new QueryClient();
+		const catalog = (currentValue: string) => ({ data: { options: [{
+			id: "provider-model", category: "model", type: "select", currentValue,
+			choices: ["sonnet", "haiku"].map((value) => ({ value, name: value })),
+		}] } });
+		const fresh = Promise.withResolvers<unknown>();
+		get.mockResolvedValueOnce(catalog("sonnet")).mockReturnValueOnce(fresh.promise);
+		patch.mockResolvedValueOnce({ error: "rejected", response: { status: 400 } }).mockRejectedValueOnce(new TypeError("Connection lost"));
+		const wrapper = ({ children }: { children: ReactNode }) =>
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => useConversationConfigOptions("session-a", true), { wrapper });
+		await waitFor(() => expect(result.current.loaded).toBe(true));
+		const choose = () => result.current.setOption("provider-model", { value: "haiku" }).catch(() => undefined);
+		await act(async () => { await choose(); });
+		await waitFor(() => expect(result.current.options[0]?.currentValue).toBe("sonnet"));
+		expect(get).toHaveBeenCalledOnce();
+		await act(async () => { await choose(); });
+		await waitFor(() => expect(result.current.options[0]).toMatchObject({ currentValue: "haiku", unconfirmed: true }));
+		fresh.resolve(catalog("haiku"));
+		await waitFor(() => expect(result.current.options[0]?.unconfirmed).toBeFalsy());
+		expect(result.current.options[0]?.currentValue).toBe("haiku");
 	});
 
 	it.each([

@@ -1170,15 +1170,21 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const limitedTurn = latestSettledTurn?.usageLimit ? latestSettledTurn : undefined;
 	const defaultedTurnId = limitedTurn && !limitedTurn.model ? limitedTurn.id : undefined;
 	const modelReady = !settingsLoading && targetChatControllerReady && !controllerTransitioning &&
-		!configOptions.pending && !commands.choosingSettings && !snapshot?.settingsUnconfirmed;
+		!configOptions.pending && !liveModelOption?.unconfirmed && !commands.choosingSettings && !snapshot?.settingsUnconfirmed;
 	// Reopening the same held turn must not make the new choice its original model.
+	const readLimitBaseline = () => ({ model: readChatLastModel(uiSessionId, currentHarness, defaultedTurnId) ?? liveModel ?? "" });
 	const limitBaseline = useQuery({
-		queryKey: ["chat-limit-model", uiSessionId, defaultedTurnId],
+		queryKey: ["chat-limit-model", uiSessionId, currentHarness, defaultedTurnId],
 		enabled: Boolean(defaultedTurnId && modelReady),
-		initialData: defaultedTurnId && modelReady ? { model: liveModel } : undefined,
-		queryFn: () => ({ model: liveModel }),
+		initialData: defaultedTurnId && modelReady ? readLimitBaseline : undefined,
+		queryFn: readLimitBaseline,
 		staleTime: "static",
 	}).data;
+	useEffect(() => {
+		if (currentHarness && defaultedTurnId && limitBaseline) {
+			rememberChatLastModel(uiSessionId, currentHarness, limitBaseline.model, defaultedTurnId);
+		}
+	}, [currentHarness, defaultedTurnId, limitBaseline, uiSessionId]);
 	const movedModel = limitedTurn && liveModel && (limitedTurn.model ? limitedTurn.model !== liveModel
 		: limitBaseline && limitBaseline.model !== liveModel);
 	const resumeOn = pendingSwitch ? agentLabel(pendingSwitch.harness) : movedModel ? pendingModelLabel : undefined;

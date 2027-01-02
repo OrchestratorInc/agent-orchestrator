@@ -1405,7 +1405,7 @@ describe("SessionChatSurface usage-limited chat", () => {
 	});
 
 	it("waits for the chosen model when the limited turn ran on the agent default", () => {
-		const client = new QueryClient();
+		let client = new QueryClient();
 		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "codex" }} /></Wrapper>;
 		conversationState.snapshot = { ...snapshotFor(session.id), turns: [limited] };
 		const view = render(surface());
@@ -1416,6 +1416,7 @@ describe("SessionChatSurface usage-limited chat", () => {
 		view.rerender(surface());
 		expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i);
 		view.unmount();
+		client = new QueryClient();
 		const reopened = render(surface());
 		expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i);
 		conversationState.snapshot = { ...conversationState.snapshot, turns: [{ ...limited, id: "another-turn" }] };
