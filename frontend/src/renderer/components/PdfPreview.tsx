@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
@@ -61,6 +61,10 @@ export function anchoredPdfScrollTop(scrollTop: number, anchorY: number, before:
 	return nextTop + scaled + (y - top - within) + padding - anchorY;
 }
 
+function boundedScrollTop(offset: number, scrollHeight: number, clientHeight: number): number {
+	return Math.max(0, Math.min(offset, Math.max(0, scrollHeight - clientHeight)));
+}
+
 let pdfjsModule: Promise<Pdfjs> | null = null;
 
 /** Loads pdf.js and its worker on first use. */
@@ -80,7 +84,7 @@ function loadPdfjs(): Promise<Pdfjs> {
  * A cloud file is cross-origin to the renderer, so its bytes are read through
  * the main process.
  */
-export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false, load, onError, path, src }: {
+export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false, load, onError, onCapturedScrollTop, path, pendingScrollTop, src }: {
 	cloud?: boolean;
 	/** A tiny tile: the first page fills the box edge to edge and is cropped, with no padding, backdrop or loading text. */
 	cover?: boolean;
@@ -90,19 +94,35 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	onError: () => void;
 	path: string;
 	src: string;
+	/** Vertical offset captured from the previous document, retained across load failures and retries. */
+	pendingScrollTop?: number | null;
+	/** Persists a captured offset to the file preview owner so it survives unmounting on failure. */
+	onCapturedScrollTop?: (offset: number | null) => void;
 }) {
 	const { t } = useTranslation();
-	const [loaded, setLoaded] = useState<{ pdf: PDFDocumentProxy; pdfjs: Pdfjs; sizes: PageSize[] } | null>(null);
+	const [loaded, setLoaded] = useState<{ pdf: PDFDocumentProxy; pdfjs: Pdfjs; sizes: PageSize[]; src: string } | null>(null);
 	const [width, setWidth] = useState(0);
 	const [height, setHeight] = useState(0);
 	const [tooLarge, setTooLarge] = useState<number | null>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+	const previousSrc = useRef(src);
 	const onErrorRef = useRef(onError);
 	onErrorRef.current = onError;
 	const loadRef = useRef(load);
 	loadRef.current = load;
 	const { controller: zoomController, zoom } = useArtifactZoomTarget(!firstPageOnly);
 	const zoomRef = useRef(zoom);
+	const onCapture = useCallback((offset: number | null) => { onCapturedScrollTop?.(offset); }, [onCapturedScrollTop]);
+	const attachScrollRef = useCallback((element: HTMLDivElement | null) => {
+		const changed = scrollRef.current !== element;
+		scrollRef.current = element;
+		setScrollElement(element);
+		if (changed) {
+			setWidth(0);
+			setHeight(0);
+		}
+	}, []);
 	usePdfArtifactFind(loaded?.pdf, scrollRef, !cover && !firstPageOnly && !cloud);
 
 	// Keeps the point under the pinch (or the pane's center) in place as the pages resize.
@@ -125,6 +145,21 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			: (element.scrollTop + ay - PADDING) * ratio + PADDING - ay;
 	}, [loaded, width, zoom, zoomController]);
 
+	useLayoutEffect(() => {
+		if (cover || firstPageOnly) return;
+		const element = scrollRef.current;
+		if (!element || previousSrc.current === src) return;
+		if (loaded?.src === previousSrc.current) onCapture(Math.max(0, element.scrollTop));
+		previousSrc.current = src;
+	}, [cover, firstPageOnly, loaded, src, onCapture]);
+
+	useLayoutEffect(() => {
+		const element = scrollRef.current;
+		if (cover || firstPageOnly || !element || pendingScrollTop == null || loaded?.src !== src || width <= 0) return;
+		element.scrollTop = boundedScrollTop(pendingScrollTop, element.scrollHeight, element.clientHeight);
+		onCapture(null);
+	}, [cover, firstPageOnly, loaded, src, width, pendingScrollTop, onCapture]);
+
 	useEffect(() => {
 		let cancelled = false;
 		let loadingTask: PDFDocumentLoadingTask | null = null;
@@ -141,7 +176,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 				const { width, height } = (await pdf.getPage(index + 1)).getViewport({ scale: 1 });
 				return { width, height };
 			}));
-			if (!cancelled) setLoaded({ pdf, pdfjs, sizes });
+			if (!cancelled) setLoaded({ pdf, pdfjs, sizes, src });
 		})().catch((error: unknown) => {
 			if (cancelled) return;
 			if (error instanceof PdfTooLargeError) setTooLarge(error.size);
@@ -160,8 +195,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	}, [cover, firstPageOnly, loaded]);
 
 	useEffect(() => {
-		const element = scrollRef.current;
-		if (!element || typeof ResizeObserver === "undefined") return;
+		if (!scrollElement || typeof ResizeObserver === "undefined") return;
 		let timer: number | null = null;
 		let measured = false;
 		const observer = new ResizeObserver(([entry]) => {
@@ -173,19 +207,19 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 			}, measured ? 120 : 0);
 			measured = true;
 		});
-		observer.observe(element);
+		observer.observe(scrollElement);
 		return () => {
 			if (timer !== null) window.clearTimeout(timer);
 			observer.disconnect();
 		};
-	}, []);
+	}, [scrollElement]);
 
 	if (cover) {
 		if (tooLarge !== null) return null;
 		const page = loaded?.sizes[0];
 		return (
 			// Centered both ways, so a page wider or taller than the box crops evenly; a portrait page shows its top.
-			<div aria-label={path} className="flex min-h-0 min-w-0 flex-1 items-start justify-center overflow-hidden" ref={scrollRef} role="document">
+			<div aria-label={path} className="flex min-h-0 min-w-0 flex-1 items-start justify-center overflow-hidden" ref={attachScrollRef} role="document">
 				{loaded && page && width > 0 && height > 0 ? (
 					<PdfPage pageNumber={1} pdf={loaded.pdf} pdfjs={loaded.pdfjs} root={scrollRef} scale={Math.max(width / page.width, height / page.height)} size={page} />
 				) : null}
@@ -194,7 +228,7 @@ export function PdfPreview({ cloud = false, cover = false, firstPageOnly = false
 	}
 	if (tooLarge !== null) return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(tooLarge) })}</PanelMessage>;
 	return (
-		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" data-pdf-document="" ref={scrollRef} role="document">
+		<div aria-label={path} className="board-scrollbar min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain bg-surface p-3" data-artifact-scroll="" data-pdf-document="" ref={attachScrollRef} role="document">
 			{!loaded ? (
 				<PanelMessage>{t("files.loading")}</PanelMessage>
 			) : width > 0 ? (
