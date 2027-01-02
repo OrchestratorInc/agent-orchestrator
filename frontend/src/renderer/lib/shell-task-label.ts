@@ -177,8 +177,14 @@ function unwrapInterpreter(words: Word[]): string | null {
 			if (!commandWords.length) return null;
 			if (commandWords.length > 1) return commandWords.map((next) => next.raw).join(" ");
 			const [only] = commandWords;
-			// cmd does not split at ";", so "C:\Tools; Utilities\watch.exe" keeps its quotes and stays one word.
-			const cmdKeepsWhole = interpreter === INTERPRETERS.cmd && only.quoted && only.text.includes(";") && !/[&|<>]/.test(only.text);
+			// cmd does not split at ";", so a quoted path such as "C:\Tools; Utilities\watch.exe" keeps its quotes and stays
+			// one word. A quoted command string ("npm run build -- --x=a;") is still read word by word.
+			const cmdKeepsWhole =
+				interpreter === INTERPRETERS.cmd &&
+				only.quoted &&
+				only.text.includes(";") &&
+				!/[&|<>]/.test(only.text) &&
+				/^([A-Za-z]:[\\/]|\\\\|\.{1,2}[\\/])/.test(only.text);
 			return cmdKeepsWhole ? only.raw : only.text;
 		}
 		if (interpreter.takesValue?.test(word)) i++;

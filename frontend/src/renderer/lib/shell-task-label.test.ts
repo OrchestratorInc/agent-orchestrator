@@ -51,6 +51,8 @@ describe("shellTaskLabel", () => {
 		// A quoted redirection target is still log plumbing.
 		['cmd /c"npm run build" 2>"build log.txt"', { kind: "build" }],
 		['cmd /c "npm run build" >"build.log"', { kind: "build" }],
+		// A quoted command string with ";" in an argument is still read word by word.
+		['cmd /c "npm run build -- --banner:js=console.log(1);"', { kind: "build" }],
 		["pwsh -NoProfile -Command npm run lint", { kind: "lint" }],
 		// Of a lone "&", the step it backgrounds is the task, not the one-shot after it.
 		["npm run dev > /tmp/dev.log 2>&1 & echo $!", { kind: "devServer" }],
