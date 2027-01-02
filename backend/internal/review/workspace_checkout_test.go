@@ -243,6 +243,36 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 		}
 	})
 
+	t.Run("a root Orchestrator owns is not the project's repository", func(t *testing.T) {
+		// Adding a repo made the original one, api, a child. The project keeps its URL.
+		project := catalog.project
+		project.RootManaged = true
+		project.Path = filepath.Join(t.TempDir(), "owned")
+		project.RepoOriginURL = "https://github.com/fixture/api"
+		session := worker
+		session.Metadata.WorkspaceRepoPath = project.Path
+		for _, target := range inputs {
+			name := strings.TrimPrefix(target.Repo, "fixture/")
+			got, err := reviewCheckout(t.Context(), project, session, catalog.repos, catalog.trees, target, target.HeadSHA)
+			if err != nil || got != filepath.Join(root, name) {
+				t.Fatalf("%s: checkout=%q err=%v", name, got, err)
+			}
+		}
+
+		// A session from before has api at its root.
+		session.Metadata.WorkspacePath = api
+		// The oldest ones did not record their source, and api may since have been removed.
+		for _, source := range []string{filepath.Join(t.TempDir(), "api"), ""} {
+			session.Metadata.WorkspaceRepoPath = source
+			for _, repos := range [][]domain.WorkspaceRepoRecord{catalog.repos, nil} {
+				got, err := reviewCheckout(t.Context(), project, session, repos, nil, pr, pr.HeadSHA)
+				if err != nil || got != api {
+					t.Fatalf("earlier session, source %q, %d repos: checkout=%q err=%v", source, len(repos), got, err)
+				}
+			}
+		}
+	})
+
 	t.Run("legacy root without a session worktree row", func(t *testing.T) {
 		project := catalog.project
 		rootPR := domain.PullRequest{URL: "https://github.com/fixture/root/pull/4", Provider: "github", Host: "github.com", Repo: "fixture/root", HeadSHA: git(root, "rev-parse", "HEAD")}

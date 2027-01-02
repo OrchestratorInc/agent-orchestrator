@@ -222,7 +222,7 @@ func workspaceCheckoutPath(ctx context.Context, p domain.ProjectRecord, w domain
 		return sameRepositoryName(id.Provider, name, pr.Repo)
 	}
 	name, rel, origin := "", "", ""
-	if matches(p.RepoOriginURL) || matches(p.Config.CanonicalRepoURL) {
+	if rootHoldsRepo(p, w) && (matches(p.RepoOriginURL) || matches(p.Config.CanonicalRepoURL)) {
 		name = domain.RootWorkspaceRepoName
 		origin = p.RepoOriginURL
 		if strings.TrimSpace(origin) == "" {
@@ -233,6 +233,9 @@ func workspaceCheckoutPath(ctx context.Context, p domain.ProjectRecord, w domain
 	for _, r := range repos {
 		if !matches(r.RepoOriginURL) {
 			continue
+		}
+		if p.RootManaged && name == domain.RootWorkspaceRepoName {
+			continue // The repo moved into a child after this session checked it out as its root.
 		}
 		if name != "" || r.Name == "" || r.Name == domain.RootWorkspaceRepoName || !filepath.IsLocal(r.RelativePath) || filepath.Clean(r.RelativePath) == "." {
 			return "", errors.Errorf("%w: ambiguous workspace repository for %s", ErrInvalid, pr.URL)
@@ -289,6 +292,16 @@ func workspaceCheckoutPath(ctx context.Context, p domain.ProjectRecord, w domain
 		return "", errors.Errorf("%w: workspace checkout origin differs from registration", ErrInvalid)
 	}
 	return path, nil
+}
+
+// rootHoldsRepo reports whether the session's root is a checkout of the project's
+// own repository. A root Orchestrator owns holds only its files: the project keeps
+// its repository URL, but the checkout is one of the children. A session made
+// before its project moved onto such a root still has the repository at its root.
+// So does one with no recorded source: it predates that record and owned roots.
+func rootHoldsRepo(p domain.ProjectRecord, w domain.SessionRecord) bool {
+	source := w.Metadata.WorkspaceRepoPath
+	return !p.RootManaged || source == "" || filepath.Clean(source) != filepath.Clean(p.Path)
 }
 
 func sameWorkspacePath(a, b string) bool {
