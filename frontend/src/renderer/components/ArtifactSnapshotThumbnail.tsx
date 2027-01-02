@@ -257,7 +257,9 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 		if (image) canvas.current?.getContext("2d")?.drawImage(image, 0, 0);
 	}, [image]);
 
-	const refresh = useEffectEvent(async () => {
+	const checkedAccessAt = useRef(access.dataUpdatedAt);
+	const refresh = useEffectEvent(async (allowRenewal = true) => {
+		checkedAccessAt.current = access.dataUpdatedAt;
 		const owner = { sessionId: row.sessionId, path: row.path, hostId: row.hostId, cloud: Boolean(row.cloud) };
 		const url = row.cloud && access.data ? cloudArtifactFileUrl(access.data, row.path, row.updatedAt) : artifactContentUrl(row.sessionId, row.path, row.rawUrl);
 		return refreshPaint(key, owner, expiresAt, async () => {
@@ -266,7 +268,7 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 				const response = row.cloud ? await cloudCpFetch(url, { method: "HEAD", signal }, userId) : await fetch(url, { cache: "no-store", signal });
 				await response.body?.cancel().catch(() => undefined);
 				if ([401, 403, 404, 409, 410].includes(response.status)) {
-					if (row.cloud && response.status === 401) void access.refetch({ cancelRefetch: false });
+					if (allowRenewal && row.cloud && response.status === 401) void access.refetch({ cancelRefetch: false });
 					return "denied";
 				}
 				if (!response.ok) return null;
@@ -274,6 +276,10 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 			return aoBridge.artifactSnapshot.paint(job, userId);
 		});
 	});
+	useEffect(() => {
+		if (!cloud || !enabled || attemptKey !== key || paint !== "denied") return;
+		if (checkedAccessAt.current !== access.dataUpdatedAt) void refresh(false);
+	}, [cloud, enabled, attemptKey, key, paint, access.dataUpdatedAt]);
 	useEffect(() => {
 		if (denied) {
 			invalidatePaints((owner) => Boolean(owner.cloud) && owner.sessionId === row.sessionId);

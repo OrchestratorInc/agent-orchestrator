@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactRow } from "../lib/artifacts";
 import { ArtifactSnapshotThumbnail, ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 
-const mocks = vi.hoisted(() => ({ userId: "alice", head: vi.fn(), paint: vi.fn(), request: vi.fn(), state: "content" }));
+const mocks = vi.hoisted(() => ({ userId: "alice", renew: vi.fn(), head: vi.fn(), paint: vi.fn(), request: vi.fn(), state: "content" }));
 
 vi.mock("../lib/bridge", () => ({ aoBridge: { artifactSnapshot: { paint: mocks.paint, request: mocks.request } } }));
 vi.mock("../lib/cloud-cp/renderer-client", () => ({ cloudCpFetch: mocks.head }));
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ ready: true, baseUrl: "https://example.test", userId: mocks.userId }),
+	useCloudCp: () => ({ client: { createSessionArtifactAccess: mocks.renew }, ready: true, baseUrl: "https://example.test", userId: mocks.userId }),
 }));
 vi.mock("./ArtifactThumbnail", () => ({
 	ArtifactThumbnail: ({ pageHeight }: { pageHeight?: number }) => <div data-testid="live-thumbnail" data-page-height={pageHeight} data-preview-state={mocks.state} />,
@@ -453,6 +453,40 @@ it("rearms a missing live preview when Cloud access renews after the fallback de
 	await act(() => vi.advanceTimersByTimeAsync(1));
 	await act(() => vi.advanceTimersByTimeAsync(150));
 	expect(screen.queryByTestId("live-thumbnail")).toBeTruthy();
+	view.unmount();
+	client.clear();
+});
+
+it.each(["allowed", "same URL", "denied", "hidden"])("rechecks a denied Cloud thumbnail once after renewal (%s)", async (state) => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/files/", expiresAt: Date.now() + 600_000 });
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+	vi.stubGlobal("createImageBitmap", async () => ({ width: 640, height: 512, close: vi.fn() }));
+	mocks.paint.mockResolvedValue(new Uint8Array([1]));
+	const view = render(<QueryClientProvider client={client}><ArtifactTileThumbnail chat row={file} /></QueryClientProvider>);
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(16));
+	expect(view.container.querySelector("canvas")).toBeTruthy();
+	scrollIntoView(false);
+	let renew!: (grant: { filesPrefix: string; expiresAt: string }) => void;
+	mocks.renew.mockReturnValueOnce(new Promise((resolve) => { renew = resolve; }));
+	mocks.head.mockResolvedValueOnce(new Response(null, { status: 401 }))
+		.mockResolvedValue(new Response(null, { status: state === "denied" ? 401 : 200 }));
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(16));
+	expect(view.container.querySelector("canvas")).toBeNull();
+	if (state === "hidden") scrollIntoView(false);
+	const filesPrefix = state === "same URL" ? "/files/" : "/renewed/";
+	await act(async () => {
+		renew({ filesPrefix, expiresAt: new Date(Date.now() + 600_000).toISOString() });
+		await vi.advanceTimersByTimeAsync(16);
+	});
+	expect(mocks.renew).toHaveBeenCalledTimes(1);
+	expect(mocks.head).toHaveBeenCalledTimes(state === "hidden" ? 1 : 2);
+	if (state !== "hidden") expect(mocks.head.mock.calls[1][0]).toContain(filesPrefix);
+	expect(Boolean(view.container.querySelector("canvas"))).toBe(state === "allowed" || state === "same URL");
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
 	view.unmount();
 	client.clear();
 });
