@@ -268,6 +268,51 @@ function terminalHasFocus(host: HTMLElement): boolean {
 	return !!activeElement && host.contains(activeElement);
 }
 
+// Chromium restyles xterm's DOM cursor every frame even though its keyframes change only twice a second.
+function stepIdleCursorBlink(host: HTMLElement): () => void {
+	let timer: number | undefined;
+	let pending: (() => void) | undefined;
+	// The window's CSS pause cannot stop a timer driving a script-paused animation.
+	const advance = () => {
+		window.clearTimeout(timer);
+		if (document.hidden) return;
+		const tick = pending;
+		pending = undefined;
+		tick?.();
+	};
+	const schedule = (tick: () => void, delay: number) => {
+		window.clearTimeout(timer);
+		pending = tick;
+		if (!document.hidden) timer = window.setTimeout(advance, delay);
+	};
+	const onStart = ({ target, animationName }: AnimationEvent) => {
+		if (!(target instanceof HTMLElement) || !target.classList.contains("xterm-cursor-blink") || !animationName.startsWith("blink_")) return;
+		schedule(() => {
+			if (!target.isConnected) return;
+			const blink = target.getAnimations().find((animation) => animation instanceof CSSAnimation && animation.animationName === animationName);
+			if (!blink || blink.playState !== "running" || typeof blink.startTime !== "number") return;
+			const timing = blink.effect?.getTiming();
+			if (timing?.duration !== 1000 || timing.iterations !== Infinity) return;
+			const start = blink.startTime;
+			const step = () => {
+				if (!target.isConnected || blink.playState !== "paused") return;
+				const elapsed = performance.now() - start;
+				blink.currentTime = elapsed;
+				schedule(step, Math.ceil(500 - elapsed % 500));
+			};
+			blink.pause();
+			step();
+		}, 500);
+	};
+	host.addEventListener("animationstart", onStart);
+	document.addEventListener("visibilitychange", advance);
+	return () => {
+		window.clearTimeout(timer);
+		document.removeEventListener("visibilitychange", advance);
+		host.removeEventListener("animationstart", onStart);
+	};
+}
+
 function canAutoFocusTerminal(host: HTMLElement): boolean {
 	if (isDialogOrMenuOpenOutside(host)) return false;
 	const activeElement = document.activeElement;
@@ -896,6 +941,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		term.loadAddon(searchAddon);
 
 		term.open(host);
+		const disposeCursorBlink = stepIdleCursorBlink(host);
 		gridMeasuredRef.current = false;
 		settledGeometryRef.current = null;
 		let visibleContentReported = false;
@@ -2121,6 +2167,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 
 		return () => {
 			disposed = true;
+			disposeCursorBlink();
 			webglLease.release();
 			webglLeaseRef.current = null;
 			if (reportedFocused) aoBridge.terminal.setFocused(false);
