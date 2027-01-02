@@ -403,8 +403,52 @@ func TestWorkspaceRestoresSessionsUnderARetiredRoot(t *testing.T) {
 	if want, _ := filepath.EvalSymlinks(folder); info.Path != want {
 		t.Fatalf("restored path = %q, want %q", info.Path, want)
 	}
-	if err := ws.Destroy(context.Background(), ports.WorkspaceInfo{Path: folder, SessionID: "s-1"}); !errors.Is(err, ports.ErrWorkspaceDirty) {
+	const home = `{"repos":[],"files":[],"reposFile":true,"objectiveFile":true}`
+	const worker = `{"repos":[],"files":[".claude",".claude/.gitignore",".claude/settings.local.json"]}`
+	const repos = "# Repos\n\nOrchestrator keeps this list current. Do not edit it.\n\nNone yet. Until the user adds a repo, workers get only a scratch folder.\n"
+	writeScratchFile(t, filepath.Join(folder, ".ao-owned.json"), home)
+	writeScratchFile(t, filepath.Join(folder, "REPOS.md"), repos)
+	writeScratchFile(t, filepath.Join(folder, "OBJECTIVE.md"), "# Objective\n\nHelp out.\n\n---\n\nOrchestrator keeps this file current. Do not edit it.\n")
+	if err := ws.Destroy(context.Background(), info); !errors.Is(err, ports.ErrWorkspaceDirty) {
 		t.Fatalf("Destroy with worktrees err = %v, want ErrWorkspaceDirty", err)
+	}
+	if err := os.Remove(filepath.Join(folder, "web", "main.go")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Destroy(context.Background(), info); err != nil {
+		t.Fatalf("Destroy with only bot home files: %v", err)
+	}
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("bot home still exists or stat failed: %v", err)
+	}
+	for _, tc := range []struct {
+		name, record, file, content string
+	}{
+		{"unclaimed", worker, "REPOS.md", repos},
+		{"replaced", home, "REPOS.md", "My list"},
+		{"user file", `{"repos":[],"files":["notes.md"]}`, "notes.md", "keep"},
+		{"malformed", `{"reposFile":true}`, "REPOS.md", repos},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(bots, "bot-1", tc.name)
+			writeScratchFile(t, filepath.Join(path, ".ao-owned.json"), tc.record)
+			file := filepath.Join(path, tc.file)
+			writeScratchFile(t, file, tc.content)
+			if err := ws.Destroy(context.Background(), ports.WorkspaceInfo{Path: path}); !errors.Is(err, ports.ErrWorkspaceDirty) {
+				t.Fatalf("Destroy = %v, want ErrWorkspaceDirty", err)
+			}
+			if got, err := os.ReadFile(file); err != nil || string(got) != tc.content {
+				t.Fatalf("user file changed: %q, %v", got, err)
+			}
+		})
+	}
+	writeScratchFile(t, filepath.Join(folder, ".ao-owned.json"), worker)
+	writeScratchFile(t, filepath.Join(folder, ".claude", "settings.local.json"), "{}")
+	if err := hookutil.EnsureWorkspaceGitignore(filepath.Join(folder, ".claude"), "settings.local.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Destroy(context.Background(), info); err != nil {
+		t.Fatalf("Destroy retired scratch worker: %v", err)
 	}
 	missing := filepath.Join(bots, "bot-1", "s-missing")
 	if _, err := ws.Restore(context.Background(), ports.WorkspaceConfig{Path: missing, SessionID: "s-missing"}); !errors.Is(err, os.ErrNotExist) {
@@ -418,8 +462,13 @@ func TestWorkspaceRestoresSessionsUnderARetiredRoot(t *testing.T) {
 			t.Fatalf("Restore %q err = %v, want ErrWorkspaceUnsafePath", refused, err)
 		}
 	}
-	if _, err := ws.Create(context.Background(), ports.WorkspaceConfig{SessionID: "s-2"}); err != nil {
+	current, err := ws.Create(context.Background(), ports.WorkspaceConfig{SessionID: "s-2"})
+	if err != nil {
 		t.Fatalf("Create: %v", err)
+	}
+	writeScratchFile(t, filepath.Join(current.Path, ".ao-owned.json"), worker)
+	if err := ws.Destroy(context.Background(), current); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("Destroy current scratch with legacy record = %v, want ErrWorkspaceDirty", err)
 	}
 	if entries, _ := os.ReadDir(bots); len(entries) != 1 {
 		t.Fatalf("Create wrote into the retired root: %v", entries)

@@ -25,26 +25,27 @@ func writeFile(t *testing.T, path, content string) {
 // kept and reported dirty, and the marker that claimed it stays too.
 func TestRemovePreservesEntryReplacedAfterScan(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, filepath.Join(root, ".gitignore"), hookutil.GitignoreSentinel+"\n/.gitignore\n/hooks.json\n")
-	writeFile(t, filepath.Join(root, "hooks.json"), "{}\n")
+	writeFile(t, filepath.Join(root, ".gitignore"), hookutil.GitignoreSentinel+"\n/.gitignore\n/node_modules/\n")
+	nested := filepath.Join(root, "node_modules", botRecord)
+	writeFile(t, nested, `{"repos":[],"files":[]}`)
 
-	contents, err := scanScratchContents(root, false)
+	contents, err := scanScratchContents(root, false, false)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
 	if contents.userWork {
 		t.Fatal("scan saw user work in an AO-only folder")
 	}
-	if err := os.Remove(filepath.Join(root, "hooks.json")); err != nil {
+	if err := os.Remove(nested); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(root, "hooks.json", "notes.md"), "mine\n")
+	writeFile(t, filepath.Join(nested, "notes.md"), "mine\n")
 
 	if err := contents.remove(root); !errors.Is(err, ports.ErrWorkspaceDirty) {
 		t.Fatalf("remove err = %v, want ErrWorkspaceDirty", err)
 	}
-	for _, kept := range []string{filepath.Join("hooks.json", "notes.md"), ".gitignore"} {
-		if _, err := os.Stat(filepath.Join(root, kept)); err != nil {
+	for _, kept := range []string{filepath.Join(nested, "notes.md"), filepath.Join(root, ".gitignore")} {
+		if _, err := os.Stat(kept); err != nil {
 			t.Fatalf("%s was not preserved: %v", kept, err)
 		}
 	}
@@ -57,7 +58,7 @@ func TestRemovePreservesFileWrittenIntoListedDirectoryAfterScan(t *testing.T) {
 	writeFile(t, filepath.Join(root, ".gitignore"), hookutil.GitignoreSentinel+"\n/.gitignore\n/__pycache__/\n")
 	writeFile(t, filepath.Join(root, "__pycache__", "ao_activity.pyc"), "bytecode\n")
 
-	contents, err := scanScratchContents(root, false)
+	contents, err := scanScratchContents(root, false, false)
 	if err != nil {
 		t.Fatalf("scan: %v", err)
 	}
@@ -75,6 +76,53 @@ func TestRemovePreservesFileWrittenIntoListedDirectoryAfterScan(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "__pycache__", "ao_activity.pyc")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("AO file seen by the scan was not removed: %v", err)
+	}
+}
+
+func TestRemovePreservesBotRecordReplacedBeforeQueueing(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, botRecord)
+	const record = `{"repos":[],"files":[]}`
+	writeFile(t, path, record)
+	bot := readBotOwnership(root)
+	tmp := filepath.Join(root, "replacement")
+	writeFile(t, tmp, record)
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	file, ok := bot.homeFile(path)
+	if !ok {
+		t.Fatal("bot record not recognized")
+	}
+	contents := scratchContents{files: []managedFile{file}}
+	if err := contents.remove(root); !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("remove err = %v, want ErrWorkspaceDirty", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("replacement lost: %v", err)
+	}
+}
+
+func TestRemovePreservesRewrittenBotFiles(t *testing.T) {
+	for _, name := range []string{botRecord, "REPOS.md", "OBJECTIVE.md"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, botRecord), `{"repos":[],"files":[],"reposFile":true,"objectiveFile":true}`)
+			writeFile(t, filepath.Join(root, "REPOS.md"), "# Repos\n\nOrchestrator keeps this list current. Do not edit it.\n")
+			writeFile(t, filepath.Join(root, "OBJECTIVE.md"), "# Objective\n\nTest\nOrchestrator keeps this file current. Do not edit it.\n")
+			contents, err := scanScratchContents(root, false, true)
+			if err != nil || contents.userWork {
+				t.Fatalf("scan: userWork=%v, err=%v", contents.userWork, err)
+			}
+			path := filepath.Join(root, name)
+			writeFile(t, path, "user notes")
+			if err := contents.remove(root); !errors.Is(err, ports.ErrWorkspaceDirty) {
+				t.Fatalf("remove err = %v, want ErrWorkspaceDirty", err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != "user notes" {
+				t.Fatalf("rewrite lost: %q, %v", got, err)
+			}
+		})
 	}
 }
 
