@@ -10,7 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/jsonc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -124,7 +124,10 @@ func copilotConfigAuthStatus(path string) (ports.AgentAuthStatus, bool, error) {
 		return ports.AgentAuthStatusUnknown, false, nil
 	}
 	var config map[string]json.RawMessage
-	cleaned, err := stripJSONC(data)
+	// Copilot CLI writes config.json as JSONC (issue #8219). A block comment
+	// left unterminated by a truncated write is an error, so malformed input
+	// takes the GitHub CLI fallback.
+	cleaned, err := jsonc.Standardize(data)
 	if err != nil {
 		return ports.AgentAuthStatusUnknown, false, err
 	}
@@ -275,68 +278,4 @@ func copilotLoginRecord(user json.RawMessage) bool {
 	default:
 		return false
 	}
-}
-
-// stripJSONC removes // and /* */ comments and trailing commas so Copilot
-// CLI's JSONC config.json (issue #8219) decodes with encoding/json. String
-// contents are kept verbatim, including sequences that look like comments
-// inside URLs. It mirrors modelcatalog.stripJSONC, except that a block
-// comment left unterminated by a truncated write is reported as an error so
-// malformed input takes the GitHub CLI fallback instead of parsing as if the
-// missing tail were part of the comment; keep the two in sync otherwise.
-func stripJSONC(raw []byte) ([]byte, error) {
-	out := make([]byte, 0, len(raw))
-	inString, escaped := false, false
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		if inString {
-			out = append(out, c)
-			switch {
-			case escaped:
-				escaped = false
-			case c == '\\':
-				escaped = true
-			case c == '"':
-				inString = false
-			}
-			continue
-		}
-		switch {
-		case c == '"':
-			inString = true
-			out = append(out, c)
-		case c == '/' && i+1 < len(raw) && raw[i+1] == '/':
-			for i < len(raw) && raw[i] != '\n' {
-				i++
-			}
-			if i < len(raw) {
-				out = append(out, '\n')
-			}
-		case c == '/' && i+1 < len(raw) && raw[i+1] == '*':
-			end := -1
-			for j := i + 2; j+1 < len(raw); j++ {
-				if raw[j] == '*' && raw[j+1] == '/' {
-					end = j + 1
-					break
-				}
-			}
-			if end < 0 {
-				return nil, errors.New("unterminated block comment")
-			}
-			i = end
-		case c == ']' || c == '}':
-			// Drop a trailing comma left before this closer.
-			j := len(out) - 1
-			for j >= 0 && (out[j] == ' ' || out[j] == '\t' || out[j] == '\n' || out[j] == '\r') {
-				j--
-			}
-			if j >= 0 && out[j] == ',' {
-				out = append(out[:j], out[j+1:]...)
-			}
-			out = append(out, c)
-		default:
-			out = append(out, c)
-		}
-	}
-	return out, nil
 }
