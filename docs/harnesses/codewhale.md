@@ -23,6 +23,11 @@ runs `codewhale doctor --probe-api`, Codewhale's own live authenticated
 connectivity check, and reports `authorized` only when that check passes; an
 offline, rejected, or errored probe keeps the `configured` result.
 
+Signing in with a key in Settings runs `codewhale auth set` and then `codewhale
+config set provider`, so the provider signed in last becomes the active one.
+Codewhale keeps each provider's own key and model. The terminal setup command only
+stores a DeepSeek key and leaves the active provider unchanged.
+
 AO places its private standing instructions in the ignored, AO-owned workspace
 rule `.codewhale/rules/ao-agent-orchestrator.md`. It refuses to overwrite a
 foreign file at that path. The instructions are never sent as a user message.

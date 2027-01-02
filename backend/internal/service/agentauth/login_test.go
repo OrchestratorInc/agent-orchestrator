@@ -813,36 +813,46 @@ func TestUILoginSecretUsesStdinAndDiscardsOutput(t *testing.T) {
 	}
 }
 
-func TestCodewhaleProviderKeyUsesNativeStdinWithoutExposingOutput(t *testing.T) {
+func TestCodewhaleProviderKeyUsesNativeStdinAndSelectsItsProvider(t *testing.T) {
 	t.Setenv("AO_TEST_UI_LOGIN", "secret")
-	svc := New(foundExecutable("codewhale"), nil)
-	svc.commandContext = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
-		if !reflect.DeepEqual(args, []string{"auth", "set", "--provider", "deepseek", "--api-key-stdin"}) {
-			t.Fatalf("unexpected Codewhale args: %v", args)
-		}
-		return process.CommandContext(ctx, os.Args[0], "-test.run=^TestUILoginHelper$")
-	}
-	t.Cleanup(svc.Close)
-	started, err := svc.StartLogin(t.Context(), "codewhale", "codewhale_deepseek_key", "test-secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		result, err := svc.Login(t.Context(), "codewhale", started.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if result.Status != "running" {
-			data, _ := json.Marshal(result)
-			if result.Status != "succeeded" || result.LoginURL != "" || strings.Contains(string(data), "test-secret") {
-				t.Fatalf("result=%s", data)
+	for selection, want := range map[string]string{"^$": "succeeded", "^TestUILoginHelper$": "failed"} {
+		t.Run(want, func(t *testing.T) {
+			svc := New(foundExecutable("codewhale"), nil)
+			commands := make(chan string, 2)
+			svc.commandContext = func(ctx context.Context, _ string, args ...string) *exec.Cmd {
+				command := strings.Join(args, " ")
+				commands <- command
+				run := "^TestUILoginHelper$"
+				if strings.HasPrefix(command, "config ") {
+					run = selection
+				}
+				return process.CommandContext(ctx, os.Args[0], "-test.run="+run)
 			}
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+			t.Cleanup(svc.Close)
+			started, err := svc.StartLogin(t.Context(), "codewhale", "codewhale_openai_key", "test-secret")
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := started
+			for deadline := time.Now().Add(10 * time.Second); result.Status == "running" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+				if result, err = svc.Login(t.Context(), "codewhale", started.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, _ := json.Marshal(result)
+			if result.Status != want || result.LoginURL != "" || strings.Contains(string(data), "test-secret") {
+				t.Fatalf("result=%s, want %s", data, want)
+			}
+			close(commands)
+			var got []string
+			for command := range commands {
+				got = append(got, command)
+			}
+			if !reflect.DeepEqual(got, []string{"auth set --provider openai --api-key-stdin", "config set provider openai"}) {
+				t.Fatalf("commands = %q", got)
+			}
+		})
 	}
-	t.Fatal("Codewhale credential import did not finish")
 }
 
 func TestOpenCodeV2KeyIsImportedAndSelectedInIsolatedNativeHome(t *testing.T) {

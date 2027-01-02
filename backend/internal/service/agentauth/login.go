@@ -498,6 +498,13 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		if op.stdin != nil {
 			_ = op.stdin.Close()
 		}
+		if provider, ok := codewhaleKeyProvider(agentID, method); ok && err == nil {
+			// `auth set` stores the key but leaves the earlier provider active.
+			selectCmd := s.commandContext(loginCtx, plan.command[0], "config", "set", "provider", provider)
+			process.ConfigureTreeCancellation(selectCmd)
+			selectCmd.WaitDelay, selectCmd.Dir, selectCmd.Env = cmd.WaitDelay, cmd.Dir, cmd.Env
+			err = selectCmd.Run()
+		}
 		// A successful sign-in also replaces an AO-saved key that would
 		// override it. Do that before "succeeded" is visible, so no session
 		// started after it still gets the key. A failed release fails the
@@ -1550,6 +1557,17 @@ func (s *Service) SubmitLoginCode(ctx context.Context, agentID, id, code string)
 	return s.Login(ctx, agentID, id)
 }
 
+func codewhaleKeyProvider(agentID, method string) (string, bool) {
+	if agentID != "codewhale" {
+		return "", false
+	}
+	switch method {
+	case "codewhale_deepseek_key", "codewhale_openai_key", "codewhale_openrouter_key":
+		return strings.TrimSuffix(strings.TrimPrefix(method, "codewhale_"), "_key"), true
+	}
+	return "", false
+}
+
 func loginArgs(agentID, method string) ([]string, bool, error) {
 	if method == catalogKeyMethod {
 		if _, ok := providerCatalogs[agentID]; ok {
@@ -1604,12 +1622,8 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return nil, true, nil
 		}
 	}
-	if agentID == "codewhale" {
-		switch method {
-		case "codewhale_deepseek_key", "codewhale_openai_key", "codewhale_openrouter_key":
-			provider := strings.TrimSuffix(strings.TrimPrefix(method, "codewhale_"), "_key")
-			return []string{"auth", "set", "--provider", provider, "--api-key-stdin"}, true, nil
-		}
+	if provider, ok := codewhaleKeyProvider(agentID, method); ok {
+		return []string{"auth", "set", "--provider", provider, "--api-key-stdin"}, true, nil
 	}
 	if agentID == "aider" {
 		switch method {
