@@ -355,6 +355,7 @@ vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined 
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
 vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
 vi.mock("../components/BrowserTurnRuntime", () => ({ BrowserTurnRuntime: () => null }));
+vi.mock("../components/chat/CloudBotMentionRuntime", () => ({ CloudBotMentionRuntime: () => null }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => {
@@ -415,6 +416,7 @@ vi.mock("../components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("../components/OrchestratorReplacementDialog", () => ({ OrchestratorReplacementDialog: () => null }));
 vi.mock("../components/OpenShareLinkDialog", () => ({ ShareLinkHost: () => null }));
 vi.mock("../components/SharedArtifactLinkHost", () => ({ SharedArtifactLinkHost: () => null }));
+vi.mock("../components/SlackConnectHost", () => ({ SlackConnectHost: () => null }));
 vi.mock("../components/TitlebarNav", async () => {
 	const { sidebarIsVisible, useUiStore: useStore } = await vi.importActual<
 		typeof import("../stores/ui-store")

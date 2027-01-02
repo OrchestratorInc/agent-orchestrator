@@ -7,7 +7,7 @@ hand.
 | Source | What it holds |
 | --- | --- |
 | The `Ruto` section of [`scripts/generate-brand-assets.swift`](../../scripts/generate-brand-assets.swift) | Ruto, the mark, drawn flat on a 1024 grid: the body's outline, the eyes, the baton, the colours, the name "Orchestrator" as Geist SemiBold outlines for the lockups, and the depth Ruto has in the app icon. |
-| [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile for the light and the dark appearance, the baton's colour on each, and where Ruto sits on the tile. Both layers are glass, with a specular edge and a shadow, on top of the depth the script draws into the Ruto layer. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
+| [`AO.icon/icon.json`](AO.icon/icon.json) | The app icon, an Apple Icon Composer document: the tile and where Ruto sits on it. There is one icon, the same in light and in dark mode. The tile is written twice, as the default and for the dark appearance, only because with a default alone the system derives a greyer tile in dark mode; the script stops if the two differ or if a layer changes with the appearance. The tinted and clear styles are the system's, drawn from this icon when a user picks them. Both layers are glass, with a specular edge and a shadow, on top of the depth the script draws into the Ruto layer. Open `AO.icon` in Icon Composer to tune it; its `Assets/` layers are written by the script. |
 
 ```sh
 swift scripts/generate-brand-assets.swift
@@ -71,8 +71,8 @@ Ruto is the logo. The files are in this folder:
   shades from light to deep Sky around `#43B8F9`, the top and left edges are
   lit, the bottom and right ones shaded, and the eyes sit in a recess, still
   solid Ink. On Apple platforms the system's glass adds a lit edge and a soft
-  shadow. Every app icon file has this Ruto; no other file does. In the light
-  appearance the tile is near white (Paper to `#f0efed`) and the baton is Ink.
+  shadow. Every app icon file has this Ruto; no other file does. There is one
+  icon: it is the same in light and in dark mode, with no light tile.
 - **Clear space:** two eye-widths on every side (an eye is 48 units wide on the
   1024 grid). The lockup files include it.
 - **Smallest size:** 16 px wide.
@@ -95,7 +95,7 @@ Ruto is the logo. The files are in this folder:
 | `ruto.svg`, `ruto-on-dark.svg`, `ruto-one-colour-on-dark.svg` | The marks (see "Using the mark"): coordinates on the 1024 grid, in a square view box as wide as Ruto. `ruto.svg` is the vector source of truth for everything below, with the parts in two groups, `baton` and `body`; `packages/mobile/lib/rutoArt.ts` copies the two colour marks. |
 | `lockup-{horizontal,stacked}-on-{light,dark}.svg`, `favicon.svg` | The lockups and the favicon source. Nothing in this repository reads them yet. |
 | `AO.icon/Assets/{ruto,baton}.svg` | The Icon Composer layers. |
-| `frontend/assets/Assets.car` | macOS 26+ app icon (light, dark, tinted, clear), named by `CFBundleIconName` in `frontend/forge.config.ts`. |
+| `frontend/assets/Assets.car` | macOS 26+ app icon, named by `CFBundleIconName` in `frontend/forge.config.ts`. |
 | `frontend/assets/icon.icns` | App icon before macOS 26, the dmg volume icon and the dictation helper. The dark tile rendered at the 824 pt macOS icon body with the standard drop shadow, 16 to 1024 px. |
 | `frontend/assets/icon.png`, `icon.ico` | Linux packages and window icon, Windows installer and executable. |
 | `frontend/assets/icon-dev.png`, `icon-dev.icns` | Dock and bundle icon of unpackaged (dev) runs: Ruto in orange with a DEV badge. |

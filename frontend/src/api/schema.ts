@@ -794,6 +794,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/accounts/sessions/{sessionId}/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Pick the account a session uses once it switches to another agent */
+        put: operations["setNextAgentAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/accounts/usage": {
         parameters: {
             query?: never;
@@ -1628,6 +1645,24 @@ export interface paths {
         put?: never;
         /** Let a Cloud session use this computer, or not */
         post: operations["answerCloudAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/cloud-bot-mentions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List messages to orchestrators in Cloud that still wait for an answer */
+        get: operations["listCloudBotMentions"];
+        put?: never;
+        /** Record what became of a message sent to an orchestrator in Cloud */
+        post: operations["recordCloudBotMention"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6968,6 +7003,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/slack-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a message in Slack as the orchestrator's bot, when its user asked for it (V2) */
+        post: operations["sendSlackMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/stop-turn": {
         parameters: {
             query?: never;
@@ -8655,6 +8707,14 @@ export interface components {
             longestTurnSeconds?: null | number;
             peakDailyTokens?: null | number;
         };
+        AgentAccountBalance: {
+            bonus?: components["schemas"]["AgentCreditAllowance"];
+            credits?: null | number;
+            included?: components["schemas"]["AgentIncludedUsage"][];
+            includedUnavailable?: boolean;
+            pool?: components["schemas"]["AgentCreditPool"];
+            seat?: components["schemas"]["AgentCreditAllowance"];
+        };
         AgentAccountExtraUsage: {
             currency?: string;
             enabled: boolean;
@@ -8673,6 +8733,7 @@ export interface components {
             /** @enum {string} */
             sourceKind?: "environment" | "file" | "command" | "keychain";
             usage?: string;
+            usageDetails?: components["schemas"]["AgentAccountBalance"];
         };
         AgentAccountLimitWindow: {
             durationMinutes?: number;
@@ -8802,6 +8863,18 @@ export interface components {
             permissions?: string;
             terminateOnPrMerge?: null | boolean;
         };
+        AgentCreditAllowance: {
+            /** Format: double */
+            total: number;
+            /** Format: double */
+            used: number;
+        };
+        AgentCreditPool: {
+            cap?: null | number;
+            depleted?: boolean;
+            /** Format: double */
+            used: number;
+        };
         AgentEndpointResponse: {
             endpoint: components["schemas"]["AgentEndpointStatus"];
         };
@@ -8818,6 +8891,14 @@ export interface components {
             model?: string;
             models?: string[];
             supportsModel: boolean;
+        };
+        AgentIncludedUsage: {
+            /** @enum {string} */
+            kind: "weekly" | "instant" | "higher_modes";
+            /** Format: date-time */
+            resetsAt?: null | string;
+            /** Format: double */
+            usedPercent: number;
         };
         AgentInfo: {
             /**
@@ -9793,6 +9874,17 @@ export interface components {
             signals?: components["schemas"]["CloudSuggestionSignals"];
             /** @description A suggestion would show if asked now. */
             wouldShow: boolean;
+        };
+        CloudBotMentionView: {
+            clientMessageId: string;
+            cloudOrgId: string;
+            cloudSessionId: string;
+            /** Format: date-time */
+            createdAt: string;
+            projectId: string;
+            /** Format: int64 */
+            sequence: number;
+            sessionId: string;
         };
         CloudSpawnOrigin: {
             name: string;
@@ -11215,6 +11307,8 @@ export interface components {
             turnId?: string;
         };
         ConversationBotMentionRequest: {
+            cloudOrgId?: string;
+            cloudSessionId?: string;
             host?: string;
             name?: string;
             projectId: string;
@@ -11498,6 +11592,7 @@ export interface components {
             conversationId: string;
             harness?: string;
             hasMoreBefore: boolean;
+            keepsSlackChannelsApart?: boolean;
             /** Format: int64 */
             latestSequence: number;
             mcpServers?: components["schemas"]["ConversationMCPServerPayload"][];
@@ -12467,6 +12562,9 @@ export interface components {
         };
         ListCatalogProvidersResponse: {
             providers: components["schemas"]["CatalogProvider"][];
+        };
+        ListCloudBotMentionsResponse: {
+            mentions: components["schemas"]["CloudBotMentionView"][];
         };
         ListCompactSessionUsageResponse: {
             sessions: components["schemas"]["CompactSessionUsageResponse"][];
@@ -13502,6 +13600,18 @@ export interface components {
         RecordAgentSignInResponse: {
             releasedKey?: string;
         };
+        RecordCloudBotMentionRequest: {
+            clientMessageId: string;
+            projectId: string;
+            /** @enum {string} */
+            reason?: "not_delivered" | "unconfirmed";
+            /** Format: int64 */
+            sequence?: number;
+            sessionId: string;
+            /** @enum {string} */
+            status: "working" | "needs_input" | "answered" | "failed";
+            text?: string;
+        };
         RecordSnapshotShareRequest: {
             /** @enum {string} */
             access?: "anyone" | "restricted";
@@ -14040,6 +14150,16 @@ export interface components {
             references?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             resources?: components["schemas"]["ConversationResourceContentRequest"][];
             text: string;
+        };
+        SendSlackMessageRequest: {
+            /** @description The message. */
+            text: string;
+            /** @description A channel the orchestrator's Slack bot is in, by name or ID, or me for the user's own direct messages. */
+            to: string;
+        };
+        SendSlackMessageResponse: {
+            /** @description The channel as #name, or me for the user's own direct messages. */
+            to: string;
         };
         Session: {
             activity: components["schemas"]["DomainActivity"];
@@ -14789,6 +14909,10 @@ export interface components {
         };
         SetConversationTitleResponse: {
             title: string;
+        };
+        SetNextAgentAccountRequest: {
+            accountId: string;
+            harness: string;
         };
         SetOrchestratorIdentityInput: {
             color?: null | string;
@@ -19425,6 +19549,69 @@ export interface operations {
             };
         };
     };
+    setNextAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description AO session identifier. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetNextAgentAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAgentAccountsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getAgentAccountUsage: {
         parameters: {
             query?: {
@@ -22371,6 +22558,102 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listCloudBotMentions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListCloudBotMentionsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    recordCloudBotMention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordCloudBotMentionRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -43752,6 +44035,96 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    sendSlackMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendSlackMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendSlackMessageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
