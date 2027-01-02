@@ -134,6 +134,7 @@ type copiedProjectConfig struct {
 	TerminateOnPRMerge    *bool                `json:"terminateOnPrMerge,omitempty"`
 	AutoInjectCI          *bool                `json:"autoInjectCI,omitempty"`
 	AutoInjectReview      *bool                `json:"autoInjectReview,omitempty"`
+	AutoInjectConflicts   *bool                `json:"autoInjectConflicts,omitempty"`
 	WorkersRequestReview  bool                 `json:"workersRequestReview,omitempty"`
 	BrowserTemporary      bool                 `json:"browserTemporary,omitempty"`
 	Attribution           *attributionConfig   `json:"attribution,omitempty"`
@@ -800,7 +801,7 @@ func (c *commandContext) importProject(ctx context.Context, id string, project c
 	}
 	before := len(result.Changed)
 	for _, key := range slices.Sorted(maps.Keys(want)) {
-		result.note(project.Name+": "+key, have[key], want[key])
+		result.note(project.Name+": "+key, have[key], want[key], unprintedConfig[key])
 	}
 	if len(result.Changed) > before && !result.DryRun {
 		_, err := c.editProjectConfig(ctx, id, func(config *projectConfig) error {
@@ -835,7 +836,7 @@ func (c *commandContext) importProject(ctx context.Context, id string, project c
 // apply saves a value that differs, unless this is a dry run.
 func (r *configImportResult) apply(name string, from, to json.RawMessage, save func() error) {
 	before := len(r.Changed)
-	if !r.note(name, from, to) || r.DryRun {
+	if !r.note(name, from, to, false) || r.DryRun {
 		return
 	}
 	if err := save(); err != nil {
@@ -844,8 +845,13 @@ func (r *configImportResult) apply(name string, from, to json.RawMessage, save f
 	}
 }
 
-// note records whether a value changes and reports it. Long values are named without their text.
-func (r *configImportResult) note(name string, from, to json.RawMessage) bool {
+// unprintedConfig are the keys of a project's config whose text can hold a
+// secret that the export missed, so an import names them without it.
+var unprintedConfig = map[string]bool{"postCreate": true, "preRemove": true, "agentRules": true, "orchestratorRules": true, "reviewerRules": true}
+
+// note records whether a value changes and reports it. Long values, and those
+// that it must not print, are named without their text.
+func (r *configImportResult) note(name string, from, to json.RawMessage, unprinted bool) bool {
 	if bytes.Equal(from, to) || len(from) == 0 && string(to) == "{}" {
 		r.Unchanged++
 		return false
@@ -854,7 +860,7 @@ func (r *configImportResult) note(name string, from, to json.RawMessage) bool {
 		from = json.RawMessage("not set")
 	}
 	const longest = 60
-	if len(from) <= longest && len(to) <= longest {
+	if !unprinted && len(from) <= longest && len(to) <= longest {
 		name += fmt.Sprintf(": %s to %s", from, to)
 	}
 	r.Changed = append(r.Changed, name)
@@ -893,22 +899,24 @@ func (r configImportResult) print(out io.Writer) error {
 	return printNotCopied(out, r.NotCopied)
 }
 
-// setupCommands are the projects' commands that the other machine runs, for the person to check.
+// setupCommands says how many commands of each project the other machine runs.
+// It does not repeat them: a secret that the export missed would go to the
+// terminal, or to the agent that reads this.
 func (f configCopy) setupCommands() []string {
-	commands := []string{}
+	projects := []string{}
 	for _, project := range f.Projects {
-		for _, command := range slices.Concat(project.Config.PostCreate, project.Config.PreRemove) {
-			commands = append(commands, project.Name+": "+command)
+		if count := len(project.Config.PostCreate) + len(project.Config.PreRemove); count > 0 {
+			projects = append(projects, fmt.Sprintf("%s: %d", project.Name, count))
 		}
 	}
-	return commands
+	return projects
 }
 
-func printSetupCommands(out io.Writer, commands []string) error {
-	if len(commands) == 0 {
+func printSetupCommands(out io.Writer, projects []string) error {
+	if len(projects) == 0 {
 		return nil
 	}
-	_, err := fmt.Fprintf(out, "Setup commands copied. Each session there runs them, so check that none holds a secret:\n  %s\n", strings.Join(commands, "\n  "))
+	_, err := fmt.Fprintf(out, "Setup commands copied. Each session there runs them, so check in the project's settings that none holds a secret:\n  %s\n", strings.Join(projects, "\n  "))
 	return err
 }
 

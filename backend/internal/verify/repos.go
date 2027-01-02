@@ -130,12 +130,13 @@ func SplitWith(ctx context.Context, root string, changes []With) (own, others []
 
 // RefuseForks is an error for a pull request that no branch of its repository
 // has: anybody can open one from a fork, and its code would run here. It notes
-// the commits it saw in changes, so that those are merged and no later ones.
+// the commits it saw in changes, so that those are merged and no later ones, and
+// refuses a pull request that is no longer at the commit noted there.
 func RefuseForks(ctx context.Context, root string, changes []With) error {
 	origin, _ := Git(ctx, root, "config", "--get", "remote.origin.url")
 	for i := range changes {
 		change := &changes[i]
-		if change.branch() || change.Trusted {
+		if change.branch() {
 			continue
 		}
 		remote := "origin"
@@ -149,6 +150,7 @@ func RefuseForks(ctx context.Context, root string, changes []With) error {
 		if err != nil {
 			return fmt.Errorf("pull request %s: %w", change.Name, err)
 		}
+		checked := change.Commit
 		change.Commit = ""
 		branches := map[string]bool{}
 		for line := range strings.Lines(listed) {
@@ -159,7 +161,10 @@ func RefuseForks(ctx context.Context, root string, changes []With) error {
 				branches[commit] = true
 			}
 		}
-		if change.Commit != "" && !branches[change.Commit] {
+		if checked != "" && change.Commit != checked {
+			return fmt.Errorf("%s changed since this test was asked for; run it again to test what it has now", change.Name)
+		}
+		if change.Commit != "" && !change.Trusted && !branches[change.Commit] {
 			return fmt.Errorf("%[1]s is on no branch of its repository, so it comes from a fork (or its branch was deleted), and its code could use the files, the sign-ins and the Docker of the machine that tests it. "+
 				"When the person asked for a test of this pull request, add --trust '%[1]s'", change.Name)
 		}

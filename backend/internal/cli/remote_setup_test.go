@@ -246,7 +246,10 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 		t.Fatalf("after the sign-ins: %v\n%s", err, out)
 	}
 	m.wants(out, "GitHub: signed in as octo", "Project Calc: cloned to ~/ao/projects/Calc", "Settings: copied, 1 changed", "Sign in to a coding agent", "tracker",
-		"Test only code there that you trust", "Setup commands copied", "\n  Calc: npm ci\n", "\n  Calc: docker run --user app:app image\n")
+		"Test only code there that you trust", "Setup commands copied", "\n  Calc: 3\n")
+	if strings.Contains(out, "npm ci") || strings.Contains(out, "app:app") {
+		t.Errorf("the setup commands are repeated:\n%s", out)
+	}
 	m.wants(m.read("imported"), `"skillSharing":true`, "github.com/example/calc", `"postCreate":["npm ci","sudo -n docker run --user app:app image","docker run --user app:app image"]`)
 	m.wants(m.read("home/.gitconfig"), "dev@example.com", "gh auth git-credential")
 	if _, err := os.Stat(filepath.Join(m.dir, "home", ".ao", "setup")); !os.IsNotExist(err) {
@@ -257,7 +260,10 @@ func TestRemoteSetupOfFreshMachineWithoutTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a run on a finished machine: %v\n%s", err, out)
 	}
-	m.wants(out, `"machine": "dev@machine"`, "Settings: the same")
+	m.wants(out, `"machine": "dev@machine"`, "Settings: the same", `"Calc: 3"`)
+	if strings.Contains(out, "npm ci") {
+		t.Errorf("the setup commands are repeated:\n%s", out)
+	}
 	if commands := m.read("commands"); strings.Contains(commands, "'do'") {
 		t.Errorf("a finished machine was changed:\n%s", commands)
 	}

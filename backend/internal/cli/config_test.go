@@ -242,6 +242,37 @@ func TestUnsafeToCopy(t *testing.T) {
 
 // One login in a setup command keeps the whole list here, and a container's
 // user and group does not.
+// The export cannot know every secret, so what it prints beside the file names
+// no command: an agent can read it.
+func TestConfigCopyDoesNotPrintSetupCommands(t *testing.T) {
+	const command = "cat >.login <<END\nmarker-7c1\nEND"
+	d := configDaemon{settings: map[string]any{}, config: map[string]any{"postCreate": []any{"npm ci", command}, "preRemove": []any{"make clean"}, "agentRules": "marker-7c1"}}
+	d.serve(t)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	path := filepath.Join(t.TempDir(), "copy.json")
+	out, errOut, err := executeCLI(t, deps, "config", "export", path)
+	if err != nil {
+		t.Fatalf("export: %v %s", err, errOut)
+	}
+	if file, _ := os.ReadFile(path); !strings.Contains(string(file), "marker-7c1") {
+		t.Fatalf("the copy lacks the command:\n%s", file)
+	}
+	if !strings.Contains(out, "Setup commands copied") || !strings.Contains(out, "\n  Calc: 3\n") {
+		t.Errorf("the export does not say that commands were copied:\n%s", out)
+	}
+	d.config = map[string]any{}
+	imported, errOut, err := executeCLI(t, deps, "config", "import", path, "--dry-run")
+	if err != nil {
+		t.Fatalf("import: %v %s", err, errOut)
+	}
+	if !strings.Contains(imported, "Calc: postCreate\n") || !strings.Contains(imported, "Calc: agentRules\n") {
+		t.Errorf("the import does not name what changes:\n%s", imported)
+	}
+	if strings.Contains(out+imported, "marker-7c1") || strings.Contains(out+imported, "npm ci") {
+		t.Errorf("a command is printed:\n%s\n%s", out, imported)
+	}
+}
+
 func TestConfigExportKnowsALoginFromAContainersUser(t *testing.T) {
 	export := func(commands ...any) (string, configCopy) {
 		t.Helper()
@@ -272,10 +303,6 @@ func TestConfigExportKnowsALoginFromAContainersUser(t *testing.T) {
 	want := []string{"npm ci", "sudo -n docker run --user app:app image", "docker run --user app:app image"}
 	if out, file = export(want[0], want[1], want[2]); !slices.Equal(file.Projects[0].Config.PostCreate, want) {
 		t.Errorf("the export has not all three commands:\n%s", out)
-	}
-	path := filepath.Join(t.TempDir(), "copy.json")
-	if said, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "config", "export", path); err != nil || !strings.Contains(said, "\n  Calc: npm ci\n") {
-		t.Errorf("the copied setup commands are not listed: %v\n%s", err, said)
 	}
 }
 

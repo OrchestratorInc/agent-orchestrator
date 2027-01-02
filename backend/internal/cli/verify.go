@@ -266,12 +266,15 @@ func verifyChanges(with, trust, repos []string) ([]verify.With, map[string]strin
 			return nil, nil, err
 		}
 		i := slices.IndexFunc(changes, func(change verify.With) bool {
-			return change.Ref == trusted.Ref && strings.EqualFold(change.Repository, trusted.Repository)
+			return change.Ref == trusted.Ref && strings.EqualFold(change.Repository, trusted.Repository) &&
+				(change.Host == trusted.Host || change.Host == "" || trusted.Host == "")
 		})
 		if i < 0 {
 			return nil, nil, fmt.Errorf("--trust %s: no --with names it; write it the same way there", value)
 		}
 		changes[i].Trusted = true
+		// SplitWith refuses a host that is not origin's.
+		changes[i].Host = cmp.Or(changes[i].Host, trusted.Host)
 	}
 	folders := map[string]string{}
 	for _, value := range repos {

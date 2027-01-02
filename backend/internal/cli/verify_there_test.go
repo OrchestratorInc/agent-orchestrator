@@ -259,6 +259,41 @@ func TestAForksCodeRunsOnlyWhenItIsTrusted(t *testing.T) {
 	if ran, err := verifyFork("--on", "build box", "--trust", "#12"); err != nil || !ran {
 		t.Errorf("trusted there: ran %v, err = %v", ran, err)
 	}
+
+	// The yes was to what the pull request had then, not to what comes while the
+	// other machine gets ready.
+	aRemoteHostThat(t, func(ctx context.Context, conn io.ReadWriter) error {
+		if out, err := exec.CommandContext(ctx, "git", "-C", origin, "update-ref", "refs/pull/12/head", "refs/pull/12/head~1").CombinedOutput(); err != nil {
+			t.Errorf("git: %v\n%s", err, out)
+		}
+		cmd := NewRootCommand(Deps{In: conn, Out: conn, Err: io.Discard, LookPath: noBrowserProgram.LookPath})
+		cmd.SetArgs([]string{"verify-host"})
+		return cmd.ExecuteContext(ctx)
+	}, nil)
+	if ran, err := verifyFork("--on", "build box", "--trust", "#12"); ran || ExitCode(err) != exitNotTested || !strings.Contains(err.Error(), "#12 changed since") {
+		t.Errorf("a pull request that changed on the way: ran %v, err = %v", ran, err)
+	}
+}
+
+func TestTrustIsForOneHostsPullRequest(t *testing.T) {
+	const here, there = "https://a.example/acme/shop/pull/12", "https://b.example/acme/shop/pull/12"
+	for name, tc := range map[string]struct {
+		with, trust string
+		host        string // of the trusted change; "" is a refusal
+	}{
+		"the same address":         {here, here, "a.example"},
+		"as the refusal names it":  {here, "acme/shop#12", "a.example"},
+		"another host":             {here, there, ""},
+		"another pull request":     {here, "acme/shop#13", ""},
+		"the address for its name": {"acme/shop#12", there, "b.example"}, // refused unless origin is there (SplitWith)
+	} {
+		changes, _, err := verifyChanges([]string{tc.with}, []string{tc.trust}, nil)
+		if refused := err != nil; refused != (tc.host == "") {
+			t.Errorf("%s: %v", name, err)
+		} else if !refused && (!changes[0].Trusted || changes[0].Host != tc.host) {
+			t.Errorf("%s: %+v", name, changes[0])
+		}
+	}
 }
 
 // The stop command can be another one by then.

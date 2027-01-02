@@ -59,7 +59,8 @@ type remoteSetupResult struct {
 	Steps     []setupStep `json:"steps"`
 	ToDo      []string    `json:"toDo"`
 	NotCopied []string    `json:"notCopied"`
-	// SetupCommands are the ones that came with the projects' settings.
+	// SetupCommands are the projects whose setup commands came with their
+	// settings, each with how many ("Calc: 3").
 	SetupCommands []string `json:"setupCommands"`
 }
 

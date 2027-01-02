@@ -129,7 +129,7 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	if os.Getenv(agentTokenEnv) != "" {
 		return nil, exitError{code: exitRefused, err: errors.New("a test on another machine is refused while " + agentTokenEnv + " is set: it would run as your signed-in account, not as the token")}
 	}
-	order := verifyOrder{Protocol: verifyProtocol, Key: checkoutKey(cmp.Or(run.checkout, root)), Sources: run.sources, With: slices.Clone(run.with), Size: run.size, Test: run.test, WithMe: run.show != nil}
+	order := verifyOrder{Protocol: verifyProtocol, Key: checkoutKey(cmp.Or(run.checkout, root)), Sources: run.sources, Size: run.size, Test: run.test, WithMe: run.show != nil}
 	for _, variable := range os.Environ() {
 		if strings.HasPrefix(variable, "AO_VERIFY_") {
 			order.Env = append(order.Env, variable)
@@ -149,6 +149,8 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	if err := errors.Join(verify.RefuseForks(ctx, root, own), verify.RefuseForks(ctx, root, others)); err != nil {
 		return nil, notTestedError{reason: err.Error()}
 	}
+	// With the commits that were checked: the other machine tests those or none.
+	order.With = slices.Concat(own, others)
 	there := &commandContext{deps: c.deps, host: run.machine}
 	conn, name, err := there.dialVerify(ctx)
 	if err != nil {

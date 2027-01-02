@@ -161,6 +161,14 @@ func TestAPullRequestFromAForkNeedsTrust(t *testing.T) {
 	if got := mustGit(t, found[0].Dir, "ls-files"); got != "app.txt\ngreen.txt" {
 		t.Errorf("tested %s", got)
 	}
+	// Another machine that gets the commit that was checked refuses a later one,
+	// trusted or not.
+	for _, trusted := range []bool{false, true} {
+		changes := []With{{Repository: "acme/app", Ref: "refs/pull/8/head", Name: "acme/app#8", Commit: changes[0].Commit, Trusted: trusted}}
+		if err := RefuseForks(t.Context(), server, changes); err == nil || !strings.Contains(err.Error(), "acme/app#8 changed since") {
+			t.Errorf("trusted %v: %v", trusted, err)
+		}
+	}
 }
 
 func TestAFolderStandsInForARepository(t *testing.T) {
