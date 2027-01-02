@@ -82,7 +82,7 @@ func TestRenderServiceFilesEscapeValues(t *testing.T) {
 		}
 	}
 	unit := renderSystemdUnit(spec)
-	for _, want := range []string{"# " + serviceMarker, `ExecStart="/Apps/A & B/ao" "serve" "--foreground"`, `Environment="PATH=/a:/b\"c%%d$e"`, "Restart=on-failure", "KillMode=process", "WantedBy=default.target"} {
+	for _, want := range []string{"# " + serviceMarker, `ExecStart="/Apps/A & B/ao" "serve" "--foreground"`, `Environment="PATH=/a:/b\"c%%d$e"`, "Restart=on-failure", "KillMode=process", "OOMPolicy=continue", "WantedBy=default.target"} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("unit missing %q:\n%s", want, unit)
 		}
@@ -99,6 +99,13 @@ func TestRenderServiceFilesEscapeValues(t *testing.T) {
 type serviceCall struct {
 	name string
 	args []string
+}
+
+func launchdPrint(args []string) []byte {
+	home, _ := os.UserHomeDir()
+	label := args[len(args)-1]
+	label = label[strings.LastIndex(label, "/")+1:]
+	return []byte("gui/501/" + label + " = {\n\tpath = " + filepath.Join(home, "Library", "LaunchAgents", label+".plist") + "\n}\n")
 }
 
 func serviceTestDeps(calls *[]serviceCall, fail map[string]bool) Deps {
@@ -145,6 +152,7 @@ func serviceTestDeps(calls *[]serviceCall, fail map[string]bool) Deps {
 					if _, err := os.Stat(filepath.Join(home, "Library", "LaunchAgents", label+".plist")); err != nil || bootedOut[label] {
 						return []byte("Could not find service"), errors.New("exit status 113")
 					}
+					return launchdPrint(args), nil
 				}
 			}
 			return nil, nil
@@ -423,7 +431,7 @@ func TestServiceLaunchdReinstallWaitsForBootout(t *testing.T) {
 							loaded = false
 						}
 					}
-					return nil, nil
+					return launchdPrint(args), nil
 				}
 				return []byte("Could not find service"), errors.New("exit status 113")
 			case "bootout":
@@ -514,7 +522,7 @@ func TestServiceReinstallDoesNotReportItsOwnDaemon(t *testing.T) {
 	deps.ProcessAlive = func(pid int) bool { return pid == 4242 }
 	deps.CommandOutput = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		if args[0] == "print" {
-			return []byte("\tpid = 4242\n"), nil // the old job runs daemon 4242 in process
+			return append(launchdPrint(args), "\tpid = 4242\n"...), nil // the old job runs daemon 4242 in process
 		}
 		return nil, nil
 	}
@@ -657,6 +665,60 @@ func TestServiceSystemdStatusSeparatesActiveFromEnabled(t *testing.T) {
 	}
 	if st.Loaded || st.Enabled == nil || !*st.Enabled {
 		t.Fatalf("loaded=%t enabled=%v; want loaded false (not active), enabled true", st.Loaded, st.Enabled)
+	}
+}
+
+func TestServiceSystemdStatusAsksToReinstallOldUnit(t *testing.T) {
+	old := serviceGOOS
+	serviceGOOS = "linux"
+	t.Cleanup(func() { serviceGOOS = old })
+	for _, tc := range []struct {
+		name, policy string
+		oldUnit      bool
+		want         bool
+	}{
+		{"old unit", "stop\n", true, true},
+		{"old unit with a drop-in", "continue\n", true, false},
+		{"systemd without the setting", "", true, false},
+		{"current unit", "stop\n", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setConfigEnv(t)
+			setServiceHome(t)
+			t.Setenv("XDG_CONFIG_HOME", "")
+			deps := systemdDeps(t, nil, nil)
+			inner := deps.CommandOutput
+			deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if slices.Contains(args, "OOMPolicy") {
+					return []byte(tc.policy), nil
+				}
+				return inner(ctx, name, args...)
+			}
+			if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait"); err != nil {
+				t.Fatal(err)
+			}
+			spec, _ := (&commandContext{deps: deps.withDefaults()}).currentServiceSpec(0)
+			unit, err := os.ReadFile(spec.File)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.oldUnit {
+				unit = []byte(strings.Replace(string(unit), "OOMPolicy=continue\n", "", 1))
+				if err := os.WriteFile(spec.File, unit, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out, _, err := executeCLI(t, deps, "service", "status")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(out, "run `ao service install` again"); got != tc.want {
+				t.Fatalf("reinstall note = %t, want %t:\n%s", got, tc.want, out)
+			}
+			if after, _ := os.ReadFile(spec.File); string(after) != string(unit) {
+				t.Fatalf("status rewrote the unit:\n%s", after)
+			}
+		})
 	}
 }
 
@@ -1144,6 +1206,103 @@ func TestServiceLaunchdRefusesForeignLoadedLabel(t *testing.T) {
 		if c.args[0] == "bootout" || c.args[0] == "bootstrap" {
 			t.Fatalf("install touched the foreign job: %#v", c)
 		}
+	}
+}
+
+func TestServiceLaunchdLeavesJobFromAnotherPlistAlone(t *testing.T) {
+	old := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = old })
+	foreign := filepath.Join(t.TempDir(), "other home", "Library", "LaunchAgents", "x.plist")
+	for _, tc := range []struct{ name, print, want string }{
+		{"another plist", "x = {\n\tpath = " + foreign + "\n}\n", foreign},
+		{"no path", "x = {\n\tstate = running\n\tnested = {\n\t\tpath = " + foreign + "\n\t}\n}\n", "does not say which file"},
+		{"not a file", "x = {\n\tpath = (submitted by launchctl.1)\n}\n", "does not say which file"},
+	} {
+		for _, command := range [][]string{{"service", "install", "--no-wait", "--port", "4200"}, {"service", "uninstall"}} {
+			t.Run(tc.name+" "+command[1], func(t *testing.T) {
+				setConfigEnv(t)
+				setServiceHome(t)
+				var calls []serviceCall
+				deps := serviceTestDeps(&calls, nil)
+				if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait"); err != nil {
+					t.Fatal(err)
+				}
+				spec, _ := (&commandContext{deps: deps.withDefaults()}).currentServiceSpec(0)
+				before, err := os.ReadFile(spec.File)
+				if err != nil {
+					t.Fatal(err)
+				}
+				deps.CommandOutput = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					if args[0] != "print" {
+						t.Errorf("changed the other job: launchctl %v", args)
+					}
+					return []byte(tc.print), nil
+				}
+				_, _, err = executeCLI(t, deps, command...)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "leaving both alone") {
+					t.Fatalf("err = %v, want a refusal naming %q", err, tc.want)
+				}
+				if after, err := os.ReadFile(spec.File); err != nil || string(after) != string(before) {
+					t.Fatalf("plist changed (err %v):\n%s", err, after)
+				}
+			})
+		}
+	}
+}
+
+func TestServiceLaunchdStatusReportsDisabledJob(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	deps := serviceTestDeps(&calls, nil)
+	if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait"); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := (&commandContext{deps: deps.withDefaults()}).currentServiceSpec(0)
+	list := func(lines ...string) string {
+		return "\n\tdisabled services = {\n\t\t\"" + spec.Name + "-other\" => disabled\n" + strings.Join(lines, "") + "\t}\n"
+	}
+	line := func(value string) string { return "\t\t\"" + spec.Name + "\" => " + value + "\n" }
+	yes, no := true, false
+	inner := deps.CommandOutput
+	for _, tc := range []struct {
+		name, out string
+		err       error
+		want      *bool
+	}{
+		{"disabled", list(line("disabled")), nil, &no},
+		{"enabled", list(line("enabled")), nil, &yes},
+		{"disabled on older macOS", list(line("true")), nil, &no},
+		{"enabled on older macOS", list(line("false")), nil, &yes},
+		{"only a longer label is disabled", list(), nil, &yes},
+		{"unfamiliar value", list(line("maybe")), nil, nil},
+		{"unfamiliar output", "nothing to see", nil, nil},
+		{"cut off", "\tdisabled services = {\n", nil, nil},
+		{"query failed", "", errors.New("exit status 1"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if args[0] == "print-disabled" {
+					return []byte(tc.out), tc.err
+				}
+				return inner(ctx, name, args...)
+			}
+			out, _, err := executeCLI(t, deps, "service", "status", "--json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var st serviceStatus
+			if err := json.Unmarshal([]byte(out), &st); err != nil {
+				t.Fatal(err)
+			}
+			if !st.Loaded || (st.Enabled == nil) != (tc.want == nil) || (tc.want != nil && *st.Enabled != *tc.want) {
+				t.Fatalf("status = %s", out)
+			}
+		})
 	}
 }
 
@@ -1647,7 +1806,7 @@ func TestServiceLaunchdUninstallHonoursCancellation(t *testing.T) {
 		if args[0] == "bootout" {
 			cancel() // the user interrupts right after the bootout
 		}
-		return nil, nil // launchd keeps listing the job
+		return launchdPrint(args), nil // launchd keeps listing the job
 	}
 	c := &commandContext{deps: deps.withDefaults()}
 	_, err := c.serviceUninstall(ctx)

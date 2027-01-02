@@ -84,8 +84,9 @@ type serviceStatus struct {
 	// this data dir. The service then watches it and starts its own if it
 	// stops with the app or crashes.
 	ExistingDaemon bool `json:"existingDaemon,omitempty"`
-	// Enabled is whether a systemd unit is enabled; Loaded is whether it is
-	// running (is-active).
+	// Enabled is whether the service starts at login: a systemd unit that is
+	// enabled, or a launchd job without a disabled override (left out when
+	// launchd does not say). Loaded is the state now.
 	Enabled *bool `json:"enabled,omitempty"`
 	// Linger is whether systemd keeps this user's services running while the
 	// user is logged out (systemd only, when loginctl answers). Without it the
@@ -97,7 +98,9 @@ type serviceStatus struct {
 	// ConflictingUnit is set (systemd only) when the user manager loads a
 	// unit of this name from another file; Loaded and Enabled then describe
 	// no unit, since that one is not ours.
-	ConflictingUnit string        `json:"conflictingUnit,omitempty"`
+	ConflictingUnit string `json:"conflictingUnit,omitempty"`
+	// ReinstallReason is why install should be run again (systemd only).
+	ReinstallReason string        `json:"reinstallReason,omitempty"`
 	Linger          *bool         `json:"linger,omitempty"`
 	LingerFix       string        `json:"lingerFix,omitempty"`
 	Daemon          *daemonStatus `json:"daemon,omitempty"`
@@ -205,6 +208,9 @@ func writeServiceStatus(w io.Writer, st serviceStatus, asJSON bool, action strin
 	}
 	if st.ConflictingUnit != "" {
 		fmt.Fprintf(&b, "  conflict: the systemd user manager loads %s.service from %s, not from this file; its state is not shown here\n", st.Name, st.ConflictingUnit)
+	}
+	if st.ReinstallReason != "" {
+		fmt.Fprintf(&b, "  note: %s\n", st.ReinstallReason)
 	}
 	if st.SelfHostedService != "" {
 		fmt.Fprintf(&b, "  self-hosted host service: %s\n", st.SelfHostedService)
@@ -410,7 +416,9 @@ func renderSystemdUnit(spec serviceSpec) string {
 	}
 	// KillMode=process, as in scripts/setup-self-hosted.sh: a cgroup kill
 	// would stop sessions the next daemon must adopt.
-	b.WriteString("KillMode=process\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
+	// OOMPolicy=continue: sessions share this cgroup, and the default stops the
+	// daemon when one of their processes is OOM-killed.
+	b.WriteString("KillMode=process\nOOMPolicy=continue\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
 	return b.String()
 }
 
@@ -690,6 +698,11 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 			return serviceStatus{}, fmt.Errorf("a launchd job named %s is already loaded, but not from %s; leaving it alone. If it is a leftover of ours, remove it with: launchctl bootout %s/%s", spec.Name, spec.File, launchdDomain(), spec.Name)
 		}
 	}
+	if exists && spec.Manager == serviceManagerLaunchd {
+		if _, err := c.ownLaunchdJobLoaded(ctx, spec); err != nil {
+			return serviceStatus{}, err
+		}
+	}
 	if spec.Manager == serviceManagerScheduler {
 		registered, ours, err := c.scheduledTaskRegistered(ctx, spec)
 		if err != nil {
@@ -961,6 +974,22 @@ func (c *commandContext) systemdUnitFragment(ctx context.Context, spec serviceSp
 		return "", fmt.Errorf("systemctl --user show: %w: %s (is a systemd user session running?)", err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// systemdReinstallReason asks for the policy in effect: a drop-in may set it, and systemd before 243 has none.
+func (c *commandContext) systemdReinstallReason(ctx context.Context, spec serviceSpec) (string, error) {
+	data, err := os.ReadFile(spec.File)
+	if err != nil {
+		return "", err
+	}
+	if bytes.Contains(data, []byte("\nOOMPolicy=")) {
+		return "", nil
+	}
+	out, err := c.deps.CommandOutput(ctx, "systemctl", "--user", "show", "-p", "OOMPolicy", "--value", spec.Name+".service")
+	if err != nil || strings.TrimSpace(string(out)) != "stop" {
+		return "", nil
+	}
+	return "an older version wrote this service, so systemd stops the daemon when any one agent process runs out of memory; run `ao service install` again with the options you installed it with (this restarts the daemon)", nil
 }
 
 // waitServiceAttached waits until the service's serve has started running or
@@ -1313,18 +1342,75 @@ func (c *commandContext) serviceState(ctx context.Context, spec serviceSpec) (ru
 // launchd does not know (exit 113, "Could not find service") from a query
 // that failed, which it returns as an error.
 func (c *commandContext) launchdJobLoaded(ctx context.Context, spec serviceSpec) (bool, error) {
+	loaded, _, err := c.launchdJob(ctx, spec)
+	return loaded, err
+}
+
+// ownLaunchdJobLoaded fails for a job from another file: homes can share a label.
+func (c *commandContext) ownLaunchdJobLoaded(ctx context.Context, spec serviceSpec) (bool, error) {
+	loaded, path, err := c.launchdJob(ctx, spec)
+	if err != nil || !loaded {
+		return false, err
+	}
+	if !filepath.IsAbs(path) {
+		return false, fmt.Errorf("launchd does not say which file the loaded job %s comes from, so it may not be %s; leaving both alone", spec.Name, spec.File)
+	}
+	if canonicalPath(path) != canonicalPath(spec.File) {
+		return false, fmt.Errorf("launchd loaded %s from %s, not from %s; leaving both alone. If that job is a leftover, stop it first with: launchctl bootout %s/%s", spec.Name, path, spec.File, launchdDomain(), spec.Name)
+	}
+	return true, nil
+}
+
+func (c *commandContext) launchdJob(ctx context.Context, spec serviceSpec) (loaded bool, path string, err error) {
 	out, err := c.deps.CommandOutput(ctx, "launchctl", "print", launchdDomain()+"/"+spec.Name)
 	if err == nil {
-		return true, nil
+		for _, line := range strings.Split(string(out), "\n") {
+			// Nested blocks are indented by more than one tab.
+			if value, ok := strings.CutPrefix(line, "\tpath = "); ok {
+				return true, strings.TrimSpace(value), nil
+			}
+		}
+		return true, "", nil
 	}
 	var exitErr *exec.ExitError
 	if (errors.As(err, &exitErr) && exitErr.ExitCode() == 113) || strings.Contains(err.Error(), "exit status 113") || strings.Contains(string(out), "Could not find service") {
-		return false, nil
+		return false, "", nil
 	}
 	if msg := strings.TrimSpace(string(out)); msg != "" {
-		return false, fmt.Errorf("launchctl print: %w: %s", err, msg)
+		return false, "", fmt.Errorf("launchctl print: %w: %s", err, msg)
 	}
-	return false, fmt.Errorf("launchctl print: %w", err)
+	return false, "", fmt.Errorf("launchctl print: %w", err)
+}
+
+// launchdJobEnabled returns nil when launchd's answer is missing or unfamiliar.
+func (c *commandContext) launchdJobEnabled(ctx context.Context, spec serviceSpec) *bool {
+	out, err := c.deps.CommandOutput(ctx, "launchctl", "print-disabled", launchdDomain())
+	if err != nil {
+		return nil
+	}
+	_, list, ok := strings.Cut(string(out), "disabled services = {")
+	if !ok {
+		return nil
+	}
+	list, _, ok = strings.Cut(list, "}")
+	if !ok {
+		return nil
+	}
+	enabled := true // a job without an override is enabled
+	for _, line := range strings.Split(list, "\n") {
+		label, value, _ := strings.Cut(strings.TrimSpace(line), " => ")
+		if label != strconv.Quote(spec.Name) {
+			continue
+		}
+		switch value {
+		case "disabled", "true": // older macOS prints whether it is disabled
+			enabled = false
+		case "enabled", "false":
+		default:
+			return nil
+		}
+	}
+	return &enabled
 }
 
 // restorePreviousService puts back the definition a failed reinstall
@@ -1466,6 +1552,12 @@ func (c *commandContext) serviceStatus(ctx context.Context) (serviceStatus, erro
 			st.Loaded = running
 			if spec.Manager == serviceManagerSystemd {
 				st.Enabled = &enabled
+				if st.ReinstallReason, err = c.systemdReinstallReason(ctx, spec); err != nil {
+					return serviceStatus{}, err
+				}
+			}
+			if spec.Manager == serviceManagerLaunchd {
+				st.Enabled = c.launchdJobEnabled(ctx, spec)
 			}
 		}
 	}
@@ -1523,7 +1615,7 @@ func (c *commandContext) serviceUninstall(ctx context.Context) (serviceStatus, e
 			}
 		}
 	case serviceManagerLaunchd:
-		loaded, err := c.launchdJobLoaded(ctx, spec)
+		loaded, err := c.ownLaunchdJobLoaded(ctx, spec)
 		if err != nil {
 			// Keep the plist so a retry can still stop the job.
 			return serviceStatus{}, fmt.Errorf("check whether %s is loaded before removing %s: %w", spec.Name, spec.File, err)
