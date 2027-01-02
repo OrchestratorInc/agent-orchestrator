@@ -19,14 +19,15 @@ Create a recurring automation, or one that runs on each POST to its hook address
 
 **Syntax:**
 ```text
-ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule> | --cron <expr> | --when-called) [flags]
+ao automation create (--project <id> | --scratchpad) --name <name> --prompt <text> (--rrule <rule> | --cron <expr> | --when-called) [flags]
 ```
 
 **Flags:**
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `-p, --project string` | Project id that owns the automation | Required |
+| `-p, --project string` | Project id that owns the automation | One of `--project` or `--scratchpad` |
+| `--scratchpad` | Create a project-free automation under Sessions (worker only) | One of `--project` or `--scratchpad` |
 | `--name string` | Display name | Required |
 | `--prompt string` | Session task prompt | Required |
 | `--rrule string` | RFC 5545 recurrence rule | One of `--rrule`, `--cron`, `--when-called` |
@@ -38,7 +39,7 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 | `--filter string` | `path=a,b`, `path!=a,b`, or `path` under `body`, `headers`, or `query` (repeatable) | - |
 | `--dedupe-key string` | Template naming one delivery, such as `{{headers.X-GitHub-Delivery}}` | - |
 | `--kind string` | Session kind | `worker` |
-| `--harness string` | Agent harness; empty uses project default | - |
+| `--harness string` | Agent harness; empty uses project default for project automations | Required with `--scratchpad` |
 | `--model string` | Agent model for each run, such as `sonnet` or `gpt-5.6-sol` | Agent default |
 | `--effort string` | Reasoning effort for each run, such as `low`, `medium`, or `high` | Agent/model default |
 | `--continue-session` | Send each run's prompt to the last run's chat instead of starting a new session | Each run starts fresh |
@@ -49,6 +50,7 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 
 ```bash
 ao automation create --project my-app --name "Morning triage" --prompt "Review overnight issues" --cron "0 9 * * *" --timezone America/Los_Angeles
+ao automation create --scratchpad --name "Daily summary" --prompt "Summarize progress" --cron "0 9 * * *" --timezone UTC --harness codex
 ao automation create --project my-app --name "Weekly audit" --prompt "Audit dependencies" --cron "0 9 * * 1" --harness codex --model gpt-5.6-sol --effort high
 printf %s "$SECRET" | ao automation create --project my-app --name "Issue triage" --prompt "Triage {{body.issue.title}}" --when-called --hook-secret - --hook-signature-header X-Hub-Signature-256 --filter body.action=opened
 ```
