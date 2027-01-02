@@ -195,6 +195,8 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	// older read that lands after a newer one is out of date and is dropped.
 	const projectReadClock = useRef(0);
 	const appliedProjectRead = useRef(0);
+	const connectionReadClock = useRef(0);
+	const appliedConnectionRead = useRef(0);
 	// The projects as last set, for the session poll to spot one it hasn't read
 	// (an agent started on another device), and the ids it already re-read the
 	// projects for, so one that never lists (a shared session's) costs one read.
@@ -390,13 +392,16 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 	const readConnections = useCallback(async () => {
 		const own = generation.current;
 		if (!orgRef.current) return;
+		const readId = ++connectionReadClock.current;
 		try {
 			const { providerConnections } = await client.listProviderConnections();
-			if (own !== generation.current) return;
+			if (own !== generation.current || readId < appliedConnectionRead.current) return;
+			appliedConnectionRead.current = readId;
 			setConnections(providerConnections ?? []);
 			setConnectionsLoaded(true);
 			setConnectionsError(null);
 		} catch (cause) {
+			if (readId < appliedConnectionRead.current) return;
 			if (own === generation.current) setConnectionsError(cloudErrorMessage(cause));
 			fail(cause, own);
 		}

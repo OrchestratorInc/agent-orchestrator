@@ -115,6 +115,16 @@ afterEach(() => {
 });
 
 describe("CloudProvider", () => {
+	it("keeps the newest answer about connected agents when an earlier read lands last", async () => {
+		await mount();
+		const answers: Array<(value: object) => void> = [];
+		fixtures.client.listProviderConnections.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
+		await act(async () => { void latest!.refreshConnections(); void latest!.refreshConnections(); await flush(); });
+		await act(async () => { answers[1]({ providerConnections: [{ id: "claude-code" }] }); await flush(); });
+		await act(async () => { answers[0]({ providerConnections: [{ id: "claude-code" }, { id: "codex" }] }); await flush(); });
+		expect(latest!.connections).toEqual([{ id: "claude-code" }]);
+	});
+
 	it("draws the account's saved board while sign-in is out, then the reads replace it", async () => {
 		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [{ id: "s0", projectId: "saved-p" }] };
 		let answerMe!: (value: CloudMe) => void;

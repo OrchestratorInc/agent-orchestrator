@@ -95,6 +95,11 @@ export function connectedAgents(connections: readonly CloudProviderConnection[])
 	return CLOUD_AGENTS.filter((agent) => isAgentConnected(connections, agent));
 }
 
+/** The connected agents Cloud can run an orchestrator on: those with a Chat, where the control plane names them. */
+export function cloudOrchestratorAgents(connections: readonly CloudProviderConnection[], chatHarnesses: readonly string[]): CloudAgent[] {
+	return connectedAgents(connections).filter((agent) => !chatHarnesses.length || chatHarnesses.includes(agent));
+}
+
 /** How the credential was given, for the row's subtitle. */
 export function credentialTypeLabel(connection: CloudProviderConnection | undefined): string | undefined {
 	const type = connection?.config?.credentialType;

@@ -27,7 +27,13 @@ vi.mock("../localProject/useGitHubRepositories", () => ({ cloneUrlFor: (repo: { 
 vi.mock("../localProject/recentFolders", () => ({ loadProjectPlaces: async () => ({ recent: [] }), parentFolder: (path: string) => path }));
 const push = vi.hoisted(() => vi.fn());
 vi.mock("expo-router", () => ({ useRouter: () => ({ push }) }));
-const account = vi.hoisted(() => ({ signIn: vi.fn(), refresh: vi.fn(async () => {}) }));
+const connected = vi.hoisted(() => (...agents: string[]) => agents.map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" })));
+const cloudModels = vi.hoisted(() => ({ source: "worker", models: [{ id: "fast", displayName: "Fast", default: true, efforts: ["low", "high"], defaultEffort: "high" }, { id: "deep", displayName: "Deep", default: false, efforts: ["low", "high"], defaultEffort: "high" }] }));
+const account = vi.hoisted(() => ({
+	signIn: vi.fn(), refresh: vi.fn(async () => {}), refreshConnections: vi.fn(async () => {}), org: { id: "org" }, connectionsLoaded: true,
+	connections: [] as { id: string; provider: string; label: string; validationState: string }[], chatHarnesses: [] as string[],
+	client: { listAgentModels: vi.fn(async () => cloudModels) },
+}));
 vi.mock("../cloud/CloudProvider", () => ({ useCloud: () => account }));
 vi.mock("../useSignInAction", () => ({ useSignInAction: (signIn: () => void, title: string) => ({ title, loading: false, onPress: signIn }) }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
@@ -69,6 +75,7 @@ const press = (testID: string) => act(async () => { tree.root.find((node) => typ
 const pickPlace = (place: string) => act(async () => { tree.root.find((node) => (node.type as unknown) === "SegmentedControl").props.onChange(place); });
 const button = (title: string | RegExp) => tree.root.find((node) => (node.type as unknown) === "Button" && (typeof title === "string" ? node.props.title === title : title.test(node.props.title)));
 const tap = (title: string | RegExp) => act(async () => { button(title).props.onPress(); });
+const row = (setting: "agent" | "model") => tree.root.find((node) => typeof node.type === "string" && node.props.testID === `orchestrator-${setting}`).props.accessibilityLabel;
 const texts = () => tree.root.findAll((node) => (node.type as unknown) === "Text").flatMap((node) => node.children).filter((child) => typeof child === "string");
 
 describe("NewOrchestratorFlow", () => {
@@ -90,6 +97,8 @@ describe("NewOrchestratorFlow", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		cloneOntoMachine.mockResolvedValue("/ao/api");
+		account.connections = connected("claude-code", "codex", "agy");
+		account.chatHarnesses = [];
 	});
 
 	it("clones what was picked from GitHub, then makes the orchestrator with those and the folders ticked", async () => {
@@ -104,7 +113,7 @@ describe("NewOrchestratorFlow", () => {
 		expect(onCreated).toHaveBeenCalledWith("mac", "p1", "s1");
 	});
 
-	it("makes it on the agent picked, each machine keeping its own and Cloud none", async () => {
+	it("makes it on the agent picked, each place keeping its own", async () => {
 		const mini = fakeBackend(false);
 		await toRepos([places[0], { ...places[0], id: "mini", label: "Mini", backend: mini }, places[1]]);
 		await press("orchestrator-agent");
@@ -118,15 +127,101 @@ describe("NewOrchestratorFlow", () => {
 		await press("orchestrator-agent");
 		await act(async () => { push.mock.lastCall![0].onSelect("codex"); });
 		await pickPlace("cloud");
-		expect(tree.root.findAll((node) => node.props.testID === "orchestrator-agent")).toEqual([]);
+		await press("orchestrator-agent");
+		expect(push.mock.lastCall![0].hostId).toBe(CLOUD_HOST_ID);
+		await act(async () => { push.mock.lastCall![0].onSelect("agy"); });
+		await pickPlace("machines");
+		expect(row("agent")).toBe("Agent: Codex");
+		await pickPlace("cloud");
+		expect(row("agent")).toBe("Agent: AGY");
 		await tap(/^Add repos later/);
-		expect(cloud.create).toHaveBeenCalledWith(expect.not.objectContaining({ agent: expect.anything() }));
+		expect(cloud.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "agy" } }));
 
 		await toRepos();
 		await press("orchestrator-agent");
 		await act(async () => { push.mock.lastCall![0].onSelect("codex"); });
 		await tap(/^Add repos later/);
 		expect(mac.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "codex" } }));
+	});
+
+	it("starts Cloud on the desktop's default agent, and sends the model with the level shown for it", async () => {
+		await toRepos();
+		await pickPlace("cloud");
+		expect([row("agent"), row("model")]).toEqual(["Agent: Codex", "Model: Default model"]);
+		expect(texts()).toContain("Default");
+		await press("orchestrator-model");
+		await act(async () => { push.mock.lastCall![0].onSelect("deep"); });
+		expect([row("model"), texts().includes("High")]).toEqual(["Model: Deep", true]);
+		await tap(/^Add repos later/);
+		expect(cloud.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "codex", model: "deep", effort: "high" } }));
+	});
+
+	it("reads Cloud's agents again on every return to it, and makes nothing until they are in", async () => {
+		await toRepos();
+		await pickPlace("cloud");
+		await pickPlace("machines");
+		let read = () => {};
+		account.refreshConnections.mockImplementationOnce(() => new Promise<void>((resolve) => { read = resolve; }));
+		await pickPlace("cloud");
+		expect(row("agent")).toBe("Agent: Codex");
+		expect(button("Add repos later").props.disabled).toBe(true);
+		await act(async () => { read(); });
+		expect(button("Add repos later").props.disabled).toBe(false);
+	});
+
+	it("sends no level when Cloud names its default model but not the level it starts at", async () => {
+		account.connections = connected("claude-code");
+		account.client.listAgentModels.mockResolvedValueOnce({ source: "worker", newSessionDefault: { model: "fast" }, models: [{ id: "fast", displayName: "Fast", default: true, efforts: ["low", "high"] }] } as never);
+		await toRepos();
+		await pickPlace("cloud");
+		expect(texts()).toContain("Default");
+		await tap(/^Add repos later/);
+		expect(cloud.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "claude-code" } }));
+	});
+
+	it("reads the models again once one is picked, when the first read failed", async () => {
+		account.connections = connected("cursor");
+		account.client.listAgentModels.mockRejectedValueOnce(new Error("offline"));
+		await toRepos();
+		await pickPlace("cloud");
+		expect(texts()).not.toContain("Effort");
+		await press("orchestrator-model");
+		await act(async () => { push.mock.lastCall![0].onSelect("deep"); });
+		expect([row("model"), texts().includes("Effort")]).toEqual(["Model: Deep", true]);
+	});
+
+	it("leaves the model and level to Cloud when neither is picked", async () => {
+		await toRepos();
+		await pickPlace("cloud");
+		await tap(/^Add repos later/);
+		expect(cloud.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "codex" } }));
+	});
+
+	it("never swaps an agent that Cloud lost for another: it asks for one", async () => {
+		await toRepos();
+		await pickPlace("cloud");
+		account.connections = connected("claude-code", "agy");
+		await act(async () => { tree.update(flow(places, "ready")); });
+		expect(row("agent")).toBe("Agent: Choose an agent");
+		expect(texts().join(" ")).toContain("Codex isn't available in Cloud any more.");
+		expect(button("Add repos later").props.disabled).toBe(true);
+		await press("orchestrator-agent");
+		await act(async () => { push.mock.lastCall![0].onSelect("claude-code"); });
+		await tap("Add repos later");
+		expect(cloud.create).toHaveBeenCalledWith(expect.objectContaining({ agent: { id: "claude-code" } }));
+	});
+
+	it("waits for Cloud's agents before it can make one, and offers only those with a Chat there", async () => {
+		let read = () => {};
+		account.refreshConnections.mockImplementationOnce(() => new Promise<void>((resolve) => { read = resolve; }));
+		account.chatHarnesses = ["claude-code", "agy"];
+		await toRepos();
+		await pickPlace("cloud");
+		expect(row("agent")).toBe("Agent: Loading…");
+		expect(button("Add repos later").props.disabled).toBe(true);
+		await act(async () => { read(); });
+		expect(row("agent")).toBe("Agent: Claude Code");
+		expect(button("Add repos later").props.disabled).toBe(false);
 	});
 
 	it("makes nothing when a clone fails", async () => {

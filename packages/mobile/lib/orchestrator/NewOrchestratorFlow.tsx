@@ -106,7 +106,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 	const nameTaken = !madeId && trimmedName !== lostHere?.name && placeProjects.some((project) => project.id !== lostHere?.projectId &&
 		[project.name, project.identity?.name].some((item) => item?.trim().toLowerCase() === trimmedName.toLowerCase()));
 
-	const { agent, rows: agentRows, slider: effortSlider } = useOrchestratorAgent(place, Boolean(madeId));
+	const { agent, unsettled: agentUnsettled, rows: agentRows, slider: effortSlider } = useOrchestratorAgent(place, Boolean(madeId));
 
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
 		const taken = places.flatMap(({ projects }) => projects.flatMap((project) => [project.name, project.identity?.name ?? ""])).filter(Boolean);
@@ -326,7 +326,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 					? <PlaceChoice cloud={cloud} machines={machines} machineId={place?.id ?? machines[0].id} disabled={Boolean(madeId)} onCloud={(on) => choosePlace(on ? CLOUD_HOST_ID : lastMachine.current ?? machines[0].id)} onMachine={choosePlace} />
 					: <Text style={styles.machine}>In Cloud</Text>}
 				{nameTakenError}
-				{agentRows}
+				{cloudGate ? null : agentRows}
 				{cloudGate ? <CloudGate readiness={cloudGate} /> : place ? (
 					<View style={styles.list}>
 						{cloud ? null : <RepoAction testID="repo-from-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
@@ -349,7 +349,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 			{offlineMachine ? <Text style={[styles.machine, styles.stepError]}>{`${offlineMachine.label} isn't connected.`}</Text> : null}
 			<View style={styles.actions}>
 				<Button title="Back" variant="secondary" onPress={() => setStep("meet")} disabled={Boolean(madeId)} style={styles.action} />
-				<Button title={createLabel} onPress={() => void create()} disabled={!place?.connected || Boolean(cloudGate) || (cloud && !madeId && cloudReadiness === "loading") || nameTaken} style={styles.action} />
+				<Button title={createLabel} onPress={() => void create()} disabled={!place?.connected || Boolean(cloudGate) || (cloud && !madeId && (cloudReadiness === "loading" || agentUnsettled)) || nameTaken} style={styles.action} />
 			</View>
 			{effortSlider}
 		</View>

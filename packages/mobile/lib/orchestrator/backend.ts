@@ -9,7 +9,7 @@ import { useCloud, type CloudScopedWrites } from "../cloud/CloudProvider";
 import { collectPages, type CloudClient } from "../cloud/client";
 import { CloudError } from "../cloud/errors";
 import { cloudProjectInfo, staysV1 } from "../cloud/mapping";
-import type { CloudProject, CloudProviderConnection } from "../cloud/types";
+import type { CloudProject, CloudProviderConnection, CloudRoleConfig } from "../cloud/types";
 import type { ServerConfig } from "../config";
 import { CLOUD_AGENT_NEEDED, CLOUD_AGENT_NEEDED_TEXT, parseEnsureChat, type EnsureChatAnswer } from "./ensureChat";
 import { parseOrchestratorIdentity, type OrchestratorIdentity } from "./identity";
@@ -32,7 +32,7 @@ export type OrchestratorBackend = {
 	listProjects(): Promise<ProjectInfo[]>;
 	/** Resolves to what was stored, when the answer says. */
 	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string; objectiveRules?: string }): Promise<OrchestratorIdentity | undefined>;
-	/** Sets the agent it runs, or its machine's default when none; not offered for Cloud. */
+	/** Sets the agent it runs, or its place's default when none. */
 	setAgent?(projectId: string, agent: NewOrchestratorInput["agent"]): Promise<void>;
 	ensureChat(projectId: string): Promise<EnsureChatAnswer>;
 	listRepos(projectId: string): Promise<OrchestratorRepo[]>;
@@ -92,12 +92,12 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 	return {
 		cloud: true,
 		objectiveRules: features.includes(CLOUD_OBJECTIVES_FEATURE),
-		create: async ({ name, color, objective, objectiveTemplate }) => {
+		create: async ({ name, color, objective, objectiveTemplate, agent }) => {
 			const { upsertProject } = scoped();
 			const goal = objective?.trim();
 			// An older control plane refuses a field it doesn't know.
 			const template = goal && objectiveTemplate && features.includes(CLOUD_OBJECTIVES_FEATURE) ? { objectiveTemplate } : {};
-			const input = { name: name.trim(), color, ...(goal ? { objective: goal, ...template } : {}) };
+			const input = { name: name.trim(), color, ...(goal ? { objective: goal, ...template } : {}), ...(agent ? { config: { orchestrator: cloudRole(agent) } } : {}) };
 			const request = JSON.stringify([orgId, input]);
 			const key = createKeys.get(request) ?? Crypto.randomUUID();
 			createKeys.set(request, key);
@@ -113,6 +113,11 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 			const { project } = await client.setOrchestratorIdentity(orgId, projectId, body);
 			upsertProject(project);
 			return parseOrchestratorIdentity(project.identity);
+		},
+		setAgent: async (projectId, agent) => {
+			const { upsertProject } = scoped();
+			const role = agent ? { agent: agent.id, agentConfig: { model: agent.model ?? "", effort: agent.effort ?? "" } } : null;
+			upsertProject((await client.setOrchestratorAgent(orgId, projectId, role)).project);
 		},
 		ensureChat: async (projectId) => {
 			// Only a fallback: the control plane starts the agent the project names when it names one.
@@ -149,6 +154,11 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 		},
 		setRoutinePaused: async (projectId, routineId, paused) => { await client.pauseProjectRoutine(orgId, projectId, routineId, paused); },
 	};
+}
+
+/** Only what was set, as the desktop sends it. */
+function cloudRole({ id, model, effort }: NonNullable<NewOrchestratorInput["agent"]>): CloudRoleConfig {
+	return { agent: id, ...(model || effort ? { agentConfig: { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } } : {}) };
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
