@@ -1,5 +1,7 @@
 import type { WebContents } from "electron";
+import { parseSharedArtifactLink } from "../../../../packages/shared/artifacts/shared-artifact-link";
 import { isProjectDeepLink, isSessionDeepLink } from "../../shared/deep-links";
+import { classifySessionDeepLink } from "../session-deep-link";
 import {
   type BrowserEntry,
   type BrowserPopupOptions,
@@ -17,10 +19,10 @@ import {
 } from "./utils";
 import { clearStaleFavicon } from "./favicons";
 import {
-  annotationSessionFor,
   cancelAnnotation,
   isSameAnnotationPage,
   pushAnnotationState,
+  setTabAnnotating,
 } from "./annotations";
 import { ensureDebugger, handleNetworkDebuggerEvent } from "./network-capture";
 
@@ -99,12 +101,20 @@ export async function emulateAgentFocus(entry: BrowserEntry): Promise<void> {
 }
 
 
+function resolveBrowserSessionDeepLink(url: string): string | null {
+  if (isSessionDeepLink(url) || isProjectDeepLink(url)) return url;
+  const verdict = classifySessionDeepLink(url);
+  return verdict.ok ? verdict.url : null;
+}
+
 export function hardenWebContents(
   contents: BrowserWebContents,
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
+  isActive: () => boolean,
   openSessionLink: (url: string) => void,
+  openArtifactLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
   createPopup: (
     windowOptions: BrowserPopupOptions,
@@ -113,10 +123,15 @@ export function hardenWebContents(
 ): void {
   contents.setWindowOpenHandler((details) => {
     const { url } = details;
-    if (
-      !isCurrent() ||
-      (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin))
-    ) {
+    if (!isCurrent()) {
+      return { action: "deny" };
+    }
+    const sessionLink = resolveBrowserSessionDeepLink(url);
+    if (sessionLink) {
+      openSessionLink(sessionLink);
+      return { action: "deny" };
+    }
+    if (url !== "about:blank" && !isAllowedBrowserURL(url, options.rendererOrigin)) {
       return { action: "deny" };
     }
     return {
@@ -125,24 +140,98 @@ export function hardenWebContents(
       createWindow: (windowOptions) => createPopup(windowOptions, details),
     };
   });
-  const blockUnsafeNavigation = (event: Electron.Event, url: string) => {
-    if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
+  const isBenignAuxiliaryRedirectURL = (url: string): boolean => {
+    const trimmed = url.trim();
+    const lower = trimmed.toLowerCase();
+    if (
+      lower === "about:blank" ||
+      lower.startsWith("about:blank?") ||
+      lower.startsWith("about:blank#")
+    ) {
+      return true;
+    }
+    if (lower.startsWith("blob:")) {
+      if (options.rendererOrigin) {
+        try {
+          const inner = new URL(trimmed.slice("blob:".length));
+          if (inner.origin === options.rendererOrigin) return false;
+        } catch {
+          // Opaque blob origins (e.g. blob:null/...) are safe auxiliary redirects.
+        }
+      }
+      return true;
+    }
+    return false;
+  };
+  const blockUnsafeNavigation = (
+    event: Electron.Event<Electron.WebContentsWillNavigateEventParams>,
+    url: string,
+    _isInPlace?: boolean,
+    isMainFrame?: boolean,
+  ) => {
+    const targetUrl = typeof url === "string" && url.length > 0 ? url : event.url;
+    const mainFrame =
+      typeof isMainFrame === "boolean"
+        ? isMainFrame
+        : typeof event.isMainFrame === "boolean"
+          ? event.isMainFrame
+          : true;
+    if (!isAllowedBrowserURL(targetUrl, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
-      if (isSessionDeepLink(url) || isProjectDeepLink(url)) {
-        openSessionLink(url);
+      const sessionLink = resolveBrowserSessionDeepLink(targetUrl);
+      if (sessionLink) {
+        openSessionLink(sessionLink);
         return;
       }
+      if (parseSharedArtifactLink(targetUrl, options.artifactViewerOrigins)) {
+        openArtifactLink(targetUrl);
+        return;
+      }
+      if (!mainFrame) return;
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
       shellContents(options).send("browser:navState", entry.state);
       return;
     }
-    if (!isSameAnnotationPage(contents.getURL(), url)) {
-      cancelAnnotation(options, entry, "navigation");
+    if (mainFrame && !isSameAnnotationPage(contents.getURL(), targetUrl)) {
+      cancelAnnotation(options, entry, "navigation", isActive());
+    }
+  };
+  const blockUnsafeRedirect = (
+    event: Electron.Event<Electron.WebContentsWillRedirectEventParams>,
+    url: string,
+    _isInPlace?: boolean,
+    isMainFrame?: boolean,
+  ) => {
+    const targetUrl = typeof url === "string" && url.length > 0 ? url : event.url;
+    const mainFrame =
+      typeof isMainFrame === "boolean"
+        ? isMainFrame
+        : typeof event.isMainFrame === "boolean"
+          ? event.isMainFrame
+          : true;
+    if (!isAllowedBrowserURL(targetUrl, options.rendererOrigin)) {
+      if ((!mainFrame || entry.isPopup === true) && isBenignAuxiliaryRedirectURL(targetUrl)) {
+        return;
+      }
+      event.preventDefault();
+      if (!isCurrent()) return;
+      const sessionLink = resolveBrowserSessionDeepLink(targetUrl);
+      if (sessionLink) {
+        openSessionLink(sessionLink);
+        return;
+      }
+      if (!mainFrame) return;
+      entry.state = { ...entry.state, error: "Unsupported browser URL" };
+      shellContents(options).send("browser:navState", entry.state);
+      return;
+    }
+    if (mainFrame && !isSameAnnotationPage(contents.getURL(), targetUrl)) {
+      cancelAnnotation(options, entry, "navigation", isActive());
     }
   };
   contents.on("will-navigate", blockUnsafeNavigation);
-  contents.on("will-redirect", blockUnsafeNavigation);
+  contents.on("will-redirect", blockUnsafeRedirect);
 }
 
 export function wireNavEvents(
@@ -154,6 +243,7 @@ export function wireNavEvents(
   syncTabs: () => void,
   recordHistory: (url: string, title: string, incrementVisit: boolean) => void,
   resetFind: () => void,
+  hideFailedPage: () => void,
 ): void {
   const update = () => {
     syncTabs();
@@ -217,15 +307,12 @@ export function wireNavEvents(
   contents.on("did-stop-loading", () => {
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
-    const annotationSession = annotationSessionFor(entry);
-    contents.send("browser:annotation:setMode", {
-      enabled: entry.annotationEnabled,
-      ...(annotationSession ? { session: annotationSession } : {}),
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-      ...(entry.annotationDictation ? { dictation: true } : {}),
-    });
-    if (entry.annotationEnabled) contents.focus();
-    pushAnnotationState(options, entry, annotationSession);
+    void entry.picker?.sync(true);
+    setTabAnnotating(entry, entry.annotationEnabled);
+    if (isActive()) {
+      if (entry.annotationEnabled) contents.focus();
+      pushAnnotationState(options, entry);
+    }
     recordHistory(contents.getURL(), contents.getTitle(), false);
     update();
   });
@@ -253,8 +340,8 @@ export function wireNavEvents(
       if (isMainFrame === false) return;
       entry.navigatingUrl = undefined;
       if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
-      cancelAnnotation(options, entry, "navigation");
-      if (isActive()) entry.view.setVisible?.(false);
+      cancelAnnotation(options, entry, "navigation", isActive());
+      if (isActive()) hideFailedPage();
       syncTabs();
       entry.state = {
         ...readNavState(entry),
@@ -299,6 +386,7 @@ export function wireAutomationEvents(
 ): void {
   contents.debugger?.on("detach", () => {
     entry.focusEmulation = undefined;
+    entry.picker?.handleDetach();
   });
   contents.debugger?.on("message", (_event, method, params) => {
     handleNetworkDebuggerEvent(
@@ -306,6 +394,7 @@ export function wireAutomationEvents(
       method,
       params as Record<string, unknown>,
     );
+    entry.picker?.handleDebuggerEvent(method, params as Record<string, unknown>);
   });
 }
 

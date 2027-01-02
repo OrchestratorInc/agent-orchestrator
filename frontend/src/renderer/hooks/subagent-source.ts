@@ -7,7 +7,7 @@ type ConversationCommands = ReturnType<typeof useConversationCommands>;
 
 export interface SubagentSource {
 	viewOnly?: boolean;
-	useSessions(parentSessionId: string | undefined, hostId?: string): ReadonlyMap<string, SubagentSession>;
+	useSessions(parentSessionId: string | undefined, hostId?: string): ReadonlyMap<string, SubagentSession> | undefined;
 	useConversation(sessionId: string | undefined, hostId?: string): Omit<ConversationQueryResult, "isLoading">;
 	useCommands(sessionId: string, hostId: string | undefined, activeTurnId: string | undefined): Pick<ConversationCommands,
 		"busy" | "error" | "interrupt" | "stoppingTurn" | "resolve" | "resolveInput" | "pendingAcceptedTurnId" | "acknowledgeAcceptedTurn"> & {

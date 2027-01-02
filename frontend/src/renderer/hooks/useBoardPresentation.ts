@@ -24,8 +24,9 @@ export function useBoardPresentation({
 	const showStartup = shell !== null && !shell.daemonStatus.code && (
 		!isDaemonReady || workspaceStartupState === "loading" || (!isSuccess && !isError) || requirementsBlocked
 	);
-	// Browser previews fill an otherwise empty project with demo worker cards.
-	const hasVisibleWorkers = hasWorkerSessions || (usesPreviewWorkspaceData && hasProjects);
+	// Browser previews fill an otherwise empty project with demo worker cards, except read-only daemon snapshots.
+	const isDaemonSnapshot = typeof window !== "undefined" && Boolean((window as { __aoDaemonSnapshot?: boolean }).__aoDaemonSnapshot);
+	const hasVisibleWorkers = hasWorkerSessions || (usesPreviewWorkspaceData && !isDaemonSnapshot && hasProjects);
 	return {
 		isLoaded,
 		showStartup,

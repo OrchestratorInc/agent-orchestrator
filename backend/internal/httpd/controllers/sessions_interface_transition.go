@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"time"
 
@@ -48,6 +49,32 @@ func (c *SessionsController) interfaceTransitionStatus(w http.ResponseWriter, r 
 	if status.Transition != nil {
 		view := sessionInterfaceTransitionView(*status.Transition)
 		response.Transition = &view
+	}
+	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+func (c *SessionsController) savedTerminal(w http.ResponseWriter, r *http.Request) {
+	service, ok := c.Svc.(interface {
+		SavedTerminal(context.Context, domain.SessionID) (sessionsvc.SavedTerminal, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/sessions/{sessionId}/saved-terminal")
+		return
+	}
+	saved, err := service.SavedTerminal(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	response := SavedTerminalResponse{}
+	if !saved.MovedAt.IsZero() {
+		response.MovedAt = &saved.MovedAt
+	}
+	if output := saved.Output; output != nil {
+		response.Kept, response.Cols, response.Rows = true, output.Cols, output.Rows
+		if r.URL.Query().Get("output") == "true" {
+			response.Data = base64.StdEncoding.EncodeToString(output.Data)
+		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, response)
 }

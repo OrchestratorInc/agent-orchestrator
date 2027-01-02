@@ -28,7 +28,7 @@ vi.mock("@expo/ui/swift-ui", async () => {
 vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	const modifier = (type: string) => (...args: unknown[]) => ({ $type: type, args });
 	return Object.fromEntries(
-		["accessibilityAddTraits", "accessibilityElement", "accessibilityHidden", "background", "buttonBorderShape", "buttonStyle", "controlSize", "defaultScrollAnchorForRole", "disabled", "font", "foregroundStyle", "frame", "ignoreSafeArea", "imageScale", "labelsHidden", "lineLimit", "listRowBackground", "listRowInsets", "listRowSeparator", "pickerStyle", "scrollContentBackground", "tag", "tint"].map((name) => [name, modifier(name)]),
+		["accessibilityAddTraits", "accessibilityElement", "accessibilityHidden", "background", "buttonBorderShape", "buttonStyle", "controlSize", "defaultScrollAnchorForRole", "disabled", "font", "foregroundStyle", "frame", "ignoreSafeArea", "imageScale", "labelsHidden", "lineLimit", "listRowBackground", "listRowInsets", "listRowSeparator", "pickerStyle", "scrollContentBackground", "scrollIndicators", "tag", "tint"].map((name) => [name, modifier(name)]),
 	);
 });
 

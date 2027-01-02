@@ -4,6 +4,7 @@
 // Choosing another agent's model in the composer's model menu only records the
 // choice. The switch runs with the next message: one POST to
 // /sessions/{id}/provider-switch that switches the agent and then sends.
+import { otherOpenCode } from "../../product-ui/src/agents";
 import type { RankedAgent } from "./agentPicker";
 import type { ApprovalMode } from "./chat/types";
 
@@ -75,7 +76,7 @@ export type AgentSwitchTarget = { id: string; label: string };
  */
 export function agentSwitchTargets(agents: readonly RankedAgent[], current: string, chatHarnesses: readonly string[]): AgentSwitchTarget[] {
 	return agents
-		.filter((agent) => agent.id !== current && agent.selectable && chatHarnesses.includes(agent.id))
+		.filter((agent) => agent.id !== current && agent.id !== otherOpenCode(current) && agent.selectable && chatHarnesses.includes(agent.id))
 		.map((agent) => ({ id: agent.id, label: agent.label || agent.id }));
 }
 

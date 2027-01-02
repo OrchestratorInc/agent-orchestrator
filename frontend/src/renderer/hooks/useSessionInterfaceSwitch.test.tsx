@@ -213,6 +213,16 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		expect((result.current.switchControl as SwitchControl)?.props.children.props.transition).toBeDefined();
 	});
 
+	it.each(["chat", "tui"] as const)("keeps Cloud %s visible while an omitted account move settles", (mode) => {
+		const { transition, ...status } = accountMove(mode, "draining");
+		mocks.status = { ...status, endedAccountMove: transition };
+		mocks.settling = true;
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", { ...cloudSession, mode }, { orgId: "org-1" }));
+		expect(result.current.cloudLoader).toBe(false);
+		expect(result.current.renderedMode).toBe(mode);
+		expect(result.current.accountMoveTarget).toBeUndefined();
+	});
+
 	it("shows the loader for a new interface switch after a completed account move", () => {
 		mocks.status = accountMove("tui", "completed");
 		mocks.starting = true;

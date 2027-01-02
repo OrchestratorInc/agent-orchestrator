@@ -1,15 +1,17 @@
 ---
 title: Runtime
-description: Native terminal hosts, legacy tmux compatibility, and platform prerequisites.
+description: Native terminal hosts on each platform.
 ---
 
-Orchestrator selects a terminal runtime by platform. New macOS and Linux Terminal UI sessions use a native PTY host; existing sessions and startup fallback use tmux. Windows uses ConPTY.
+Orchestrator selects a terminal runtime by platform. macOS and Linux Terminal UI sessions use a detached native PTY host. Windows uses ConPTY.
 
 | Platform | Runtime | Requirement |
 | --- | --- | --- |
-| macOS / Linux | Detached native PTY host for new sessions; [tmux](/plugins/runtimes/tmux) for legacy/fallback | Desktop bundles tmux; macOS preflight still requires it. |
+| macOS / Linux | Detached native PTY host | None |
 | Windows | ConPTY | Built into supported Windows versions. |
 
 Chat sessions use the provider's Chat interface instead of an agent terminal runtime. They can still open a separate shell in the session worktree from the desktop app.
 
-Run `ao doctor` for runtime diagnostics. It still checks tmux on macOS/Linux; that check alone does not describe which host a new session uses.
+Closing the terminal view does not stop the session. Detached hosts keep running, and reconnect, when the daemon restarts or the app updates.
+
+Earlier versions could run macOS and Linux sessions in tmux. If one is still running there when you update, Orchestrator stops it. Its history and worktree stay, and you can resume it.

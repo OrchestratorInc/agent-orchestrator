@@ -8,15 +8,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 )
 
-// DataHome returns the XDG_DATA_HOME OpenCode 2 is launched with after
-// preserving any pre-isolation OpenCode store. Its database and sessions live
-// under <data home>/opencode-v2-home/opencode.
+// DataHome prepares the private database and preserves any pre-isolation store.
 func DataHome(ctx context.Context) (string, error) { return opencode.PrepareV2DataHome(ctx) }
 
-// SetDataHome pins both OpenCode store selectors, including in session overrides.
+// SetDataHome overrides any inherited OPENCODE_DB with the private database.
 func SetDataHome(env map[string]string, home string) {
-	env["XDG_DATA_HOME"] = home
-	env["OPENCODE_DB"] = opencode.V2DatabaseName
+	env["OPENCODE_DB"] = opencode.V2DatabasePath(home)
 }
 
 // LaunchDataHome also syncs provider credentials changed since AO's initial

@@ -1,9 +1,8 @@
 import { sessionPreviewUnavailable } from "../lib/artifact-preview";
 import { BrowserIcon } from "./icons";
-import { BrowserSiteBlockRow, continueLabel, useUserBrowser } from "./BrowserContinueElsewhere";
+import { BrowserSiteBlockRow } from "./BrowserContinueElsewhere";
 import { BrowserImportStart } from "./BrowserImportStart";
 import { RutoIllustration } from "./illustrations/RutoIllustration";
-import { canOpenInUserBrowser } from "../../shared/browser-site-block";
 import {
 	memo,
 	useCallback,
@@ -24,7 +23,6 @@ import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	DndContext,
-	DragOverlay,
 	KeyboardSensor,
 	PointerSensor,
 	closestCenter,
@@ -39,7 +37,6 @@ import {
 	sortableKeyboardCoordinates,
 	useSortable,
 } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import {
 	ArrowLeft,
 	ArrowRight,
@@ -47,9 +44,9 @@ import {
 	Camera,
 	Check,
 	ChevronDown,
-	ChevronRight,
 	ChevronUp,
 	CircleMinus,
+	Cloud,
 	Cookie,
 	Copy,
 	Download,
@@ -79,6 +76,8 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useBrowserView, type BrowserViewModel } from "../hooks/useBrowserView";
 import { useBrowserRuntimeState } from "../hooks/useBrowserRuntimeState";
 import { useLendHosts } from "../hooks/useLendHosts";
+import { useCloudCp } from "../hooks/useCloudCp";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { formatBrowserAnnotationMessage, type BrowserAnnotationSubmitPayload } from "../../shared/browser-annotations";
 import type { BrowserProfile } from "../../shared/browser-profiles";
@@ -89,6 +88,9 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuSub,
+	DropdownMenuSubContent,
+	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import { SETTINGS_MENU_ROW, SETTINGS_MENU_SURFACE } from "./settings/SettingsMenuTrigger";
@@ -102,6 +104,7 @@ import { useUiStore } from "../stores/ui-store";
 import { appI18n, type MessageKey } from "../i18n";
 import { browserTabLabel } from "../lib/browser-tab-label";
 import { reorderBrowserTabs } from "../lib/browser-tab-order";
+import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
 import { handleTabListKeyDown } from "../lib/terminal-tabs";
 import { useBrowserDownloads } from "../hooks/useBrowserDownloads";
 import { BrowserDownloadsList } from "./BrowserDownloadsList";
@@ -456,6 +459,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const sessionEnded = Boolean(session && !sessionIsActive(session));
 	const {
 		viewId,
+		awaitingPage,
 		navState,
 		slotRef,
 		navigate,
@@ -488,8 +492,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		annotationState = { count: 0, screenshotCount: 0, hasDraft: false },
 		setAnnotationMode,
 		annotationAction = async () => undefined,
+		cloudSession = false,
 	} = browserView;
-	const userBrowser = useUserBrowser();
 	const displayNavUrl = navState.url || navState.pendingUrl || "";
 	const [urlInput, setUrlInput] = useState(displayNavUrl);
 	// A popped-out panel is portaled outside #root; the popout flag covers that
@@ -497,7 +501,9 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// Inactive panels stay mounted while the inspector is closed or covered by
 	// the launcher, so leaving this set would clear the session panel surface
 	// behind Quick Details.
-	useDocumentFlag("data-browser-native-live", active && Boolean(navState.url) && !poppedOut);
+	// A tab that is still opening leaves the old page up: covering it now would show through the closing menu's layer.
+	const pageLive = (active || pendingNewTab) && Boolean(navState.url) && !navState.error && !awaitingPage;
+	useDocumentFlag("data-browser-native-live", pageLive && !poppedOut);
 	const [urlCopied, setUrlCopied] = useState(false);
 	const [historySuggestions, setHistorySuggestions] = useState<Array<{ url: string; title?: string }>>([]);
 	const historyMenuId = useId();
@@ -516,7 +522,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	// computer's own. Before the viewer's first report the tab shows the viewer
 	// itself, an ao-preview-….localhost address, so that is held back too.
 	const pageOnHost = onAgentTab ? isHostLocalWebLink(navState.url) : Boolean(session?.hostId && hostLoopbackUrl(navState.url));
-	const canOpenElsewhere = Boolean(viewId) && canOpenInUserBrowser(navState.url, { onHost: onAgentTab || Boolean(session?.hostId) });
 	const canRetryAnnotation = status === "error" && queuedCount > 0;
 	const [devicePreset, setDevicePreset] = useState<string | null>(null);
 	// Counts a person picking a different device frame, not re-picking the same one.
@@ -526,7 +531,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	};
 	const [customDeviceWidth, setCustomDeviceWidth] = useState("390");
 	const customWidthInputRef = useRef<HTMLInputElement>(null);
-	const [controlsView, setControlsView] = useState<"root" | "devices" | "profiles">("root");
+	const [profilesOpen, setProfilesOpen] = useState(false);
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const [runtimeReconnectPending, setRuntimeReconnectPending] = useState(false);
 	const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
@@ -549,7 +554,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	const historyRequestGenerationRef = useRef(0);
 	const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const [draggedTopTabId, setDraggedTopTabId] = useState<string | null>(null);
-	const draggedTopTab = tabs.find((tab) => tab.id === draggedTopTabId);
 	const {
 		scrollRef: tabScrollRef,
 		scrollToEnd: scrollTabsToEnd,
@@ -582,7 +586,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	}, [activeTabId, tabs.length, draggedTopTabId, tabScrollRef]);
 
 	useEffect(() => {
-		if (controlsView !== "profiles" || !window.ao?.browserProfiles) return;
+		if (!profilesOpen || !window.ao?.browserProfiles) return;
 		let canceled = false;
 		setProfilesLoading(true);
 		void window.ao.browserProfiles
@@ -599,7 +603,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		return () => {
 			canceled = true;
 		};
-	}, [controlsView]);
+	}, [profilesOpen]);
 
 	const selectBrowserProfile = useCallback(
 		(profileId: string | null, confirmed = false) => {
@@ -703,6 +707,11 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		if (!findOpen || findState.tabId !== activeTabId) return;
 		setFindQuery(findState.query);
 	}, [activeTabId, findOpen, findState.query, findState.tabId]);
+	useEffect(() => {
+		if (!onAgentTab || !findOpen) return;
+		setFindOpen(false);
+		setFindQuery("");
+	}, [findOpen, onAgentTab]);
 	const closeFind = useCallback(() => {
 		setFindOpen(false);
 		setFindQuery("");
@@ -740,18 +749,17 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
 		useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
 	);
+	const topTabDropOrder = useCallback<SortableDropOrder>((active, over) => {
+		const ids = tabs.map((tab) => tab.id);
+		return { ids, next: reorderBrowserTabs(ids, String(active.id), String(over.id)) };
+	}, [tabs]);
 	const handleTopTabDragEnd = useCallback(
 		(event: DragEndEvent) => {
 			setDraggedTopTabId(null);
-			if (!event.over) return;
-			const orderedIds = reorderBrowserTabs(
-				tabs.map((tab) => tab.id),
-				String(event.active.id),
-				String(event.over.id),
-			);
+			const orderedIds = event.over ? topTabDropOrder(event.active, event.over)?.next : null;
 			if (orderedIds) reorderTabs(orderedIds);
 		},
-		[reorderTabs, tabs],
+		[reorderTabs, topTabDropOrder],
 	);
 
 	// Docked DevTools belongs to the native page view, which is intentionally
@@ -764,12 +772,18 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
+	const queryClient = useQueryClient();
+	const refreshSignins = useCallback(() => {
+		const queryKey = ["cloud-browser-signins"];
+		void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+	}, [queryClient]);
 	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		const project = session?.workspaceName;
 		try {
 			const cleared = await aoBridge.cloud.clearBrowserSignins(signinsTarget);
+			refreshSignins();
 			const done = t("browser.signins.cleared", { project });
 			showGlobalToast(cleared.failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: cleared.failed })}` : done, undefined, "top-center");
 		} catch (reason) {
@@ -806,20 +820,6 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			showGlobalToast(t("browser.screenshotCopied"), undefined, "top-center");
 		} catch {
 			showGlobalToast(t("browser.screenshotFailed"), undefined, "top-center");
-		}
-	}, [showGlobalToast, t, viewId]);
-
-	// The browser menu's way out, for any page detection did not catch.
-	const openPageElsewhere = useCallback(async () => {
-		try {
-			const used = await window.ao?.browser.openInUserBrowser(viewId);
-			showGlobalToast(
-				used?.name ? t("browser.continueElsewhere.openedIn", { browser: used.name }) : t("browser.continueElsewhere.openedInYourBrowser"),
-				undefined,
-				"top-center",
-			);
-		} catch {
-			showGlobalToast(t("browser.continueElsewhere.failed"), undefined, "top-center");
 		}
 	}, [showGlobalToast, t, viewId]);
 
@@ -916,13 +916,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		});
 		const offCancel = window.ao?.browser.onAnnotationCancel((payload) => {
 			if (payload.viewId !== viewId) return;
-			cancelPicking();
+			if (payload.reason === "failed") failPicking(appI18n.t("browser.unableStartAnnotation"));
+			else cancelPicking();
 		});
 		return () => {
 			offSubmit?.();
 			offCancel?.();
 		};
-	}, [cancelPicking, enqueue, viewId]);
+	}, [cancelPicking, enqueue, failPicking, viewId]);
 
 	const navigateFromAddressBar = (url: string) => {
 		historyRequestGenerationRef.current += 1;
@@ -1031,12 +1032,25 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 
 	// A blank new tab has nowhere to go on its own, so send focus straight to
 	// the URL bar afterward instead of leaving the user to click into it.
+	const [openingTab, setOpeningTab] = useState(false);
 	const handleOpenTab = useCallback(async () => {
 		uiUsage.browserUsed("tab_new");
-		await openTab();
+		setOpeningTab(true);
+		try {
+			if ((await openTab()) === false) return;
+		} finally {
+			setOpeningTab(false);
+		}
 		urlInputRef.current?.focus();
 		urlInputRef.current?.select();
 	}, [openTab]);
+	useEffect(
+		() =>
+			window.ao?.browser.onNewTab?.((targetViewId) => {
+				if (targetViewId === viewId) void handleOpenTab();
+			}),
+		[handleOpenTab, viewId],
+	);
 
 	const handleSelectTab = useCallback(
 		async (tabId: string) => {
@@ -1062,7 +1076,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 
 	const annotationStatusLabel =
-		status === "picking"
+		status === "picking" || (status === "idle" && annotationMode)
 			? t("browser.pickElement")
 			: status === "queued"
 				? queuedCount > 1
@@ -1093,6 +1107,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 			setRuntimeReconnectPending(false);
 		}
 	}, []);
+	// At rest the bar reads as the domain and the page's title; a click shows the address.
+	const urlResting = !pendingNewTab && !urlEditing && displayNavUrl !== "";
+	const trimmedTitle = navState.url && !navState.error ? navState.title.trim() : "";
+	const pageTitle = trimmedTitle === navState.url || trimmedTitle === getDisplayUrl(displayNavUrl) ? "" : trimmedTitle;
 	const suggestionsOpen = urlEditing && historySuggestions.length > 0;
 	const currentURLIsWeb = isWebLink(navState.url);
 	const isLoading = navState.isLoading;
@@ -1133,6 +1151,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							aria-haspopup="listbox"
 							aria-label={t("browser.url")}
 							className="browser-panel__url-input h-browser-url text-xs"
+							data-resting={urlResting ? "true" : undefined}
 							onBlur={endUrlEditing}
 							onChange={(event) => handleURLChange(event.target.value)}
 							onClick={() => urlInputRef.current?.select()}
@@ -1140,8 +1159,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							onKeyDown={handleURLKeyDown}
 							placeholder={t("browser.urlPlaceholder")}
 							ref={urlInputRef}
-							value={pendingNewTab || urlEditing || poppedOut ? urlInput : getDisplayUrl(displayNavUrl)}
+							value={urlResting ? getDisplayUrl(displayNavUrl) : urlInput}
 						/>
+						{urlResting ? (
+							<span aria-hidden="true" className="browser-panel__url-label" data-testid="browser-url-label">
+								<span className="browser-panel__url-domain">{getDisplayUrl(displayNavUrl)}</span>
+								{pageTitle ? <span className="browser-panel__url-title">{pageTitle}</span> : null}
+							</span>
+						) : null}
 						{navState.url ? (
 							<BrowserControlTooltip label={copyURLLabel}>
 								<Button
@@ -1250,6 +1275,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				onDragStart={({ active }) => setDraggedTopTabId(String(active.id))}
 				sensors={tabSensors}
 			>
+				<SortableDropLine axis="x" order={topTabDropOrder} />
 				<SortableContext items={tabs.map((tab) => tab.id)} strategy={horizontalListSortingStrategy}>
 					<div className="browser-panel__tab-region">
 						<div
@@ -1262,6 +1288,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						>
 							{tabs.map((tab) => (
 								<SortableBrowserTopTab
+									agentWorking={agentBrowserActivity?.active === true && agentBrowserActivity.tabId === tab.id}
+									agentWaiting={agentBrowserActivity?.active === false && agentBrowserActivity.turnTabId === tab.id}
 									isLoading={Boolean(tab.isLoading) || (tab.id === activeTabId && isLoading)}
 									key={tab.id}
 									onClose={handleCloseTab}
@@ -1275,16 +1303,13 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 						</div>
 					</div>
 				</SortableContext>
-				<DragOverlay adjustScale={false} dropAnimation={null} modifiers={browserTopTabDragModifiers}>
-					{draggedTopTab ? <BrowserTopTabDragOverlay tab={draggedTopTab} /> : null}
-				</DragOverlay>
 			</DndContext>
 			{/* The session strip's New terminal button, in its action slot. */}
 			<div className="workspace-topbar-actions shrink-0 pl-(--gap-topbar-control)" data-tab-strip-action>
 				<BrowserControlTooltip label={t("browser.openNewTab")}>
 					<Button
 						aria-label={t("browser.openNewTab")}
-						className={cn(draggedTopTabId && "browser-panel__tab-new--dragging")}
+						loading={openingTab}
 						onClick={() => void handleOpenTab()}
 						size="icon-sm"
 						type="button"
@@ -1453,6 +1478,13 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 	const browserToolbarActions = (
 		<>
+			{cloudSession && tabs.length > 0 ? (
+				<CloudSessionTabLocation
+					onAgentTab={onAgentTab}
+					onSendSignins={signinsTarget ? () => setSigninsOpen(true) : undefined}
+					signinsTarget={signinsTarget}
+				/>
+			) : null}
 			{lentTo ? (
 				<span className="min-w-0 truncate text-caption text-muted-foreground" data-testid="browser-lent-label">
 					{t("browser.lentTo", { name: lentTo })}
@@ -1503,7 +1535,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								: t("browser.annotate"))
 					}
 				>
-					<span className="inline-flex">
+					<span className="inline-flex" onFocus={(event) => { if (!event.target.matches(":focus-visible")) event.preventDefault(); }}>
 							<Button
 								aria-label={
 									canRetryAnnotation
@@ -1592,7 +1624,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				<DropdownMenu
 					onOpenChange={(open) => {
 						setControlsOpen(open);
-						if (!open) setControlsView("root");
+						if (!open) setProfilesOpen(false);
 					}}
 				>
 					<BrowserControlTooltip disabled={controlsOpen} label={t("browser.controls")}>
@@ -1607,102 +1639,93 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								</Button>
 						</DropdownMenuTrigger>
 					</BrowserControlTooltip>
-					<DropdownMenuContent
-						align="end"
-						className={controlsView === "root" ? "w-56" : "w-64"}
-						data-browser-native-overlay="true"
-					>
-						{controlsView === "devices" ? (
-							<>
-								<DropdownMenuItem
-									className="gap-1.5"
-									onSelect={(event) => {
-										event.preventDefault();
-										setControlsView("root");
-									}}
-								>
-									<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
-									{t("browser.devicePreset")}
+					{/* Side menus, so opening one never resizes this menu. */}
+					<DropdownMenuContent align="end" className="w-56" data-browser-native-overlay="true">
+						<DropdownMenuSub>
+							<DropdownMenuSubTrigger className="gap-2">
+								<Monitor aria-hidden="true" className="size-icon-md shrink-0" />
+								<span className="flex-1">{t("browser.devicePreset")}</span>
+								{devicePreset !== null ? <span className="size-1.5 rounded-full bg-accent" /> : null}
+							</DropdownMenuSubTrigger>
+							<DropdownMenuSubContent className="w-64" data-browser-native-overlay="true">
+								<DropdownMenuItem className="gap-1.5" onSelect={() => chooseDevicePreset(null)}>
+									<span className="flex size-4 shrink-0 items-center justify-center">
+										{devicePreset === null ? <Check aria-hidden="true" className="text-accent" /> : null}
+									</span>
+									{t("browser.deviceFit")}
 								</DropdownMenuItem>
 								<div className="my-1 h-px bg-border" role="separator" />
-						<DropdownMenuItem className="gap-1.5" onSelect={() => chooseDevicePreset(null)}>
-							<span className="flex size-4 shrink-0 items-center justify-center">
-								{devicePreset === null ? <Check aria-hidden="true" className="text-accent" /> : null}
-							</span>
-							{t("browser.deviceFit")}
-						</DropdownMenuItem>
-						<div className="my-1 h-px bg-border" role="separator" />
-						<div className="board-scrollbar flex max-h-72 flex-col gap-px overflow-y-auto pr-0.5">
-							{DEVICE_PRESETS.map((preset) => {
-								const PresetIcon = preset.category === "tablet" ? Tablet : Smartphone;
-								return (
-									<DropdownMenuItem
-										className="gap-1.5"
-										key={preset.id}
-										onSelect={() => chooseDevicePreset(preset.id)}
-									>
-										<span className="flex size-4 shrink-0 items-center justify-center">
-											{devicePreset === preset.id ? <Check aria-hidden="true" className="text-accent" /> : null}
-										</span>
-										<PresetIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
-										<span className="flex-1 truncate">{preset.label}</span>
-										<span className="shrink-0 font-mono text-caption text-passive">
-											{preset.width}×{preset.height}
-										</span>
-									</DropdownMenuItem>
-								);
-							})}
-						</div>
-						<div className="my-1 h-px bg-border" role="separator" />
-						<DropdownMenuItem
-							className="gap-1.5"
-							// Radix re-focuses an item on pointer move/leave, which would pull focus
-							// out of the width field while the mouse drifts over the row.
-							onPointerMove={(event) => event.preventDefault()}
-							onPointerLeave={(event) => event.preventDefault()}
-							onSelect={(event) => {
-								event.preventDefault();
-								customWidthInputRef.current?.focus();
-							}}
-						>
-							<span className="flex size-4 shrink-0 items-center justify-center">
-								{devicePreset === CUSTOM_DEVICE_PRESET_ID ? <Check aria-hidden="true" className="text-accent" /> : null}
-							</span>
-							<span className="flex-1">{t("browser.deviceCustomWidth")}</span>
-							<Input
-								aria-label={t("browser.deviceCustomWidth")}
-								ref={customWidthInputRef}
-								className="h-6 w-16 shrink-0 px-1.5 text-right font-mono text-caption"
-								inputMode="numeric"
-								max={MAX_DEVICE_FRAME_WIDTH}
-								min={MIN_DEVICE_FRAME_WIDTH}
-								onChange={(event) => {
-									setCustomDeviceWidth(event.target.value);
-									chooseDevicePreset(CUSTOM_DEVICE_PRESET_ID);
-								}}
-								onClick={(event) => event.stopPropagation()}
-								onKeyDown={(event) => {
-									// Escape still closes the menu; everything else is typing.
-									if (event.key !== "Escape") event.stopPropagation();
-								}}
-								type="number"
-								value={customDeviceWidth}
-							/>
-						</DropdownMenuItem>
-							</>
-						) : controlsView === "profiles" ? (
-							<>
+								<div className="board-scrollbar flex max-h-72 flex-col gap-px overflow-y-auto pr-0.5">
+									{DEVICE_PRESETS.map((preset) => {
+										const PresetIcon = preset.category === "tablet" ? Tablet : Smartphone;
+										return (
+											<DropdownMenuItem
+												className="gap-1.5"
+												key={preset.id}
+												onSelect={() => chooseDevicePreset(preset.id)}
+											>
+												<span className="flex size-4 shrink-0 items-center justify-center">
+													{devicePreset === preset.id ? <Check aria-hidden="true" className="text-accent" /> : null}
+												</span>
+												<PresetIcon aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+												<span className="flex-1 truncate">{preset.label}</span>
+												<span className="shrink-0 font-mono text-caption text-passive">
+													{preset.width}×{preset.height}
+												</span>
+											</DropdownMenuItem>
+										);
+									})}
+								</div>
+								<div className="my-1 h-px bg-border" role="separator" />
 								<DropdownMenuItem
 									className="gap-1.5"
+									// Radix re-focuses an item on pointer move/leave, which would pull focus
+									// out of the width field while the mouse drifts over the row.
+									onPointerMove={(event) => event.preventDefault()}
+									onPointerLeave={(event) => event.preventDefault()}
 									onSelect={(event) => {
 										event.preventDefault();
-										setControlsView("root");
+										customWidthInputRef.current?.focus();
 									}}
 								>
-									<ChevronRight aria-hidden="true" className="size-icon-sm rotate-180 text-passive" />
-									{t("browser.profile.label")}
+									<span className="flex size-4 shrink-0 items-center justify-center">
+										{devicePreset === CUSTOM_DEVICE_PRESET_ID ? <Check aria-hidden="true" className="text-accent" /> : null}
+									</span>
+									<span className="flex-1">{t("browser.deviceCustomWidth")}</span>
+									<Input
+										aria-label={t("browser.deviceCustomWidth")}
+										ref={customWidthInputRef}
+										className="h-6 w-16 shrink-0 px-1.5 text-right font-mono text-caption"
+										inputMode="numeric"
+										max={MAX_DEVICE_FRAME_WIDTH}
+										min={MIN_DEVICE_FRAME_WIDTH}
+										onChange={(event) => {
+											setCustomDeviceWidth(event.target.value);
+											chooseDevicePreset(CUSTOM_DEVICE_PRESET_ID);
+										}}
+										onClick={(event) => event.stopPropagation()}
+										onKeyDown={(event) => {
+											// Escape still closes the menu; everything else is typing.
+											if (event.key !== "Escape") event.stopPropagation();
+										}}
+										type="number"
+										value={customDeviceWidth}
+									/>
 								</DropdownMenuItem>
-								<div className="my-1 h-px bg-border" role="separator" />
+							</DropdownMenuSubContent>
+						</DropdownMenuSub>
+						<DropdownMenuSub onOpenChange={setProfilesOpen}>
+							<DropdownMenuSubTrigger className="gap-2">
+								<UserRound aria-hidden="true" className="size-icon-md shrink-0" />
+								<span className="flex-1">{t("browser.profile.label")}</span>
+								<span className="max-w-20 truncate text-caption text-passive">
+									{profileState.profileName ?? t("browser.profile.temporary")}
+								</span>
+							</DropdownMenuSubTrigger>
+							<DropdownMenuSubContent
+								className="max-h-(--radix-dropdown-menu-content-available-height) w-64 overflow-y-auto [&>*]:shrink-0"
+								data-browser-native-overlay="true"
+							>
 								<DropdownMenuItem className="gap-2" disabled={agentBrowserActive} onSelect={() => selectBrowserProfile(null)}>
 									<span className="flex size-4 shrink-0 items-center justify-center">
 										{profileState.profileId === null ? <Check aria-hidden="true" className="text-accent" /> : null}
@@ -1731,82 +1754,46 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									<Settings2 aria-hidden="true" className="size-icon-md" />
 									{t("browser.profile.manage")}
 								</DropdownMenuItem>
-							</>
-						) : (
+							</DropdownMenuSubContent>
+						</DropdownMenuSub>
+						<DropdownMenuItem
+							className="gap-2"
+							disabled={!canUseDevTools}
+							onSelect={() => void (devtoolsState.open ? closeDevTools() : openDevTools())}
+						>
+							<Bug aria-hidden="true" className="size-icon-md shrink-0" />
+							<span className="flex-1">{t(devtoolsState.open ? "browser.closeDevTools" : "browser.openDevTools")}</span>
+							{devtoolsState.open ? <Check aria-hidden="true" className="text-accent" /> : null}
+						</DropdownMenuItem>
+						<DropdownMenuItem className="gap-2" disabled={!canTakeScreenshot} onSelect={() => void takeScreenshot()}>
+							<Camera aria-hidden="true" className="size-icon-md shrink-0" />
+							<span className="flex-1">{t("browser.takeScreenshot")}</span>
+						</DropdownMenuItem>
+						{signinsTarget ? (
 							<>
-								<DropdownMenuItem
-									className="gap-2"
-									onSelect={(event) => {
-										event.preventDefault();
-										setControlsView("devices");
-									}}
-								>
-									<Monitor aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t("browser.devicePreset")}</span>
-									{devicePreset !== null ? <span className="size-1.5 rounded-full bg-accent" /> : null}
-									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+								<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
+									<Cookie aria-hidden="true" />
+									<span className="flex-1">{t("browser.signins.menuSend")}</span>
 								</DropdownMenuItem>
-								<DropdownMenuItem
-									className="gap-2"
-									onSelect={(event) => {
-										event.preventDefault();
-										setControlsView("profiles");
-									}}
-								>
-									<UserRound aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t("browser.profile.label")}</span>
-									<span className="max-w-20 truncate text-caption text-passive">
-										{profileState.profileName ?? t("browser.profile.temporary")}
-									</span>
-									<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
+								<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
+									<CircleMinus aria-hidden="true" />
+									<span className="flex-1">{t("browser.signins.menuClear")}</span>
 								</DropdownMenuItem>
-								<DropdownMenuItem
-									className="gap-2"
-									disabled={!canUseDevTools}
-									onSelect={() => void (devtoolsState.open ? closeDevTools() : openDevTools())}
-								>
-									<Bug aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t(devtoolsState.open ? "browser.closeDevTools" : "browser.openDevTools")}</span>
-									{devtoolsState.open ? <Check aria-hidden="true" className="text-accent" /> : null}
-								</DropdownMenuItem>
-								<DropdownMenuItem className="gap-2" disabled={!canTakeScreenshot} onSelect={() => void takeScreenshot()}>
-									<Camera aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t("browser.takeScreenshot")}</span>
-								</DropdownMenuItem>
-								<DropdownMenuItem className="gap-2" disabled={!canOpenElsewhere} onSelect={() => void openPageElsewhere()}>
-									<ExternalLink aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{continueLabel(t, userBrowser, "open")}</span>
-								</DropdownMenuItem>
-								<DropdownMenuItem className="gap-2" onSelect={() => openGlobalSettings("browserProfiles")}>
-									<Download aria-hidden="true" className="size-icon-md shrink-0" />
-									<span className="flex-1">{t("browser.downloads.title")}</span>
-								</DropdownMenuItem>
-								{signinsTarget ? (
-									<>
-										<DropdownMenuItem className="gap-2" onSelect={() => setSigninsOpen(true)}>
-											<Cookie aria-hidden="true" />
-											<span className="flex-1">{t("browser.signins.menuSend")}</span>
-										</DropdownMenuItem>
-										<DropdownMenuItem className="gap-2" onSelect={() => void clearSignins()}>
-											<CircleMinus aria-hidden="true" />
-											<span className="flex-1">{t("browser.signins.menuClear")}</span>
-										</DropdownMenuItem>
-									</>
-								) : null}
-								{closedTabs.length > 0 ? (
-									<DropdownMenuItem className="gap-2" onSelect={() => void reopenClosedTab()}>
-										<RotateCcw aria-hidden="true" className="size-icon-md shrink-0" />
-										<span className="flex-1">{t("browser.reopenClosedTab")}</span>
-									</DropdownMenuItem>
-								) : null}
 							</>
-						)}
+						) : null}
+						{closedTabs.length > 0 ? (
+							<DropdownMenuItem className="gap-2" onSelect={() => void reopenClosedTab()}>
+								<RotateCcw aria-hidden="true" className="size-icon-md shrink-0" />
+								<span className="flex-1">{t("browser.reopenClosedTab")}</span>
+							</DropdownMenuItem>
+						) : null}
 					</DropdownMenuContent>
 				</DropdownMenu>
 				{signinsTarget ? (
 					<CloudSigninsDialog
 						onOpenChange={setSigninsOpen}
 						onSent={(sites, failed) => {
+							refreshSignins();
 							const done = t("browser.signins.sent", { count: sites, project: session?.workspaceName });
 							showGlobalToast(failed > 0 ? `${done} ${t("browser.signins.notReloaded", { count: failed })}` : done, undefined, "top-center");
 						}}
@@ -1819,7 +1806,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 	const unifiedBrowserToolbar = (
 		<div
-			className="browser-panel__unified-toolbar flex min-w-0 flex-1 items-center gap-1"
+			className="browser-panel__unified-toolbar @container/browser-toolbar flex min-w-0 flex-1 items-center gap-1"
 			data-testid="browser-toolbar"
 			onFocusCapture={() => {
 				if (viewId) window.ao?.browser.notifyPanelUsed(viewId);
@@ -1839,7 +1826,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 				"browser-panel flex h-full min-h-browser-min flex-col overflow-hidden border border-border bg-background",
 			)}
 			data-browser-dock-target={poppedOut ? undefined : ""}
-			data-browser-native-page={active && navState.url ? "live" : "empty"}
+			data-browser-native-page={pageLive ? "live" : "empty"}
 			data-testid="browser-panel"
 			onBlurCapture={(event: FocusEvent<HTMLDivElement>) => {
 				if (!viewId || event.currentTarget.contains(event.relatedTarget)) return;
@@ -1912,7 +1899,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					</motion.div>
 				) : null}
 			</AnimatePresence>
-			{findOpen ? (
+			{findOpen && !onAgentTab ? (
 				<div className="browser-panel__find-row" role="search" data-testid="browser-find-row">
 					<Search aria-hidden="true" className="size-icon-sm shrink-0 text-passive" />
 					<input
@@ -1998,7 +1985,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 					// cascade layer and can never override plain author CSS. Gate that CSS
 					// rule with this data attribute instead, so there's exactly one place
 					// deciding opacity.
-					data-placeholder={!hasNativeBrowser || navState.url === "" ? "true" : undefined}
+					data-placeholder={!hasNativeBrowser || navState.url === "" || awaitingPage ? "true" : undefined}
 					data-testid="browser-viewport"
 				>
 					{/* Only the native-view slot is width-constrained for a device
@@ -2078,6 +2065,58 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 });
 
+function CloudSessionTabLocation({
+	onAgentTab,
+	onSendSignins,
+	signinsTarget,
+}: {
+	onAgentTab: boolean;
+	onSendSignins?: () => void;
+	signinsTarget: { orgId: string; projectId: string } | null;
+}) {
+	const { t } = useTranslation();
+	const { client, ready, baseUrl, userId } = useCloudCp(onAgentTab && Boolean(signinsTarget));
+	const signins = useQuery({
+		queryKey: ["cloud-browser-signins", userId, baseUrl, signinsTarget?.orgId, signinsTarget?.projectId],
+		enabled: ready && onAgentTab && Boolean(signinsTarget),
+		retry: false,
+		queryFn: ({ signal }) => client.getBrowserSignins(signinsTarget!.orgId, signinsTarget!.projectId, { signal }),
+	});
+	if (!onAgentTab) {
+		return <BrowserLocationLabel icon={<Monitor aria-hidden="true" className="size-icon-sm shrink-0" />} label={t("browser.onThisComputer")} />;
+	}
+	const sites = signins.data?.saved ? signins.data.sites : 0;
+	return (
+		<span className="flex min-w-0 items-center gap-1.5">
+			<BrowserLocationLabel
+				icon={<Cloud aria-hidden="true" className="size-icon-sm shrink-0" />}
+				label={sites > 0 ? t("browser.inCloudSignedIn", { count: sites }) : t("browser.inCloud")}
+			/>
+			{onSendSignins && signins.isSuccess ? (
+				<Button className="hidden shrink-0 @2xl/browser-toolbar:inline-flex" onClick={onSendSignins} type="button" variant="link">
+					{sites > 0 ? t("browser.signins.update") : t("browser.signins.menuSend")}
+				</Button>
+			) : null}
+		</span>
+	);
+}
+
+function BrowserLocationLabel({ icon, label }: { icon: ReactElement; label: string }) {
+	return (
+		<BrowserControlTooltip label={label}>
+			<span
+				aria-label={label}
+				className="flex min-w-0 items-center gap-1 px-1 text-caption text-muted-foreground"
+				data-testid="browser-location-label"
+				role="img"
+			>
+				{icon}
+				<span className="hidden truncate @2xl/browser-toolbar:inline">{label}</span>
+			</span>
+		</BrowserControlTooltip>
+	);
+}
+
 function BrowserControlTooltip({
 	children,
 	disabled = false,
@@ -2108,6 +2147,8 @@ function BrowserControlTooltip({
 const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	tab,
 	selected,
+	agentWorking,
+	agentWaiting,
 	isLoading,
 	pendingUrl,
 	onSelect,
@@ -2116,6 +2157,8 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 }: {
 	tab: BrowserViewModel["tabs"][number];
 	selected: boolean;
+	agentWorking: boolean;
+	agentWaiting: boolean;
 	isLoading: boolean;
 	pendingUrl?: string;
 	onSelect: (tabId: string) => void;
@@ -2123,7 +2166,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	onMute: (tabId: string, muted: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tab.id });
+	const { attributes, listeners, setNodeRef, isDragging } = useSortable({ id: tab.id });
 	const tabUrl = !tab.url || tab.url === "about:blank" ? (pendingUrl ?? "") : tab.url;
 	const label = browserTabLabel(tab.title, tabUrl);
 	const close = useCallback(() => onClose(tab.id), [onClose, tab.id]);
@@ -2136,10 +2179,9 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 	const closeLabel = t("browser.closeTab", { title: label.title });
 	return (
 		<div
-			className={cn("browser-panel__tab", isDragging && "browser-panel__tab--drag-placeholder")}
+			className={cn("browser-panel__tab", isDragging && "opacity-60")}
 			data-browser-tab-id={tab.id}
 			ref={setNodeRef}
-			style={{ transform: CSS.Transform.toString(transform), transition }}
 		>
 			<TerminalTabFrame
 				action={
@@ -2184,7 +2226,11 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={isLoading} />}
 				label={label.title}
 				onClose={close}
-			/>
+			>
+				{agentWorking || agentWaiting ? (
+					<span aria-hidden="true" className={agentWorking ? "browser-panel__tab-agent-ring" : "browser-panel__tab-agent-ring browser-panel__tab-agent-ring--steady"} />
+				) : null}
+			</TerminalTabFrame>
 		</div>
 	);
 });
@@ -2205,38 +2251,6 @@ export function BrowserTabIcon({ favicon, isLoading }: { favicon?: string; isLoa
 		<BrowserIcon aria-hidden="true" className="size-icon-sm" />
 	);
 }
-
-const noop = () => undefined;
-
-// The tab under the pointer while it is dragged: the same frame in its
-// dragging look, as a dragged session tab shows.
-export const BrowserTopTabDragOverlay = memo(function BrowserTopTabDragOverlay({
-	tab,
-}: {
-	tab: BrowserViewModel["tabs"][number];
-}) {
-	const { t } = useTranslation();
-	const tabUrl = !tab.url || tab.url === "about:blank" ? (tab.pendingUrl ?? "") : tab.url;
-	const label = browserTabLabel(tab.title, tabUrl);
-	return (
-		<div
-			aria-hidden="true"
-			className="browser-panel__tab browser-panel__tab--drag-overlay"
-			data-dragging=""
-			data-testid="browser-tab-drag-overlay"
-			inert
-		>
-			<TerminalTabFrame
-				action={<TabCloseButton label={t("browser.closeTab", { title: label.title })} onClose={noop} />}
-				actionPinned
-				active={tab.active}
-				buttonProps={{ tabIndex: -1, type: "button" }}
-				icon={<BrowserTabIcon favicon={tab.favicon} isLoading={Boolean(tab.isLoading)} />}
-				label={label.title}
-			/>
-		</div>
-	);
-});
 
 function agentActivityLabel(activity: BrowserViewModel["agentBrowserActivity"], active: boolean): string {
 	if (!active && !activity?.active) return "";

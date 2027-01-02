@@ -36,6 +36,14 @@ const HERMES_APPROVAL_COPY: Record<ApprovalMode, ApprovalCopy> = {
 	default: { label: "Use agent permissions", description: "Asks before file edits only" },
 };
 
+/** Perplexity runs shell commands without asking in every mode. */
+const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, ApprovalCopy> = {
+	...APPROVAL_COPY,
+	default: { ...APPROVAL_COPY.default, description: "Runs commands without asking" },
+	"accept-edits": { ...APPROVAL_COPY["accept-edits"], description: "Runs commands without asking" },
+	auto: { ...APPROVAL_COPY.auto, description: "Runs commands without asking" },
+};
+
 /**
  * Codex has three distinct profiles. Its default is already full access in
  * AO's worktree, so it is named that rather than a fourth, vague "default".
@@ -52,6 +60,7 @@ export function approvalCopy(harness: string | undefined): Record<ApprovalMode, 
 	if (harness === "codex") return CODEX_APPROVAL_COPY;
 	if (harness === "agy") return AGY_APPROVAL_COPY;
 	if (harness === "hermes") return HERMES_APPROVAL_COPY;
+	if (harness === "perplexity") return PERPLEXITY_APPROVAL_COPY;
 	return APPROVAL_COPY;
 }
 
@@ -73,9 +82,11 @@ export function approvalOrder(harness: string | undefined, current?: ApprovalMod
  * mode it is offered, else AO's generic copy. A mode kept only because the chat
  * runs in it (Antigravity's bypass-permissions, which its copy names
  * "Auto-approve" like `auto`) would otherwise read the same as another row.
+ * A mode this version doesn't know (a Codex subagent's "ask") goes by its own name.
  */
 export function approvalChoiceCopy(harness: string | undefined, mode: ApprovalMode): ApprovalCopy {
-	return offeredApprovals(harness).includes(mode) ? approvalCopy(harness)[mode] : APPROVAL_COPY[mode];
+	const copy: ApprovalCopy | undefined = offeredApprovals(harness).includes(mode) ? approvalCopy(harness)[mode] : APPROVAL_COPY[mode];
+	return copy ?? { label: mode.replace(/[-_]+/g, " ").replace(/^./, (letter) => letter.toUpperCase()) };
 }
 
 function offeredApprovals(harness: string | undefined): ApprovalMode[] {

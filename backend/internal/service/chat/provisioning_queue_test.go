@@ -200,6 +200,27 @@ func TestProvisioningSendPiggybacksReportsOnlyOnRecordedTurn(t *testing.T) {
 		!strings.Contains(snapshot.Messages[0].Text, "first-report") {
 		t.Fatalf("queued message missing piggyback: %+v", snapshot.Messages)
 	}
+	// A Slack channel would read the reply, so reports and notes wait.
+	createReport("channel-report")
+	var told bool
+	svc.SetOrchestratorUserMessage(func(context.Context, domain.SessionRecord) (string, func(bool)) {
+		return "waiting-note", func(noteSent bool) { told = noteSent }
+	})
+	for _, channel := range []string{"C1", "D1"} {
+		if _, err := svc.Send(ctx, orchestrator.ID, ports.ChatUserMessage{Text: "from " + channel, Origin: domain.MessageOriginHuman,
+			ClientMessageID: "slack-message:bot:" + channel + ":1:1"}); err != nil {
+			t.Fatal(err)
+		}
+		if snapshot, err = svc.Snapshot(ctx, orchestrator.ID); err != nil {
+			t.Fatal(err)
+		}
+		text := snapshot.Messages[len(snapshot.Messages)-1].Text
+		if !strings.Contains(text, "from "+channel) || strings.Contains(text, "channel-report") != (channel == "D1") ||
+			strings.Contains(text, "waiting-note") != (channel == "D1") || told != (channel == "D1") {
+			t.Fatalf("a message from %s = %q, note told %t", channel, text, told)
+		}
+	}
+	svc.SetOrchestratorUserMessage(nil)
 	first, found, err := st.GetReport(ctx, "first-report")
 	if err != nil || !found || first.DeliveryState != domain.ReportAcknowledged {
 		t.Fatalf("first report = %+v, found = %v, err = %v", first, found, err)
@@ -218,6 +239,50 @@ func TestProvisioningSendPiggybacksReportsOnlyOnRecordedTurn(t *testing.T) {
 	second, found, err := st.GetReport(ctx, "second-report")
 	if err != nil || !found || second.DeliveryState != domain.ReportPending {
 		t.Fatalf("duplicate acknowledged an unrecorded report: %+v, found = %v, err = %v", second, found, err)
+	}
+}
+
+func TestSendSettlesPiggybackedReportsAfterItsRequestEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		conv func(cancel context.CancelFunc) ports.ChatConversation
+		err  error
+		want domain.ReportDeliveryState
+	}{
+		{name: "refused", err: context.Canceled, want: domain.ReportPending, conv: func(cancel context.CancelFunc) ports.ChatConversation {
+			return &expiringSendConversation{
+				deferredConversation: &deferredConversation{fakeConversation: newFakeConversation()}, expire: cancel,
+			}
+		}},
+		{name: "accepted", want: domain.ReportAcknowledged, conv: func(cancel context.CancelFunc) ports.ChatConversation {
+			return &deferredConversation{fakeConversation: newFakeConversation(), start: func(string) error {
+				cancel()
+				return nil
+			}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			h := newHarnessWithConversation(t, tc.conv(cancel))
+			now := time.Now().UTC()
+			h.svc.SetReportCoordinator(reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: h.st}))
+			if _, err := h.st.CreateReport(ctx, domain.ReportRecord{
+				ID: "report", SessionID: testSession, ProjectID: testProject, State: domain.ReportCheckpoint, Note: "note",
+				CreatedAt: now, AvailableAt: now.Add(time.Hour), DeliveryState: domain.ReportPending, RepeatCount: 1,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+				Text: "hello", ClientMessageID: "hello", Origin: domain.MessageOriginHuman,
+			}); !errors.Is(err, tc.err) {
+				t.Fatalf("send = %v, want %v", err, tc.err)
+			}
+			report, _, err := h.st.GetReport(context.Background(), "report")
+			if err != nil || report.DeliveryState != tc.want {
+				t.Fatalf("report = %s, err = %v, want %s", report.DeliveryState, err, tc.want)
+			}
+		})
 	}
 }
 

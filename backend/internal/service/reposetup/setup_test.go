@@ -430,3 +430,326 @@ func TestPlanRepoSetupCountsLeftOutFoldersOnce(t *testing.T) {
 		t.Fatalf("included = %s", got)
 	}
 }
+
+func unbornWithStaging(t *testing.T) string {
+	t.Helper()
+	dir := mkdir(t, filepath.Join(t.TempDir(), "proto"))
+	runGit(t, dir, "init", "-q", "-b", "trunk")
+	writeFile(t, filepath.Join(dir, "README.md"), "staged\n")
+	runGit(t, dir, "add", "README.md")
+	writeFile(t, filepath.Join(dir, "README.md"), "edited\n")
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
+	return dir
+}
+
+func assertStagingUntouched(t *testing.T, dir string) {
+	t.Helper()
+	if status := runGit(t, dir, "status", "--porcelain"); status != "AM README.md\n?? main.go" {
+		t.Fatalf("status = %q", status)
+	}
+	if staged := runGit(t, dir, "show", ":README.md"); staged != "staged" {
+		t.Fatalf("staged README = %q", staged)
+	}
+	if _, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", "HEAD").Output(); err == nil {
+		t.Fatal("HEAD left behind")
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(dir, ".git", "ao-setup-index-*"))
+	if len(leftovers) != 0 {
+		t.Fatalf("temporary index left behind: %v", leftovers)
+	}
+}
+
+func TestPlanRepoSetupCountsFilesAlreadyStaged(t *testing.T) {
+	isolateGit(t)
+	svc, _ := newSetupService(t, newFakeGitHub(t))
+	dir := mkdir(t, filepath.Join(t.TempDir(), "proto"))
+	runGit(t, dir, "init", "-q", "-b", "trunk")
+	writeFile(t, filepath.Join(dir, "README.md"), "hi\n")
+	writeFile(t, filepath.Join(dir, ".env"), "KEY=1\n")
+	writeFile(t, filepath.Join(dir, "gone.txt"), "x")
+	runGit(t, dir, "add", "-f", "README.md", ".env", "gone.txt")
+	if err := os.Remove(filepath.Join(dir, "gone.txt")); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := svc.PlanRepoSetup(context.Background(), RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme"})
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if got := groupNames(plan.Included); got != ".env1!,README.md1" || plan.IncludedFiles != 2 {
+		t.Fatalf("included = %s (%d)", got, plan.IncludedFiles)
+	}
+	if strings.Join(plan.Secrets, ",") != ".env" {
+		t.Fatalf("secrets = %v", plan.Secrets)
+	}
+}
+
+func TestApplyRepoSetupKeepsTheUsersStagingWhenGitHubFails(t *testing.T) {
+	isolateGit(t)
+	dir := unbornWithStaging(t)
+	failing := New(Deps{GH: func(_ context.Context, _ string, args ...string) (string, error) {
+		if len(args) > 1 && args[0] == "repo" && args[1] == "create" {
+			return "", errors.New("HTTP 422")
+		}
+		return "me", nil
+	}})
+	no := false
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no}
+	if _, err := failing.ApplyRepoSetup(context.Background(), in); err == nil {
+		t.Fatal("apply succeeded")
+	}
+	assertStagingUntouched(t, dir)
+
+	gh := newFakeGitHub(t)
+	svc, _ := newSetupService(t, gh)
+	if _, err := svc.ApplyRepoSetup(context.Background(), in); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if status := runGit(t, dir, "status", "--porcelain"); status != "" {
+		t.Fatalf("status after setup = %q", status)
+	}
+	if files := runGit(t, dir, "ls-files"); files != "README.md\nmain.go" {
+		t.Fatalf("index = %q", files)
+	}
+	leftovers, _ := filepath.Glob(filepath.Join(dir, ".git", "ao-setup-index-*"))
+	if len(leftovers) != 0 {
+		t.Fatalf("temporary index left behind: %v", leftovers)
+	}
+}
+
+func TestApplyRepoSetupKeepsASplitIndexReadableWhenGitHubFails(t *testing.T) {
+	isolateGit(t)
+	dir := mkdir(t, filepath.Join(t.TempDir(), "proto"))
+	runGit(t, dir, "init", "-q", "-b", "trunk")
+	runGit(t, dir, "config", "core.splitIndex", "true")
+	runGit(t, dir, "config", "splitIndex.maxPercentChange", "0")
+	runGit(t, dir, "config", "splitIndex.sharedIndexExpire", "now")
+	writeFile(t, filepath.Join(dir, "README.md"), "staged\n")
+	runGit(t, dir, "add", "README.md")
+	writeFile(t, filepath.Join(dir, "README.md"), "edited\n")
+	writeFile(t, filepath.Join(dir, "main.go"), "package main\n")
+	failing := New(Deps{GH: func(_ context.Context, _ string, args ...string) (string, error) {
+		if len(args) > 1 && args[0] == "repo" && args[1] == "create" {
+			return "", errors.New("HTTP 422")
+		}
+		return "me", nil
+	}})
+	no := false
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no}
+	if _, err := failing.ApplyRepoSetup(context.Background(), in); err == nil {
+		t.Fatal("apply succeeded")
+	}
+	assertStagingUntouched(t, dir)
+}
+
+func TestACheckThroughASymlinkLeavesARunningSetupsIndex(t *testing.T) {
+	isolateGit(t)
+	dir := unbornWithStaging(t)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	var svc *Service
+	svc = New(Deps{GH: func(ctx context.Context, _ string, args ...string) (string, error) {
+		if len(args) > 1 && args[0] == "repo" && args[1] == "create" {
+			if _, err := svc.CheckRepo(ctx, alias); err != nil {
+				t.Errorf("check through the alias: %v", err)
+			}
+			return "", errors.New("HTTP 422")
+		}
+		return "me", nil
+	}})
+	no := false
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no}
+	if _, err := svc.ApplyRepoSetup(context.Background(), in); err == nil {
+		t.Fatal("apply succeeded")
+	}
+	assertStagingUntouched(t, dir)
+}
+
+func TestACheckOfASubfolderLeavesItsParentsRunningSetup(t *testing.T) {
+	isolateGit(t)
+	dir := unbornWithStaging(t)
+	child := mkdir(t, filepath.Join(dir, "child"))
+	writeFile(t, filepath.Join(child, "b.txt"), "b\n")
+	gh := newFakeGitHub(t)
+	var svc *Service
+	svc = New(Deps{GH: func(ctx context.Context, cwd string, args ...string) (string, error) {
+		if len(args) > 1 && args[0] == "repo" && args[1] == "create" {
+			_, _ = svc.CheckRepo(ctx, child)
+		}
+		return gh.run(ctx, cwd, args...)
+	}})
+	no := false
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no}
+	if _, err := svc.ApplyRepoSetup(context.Background(), in); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if status := runGit(t, dir, "status", "--porcelain"); status != "" {
+		t.Fatalf("status after setup = %q, want the first commit's staging", status)
+	}
+}
+
+func TestApplyRepoSetupReportsAPendingIndexThatIsGone(t *testing.T) {
+	isolateGit(t)
+	dir := unbornWithStaging(t)
+	gh := newFakeGitHub(t)
+	svc := New(Deps{GH: func(ctx context.Context, cwd string, args ...string) (string, error) {
+		if len(args) > 1 && args[0] == "repo" && args[1] == "create" {
+			for _, path := range pendingIndexes(t, dir) {
+				_ = os.Remove(path)
+			}
+		}
+		return gh.run(ctx, cwd, args...)
+	}})
+	no := false
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no}
+	if _, err := svc.ApplyRepoSetup(context.Background(), in); !errors.Is(err, errPendingIndexGone) {
+		t.Fatalf("apply err = %v, want the gone pending index reported", err)
+	}
+}
+
+func pendingIndexes(t *testing.T, dir string) []string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(dir, ".git", "ao-setup-index-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
+}
+
+func TestApplyRepoSetupKeepsStagingTheUserChangedDuringSetup(t *testing.T) {
+	isolateGit(t)
+	dir := unbornWithStaging(t)
+	gh := newFakeGitHub(t)
+	svc := New(Deps{GH: func(ctx context.Context, cwd string, args ...string) (string, error) {
+		if len(args) > 1 && args[0] == "repo" && args[1] == "create" {
+			writeFile(t, filepath.Join(dir, "notes.txt"), "mine\n")
+			runGit(t, dir, "add", "notes.txt")
+		}
+		return gh.run(ctx, cwd, args...)
+	}})
+	no := false
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no}
+	_, err := svc.ApplyRepoSetup(context.Background(), in)
+	if !errors.Is(err, ErrStagingChanged) || !strings.Contains(err.Error(), "acme/proto was created and pushed") {
+		t.Fatalf("apply err = %v", err)
+	}
+	if files := runGit(t, dir, "ls-files"); files != "README.md\nnotes.txt" {
+		t.Fatalf("index = %q, want the user's", files)
+	}
+	if staged := runGit(t, dir, "show", ":README.md"); staged != "staged" {
+		t.Fatalf("staged README = %q", staged)
+	}
+	if left := pendingIndexes(t, dir); len(left) != 0 {
+		t.Fatalf("pending index left behind: %v", left)
+	}
+	check, err := svc.CheckRepo(context.Background(), dir)
+	if err != nil || !check.Ready {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if files := runGit(t, dir, "ls-files"); files != "README.md\nnotes.txt" {
+		t.Fatalf("index after check = %q, want the user's", files)
+	}
+}
+
+func TestApplyRepoSetupLeavesAnIndexItCouldNotInstallForTheNextCheck(t *testing.T) {
+	isolateGit(t)
+	dir := unbornWithStaging(t)
+	lock := filepath.Join(dir, ".git", "index.lock")
+	writeFile(t, lock, "")
+	gh := newFakeGitHub(t)
+	svc, _ := newSetupService(t, gh)
+	no := false
+	in := RepoSetupInput{Path: dir, Option: OptionCreateGitHub, Owner: "acme", Gitignore: &no}
+	if _, err := svc.ApplyRepoSetup(context.Background(), in); err == nil || errors.Is(err, ErrStagingChanged) {
+		t.Fatalf("apply err = %v, want the index lock", err)
+	}
+	if left := pendingIndexes(t, dir); len(left) != 1 {
+		t.Fatalf("pending indexes = %v, want the committed one", left)
+	}
+	if _, err := svc.CheckRepo(context.Background(), dir); err == nil {
+		t.Fatal("check reported the folder while its index could not be installed")
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	check, err := svc.CheckRepo(context.Background(), dir)
+	if err != nil || !check.Ready {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if status := runGit(t, dir, "status", "--porcelain"); status != "" {
+		t.Fatalf("status after the index was installed = %q", status)
+	}
+	if left := pendingIndexes(t, dir); len(left) != 0 {
+		t.Fatalf("pending index left behind: %v", left)
+	}
+}
+
+func TestEmptyCloneSkipsSetupEvenAfterCreatePreview(t *testing.T) {
+	isolateGit(t)
+	svc := New(Deps{GH: func(context.Context, string, ...string) (string, error) {
+		t.Fatal("empty clone setup contacted GitHub")
+		return "", nil
+	}})
+	ctx := t.Context()
+	path := unbornWithStaging(t)
+	create := RepoSetupInput{Path: path, Option: OptionCreateGitHub, Owner: "me"}
+	if _, err := svc.PlanRepoSetup(ctx, create); err != nil {
+		t.Fatal(err)
+	}
+	origin := "https://demo:secret@example.com/team/different-name.git?key=secret"
+	runGit(t, path, "remote", "add", "origin", origin)
+	if facts, err := svc.InspectFolder(ctx, path); err != nil || facts.OriginURL != "https://example.com/team/different-name.git" {
+		t.Fatalf("inspect returned an unsafe origin or failed: %v", err)
+	}
+	check, err := svc.CheckRepo(ctx, path)
+	if err != nil || !check.Ready || !check.HasUncommittedFiles || len(check.Gaps) != 0 || check.Owners != nil {
+		t.Fatalf("check = %+v, %v", check, err)
+	}
+	if _, err := svc.PlanRepoSetup(ctx, create); !errors.Is(err, ErrRepoOptionInvalid) {
+		t.Fatalf("plan = %v", err)
+	}
+	result, err := svc.ApplyRepoSetup(ctx, create)
+	if err != nil || !result.Check.Ready || !result.Check.HasUncommittedFiles || len(result.Steps) != 0 || result.Repository != "" || result.URL != "" {
+		t.Fatalf("stale create = %+v, %v", result, err)
+	}
+	assertStagingUntouched(t, path)
+	if runGit(t, path, "remote", "get-url", "origin") != origin || runGit(t, path, "for-each-ref") != "" {
+		t.Fatal("setup changed origin or created a ref")
+	}
+	empty := t.TempDir()
+	runGit(t, empty, "init", "-b", "trunk")
+	runGit(t, empty, "remote", "add", "origin", origin)
+	if check, err := svc.CheckRepo(ctx, empty); err != nil || !check.Ready || check.HasUncommittedFiles {
+		t.Fatalf("empty clone = %+v, %v", check, err)
+	}
+	writeFile(t, filepath.Join(empty, "local.txt"), "untracked")
+	if check, err := svc.CheckRepo(ctx, empty); err != nil || !check.Ready || !check.HasUncommittedFiles {
+		t.Fatalf("untracked file = %+v, %v", check, err)
+	}
+	seed := t.TempDir()
+	runGit(t, seed, "init", "-b", "trunk")
+	runGit(t, seed, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Existing history")
+	runGit(t, path, "fetch", seed, "trunk:refs/heads/unrelated")
+	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready {
+		t.Errorf("unrelated local history = %+v, %v", check, err)
+	}
+	runGit(t, path, "branch", "-D", "unrelated")
+	runGit(t, path, "fetch", seed, "trunk:refs/ao/preserved/first/child")
+	if check, err := svc.CheckRepo(ctx, path); err != nil || !check.Ready {
+		t.Errorf("preserved session data = %+v, %v", check, err)
+	}
+	runGit(t, path, "fetch", seed, "trunk:refs/tags/v1")
+	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready || len(check.Gaps) > 0 {
+		t.Errorf("tag-only history = %+v, %v", check, err)
+	}
+	runGit(t, path, "fetch", seed, "trunk:refs/remotes/origin/trunk", "trunk:refs/remotes/origin/other")
+	if check, err := svc.CheckRepo(ctx, path); err == nil || check.Ready || len(check.Gaps) > 0 {
+		t.Errorf("ambiguous branches = %+v, %v", check, err)
+	}
+	runGit(t, path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	if check, err := svc.CheckRepo(ctx, path); err != nil || !check.Ready || len(check.Gaps) != 0 {
+		t.Fatalf("after fetching = %+v, %v", check, err)
+	}
+	assertStagingUntouched(t, path)
+}

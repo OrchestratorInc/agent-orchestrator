@@ -18,9 +18,9 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/nativehistory"
 )
 
 // Tool output and images dominate provider files, so whole files stream while
@@ -40,8 +40,6 @@ var (
 	// is still unknown, across all branches.
 	maxHeldText     = 2 * maxVisibleBytes
 	nativeIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	// Codex injects these as separate user-role items; they are not prompts.
-	codexContextPrefixes = []string{"# AGENTS.md instructions", "<environment_context", "<user_instructions", "<INSTRUCTIONS>", "<external_codex_apps_open_page", "<recommended_plugins", "<skill>", "<codex_internal_context", "<turn_aborted"}
 )
 
 var (
@@ -80,10 +78,8 @@ func (t transcript) folder() string {
 	return t.cwd
 }
 
-type textBlock struct{ Type, Text string }
+type textBlock = nativehistory.TextBlock
 
-// contentText decodes message content straight to its visible text, so large
-// tool results are parsed but never retained.
 type contentText string
 
 func (c *contentText) UnmarshalJSON(raw []byte) error {
@@ -91,79 +87,9 @@ func (c *contentText) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-type record struct {
-	Type              string    `json:"type"`
-	UUID              string    `json:"uuid"`
-	ParentUUID        string    `json:"parentUuid"`
-	LogicalParentUUID string    `json:"logicalParentUuid"`
-	SessionID         string    `json:"sessionId"`
-	CWD               string    `json:"cwd"`
-	Timestamp         time.Time `json:"timestamp"`
-	Sidechain         bool      `json:"isSidechain"`
-	Meta              bool      `json:"isMeta"`
-	CompactSummary    bool      `json:"isCompactSummary"`
-	Omitted           bool      `json:"aoOmitted"`
-	AITitle           string    `json:"aiTitle"`
-	CustomTitle       string    `json:"customTitle"`
-	Message           struct {
-		ID      string      `json:"id"`
-		Role    string      `json:"role"`
-		Content contentText `json:"content"`
-	} `json:"message"`
-	Payload struct {
-		NumTurns uint64 `json:"num_turns"`
-
-		ID      string          `json:"id"`
-		CWD     string          `json:"cwd"`
-		Type    string          `json:"type"`
-		Role    string          `json:"role"`
-		Message string          `json:"message"`
-		Content contentText     `json:"content"`
-		Source  json.RawMessage `json:"source"`
-		Item    struct {
-			Type    string      `json:"type"`
-			ID      string      `json:"id"`
-			Content []textBlock `json:"content"`
-		} `json:"item"`
-	} `json:"payload"`
-}
-
-func visibleText(content json.RawMessage) string {
-	var text string
-	if json.Unmarshal(content, &text) == nil {
-		return text
-	}
-	var blocks []textBlock
-	if json.Unmarshal(content, &blocks) != nil {
-		return ""
-	}
-	return blockText(blocks)
-}
-
-func blockText(blocks []textBlock) string {
-	var parts []string
-	for _, b := range blocks {
-		switch strings.ToLower(b.Type) {
-		case "text", "input_text", "output_text":
-			parts = append(parts, b.Text)
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
-// codexPrompt removes Codex Desktop's ambient wrapper and drops injected context.
-func codexPrompt(text string) string {
-	if i := strings.LastIndex(text, "## My request:"); i >= 0 {
-		return strings.TrimSpace(text[i+len("## My request:"):])
-	}
-	trimmed := strings.TrimSpace(text)
-	for _, prefix := range codexContextPrefixes {
-		if strings.HasPrefix(trimmed, prefix) {
-			return ""
-		}
-	}
-	return text
-}
+func visibleText(content json.RawMessage) string { return nativehistory.VisibleText(content) }
+func blockText(blocks []textBlock) string        { return nativehistory.BlockText(blocks) }
+func codexPrompt(text string) string             { return nativehistory.CodexPrompt(text) }
 
 // eachRecord streams JSONL. A record too large to decode is rewritten as it
 // streams past, so a huge tool result neither hides the text beside it nor
@@ -327,13 +253,6 @@ type tagged struct {
 	id   string
 }
 
-// claudeNode keeps only display facts, so tool payloads are not retained while walking ancestry.
-type claudeNode struct {
-	typ, role, id, uuid, parent, logicalParent, cwd, text string
-	at                                                    time.Time
-	hidden, omitted, dropped                              bool
-}
-
 // readTranscript reads one native conversation; Codex segments are passed oldest first.
 func readTranscript(ctx context.Context, harness domain.AgentHarness, root string, paths ...string) (transcript, error) {
 	if read := harnessImporters[harness].read; read != nil {
@@ -369,229 +288,40 @@ func readJSONLTranscript(ctx context.Context, harness domain.AgentHarness, root 
 		// The rollout's own identity; copied fork ancestry never replaces it.
 		t.nativeID = nativeconfig.CodexRolloutThread(paths[0])
 	}
-	var (
-		items       []tagged
-		ids         = map[string]int{}
-		claude      []claudeNode
-		claudeIndex = map[string]int{}
-		claudeLeaf  string
-		claudeHeld  int // bytes of Claude text held
-		claudeFirst = -1
-		claudeDrop  int // the oldest node whose text may still be held
-		customTitle string
-		prompted    bool
-		sawMeta     bool
-		visible     int
-	)
-	now := time.Now()
-	add := func(kind, id, role, text string, at time.Time) {
-		if role != "user" && role != "assistant" {
-			return
-		}
-		if strings.Contains(text, omittedText) {
-			t.shortened, text = true, strings.ReplaceAll(text, omittedText, "")
-		}
-		if harness == domain.HarnessCodex && role == "user" {
-			text = codexPrompt(text)
-		}
-		if strings.TrimSpace(text) == "" {
-			return
-		}
-		msg := tagged{Message: Message{Role: domain.MessageRole(role), Text: text, At: at}, kind: kind, id: id}
-		if id != "" {
-			// Streaming providers rewrite one message under the same id; keep its first position.
-			if index, ok := ids[kind+"\x00"+id]; ok {
-				if kind == "claude" {
-					// Claude writes each content block of one reply as its own record.
-					msg.Text, msg.At = items[index].Text+"\n\n"+text, items[index].At
-				}
-				visible += len(msg.Text) - len(items[index].Text)
-				items[index] = msg
-				return
+	result, err := nativehistory.Read(ctx, string(harness), func(consume func([]byte) error) error {
+		for _, path := range paths {
+			if err := readOne(providerRoot, root, path, consume); err != nil {
+				return err
 			}
-			ids[kind+"\x00"+id] = len(items)
-		}
-		visible += len(text)
-		items = append(items, msg)
-	}
-	reindex := func() {
-		visible = 0
-		clear(ids)
-		for i, item := range items {
-			visible += len(item.Text)
-			if item.id != "" {
-				ids[item.kind+"\x00"+item.id] = i
-			}
-		}
-	}
-	trim := func() {
-		if harness == domain.HarnessCodex {
-			// Budget each message once and keep the typed opening prompt.
-			items = codexVisible(items)
-		}
-		n := len(items)
-		items = trimVisible(items)
-		t.shortened = t.shortened || len(items) < n
-	}
-	handle := func(line []byte) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		var r record
-		if err := json.Unmarshal(line, &r); err != nil {
-			return nil //nolint:nilerr // A torn or foreign record does not hide the rest of the conversation.
-		}
-		if r.Timestamp.After(t.last) && r.Timestamp.Before(now.Add(time.Hour)) {
-			t.last = r.Timestamp
-		}
-		if harness == domain.HarnessClaudeCode {
-			if r.Sidechain {
-				return nil
-			}
-			// A forked or resumed conversation (--fork-session, older --resume)
-			// opens its own file with copies of the ancestor's records, which
-			// keep the ancestor's sessionId. They are this conversation's history
-			// too; only its own records name it.
-			own := r.SessionID == "" || r.SessionID == t.nativeID
-			if title := strings.TrimSpace(r.CustomTitle); title != "" && own {
-				customTitle = title
-			}
-			if title := strings.TrimSpace(r.AITitle); title != "" && own {
-				t.title = title
-			}
-			node := claudeNode{typ: r.Type, role: r.Message.Role, id: r.Message.ID, uuid: r.UUID, parent: r.ParentUUID, logicalParent: r.LogicalParentUUID, cwd: r.CWD, at: r.Timestamp, hidden: r.Meta || r.CompactSummary, omitted: r.Omitted}
-			if r.Type == "user" || r.Type == "assistant" {
-				node.text = string(r.Message.Content)
-			}
-			index := len(claude)
-			if r.UUID != "" {
-				claudeLeaf = r.UUID
-				if at, rewritten := claudeIndex[r.UUID]; rewritten {
-					index = at
-				} else {
-					claudeIndex[r.UUID] = index
-				}
-			}
-			if index < len(claude) {
-				// Claude rewrites some records in place, for example after a cwd change.
-				claudeHeld -= len(claude[index].text)
-				claude[index] = node
-			} else {
-				claude = append(claude, node)
-			}
-			if claudeFirst < 0 && node.text != "" {
-				claudeFirst = index
-			}
-			if index < claudeDrop && index != claudeFirst {
-				claude[index].text, claude[index].dropped = "", node.text != ""
-			}
-			claudeHeld += len(claude[index].text)
-			dropOldestHeld(claude, &claudeHeld, &claudeDrop, claudeFirst, func(n *claudeNode) (*string, *bool) { return &n.text, &n.dropped })
-			return nil
-		}
-		if r.Omitted && (r.Type == "response_item" || r.Type == "event_msg") {
-			t.shortened = true // The dropped payload may have held visible text.
-		}
-		switch r.Type {
-		case "session_meta":
-			if sawMeta {
-				return nil // Forks and later segments repeat ancestor metadata.
-			}
-			sawMeta = true
-			if !strings.EqualFold(r.Payload.ID, t.nativeID) {
-				return errNativeIdentityMismatch
-			}
-			var source map[string]json.RawMessage
-			if json.Unmarshal(r.Payload.Source, &source) == nil && source["subagent"] != nil {
-				return errors.New("subagent rollouts belong to their parent conversation")
-			}
-			t.cwd = r.Payload.CWD
-		case "response_item":
-			if r.Payload.Type == "message" {
-				add("response-"+r.Payload.Role, r.Payload.ID, r.Payload.Role, string(r.Payload.Content), r.Timestamp)
-			}
-		case "event_msg":
-			switch r.Payload.Type {
-			case "thread_rolled_back":
-				if r.Payload.NumTurns > 0 {
-					items = codexRollback(items, r.Payload.NumTurns)
-					reindex()
-				}
-			case "user_message":
-				add("event-user", "", "user", r.Payload.Message, r.Timestamp)
-			case "agent_message":
-				add("event-assistant", "", "assistant", r.Payload.Message, r.Timestamp)
-			case "item_completed":
-				switch r.Payload.Item.Type {
-				case "UserMessage":
-					add("item-user", r.Payload.Item.ID, "user", blockText(r.Payload.Item.Content), r.Timestamp)
-				case "AgentMessage":
-					add("item-assistant", r.Payload.Item.ID, "assistant", blockText(r.Payload.Item.Content), r.Timestamp)
-				}
-			}
-		}
-		if visible > 2*maxVisibleBytes {
-			trim()
-			reindex()
+			t.paths = append(t.paths, path)
 		}
 		return nil
-	}
-	for _, path := range paths {
-		if err := readOne(providerRoot, root, path, handle); err != nil {
-			return t, err
-		}
-		t.paths = append(t.paths, path)
+	}, nativehistory.Options{
+		NativeID: t.nativeID, Now: time.Now(), MaxVisibleBytes: maxVisibleBytes,
+		MaxHeldText: maxHeldText, OmittedText: omittedText,
+		OnMetadata: func(meta nativehistory.Metadata) error {
+			if !strings.EqualFold(meta.ID, t.nativeID) {
+				return errNativeIdentityMismatch
+			}
+			if meta.Subagent {
+				return errors.New("subagent rollouts belong to their parent conversation")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return t, err
 	}
 	t.path = t.paths[len(t.paths)-1]
-	if harness == domain.HarnessCodex && !sawMeta {
+	if harness == domain.HarnessCodex && !result.SawMetadata {
 		return t, errNoReadableConversation
 	}
-	chain := claude
-	if claudeLeaf != "" {
-		chain = activeBranch(claude, claudeIndex, claudeLeaf, func(n claudeNode) string {
-			// Compaction starts a new root; its logical parent continues the visible history.
-			if _, found := claudeIndex[n.logicalParent]; n.parent == "" && found {
-				return n.logicalParent
-			}
-			return n.parent
-		})
-	}
-	for _, node := range chain {
-		if t.cwd == "" {
-			t.cwd = node.cwd
-		}
-		if (node.typ != "user" && node.typ != "assistant") || node.hidden {
-			continue
-		}
-		t.shortened = t.shortened || node.omitted || node.dropped
-		role := node.role
-		if role == "" {
-			role = node.typ
-		}
-		id := node.uuid
-		if node.id != "" {
-			id = node.id
-		}
-		text := node.text
-		if role == "user" {
-			var command bool
-			text, command = claudecode.TypedPrompt(text)
-			prompted = prompted || !command && strings.TrimSpace(text) != ""
-		}
-		add("claude", id, role, text, node.at)
-	}
-	if customTitle != "" {
-		t.title = customTitle
-	}
-	if harness == domain.HarnessCodex {
-		prompted = true
-	}
-	trim()
-	for _, item := range items {
-		t.messages = append(t.messages, item.Message)
+	t.cwd, t.title, t.last, t.shortened = result.CWD, result.Title, result.Last, result.Shortened
+	for _, message := range result.Messages {
+		t.messages = append(t.messages, Message{Role: domain.MessageRole(message.Role), Text: message.Text, At: message.At})
 	}
 	// A session of only slash commands, such as /login, is not a conversation to continue.
-	if !nativeIDPattern.MatchString(t.nativeID) || !prompted || !slices.ContainsFunc(t.messages, func(m Message) bool { return m.Role == domain.MessageRoleUser }) {
+	if !nativeIDPattern.MatchString(t.nativeID) || !result.Prompted || !slices.ContainsFunc(t.messages, func(m Message) bool { return m.Role == domain.MessageRoleUser }) {
 		return t, errNoReadableConversation
 	}
 	finishErr := finishTranscript(&t)
@@ -627,104 +357,16 @@ func finishTranscript(t *transcript) error {
 	return nil
 }
 
-// activeBranch follows parent links back from leaf and returns the branch root
-// first, so rewound or abandoned turns are not shown as history. A missing link
-// or a cycle ends the walk: a dangling parent must not hide the conversation.
 func activeBranch[N any](nodes []N, index map[string]int, leaf string, parent func(N) string) []N {
-	var chain []N
-	visited := map[string]bool{}
-	for leaf != "" && !visited[leaf] {
-		i, found := index[leaf]
-		if !found {
-			break
-		}
-		visited[leaf] = true
-		chain = append(chain, nodes[i])
-		leaf = parent(nodes[i])
-	}
-	slices.Reverse(chain)
-	return chain
+	return nativehistory.ActiveBranch(nodes, index, leaf, parent)
 }
 
-// dropOldestHeld clears held text oldest first, as trimVisible would, until at
-// most maxHeldText remains, keeping the opening text at index first. drop is
-// the oldest node whose text may still be held; fields names a node's text and
-// the flag that marks it dropped.
 func dropOldestHeld[N any](nodes []N, held, drop *int, first int, fields func(*N) (text *string, dropped *bool)) {
-	for ; *held > maxHeldText && *drop < len(nodes); *drop++ {
-		if text, dropped := fields(&nodes[*drop]); *drop != first && *text != "" {
-			*held -= len(*text)
-			*text, *dropped = "", true
-		}
-	}
+	nativehistory.DropOldestHeld(nodes, held, drop, first, fields, maxHeldText)
 }
 
-// codexVisible keeps one representation of each message. Codex writes a prompt
-// as an event and/or a response item (only events exclude injected context),
-// and a reply as a response item and/or an event. Which ones it writes depends
-// on the client and version, and a thread continued elsewhere mixes them, so
-// the choice is made per run of consecutive same-role messages, one turn's
-// prompt or replies: the run's most preferred representation stands for it,
-// and a run with no preferred one keeps what it has. Prompts are already
-// unwrapped, so running it again changes nothing.
-func codexVisible(items []tagged) []tagged {
-	preference := map[string]int{
-		"event-user": 0, "item-user": 1, "response-user": 2,
-		"response-assistant": 0, "event-assistant": 1, "item-assistant": 2,
-	}
-	out := items[:0]
-	for start := 0; start < len(items); {
-		end := start + 1
-		for end < len(items) && items[end].Role == items[start].Role {
-			end++
-		}
-		best := -1
-		for _, item := range items[start:end] {
-			if rank, ok := preference[item.kind]; ok && (best < 0 || rank < best) {
-				best = rank
-			}
-		}
-		// Writes trail reads, so filtering in place is safe.
-		for _, item := range items[start:end] {
-			if rank, ok := preference[item.kind]; ok && rank == best {
-				out = append(out, item)
-			}
-		}
-		start = end
-	}
-	return out
-}
-
-// Codex rollbacks retract complete user turns, including each turn's replies.
-// Collapse duplicate event/response/item representations before counting users.
-func codexRollback(items []tagged, turns uint64) []tagged {
-	items = codexVisible(items)
-	for i := len(items) - 1; i >= 0; i-- {
-		if items[i].Role == domain.MessageRoleUser {
-			turns--
-			if turns == 0 {
-				return items[:i]
-			}
-		}
-	}
-	return nil
-}
-
-// trimVisible keeps the opening prompt and the newest messages within budget.
 func trimVisible(items []tagged) []tagged {
-	total := 0
-	for _, item := range items {
-		total += len(item.Text)
-	}
-	cut := 1
-	for len(items)-cut > 1 && total > maxVisibleBytes {
-		total -= len(items[cut].Text)
-		cut++
-	}
-	if cut == 1 {
-		return items
-	}
-	return slices.Delete(items, 1, cut)
+	return nativehistory.TrimVisible(items, maxVisibleBytes, func(n tagged) string { return n.Text })
 }
 
 // readOne reads a file as it was when opened; appended records belong to the next scan.

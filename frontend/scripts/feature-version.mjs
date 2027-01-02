@@ -3,22 +3,13 @@
 // unit-tests it. The app does NOT compute versions; it only reads its injected
 // app.getVersion(), so this lives in scripts/, not src/.
 
-// computeFeatureVersion builds <baseVersion>-pr<pr>.<YYYYMMDDHHMM>+<shortSha>.
-// baseVersion is used as-is (no patch bump) so the feature build is a prerelease
-// of that exact base. The pr number is the semver prerelease identifier[0], which
-// lets the update channel filter on `semver.prerelease(v)[0] === "pr<N>"`.
-// The fixed-width UTC timestamp makes prerelease ids order by build time; the
-// sha is semver build metadata (ignored for ordering, kept for traceability).
+import { computeNightlyVersion } from "./nightly-version.mjs";
+
+// computeFeatureVersion builds X.Y.(Z+1)-pr<pr>.<YYYYMMDDHHMM>+<shortSha>: the
+// nightly version with pr<pr> as the prerelease identifier, which the update
+// channel filters on. The updater refuses a version below the installed one.
 export function computeFeatureVersion(baseVersion, pr, shortSha, nowIso) {
-	const bare = String(baseVersion).replace(/^(desktop-)?v/, "");
-	const now = new Date(nowIso);
-	const ts =
-		String(now.getUTCFullYear()) +
-		String(now.getUTCMonth() + 1).padStart(2, "0") +
-		String(now.getUTCDate()).padStart(2, "0") +
-		String(now.getUTCHours()).padStart(2, "0") +
-		String(now.getUTCMinutes()).padStart(2, "0");
-	return `${bare}-pr${pr}.${ts}+${shortSha}`;
+	return computeNightlyVersion(baseVersion, new Date(nowIso), shortSha).replace("-nightly.", `-pr${pr}.`);
 }
 
 // parseFeatureBuild extracts { pr, base } from a feature version string.

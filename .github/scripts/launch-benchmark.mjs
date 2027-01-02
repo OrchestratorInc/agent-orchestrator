@@ -73,9 +73,6 @@ function appEnv(app) {
 		else delete env.HOME;
 		env.AO_DATA_DIR = path.join(app.home, ".ao", "data");
 		env.AO_RUN_FILE = path.join(app.home, ".ao", "running.json");
-	} else {
-		env.TMUX_TMPDIR = path.join(app.home, "tmux");
-		mkdirSync(env.TMUX_TMPDIR, { recursive: true });
 	}
 	return env;
 }

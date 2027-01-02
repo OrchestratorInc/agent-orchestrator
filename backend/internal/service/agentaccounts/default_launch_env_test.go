@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -56,6 +57,51 @@ func TestDefaultLaunchEnvFollowsNewTaskAccount(t *testing.T) {
 	provider.unshared = true
 	if _, err := svc.DefaultAccountEnv(ctx, domain.HarnessClaudeCode); !errors.Is(err, ports.ErrAgentAccountUnshared) {
 		t.Fatalf("default env without sharing the computer's settings: err = %v", err)
+	}
+}
+
+// With the default signed out, choosing an account checks a fallback whose
+// reading is old through the CLI, which could renew a login about to expire.
+// Background work asks DefaultKnownUnusable first, which must not do the same.
+func TestDefaultKnownUnusableChecksNoAccount(t *testing.T) {
+	ctx := context.Background()
+	store := &memStore{
+		accounts: []domain.AgentAccount{
+			{ID: "team", Provider: domain.AgentAccountProviderClaude, Home: "/accounts/team", Email: "team@example.com"},
+			{ID: "max", Provider: domain.AgentAccountProviderClaude, Home: "/accounts/max", Email: "max@example.com"},
+		},
+		defaults: map[domain.AgentAccountProvider]string{domain.AgentAccountProviderClaude: "team"},
+		bindings: map[domain.SessionID]string{},
+	}
+	provider := &fakeClaude{signedInAs: map[string]string{"/accounts/team": "team@example.com", "/accounts/max": "max@example.com"}}
+	svc := New(store, []ports.AgentAccountProviderCLI{provider}, t.TempDir(), nil, nil)
+	for _, signedOut := range []bool{false, true} {
+		if signedOut {
+			delete(provider.signedInAs, "/accounts/team")
+		}
+		svc.now = time.Now
+		if _, err := svc.List(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		svc.now = func() time.Time { return time.Now().Add(2 * freshFor) }
+		provider.checked = nil
+		if got := svc.DefaultKnownUnusable(ctx, domain.HarnessClaudeCode); got != signedOut {
+			t.Fatalf("default signed out = %v: known unusable = %v", signedOut, got)
+		}
+		if len(provider.checked) != 0 {
+			t.Fatalf("default signed out = %v: checked accounts %v, want none", signedOut, provider.checked)
+		}
+		if _, err := svc.DefaultLaunchEnv(ctx, domain.HarnessClaudeCode); err != nil {
+			t.Fatal(err)
+		}
+		if checked := len(provider.checked) != 0; checked != signedOut {
+			t.Fatalf("default signed out = %v: choosing an account checked %v", signedOut, provider.checked)
+		}
+	}
+	// A custom endpoint sends its own key, so the signed-out default must not hold its listing back.
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool { return p == domain.AgentAccountProviderClaude })
+	if svc.DefaultKnownUnusable(ctx, domain.HarnessClaudeCode) {
+		t.Fatal("a signed-out default reads as unusable on a custom endpoint")
 	}
 }
 

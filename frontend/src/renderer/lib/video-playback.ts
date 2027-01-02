@@ -1,3 +1,5 @@
+import { baseUrlForHost, connectedHosts } from "./host-clients";
+
 /** One frame at 30 fps: what , and . step by when the file's frame rate is unknown. */
 export const FRAME_STEP_SECONDS = 1 / 30;
 
@@ -6,39 +8,89 @@ export function trackPercent(amount: number, max: number): string {
 	return `${max > 0 ? Math.min(Math.max(amount / max, 0), 1) * 100 : 0}%`;
 }
 
-const queuedSeek = new WeakMap<HTMLVideoElement, number>();
+const SCRUB_IDLE_MS = 80;
+const queuedSeek = new WeakMap<HTMLVideoElement, { target: number; timer: number }>();
 
-/**
- * Moves the playhead. A scrub sends a seek per pointer move, and each one asks
- * the decoder for a new frame; setting currentTime for all of them queues
- * decodes behind each other, which is what made scrubbing stall. While the
- * element is still seeking, only the latest target is kept, and it is applied
- * when the current seek lands.
- */
+function onSeeked(this: HTMLVideoElement): void {
+	const next = queuedSeek.get(this)?.target;
+	dropQueuedSeek(this);
+	if (next !== undefined && Math.abs(this.currentTime - next) > 0.001) seekVideo(this, next);
+}
+
 export function seekVideo(video: HTMLVideoElement, to: number): void {
 	if (!video.seeking) {
-		queuedSeek.delete(video);
+		dropQueuedSeek(video);
 		video.currentTime = to;
 		return;
 	}
-	if (!queuedSeek.has(video)) {
-		video.addEventListener("seeked", () => {
-			const next = queuedSeek.get(video);
-			queuedSeek.delete(video);
-			if (next !== undefined && Math.abs(video.currentTime - next) > 0.001) seekVideo(video, next);
-		}, { once: true });
-	}
-	queuedSeek.set(video, to);
+	const queued = queuedSeek.get(video);
+	if (queued) window.clearTimeout(queued.timer);
+	video.addEventListener("seeked", onSeeked);
+
+	// After scrubbing stops, a buffered frame needn't wait for a distant download.
+	const timer = window.setTimeout(() => {
+		if (!video.seeking) return;
+		const ranges = bufferedRanges(video);
+		const buffered = (time: number) => ranges.some(([start, end]) => start <= time && time < end);
+		if (!buffered(to) || buffered(video.currentTime)) return;
+		dropQueuedSeek(video);
+		video.currentTime = to;
+	}, SCRUB_IDLE_MS);
+	queuedSeek.set(video, { target: to, timer });
 }
 
-/** Forgets a queued seek: a reload aborts the seek it waited behind, and a direct jump supersedes it. */
+/** Shows the playhead at `to` without loading its frame, until seekVideo does. */
+export function holdSeek(video: HTMLVideoElement, to: number): void {
+	dropQueuedSeek(video);
+	queuedSeek.set(video, { target: to, timer: 0 });
+}
+
+const HOST_ARTIFACT_ORIGIN = /^http:\/\/ao-preview-[0-9a-f]{32}\.localhost[:/]/;
+
+/** Whether a video is read from another computer, over a connection slower than this one's disk. */
+export function isDistantVideo(src: string): boolean {
+	return HOST_ARTIFACT_ORIGIN.test(src) || connectedHosts().some((host) => src.startsWith(`${baseUrlForHost(host)}/`));
+}
+
+/** Where a daemon answers an artifact video with the copy that plays best. */
+export function playbackUrl(src: string): string {
+	if (src.includes("artifactVersion=")) return src;
+	return `${src}${src.includes("?") ? "&" : "?"}playback=1`;
+}
+
+const reloadedAt = new WeakMap<HTMLVideoElement, number>();
+
+/**
+ * After a load error: gets the address again, reloads once and carries on from
+ * the same moment. Answers false when that moment has failed before.
+ */
+export async function reloadVideo(video: HTMLVideoElement, getAddress: () => Promise<string | undefined>): Promise<boolean> {
+	const last = reloadedAt.get(video);
+	// A reload that failed too is still at 0, not at the moment it was for.
+	const at = last !== undefined && video.readyState === 0 ? last : seekTarget(video);
+	const playing = !video.paused;
+	if (last !== undefined && Math.abs(last - at) < 1) return false;
+	reloadedAt.set(video, at);
+	const address = await getAddress().catch(() => undefined);
+	if (!video.isConnected) return true;
+	if (!address) return false;
+	if (at > 0) video.addEventListener("loadedmetadata", () => { video.currentTime = at; }, { once: true });
+	video.src = address;
+	if (playing) void Promise.resolve(video.play()).catch(() => {});
+	return true;
+}
+
 export function dropQueuedSeek(video: HTMLVideoElement): void {
+	const queued = queuedSeek.get(video);
+	if (!queued) return;
+	window.clearTimeout(queued.timer);
+	video.removeEventListener("seeked", onSeeked);
 	queuedSeek.delete(video);
 }
 
 /** Where a seek in flight will land, or the playhead. */
 export function seekTarget(video: HTMLVideoElement): number {
-	return queuedSeek.get(video) ?? video.currentTime;
+	return queuedSeek.get(video)?.target ?? video.currentTime;
 }
 
 export type BufferedRange = readonly [start: number, end: number];

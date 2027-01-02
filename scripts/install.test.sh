@@ -63,33 +63,30 @@ real_ao="$root/real-ao"
 cp "$first/resources/daemon/ao" "$real_ao"
 chmod +x "$real_ao"
 real_ao_q="'$(printf '%s' "$real_ao" | sed "s/'/'\\\\''/g")'"
-mkdir -p "$root/stub/resources/daemon" "$root/stub/resources/acp-runtime/node/bin" "$root/stub/resources/tmux/bin"
+mkdir -p "$root/stub/resources/daemon" "$root/stub/resources/acp-runtime/node/bin"
 printf '#!/bin/sh\nexec %s "$@"\n' "$real_ao_q" > "$root/stub/resources/daemon/ao"
 printf '#!/bin/sh\nexit 0\n' > "$root/stub/resources/daemon/ao-chat-host"
 printf '#!/bin/sh\nexit 0\n' > "$root/stub/resources/daemon/ao-mcp"
 printf '#!/bin/sh\necho "v24.0.0"\n' > "$root/stub/resources/acp-runtime/node/bin/node"
-printf '#!/bin/sh\necho "tmux 3.5a"\n' > "$root/stub/resources/tmux/bin/tmux"
 chmod +x \
 	"$root/stub/resources/daemon/ao" \
 	"$root/stub/resources/daemon/ao-chat-host" \
 	"$root/stub/resources/daemon/ao-mcp" \
-	"$root/stub/resources/acp-runtime/node/bin/node" \
-	"$root/stub/resources/tmux/bin/tmux"
+	"$root/stub/resources/acp-runtime/node/bin/node"
 stub_bundle="$root/stub.tar.gz"
 tar -czf "$stub_bundle" -C "$root/stub" resources
 stub_digest="$(sha "$stub_bundle")"
 
-# 2. The daemon runs from the link, with the bundled tmux and Node.
+# 2. The daemon runs from the link, with the bundled Node.
 export PATH="$HOME/.local/bin:$PATH"
 ao serve --json > "$root/serve.json" || { cat "$root/serve.json"; fail "ao serve"; }
 grep -q '"url"' "$root/serve.json" || fail "ao serve printed no url"
 ao status --json > "$root/status.json"
 grep -Eq '"state": ?"ready"' "$root/status.json" || { cat "$root/status.json"; fail "daemon not ready"; }
-# The daemon finds its Node runtime and tmux beside the path it reports.
+# The daemon finds its Node runtime beside the path it reports.
 # shellcheck disable=SC2020
 exe="$(tr ',{}' '\n\n\n' < "$root/status.json" | sed -n 's/.*"executablePath": *"\([^"]*\)".*/\1/p' | head -n 1)"
 [[ -f "$(dirname "$(dirname "$exe")")/acp-runtime/node/bin/node" ]] || fail "no acp-runtime beside the daemon's path $exe"
-[[ -x "$(dirname "$(dirname "$exe")")/tmux/bin/tmux" ]] || fail "no tmux beside the daemon's path $exe"
 pass "ao serve: daemon ready on port $AO_PORT, runtime found beside $exe"
 
 # 3. Re-run while the daemon runs: a new release, the running one is kept.
@@ -477,6 +474,15 @@ ln -s "$stub_bundle" "$root/rel/latest/download/ao-host-$tos-$tarch.tar.gz"
 if AO_INSTALL_BASE_URL="file://$root/rel" AO_INSTALL_API_URL="file://$root/noapi" sh "$installer" >"$root/api.out" 2>&1; then fail "installed with no checksum"; fi
 grep -q "did not answer with its checksum" "$root/api.out" || { cat "$root/api.out"; fail "unanswered-API message"; }
 pass "an unanswered release API is reported as such"
+# macOS 27's curl exits 0 on an HTTP error when --retry is set, leaving no file.
+mkdir -p "$root/zerocurl"
+printf '#!/bin/sh\n/usr/bin/curl "$@" || exit 0\n' > "$root/zerocurl/curl"
+chmod +x "$root/zerocurl/curl"
+if PATH="$root/zerocurl:$PATH" AO_INSTALL_BASE_URL="file://$root/rel" AO_INSTALL_API_URL="file://$root/noapi" sh "$installer" >"$root/zero.out" 2>&1; then fail "installed with no checksum (curl exits 0)"; fi
+grep -q "did not answer with its checksum" "$root/zero.out" || { cat "$root/zero.out"; fail "missing-checksum message (curl exits 0)"; }
+if PATH="$root/zerocurl:$PATH" AO_INSTALL_BASE_URL="file://$root/norel" sh "$installer" >"$root/zero.out" 2>&1; then fail "installed a missing package (curl exits 0)"; fi
+grep -q "could not download" "$root/zero.out" || { cat "$root/zero.out"; fail "missing-package message (curl exits 0)"; }
+pass "a failed download is noticed even when curl exits 0"
 
 # 23. A download cut off partway runs nothing: the body only runs from main's last line.
 size="$(wc -c < "$installer" | tr -d ' ')"
@@ -510,22 +516,21 @@ if HOME="$root/emptyhome" sh "$installer" --bundle "$stub_bundle" --sha256 "$(pr
 [[ -z "$(ls -A "$root/emptyhome")" ]] || { find "$root/emptyhome"; fail "a refused install left folders behind"; }
 pass "a refused install leaves no empty folders"
 
-# 26. A program other than ao running from a release (the bundled tmux outlives the
-# daemon) keeps that release when it would otherwise be pruned.
+# 26. A program other than ao running from a release keeps that release when it would otherwise be pruned.
 kh="$root/keephome"
 mkdir -p "$kh"
-HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install for the tmux check"
+HOME="$kh" sh "$installer" --bundle "$bundle" --sha256 "$digest" >/dev/null 2>&1 || fail "install for the running program check"
 # shellcheck disable=SC2012 # release folder names are timestamps
 oldest="$(cd "$kh/.ao/host/releases" && pwd -P)/$(ls "$kh/.ao/host/releases" | head -n 1)"
-# The release's own tmux server, as a daemon leaves it, on a socket of its own.
-held_tmux=("$oldest/resources/tmux/bin/tmux" -S "$root/held.sock")
-TERM=xterm "${held_tmux[@]}" new-session -d "sleep 300" || fail "start the release's tmux"
-for _ in 1 2 3; do HOME="$kh" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade for the tmux check"; done
-[[ -d "$oldest" ]] || { "${held_tmux[@]}" kill-server; fail "pruned a release its tmux server still runs from"; }
-"${held_tmux[@]}" kill-server 2>/dev/null || true
+"$oldest/resources/acp-runtime/node/bin/node" -e 'setTimeout(() => {}, 300000)' &
+held=$!
+for _ in 1 2 3; do HOME="$kh" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade for the running program check"; done
+[[ -d "$oldest" ]] || { kill "$held"; fail "pruned a release a program still runs from"; }
+kill "$held"
+wait "$held" 2>/dev/null || true
 HOME="$kh" sh "$installer" --bundle "$stub_bundle" --sha256 "$stub_digest" >/dev/null 2>&1 || fail "upgrade after the program ended"
 [[ ! -d "$oldest" ]] || fail "kept a release nothing runs from any more"
-pass "a release its tmux server still runs from is kept until the server ends"
+pass "a release a program still runs from is kept until the program ends"
 
 # 27. Nightly asset probes bound both per-probe header wait and total lookup time,
 # while preserving 404 fallback and successful nightly lookup.

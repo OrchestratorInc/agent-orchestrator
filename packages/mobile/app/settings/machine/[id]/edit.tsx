@@ -1,7 +1,9 @@
+import { LoadingState } from "../../../../lib/LoadingState";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
+import { shareHostName } from "../../../../lib/accountHosts";
 import { backOr } from "../../../../lib/backNavigation";
 import { saveEnvironmentMachine } from "../../../../lib/environmentActions";
 import { activeHost, findHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
@@ -41,7 +43,7 @@ export default function MachineEditScreen() {
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
 			{machine === undefined ? (
-				<View style={[styles.screen, styles.center]}><Spinner size="large" accessibilityLabel="Loading machine" /></View>
+				<View style={[styles.screen, styles.center]}><LoadingState label="Loading machine" /></View>
 			) : machine === null ? (
 				<EmptyState icon="disconnected" title="Machine not found" message="This machine is no longer paired with this phone." />
 			) : (
@@ -58,6 +60,7 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 	const snapshot = hostStates.find((item) => item.hostId === host.id);
 	const editor = useMachineEditor(host, snapshot?.config ?? configForHost(host.id) ?? undefined, async (draft) => {
 		const { routeChanged, appearanceError } = await saveEnvironmentMachine(host, draft, Platform.OS);
+		if (draft.machineName.trim() !== host.name) void shareHostName().catch(() => {});
 		await reloadHostMetadata();
 		// The default machine reconnects over the route it was just given.
 		if (routeChanged && isDefault) void reloadConfig().catch(() => {});

@@ -67,20 +67,21 @@ export function useCloudSubagents(
 			queryFn: async ({ signal }) => (await client.listSubagents(orgId, session.id, { signal })).subagents,
 			enabled: enabled && wanted,
 			refetchInterval: ({ state }) => state.data?.some(isUnfinished) ? LIST_WORKING_POLL_MS : LIST_IDLE_POLL_MS,
-		}).data;
+		});
 		const eventsKey = (id: string | undefined) => [...listKey(orgId, session.id), "events", id];
 		return {
 			viewOnly,
 			useSessions: (parentId) => {
-				const subagents = useList(Boolean(parentId));
+				const subagents = useList(Boolean(parentId)).data;
 				return useMemo(() => {
-					const children = subagents?.filter((subagent) => (subagent.parentId ?? session.id) === parentId);
-					return children?.length ? new Map(children.map((subagent) => [subagent.id, cloudSubagentSession(subagent)])) : NONE;
+					if (!subagents) return undefined;
+					const children = subagents.filter((subagent) => (subagent.parentId ?? session.id) === parentId);
+					return children.length ? new Map(children.map((subagent) => [subagent.id, cloudSubagentSession(subagent)])) : NONE;
 				}, [parentId, subagents]);
 			},
 			useConversation: (id) => {
 				const queryClient = useQueryClient();
-				const subagent = useList(Boolean(id))?.find((each) => each.id === id);
+				const subagent = useList(Boolean(id)).data?.find((each) => each.id === id);
 				const agent = subagent?.agent as WorkspaceSession["provider"] | undefined;
 				const state = subagent?.state;
 				useEffect(() => {

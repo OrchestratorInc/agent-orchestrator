@@ -226,7 +226,8 @@ func deliveryTimes(turn domain.ConversationTurn, firstOf map[string]int64, owner
 
 // steeredInput is what a steer activity delivered to the provider.
 type steeredInput struct {
-	text string
+	text    string
+	rawText string
 	// storedOnTurn is set when the steer carried a queued batch whose provider
 	// input AO recorded on the turn it was steered into.
 	storedOnTurn bool
@@ -248,7 +249,7 @@ func steerInput(activity domain.ConversationActivity) (steeredInput, bool) {
 		return steeredInput{}, false
 	}
 	if detail.ProviderInputText != "" {
-		return steeredInput{text: detail.ProviderInputText, storedOnTurn: detail.ProviderInputStoredOnTurn}, true
+		return steeredInput{text: detail.ProviderInputText, rawText: detail.Text, storedOnTurn: detail.ProviderInputStoredOnTurn}, true
 	}
 	return steeredInput{text: detail.Text}, true
 }

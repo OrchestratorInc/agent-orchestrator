@@ -9,17 +9,20 @@ import { useUiStore } from "../../stores/ui-store";
 import { deleteBackwardInLexicalEditor, lexicalEditorText, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { AppBrowserLinkContext } from "../AppLink";
 import { TooltipProvider } from "../ui/tooltip";
+import { BubbleReplies } from "./BubbleReplies";
 import { ChatComposer } from "./ChatComposer";
+import { ComposerChipSourcesContext } from "./ComposerChip";
 
 function renderComposer(
 	props: Partial<Parameters<typeof ChatComposer>[0]> = {},
 	openBrowser = vi.fn(),
+	bubbles = false,
 ) {
 	const onSend = vi.fn();
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<TooltipProvider>
 			<AppBrowserLinkContext.Provider value={openBrowser}>
-				{children}
+				<BubbleReplies.Provider value={bubbles}>{children}</BubbleReplies.Provider>
 			</AppBrowserLinkContext.Provider>
 		</TooltipProvider>
 	);
@@ -68,6 +71,55 @@ describe("composer inline links", () => {
 		await userEvent.keyboard("{Enter}");
 		await waitFor(() => expect(onSend).toHaveBeenCalled());
 		expect(onSend.mock.calls[0]![0]).toBe(url);
+	});
+
+	it("draws a pasted web link as its site's chip in a bot's chat, and sends the raw URL", async () => {
+		const url = "https://www.example.com/docs";
+		const { field, onSend, openBrowser } = renderComposer({}, vi.fn(), true);
+		pasteText(field, url);
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"][data-link-chip]')).not.toBeNull());
+		const link = field.querySelector<HTMLAnchorElement>('a[data-composer-token="link"]')!;
+		expect(link).toHaveTextContent(/^example\.com$/);
+		expect(link).toHaveAttribute("title", url);
+		fireEvent.click(link);
+		expect(openBrowser).toHaveBeenCalledWith(url);
+		act(() => field.focus());
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe(url);
+	});
+
+	it.each([
+		["https://github.com/o/r/commit/3f2a91c04bd7e6518a90c2f4e1d7b8a6c5e40f12", "3f2a91c"],
+		["https://github.com/o/r/issues/3?q=1#issuecomment-1", "r#3"],
+	])("draws a pasted GitHub link %s as the chip %s in a normal chat", async (url, label) => {
+		const { field } = renderComposer();
+		pasteText(field, url);
+		await waitFor(() => expect(field.querySelector('a[data-composer-token="link"][data-link-chip]')?.textContent).toBe(label));
+	});
+
+	it("draws a pasted in-app link as its chip and sends the raw link", async () => {
+		const { field, onSend } = renderComposer();
+		pasteText(field, "open ao://settings/connectors, please");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="link"] a[data-link-chip] [data-chip-label]')).toHaveTextContent("Settings › Connectors"));
+		act(() => field.focus());
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![0]).toBe("open ao://settings/connectors, please");
+	});
+
+	it("opens a pasted session link through the chat", async () => {
+		const openSession = vi.fn();
+		rtlRender(
+			<TooltipProvider>
+				<ComposerChipSourcesContext.Provider value={{ openSession }}><ChatComposer onSend={vi.fn()} /></ComposerChipSourcesContext.Provider>
+			</TooltipProvider>,
+		);
+		const field = screen.getByLabelText("Message the agent");
+		pasteText(field, "ask ao://sessions/proj/other");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="link"] a')).not.toBeNull());
+		fireEvent.click(field.querySelector('[data-composer-token="link"] a')!);
+		expect(openSession).toHaveBeenCalledWith("ao://sessions/proj/other");
 	});
 
 	it("renders a pasted GitHub PR URL as a PR chip matching sent messages and sends the full URL", async () => {

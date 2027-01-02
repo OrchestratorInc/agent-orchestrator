@@ -56,6 +56,7 @@ vi.mock("expo-router/react-navigation", () => ({
 	},
 }));
 vi.mock("react-native", () => ({
+	Text: "Text",
 	AccessibilityInfo: { announceForAccessibilityWithOptions: fixtures.announce },
 	Alert: { alert: fixtures.alert },
 	Platform: fixtures.platform,
@@ -68,6 +69,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", async () => {
 	const doubles = await import("./nativeFormTestDoubles");
 	return doubles.modifierDouble(doubles.swiftUIModifierNames);
 });
+vi.mock("./accountHosts", () => ({ shareHostName: vi.fn(async () => {}) }));
 vi.mock("./environmentActions", () => ({ saveEnvironmentMachine: fixtures.save }));
 vi.mock("./hosts", () => ({
 	activeHost: fixtures.activeHost,

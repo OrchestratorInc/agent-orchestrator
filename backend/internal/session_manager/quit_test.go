@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -17,11 +18,11 @@ func TestStopAgentsForQuitPreservesResumableSession(t *testing.T) {
 				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 				Activity: domain.Activity{State: state},
 				Metadata: domain.SessionMetadata{
-					WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "tmux-mer-1",
+					WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "pane-mer-1",
 					RuntimeLaunchID: "launch-current", AgentSessionID: "native-thread-1",
 				},
 			}
-			runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+			runtime.aliveByHandle = map[string]bool{"pane-mer-1": true}
 			shells := &fakeShellTerminalCloser{}
 			manager.SetShellTerminalCloser(shells)
 			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
@@ -57,7 +58,7 @@ func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
 			rec: domain.SessionRecord{
 				ID: "mer-tui", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
 				Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: before}, UpdatedAt: before,
-				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-tui", Branch: "ao/mer-tui", RuntimeHandleID: "tmux-mer-tui", RuntimeLaunchID: "launch-1"},
+				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-tui", Branch: "ao/mer-tui", RuntimeHandleID: "pane-mer-tui", RuntimeLaunchID: "launch-1"},
 			},
 		},
 		{
@@ -74,7 +75,7 @@ func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
 			st := newFakeStore()
 			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
 			st.sessions[tc.rec.ID] = tc.rec
-			rt := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-tui": true}}
+			rt := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-tui": true}}
 			chat := &recordingLauncher{}
 			var got ports.ActivitySignal
 			var recorded bool
@@ -102,5 +103,45 @@ func TestStopAgentsForQuitPreservesUpdatedAt(t *testing.T) {
 				t.Fatalf("%s: signal = %+v, want ActivityExited with PreserveUpdatedAt", tc.rec.ID, got)
 			}
 		})
+	}
+}
+
+func TestStopOrchestratorsForQuitSkipsWorkers(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
+	st.sessions["mer-worker"] = domain.SessionRecord{
+		ID: "mer-worker", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-worker", Branch: "ao/mer-worker"},
+	}
+	st.sessions["mer-orch"] = domain.SessionRecord{
+		ID: "mer-orch", ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-orch", Branch: "ao/mer-orch"},
+	}
+	chat := &recordingLauncher{}
+	manager := New(Deps{
+		Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{}, Store: st,
+		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, Chat: chat,
+		DataDir:  t.TempDir(),
+		LookPath: func(string) (string, error) { return "/bin/true", nil },
+	})
+	if err := manager.StopOrchestratorsForQuit(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if st.sessions["mer-worker"].Activity.State != domain.ActivityActive {
+		t.Fatalf("worker state = %q, want active", st.sessions["mer-worker"].Activity.State)
+	}
+	if st.sessions["mer-orch"].Activity.State != domain.ActivityExited {
+		t.Fatalf("orchestrator state = %q, want exited", st.sessions["mer-orch"].Activity.State)
+	}
+	if _, err := os.Stat(manager.startAfterRestartPath("mer-orch")); err != nil {
+		t.Fatalf("expected orchestrator start-after-restart marker: %v", err)
+	}
+	if _, err := os.Stat(manager.resumeAfterQuitPath("mer-orch")); err != nil {
+		t.Fatalf("expected active orchestrator resume-after-quit marker: %v", err)
+	}
+	if _, err := os.Stat(manager.resumeAfterQuitPath("mer-worker")); !os.IsNotExist(err) {
+		t.Fatalf("worker should not be marked resume-after-quit, err = %v", err)
 	}
 }

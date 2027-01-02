@@ -4,14 +4,14 @@ import { expect, it, vi } from "vitest";
 
 const { setBadge, show, inbox, cloud } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
-	show: vi.fn(),
+	show: vi.fn(async () => undefined),
 	inbox: { rows: [] as Array<Record<string, unknown>> },
 	cloud: { userId: "user-1" as string | undefined },
 }));
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
 vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionReporter: () => undefined }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}) }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}), useSearch: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => vi.fn() }));
 vi.mock("../hooks/useCloudNotifications", () => ({
 	useCloudNotifications: () => ({ items: [], unreadCount: 0 }),

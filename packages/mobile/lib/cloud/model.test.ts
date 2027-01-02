@@ -83,6 +83,8 @@ describe("session lifecycle", () => {
 	it("names the session's status for its header", () => {
 		expect(cloudSessionStatus(cloudSession({ status: "needs_input" }))).toEqual({ label: "Needs input", tone: "attention" });
 		expect(cloudSessionStatus(cloudSession({ desiredState: "paused", observedState: "stopped", runtimeConnected: false }))).toEqual({ label: "Paused", tone: "idle" });
+		for (const isTerminated of [false, true]) expect(cloudSessionStatus(cloudSession({ status: "merged", isTerminated }))).toEqual({ label: "Merged", tone: "merged" });
+		for (const status of ["approved", "mergeable"]) expect(cloudSessionStatus(cloudSession({ status })).tone).toBe("done");
 	});
 });
 

@@ -455,6 +455,38 @@ func TestWorkspaceReviewerCheckout(t *testing.T) {
 			t.Fatalf("runs = %+v, want only the replacement attempt failed", st.runs)
 		}
 	})
+	t.Run("stale policy replacement write failure settles restarted passes", func(t *testing.T) {
+		harness := domain.ReviewerCodex
+		old := domain.Review{
+			ID: "stale-workspace-review", SessionID: worker.ID, ProjectID: worker.ProjectID,
+			Harness: harness, InterfaceMode: domain.ReviewerInterfaceTUI,
+			ReviewerHandleID: "review-mer-1", ReviewerLaunchID: "prior-launch", AgentSessionID: "prior-native",
+			WorkspaceCheckoutRunID: "run-other-pr", ReviewerActivityState: domain.ActivityActive,
+		}
+		otherRun := domain.ReviewRun{
+			ID: "run-other-pr", ReviewID: old.ID, SessionID: worker.ID,
+			PRURL: "https://github.com/fixture/api/pull/9", TargetSHA: "other-sha",
+			Harness: harness, LaunchID: old.ReviewerLaunchID, Status: domain.ReviewRunRunning,
+		}
+		writeErr := errors.New("final workspace replacement write failed")
+		st := &fakeStore{review: &old, runs: []domain.ReviewRun{otherRun}, upsertErr: writeErr, upsertErrCall: 3}
+		launcher := &fakeLauncher{handle: old.ReviewerHandleID, alive: true, policyStale: true}
+		eng := newEngineForTest(st, fakeSessions{rec: worker, ok: true}, fakePRs{prs: []domain.PullRequest{pr}}, catalog, launcher)
+		if _, err := eng.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{PRURL: pr.URL}); !errors.Is(err, writeErr) {
+			t.Fatalf("Trigger error = %v, want final persistence failure", err)
+		}
+		if !launcher.spawned || launcher.destroyCalls != 1 || launcher.destroyedHandle != old.ReviewerHandleID {
+			t.Fatalf("expected spawned replacement handle destroyed: spawned=%t destroys=%d destroyed=%q", launcher.spawned, launcher.destroyCalls, launcher.destroyedHandle)
+		}
+		if got := st.review; got == nil || got.ReviewerActivityState != domain.ActivityExited {
+			t.Fatalf("stored reviewer = %+v, want activity exited", got)
+		}
+		for _, run := range st.runs {
+			if run.Status != domain.ReviewRunFailed {
+				t.Fatalf("run %s = %s, want failed after replacement teardown", run.ID, run.Status)
+			}
+		}
+	})
 	// Single-repository projects use the worker's checkout even with legacy PR metadata.
 	catalog.project.Kind = domain.ProjectKindSingleRepo
 	normal := &fakeLauncher{handle: "review-mer-1"}

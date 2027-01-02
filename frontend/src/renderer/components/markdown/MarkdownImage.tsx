@@ -1,6 +1,7 @@
 import { createContext, useContext, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { mediaCrossOrigin } from "../../lib/file-media";
+import { useHostMediaSrc } from "../../hooks/useHostMediaSrc";
 import { snapshotBlobUrl } from "../../hooks/useSessionWorkspaceFiles";
 import { getApiBaseUrl } from "../../lib/api-client";
 import { MarkdownFileContext } from "./markdown-file-context";
@@ -36,13 +37,14 @@ export function MarkdownImage({ src, alt, interactive = true }: { src?: string; 
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const galleryId = useId();
 	const base = context?.hostId ? baseUrlForHost(context.hostId) : undefined;
-	const resolvedSrc = context?.snapshotSource && src && !/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("//")
+	const imageUrl = context?.snapshotSource && src && !/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("//")
 		? (context.hostId && !base ? undefined : snapshotBlobUrl(base ?? getApiBaseUrl(), context.sessionId, resolveMarkdownAssetPath(src.startsWith("/") ? "" : context.filePath, src.replace(/^\/+/, "")), context.snapshotSource))
 		: context?.artifactOrigin
 			? resolveArtifactImageSrc(context.artifactOrigin, context.filePath, src)
 			: context
 				? context.hostId && !base ? undefined : resolveMarkdownImageSrc(context.sessionId, context.filePath, src, context.version, base)
 				: src;
+	const { src: resolvedSrc } = useHostMediaSrc(context?.hostId, imageUrl);
 
 	const label = alt ?? "";
 	const usable = Boolean(resolvedSrc && resolvedSrc !== failedSrc && interactive && !inLink);

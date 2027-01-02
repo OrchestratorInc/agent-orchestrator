@@ -27,6 +27,7 @@ ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420
   a CSS `url()`, or a JavaScript string, for example `/tmp/plot.png`.
   `ao render` embeds it in the page. PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, and ICO
   files work, each up to 10 MiB. Remote http(s) images load from the network.
+  A path in the text of a `title` or `textarea` stays as you wrote it.
 - Write the file outside the repository (for example under `$TMPDIR`) so it does
   not appear in the diff. Orchestrator stores its own copy.
 - Orchestrator measures the page when you publish it, so the frame opens at the right

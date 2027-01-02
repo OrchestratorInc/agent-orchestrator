@@ -1,8 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { botBubbleColorVar, botColorVar, botLookToken, nextBotColor, parseBotLook } from "./bot-palette";
+import { BOT_COLORS, botBubbleColorVar, botColorVar, botLookToken, nextBotColor, parseBotLook } from "./bot-palette";
 
 describe("bot looks", () => {
+	it("offers lime in place of orange, and still draws a bot that wears orange", () => {
+		expect([...BOT_COLORS]).toEqual(["red", "amber", "lime", "green", "teal", "blue", "violet", "pink"]);
+		expect(botColorVar("orange.drummer")).toBe("var(--account-color-orange)");
+	});
+
 	it("gives the person's bubble a palette colour only, keeping the default bubble for an unknown one", () => {
 		expect(botBubbleColorVar("teal")).toBe("var(--account-color-teal)");
 		expect(botBubbleColorVar("chartreuse")).toBeUndefined();

@@ -1,11 +1,19 @@
-import { useState } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { createElement, useState, type ReactElement, type ReactNode } from "react";
+import { act, fireEvent, render as baseRender, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useArtifactCommentQueue } from "../hooks/useArtifactCommentQueue";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../stores/artifact-comments-store";
 import { LocalMediaBoxLayerContext, LocalMediaCommentsContext } from "./artifact-comments/LocalArtifactMediaComments";
 import { SvgFileView } from "./SvgFileView";
 import { TooltipProvider } from "./ui/tooltip";
+
+const testQueryClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function QueryWrapper({ children }: { children: ReactNode }) {
+	const [client] = useState(testQueryClient);
+	return createElement(QueryClientProvider, { client }, children);
+}
+const render = ((ui: ReactElement, options?: Parameters<typeof baseRender>[1]) => baseRender(ui, { wrapper: QueryWrapper, ...options })) as typeof baseRender;
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
 

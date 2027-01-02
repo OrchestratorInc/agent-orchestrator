@@ -98,6 +98,33 @@ function horizontalScrollers(path: EventTarget[], boundary: HTMLElement): Array<
 	return scrollers;
 }
 
+// The pucks come out from under the panels that cover the pane's edges: the
+// left sidebar (on macOS the pane starts beneath its edge) and an open inspector.
+// Only the pane's own sidebar counts, not the shell's behind a settings dialog.
+function clipToPanels(box: HTMLElement, pane: HTMLElement) {
+	const bounds = pane.getBoundingClientRect();
+	let left = bounds.left;
+	const layout = pane.closest('[data-slot="sidebar-wrapper"]');
+	for (const gap of layout?.querySelectorAll('[data-slot="sidebar-gap"]') ?? []) {
+		const rect = gap.getBoundingClientRect();
+		if (rect.left <= bounds.left && rect.right > left) left = Math.min(rect.right, bounds.right);
+	}
+	let right = bounds.right;
+	let rightmost = Number.NEGATIVE_INFINITY;
+	for (const gap of pane.querySelectorAll('[data-slot="inspector-gap"]')) {
+		const rect = gap.getBoundingClientRect();
+		if (rect.right <= rightmost) continue;
+		rightmost = rect.right;
+		right = rect.width > 0 ? Math.max(rect.left, left) : bounds.right;
+	}
+	box.style.left = `${left - bounds.left}px`;
+	box.style.right = `${bounds.right - right}px`;
+}
+
+function parkedTransform(direction: Direction): string {
+	return `translate3d(${direction === "back" ? PUCK_HIDDEN_PX : -PUCK_HIDDEN_PX}px, -50%, 0) scale(0.72)`;
+}
+
 function prefersReducedMotion(): boolean {
 	return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -110,6 +137,7 @@ export function SwipeNavigation({
 	navigation: SwipeNavigationActions;
 }) {
 	const enabled = useUiStore((state) => state.navigationGestures);
+	const boxRef = useRef<HTMLDivElement>(null);
 	const backRef = useRef<HTMLDivElement>(null);
 	const forwardRef = useRef<HTMLDivElement>(null);
 	const historyState = useRef(navigation);
@@ -132,12 +160,14 @@ export function SwipeNavigation({
 		// Writes the puck position straight to the DOM; wheel events arrive far
 		// faster than React should re-render. A gesture's first paint snaps the
 		// pucks back to their idle look, so a previous gesture's armed fill never
-		// fades out on the next one.
+		// fades out on the next one, and clips them to the panels' current edges.
 		const paint = (offset: number) => {
 			cancelAnimationFrame(frame);
 			frame = requestAnimationFrame(() => {
 				const fresh = snapPending;
 				snapPending = false;
+				const reduced = prefersReducedMotion();
+				if (fresh && boxRef.current) clipToPanels(boxRef.current, container);
 				for (const direction of ["back", "forward"] as const) {
 					const el = puck(direction);
 					if (!el) continue;
@@ -151,8 +181,8 @@ export function SwipeNavigation({
 						PUCK_OVERPULL_PX * (1 - Math.exp(-overpull / 60));
 					const sign = direction === "back" ? 1 : -1;
 					el.style.transition = fresh ? "none" : "background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out)";
-					el.style.opacity = String(Math.min(1, progress * 2.5));
-					el.style.transform = prefersReducedMotion()
+					el.style.opacity = reduced ? String(Math.min(1, progress * 2.5)) : "1";
+					el.style.transform = reduced
 						? `translate3d(${sign * PUCK_REST_PX}px, -50%, 0)`
 						: `translate3d(${sign * travel}px, -50%, 0) scale(${0.72 + 0.28 * progress})`;
 					el.toggleAttribute("data-armed", distance >= SWIPE_ARM_PX);
@@ -160,14 +190,21 @@ export function SwipeNavigation({
 			});
 		};
 
-		// Fades the pucks out where they are.
+		// Slides the pucks back under the edges they came from; with reduced
+		// motion they fade out where they are.
 		const release = () => {
 			cancelAnimationFrame(frame);
+			const reduced = prefersReducedMotion();
 			for (const direction of ["back", "forward"] as const) {
 				const el = puck(direction);
 				if (!el) continue;
-				el.style.transition = "opacity var(--duration-normal) var(--ease-out)";
-				el.style.opacity = "0";
+				if (reduced) {
+					el.style.transition = "opacity var(--duration-normal) var(--ease-out)";
+					el.style.opacity = "0";
+					continue;
+				}
+				el.style.transition = "transform var(--duration-normal) var(--ease-out)";
+				el.style.transform = parkedTransform(direction);
 			}
 		};
 
@@ -336,12 +373,13 @@ export function SwipeNavigation({
 
 	if (!enabled) return null;
 
-	// The pucks rest just past the pane's edges. Clip them in a box that cannot
-	// scroll: a container with overflow hidden can still be scrolled by code
+	// The pucks rest just past the edges of the box, which each gesture fits to
+	// the panels around the pane (clipToPanels). The box cannot scroll: a
+	// container with overflow hidden can still be scrolled by code
 	// (scrollIntoView, focus), and 44px of overhang would then slide the whole
 	// pane sideways under the sidebar.
 	return (
-		<div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-clip" data-swipe-pucks="">
+		<div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-clip" data-swipe-pucks="" ref={boxRef}>
 			<SwipePuck direction="back" puckRef={backRef} />
 			<SwipePuck direction="forward" puckRef={forwardRef} />
 		</div>
@@ -356,7 +394,7 @@ function SwipePuck({ direction, puckRef }: { direction: Direction; puckRef: RefO
 			className={`pointer-events-none absolute top-1/2 z-chrome grid size-control-xl place-items-center rounded-full border border-border-strong bg-popover text-muted-foreground opacity-0 shadow-popover data-armed:border-foreground data-armed:bg-foreground data-armed:text-on-foreground ${direction === "back" ? "left-0" : "right-0"}`}
 			data-swipe-puck={direction}
 			ref={puckRef}
-			style={{ transform: `translate3d(${direction === "back" ? PUCK_HIDDEN_PX : -PUCK_HIDDEN_PX}px, -50%, 0)` }}
+			style={{ transform: parkedTransform(direction) }}
 		>
 			<Icon className="size-icon-lg" />
 		</div>

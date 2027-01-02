@@ -96,5 +96,5 @@ export function pickLiveStep(items: readonly ConversationItem[], options: { live
 
 /** The turn waits on the reader: a decision or an answer it asked for. */
 export function waitsOnReader(items: readonly ConversationItem[]): boolean {
-	return items.some((item) => item.kind === "activity" && (item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending");
+	return items.some((item) => item.kind === "activity" && (item.activityKind === "approval" || (item.activityKind === "user_input" && !item.detail?.inputAsync)) && item.status === "pending");
 }

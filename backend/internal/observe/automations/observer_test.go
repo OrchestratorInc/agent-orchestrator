@@ -11,9 +11,9 @@ type fakePoller struct {
 	err   error
 }
 
-func (f *fakePoller) Tick(_ context.Context, at time.Time) error {
+func (f *fakePoller) StartTick(_ context.Context, at time.Time) (func() error, error) {
 	f.times = append(f.times, at)
-	return f.err
+	return func() error { return nil }, f.err
 }
 
 // The observer owns cadence only; schedule decisions stay in the service and

@@ -201,6 +201,14 @@ func parseVersion(version string) ([3]int, bool) {
 	return out, true
 }
 
+func versionError(output string) error {
+	installed := strings.TrimSpace(output)
+	if _, ok := parseVersion(installed); !ok {
+		return errors.Errorf("MiniMax Code reported no recognized version; %s or newer is required", minimumVersion)
+	}
+	return errors.WithStack(&ports.AgentVersionUnsupportedError{Harness: domain.HarnessMiniMaxCode, Installed: installed, Minimum: minimumVersion})
+}
+
 // ResolveBinary requires a qualified MiniMax release.
 func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 	p.binaryMu.Lock()
@@ -225,7 +233,7 @@ func (p *Plugin) ResolveBinary(ctx context.Context) (string, error) {
 		if !SupportsVersion(string(version)) {
 			// A confirmed mismatch stays unavailable until an explicit harness refresh.
 			// Probe failures and caller cancellation remain retryable above.
-			p.resolutionErr = errors.New("MiniMax Code TUI requires version " + minimumVersion + " or newer")
+			p.resolutionErr = versionError(string(version))
 			return "", p.resolutionErr
 		}
 		p.resolvedBinary = b

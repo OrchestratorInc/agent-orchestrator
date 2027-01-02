@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ArtifactRow, SharedArtifactLink } from "../lib/artifacts";
+import type { ArtifactLocation, ArtifactOwner, ArtifactRow, ArtifactSharing, ArtifactType, SharedArtifactLink } from "../lib/artifacts";
 
 export type ArtifactViewMode = "gallery" | "list";
 
@@ -11,6 +11,21 @@ type ArtifactViewPreferences = {
 	sort: ArtifactSort;
 	collapsedSections: string[];
 	pinnedArtifactIds: string[];
+};
+
+/** The page's search, location and filters. An empty list or undefined shows every artifact. */
+export type ArtifactPageFilters = {
+	query: string;
+	projectIds: readonly string[];
+	location: ArtifactLocation | undefined;
+	types: readonly ArtifactType[];
+	sharings: readonly ArtifactSharing[];
+	owner: ArtifactOwner | undefined;
+	pinnedOnly: boolean;
+};
+
+export const NO_ARTIFACT_FILTERS: ArtifactPageFilters = {
+	query: "", projectIds: [], location: undefined, types: [], sharings: [], owner: undefined, pinnedOnly: false,
 };
 
 const STORAGE_KEY = "ao.artifacts.view";
@@ -39,6 +54,9 @@ function savePreferences(preferences: ArtifactViewPreferences): void {
 }
 
 type ArtifactsViewState = ArtifactViewPreferences & {
+	/** Kept while the app runs, so leaving the page and coming back shows the same list. Never saved. */
+	filters: ArtifactPageFilters;
+	setFilters: (change: Partial<ArtifactPageFilters>) => void;
 	/**
 	 * A shared link opened from outside the app (ao-app://shared-artifact),
 	 * which the Artifacts page opens in its preview once, then clears. Never
@@ -57,6 +75,7 @@ type ArtifactsViewState = ArtifactViewPreferences & {
 	toggleSection: (sectionId: string) => void;
 	togglePinnedArtifact: (artifactId: string) => void;
 	unpinArtifact: (artifactId: string) => void;
+	setPinnedArtifacts: (artifactIds: readonly string[]) => void;
 };
 
 /** The saved preferences of `state` with `change` applied, written to storage. */
@@ -74,6 +93,8 @@ function changed(state: ArtifactViewPreferences, change: Partial<ArtifactViewPre
 
 export const useArtifactsViewStore = create<ArtifactsViewState>((set) => ({
 	...readPreferences(),
+	filters: NO_ARTIFACT_FILTERS,
+	setFilters: (change) => set((state) => ({ filters: { ...state.filters, ...change } })),
 	openSharedArtifact: null,
 	requestOpenSharedArtifact: (artifact) => set({ openSharedArtifact: artifact }),
 	openArtifact: null,
@@ -93,4 +114,5 @@ export const useArtifactsViewStore = create<ArtifactsViewState>((set) => ({
 	unpinArtifact: (artifactId) => set((state) => changed(state, {
 		pinnedArtifactIds: state.pinnedArtifactIds.filter((id) => id !== artifactId),
 	})),
+	setPinnedArtifacts: (artifactIds) => set((state) => changed(state, { pinnedArtifactIds: [...artifactIds] })),
 }));

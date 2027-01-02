@@ -23,13 +23,54 @@ var ErrChatAttachmentDiscarded = errors.New("chat attachment was discarded")
 
 // LeaseChatAttachment records name as staged for an unsent draft of id.
 func (s *Store) LeaseChatAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error {
+	return s.leaseChatAttachment(ctx, id, name, now, false)
+}
+
+// LeaseDeliveryAttachment can reuse the deterministic name of a rejected file
+// delivery after reclamation finished. Draft tombstones remain non-reusable.
+func (s *Store) LeaseDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error {
+	return s.leaseChatAttachment(ctx, id, name, now, true)
+}
+
+func (s *Store) leaseChatAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time, delivery bool) error {
 	at := now.UnixMilli()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if _, err := s.writeDB.ExecContext(ctx, `
+	query := `
 INSERT INTO chat_attachment_leases (session_id, name, created_at_ms, renewed_at_ms)
-VALUES (?, ?, ?, ?)`, string(id), name, at, at); err != nil {
+VALUES (?, ?, ?, ?)`
+	if delivery {
+		query += `
+ON CONFLICT(session_id, name) DO UPDATE SET created_at_ms = excluded.created_at_ms,
+  renewed_at_ms = excluded.renewed_at_ms, released_at_ms = NULL, reclaiming_at_ms = NULL, reclaimed_at_ms = NULL
+WHERE chat_attachment_leases.reclaimed_at_ms IS NOT NULL`
+	}
+	result, err := s.writeDB.ExecContext(ctx, query, string(id), name, at, at)
+	if err != nil {
 		return errors.Errorf("lease chat attachment %s/%s: %w", id, name, err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return ErrChatAttachmentDiscarded
+	}
+	return nil
+}
+
+// ReviveDeliveryAttachment resets a completed tombstone after a retry
+// recreated the file but stopped before recording its lease. Do not insert:
+// a missing row can mean the file already belongs to accepted history.
+func (s *Store) ReviveDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	at := now.UnixMilli()
+	result, err := s.writeDB.ExecContext(ctx, `
+UPDATE chat_attachment_leases SET created_at_ms = ?, renewed_at_ms = ?,
+ released_at_ms = NULL, reclaiming_at_ms = NULL, reclaimed_at_ms = NULL
+WHERE session_id = ? AND name = ? AND reclaimed_at_ms IS NOT NULL`, at, at, string(id), name)
+	if err != nil {
+		return errors.Errorf("revive delivery attachment %s/%s: %w", id, name, err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return ErrChatAttachmentDiscarded
 	}
 	return nil
 }

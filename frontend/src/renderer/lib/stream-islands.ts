@@ -108,3 +108,33 @@ function proseHtml(html: string, emoji: boolean): string {
 
 export const proseIslands = (html: string) => proseHtml(html, true);
 export const headingIslands = (html: string) => proseHtml(html, false);
+
+/** How a table cell wraps: a long run of text breaks anywhere, a short value never does (unless an image is beside it), the rest breaks between words. */
+export function cellWrap(text: string, image = false): "anywhere" | "never" | undefined {
+	if (/\S{16}/.test(text)) return "anywhere";
+	return !image && /^\s*\S{1,12}\s*$/.test(text) ? "never" : undefined;
+}
+
+/** A cell's text as the settled reply counts it: an image has none, a formula is its source. */
+function cellText(html: string): string {
+	let text = "";
+	let drawn = 0;
+	for (const [index, part] of html.split(/(<[^>]*>)/).entries()) {
+		if (index % 2 === 0) text += drawn ? "" : part;
+		else if (drawn) drawn += part.startsWith("</") ? -1 : VOID.test(part) ? 0 : 1;
+		else if (part.startsWith("<br")) text += "\n";
+		else if (part.startsWith(`<span data-words-island="${IMAGE_ISLAND}"`) || part.startsWith("<span data-math=")) {
+			drawn = 1;
+			text += / data-tex="([^"]*)"/.exec(part)?.[1] ?? "";
+		}
+	}
+	return unescapeHtml(text);
+}
+
+export function cellIslands(html: string): string {
+	const wrap = cellWrap(cellText(html), html.includes(`<span data-words-island="${IMAGE_ISLAND}"`));
+	const cell = proseIslands(html);
+	return wrap ? cell.replace(/^<t[dh]/, `$& data-cell-wrap="${wrap}"`) : cell;
+}
+
+export const tableScroller = (html: string) => `<div data-markdown="table-scroller" data-no-swipe-nav="">${html}</div>`;

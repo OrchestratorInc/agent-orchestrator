@@ -64,15 +64,23 @@ import {
 } from "react";
 import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
-import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
+import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
+import { AOMascot } from "../AOMascot";
+import type { DictationStage } from "./useDictation";
+import { isWebLink } from "../../lib/external-link-policy";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { readPullRequestLink } from "../../lib/pull-request-link";
+import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
-import { InlineLinkFavicon, MARKDOWN_LINK_CLASS, useChatBrowserOpen } from "./ChatMarkdown";
+import { BubbleReplies } from "./BubbleReplies";
+import { ComposerLinkProvider, InlineLinkFavicon, MARKDOWN_LINK_CLASS, SessionLabelLink, useChatBrowserOpen } from "./ChatMarkdown";
+import { githubLinkLabel, LINK_CHIP_CLASS, LinkSiteChipContent } from "./LinkSiteChip";
 import { markComposerTyping } from "./chat-entrance";
-import { ComposerChip, ComposerChipPreview } from "./ComposerChip";
+import { LinkedSessionMark } from "./LinkedSession";
+import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, ComposerChipSourcesContext, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
-import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
+import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard } from "./PullRequestLink";
 import {
 	codeRangesInText,
 	continuesComposerUrl,
@@ -143,7 +151,7 @@ export type ComposerEditorHandle = {
 	/** Inserts a file reference chip at the caret (or the end) that sends `wire`. */
 	insertReference(path: string, display: string, wire: string): void;
 	/** Inserts a session or pull request chip at the caret (or the end), as the `@` menu would. */
-	insertChip(reference: ComposerReference): void;
+	insertChip(reference: ComposerReference | ComposerMention): void;
 	/** Types text at the caret (or the end), as if the person had: `@` opens the mention menu. */
 	insertText(text: string): void;
 	/**
@@ -183,9 +191,9 @@ function ComposerImageChip({ path }: { path: string }) {
 			<span
 				data-composer-token="image-pending"
 				contentEditable={false}
-				className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-dashed border-border-strong px-1.5 py-0.5 align-middle text-[0.9em] leading-none text-muted-foreground select-none"
+				className={cn(COMPOSER_CHIP_CLASS, "rounded-sm border border-dashed border-border-strong bg-transparent leading-4.5 text-muted-foreground select-none")}
 			>
-				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0 self-center" />
 				…
 			</span>
 		);
@@ -196,15 +204,15 @@ function ComposerImageChip({ path }: { path: string }) {
 			data-value={path}
 			contentEditable={false}
 			title={image?.name}
-			className="mx-0.5 inline-flex max-w-48 items-center gap-1 rounded-md border border-border-strong bg-interactive-hover py-0.5 pl-0.5 pr-1.5 align-middle text-[0.9em] leading-none text-foreground select-none"
+			className={cn(IMAGE_CHIP_CLASS, !image?.src && "pl-1.5", "max-w-48 select-none")}
 		>
 			{image?.src ? (
-				<img src={image.src} alt="" className="size-4 shrink-0 rounded-sm object-cover" />
+				<img src={image.src} alt="" className={IMAGE_CHIP_THUMB_CLASS} />
 			) : (
-				<ImageIcon aria-hidden="true" className="size-icon-xs shrink-0" />
+				<ImageIcon aria-hidden="true" className="size-icon-sm shrink-0 self-center" />
 			)}
 			{/* Numbered like the sent message will be; the file name stays in the tooltip. */}
-			<span className="-my-[0.15em] truncate py-[0.15em]">
+			<span className="min-w-0 overflow-clip text-ellipsis">
 				{image ? t("chat.image.numbered", { index: index + 1 }) : t("chat.image.untitled")}
 			</span>
 		</span>
@@ -212,13 +220,23 @@ function ComposerImageChip({ path }: { path: string }) {
 }
 
 /**
- * A pasted or typed web link drawn the same way a sent user message draws it:
- * inline site favicon + clickable link with hover preview, or a PR state chip
- * for bare GitHub pull request URLs.
+ * A pasted or typed link drawn the same way a sent user message draws it: a chip
+ * for a pull request, an issue, a commit or a place in the app, and for a web link the site's chip in
+ * a bot's chat, else its favicon and address.
  */
 function ComposerLinkChip({ href }: { href: string }) {
 	const chatBrowserOpen = useChatBrowserOpen();
-	const pullRequest = parsePullRequestLink(href);
+	const siteChip = useContext(BubbleReplies) || githubLinkLabel(href) !== undefined;
+	if (!isWebLink(href)) {
+		return (
+			<span data-composer-token="link" data-value={href} contentEditable={false} className="select-none">
+				<ComposerLinkProvider>
+					<SessionLabelLink href={href} labelText={href}>{href}</SessionLabelLink>
+				</ComposerLinkProvider>
+			</span>
+		);
+	}
+	const pullRequest = readPullRequestLink(href);
 	if (pullRequest) {
 		return (
 			<AppLink
@@ -227,12 +245,13 @@ function ComposerLinkChip({ href }: { href: string }) {
 				data-value={href}
 				contentEditable={false}
 				onBrowserOpen={chatBrowserOpen}
-				hoverPreview={() => <PullRequestHoverCard url={href} onBrowserOpen={chatBrowserOpen} />}
+				title={pullRequest.plain ? undefined : href}
+				hoverPreview={() => <PullRequestHoverCard url={pullRequest.url} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
-				className={cn(PULL_REQUEST_CHIP_CLASS, "mx-0.5 select-none")}
+				className={cn(PULL_REQUEST_CHIP_CLASS, "select-none")}
 			>
-				<PullRequestChipContent href={href} number={pullRequest.number} />
+				<PullRequestChipContent href={pullRequest.url} number={pullRequest.number} />
 			</AppLink>
 		);
 	}
@@ -245,21 +264,28 @@ function ComposerLinkChip({ href }: { href: string }) {
 			onBrowserOpen={chatBrowserOpen}
 			target="_blank"
 			rel="noreferrer noopener"
-			className={cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]")}
+			{...(siteChip
+				? { "data-link-chip": "", title: href, className: cn(LINK_CHIP_CLASS, "select-none") }
+				: { className: cn(MARKDOWN_LINK_CLASS, "[overflow-wrap:anywhere]") })}
 		>
-			<InlineLinkFavicon href={href} />
-			{href}
+			{siteChip ? <LinkSiteChipContent url={href} /> : (
+				<>
+					<InlineLinkFavicon href={href} />
+					{href}
+				</>
+			)}
 		</AppLink>
 	);
 }
 
-type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
+type TokenKind = "skill" | "file" | "image" | "person" | "team" | "bot" | "link" | "session";
 
 export type ComposerTokenValue = string | ComposerMention | ComposerReference | ComposerFeature;
 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
 const IMMEDIATE_SNAPSHOT_TAG = "ao:composer-immediate-snapshot";
+const KEEP_ATTACHMENTS_TAG = "ao:composer-keep-attachments";
 const FLUSH_BEFORE_KEYS = new Set(["Enter", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
 type SerializedComposerTokenNode = Spread<
@@ -274,6 +300,14 @@ type SerializedComposerTokenNode = Spread<
 
 /** Reserves the scrollbar edge so classic scrollbars do not reflow text or push the left edge past the toolbar. */
 const COMPOSER_SCROLL_GUTTER = "chat-composer-scrollbar [scrollbar-gutter:stable]";
+
+const DICTATION_PLACEHOLDERS = {
+	idle: "chat.dictation.placeholder",
+	starting: "chat.dictation.starting",
+	listening: "chat.dictation.placeholder",
+	loading: "chat.dictation.loading",
+	finishing: "chat.dictation.transcribing",
+} as const satisfies Record<DictationStage, string>;
 
 /**
  * One letter of a dictation in progress, kept apart from the draft's own text
@@ -373,9 +407,10 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 	override decorate(): JSX.Element {
 		if (this.__kind === "image") return <ComposerImageChip path={this.__value} />;
 		if (this.__kind === "link") return <ComposerLinkChip href={this.__value} />;
-		if (this.__kind === "person" || this.__kind === "team") {
+		if (this.__kind === "person" || this.__kind === "team" || this.__kind === "bot") {
 			return (
 				<MentionChip
+					look={readMention(this)?.look}
 					className="select-none"
 					contentEditable={false}
 					data-composer-token={this.__kind}
@@ -397,11 +432,23 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 					kind={this.__kind}
 					value={this.__value}
 					label={this.__display}
-					provider={session?.provider}
+					mark={session?.href ? <ComposerSessionMark href={session.href} provider={session.provider} /> : undefined}
 				/>
 			</ComposerChipPreview>
 		);
 	}
+}
+
+function ComposerSessionMark({ href, provider }: { href: string; provider?: string }) {
+	const { sessionHostId, sessionSourceKind } = useContext(ComposerChipSourcesContext);
+	return (
+		<LinkedSessionMark
+			href={href}
+			sourceHostId={sessionHostId}
+			sourceKind={sessionSourceKind}
+			fallback={provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm! shrink-0 self-center" /> : <AOMascot className="size-icon-sm shrink-0 self-center" />}
+		/>
+	);
 }
 
 function $createComposerTokenNode(kind: TokenKind, value: string): ComposerTokenNode {
@@ -452,7 +499,7 @@ function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): Compose
 }
 
 function readMention(node: ComposerTokenNode): ComposerMention | undefined {
-	if (node.__kind !== "person" && node.__kind !== "team") return undefined;
+	if (node.__kind !== "person" && node.__kind !== "team" && node.__kind !== "bot") return undefined;
 	try {
 		const value = JSON.parse(node.__value) as Partial<ComposerMention>;
 		if (value.kind !== node.__kind || typeof value.id !== "string" || typeof value.name !== "string") return undefined;
@@ -484,17 +531,29 @@ function $unchip(node: ComposerTokenNode): void {
  * $chipStandsAlone) is not one: what is sent mentions only what readers see.
  */
 function $mentionChips(): ComposerMention[] {
-	const found: ComposerMention[] = [];
+	const found: Array<{ mention: ComposerMention; before: string }> = [];
+	let text = "";
 	const visit = (node: LexicalNode) => {
-		if (node instanceof ComposerTokenNode) {
-			const mention = readMention(node);
-			if (mention && $chipStandsAlone(node)) found.push(mention);
+		if ($isElementNode(node)) {
+			for (const child of node.getChildren()) visit(child);
 			return;
 		}
-		if ($isElementNode(node)) for (const child of node.getChildren()) visit(child);
+		if (node instanceof ComposerTokenNode) {
+			const mention = readMention(node);
+			if (mention && $chipStandsAlone(node)) found.push({ mention, before: text });
+		}
+		// The restore reads the text after an image from its start, so a name there counts.
+		const image = node instanceof ComposerTokenNode && node.__kind === "image";
+		text += image ? ` ${node.getTextContent()} ` : node.getTextContent();
 	};
-	visit($getRoot());
-	return found;
+	for (const paragraph of $getRoot().getChildren()) {
+		visit(paragraph);
+		text += "\n";
+	}
+	const names = found.map(({ mention }) => mention.name);
+	return found.map(({ mention, before }) => mention.kind === "bot"
+		? { ...mention, at: countMentionText(before, names, mention.name) }
+		: mention);
 }
 
 function $insertComposerReference(path: string, display: string, wire: string): void {
@@ -507,7 +566,7 @@ function $insertComposerReference(path: string, display: string, wire: string): 
 	selection.insertNodes([new ComposerTokenNode("file", path, display, wire), $createTextNode(" ")]);
 }
 
-function $insertComposerChip(reference: ComposerReference): void {
+function $insertComposerChip(reference: ComposerReference | ComposerMention): void {
 	let selection = $getSelection();
 	if (!$isRangeSelection(selection)) {
 		$getRoot().selectEnd();
@@ -937,6 +996,17 @@ function $hasStaleImageTokens(attached: string[]): boolean {
 	return false;
 }
 
+function $imageChipPaths(): Set<string> {
+	const paths = new Set<string>();
+	for (const paragraph of $getRoot().getChildren()) {
+		if (!$isElementNode(paragraph)) continue;
+		for (const child of paragraph.getChildren()) {
+			if (child instanceof ComposerTokenNode && child.__kind === "image" && child.__value) paths.add(child.__value);
+		}
+	}
+	return paths;
+}
+
 function $removeImageTokens(remove: (path: string) => boolean): void {
 	for (const paragraph of $getRoot().getChildren()) {
 		if (!$isElementNode(paragraph)) continue;
@@ -1131,6 +1201,8 @@ function editorSnapshot(): ComposerEditorSnapshot {
 
 function focusEditor(editor: LexicalEditor): void {
 	const root = editor.getRootElement();
+	// An inert field cannot take focus, but its update would still pull the caret out of the one that has it.
+	if (root?.closest("[inert]")) return;
 	const native = getDOMSelectionFromTarget(root);
 	// A native caret move can precede Lexical's queued selectionchange. Adopt it
 	// before focus restores the editor selection, including background clicks.
@@ -1154,6 +1226,7 @@ const EditorBridge = forwardRef<
 		onEmptyChange: (empty: boolean) => void;
 		/** Staged paths of the images attached right now. */
 		attachedImages: () => string[];
+		onImagesRemoved?: (paths: string[]) => void;
 		/** The mentions a restored draft held, made chips again where their text is. */
 		savedMentions: () => readonly ComposerMention[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
@@ -1162,10 +1235,26 @@ const EditorBridge = forwardRef<
 		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | typeof KEEP_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
->(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, trackCaret, flushPendingHandleRef, onComplete, onEnter }, ref) {
+>(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, onImagesRemoved, savedMentions, onChange, trackCaret, flushPendingHandleRef, onComplete, onEnter }, ref) {
 	const [editor] = useLexicalComposerContext();
+	const imagesRemovedRef = useRef(onImagesRemoved);
+	imagesRemovedRef.current = onImagesRemoved;
 	/** The dictated letters, after an empty anchor node. */
-	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; lost?: boolean; original: ReturnType<typeof editor.getEditorState> } | null>(null);
+	const dictation = useRef<{ anchor: NodeKey; keys: NodeKey[]; text: string; lost?: boolean; removedImages?: string[]; original: ReturnType<typeof editor.getEditorState> } | null>(null);
+	useEffect(() => editor.registerMutationListener(ComposerTokenNode, (mutations, { updateTags, prevEditorState }) => {
+		if (!imagesRemovedRef.current || updateTags.has(PROGRAMMATIC_TEXT_UPDATE_TAG) || updateTags.has(KEEP_ATTACHMENTS_TAG)) return;
+		const destroyed = prevEditorState.read(() => [...mutations].flatMap(([key, mutation]) => {
+			const node = mutation === "destroyed" ? $getNodeByKey(key) : null;
+			return node instanceof ComposerTokenNode && node.__kind === "image" && node.__value ? [node.__value] : [];
+		}));
+		if (destroyed.length === 0) return;
+		const kept = editor.getEditorState().read($imageChipPaths);
+		const removed = destroyed.filter((path) => !kept.has(path));
+		if (removed.length === 0) return;
+		const run = dictation.current;
+		if (run) run.removedImages = [...(run.removedImages ?? []), ...removed];
+		else imagesRemovedRef.current(removed);
+	}, { skipInitialization: true }), [editor]);
 	/** TextNodes holding a web URL that stayed plain text only because the caret was inside it. */
 	const pendingLinkNodes = useRef(new Set<NodeKey>());
 	const trackCaretRef = useRef(Boolean(trackCaret));
@@ -1517,6 +1606,7 @@ const EditorBridge = forwardRef<
 			},
 			appendText: (text) => {
 				editor.update(() => {
+					if (document.activeElement !== editor.getRootElement()) $addUpdateTag(SKIP_DOM_SELECTION_TAG);
 					$getRoot().selectEnd();
 					const selection = $getSelection();
 					if ($isRangeSelection(selection)) selection.insertRawText(text);
@@ -1592,7 +1682,7 @@ const EditorBridge = forwardRef<
 				const editable = editor.isEditable();
 				// Reconcile the DOM caret too; read-only updates leave its old position behind.
 				editor.setEditable(true);
-				if (!keep) { editor.setEditorState(run.original); editor.setEditable(editable); flushPendingRef.current(); return; }
+				if (!keep) { editor.setEditorState(run.original, { tag: KEEP_ATTACHMENTS_TAG }); editor.setEditable(editable); flushPendingRef.current(); return; }
 				editor.update(() => {
 					const letters = run.keys.map((key) => $getNodeByKey(key)).filter($isTextNode);
 					const anchor = $getNodeByKey(run.anchor);
@@ -1613,6 +1703,11 @@ const EditorBridge = forwardRef<
 					}
 					for (const node of [anchor, ...letters]) if (node?.isAttached()) node.remove();
 				}, { discrete: true, tag: HISTORY_MERGE_TAG });
+				if (run.removedImages) {
+					const kept = editor.getEditorState().read($imageChipPaths);
+					const gone = run.removedImages.filter((path) => !kept.has(path));
+					if (gone.length > 0) imagesRemovedRef.current?.(gone);
+				}
 				editor.setEditable(editable);
 				flushPendingRef.current();
 			},
@@ -1655,12 +1750,12 @@ const EditorBridge = forwardRef<
 				flushPendingRef.current();
 			},
 			removeImage: (path) => {
-				editor.update(() => $removeImageTokens((candidate) => candidate === path), { discrete: true });
+				editor.update(() => $removeImageTokens((candidate) => candidate === path), { discrete: true, tag: KEEP_ATTACHMENTS_TAG });
 				flushPendingRef.current();
 			},
 			pruneImages: (attached) => {
 				if (!editor.getEditorState().read(() => $hasStaleImageTokens(attached))) return false;
-				editor.update(() => $removeImageTokens((candidate) => !attached.includes(candidate)), { discrete: true });
+				editor.update(() => $removeImageTokens((candidate) => !attached.includes(candidate)), { discrete: true, tag: KEEP_ATTACHMENTS_TAG });
 				flushPendingRef.current();
 				return true;
 			},
@@ -1921,13 +2016,20 @@ function FadingPlaceholder({ text }: { text: string }) {
 		const timer = setTimeout(() => setShown(text), PLACEHOLDER_FADE_MS);
 		return () => clearTimeout(timer);
 	}, [text, shown]);
+	const lead = shown.split(", ")[0];
+	const short = lead && lead !== shown ? lead : undefined;
 	return (
 		<span
 			data-slot="composer-placeholder"
 			className="transition-opacity ease-out motion-reduce:transition-none"
 			style={{ opacity: text === shown ? 1 : 0, transitionDuration: `${PLACEHOLDER_FADE_MS}ms` }}
 		>
-			{shown}
+			{short ? (
+				<>
+					<span data-placeholder-full="">{shown}</span>
+					<span data-placeholder-short="">{short}</span>
+				</>
+			) : shown}
 		</span>
 	);
 }
@@ -1945,8 +2047,7 @@ export const ComposerEditor = memo(forwardRef<
 		concealed?: boolean;
 		/** While dictating, the words arrive on their own: no caret or suggestion, and a placeholder says what is happening. */
 		dictating?: boolean;
-		/** Dictation has stopped listening and the final words are still being worked out. */
-		finishing?: boolean;
+		dictationStage?: DictationStage;
 		label: string;
 		placeholder: string;
 		promptSuggestion?: ComposerPromptSuggestion;
@@ -1954,6 +2055,7 @@ export const ComposerEditor = memo(forwardRef<
 		menuId: string;
 		activeIndex: number;
 		images?: ComposerImage[];
+		onImagesRemoved?: (paths: string[]) => void;
 		/** The mentions a restored draft held; read when text is set, not at render. */
 		savedMentions?: () => readonly ComposerMention[];
 		/** A short box (one line at rest), for a reply rather than a message to the agent. */
@@ -1974,7 +2076,7 @@ export const ComposerEditor = memo(forwardRef<
 		enterSends,
 		concealed,
 		dictating,
-		finishing,
+		dictationStage = "listening",
 		label,
 		placeholder,
 		promptSuggestion,
@@ -1982,6 +2084,7 @@ export const ComposerEditor = memo(forwardRef<
 		menuId,
 		activeIndex,
 		images = EMPTY_COMPOSER_IMAGES,
+		onImagesRemoved,
 		savedMentions,
 		compact = false,
 		trackCaret,
@@ -2028,12 +2131,13 @@ export const ComposerEditor = memo(forwardRef<
 	savedMentionsRef.current = savedMentions;
 	const readSavedMentions = useCallback(() => savedMentionsRef.current?.() ?? [], []);
 	const flushPendingSnapshotRef = useRef<() => void>(() => {});
+	const compositionEndedAtRef = useRef(0);
 
 	const restingHeight = compact ? "min-h-9" : "min-h-14";
 	const composerText = cn("px-[7px] text-body! leading-6", compact ? "py-1" : "pb-1");
 	const placeholderNode = useCallback(
 		() => (
-			<div aria-hidden="true" className={cn(
+			<div aria-hidden="true" data-composer-placeholder="" className={cn(
 				composerText,
 				"text-muted-foreground",
 				suggestion
@@ -2044,19 +2148,20 @@ export const ComposerEditor = memo(forwardRef<
 				{suggestion ? (
 					<span data-testid="prompt-suggestion">{suggestion.text}</span>
 				) : dictating ? (
-					<span>{t(finishing ? "chat.dictation.transcribing" : "chat.dictation.placeholder")}</span>
+					<span>{t(DICTATION_PLACEHOLDERS[dictationStage])}</span>
 				) : (
 					<FadingPlaceholder text={placeholder} />
 				)}
 			</div>
 		),
-		[composerText, dictating, finishing, placeholder, restingHeight, suggestion, t],
+		[composerText, dictating, dictationStage, placeholder, restingHeight, suggestion, t],
 	);
 
 	return (
 		<LexicalComposer initialConfig={initialConfig}>
 			<ComposerImages.Provider value={images}>
-			<div className={cn("relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
+			<div className="composer-field-frame">
+			<div className={cn("composer-field relative", suggestion && cn("max-h-40 overflow-y-auto overscroll-contain", COMPOSER_SCROLL_GUTTER))}>
 				<PlainTextPlugin
 					placeholder={placeholderNode}
 					contentEditable={
@@ -2074,7 +2179,10 @@ export const ComposerEditor = memo(forwardRef<
 							}
 							aria-autocomplete={suggestion ? "both" : "list"}
 							onCompositionStart={() => onCompositionChange(true)}
-							onCompositionEnd={() => onCompositionChange(false)}
+							onCompositionEnd={(event) => {
+								compositionEndedAtRef.current = event.nativeEvent.timeStamp;
+								onCompositionChange(false);
+							}}
 							onBlur={() => {
 								flushPendingSnapshotRef.current();
 								onBlur?.();
@@ -2084,6 +2192,11 @@ export const ComposerEditor = memo(forwardRef<
 								if (FLUSH_BEFORE_KEYS.has(event.key)) flushPendingSnapshotRef.current();
 							}}
 							onKeyDown={(event) => {
+								// IBus Hangul ends the composition first, then delivers the Escape that ended it as a plain key.
+								if (event.key === "Escape" && (event.nativeEvent.isComposing || event.keyCode === 229 || event.nativeEvent.timeStamp <= compositionEndedAtRef.current)) {
+									event.stopPropagation();
+									return;
+								}
 								if (!event.metaKey && !event.ctrlKey && !event.altKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete")) {
 									markComposerTyping();
 								}
@@ -2121,6 +2234,7 @@ export const ComposerEditor = memo(forwardRef<
 					onDismissSuggestion={dismissSuggestion}
 					onEmptyChange={setEmpty}
 					attachedImages={attachedImages}
+					onImagesRemoved={onImagesRemoved}
 					savedMentions={readSavedMentions}
 					trackCaret={trackCaret}
 					flushPendingHandleRef={flushPendingSnapshotRef}
@@ -2128,6 +2242,7 @@ export const ComposerEditor = memo(forwardRef<
 					onComplete={onComplete}
 					onEnter={onEnter}
 				/>
+			</div>
 			</div>
 			</ComposerImages.Provider>
 		</LexicalComposer>

@@ -5,9 +5,10 @@ import { apiClient, apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { CloudCpClient, CloudCpProject } from "../lib/cloud-cp";
 import { clientForHost } from "../lib/host-clients";
-import { LOCAL_HOST, refKey } from "../lib/hosts";
+import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
 import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import {
@@ -32,14 +33,27 @@ import {
 /** How long the error toast for a failed removal stays, so there is time to press Retry. */
 export const PROJECT_REMOVE_ERROR_TOAST_MS = 12_000;
 
+function removalToastKey(projectId: string, hostId?: string, cloud = false) {
+	return `project-remove:${cloud ? `@cloud:${projectId}` : refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}`;
+}
+
+export function resetRemovalForAddedProject(projectId: string, hostId?: string) {
+	clearOptimisticProjectRemoval(projectId, hostId);
+	const { globalToasts, dismissGlobalToast } = useUiStore.getState();
+	const key = removalToastKey(projectId, hostId);
+	const stale = globalToasts.find((toast) => toast.dedupeKey === key);
+	if (stale) dismissGlobalToast(stale.nonce);
+}
+
 type RemoveTarget = {
 	workspace: WorkspaceSummary;
 	cloud: boolean;
 	/** The list the project lives in: the local daemon's or its host's. */
 	cacheKey: readonly unknown[];
+	sharedKey: readonly unknown[];
 };
 
-type CloudContext = { client: CloudCpClient; orgId?: string };
+type CloudContext = { client: CloudCpClient; orgId?: string; baseUrl: string; userId: string };
 
 const telemetryContext = (projectId: string) => ({
 	source: "project-remove",
@@ -72,13 +86,13 @@ function reinsert<T extends { id: string }>(current: T[] | undefined, item: T, i
 }
 
 /** Whether the lists the server last returned still have the project. */
-function serverStillLists(queryClient: QueryClient, { workspace, cloud, cacheKey }: RemoveTarget): boolean {
+function serverStillLists(queryClient: QueryClient, { workspace, cloud, cacheKey, sharedKey }: RemoveTarget): boolean {
 	if (cloud) {
 		// A project shared with the user is listed apart from the ones they own.
 		const listed = (lists: Array<[unknown, Array<{ id: string }> | undefined]>) =>
 			lists.some(([, projects]) => projects?.some((project) => project.id === workspace.id) === true);
 		return listed(queryClient.getQueriesData<CloudCpProject[]>({ queryKey: cloudProjectsQueryKey })) ||
-			listed(queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedCloudWorkspacesQueryKey }));
+			listed(queryClient.getQueriesData<WorkspaceSummary[]>({ queryKey: sharedKey, exact: true }));
 	}
 	if (workspace.hostId) {
 		const raw = queryClient.getQueryData<Array<{ id: string }>>(remoteProjectsQueryKey(workspace.hostId));
@@ -92,14 +106,14 @@ function serverStillLists(queryClient: QueryClient, { workspace, cloud, cacheKey
  * when one of them could not be read. Session lists refresh beside them, and
  * their failure does not make a removed project look present.
  */
-async function refetchLists(queryClient: QueryClient, { cloud, workspace, cacheKey }: RemoveTarget): Promise<boolean> {
+async function refetchLists(queryClient: QueryClient, { cloud, workspace, cacheKey, sharedKey }: RemoveTarget): Promise<boolean> {
 	const refresh = (queryKey: readonly unknown[], exact = false) => void queryClient.refetchQueries({ queryKey, exact });
 	const read = (queryKey: readonly unknown[], exact = false) =>
 		queryClient.refetchQueries({ queryKey, exact }, { throwOnError: true });
 	try {
 		if (cloud) {
 			refresh(cloudSessionsQueryKey);
-			await Promise.all([read(cloudProjectsQueryKey), read(sharedCloudWorkspacesQueryKey)]);
+			await Promise.all([read(cloudProjectsQueryKey), read(sharedKey, true)]);
 		} else if (workspace.hostId) {
 			// The host's combined list and its sessions come after its project list.
 			refresh(remoteSessionsQueryKey(workspace.hostId), true);
@@ -164,15 +178,24 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			workspace,
 			cloud: isCloud,
 			cacheKey: hostId ? remoteWorkspaceQueryKey(hostId) : workspaceQueryKey,
+			sharedKey: [...sharedCloudWorkspacesQueryKey, cloud.baseUrl, cloud.userId],
 		};
-		const toastKey = `project-remove:${isCloud ? `@cloud:${projectId}` : refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}`;
-		const showFailure = (message: string) => showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name }), message, {
-			tone: "error",
-			dismissible: true,
-			durationMs: PROJECT_REMOVE_ERROR_TOAST_MS,
-			dedupeKey: toastKey,
-			action: { label: t("shell.removeProjectRetry"), run: () => remove(projectId, hostId, isCloud) },
-		});
+		const toastKey = removalToastKey(projectId, hostId, isCloud);
+		const cachedProject = () => queryClient.getQueryData<WorkspaceSummary[]>(target.cacheKey)?.find((row) => row.id === projectId);
+		const showFailure = (message: string) => {
+			const restored = isCloud ? undefined : cachedProject();
+			const retry = () => {
+				if (!isCloud && (!restored || cachedProject() !== restored || restored.path !== workspace.path)) return;
+				remove(projectId, hostId, isCloud);
+			};
+			showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name }), message, {
+				tone: "error",
+				dismissible: true,
+				durationMs: PROJECT_REMOVE_ERROR_TOAST_MS,
+				dedupeKey: toastKey,
+				action: { label: t("shell.removeProjectRetry"), run: retry },
+			});
+		};
 		if (!hostId) {
 			void addRendererExceptionStep("Project removal requested", telemetryContext(projectId));
 		}
@@ -213,7 +236,8 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 		}
 		showGlobalToast(isCloud ? t("shell.cloudProjectDeleted", { name }) : t("shell.projectRemoved", { name }), undefined, { tone: "success", dedupeKey: toastKey });
 
-		const unpin = () => {
+		const clearSidebarPreferences = () => {
+			useSidebarViewStore.getState().setWorkersExpanded(sessionUiKey(projectId, hostId), undefined);
 			// Project ids come from the folder name, so a stale pin would come back
 			// if the same folder is added again. Remote rows are not pinnable.
 			if (!hostId) useSidebarOrderStore.getState().setProjectPinned(projectId, false);
@@ -236,7 +260,7 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 			const read = await refetchLists(queryClient, target);
 			if (read && !serverStillLists(queryClient, target)) {
 				refreshKept();
-				unpin();
+				clearSidebarPreferences();
 				return;
 			}
 			if (snapshot) {
@@ -257,7 +281,7 @@ export function useRemoveProject({ findWorkspace, isViewing, cloud }: {
 		// next poll, so their rows say Paused at once.
 		if (isCloud) void queryClient.invalidateQueries({ queryKey: cloudAutomationsQueryKey });
 		refreshKept();
-		unpin();
+		clearSidebarPreferences();
 		const read = await refetchLists(queryClient, target);
 		// A cloud archive finishes after the request returns and its ids are never
 		// reused, so its tombstone stays. A local or remote one ends once a read

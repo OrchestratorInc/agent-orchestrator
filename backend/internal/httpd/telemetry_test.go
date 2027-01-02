@@ -13,6 +13,7 @@ import (
 
 	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type telemetryRoundTripper func(*http.Request) (*http.Response, error)
@@ -442,11 +443,11 @@ func TestSessionStatesRoutes(t *testing.T) {
 	r := chi.NewRouter()
 	mountSessionStates(r, func(context.Context) map[string]any { return map[string]any{"workers_live": 1} }, func(_ context.Context, method string, hidden bool) {
 		quitMethod, quitHidden = method, hidden
-	})
+	}, func(context.Context) (domain.OrchestratorMode, error) { return domain.OrchestratorModeV2, nil })
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/internal/telemetry/session-states", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"workers_live":1`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"workers_live":1`) || !strings.Contains(rec.Body.String(), `"orchestrator_mode":"v2"`) {
 		t.Fatalf("counts = %d %s", rec.Code, rec.Body.String())
 	}
 

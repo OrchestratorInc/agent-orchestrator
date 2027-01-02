@@ -7,6 +7,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionfork"
 )
 
 // roleFillingStore adds the optional role-agent filler to fakeStore.
@@ -260,6 +261,69 @@ func TestFillMissingRoleAgentsAllowsSavedAccountWhenComputerLoginUnauthorized(t 
 	got := svc.fillMissingRoleAgents(context.Background(), st.projects["mer"])
 	if got.Config.Worker.Harness != domain.HarnessCodex || got.Config.Orchestrator.Harness != domain.HarnessCodex {
 		t.Fatalf("roles = worker %q orchestrator %q, want codex when using saved account", got.Config.Worker.Harness, got.Config.Orchestrator.Harness)
+	}
+}
+
+func TestSpawnStartsSavedOpenCodeOnVersion2WhenBothAreInstalled(t *testing.T) {
+	installed := func(id string) domain.AgentReadinessSnapshot {
+		return domain.AgentReadinessSnapshot{ID: id, Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationInstalled}}
+	}
+	run := domain.AutomationRunID("run-1")
+	for _, tc := range []struct {
+		name string
+		cfg  ports.SpawnConfig
+		want domain.AgentHarness
+	}{
+		{"saved project agent", ports.SpawnConfig{}, domain.HarnessOpenCodeV2},
+		{"saved automation agent", ports.SpawnConfig{Harness: domain.HarnessOpenCode, AutomationRunID: &run}, domain.HarnessOpenCodeV2},
+		{"named version", ports.SpawnConfig{Harness: domain.HarnessOpenCode}, domain.HarnessOpenCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessOpenCode}}}
+			fc := &fakeCommander{}
+			svc := &Service{manager: fc, store: st, agentReadiness: &perAgentReadiness{snapshots: map[string]domain.AgentReadinessSnapshot{
+				"opencode": installed("opencode"), "opencode-v2": installed("opencode-v2"),
+			}}}
+			tc.cfg.ProjectID, tc.cfg.Kind = "mer", domain.KindWorker
+			if _, _, _, err := svc.Spawn(context.Background(), tc.cfg); err != nil {
+				t.Fatal(err)
+			}
+			if fc.spawnedCfg.Harness != tc.want {
+				t.Fatalf("spawned on %q, want %q", fc.spawnedCfg.Harness, tc.want)
+			}
+		})
+	}
+}
+
+func TestSpawnRefusesNativeForkOfOpenCode1ChatNotYetOnVersion2(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fork    ports.SpawnFork
+		refused bool
+	}{
+		{"native fork", ports.SpawnFork{PrepareChat: func(context.Context, ports.ForkTarget) (string, error) { return "", nil }}, true},
+		{"text handoff", ports.SpawnFork{Handoff: func(context.Context, ports.ForkTarget) (string, error) { return "", nil }}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+			fc := &fakeCommander{}
+			svc := &Service{manager: fc, store: st, agentReadiness: &perAgentReadiness{snapshots: map[string]domain.AgentReadinessSnapshot{
+				"opencode": {ID: "opencode-v2", Installation: domain.AgentInstallationObservation{State: domain.AgentInstallationInstalled}},
+			}}}
+			_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessOpenCode, Fork: &tc.fork})
+			if !tc.refused {
+				if err != nil || fc.spawnedCfg.Harness != domain.HarnessOpenCodeV2 {
+					t.Fatalf("spawned on %q, err = %v", fc.spawnedCfg.Harness, err)
+				}
+				return
+			}
+			var refusal *sessionfork.Refusal
+			if !errors.As(err, &refusal) || refusal.Message != "Resume this session to fork it." || fc.spawned {
+				t.Fatalf("err = %v, spawned = %v", err, fc.spawned)
+			}
+		})
 	}
 }
 

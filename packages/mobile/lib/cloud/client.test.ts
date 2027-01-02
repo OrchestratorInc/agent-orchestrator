@@ -45,6 +45,26 @@ describe("cloud client", () => {
 		expect(calls[0].init.body).toBeUndefined();
 	});
 
+	it("reuses only the exact session page that the server revalidates and propagates lost access", async () => {
+		const original = { items: [{ id: "a" }], page: { hasMore: true, nextCursor: "second" } };
+		const tag = 'W/"sessions-first"';
+		let status = 200;
+		const { client, calls, onForbidden } = harness(() => status === 200
+			? new Response(JSON.stringify(original), { headers: { ETag: tag } })
+			: new Response(null, { status }));
+		const previous = await client.listSessions("org");
+		status = 304;
+		expect(await client.listSessions("org", { previous })).toBe(previous);
+		expect(new Headers(calls[1].init.headers).get("If-None-Match")).toBe(tag);
+		await expect(client.listSessions("org", { previous, cursor: "second" })).rejects.toMatchObject({ status: 304 });
+		await expect(client.listSessions("other", { previous })).rejects.toMatchObject({ status: 304 });
+		await expect(client.listSessions("org", { previous: { ...previous } })).rejects.toMatchObject({ status: 304 });
+		for (const call of calls.slice(2)) expect(new Headers(call.init.headers).has("If-None-Match")).toBe(false);
+		status = 403;
+		await expect(client.listSessions("org", { previous })).rejects.toMatchObject({ status: 403 });
+		expect(onForbidden).toHaveBeenCalledWith(calls.at(-1)?.url);
+	});
+
 	it("reads what was shared with the person on the desktop's routes", async () => {
 		const { client, calls } = harness(() => ok({ shared: [], sessions: [] }));
 		await client.listSharedProjects();

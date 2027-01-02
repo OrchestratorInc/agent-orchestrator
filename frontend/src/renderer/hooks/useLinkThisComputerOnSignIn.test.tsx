@@ -70,7 +70,7 @@ test("signing in links a computer Connect Mobile already serves", async () => {
 	expect(linkThisComputer).not.toHaveBeenCalled();
 	fake.signedIn = true;
 	rerender();
-	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: undefined, signal: expect.any(AbortSignal) }));
+	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: false, url: undefined, signal: expect.any(AbortSignal) }));
 	// The connector is asked again once the listing landed, so it moves at once.
 	await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/mobile/remote-access"));
 	rerender();
@@ -82,14 +82,14 @@ test("an AO Cloud without fixed addresses lists it at the tunnel's address", asy
 	vi.mocked(linkThisComputer).mockResolvedValueOnce({ hostId: "", added: false });
 	fake.signedIn = true;
 	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
-	await waitFor(() => expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: "https://quick.trycloudflare.com:443", signal: expect.any(AbortSignal) }));
+	await waitFor(() => expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: false, url: "https://quick.trycloudflare.com:443", signal: expect.any(AbortSignal) }));
 });
 
 test("an account with no fixed address left lists it at the tunnel's address", async () => {
 	vi.mocked(linkThisComputer).mockRejectedValueOnce(new AccountHostSyncError("AO Cloud host sync failed (409).", 409));
 	fake.signedIn = true;
 	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
-	await waitFor(() => expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: "https://quick.trycloudflare.com:443", signal: expect.any(AbortSignal) }));
+	await waitFor(() => expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: false, url: "https://quick.trycloudflare.com:443", signal: expect.any(AbortSignal) }));
 });
 
 test("a computer an account already holds is left alone", async () => {
@@ -183,13 +183,20 @@ test("a computer reached only through Tailscale is taken back at its tailnet add
 	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: true, url: "https://this.tail1.ts.net", signal: expect.any(AbortSignal) }));
 });
 
-test("a computer reached only through Tailscale is not linked on sign-in when no account holds it", async () => {
-	// Only a reclaim lists a Tailscale-only computer by itself; a first link stays with Allow access.
+test("signing back in links a computer reached only through Tailscale only when the account still lists it", async () => {
 	Object.assign(fake.status, { noPublicTunnel: true, useTailscale: true, tailnetUrl: "https://this.tail1.ts.net" });
+	vi.mocked(linkThisComputer).mockResolvedValue({ hostId: "", added: false });
 	fake.signedIn = true;
 	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
-	await new Promise((resolve) => setTimeout(resolve, 20));
-	expect(linkThisComputer).not.toHaveBeenCalled();
+	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: true, url: "https://this.tail1.ts.net", signal: expect.any(AbortSignal) }));
+	expect(apiClient.POST).not.toHaveBeenCalled();
+});
+
+test("signing back in after a sign-out moves a computer the account still lists to its fixed address", async () => {
+	vi.mocked(linkThisComputer).mockResolvedValue({ hostId: "h_this", added: false });
+	fake.signedIn = true;
+	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
+	await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/mobile/remote-access"));
 });
 
 test("a computer without remote access is not linked", async () => {
@@ -216,7 +223,7 @@ test("a status read that fails before the daemon is ready is retried", async () 
 	await vi.advanceTimersByTimeAsync(0);
 	expect(linkThisComputer).not.toHaveBeenCalled();
 	await vi.advanceTimersByTimeAsync(30_000);
-	expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: undefined, signal: expect.any(AbortSignal) });
+	expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: false, url: undefined, signal: expect.any(AbortSignal) });
 });
 
 test("remote access turned on after signing in is picked up", async () => {
@@ -228,7 +235,7 @@ test("remote access turned on after signing in is picked up", async () => {
 	expect(linkThisComputer).not.toHaveBeenCalled();
 	Object.assign(fake.status, { enabled: true });
 	await vi.advanceTimersByTimeAsync(30_000);
-	expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: undefined, signal: expect.any(AbortSignal) });
+	expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifListed: false, url: undefined, signal: expect.any(AbortSignal) });
 });
 
 test("a failed link attempt is retried even if accountLinked became true", async () => {

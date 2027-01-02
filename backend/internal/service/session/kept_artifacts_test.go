@@ -50,6 +50,10 @@ func (d dirEmptier) DeleteSession(_ context.Context, id domain.SessionID) error 
 	return nil
 }
 
+func (dirEmptier) DeleteFiles(context.Context, domain.SessionRecord, map[string]domain.CountedArtifact) ([]string, error) {
+	return nil, errors.New("dirEmptier only empties whole directories")
+}
+
 type keptFixture struct {
 	svc     *Service
 	store   *sqlitestore.Store
@@ -229,6 +233,68 @@ func TestDeleteExpiredKeepsArtifactsOfTheSessionsItDeletes(t *testing.T) {
 	sets, err := f.svc.ListKeptArtifacts(ctx)
 	if err != nil || len(sets) != 1 || sets[0].SessionID != withFiles {
 		t.Fatalf("kept sets = %+v, %v; want %s's", sets, err, withFiles)
+	}
+}
+
+// The archive keeps files it does not count, so expiry must not take them later.
+func TestDeleteExpiredKeepsSessionsWithOnlyUnlistedFiles(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	repo := f.archivedSession(t, "Repo")
+	metadata := f.archivedSession(t, "Metadata")
+	head := filepath.Join(sessionartifacts.Dir(f.dataDir, repo), "App.app", ".git", "HEAD")
+	for _, path := range []string{head, filepath.Join(sessionartifacts.Dir(f.dataDir, metadata), ".DS_Store")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
+
+	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
+		t.Fatalf("DeleteExpired: %v", err)
+	}
+	if _, err := os.Stat(head); err != nil {
+		t.Errorf("unlisted file gone: %v", err)
+	}
+	if _, found, _ := f.store.GetSession(ctx, repo); !found {
+		t.Error("session with unlisted files was deleted")
+	}
+	if _, found, _ := f.store.GetSession(ctx, metadata); found {
+		t.Error("session with only OS metadata was not deleted")
+	}
+}
+
+// Saved versions stay with a session until the files an interrupted archive set
+// aside are recovered, and only with that session.
+func TestDeleteExpiredKeepsSessionsWithPendingFiles(t *testing.T) {
+	ctx := context.Background()
+	f := newKeptFixture(t)
+	interrupted := f.archivedSession(t, "Interrupted")
+	partly := f.archivedSession(t, "Partly", "left.md")
+	other := f.archivedSession(t, "Other")
+	for _, name := range []string{string(interrupted) + "-1798453259050724936", string(partly) + "-1798453259050724936", string(other) + "-2-1798453259050724936"} {
+		if err := os.MkdirAll(filepath.Join(f.dataDir, sessionartifacts.PendingDir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
+
+	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
+		t.Fatalf("DeleteExpired: %v", err)
+	}
+	for _, id := range []domain.SessionID{interrupted, partly} {
+		if _, found, _ := f.store.GetSession(ctx, id); !found {
+			t.Errorf("session %s with pending files was deleted", id)
+		}
+		if _, err := os.Stat(filepath.Join(sessionartifacts.Dir(f.dataDir, id), sessionartifacts.VersionsDir, "blobs", "ab", "abc")); err != nil {
+			t.Errorf("saved version of %s gone: %v", id, err)
+		}
+	}
+	if _, found, _ := f.store.GetSession(ctx, other); found {
+		t.Error("session without pending files was not deleted")
 	}
 }
 

@@ -50,6 +50,33 @@ describe("PDF artifact find", () => {
 		await waitFor(() => expect((CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value?.startOffset).toBe(11));
 		expect(pdf.getPage).toHaveBeenCalledTimes(3);
 	});
+	it("folds fullwidth document text for regular-width queries", async () => {
+		render(<ArtifactFindScope identity="fullwidth-text"><Pdf pdf={fakePdf(["ＸＲ１０７ａｂｃ９"])} texts={["ＸＲ１０７ａｂｃ９"]} /></ArtifactFindScope>);
+		await search("XR107abc9"); await screen.findByText("1/1");
+		await waitFor(() => {
+			const range = (CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value;
+			expect(range?.toString()).toBe("ＸＲ１０７ａｂｃ９");
+			expect(range?.startOffset).toBe(0);
+			expect(range?.endOffset).toBe(9);
+		});
+	});
+	it("folds fullwidth queries for regular-width document text", async () => {
+		render(<ArtifactFindScope identity="fullwidth-query"><Pdf pdf={fakePdf(["XR107abc9"])} texts={["XR107abc9"]} /></ArtifactFindScope>);
+		await search("ＸＲ１０７ａｂｃ９"); await screen.findByText("1/1");
+		await waitFor(() => {
+			const range = (CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value;
+			expect(range?.toString()).toBe("XR107abc9");
+			expect(range?.startOffset).toBe(0);
+			expect(range?.endOffset).toBe(9);
+		});
+	});
+	it("keeps ligatures searchable and superscript digits distinct", async () => {
+		render(<ArtifactFindScope identity="folding-boundaries"><Pdf pdf={fakePdf(["oﬃce", "10²"])} texts={["oﬃce", "10²"]} /></ArtifactFindScope>);
+		const input = await search("office"); await screen.findByText("1/1");
+		await waitFor(() => expect((CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value?.toString()).toBe("oﬃce"));
+		fireEvent.change(input, { target: { value: "102" } });
+		await screen.findByText("No results");
+	});
 	it("distinguishes scanned documents from a text search with no matches", async () => {
 		render(<ArtifactFindScope identity="scan"><Pdf pdf={fakePdf(["", ""])} texts={["", ""]} /></ArtifactFindScope>);
 		await search("needle"); await screen.findByText(/no searchable text/);

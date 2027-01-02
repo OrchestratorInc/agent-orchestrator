@@ -1,4 +1,4 @@
-import { CREDITS_REQUIRED_CODE, creditsRequiredMessage } from "./plan";
+import { CREDITS_REQUIRED_CODE, creditsRequiredMessage, OWN_CODER_PLAN_MESSAGE } from "./plan";
 
 /**
  * A failed Orchestrator Cloud request. `status` is 0 when the control plane was never
@@ -60,6 +60,7 @@ export function isPlanRefusal(error: unknown): error is CloudError {
 /** A plan refusal's sentence: Cloud's own, except where it asks for a purchase the phone doesn't offer. */
 export function planRefusalMessage(error: CloudError): string {
 	if (error.code === CREDITS_REQUIRED_CODE) return creditsRequiredMessage(error.details?.usage);
+	if (error.code === "PLAN_REQUIRED" && error.details?.reason === "own_coder") return OWN_CODER_PLAN_MESSAGE;
 	return error.message;
 }
 

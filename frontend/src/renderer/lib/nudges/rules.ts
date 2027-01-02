@@ -6,7 +6,8 @@
  * the person turned tips off) is the ledger's (ledger.ts).
  */
 
-import type { CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../cloud-cp/types";
+import type { CloudCpBillingSummary, CloudCpPlanOffer } from "../cloud-cp/types";
+import { runningSlots, usageLimitReached, windowApplies } from "../plan-usage";
 import type { NudgesConfig } from "./config";
 
 
@@ -56,7 +57,6 @@ export interface AgentSwitchNudge {
 }
 
 export type Nudge = NearLimitNudge | UpgradeNudge | TryCloudNudge | AgentSwitchNudge;
-export type NudgeKind = Nudge["kind"];
 
 /** The plan the org pays for, or "free" (also while on the free first hour). */
 export function currentPlan(summary: CloudCpBillingSummary): string {
@@ -77,11 +77,6 @@ export function paysSelfServe(summary: CloudCpBillingSummary | undefined): summa
 /** The subscription is in trouble or ending: Settings already says what to do, so nothing promotes. */
 function settling(summary: CloudCpBillingSummary): boolean {
 	return summary.subscriptionStatus === "past_due" || summary.subscriptionStatus === "unpaid" || Boolean(summary.cancelAt);
-}
-
-function runningSlots(limits: CloudCpPlanLimits | undefined): number {
-	if (!limits) return 0;
-	return limits.maxRunningSandboxes && limits.maxRunningSandboxes > 0 ? limits.maxRunningSandboxes : limits.maxActiveSandboxes;
 }
 
 function future(iso: string | undefined, now: number): boolean {
@@ -112,7 +107,7 @@ export function nearLimitNudge(summary: CloudCpBillingSummary | undefined, confi
 	const windowHours = usage.windowHours || summary.limits?.windowHours || 0;
 	const onCredits = runsOnCredits(summary);
 	const candidates = [
-		{ scope: "window" as const, used: usage.windowUsedMinutes, limit: usage.windowLimitMinutes, resetsAt: usage.windowResetsAt },
+		...(windowApplies(usage) ? [{ scope: "window" as const, used: usage.windowUsedMinutes, limit: usage.windowLimitMinutes, resetsAt: usage.windowResetsAt }] : []),
 		{ scope: "week" as const, used: usage.weeklyUsedMinutes, limit: usage.weeklyLimitMinutes, resetsAt: usage.weeklyResetsAt },
 	].flatMap((window) => {
 		if (!(window.limit > 0) || !Number.isFinite(window.used) || !future(window.resetsAt, now)) return [];
@@ -168,6 +163,18 @@ export function planPausedNudge(
 }
 
 /**
+ * The pause as the plan's limits read: a plan whose usage window is no limit
+ * of its own (windowApplies) is only ever stopped by its week, also when the
+ * control plane names the window because both ran out together. Once the week
+ * has room again, the pause keeps its own reset time.
+ */
+export function shownPlanPause<P extends { scope: NearLimitScope; resetsAt?: string }>(pause: P, summary: CloudCpBillingSummary | undefined): P {
+	const usage = summary?.usage;
+	if (pause.scope !== "window" || !usage || windowApplies(usage)) return pause;
+	return { ...pause, scope: "week", resetsAt: (usageLimitReached(usage) ? usage.weeklyResetsAt : undefined) ?? pause.resetsAt };
+}
+
+/**
  * A window's reset time as its warning's id names it: to the minute, so the
  * same window read again (another rendering of the time) keeps its id and a
  * dismissal holds.
@@ -192,8 +199,8 @@ export function planGain(summary: CloudCpBillingSummary, next: CloudCpPlanOffer)
 	const from = current?.weeklySessionHours ?? 0;
 	const to = next.limits?.weeklySessionHours ?? 0;
 	if (from > 0 && to > from) gain.hoursFactor = Math.round((to / from) * 10) / 10;
-	const agents = runningSlots(next.limits);
-	if (agents > runningSlots(current)) gain.agents = agents;
+	const agents = next.limits ? runningSlots(next.limits) : 0;
+	if (agents > (current ? runningSlots(current) : 0)) gain.agents = agents;
 	return gain;
 }
 

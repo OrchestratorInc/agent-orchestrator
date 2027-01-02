@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import * as Application from "expo-application";
 import * as Clipboard from "expo-clipboard";
 import * as Device from "expo-device";
@@ -32,8 +33,10 @@ import { MachineRow, machineStatusTone } from "../../lib/MachineRow";
 import { canRepairWithQr } from "../../lib/machineRecovery";
 import { machineRouteParams } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
-import { getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
-import { describePushToggle, describeRegisterFailure, type PushStatus } from "../../lib/pushStatus";
+import { markOrchestratorIntroSeen } from "../../lib/orchestrator/intro";
+import { setOrchestratorV2, useOrchestratorV2 } from "../../lib/orchestrator/v2Setting";
+import { expoPushToken, getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
+import { describePushToggle, describeRegisterFailure, hasServer, notificationsRowKind, type PushStatus } from "../../lib/pushStatus";
 import {
 	SettingsAccountRow,
 	SettingsButtonRow,
@@ -46,7 +49,6 @@ import {
 	type SettingsOption,
 	type SettingsTone,
 } from "../../lib/SettingsForm";
-import { Spinner } from "../../lib/Spinner";
 import { StackRootBack } from "../../lib/StackRootBack";
 import { tunnelMayHaveRotated } from "../../lib/staleTunnel";
 import { useApp } from "../../lib/store";
@@ -70,6 +72,9 @@ import { reloadIntoUpdate } from "../../lib/updateResumeStore";
 import { useToast } from "../../lib/useToast";
 import { VERSION_FLOOR } from "../../lib/versionFloor";
 import { getThemeDefinition } from "../../../shared/theme/palettes";
+
+/** Orchestrator Cloud as what push registers with, for an account with no machine paired. */
+const CLOUD_PUSH_TARGET = { host: CLOUD_HOST_ID };
 
 /** The account's photo, the size of a two-line row's leading image. */
 const ACCOUNT_AVATAR_SIZE = 36;
@@ -197,7 +202,7 @@ export default function SettingsScreen() {
 		return (
 			<View style={[styles.center, { backgroundColor: t.bgBase }]}>
 				<StackRootBack />
-				<Spinner size="large" accessibilityLabel="Loading settings" />
+				<LoadingState label="Loading settings" />
 			</View>
 		);
 	}
@@ -326,6 +331,8 @@ export default function SettingsScreen() {
 				<SettingsSection title="Preferences">
 					<AppearanceRow />
 					<ColorThemeRow />
+					<OrchestratorV2Row toast={toast.show} />
+					<DictationRow />
 					{notificationsRow}
 					<ExperimentalRow />
 				</SettingsSection>
@@ -413,6 +420,41 @@ function ColorThemeRow() {
 	);
 }
 
+/** Turning it on asks first, in the same sheet as the one-time offer; the switch stays off until then. */
+function OrchestratorV2Row({ toast }: { toast: ToastController["show"] }) {
+	const router = useRouter();
+	const on = useOrchestratorV2();
+	return (
+		<SettingsToggleRow
+			icon="chat"
+			label="Orchestrator V2"
+			value={on}
+			onValueChange={(next) => {
+				haptics.select();
+				if (next) {
+					markOrchestratorIntroSeen();
+					router.push("/sheets/orchestrator-intro?from=settings");
+				} else {
+					setOrchestratorV2(false).catch(() => toast("Couldn’t turn off Orchestrator V2. Try again."));
+				}
+			}}
+			testID="settings-orchestrator-v2"
+		/>
+	);
+}
+
+function DictationRow() {
+	const router = useRouter();
+	return (
+		<SettingsLinkRow
+			icon="notPublished"
+			label="Dictation"
+			onPress={() => router.push("/settings/dictation")}
+			testID="settings-dictation"
+		/>
+	);
+}
+
 /**
  * The row that opens Settings › Experimental. Everyone sees it; nothing
  * experimental runs until they turn the master switch on there.
@@ -438,7 +480,13 @@ function ExperimentalRow() {
  * and the row above it lost its rounded bottom corners.
  */
 function useNotificationsRow(): ReactElement | null {
+	const router = useRouter();
 	const { config, connection } = useApp();
+	const accountState = useAccountState();
+	const cloud = useCloud();
+	const signedInToCloud = (accountState.kind === "signed-in" || accountState.kind === "refreshing") && cloud.status !== "signed-out";
+	// Signed in with no machine paired: Orchestrator Cloud is all this phone hears from.
+	const cloudOnly = signedInToCloud && !hasServer(config);
 	const [snapshot, setSnapshot] = useState<{ config: ServerConfig | null; status: PushStatus } | null>(null);
 	const status = snapshot?.config === config ? snapshot.status : null;
 	const refreshId = useRef(0);
@@ -453,7 +501,9 @@ function useNotificationsRow(): ReactElement | null {
 
 	useFocusEffect(useCallback(() => refresh(), [refresh]));
 	useEffect(() => refresh(), [connection, refresh]);
-	const toggle = describePushToggle(status, config);
+	// Signed in to Cloud alone, the switch is about this phone's permission:
+	// Cloud registers it on its own once notifications are allowed.
+	const toggle = describePushToggle(status, cloudOnly ? CLOUD_PUSH_TARGET : config);
 
 	async function onToggle(next: boolean) {
 		if (toggle.blocked) {
@@ -469,9 +519,20 @@ function useNotificationsRow(): ReactElement | null {
 			if (!next) {
 				await unregisterFromPush(config);
 				haptics.tap();
+			} else if (cloudOnly) {
+				// Allowed is what counts: Cloud registers the phone, and tries again
+				// if the token could not be minted this time.
+				const minted = await expoPushToken({ ask: true });
+				registered = "token" in minted || minted.reason === "token-failed";
+				if (registered) {
+					haptics.success();
+					void cloud.refresh();
+				} else haptics.error();
 			} else if (config) {
 				const result = await registerForPush(config, { ask: true });
 				registered = result.ok;
+				// Allowed just now: Cloud registers the phone too, machine or not.
+				if (signedInToCloud) void cloud.refresh();
 				if (result.ok) haptics.success();
 				else {
 					haptics.error();
@@ -489,10 +550,12 @@ function useNotificationsRow(): ReactElement | null {
 	}
 
 	// Notifications are on by default (PushManager registers as soon as the
-	// system allows it), so the row only shows when they are off and can be
-	// turned on here; one just switched stays up until the change lands.
-	// Still being checked, or impossible here (no device, nothing paired): hidden too.
-	if (pending === null && (toggle.value || toggle.disabled)) return null;
+	// system allows it).
+	const row = notificationsRowKind({ toggle, pending, cloud: signedInToCloud, status });
+	if (row === "hidden") return null;
+	if (row === "link") {
+		return <SettingsLinkRow icon="notifications" label="Notifications" onPress={() => router.push("/settings/notifications")} testID="settings-notifications" />;
+	}
 
 	return (
 		<SettingsToggleRow

@@ -1,12 +1,14 @@
 package dictation
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +25,13 @@ import (
 // A stand-in for the transcribe_cpp binding: it records the language the worker
 // hands to the batch and streaming decoders instead of loading a model.
 const fakeTranscribe = `import json
+import os
+import sys
+import time
+
+# Each pass takes FAKE_SECONDS on a clock only the fake moves.
+clock = 0.0
+time.monotonic = lambda: clock
 
 SUPPORTS_STREAMING = %s
 
@@ -44,6 +54,8 @@ class _Stream:
 
 class _Session:
     def run(self, pcm, language=None):
+        global clock
+        clock += float(os.environ.get("FAKE_SECONDS", "0"))
         return _Text("batch:" + str(language))
     def stream(self, language=None):
         return _Stream(language)
@@ -52,12 +64,16 @@ class _Session:
 
 class _Vad:
     def stream_reset(self):
-        pass
+        self.frames = 0
     def stream_feed(self, frame):
+        self.frames += 1
+        if self.frames == 20000 // 512:
+            print("heard", file=sys.stderr, flush=True)
         return type("R", (), {"probs": [0.9]})()
 
 class Model:
     def __init__(self, path, backend=None):
+        self.backend = os.environ.get("FAKE_BACKEND", "Vulkan0")
         self.capabilities = type("C", (), {"max_audio_ms": 20000, "supports_streaming": SUPPORTS_STREAMING, "languages": ("en", "de")})()
     def vad_session(self, n_threads=1):
         return _Vad()
@@ -126,6 +142,103 @@ func TestGGUFWorkerPassesTheForcedLanguageToTheDecoder(t *testing.T) {
 	}
 }
 
+// A model that cannot stream shows text while the speaker is still talking, unless
+// the machine is too slow to transcribe the open segment again and again.
+func TestGGUFWorkerShowsLiveTextWithoutStreamingSupport(t *testing.T) {
+	python, err := exec.LookPath("python")
+	if err != nil {
+		t.Skip("python is not available")
+	}
+	for _, test := range []struct {
+		name, backend, seconds string
+		live                   []bool // whether each recording in turn shows text before it stops
+	}{
+		{"gpu", "Vulkan0", "0.5", []bool{true, true}},
+		{"slow gpu stops after measuring", "Vulkan0", "6", []bool{true, false}},
+		{"fast cpu starts after measuring", "CPU", "0.5", []bool{false, true}},
+		{"slow cpu", "CPU", "6", []bool{false, false}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "transcribe_cpp.py"), []byte(fmt.Sprintf(fakeTranscribe, "False")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, python, "-u", "-c", ggufWorkerScript, "model.gguf", "vad.gguf")
+			cmd.Env = append(os.Environ(), "PYTHONPATH="+dir, "FAKE_BACKEND="+test.backend, "FAKE_SECONDS="+test.seconds)
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stderr, err := cmd.StderrPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = stdin.Close(); _ = cmd.Wait() }()
+			// The fake reports the last full frame of each recording, which the worker
+			// reaches only after any live text that recording shows.
+			heard := make(chan struct{}, len(test.live))
+			go func() {
+				defer close(heard)
+				scanner := bufio.NewScanner(stderr)
+				for scanner.Scan() {
+					if scanner.Text() == "heard" {
+						heard <- struct{}{}
+					}
+				}
+			}()
+			events := make(chan Event, 32)
+			go func() {
+				defer close(events)
+				scanner := bufio.NewScanner(stdout)
+				for scanner.Scan() {
+					var event Event
+					if json.Unmarshal(scanner.Bytes(), &event) == nil {
+						events <- event
+					}
+				}
+			}()
+			until := func(kind string) (text bool) {
+				t.Helper()
+				for event := range events {
+					if event.Type == kind {
+						return text
+					}
+					text = text || event.Type == "text"
+					if event.Type == "error" {
+						t.Fatalf("worker failed: %s", event.Message)
+					}
+				}
+				t.Fatalf("worker ended before %q", kind)
+				return false
+			}
+			audio := make([]byte, 20000*4)
+			for i := 0; i < 20000; i++ {
+				binary.LittleEndian.PutUint32(audio[i*4:], math.Float32bits(0.1))
+			}
+			for i, live := range test.live {
+				fmt.Fprintln(stdin, `{"type":"start"}`)
+				until("listening")
+				fmt.Fprintf(stdin, `{"type":"audio","audio":%q}`+"\n", base64.StdEncoding.EncodeToString(audio))
+				<-heard
+				fmt.Fprintln(stdin, `{"type":"stop"}`)
+				if got := until("finishing"); got != live {
+					t.Fatalf("recording %d showed live text: %v, want %v", i+1, got, live)
+				}
+				until("end")
+			}
+		})
+	}
+}
+
 func TestGGUFCatalogIsPinnedAndPathsAreIsolated(t *testing.T) {
 	s := New(t.TempDir())
 	defer s.Close()
@@ -153,9 +266,33 @@ func TestGGUFCatalogIsPinnedAndPathsAreIsolated(t *testing.T) {
 		if filepath.Dir(s.marker(m)) != s.root {
 			t.Fatal("marker escapes root")
 		}
+		seenLanguages := map[string]bool{}
+		for _, language := range m.languages {
+			if language == "" || language != normalizeLanguage(language) {
+				t.Fatalf("%s lists %q, which is not a base language code", m.id, language)
+			}
+			if seenLanguages[language] {
+				t.Fatalf("%s lists %s twice", m.id, language)
+			}
+			seenLanguages[language] = true
+			if err := languageSupported(m, language); err != nil {
+				t.Fatalf("%s rejects its own language %s: %v", m.id, language, err)
+			}
+		}
 	}
-	if count != 4 {
-		t.Fatalf("catalog has %d models, expected 4", count)
+	if count != 10 {
+		t.Fatalf("catalog has %d models, expected 10", count)
+	}
+}
+
+func TestGGUFCatalogCoversTheCoreLanguages(t *testing.T) {
+	core := []string{"hi", "bn", "ta", "te", "mr", "ur", "ar", "es", "fr", "de", "pt", "ru", "ja", "ko", "zh", "vi", "id", "tr", "it"}
+	for _, language := range core {
+		if !slices.ContainsFunc(models, func(m modelSpec) bool {
+			return m.gguf() && slices.Contains(m.languages, language)
+		}) {
+			t.Fatalf("no GGUF model supports %s", language)
+		}
 	}
 }
 

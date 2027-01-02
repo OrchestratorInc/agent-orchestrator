@@ -1,8 +1,12 @@
 package controllers
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 )
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
@@ -201,5 +205,13 @@ func TestDecodeSpawnAttachmentsTrimsWhitespace(t *testing.T) {
 	}
 	if len(out) != 1 || string(out[0].Data) != "hi" {
 		t.Fatalf("whitespace not trimmed: %+v", out)
+	}
+}
+
+func TestAgentFileExpiredReservationStopsActiveReader(t *testing.T) {
+	body := strings.NewReader("still sending")
+	stream := idleDeadlineReader{body: body, idle: uploadIdleTimeout, until: time.Now().Add(-time.Second)}
+	if _, err := stream.Read(make([]byte, 1)); !errors.Is(err, context.DeadlineExceeded) || int64(body.Len()) != body.Size() {
+		t.Fatalf("expired upload: %v, %d unread", err, body.Len())
 	}
 }

@@ -5,9 +5,8 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Coffee, Copy, Eye, EyeOff, Globe, Info, Loader2, MonitorSmartphone, Network, QrCode, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
-import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../../lib/mobile-pairing-code";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
-import { fetchDevices, mobileDevicesQueryKey } from "./MobileDevicesSection";
+import { usePairingCode } from "../../hooks/usePairingCode";
 import { useSettings } from "../../hooks/useSettings";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { useUiStore } from "../../stores/ui-store";
@@ -17,8 +16,6 @@ import { AccountHostSyncError, deleteAccountRemoteHost } from "../../lib/account
 import { linkThisComputer } from "../../lib/link-this-computer";
 import { isDevelopmentBuild } from "../../lib/build-channel";
 import { captureRendererEvent } from "../../lib/telemetry";
-import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./ConnectMobileGetApp";
-import { type SetupMode } from "./ConnectMobileSetup";
 import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
 import { PairingQr } from "./PairingQr";
 import { scramblePairingCodes } from "./qrScramble";
@@ -33,6 +30,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 // and a code change can never move the layout. Codes are drawn at that size.
 const QR_CODE_SIZE = 240;
 const STORE_QR_SIZE = 140;
+
+// Public App Store listing for the Agent Orchestrator iOS app. No storefront
+// segment ("/us/") on purpose: Apple redirects a bare /app/ link to the
+// visitor's own storefront, while a pinned one sends everyone outside that
+// country to a "not available" page.
+const IOS_APP_STORE_URL = "https://apps.apple.com/app/ao-mobile/id6792552173";
+
+/** Public Google Play listing for the Agent Orchestrator Android app. */
+const ANDROID_PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=aoagents.dev&pcampaignid=web_share";
 
 const STORE_LINKS = [
 	{
@@ -56,6 +62,7 @@ const STORE_LINKS = [
 
 import {
 	buildPairingOffer,
+	PAIRING_LINK_BASE,
 	pairingCodeUrl,
 	type PairingEndpoint,
 } from "../../lib/pairing-payload";
@@ -143,7 +150,7 @@ export function mobileStatusRefetchInterval(status: PairingReadinessStatus | und
 	return pairingIsPending(status) ? MOBILE_STATUS_POLL_MS : false;
 }
 
-const MOBILE_STATUS_POLL_MS = 2_000;
+export const MOBILE_STATUS_POLL_MS = 2_000;
 
 /**
  * Whether the pairing QR is safe to show.
@@ -189,11 +196,6 @@ export function localOnlyReason(status: PairingReadinessStatus): "failed" | null
  * Mobile page unmounting when the user visits another page and comes back. */
 let pairingHandledFor: unknown = null;
 
-/** The app's registered scheme (app.json `expo.scheme`), not a universal link:
- * it works today, with no association files to host and no store listing
- * required. Universal links can be added later without changing the payload. */
-const PAIRING_LINK_BASE = "aomobile://pair";
-
 /** A decoy with the same payload shape as a real pairing offer, drawn at the
  * same pinned QR version, so the blurred preview looks like the code it
  * becomes. */
@@ -225,7 +227,7 @@ function AndroidIcon({ className }: { className?: string }) {
 const STORE_SEGMENT_CLASS =
 	"inline-flex items-center gap-1.5 px-2.5 text-settings-label transition-colors duration-(--duration-fast) hover:bg-[color-mix(in_oklch,var(--color-bg-settings-input),var(--foreground)_6%)]";
 
-interface MobileStatus {
+export interface MobileStatus {
 	enabled: boolean;
 	/** An AO account holds this machine's account token, listed or not. */
 	accountLinked?: boolean;
@@ -265,6 +267,7 @@ interface MobileStatus {
 	port: number;
 	password: string;
 	requireDeviceCredentials?: boolean;
+	viewOnly?: boolean;
 	warning: string;
 	securePairing: {
 		enabled: boolean;
@@ -384,15 +387,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	// on this visit; opening the page shows whatever exists without a transition.
 	const [animateQr, setAnimateQr] = useState(false);
 	const copiedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	// Pinned to "lan" while the connection picker below is commented out.
-	// setMode is still called by the close-reset effect.
-	const [mode, setMode] = useState<SetupMode>("lan");
-	/*
-	const modeOptions = [
-		{ value: "lan", label: t("mobile.lan") },
-		{ value: "tailscale", label: t("mobile.tailscale") },
-	] satisfies SettingsOption<SetupMode>[];
-	*/
 
 	useEffect(() => {
 		return () => {
@@ -475,7 +469,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	useEffect(() => {
 		if (!active) {
 			reportedOpen.current = false;
-			setMode("lan");
 			setOptimisticEnabled(null);
 			return;
 		}
@@ -609,11 +602,9 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	});
 
 	// TLS turns itself on wherever Tailscale exists — it is not a switch, and it
-	// is deliberately not tied to the connection picker. iOS refuses cleartext
-	// to a 100.x address, so a Tailscale pairing without it works on Android and
-	// fails on iPhone with nothing on either side to say why. Keying this to a
-	// UI mode would mean hiding that picker also silently disables TLS, which is
-	// the opposite of what a hidden control should do.
+	// is deliberately not tied to any control here. iOS refuses cleartext to a
+	// 100.x address, so a Tailscale pairing without it works on Android and
+	// fails on iPhone with nothing on either side to say why.
 	//
 	// secureAttempted keeps it to one attempt per panel session: a tailnet with
 	// no certificates fails every time, and retrying on each status poll would
@@ -636,43 +627,9 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 	const status = query.data;
 	const enabled = optimisticEnabled ?? status?.enabled ?? false;
-	const devices = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, enabled: active && status?.enabled === true });
-	// The QR carries this one-time code, not the password. Settings prefetches it for the first paint.
-	const pairing = useQuery({
-		queryKey: mobilePairingCodeQueryKey,
-		queryFn: fetchPairingCode,
-		enabled: active && status?.enabled === true,
-		refetchInterval: PAIRING_CODE_REFRESH_MS,
-		refetchIntervalInBackground: true,
-		staleTime: PAIRING_CODE_REFRESH_MS,
-	});
-	// A hidden window or a sleeping Mac can outlive a code, so its expiry is checked every 30 seconds.
-	const [now, setNow] = useState(() => Date.now());
-	useEffect(() => {
-		if (!active) return;
-		const timer = setInterval(() => setNow(Date.now()), 30_000);
-		return () => clearInterval(timer);
-	}, [active]);
-	const codeExpired = pairing.data !== undefined && now >= pairing.data.expiresAt;
-	useEffect(() => {
-		if (codeExpired) void queryClient.invalidateQueries({ queryKey: mobilePairingCodeQueryKey });
-	}, [codeExpired, queryClient]);
-	const pairingCode = pairing.data && !codeExpired ? pairing.data.code : "";
+	const { pairing, pairingCode } = usePairingCode(active, status);
 	// Offered only once the QR could be drawn: before that, the address is what is missing.
 	const pairingCodeFailed = pairing.isError && pairingCode === "" && qrIsReady({ enabled, endpoints: status?.endpoints, tunnel: status?.tunnel });
-	// A code is spent when a device pairs, and a new password drops unused
-	// codes: either change fetches the next one.
-	const codeSpentBy = devices.data === undefined || !status ? null : `${status.password}|${devices.data.map((device) => device.id).join(",")}`;
-	const lastCodeSpentBy = useRef<string | null>(null);
-	useEffect(() => {
-		if (codeSpentBy === null) return;
-		if (lastCodeSpentBy.current !== null && lastCodeSpentBy.current !== codeSpentBy) {
-			// Reset, not invalidated: the spent code must not stay on screen while, or if, its replacement fails.
-			void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
-		}
-		lastCodeSpentBy.current = codeSpentBy;
-	}, [codeSpentBy, queryClient]);
-	const secureActive = mode === "tailscale" && (status?.securePairing?.active ?? false);
 	// Tunnel-only hosts deliberately have no LAN address. Use the same daemon
 	// endpoint list for both the offer and the address shown beside it.
 	const activeEndpoint = status?.endpoints?.[0];
@@ -687,7 +644,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const remoteAccessUnavailable = !status?.useTailscale && status?.tunnel?.supported === false;
 	const localOnly = status ? localOnlyReason({ ...status, enabled }) : null;
 	const viaTailscale = status?.endpoints?.some((e) => e.kind === "tailscale") ?? false;
-	const secureBlocked = mode === "tailscale" && (status?.securePairing?.enabled ?? false) && !secureActive;
 
 	const busy =
 		enable.isPending ||
@@ -803,7 +759,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 	const showRealQR =
 		enabled &&
-		!secureBlocked &&
 		pairingCode !== "" &&
 		qrIsReady({ enabled, endpoints: status?.endpoints, tunnel: status?.tunnel });
 	// Computed once so the rendered v2 QR and its data attribute cannot drift.
@@ -892,10 +847,8 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	return (
 		<>
 			<PairingLayout panel={panel}>
-				{/* No connection picker (see modeOptions above): one v2 code carries
-				    every advertised endpoint — LAN, Tailscale and tunnel — and the
-				    phone races them, so the mode never changed what a scan produces.
-				    TLS keys off the tailnet address, not this control. */}
+				{/* No connection picker: one v2 code carries every advertised endpoint
+				    (LAN, Tailscale and tunnel) and the phone races them. */}
 				<ScanIntro />
 
 				{qrValue && (
@@ -995,7 +948,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 				{unreachable && (
 					<p className="mt-5 flex items-start gap-1.5 text-control leading-5 text-warning">
 						<TriangleAlert className="mt-0.75 size-icon-sm shrink-0" aria-hidden="true" />
-						{mode === "tailscale" ? t("mobile.noTailscaleHost") : t("mobile.noPairingHost")}
+						{t("mobile.noPairingHost")}
 					</p>
 				)}
 

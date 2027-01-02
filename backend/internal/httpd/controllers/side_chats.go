@@ -19,8 +19,8 @@ import (
 )
 
 func (c *ConversationsController) sideService(w http.ResponseWriter, r *http.Request) (sideChatConversationService, bool) {
-	if requestscope.IsLAN(r.Context()) {
-		http.NotFound(w, r)
+	if requestscope.CredentialFrom(r.Context()).ViewOnly {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "VIEW_ONLY", "side chats need full access to this computer", nil)
 		return nil, false
 	}
 	svc, ok := c.Svc.(sideChatConversationService)
@@ -28,6 +28,15 @@ func (c *ConversationsController) sideService(w http.ResponseWriter, r *http.Req
 		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
 	}
 	return svc, ok
+}
+
+// Launch state carries launch settings, so it never leaves this computer.
+func (c *ConversationsController) sideLaunchService(w http.ResponseWriter, r *http.Request) (sideChatConversationService, bool) {
+	if requestscope.IsLAN(r.Context()) {
+		http.NotFound(w, r)
+		return nil, false
+	}
+	return c.sideService(w, r)
 }
 
 func sideSession(r *http.Request) domain.SessionID {
@@ -129,6 +138,9 @@ func (c *ConversationsController) streamSideChat(w http.ResponseWriter, r *http.
 	w.Header().Set("Cache-Control", "no-cache")
 	payload, _ := json.Marshal(map[string]string{"sideId": sideID(r), "generation": generation})
 	write := func(kind string) bool {
+		if !requestscope.CredentialStillAccepted(r.Context()) {
+			return false
+		}
 		_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, payload)
 		if err != nil {
 			return false
@@ -252,7 +264,11 @@ func (c *ConversationsController) resolveSideApproval(w http.ResponseWriter, r *
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_DECISION_REQUIRED", "decisionId is required", nil)
 		return
 	}
-	if err := svc.ResolveSideApproval(r.Context(), sideSession(r), sideID(r), chi.URLParam(r, "requestId"), req.DecisionID); err != nil {
+	requestID, ok := conversationRequestID(w, r)
+	if !ok {
+		return
+	}
+	if err := svc.ResolveSideApproval(r.Context(), sideSession(r), sideID(r), requestID, req.DecisionID); err != nil {
 		writeSideChatError(w, r, err)
 		return
 	}
@@ -273,7 +289,11 @@ func (c *ConversationsController) resolveSideInput(w http.ResponseWriter, r *htt
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_INPUT_ACTION_INVALID", "action must be accept, decline, or cancel", nil)
 		return
 	}
-	if err := svc.ResolveSideInput(r.Context(), sideSession(r), sideID(r), chi.URLParam(r, "requestId"), response); err != nil {
+	requestID, ok := conversationRequestID(w, r)
+	if !ok {
+		return
+	}
+	if err := svc.ResolveSideInput(r.Context(), sideSession(r), sideID(r), requestID, response); err != nil {
 		writeSideChatError(w, r, err)
 		return
 	}
@@ -338,7 +358,7 @@ func (c *ConversationsController) closeSideChat(w http.ResponseWriter, r *http.R
 }
 
 func (c *ConversationsController) claimSideLaunch(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.sideService(w, r)
+	svc, ok := c.sideLaunchService(w, r)
 	if !ok {
 		return
 	}
@@ -356,7 +376,7 @@ func (c *ConversationsController) claimSideLaunch(w http.ResponseWriter, r *http
 }
 
 func (c *ConversationsController) exportSideLaunch(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.sideService(w, r)
+	svc, ok := c.sideLaunchService(w, r)
 	if !ok {
 		return
 	}
@@ -370,7 +390,7 @@ func (c *ConversationsController) exportSideLaunch(w http.ResponseWriter, r *htt
 }
 
 func (c *ConversationsController) recoverSideLaunch(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.sideService(w, r)
+	svc, ok := c.sideLaunchService(w, r)
 	if !ok {
 		return
 	}
@@ -387,7 +407,7 @@ func (c *ConversationsController) recoverSideLaunch(w http.ResponseWriter, r *ht
 }
 
 func (c *ConversationsController) retireSideLaunch(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.sideService(w, r)
+	svc, ok := c.sideLaunchService(w, r)
 	if !ok {
 		return
 	}

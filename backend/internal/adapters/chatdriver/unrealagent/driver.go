@@ -72,7 +72,7 @@ func (d *Driver) Probe(ctx context.Context) (ports.ChatCapabilities, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+	if !domain.HarnessUnreal.BuiltInOn(runtime.GOOS) {
 		return nil, errors.Errorf("%w: Unreal Agent supports macOS and Linux", ports.ErrChatDriverUnavailable)
 	}
 	if d.plugin == nil {

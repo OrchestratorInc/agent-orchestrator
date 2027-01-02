@@ -52,6 +52,7 @@ export type ArtifactsBackend = {
 	page(sessionId: string, path: string, signal?: AbortSignal): Promise<string>;
 	/** Where an image file loads from; undefined for a path that cannot be requested. */
 	imageSource(sessionId: string, path: string, version?: string): ArtifactSource | undefined;
+	imageStatus?(path: string, signal: AbortSignal): Promise<number>;
 	/** Where a web view loads a file by itself: a page, or media. */
 	webSource(sessionId: string, path: string): ArtifactSource | undefined;
 	/**
@@ -70,7 +71,7 @@ export type ArtifactsBackend = {
 	/** What an image a markdown artifact names loads from. */
 	markdownImageSource(sessionId: string, documentPath: string, url: string, versionOf?: (path: string) => string | undefined): ArtifactSource | undefined;
 	/** Reads the files a page links, to draw it whole. */
-	assetLoader(sessionId: string): ArtifactAssetLoader;
+	assetLoader(sessionId: string, signal?: AbortSignal): ArtifactAssetLoader;
 	remove(sessionId: string, path: string): Promise<void>;
 	versions(sessionId: string, path: string, signal?: AbortSignal): Promise<ArtifactVersionSummary[]>;
 	/** The versions, and whether media files keep versions here (a daemon that says so; Cloud keeps text only). */
@@ -113,7 +114,7 @@ export function daemonArtifactsBackend(config: ServerConfig): ArtifactsBackend {
 		head: (sessionId, path, bytes, signal) => getArtifactHead(config, sessionId, path, bytes, { signal }),
 		textWithin: (sessionId, path, maxBytes, signal) => getArtifactTextWithin(config, sessionId, path, maxBytes, { signal }),
 		markdownImageSource: (sessionId, documentPath, url, versionOf) => artifactMarkdownImageSource(config, sessionId, documentPath, url, versionOf),
-		assetLoader: (sessionId) => artifactAssetLoader(config, sessionId),
+		assetLoader: (sessionId, signal) => artifactAssetLoader(config, sessionId, signal),
 		remove: async (sessionId, path) => { await deleteArtifact(config, sessionId, path); },
 		versions: (sessionId, path, signal) => listArtifactVersions(config, sessionId, path, { signal }),
 		history: (sessionId, path, signal) => listArtifactVersionHistory(config, sessionId, path, { signal }),

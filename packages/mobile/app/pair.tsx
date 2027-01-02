@@ -1,3 +1,4 @@
+import { LoadingState } from "../lib/LoadingState";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -7,6 +8,7 @@ import { pingServer } from "../lib/api";
 import { AppSymbol } from "../lib/AppSymbol";
 import { pickNormalLens } from "../lib/cameraLens";
 import { saveConfig } from "../lib/config";
+import { confirmAddresses } from "../lib/confirmAddresses";
 import {
 	classifyConnectionFailure,
 	describeConnectionFailure,
@@ -25,7 +27,7 @@ import { registerForPush } from "../lib/push";
 import { isLegacyPairingCode, parsePairingCode } from "../lib/pairingCode";
 import { findHost, saveHost, setActiveHost, type Host } from "../lib/hosts";
 import { loadAccount } from "../lib/account";
-import { syncAccountHosts, unignoreAccountHost } from "../lib/accountHosts";
+import { shareHostName, unignoreAccountHost } from "../lib/accountHosts";
 import { probeEndpoint } from "../lib/connectRuntime";
 import { raceEndpoints } from "../lib/race";
 import { createScanGate } from "../lib/scanGate";
@@ -205,7 +207,7 @@ export default function PairScreen() {
 				setFailure({
 					title: "Couldn't pair",
 					icon: "alert-circle",
-					message: "Something went wrong on this phone. Try again.",
+					message: "Something went wrong on this phone.",
 					showLocalNetworkHint: false,
 				});
 			}
@@ -217,6 +219,7 @@ export default function PairScreen() {
 		setBusy(true);
 		setFailure(null);
 
+		const accountId = (await loadAccount().catch(() => null))?.id;
 		const localNetworkConfirmed = await loadLocalNetworkConfirmed();
 		promptAnsweredAt.current = null;
 		let awaitedLocalNetwork = false;
@@ -242,15 +245,22 @@ export default function PairScreen() {
 			// A scan of a machine already in the list is an in-place refresh that
 			// keeps its name, whichever screen it started from.
 			findHost,
+			confirmAddresses,
 			saveHost,
 			setActiveHost,
-		}, { repairHost: repairHost ?? undefined });
+		}, { repairHost: repairHost ?? undefined, accountId });
 
 		setAwaitingLocalNetwork(false);
 		if (!result.ok) {
 			if (result.reason === "cancelled") {
 				pendingCode.current = null;
 				gate.cancelled();
+				setBusy(false);
+				return;
+			}
+			if (result.reason === "address-kept") {
+				pendingCode.current = null;
+				gate.failed(code, Date.now());
 				setBusy(false);
 				return;
 			}
@@ -303,7 +313,7 @@ export default function PairScreen() {
 		void loadAccount().then(async (account) => {
 			if (account) {
 				await unignoreAccountHost(account.id, result.host.id);
-				await syncAccountHosts(account);
+				await shareHostName();
 			}
 		}).catch(() => {});
 		mobileTelemetry()?.capture(MOBILE_EVENTS.paired, { method: "qr", from_onboarding: fromOnboarding });
@@ -330,7 +340,7 @@ export default function PairScreen() {
 
 	const back = () => backOr(router);
 	if (repairHost === undefined) {
-		return <View style={styles.center}><Spinner /></View>;
+		return <View style={styles.center}><LoadingState label="Loading machine" /></View>;
 	}
 	if (repairHostId && !repairHost) {
 		return (

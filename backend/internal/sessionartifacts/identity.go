@@ -2,6 +2,8 @@ package sessionartifacts
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -31,7 +33,7 @@ type Observation struct {
 // Observe lists dir as ListRegistered does and records each path's identity.
 func Observe(ctx context.Context, dir string, registered []string) (Observation, error) {
 	quick := make(map[string]domain.FileIdentity)
-	files, err := listRegistered(ctx, dir, registered, quick)
+	files, err := listRegistered(ctx, dir, registered, quick, MaxFiles, MaxVisited, false)
 	if err != nil {
 		return Observation{}, err
 	}
@@ -52,7 +54,7 @@ func observeBundles(dir string, files []domain.SessionArtifactFile, quick map[st
 				continue
 			}
 			if info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(parent))); err == nil && info.IsDir() {
-				quick[parent] = quickIdentity(info)
+				quick[parent] = quickIdentity(filepath.Join(dir, filepath.FromSlash(parent)), info)
 			}
 		}
 	}
@@ -106,7 +108,7 @@ func (o Observation) Changes(rows []domain.SessionArtifactRecord, now time.Time,
 
 	// A row is a rename source when its file left its path: the path is gone,
 	// or holds another file now.
-	sources := make(map[domain.FileIdentity]domain.SessionArtifactRecord)
+	sources := make(map[domain.FileIdentity][]domain.SessionArtifactRecord)
 	for _, row := range gone {
 		addSource(sources, row)
 	}
@@ -115,10 +117,21 @@ func (o Observation) Changes(rows []domain.SessionArtifactRecord, now time.Time,
 			addSource(sources, row)
 		}
 	}
+	// Hard links share one identity, so each row goes to one path at most, and
+	// first to the path with its own file name.
 	matches := make(map[string]domain.SessionArtifactRecord)
-	for _, path := range candidates {
-		if source, ok := sources[full[path]]; ok && source.Path != path {
-			matches[path] = source
+	matched := make(map[string]bool)
+	for _, sameName := range []bool{true, false} {
+		for _, path := range candidates {
+			if _, ok := matches[path]; ok {
+				continue
+			}
+			for _, source := range sources[full[path]] {
+				if !matched[source.ID] && source.Path != path && (!sameName || filepath.Base(source.Path) == filepath.Base(path)) {
+					matches[path], matched[source.ID] = source, true
+					break
+				}
+			}
 		}
 	}
 	// Drop matches into a path whose artifact stays, until only moves remain
@@ -217,11 +230,21 @@ func (o Observation) fullIdentity(path string) domain.FileIdentity {
 	return fullIdentity(full, info)
 }
 
+// Identity is the identity of the entry at path, a symlink itself rather than
+// what it names, or the zero FileIdentity when it cannot be read.
+func Identity(path string) domain.FileIdentity {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return domain.FileIdentity{}
+	}
+	return fullIdentity(path, info)
+}
+
 // addSource indexes row by its file, when that file is identified well enough
 // to be recognized at another path.
-func addSource(sources map[domain.FileIdentity]domain.SessionArtifactRecord, row domain.SessionArtifactRecord) {
+func addSource(sources map[domain.FileIdentity][]domain.SessionArtifactRecord, row domain.SessionArtifactRecord) {
 	if row.File.SameFile(row.File) {
-		sources[row.File] = row
+		sources[row.File] = append(sources[row.File], row)
 	}
 }
 
@@ -246,6 +269,15 @@ func previousPaths(previous []string, from, to string) []string {
 	return out
 }
 
+// Counted returns the archive reference for the file last seen by this row.
+func Counted(row domain.SessionArtifactRecord) domain.CountedArtifact {
+	if !row.File.SameFile(row.File) {
+		return domain.CountedArtifact{ID: row.ID}
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%v", row.ID, row.Path, row.File)))
+	return domain.CountedArtifact{ID: row.ID, DeleteToken: fmt.Sprintf("%x", sum)}
+}
+
 // Apply sets ID, Registered and PreviousPaths on each observed file from rows,
 // the session's artifact rows after its changes. A file inside a registered
 // bundle directory is registered with it.
@@ -262,6 +294,7 @@ func (o Observation) Apply(rows []domain.SessionArtifactRecord) []domain.Session
 	for i := range files {
 		row := byPath[files[i].Path]
 		files[i].ID = row.ID
+		files[i].DeleteToken = Counted(row).DeleteToken
 		files[i].PreviousPaths = row.PreviousPaths
 		files[i].Registered = namedBy(files[i].Path, registered)
 	}

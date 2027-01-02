@@ -1,6 +1,9 @@
 package project
 
-import "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+import (
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
+)
 
 // GetResult is the discriminated result returned by Service.Get.
 type GetResult struct {
@@ -26,11 +29,12 @@ type AddInput struct {
 // derives the checkout directory name from RemoteURL and creates it directly
 // beneath DestinationParent before registering the resulting project.
 type CloneInput struct {
-	RemoteURL         string                `json:"remoteUrl" minLength:"1"`
-	DestinationParent string                `json:"destinationParent" minLength:"1"`
-	ProjectID         *string               `json:"projectId,omitempty"`
-	Name              *string               `json:"name,omitempty"`
-	Config            *domain.ProjectConfig `json:"config,omitempty"`
+	RemoteURL           string                `json:"remoteUrl" minLength:"1"`
+	DestinationParent   string                `json:"destinationParent" minLength:"1"`
+	ProjectID           *string               `json:"projectId,omitempty"`
+	Name                *string               `json:"name,omitempty"`
+	Config              *domain.ProjectConfig `json:"config,omitempty"`
+	WorkspaceRemoteURLs []string              `json:"workspaceRemoteUrls,omitempty"`
 }
 
 // ClonePreparationResult is the checkout returned before project registration.
@@ -41,17 +45,17 @@ type ClonePreparationResult struct {
 }
 
 // CloneProgressPhase names the git clone step a checkout is in.
-type CloneProgressPhase string
+type CloneProgressPhase = gitrun.Phase
 
 // The steps a clone reports, in the order git reaches them.
 const (
-	ClonePhaseEnumeratingObjects CloneProgressPhase = "enumerating_objects"
-	ClonePhaseCountingObjects    CloneProgressPhase = "counting_objects"
-	ClonePhaseCompressingObjects CloneProgressPhase = "compressing_objects"
-	ClonePhaseReceivingObjects   CloneProgressPhase = "receiving_objects"
-	ClonePhaseResolvingDeltas    CloneProgressPhase = "resolving_deltas"
-	ClonePhaseUpdatingFiles      CloneProgressPhase = "updating_files"
-	ClonePhaseFilteringContent   CloneProgressPhase = "filtering_content"
+	ClonePhaseEnumeratingObjects = gitrun.PhaseEnumeratingObjects
+	ClonePhaseCountingObjects    = gitrun.PhaseCountingObjects
+	ClonePhaseCompressingObjects = gitrun.PhaseCompressingObjects
+	ClonePhaseReceivingObjects   = gitrun.PhaseReceivingObjects
+	ClonePhaseResolvingDeltas    = gitrun.PhaseResolvingDeltas
+	ClonePhaseUpdatingFiles      = gitrun.PhaseUpdatingFiles
+	ClonePhaseFilteringContent   = gitrun.PhaseFilteringContent
 	// ClonePhaseRetrying starts another attempt after a temporary connection failure.
 	ClonePhaseRetrying CloneProgressPhase = "retrying"
 )
@@ -65,6 +69,10 @@ type CloneProgress struct {
 	Attempt int `json:"attempt" minimum:"1"`
 	// Percent is how far git says the phase is, when it reports one.
 	Percent *int `json:"percent,omitempty" minimum:"0" maximum:"100"`
+	// Bytes is what has moved so far, for a session move only.
+	Bytes int64 `json:"-"`
+	// Done reports that nothing more happens to this repository now, for a session move only.
+	Done bool `json:"-"`
 }
 
 // CloneDestination reports local destination readiness without contacting the remote.
@@ -130,6 +138,14 @@ type RemoveResult struct {
 type SetPermissionsInput struct {
 	SourceHarness domain.AgentHarness   `json:"sourceHarness,omitempty"`
 	Permissions   domain.PermissionMode `json:"permissions" enum:"default,accept-edits,auto,bypass-permissions"`
+}
+
+// SetReviewsInput answers how the project's ready pull requests are reviewed. Reviewer reviews those the user was shown
+// and every later one; without it, Ask says whether to ask the user about each.
+type SetReviewsInput struct {
+	Reviewer *domain.ReviewerConfig `json:"reviewer,omitempty"`
+	Ask      bool                   `json:"ask"`
+	PRURLs   []string               `json:"prUrls,omitempty" description:"The open pull requests the user agreed to. A running worker with any other open one keeps its own review settings."`
 }
 
 // SetInstructionsInput updates one or both per-project instruction fields

@@ -91,7 +91,7 @@ test("the one button stops a turn, then continues it, like pause and play @T0", 
 	await capture(page, "continue-1-running");
 
 	await stop.click();
-	await expect(page.getByText("The agent was interrupted by you")).toBeVisible();
+	await expect(page.getByRole("log").getByText("The agent was interrupted by you")).toBeVisible();
 	// The same button, now Continue.
 	const resume = page.getByRole("button", { name: "Continue turn" });
 	await expect(resume).toBeEnabled();

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { setDiffViewOption, useDiffViewOptions } from "../../lib/diff-view-options";
 import { threadLineShown, threadRowOrder, threadSide, type DiffThread } from "../../lib/diff-threads";
-import { usePRViewEnabled } from "../../lib/pr-view";
 import { prThreadDiffUrl } from "../../lib/pr-display";
 import type { WorkspaceSession } from "../../types/workspace";
 import { fileReferenceSource } from "../../lib/file-reference-source";
@@ -28,7 +27,7 @@ import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE, WORKSPACE_REVI
 import { statusLabel, statusTone } from "../../lib/workspace-file-status";
 import { useUiStore } from "../../stores/ui-store";
 import { type FileOpenOptions } from "../FileContentPane";
-import { EmptyMessage, PanelMessage, RetryButton, FileAnnotationComposer, FileAnnotationSendBar, LineFeedbackButtonControl, cancelFileAnnotations, fileAnnotationKey, type FileAnnotationModel } from "../WorkspaceDiffView";
+import { EmptyMessage, PanelMessage, RetryButton, FileAnnotationComposer, FileAnnotationSendBar, LineFeedbackButtonControl, cancelFileAnnotations, fileAnnotationKey, focusReviewFile, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { VscodeGoToFileIcon } from "../icons/VscodeGoToFileIcon";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { Button } from "../ui/button";
@@ -41,12 +40,14 @@ import { useAskInChat } from "../../lib/chat-context-bus";
 import { sessionUiKey } from "../../lib/hosts";
 import { CALM_SEPARATOR_HEIGHT_PX, AO_PIERRE_FILE_CARD_CSS, AO_PIERRE_FILES_REVIEW_CSS, AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
 import { DiffThreadCard } from "./DiffThreadCard";
+import { prepareFoldedLineButtons } from "./foldedLineButtons";
 import { ReviewSummaryBar } from "./ReviewSummaryBar";
 import { useDiffThreads } from "./useDiffThreads";
 import { ImageDiffView, isWorkspaceImagePath } from "../ImageDiffView";
 import { REVIEW_CONTEXT_LINES, diffContentVersion, endsAtLastHunk, hydratedCopy, patchIdentity, stableFileDiff } from "./trailingContext";
 import { SelectionAskButton } from "./SelectionAskButton";
 import { codeReference, useCodeSelection } from "./useCodeSelection";
+import { useLatestCallback } from "../../hooks/useStable";
 import { usePersistentGutterUtility } from "./usePersistentGutterUtility";
 
 const parsedPatchCache = new Map<string, { patch: string; files: FileDiffMetadata[] }>();
@@ -63,8 +64,7 @@ const PENDING_THREAD_TIMEOUT_MS = 15_000;
 // Cards sit 6px apart: `gap` between text cards, then paddingBottom before the
 // image/binary cards, which each carry their own 6px below (mb-1.5).
 const REVIEW_CODE_VIEW_LAYOUT = { gap: 6, paddingBottom: 6, paddingTop: 4 };
-const REVIEW_CODE_VIEW_METRICS = { diffHeaderHeight: FILE_HEADER_HEIGHT_PX };
-const CALM_REVIEW_CODE_VIEW_METRICS = { ...REVIEW_CODE_VIEW_METRICS, hunkSeparatorHeight: CALM_SEPARATOR_HEIGHT_PX };
+const CALM_REVIEW_CODE_VIEW_METRICS = { diffHeaderHeight: FILE_HEADER_HEIGHT_PX, hunkSeparatorHeight: CALM_SEPARATOR_HEIGHT_PX };
 const REVIEW_CODE_VIEW_THEME = { dark: "github-dark", light: "github-light" } as const;
 // Files whose patch proves they end at the last hunk get their full contents up
 // front, so their diff has no dead "More unchanged context may be available"
@@ -271,16 +271,14 @@ export function WorkspaceReviewPane({
 	const fallbackRows = useRef(new Map<string, HTMLDivElement>());
 	const codeViewRef = useRef<CodeViewHandle<"feedback", undefined> | null>(null);
 	const [pendingScrollPath, setPendingScrollPath] = useState<string | null>(null);
-	// The PR view's diff: the calmer look, the view menu's options, review
-	// progress and the PR's comments on their lines. Off, the review is as before.
-	const prView = usePRViewEnabled();
 	const viewOptions = useDiffViewOptions();
-	const ignoreWhitespace = prView && viewOptions.ignoreWhitespace;
+	const ignoreWhitespace = viewOptions.ignoreWhitespace;
 	const [pendingThread, setPendingThread] = useState<DiffThread | null>(null);
 	const [highlightedThread, setHighlightedThread] = useState<string | null>(null);
 	const [fileListOpen, setFileListOpen] = useState(false);
-	const threads = useDiffThreads({ enabled: prView, hostId, prUrl, session, showResolved: viewOptions.resolvedComments, target });
+	const threads = useDiffThreads({ hostId, prUrl, session, showResolved: viewOptions.resolvedComments, target });
 	const gutterHover = usePersistentGutterUtility(reviewRef);
+	const onPostRender = useLatestCallback((host: HTMLElement) => { prepareFoldedLineButtons(host, t("files.showFoldedLines")); gutterHover.restoreAfterRender(); });
 	// Set when a file row's overflow menu hands off to another surface (an editor,
 	// a preview, the feedback composer) so closing the menu doesn't pull focus
 	// back to its trigger; dismissing it without a choice still restores focus.
@@ -443,13 +441,14 @@ export function WorkspaceReviewPane({
 	// session has a Chat composer; each file's header carries its item id.
 	const askInChat = useAskInChat(sessionId, hostId);
 	const captureSource = fileReferenceSource(target.source, target.sha);
+	// Pierre portals the custom header into this host's light DOM; the selected
+	// code is in its shadow root. Search this host to keep the file lookup local.
+	const fileOf = (host: HTMLElement) => summaryById.get(host.querySelector("[data-review-item-id]")?.getAttribute("data-review-item-id") ?? "");
 	const codeSelection = useCodeSelection(reviewRef, (selection) => {
-		// Pierre portals the custom header into this host's light DOM; the selected
-		// code is in its shadow root. Search this host to keep the file lookup local.
-		const file = summaryById.get(selection.host.querySelector("[data-review-item-id]")?.getAttribute("data-review-item-id") ?? "");
+		const file = fileOf(selection.host);
 		const revision = file ? revisionByPath.get(file.path) : undefined;
 		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: revision ? revision.fileFingerprint : file.fileFingerprint, workspaceVersion: revision ? revision.workspaceVersion : workspaceVersion }) ?? false : false;
-	}, askInChat !== undefined && captureSource !== undefined);
+	}, askInChat !== undefined && captureSource !== undefined, (host) => !fileOf(host)?.path.startsWith("../"));
 
 	const loadDiffFiles = useCallback(
 		async (metadata: FileDiffMetadata, signal?: AbortSignal) => {
@@ -909,7 +908,7 @@ export function WorkspaceReviewPane({
 							{/* The same status, added and removed columns as the text cards; a binary file has no line counts, so its count columns stay empty. */}
 							<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
 								<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
-								<span aria-hidden={file.binary || undefined} className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden", file.binary && "invisible")}>
+								<span aria-hidden={file.binary || undefined} className={cn("flex items-baseline @max-[25rem]/review:hidden", file.binary && "invisible")}>
 									<span className="min-w-11 text-right text-success">+{file.additions}</span>
 									<span className="min-w-9 text-right text-error">−{file.deletions}</span>
 								</span>
@@ -917,15 +916,11 @@ export function WorkspaceReviewPane({
 							{/* The text cards' action slots, left empty where this file has no such
 							    action, so the stats columns line up down the whole list. */}
 							<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0">
-								{!prView && onOpenFile ? <ActionSlot className="@max-[25rem]/review:hidden" /> : null}
 								{onOpenFile ? (
 									<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
 										<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
 									</HeaderActionTooltip>
-								) : prView ? <ActionSlot /> : null}
-								{!prView && onOpenFile && canOpenInCenter ? <ActionSlot /> : null}
-								{prView ? null : <ActionSlot className="@max-[25rem]/review:hidden" />}
-								{prView ? null : <ActionSlot className="hidden @max-[25rem]/review:block" />}
+								) : <ActionSlot />}
 								<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
 									<span className="grid size-6 shrink-0 place-items-center">
 										<Checkbox
@@ -990,7 +985,7 @@ export function WorkspaceReviewPane({
 					<Button disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="sm" type="button" variant="secondary">{t("files.nextPage")}</Button>
 				</nav>
 			) : null}
-			{prView && allFiles.length > 0 ? (
+			{allFiles.length > 0 ? (
 				<ReviewSummaryBar
 					files={filteredFiles}
 					listOpen={fileListOpen}
@@ -1029,35 +1024,35 @@ export function WorkspaceReviewPane({
 						renderCodeViewFooter={renderFallbackFiles}
 						options={{
 							collapsedContextThreshold: 8,
-							diffIndicators: prView ? "bars" : "classic",
+							diffIndicators: "bars",
 							diffStyle: split ? "split" : "unified",
 							enableGutterUtility: true,
 							expansionLineCount: 20,
 							hunkSeparators: "line-info",
-							lineDiffType: prView && !viewOptions.words ? "none" : "word-alt",
+							lineDiffType: !viewOptions.words ? "none" : "word-alt",
 							layout: REVIEW_CODE_VIEW_LAYOUT,
 							// Must match the custom file header height (h-9 = 36px). Pierre's default
 							// (44px) reserves the difference and pushes the header down by 8px.
-							itemMetrics: prView ? CALM_REVIEW_CODE_VIEW_METRICS : REVIEW_CODE_VIEW_METRICS,
+							itemMetrics: CALM_REVIEW_CODE_VIEW_METRICS,
 							lineHoverHighlight: "line",
 							loadDiffFiles,
 							maxLineDiffLength: 400,
-							onPostRender: gutterHover.restoreAfterRender,
-							overflow: prView && !viewOptions.wrap ? "scroll" : "wrap",
+							onPostRender,
+							overflow: !viewOptions.wrap ? "scroll" : "wrap",
 							preferredHighlighter: PIERRE_HIGHLIGHTER,
 							stickyHeaders: true,
 							theme: REVIEW_CODE_VIEW_THEME,
 							themeType: resolvedTheme,
 							tokenizeMaxLength: 200_000,
 							tokenizeMaxLineLength: 2_000,
-							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + (prView ? pierreCalmCSS(t) : ""),
+							unsafeCSS: AO_PIERRE_SURFACE_CSS + AO_PIERRE_FILES_REVIEW_CSS + AO_PIERRE_FILE_CARD_CSS + pierreCalmCSS(t),
 						}}
 						renderAnnotation={(line, _file, item) => {
 							const path = summaryById.get(item.id)?.path;
 							const side = "side" in line ? line.side : undefined;
 							const target = annotation.targets.find((open) => open.surface !== "focused" && open.path === path && open.side !== "file" && open.line === line.lineNumber && (open.side === "old" ? "deletions" : "additions") === side);
 							const lineThreads = path ? (threadsByPath.get(path) ?? []).filter((entry) => entry.thread.line === line.lineNumber && threadSide(entry.thread) === side) : [];
-							if (lineThreads.length === 0) return target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null;
+							if (lineThreads.length === 0) return target ? <FileAnnotationComposer annotation={annotation} returnFocus={() => focusReviewFile(item.id)} target={target} /> : null;
 							return (
 								<>
 									{session ? lineThreads.map((entry) => {
@@ -1077,7 +1072,7 @@ export function WorkspaceReviewPane({
 											/>
 										);
 									}) : null}
-									{target ? <FileAnnotationComposer annotation={annotation} target={target} /> : null}
+									{target ? <FileAnnotationComposer annotation={annotation} returnFocus={() => focusReviewFile(item.id)} target={target} /> : null}
 								</>
 							);
 						}}
@@ -1130,42 +1125,16 @@ export function WorkspaceReviewPane({
 												    so the figures of every file line up under each other. */}
 												<span className="ml-auto flex shrink-0 items-baseline pl-2 text-xs tabular-nums">
 													<span className={cn("w-4 text-center font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
-													<span className={cn("flex items-baseline", !prView && "@max-[25rem]/review:hidden")}>
+													<span className="flex items-baseline @max-[25rem]/review:hidden">
 														<span className="min-w-11 text-right text-success">+{file.additions}</span>
 														<span className="min-w-9 text-right text-error">−{file.deletions}</span>
 													</span>
 												</span>
-												{/* Same 4px gap as the inspector tab buttons. In a narrow pane the
-												    secondary actions fold into one ⋮ menu (like the browser's
-												    controls) and the extra lead-in goes, so the file name keeps its
-												    room; the row's own gap still separates it from the stats. */}
 												<div className="flex shrink-0 items-center gap-1 pl-1 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
-													{/* `contents`: an empty group (PR view) would still take a gap. */}
-													<div className="contents">
-              {!prView && onOpenFile && target.source?.kind === "snapshot" ? <HeaderActionTooltip label={t("files.readOnlySnapshot")}><span className="@max-[25rem]/review:hidden" tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></HeaderActionTooltip> : null}
-														{!prView && onOpenFile && !target.source && file.editable && file.fileFingerprint ? (
-															<HeaderActionTooltip label={t("files.editFile")}>
-																<Button aria-label={t("files.editFile")} className="@max-[25rem]/review:hidden" onClick={() => onOpenFile(file.path, { editing: true, mode: "file", scope })} size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button>
-															</HeaderActionTooltip>
-														) : !prView && onOpenFile && target.source?.kind !== "snapshot" ? <ActionSlot className="@max-[25rem]/review:hidden" /> : null}
-														{!prView && onOpenFile ? (
-															<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-																<Button aria-label={t("files.openFullFileGeneric")} disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
-															</HeaderActionTooltip>
-														) : null}
-														{!prView && onOpenFile && canOpenInCenter ? (
-															<HeaderActionTooltip label={t("files.openDiffInCenter")}>
-																<Button aria-label={t("files.openDiffInCenter")} disabled={!target.openable} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center:true })} size="icon-xs" type="button" variant="quiet"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm" /></Button>
-															</HeaderActionTooltip>
-														) : null}
-														{prView ? null : <HeaderActionTooltip label={t("files.addFeedback")}>
-															<Button aria-label={t("files.addFeedback")} aria-pressed={fileAnnotationActive} className="@max-[25rem]/review:hidden" onClick={() => annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint })} size="icon-xs" type="button" variant="quiet"><MessageSquarePlus aria-hidden="true" className="size-icon-sm" /></Button>
-														</HeaderActionTooltip>}
-													</div>
 													<DropdownMenu>
 														<HeaderActionTooltip label={t("files.moreFileActions")}>
 															<DropdownMenuTrigger asChild>
-																<Button aria-label={t("files.moreFileActions")} className={prView ? "inline-flex" : "hidden @max-[25rem]/review:inline-flex"} size="icon-xs" type="button" variant="quiet"><MoreVertical aria-hidden="true" className="size-icon-sm" /></Button>
+																<Button aria-label={t("files.moreFileActions")} className="inline-flex" size="icon-xs" type="button" variant="quiet"><MoreVertical aria-hidden="true" className="size-icon-sm" /></Button>
 															</DropdownMenuTrigger>
 														</HeaderActionTooltip>
 														<DropdownMenuContent
@@ -1182,13 +1151,13 @@ export function WorkspaceReviewPane({
 																</DropdownMenuItem>
 															) : null}
 
-															{prView && onOpenFile ? (
+															{onOpenFile ? (
 																<DropdownMenuItem className="gap-2" disabled={!target.openable} onSelect={() => { fileMenuHandoffRef.current = true; onOpenFile(file.path, { ...fileOpenContext, mode: "file" }); }}>
 																	<FileCode2 aria-hidden="true" className="size-icon-sm text-passive" />
 																	{t("files.openFullFileGeneric")}
 																</DropdownMenuItem>
 															) : null}
-															{prView && onOpenFile && canOpenInCenter ? (
+															{onOpenFile && canOpenInCenter ? (
 																<DropdownMenuItem className="gap-2" disabled={!target.openable} onSelect={() => { fileMenuHandoffRef.current = true; onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center: true }); }}>
 																	<VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm text-passive" />
 																	{t("files.openDiffInCenter")}
@@ -1226,12 +1195,13 @@ export function WorkspaceReviewPane({
 										aria-label={t("files.addFeedback")}
 										className="w-[min(32rem,var(--radix-popover-trigger-width))] rounded-2xl border-0 bg-transparent p-0"
 										hideWhenDetached
+										onCloseAutoFocus={() => { if (document.activeElement === document.body) focusReviewFile(item.id); }}
 										onInteractOutside={(event) => event.preventDefault()}
 										onOpenAutoFocus={(event) => event.preventDefault()}
 										side="bottom"
 										sideOffset={0}
 									>
-										{fileAnnotationTarget ? <FileAnnotationComposer annotation={annotation} target={fileAnnotationTarget} /> : null}
+										{fileAnnotationTarget ? <FileAnnotationComposer annotation={annotation} returnFocus={() => focusReviewFile(item.id)} target={fileAnnotationTarget} /> : null}
 									</PopoverContent>
 								</Popover>
 							);

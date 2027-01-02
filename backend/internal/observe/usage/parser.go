@@ -111,6 +111,7 @@ type parserStateEnvelope struct {
 	Version    int                     `json:"version"`
 	SourceKind domain.UsageSourceKind  `json:"source_kind"`
 	Integrity  *parserIntegrityStateV1 `json:"integrity,omitempty"`
+	Agy        *agyParserState         `json:"agy,omitempty"`
 	Claude     *claudeParserStateV1    `json:"claude,omitempty"`
 	Codex      *codexParserStateV1     `json:"codex,omitempty"`
 }

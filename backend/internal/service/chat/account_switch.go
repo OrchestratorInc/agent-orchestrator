@@ -7,6 +7,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // AccountSwitchedEvent marks, on a turn an account move stopped, the account
@@ -32,6 +33,41 @@ func (s *Service) accountMoveAwaitingTarget(ctx context.Context, id domain.Sessi
 		return false
 	}
 	return active && move.AccountMoveAwaitsTarget()
+}
+
+// AccountBinder saves the account a session uses for an agent.
+type AccountBinder interface {
+	BindSession(context.Context, domain.SessionID, domain.AgentHarness, string) error
+}
+
+// SetAccountBinder gives the service the account store SetNextAgentAccount saves to.
+func (s *Service) SetAccountBinder(accounts AccountBinder) { s.accountBinder = accounts }
+
+// SetNextAgentAccount saves the account the session uses once it switches to
+// harness. It shares the switch lock, so a switch already starting that agent
+// finishes first and the choice is then refused. The running agent's own
+// account changes only through a move, which restarts it.
+func (s *Service) SetNextAgentAccount(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, accountID string) error {
+	provider, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.accountBinder == nil {
+		return ports.ErrAgentAccountProviderMismatch
+	}
+	unlock, err := s.lockProviderSwitch(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	record, found, err := s.sessions.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ports.ErrSessionNotFound
+	}
+	if running, _ := domain.AgentAccountProviderFor(record.Harness); running == provider {
+		return ports.ErrAgentAccountAgentRunning
+	}
+	return s.accountBinder.BindSession(ctx, id, harness, accountID)
 }
 
 // MarkAccountSwitch records that the turn the session's account move stopped

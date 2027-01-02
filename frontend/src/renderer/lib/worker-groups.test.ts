@@ -88,6 +88,8 @@ describe("classifyWorker", () => {
 		expect(classifyWorker(worker({ status: "pr_open", prs: [pr({ state: "draft", ci: "pending" })] })).group).toBe("in_review");
 		expect(classifyWorker(worker({ status: "mergeable", prs: [pr()] }))).toMatchObject({ group: "ready", glyph: "ready" });
 		expect(classifyWorker(worker({ status: "merged", prs: [pr({ state: "merged" })] }))).toMatchObject({ group: "done", glyph: "merged" });
+		expect(classifyWorker(worker({ status: "idle", prs: [pr({ state: "closed" }), pr({ state: "merged" })] }))).toMatchObject({ group: "done", glyph: "merged" });
+		expect(classifyWorker(worker({ status: "idle", prs: [pr({ state: "closed" })] }))).toMatchObject({ group: "done", glyph: "ended" });
 		expect(classifyWorker(worker({ isTerminated: true, status: "terminated" }))).toMatchObject({ group: "done", glyph: "ended" });
 		expect(classifyWorker(worker())).toMatchObject({ group: "idle", glyph: "idle" });
 	});

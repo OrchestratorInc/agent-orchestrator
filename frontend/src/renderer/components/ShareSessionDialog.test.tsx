@@ -322,7 +322,7 @@ describe("general access", () => {
 		await userEvent.click(screen.getByRole("button", { name: "What to share" }));
 		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Whole project" }));
 		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
-		await waitFor(async () => expect(await sentence()).toBe("Anyone signed in to Orchestrator.inc with the link can watch every session in this project and start their own, which run in your sandbox with your repository access and its secrets."));
+		await waitFor(async () => expect(await sentence()).toBe("Anyone signed in to Orchestrator.inc with the link can watch every worker in this project and start their own, which run in your sandbox with your repository access and its secrets."));
 		await waitFor(() => expect(mocks.client.getShareAccess).toHaveBeenCalledWith(ORG, "project", undefined));
 	});
 
@@ -359,7 +359,7 @@ describe("general access", () => {
 	it("shares only the whole project when opened without a session, as Project settings does", async () => {
 		renderDialog({ sessionId: undefined, sessionName: undefined });
 		expect(await screen.findByRole("heading", { name: "Share project “acme/web”" })).toBeInTheDocument();
-		expect(screen.getByText("Includes every session, also ones started later.")).toBeInTheDocument();
+		expect(screen.getByText("Includes every current and future worker. On V2 projects, guests can also open the orchestrator.")).toBeInTheDocument();
 		// No session to go back to.
 		expect(screen.queryByRole("button", { name: "What to share" })).toBeNull();
 		expect(await sentence()).toBe("Only members of your workspace and people added above can open this project.");

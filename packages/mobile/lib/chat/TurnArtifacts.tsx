@@ -9,7 +9,7 @@ import type { ArtifactsBackend } from "../artifactsBackend";
 import { haptics } from "../haptics";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, press, radius, space, type } from "../tokens";
+import { font, fontScaleCap, press, radius, space, type } from "../tokens";
 import { useArtifactsBackend } from "../useArtifactsBackend";
 import { useSessionArtifacts } from "../useSessionArtifacts";
 import { renderFrameLive, subscribeRenderViewport } from "./renderFrameModel";
@@ -59,12 +59,17 @@ const TILE_GAP = space.sm;
 export function TurnArtifacts({ artifacts, source }: { artifacts: TurnArtifact<SessionArtifact>[]; source: TurnArtifactSource }) {
 	const styles = useThemedStyles(makeStyles);
 	const { ref, visible } = useInChatView();
+	const [stripWidth, setStripWidth] = useState(0);
+	const [offset, setOffset] = useState(0);
 	const label = artifacts.length === 1 ? "1 Artifact" : `${artifacts.length} Artifacts`;
 	return (
 		<View ref={ref} style={styles.section} accessibilityLabel={label}>
 			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.label}>{label}</Text>
-			<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} style={styles.strip}>
-				{artifacts.map(({ artifact, status }) => {
+			<ScrollView horizontal showsHorizontalScrollIndicator={false}
+				onLayout={(event) => setStripWidth(event.nativeEvent.layout.width)}
+				scrollEventThrottle={32} onScroll={(event) => setOffset(event.nativeEvent.contentOffset.x)} contentContainerStyle={styles.row} style={styles.strip}>
+				{artifacts.map(({ artifact, status }, index) => {
+					const x = space.xl + index * (TILE + TILE_GAP) - offset;
 					const verb = turnArtifactVerb(status);
 					return (
 						<Pressable
@@ -76,7 +81,7 @@ export function TurnArtifacts({ artifacts, source }: { artifacts: TurnArtifact<S
 						>
 							{({ pressed }) => <>
 								<View style={styles.frame}>
-									<ArtifactPoster artifact={artifact} backend={source.backend} sessionId={source.sessionId} visible={visible} versionOf={source.versionOf} iconSize={18} style={styles.poster} />
+									<ArtifactPoster artifact={artifact} backend={source.backend} sessionId={source.sessionId} visible={visible && x + TILE > 0 && x < stripWidth} versionOf={source.versionOf} iconSize={18} style={styles.poster} />
 									{/* A veil, not opacity: an Android WebView does not fade with its parent. */}
 									{pressed ? <View pointerEvents="none" style={styles.pressed} /> : null}
 								</View>
@@ -109,20 +114,18 @@ function useInChatView() {
 	state.current = { visible, focused };
 	const measure = useCallback(() => {
 		ref.current?.measureInWindow((_x, y, _width, height) => {
-			// A cell the list has clipped measures as zero; leave it as it was.
-			if (height <= 0) return;
-			const next = state.current.focused && renderFrameLive(y, height, viewportHeight, state.current.visible);
+			const next = height > 0 && state.current.focused && renderFrameLive(y, height, viewportHeight, state.current.visible);
 			if (next !== state.current.visible) setVisible(next);
 		});
 	}, [viewportHeight]);
 	useEffect(() => subscribeRenderViewport(measure), [measure]);
 	useEffect(() => { measure(); }, [focused, measure]);
-	return { ref, visible };
+	return { ref, visible: focused && visible };
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	section: { gap: space.xs + 2 },
-	label: { fontFamily: "Geist_500Medium", color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
+	label: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
 	// Bleeds to the screen edge while scrolling, so a clipped tile reads as "more".
 	strip: { marginHorizontal: -space.xl },
 	row: { gap: TILE_GAP, paddingHorizontal: space.xl },
@@ -130,6 +133,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	frame: { overflow: "hidden", borderRadius: radius.sm, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
 	poster: { width: TILE - 2 * StyleSheet.hairlineWidth, aspectRatio: 1 },
 	pressed: { ...StyleSheet.absoluteFill, backgroundColor: t.bgBase, opacity: 1 - press.opacity },
-	name: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	verb: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	name: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	verb: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 });
