@@ -47,8 +47,15 @@ describe("Claude Code sign-in", () => {
 
 	it("exchanges the code for an sk-ant-oat token and rejects anything else", async () => {
 		const login = await startClaudeLogin(deps);
-		const fetch = vi.fn(async () => json({ access_token: "sk-ant-oat01-token" }));
-		await expect(finishClaudeLogin(login, `code1#${login.state}`, { fetch: fetch as unknown as typeof globalThis.fetch })).resolves.toBe("sk-ant-oat01-token");
+		const fetch = vi.fn(async () => json({
+			access_token: "sk-ant-oat01-x",
+			account: { uuid: "11111111-1111-4111-8111-111111111111", email_address: "dev@example.com" },
+			organization: { uuid: "22222222-2222-4222-8222-222222222222" },
+		}));
+		await expect(finishClaudeLogin(login, `code1#${login.state}`, { fetch: fetch as unknown as typeof globalThis.fetch })).resolves.toEqual({
+			secret: "sk-ant-oat01-x",
+			account: { email: "dev@example.com", accountUuid: "11111111-1111-4111-8111-111111111111", organizationUuid: "22222222-2222-4222-8222-222222222222" },
+		});
 		const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
 		expect(url).toBe("https://platform.claude.com/v1/oauth/token");
 		expect(JSON.parse(String(init.body))).toMatchObject({ grant_type: "authorization_code", code: "code1", redirect_uri: CLAUDE_MANUAL_REDIRECT, code_verifier: login.verifier, state: login.state, expires_in: 31_536_000 });
@@ -170,7 +177,7 @@ describe("one-tap browser sign-in", () => {
 		const login = await startClaudeLogin(deps, claudeLoopbackRedirect(51234));
 		expect(new URL(login.authorizeUrl).searchParams.get("redirect_uri")).toBe("http://localhost:51234/callback");
 		const fetch = vi.fn(async () => json({ access_token: "sk-ant-oat01-x" }));
-		await expect(exchangeClaudeCode(login, "c", { fetch: fetch as unknown as typeof globalThis.fetch })).resolves.toBe("sk-ant-oat01-x");
+		await expect(exchangeClaudeCode(login, "c", { fetch: fetch as unknown as typeof globalThis.fetch })).resolves.toEqual({ secret: "sk-ant-oat01-x" });
 		const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
 		expect(JSON.parse(String(init.body))).toMatchObject({ code: "c", redirect_uri: "http://localhost:51234/callback" });
 	});

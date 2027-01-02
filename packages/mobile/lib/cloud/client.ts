@@ -1,3 +1,4 @@
+import type { ClaudeLoginAccount } from "../../../shared/cloud/claude-account";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
@@ -89,6 +90,7 @@ type SendOptions = {
 	 * may take), not a sign the organization is stale: the owner isn't told.
 	 */
 	resourceForbidden?: boolean;
+	token?: string;
 };
 
 function deviceTimeZone(): string | undefined {
@@ -253,7 +255,7 @@ export function createCloudClient(options: CloudClientOptions) {
 
 	// Bounded by lib/request.ts, reading the answer included when `read` reads it.
 	async function send<T = Response>(method: string, path: string, init: SendOptions = {}, read?: (response: Response) => Promise<T>): Promise<T> {
-		const token = await bearer();
+		const token = init.token ?? await bearer();
 		const headers: Record<string, string> = { ...clientHeaders, Authorization: `Bearer ${token}`, Accept: "application/json" };
 		if (init.body !== undefined) headers["Content-Type"] = "application/json";
 		if (init.idempotencyKey !== undefined) headers["Idempotency-Key"] = init.idempotencyKey;
@@ -762,8 +764,20 @@ export function createCloudClient(options: CloudClientOptions) {
 		// ---- Personal coding-agent credentials
 		listProviderConnections: () =>
 			json<{ providerConnections: CloudProviderConnection[] }>("GET", "/me/providers"),
-		putProviderConnection: (agent: string, credentialType: string, secret: string) =>
-			json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body: { credentialType, secret }, timeoutMs: 30_000 }),
+		putProviderConnection: async (agent: string, credentialType: string, secret: string, account?: ClaudeLoginAccount, signal?: AbortSignal) => {
+			// Both attempts save as the account that started, even if another signs in between them.
+			const token = await bearer();
+			const put = (body: object) =>
+				json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body, token, signal, timeoutMs: 30_000 });
+			if (!account) return put({ credentialType, secret });
+			try {
+				return await put({ credentialType, secret, account });
+			} catch (error) {
+				// A control plane older than the account field refuses the whole body.
+				if (error instanceof CloudError && error.status === 400 && !signal?.aborted) return put({ credentialType, secret });
+				throw error;
+			}
+		},
 		deleteProviderConnection: (agent: string) => send("DELETE", `/me/providers/${seg(agent)}`).then(() => undefined),
 		/**
 		 * Finishes agy's Google sign-in, as the desktop does: the control plane

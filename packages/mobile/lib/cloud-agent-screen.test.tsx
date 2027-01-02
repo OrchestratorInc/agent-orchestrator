@@ -6,6 +6,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android", Version: 36 },
 	agent: "codex",
+	accountId: "account-1",
 	connections: [] as unknown[],
 	chatHarnesses: ["claude-code", "codex", "cursor", "agy"],
 	client: { exchangeAgyGoogleSignIn: vi.fn(), putProviderConnection: vi.fn(), deleteProviderConnection: vi.fn() },
@@ -55,7 +56,7 @@ vi.mock("./cloud/CloudProvider", () => ({
 		status: "ready",
 		error: null,
 		client: fixtures.client,
-		account: { id: "account-1" },
+		account: { id: fixtures.accountId },
 		savedConnections: fixtures.connections,
 		chatHarnesses: fixtures.chatHarnesses,
 		connectionsLoaded: true,
@@ -198,6 +199,7 @@ describe("Cloud coding agent: AGY", () => {
 	afterEach(() => {
 		act(() => tree?.unmount());
 		fixtures.agent = "codex";
+		fixtures.accountId = "account-1";
 		fixtures.connections = [];
 		vi.unstubAllEnvs();
 	});
@@ -228,7 +230,21 @@ describe("Cloud coding agent: AGY", () => {
 			{ code: "the-code", codeVerifier: "v1", redirectUri: "http://127.0.0.1:51234/oauth-callback" },
 			expect.any(AbortSignal),
 		);
-		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("agy", "google_oauth", "{\"token\":{}}");
+		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("agy", "google_oauth", "{\"token\":{}}", undefined, expect.any(AbortSignal));
+	});
+
+	it("cancels a save in progress when another Cloud account signs in", async () => {
+		fixtures.prepare.mockImplementation(async () => ({ port: 51234, run: vi.fn(async () => "the-code"), cancel: vi.fn() }));
+		fixtures.client.exchangeAgyGoogleSignIn.mockResolvedValue("{\"token\":{}}");
+		fixtures.client.putProviderConnection.mockReturnValue(new Promise(() => {}));
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-agy-login").props.onPress(); });
+		await settle();
+		const signal = fixtures.client.putProviderConnection.mock.calls[0]?.[4] as AbortSignal;
+		expect(signal.aborted).toBe(false);
+		fixtures.accountId = "account-2";
+		await act(async () => { tree.update(<CloudAgentScreen />); });
+		expect(signal.aborted).toBe(true);
 	});
 
 	it("shows the control plane's refusal and lets the person try again", async () => {
@@ -288,7 +304,7 @@ describe("Cloud coding agent: Grok", () => {
 		await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText(" grok_key "); });
 		await act(async () => { row(tree, "cloud-agent-secret").props.onSubmitEditing(); });
 		await settle();
-		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("grok", "api_key", "grok_key");
+		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("grok", "api_key", "grok_key", undefined, expect.any(AbortSignal));
 	});
 
 	it("only lets a saved login be removed once Cloud stops offering Grok", async () => {
