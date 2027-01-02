@@ -699,6 +699,9 @@ func TestRecheckSessionAccountSeesALoginThatDied(t *testing.T) {
 		t.Fatalf("new task after the default's login died: %q %v", store.bindings["s2"], err)
 	}
 	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool { return p == domain.AgentAccountProviderClaude })
+	if id, waiting := svc.LaunchLogin(ctx, "", domain.HarnessClaudeCode, start.OperationID); waiting || id != start.OperationID {
+		t.Fatalf("fresh launch lost the saved account: %q, waiting %v", id, waiting)
+	}
 	if id, waiting := svc.LaunchLogin(ctx, "s1", domain.HarnessClaudeCode, start.OperationID); waiting || id != start.OperationID {
 		t.Fatalf("endpoint change looked like an account move: %q, waiting %v", id, waiting)
 	}

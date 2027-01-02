@@ -2269,7 +2269,7 @@ func (s *Service) LaunchLogin(ctx context.Context, id domain.SessionID, harness 
 	p := domain.AgentAccountProviderClaude
 	custom, _ := s.observeEndpointPolicy(p)
 	if custom && (id == "" || pinned == "") {
-		return "", false
+		return pinned, false
 	}
 	if id != "" {
 		accountID, err := s.SessionAccountID(ctx, id, harness)
