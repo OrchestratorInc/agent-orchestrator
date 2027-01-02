@@ -40,6 +40,7 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	coder: "coder",
 	mobile: "mobile",
 	secrets: "secrets",
+	tools: "tools",
 	slack: "slack",
 	shortcuts: "shortcuts",
 	"keyboard-shortcuts": "shortcuts",
@@ -54,12 +55,12 @@ const GLOBAL_SECTIONS: Record<string, GlobalSettingsSection> = {
 	help: "help",
 };
 
-const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "secrets", "slack", "sharing"];
+const PROJECT_SECTIONS: readonly ProjectSettingsSection[] = ["general", "agents", "sandbox", "environment", "scripts", "repositories", "instructions", "secrets", "tools", "slack", "sharing"];
 /**
  * Project settings pages only a Cloud project has, and pages a remote host's
  * project lacks (SettingsDialog's list). Every project has Instructions.
  */
-const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "secrets", "sharing"]);
+const CLOUD_ONLY_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["repositories", "sandbox", "secrets", "tools", "sharing"]);
 const LOCAL_MACHINE_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(["scripts", "environment"]);
 
 /** What a link needs to know about the project it names. */

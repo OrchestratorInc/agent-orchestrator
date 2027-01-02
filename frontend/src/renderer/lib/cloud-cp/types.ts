@@ -435,7 +435,7 @@ export type CloudCpCreateComputeConnectionRequest = CreateComputeConnectionInput
 export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput;
 /** Where a session runs: AO Cloud, or one of the org's own compute connections. */
 export type CloudCpSessionCompute = SessionCompute;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, NeedsYouList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, RepositoryRequest, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput, SlackConnection, SlackConnectionResponse, SlackAuthorization, ConnectSlackInput, SlackBot, SlackBotResponse, UpdateSlackBotInput, SlackBotList, SlackBotPlace, SlackChannel, SlackChannelList } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, NeedsYouList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, ToolConnection, ToolConnectionList, CreateToolConnectionInput, StartToolSignInInput, ToolSignIn, ToolSignInRequest, ToolSignInRequestList, RepositoryRequest, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput, SlackConnection, SlackConnectionResponse, SlackAuthorization, ConnectSlackInput, SlackBot, SlackBotResponse, UpdateSlackBotInput, SlackBotList, SlackBotPlace, SlackChannel, SlackChannelList } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList, NeedsYouList as CloudCpNeedsYouList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -453,6 +453,13 @@ export type CloudCpRunCommandRequest = RunSessionCommandInput;
 /** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
 export type CloudCpSecretScope = { projectId: string } | "me";
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
+export type CloudCpToolConnection = ToolConnection;
+export type CloudCpToolConnectionList = ToolConnectionList;
+export type CloudCpCreateToolConnectionRequest = CreateToolConnectionInput;
+export type CloudCpStartToolSignInRequest = StartToolSignInInput;
+export type CloudCpToolSignIn = ToolSignIn;
+export type CloudCpToolSignInRequest = ToolSignInRequest;
+export type CloudCpToolSignInRequestList = ToolSignInRequestList;
 export type CloudCpBrowserSignins = BrowserSignins;
 /** A project's issue intake rule (config.trackerIntake). */
 export type CloudCpProjectTrackerIntake = ProjectTrackerIntake;
@@ -2282,6 +2289,8 @@ export interface CloudCpSessionLive {
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
 	repositoryRequestsVersion?: string;
+	/** Changes whenever the session's agent asks for a tool sign-in or one is answered. */
+	toolSignInRequestsVersion?: string;
 	/** Work the agent left running, and tasks that just failed; absent while there is none and from an older control plane. */
 	backgroundTasks?: CloudCpBackgroundTask[];
 	/** How people write together. Absent, the composer lease applies: a terminal session, or a control plane without shared composers. */
