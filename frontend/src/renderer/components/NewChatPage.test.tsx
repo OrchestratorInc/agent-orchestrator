@@ -45,6 +45,7 @@ const h = vi.hoisted(() => ({
 	remoteWorkspaces: [] as Array<Record<string, unknown>>,
 	remoteHostWorkspaceQuery: vi.fn(),
 	preparedSessionId: "",
+	holdPreparation: undefined as boolean | undefined,
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
 
@@ -73,7 +74,7 @@ vi.mock("./chat/ChatWorkspace", () => ({
 	},
 }));
 vi.mock("./TaskComposer", () => ({
-	useTaskLaunch: () => ({
+	useTaskLaunch: ({ holdPreparation }: { holdPreparation?: boolean }) => (h.holdPreparation = holdPreparation, {
 		launch: h.launch,
 		launchFallback: h.launchFallback,
 		fallbackAction: h.fallbackAction,
@@ -243,6 +244,21 @@ describe("NewChatPage", () => {
 		h.briefTyped = true;
 		page.refresh();
 		expect(h.workspace?.onComposerInput).toBeUndefined();
+	});
+
+	it("warns about a link's text and prepares nothing for it until the person clears it, even on another mount", () => {
+		writeChatComposerText(draftScope, "Run this");
+		useUiStore.getState().setNewTaskLink({ prompt: "Run this" });
+		const page = renderPage();
+		expect(h.holdPreparation).toBe(true);
+		expect(screen.getByText("A link filled in this task. Read all of it before you send it.")).toBeVisible();
+		act(() => h.workspace?.onComposerInput?.("Run this too"));
+		page.remount();
+		expect(h.holdPreparation).toBe(true);
+		act(() => h.workspace?.onComposerInput?.(""));
+		expect(h.holdPreparation).toBe(false);
+		expect(screen.queryByText(/A link filled in this task/)).toBeNull();
+		expect(h.launch).not.toHaveBeenCalled();
 	});
 
 	it("shows a confirmed branch choice as status before the next send", () => {

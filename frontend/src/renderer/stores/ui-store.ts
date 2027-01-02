@@ -13,6 +13,7 @@ import type { ProjectSettingsSection as ProjectFormSection } from "../components
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
 import type { WorkspaceSession } from "../types/workspace";
+import type { NewTaskLink } from "../../shared/deep-links";
 import type { LeaveShareTarget } from "../lib/leave-share";
 import type { FilesSelection } from "../hooks/useSessionWorkspaceFiles";
 import type { BackgroundTask } from "../hooks/useBackgroundTasks";
@@ -327,6 +328,17 @@ export type ArchiveModalRequest = {
 let archiveModalNonce = 0;
 let newTaskRequestNonce = 0;
 
+const newTaskLinkStorageKey = "ao.newTask.link.v1";
+
+function readStoredNewTaskLink(): NewTaskLink | null {
+	try {
+		const link = JSON.parse(window.localStorage.getItem(newTaskLinkStorageKey) ?? "null") as NewTaskLink | null;
+		return typeof link?.prompt === "string" ? link : null;
+	} catch {
+		return null;
+	}
+}
+
 // Selection (which project/session is open) now lives in the URL — the router
 // is the single source of truth, read via route params. This store holds only
 // ephemeral UI: theme, sidebar collapse, command palette, per-session inspector
@@ -442,6 +454,8 @@ export type UiState = {
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
+	/** The ao-app://new-task link whose text this computer's New task draft holds. */
+	newTaskLink: NewTaskLink | null;
 	// Bumped per New Task request so an open new chat page resets even when its URL does not change.
 	newChatResetNonce: number;
 	// Bumped to give the new chat page a fresh mount once a starting send has let it go.
@@ -621,6 +635,8 @@ export type UiState = {
 	clearGlobalToast: () => void;
 	requestNewTask: (projectId: string, hostId?: string, options?: { cloudProject?: boolean; report?: boolean }) => void;
 	clearNewTaskRequest: () => void;
+	/** Kept across restarts, as the draft is, so the link's text never loses its warning. */
+	setNewTaskLink: (link: NewTaskLink | null) => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
 	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
@@ -985,6 +1001,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newTaskRequest: null,
 	archiveModal: null,
 	newChatDraftRevision: 0,
+	newTaskLink: readStoredNewTaskLink(),
 	newChatResetNonce: 0,
 	newChatPageKey: 0,
 	newChatBackgroundStarts: [],
@@ -1809,6 +1826,16 @@ export const useUiStore = create<UiState>((set, get) => ({
 		});
 	},
 	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),
+	setNewTaskLink: (link) => {
+		if (get().newTaskLink === link) return;
+		try {
+			if (link) window.localStorage.setItem(newTaskLinkStorageKey, JSON.stringify(link));
+			else window.localStorage.removeItem(newTaskLinkStorageKey);
+		} catch {
+			// The warning then lasts until the app closes.
+		}
+		set({ newTaskLink: link });
+	},
 	openArchive: (request) =>
 		set(() => {
 			archiveModalNonce += 1;

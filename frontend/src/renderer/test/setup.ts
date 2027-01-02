@@ -272,6 +272,8 @@ if (typeof window !== "undefined") {
 			getPathForFile: () => "",
 			onOpenFolderPath: () => () => undefined,
 			onOpenSessionDeepLink: () => () => undefined,
+			onNewTaskLink: () => () => undefined,
+			takePendingNewTaskLink: async () => null,
 			onNewSessionShortcut: () => () => undefined,
 			onKeyboardShortcutsHelp: () => () => undefined,
 			onQuitConfirmRequest: () => () => undefined,

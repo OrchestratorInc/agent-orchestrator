@@ -324,6 +324,11 @@ export function purgeFileAttachmentsForSession(sessionId: string): void {
 	}
 }
 
+/** Whether this draft holds files, attached or still being read. */
+export function hasFileAttachments(key: string): boolean {
+	return sharedAttachmentPending(key) || Boolean(sharedAttachmentEntries.get(key)?.attachments?.length);
+}
+
 /** Retire one completed owner without touching other drafts or staged bytes. */
 export function purgeFileAttachments(key: string): void {
 	const entry = sharedAttachmentEntries.get(key);

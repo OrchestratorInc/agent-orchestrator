@@ -330,9 +330,11 @@ declare module "@tanstack/history" {
 // One slow agent (Hermes, OpenCode 2) must not hide for minutes that no agent is ready.
 const FIRST_CHECKS_QUIET_MS = 10_000;
 
-export function useTaskLaunch({ projectId, hostId }: {
+export function useTaskLaunch({ projectId, hostId, holdPreparation = false }: {
 	projectId?: string;
 	hostId?: string;
+	/** Makes no worktree and starts no agent before the send. */
+	holdPreparation?: boolean;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -713,7 +715,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// for the repo's canonical name, and the preparation's git work is the long
 	// part. Any other project still waits for the read.
 	const projectListed = useCachedProjectListed(projectId, hostId);
-	const prepareProjectId = isCloudProject || isStandalone
+	const prepareProjectId = holdPreparation || isCloudProject || isStandalone
 		? undefined
 		: projectListed ? projectId : projectQuery.data?.id;
 	useEffect(() => {

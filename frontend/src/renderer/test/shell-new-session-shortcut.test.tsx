@@ -217,6 +217,8 @@ vi.mock("../lib/bridge", () => ({
 			getPathForFile: shellMocks.getPathForFile,
 			onOpenFolderPath: shellMocks.onOpenFolderPath,
 			onOpenSessionDeepLink: shellMocks.onOpenSessionDeepLink,
+			onNewTaskLink: () => () => undefined,
+			takePendingNewTaskLink: async () => null,
 		},
 		keybindings: {
 			get: shellMocks.getKeybindings,
