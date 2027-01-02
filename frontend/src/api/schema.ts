@@ -7851,7 +7851,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Switch the More Artifacts preview, which edits slides in the artifact viewer */
+        /** Switch the Artifacts v2 preview, which edits slides in the artifact viewer and makes lighter copies of heavy videos */
         patch: operations["updateMoreArtifacts"];
         trace?: never;
     };
@@ -15087,7 +15087,7 @@ export interface components {
             localOnly: boolean;
             /** @description AO_LOCAL_ONLY turned Local only on, so the saved choice cannot turn it off. */
             localOnlyForced: boolean;
-            /** @description Preview: slides are edited in the artifact viewer, and new sessions are told how to write them (Settings, General, in Developer mode). */
+            /** @description Artifacts v2 preview: slides are edited in the artifact viewer, new sessions are told how to write them, and heavy videos get a lighter copy when ffmpeg is installed (Settings, General, in Developer mode). */
             moreArtifacts: boolean;
             /** @description Developer mode: the app's Notifications revamp preview is on. The app keeps it in step with its own switch. While it is off the daemon records no notification when a session finishes replying to the user. */
             notificationsRevamp: boolean;

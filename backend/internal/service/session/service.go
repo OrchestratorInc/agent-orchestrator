@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
+	"github.com/aoagents/agent-orchestrator/backend/internal/playbackcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -367,6 +368,7 @@ type Service struct {
 	// artifactTracker lists artifact files with their identity. Nil lists them
 	// by path alone.
 	artifactTracker artifactTracker
+	playbackCopies  *playbackcopy.Maker
 	shareLinks      *sessionartifacts.ShareLinks
 	// runsOnComputerLogin reports whether a new session would launch on the
 	// computer's own CLI login rather than a saved account. Nil means always.
@@ -625,6 +627,7 @@ type Deps struct {
 	// ArtifactTracker follows renamed artifact files; daemon wiring passes the
 	// same Capturer. Left nil, files are listed by path with no identity.
 	ArtifactTracker artifactTracker
+	PlaybackCopies  *playbackcopy.Maker
 	ShareLinks      *sessionartifacts.ShareLinks
 }
 
@@ -634,7 +637,7 @@ func NewWithDeps(d Deps) *Service {
 	if backgroundContext == nil {
 		backgroundContext = context.Background()
 	}
-	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementDelay: defaultDelegatedTaskTitleDelay, titleRefinementQuietWindow: defaultDelegatedTaskTitleQuietWindow, titleRefinementMaxQuietWait: defaultDelegatedTaskTitleMaxQuietWait, titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementDelay: defaultDelegatedTaskTitleDelay, titleRefinementQuietWindow: defaultDelegatedTaskTitleQuietWindow, titleRefinementMaxQuietWait: defaultDelegatedTaskTitleMaxQuietWait, titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, playbackCopies: d.PlaybackCopies, shareLinks: d.ShareLinks}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
 	if folders, ok := d.Store.(sessionfolder.Store); ok {
 		s.folders = sessionfolder.New(folders)
@@ -1855,7 +1858,12 @@ func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids 
 	if stored := rec.Metadata.ArtifactDir; stored != "" && filepath.Clean(stored) != sessionartifacts.Dir(s.dataDir, id) {
 		return nil, errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
 	}
+	dir := sessionartifacts.Dir(s.dataDir, id)
+	s.playbackCopies.Stop(dir)
 	if len(ids) > 0 {
+		for path := range ids {
+			s.playbackCopies.Delete(dir, path)
+		}
 		kept, err = s.artifactDeleter.DeleteFiles(ctx, rec, ids)
 	} else {
 		err = s.artifactDeleter.DeleteSession(ctx, id)
@@ -1889,6 +1897,7 @@ func (s *Service) Delete(ctx context.Context, id domain.SessionID, cleanup bool)
 		return toAPIError(err)
 	}
 	s.cancelTitleRefinement(id)
+	s.playbackCopies.Stop(sessionartifacts.Dir(s.dataDir, id))
 	s.deleteArtifactDir(ctx, id)
 	// A kept record left by an earlier keeping delete that failed.
 	s.forgetKeptArtifacts(ctx, id)

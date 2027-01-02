@@ -2662,7 +2662,7 @@ func shellTerminalOperations() []operation {
 			},
 		}, {
 			method: http.MethodPatch, path: "/api/v1/settings/more-artifacts", id: "updateMoreArtifacts", tag: "settings",
-			summary: "Switch the More Artifacts preview, which edits slides in the artifact viewer",
+			summary: "Switch the Artifacts v2 preview, which edits slides in the artifact viewer and makes lighter copies of heavy videos",
 			reqBody: controllers.UpdateMoreArtifactsRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},

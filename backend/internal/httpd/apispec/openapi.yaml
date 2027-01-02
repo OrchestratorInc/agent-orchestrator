@@ -24853,8 +24853,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Switch the More Artifacts preview, which edits slides in the artifact
-        viewer
+      summary: Switch the Artifacts v2 preview, which edits slides in the artifact
+        viewer and makes lighter copies of heavy videos
       tags:
       - settings
   /api/v1/settings/notifications-revamp:
@@ -42876,8 +42876,9 @@ components:
             turn it off.
           type: boolean
         moreArtifacts:
-          description: 'Preview: slides are edited in the artifact viewer, and new
-            sessions are told how to write them (Settings, General, in Developer mode).'
+          description: 'Artifacts v2 preview: slides are edited in the artifact viewer,
+            new sessions are told how to write them, and heavy videos get a lighter
+            copy when ffmpeg is installed (Settings, General, in Developer mode).'
           type: boolean
         notificationsRevamp:
           description: 'Developer mode: the app''s Notifications revamp preview is
