@@ -62,6 +62,9 @@ const EnvAOCommandWarning = "AO_REVIEW_AO_COMMAND_WARNING"
 type Launcher interface {
 	// InterfaceMode reports the durable surface Spawn and RestoreTerminal will use.
 	InterfaceMode(harness domain.ReviewerHarness) domain.ReviewerInterfaceMode
+	// DefaultInterfaceMode is InterfaceMode for a review nobody chose a surface
+	// for: terminal when the Chat adapter is not installed on this host.
+	DefaultInterfaceMode(ctx context.Context, harness domain.ReviewerHarness) domain.ReviewerInterfaceMode
 	// Preflight checks whether the reviewer for the given harness is available
 	// to run (binary on PATH, etc.) without starting a runtime pane. It runs
 	// only when a reviewer launch is actually required, after ReviewRun rows
@@ -155,6 +158,7 @@ type ReviewerChatStart struct {
 // typed Chat service. It deliberately excludes HTTP and renderer concerns.
 type ReviewerChatController interface {
 	SupportsReviewChat(domain.AgentHarness) bool
+	ReviewChatInstalled(context.Context, domain.AgentHarness) bool
 	PreflightReviewChat(context.Context, domain.AgentHarness, string) error
 	StartReviewChat(context.Context, ReviewerChatStart) (string, error)
 	RestoreReviewChat(context.Context, ReviewerChatStart) (string, error)
@@ -336,6 +340,16 @@ func (l *agentLauncher) InterfaceMode(harness domain.ReviewerHarness) domain.Rev
 	}
 	profile, ok := reviewer.(ports.ReviewerChatProfile)
 	if ok && l.reviewChatSupported(profile) {
+		return domain.ReviewerInterfaceChat
+	}
+	return domain.ReviewerInterfaceTUI
+}
+
+// DefaultInterfaceMode returns the surface for a review with no chosen one.
+func (l *agentLauncher) DefaultInterfaceMode(ctx context.Context, harness domain.ReviewerHarness) domain.ReviewerInterfaceMode {
+	reviewer, _ := l.reviewers.Reviewer(harness)
+	profile, ok := reviewer.(ports.ReviewerChatProfile)
+	if ok && l.reviewChatSupported(profile) && l.chat.ReviewChatInstalled(ctx, profile.ReviewChatHarness()) {
 		return domain.ReviewerInterfaceChat
 	}
 	return domain.ReviewerInterfaceTUI

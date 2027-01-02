@@ -525,7 +525,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		selectedMode = reviewRow.InterfaceMode
 	}
 	if selectedMode == "" {
-		selectedMode = e.launcher.InterfaceMode(harness)
+		selectedMode = e.launcher.DefaultInterfaceMode(ctx, harness)
 	}
 	if selectedMode == domain.ReviewerInterfaceChat && e.launcher.InterfaceMode(harness) != domain.ReviewerInterfaceChat {
 		if mode != "" {
@@ -1686,7 +1686,7 @@ func (e *Engine) restoreReviewerLocked(
 		return RestoreReviewerResult{}, err
 	}
 	if !hasReview {
-		reviewRow.InterfaceMode = e.launcher.InterfaceMode(harness)
+		reviewRow.InterfaceMode = e.launcher.DefaultInterfaceMode(ctx, harness)
 		if err := e.setReviewerInterfaceMode(ctx, reviewRow.ID, reviewRow.InterfaceMode, e.clock()); err != nil {
 			return RestoreReviewerResult{}, err
 		}

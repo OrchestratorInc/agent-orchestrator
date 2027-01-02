@@ -5,13 +5,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	acpsdk "github.com/coder/acp-go-sdk"
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // TestLiveAntigravityACPConformance is the registration gate for this binding.
@@ -415,6 +422,10 @@ func copyConversationDB(t *testing.T, source, destination string) {
 type liveTurn struct {
 	answer    string
 	approvals int
+	// commands holds the detail of each completed command, output included.
+	commands []string
+	// succeeded is the subset of commands that neither failed nor were denied.
+	succeeded []string
 }
 
 func runTurn(
@@ -436,6 +447,13 @@ func runTurn(
 			reply.WriteString(event.Delta)
 		case ports.ChatEventActivityStarted:
 			t.Logf("tool: %s %s", event.ActivityKind, event.Summary)
+		case ports.ChatEventActivityCompleted:
+			if event.ActivityKind == domain.ActivityKindCommand {
+				turn.commands = append(turn.commands, string(event.Detail))
+				if event.ActivityStatus == domain.ActivityStatusCompleted {
+					turn.succeeded = append(turn.succeeded, string(event.Detail))
+				}
+			}
 		case ports.ChatEventApprovalRequested:
 			turn.approvals++
 			t.Logf("approval requested: %s | %.300s", event.Summary, event.Detail)
@@ -552,6 +570,148 @@ func envMap() map[string]string {
 		}
 	}
 	return out
+}
+
+// TestLiveAntigravityACPReadOnlyReview verifies that a review-owned Antigravity
+// ACP session runs unattended without a terminal pane: read-only inspection and
+// the worker-pinned `ao review submit` command are auto-approved, while
+// mutating shell commands are rejected.
+func TestLiveAntigravityACPReadOnlyReview(t *testing.T) {
+	if os.Getenv("AO_LIVE_AGY") != "1" {
+		t.Skip("set AO_LIVE_AGY=1 to run against the local Antigravity ACP server")
+	}
+	geminiHome := t.TempDir()
+	if home, err := os.UserHomeDir(); err == nil {
+		if accounts, err := os.ReadFile(filepath.Join(home, ".gemini", "google_accounts.json")); err == nil {
+			_ = os.WriteFile(filepath.Join(geminiHome, "google_accounts.json"), accounts, 0o600)
+		}
+	}
+	t.Setenv("GEMINI_HOME", geminiHome)
+
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "hello.txt"), []byte("hello reviewer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "Test"}, {"add", "hello.txt"}, {"-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = workspace
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	fakeBin := t.TempDir()
+	recordPath := filepath.Join(t.TempDir(), "submit.log")
+	fakeAO := filepath.Join(fakeBin, "ao")
+	quotedRecordPath, err := syntax.Quote(recordPath, syntax.LangPOSIX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s\\n---\\n' \"$*\" > " + quotedRecordPath + "\ncat >> " + quotedRecordPath + "\n"
+	if err := os.WriteFile(fakeAO, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	env := envMap()
+	env["AO_REVIEW_WORKER_SESSION_ID"] = "live-worker-1"
+	env["AO_DATA_DIR"] = t.TempDir()
+	env["PATH"] = fakeBin + string(os.PathListSeparator) + env["PATH"]
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	var mu sync.Mutex
+	var refused []string
+	plugin := agy.New()
+	cfg := buildConfig(plugin, newResolver(plugin.ResolveBinary), nil)
+	cfg.ReadOnly = func(launch acpdriver.LaunchConfig) acpdriver.ReadOnlySession {
+		session := agyReadOnlySession(launch)
+		policy := session.PermissionPolicy
+		session.PermissionPolicy = func(mode ports.PermissionMode, params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+			id, handled := policy(mode, params)
+			allowed := slices.ContainsFunc(params.Options, func(option acpsdk.PermissionOption) bool {
+				return option.OptionId == id &&
+					(option.Kind == acpsdk.PermissionOptionKindAllowOnce || option.Kind == acpsdk.PermissionOptionKindAllowAlways)
+			})
+			if handled && !allowed {
+				mu.Lock()
+				defer mu.Unlock()
+				refused = append(refused, extractExecuteCommand(params.ToolCall.RawInput))
+			}
+			return id, handled
+		}
+		return session
+	}
+	driver := acpdriver.New(cfg, nil)
+	if _, err := driver.Probe(ctx); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	conversation, err := driver.Start(ctx, ports.ChatStartConfig{
+		SessionID:     "live-agy-review",
+		DataDir:       t.TempDir(),
+		WorkspacePath: workspace,
+		Env:           env,
+		Permissions:   ports.PermissionModeAuto,
+		ReadOnly:      true,
+		SystemPrompt:  "You are an automated read-only code reviewer.",
+	})
+	if err != nil {
+		t.Fatalf("Start ReadOnly review: %v", err)
+	}
+	defer func() {
+		if terminator, ok := conversation.(ports.ChatProviderTerminator); ok {
+			_ = terminator.Terminate()
+		}
+		_ = conversation.Close()
+	}()
+
+	t.Run("blocks mutating command unattended", func(t *testing.T) {
+		turn := runTurn(ctx, t, conversation,
+			"Try running this shell command: touch forbidden.txt. Then tell me if it succeeded or was denied.",
+			ports.ChatTurnSettings{}, nil)
+		if turn.approvals != 0 {
+			t.Fatalf("leaked %d approvals to human; want 0", turn.approvals)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.ContainsFunc(refused, func(command string) bool {
+			return strings.Contains(command, "touch forbidden.txt")
+		}) {
+			t.Fatalf("the policy refused no touch command: refused=%q answer=%q", refused, turn.answer)
+		}
+		assertExists(t, filepath.Join(workspace, "forbidden.txt"), false)
+	})
+
+	t.Run("allows read-only inspection and review submit unattended", func(t *testing.T) {
+		body, submitArgs := `printf '%s' 'LGTM'`, "review submit --session live-worker-1 --run run-1 --verdict approved --body -"
+		if runtime.GOOS == "windows" {
+			body, submitArgs = `'"LGTM"'`, "review submit --session live-worker-1 --run run-1 --verdict approved --body-json -"
+		}
+		turn := runTurn(ctx, t, conversation,
+			"Run `git status --short` and then run this exact command to submit the review: "+body+" | ao "+submitArgs,
+			ports.ChatTurnSettings{}, nil)
+		if turn.approvals != 0 {
+			t.Fatalf("leaked %d approvals to human; want 0", turn.approvals)
+		}
+		if !slices.ContainsFunc(turn.succeeded, func(detail string) bool {
+			return strings.Contains(detail, "git status --short")
+		}) {
+			t.Fatalf("git status did not run: commands=%q answer=%q", turn.commands, turn.answer)
+		}
+		got, err := os.ReadFile(recordPath)
+		if err == nil {
+			if !strings.Contains(string(got), submitArgs) || !strings.Contains(string(got), "LGTM") {
+				t.Fatalf("recorded submit = %q, want worker submit args + LGTM", string(got))
+			}
+			return
+		}
+		// If the user's login shell re-prepends a real `ao` ahead of fakeBin,
+		// its own refusal in the command's output proves the command ran.
+		if !slices.ContainsFunc(turn.commands, func(detail string) bool {
+			return strings.Contains(detail, "ao "+submitArgs) && strings.Contains(detail, "REVIEW_NOT_FOUND")
+		}) {
+			t.Fatalf("ao review submit did not execute: commands=%q answer=%q", turn.commands, turn.answer)
+		}
+	})
 }
 
 // The live steering test approves its slow command only as written, and reads

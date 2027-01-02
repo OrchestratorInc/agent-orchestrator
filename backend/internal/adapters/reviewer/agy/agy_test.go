@@ -44,6 +44,12 @@ func signInReviewer(models string, modelsErr error) *Reviewer {
 	return r
 }
 
+func TestReviewChatHarness(t *testing.T) {
+	if got := New().ReviewChatHarness(); got != domain.HarnessAgy {
+		t.Fatalf("ReviewChatHarness() = %q, want %q", got, domain.HarnessAgy)
+	}
+}
+
 func TestReviewCommandSignInProbe(t *testing.T) {
 	inv := func(dataDir string) ports.ReviewInvocation {
 		return ports.ReviewInvocation{DataDir: dataDir, ReviewerID: "review-worker-1", TaskPromptRoot: "/ao/prompts", WorkspacePath: "/worker", Prompt: "p"}

@@ -427,10 +427,10 @@ func (f fakeProjects) GetProject(_ context.Context, id string) (domain.ProjectRe
 	return domain.ProjectRecord{ID: id, Path: f.path, Config: f.cfg}, true, nil
 }
 
-type chatReviewAdapter struct{}
+type chatReviewAdapter struct{ argv []string }
 
-func (chatReviewAdapter) ReviewCommand(context.Context, ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
-	return ports.ReviewCommandSpec{}, nil
+func (a chatReviewAdapter) ReviewCommand(context.Context, ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
+	return ports.ReviewCommandSpec{Argv: a.argv}, nil
 }
 func (chatReviewAdapter) ReviewMessage(_ context.Context, inv ports.ReviewInvocation) (string, error) {
 	return inv.Prompt, nil
@@ -444,12 +444,19 @@ func (r singleReviewerResolver) Reviewer(domain.ReviewerHarness) (ports.Reviewer
 }
 
 type sqliteReviewChatController struct {
-	store   *sqlite.Store
-	started *ReviewerChatStart
+	store        *sqlite.Store
+	started      *ReviewerChatStart
+	notInstalled bool
 }
 
 func (c sqliteReviewChatController) SupportsReviewChat(domain.AgentHarness) bool { return true }
+func (c sqliteReviewChatController) ReviewChatInstalled(context.Context, domain.AgentHarness) bool {
+	return !c.notInstalled
+}
 func (c sqliteReviewChatController) PreflightReviewChat(context.Context, domain.AgentHarness, string) error {
+	if c.notInstalled {
+		return ports.ErrChatDriverUnavailable
+	}
 	return nil
 }
 func (c sqliteReviewChatController) StartReviewChat(ctx context.Context, cfg ReviewerChatStart) (string, error) {
@@ -530,6 +537,10 @@ func (f *fakeLauncher) InterfaceMode(domain.ReviewerHarness) domain.ReviewerInte
 		return domain.ReviewerInterfaceTUI
 	}
 	return f.interfaceMode
+}
+
+func (f *fakeLauncher) DefaultInterfaceMode(_ context.Context, harness domain.ReviewerHarness) domain.ReviewerInterfaceMode {
+	return f.InterfaceMode(harness)
 }
 
 func (f *fakeLauncher) Spawn(_ context.Context, spec LaunchSpec) (LaunchResult, error) {
@@ -854,6 +865,43 @@ func TestTriggerPersistsChatModeBeforeCreatingReviewerConversation(t *testing.T)
 	}
 	if _, err := store.ConversationForReview(ctx, review.ID); err != nil {
 		t.Fatalf("ConversationForReview: %v", err)
+	}
+}
+
+func TestTriggerWithoutInstalledChatAdapter(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		chosen  domain.ReviewerInterfaceMode
+		wantErr error
+	}{
+		{name: "default runs in the terminal"},
+		{name: "chosen Chat reports the missing adapter", chosen: domain.ReviewerInterfaceChat, wantErr: ports.ErrChatDriverUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			store := newSQLiteReviewStore(t)
+			worker := liveWorker()
+			seedReviewWorker(t, store, worker)
+			var started ReviewerChatStart
+			chat := sqliteReviewChatController{store: store, started: &started, notInstalled: true}
+			launcher := NewLauncher(singleReviewerResolver{reviewer: chatReviewAdapter{argv: []string{"go"}}}, &fakeRuntime{}, t.TempDir(), WithReviewerChat(chat))
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+
+			_, err := triggerWithSourceAndMode(ctx, eng, worker.ID, domain.ReviewerCodex, domain.AgentConfig{}, domain.ReviewTriggerManual, tc.chosen)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Trigger error = %v, want %v", err, tc.wantErr)
+			}
+			if started.BatchID != "" {
+				t.Fatal("reviewer Chat started without its adapter")
+			}
+			if tc.wantErr != nil {
+				return
+			}
+			review, ok, err := store.GetReviewBySessionAndHarness(ctx, worker.ID, domain.ReviewerCodex)
+			if err != nil || !ok || review.InterfaceMode != domain.ReviewerInterfaceTUI || review.ReviewerHandleID == "" {
+				t.Fatalf("stored review = %+v (ok=%v err=%v), want a running terminal reviewer", review, ok, err)
+			}
+		})
 	}
 }
 

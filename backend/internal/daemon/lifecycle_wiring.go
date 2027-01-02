@@ -923,6 +923,11 @@ func (c chatLauncher) SupportsReviewChat(harness domain.AgentHarness) bool {
 	return c.svc.SupportsChat(harness)
 }
 
+func (c chatLauncher) ReviewChatInstalled(ctx context.Context, harness domain.AgentHarness) bool {
+	_, missing := c.svc.ChatUnavailable(ctx, []domain.AgentHarness{harness})[harness]
+	return !missing
+}
+
 func (c chatLauncher) PreflightReviewChat(ctx context.Context, harness domain.AgentHarness, workspacePath string) error {
 	return c.svc.PreflightReviewChat(ctx, harness, workspacePath)
 }

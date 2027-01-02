@@ -170,7 +170,7 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		SessionMode:         sessionMode,
 		SessionModeForAgent: sessionModeForAgent,
 		OptionalDirectories: func(cfg acpdriver.LaunchConfig) []string {
-			if cfg.DisableTools {
+			if cfg.DisableTools || cfg.ReadOnly {
 				return nil
 			}
 			return agy.SkillDirectories(cfg.DataDir, string(ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID)))
@@ -187,6 +187,7 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		// allow_always, which would let a cached grant survive a later switch to
 		// a stricter approval mode.
 		PermissionPolicy: permissionPolicy,
+		ReadOnly:         agyReadOnlySession,
 		SteerPrompt:      &acpdriver.SteerPrompt{Supported: cliSteers},
 		// Subagents run as agy sessions of their own; see subagents.go.
 		ChildSessions: childSessions(agy.GeminiHome),
