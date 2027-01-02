@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
+/** Same step as the sidebar's section divider. */
+const KEYBOARD_STEP_PX = 24;
+
 type ResizableConstraint = number | (() => number);
 
 interface UseResizableOptions {
@@ -89,6 +92,14 @@ export function useResizable({
 				? getCssTargets().filter((target): target is HTMLElement => target !== null)
 				: [document.documentElement],
 		[getCssTargets],
+	);
+
+	const paintedWidth = useCallback(
+		() =>
+			cssTargets()
+				.map((target) => target.getBoundingClientRect().width)
+				.find((width) => width > 0),
+		[cssTargets],
 	);
 
 	const apply = useCallback(
@@ -186,9 +197,7 @@ export function useResizable({
 			captureTarget.setPointerCapture?.(pointerId);
 			const startX = event.clientX;
 			// Seed from the painted box when CSS max-width holds width below the var.
-			const visualWidth = cssTargets()
-				.map((target) => target.getBoundingClientRect().width)
-				.find((width) => width > 0);
+			const visualWidth = paintedWidth();
 			const seedWidth =
 				visualWidth !== undefined && Math.abs(visualWidth - widthRef.current) > 0.5 ? visualWidth : widthRef.current;
 			const floor = minValue();
@@ -210,11 +219,11 @@ export function useResizable({
 				dragMinRef.current = null;
 				document.body.classList.remove("is-resizing-x");
 				if (captureTarget.hasPointerCapture?.(pointerId)) captureTarget.releasePointerCapture(pointerId);
+				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
 				if (changed) {
 					preferredWidthRef.current = widthRef.current;
 					window.localStorage.setItem(storageKey, String(widthRef.current));
 				}
-				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
 				if (reclampAfterDragRef.current && !activeDragCleanupRef.current) reclamp();
 			};
 			const onEnd = (e: PointerEvent) => {
@@ -235,7 +244,7 @@ export function useResizable({
 			window.addEventListener("blur", finish);
 			activeDragCleanupRef.current = finish;
 		},
-		[applyOnFrame, cacheMinDuringDrag, cssTargets, edge, flushPending, maxValue, minValue, reclamp, storageKey],
+		[applyOnFrame, cacheMinDuringDrag, edge, flushPending, maxValue, minValue, paintedWidth, reclamp, storageKey],
 	);
 
 	const onCollapsedPointerDown = useCallback(
@@ -258,11 +267,11 @@ export function useResizable({
 				dragMinRef.current = null;
 				document.body.classList.remove("is-resizing-x");
 				if (captureTarget.hasPointerCapture?.(pointerId)) captureTarget.releasePointerCapture(pointerId);
+				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
 				if (expanded) {
 					preferredWidthRef.current = widthRef.current;
 					window.localStorage.setItem(storageKey, String(widthRef.current));
 				}
-				if (activeDragCleanupRef.current === finish) activeDragCleanupRef.current = null;
 				if (reclampAfterDragRef.current && !activeDragCleanupRef.current) reclamp();
 			};
 			const onEnd = (e: PointerEvent) => {
@@ -287,6 +296,38 @@ export function useResizable({
 		[applyOnFrame, edge, expandDragThreshold, flushPending, minValue, onExpand, reclamp, storageKey],
 	);
 
+	const liveWidth = useCallback(() => {
+		const floor = minValue();
+		const ceiling = maxValue();
+		// CSS can hold an over-wide panel slightly above the drag limit after the window narrows.
+		const painted = widthRef.current > ceiling ? paintedWidth() : undefined;
+		const now = painted ?? Math.min(ceiling, Math.max(floor, widthRef.current));
+		return { now, min: floor, max: Math.max(ceiling, now) };
+	}, [maxValue, minValue, paintedWidth]);
+
+	const widthRange = useCallback(() => {
+		const { now, min: floor, max: ceiling } = liveWidth();
+		return { now: Math.round(now), min: Math.round(floor), max: Math.round(Number.isFinite(ceiling) ? ceiling : now) };
+	}, [liveWidth]);
+
+	const onKeyDown = useCallback(
+		(event: React.KeyboardEvent<HTMLElement>) => {
+			if (activeDragCleanupRef.current || event.altKey || event.ctrlKey || event.metaKey) return;
+			const { now, min: floor, max: ceiling } = liveWidth();
+			const towardWider = edge === "right" ? KEYBOARD_STEP_PX : -KEYBOARD_STEP_PX;
+			const targets: Record<string, number> = { ArrowLeft: now - towardWider, ArrowRight: now + towardWider, Home: floor, End: ceiling };
+			const next = targets[event.key];
+			if (next === undefined) return;
+			event.preventDefault();
+			// A key that cannot resize must not pin the panel at its narrow-window width.
+			if (Math.min(ceiling, Math.max(floor, next)) === now) return;
+			apply(next);
+			preferredWidthRef.current = widthRef.current;
+			window.localStorage.setItem(storageKey, String(widthRef.current));
+		},
+		[apply, edge, liveWidth, storageKey],
+	);
+
 	/** Double-click the handle to reset to the default width. */
 	const onDoubleClick = useCallback(() => {
 		preferredWidthRef.current = defaultWidth;
@@ -294,5 +335,5 @@ export function useResizable({
 		window.localStorage.setItem(storageKey, String(defaultWidth));
 	}, [apply, defaultWidth, storageKey]);
 
-	return { onPointerDown, onCollapsedPointerDown, onDoubleClick, reclamp };
+	return { onPointerDown, onCollapsedPointerDown, onDoubleClick, onKeyDown, reclamp, widthRange };
 }
