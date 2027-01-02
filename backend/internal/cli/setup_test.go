@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -513,7 +514,7 @@ func TestSetupUnbornAndNonGitRepos(t *testing.T) {
 	if got := ExitCode(err); got != setupExitNeedsHuman {
 		t.Fatalf("exit = %d (%v)", got, err)
 	}
-	if fix := stepNamed(t, decodeSetup(t, out), "project").Fix; fix != fmt.Sprintf("git -C %s init && git -C %s commit --allow-empty -m \"initial commit\"", setupShellQuote(dir), setupShellQuote(dir)) {
+	if fix := stepNamed(t, decodeSetup(t, out), "project").Fix; fix != setupInitialCommitFix(dir) {
 		t.Fatalf("fix = %q", fix)
 	}
 }
@@ -527,7 +528,7 @@ func TestSetupOutsideAGitRepoNeedsPath(t *testing.T) {
 	}
 	project := stepNamed(t, decodeSetup(t, out), "project")
 	// The action is a runnable command; the --path alternative is in the detail.
-	if !strings.Contains(project.Fix, " init && git -C ") || !strings.Contains(project.Detail, "--path") {
+	if !strings.Contains(project.Fix, setupCommandSequence(runtime.GOOS, " init", "git -C ")) || !strings.Contains(project.Detail, "--path") {
 		t.Fatalf("project step = %+v", project)
 	}
 }
@@ -739,9 +740,57 @@ func TestSetupRegistered(t *testing.T) {
 func TestSetupShellQuote(t *testing.T) {
 	cases := map[string]string{"/tmp/repo": "/tmp/repo", "/tmp/my repo": "'/tmp/my repo'", "/tmp/it's": `'/tmp/it'\''s'`}
 	for in, want := range cases {
-		if got := setupShellQuote(in); got != want {
-			t.Errorf("setupShellQuote(%q) = %q, want %q", in, got, want)
+		if got := setupShellQuoteFor("linux", in); got != want {
+			t.Errorf("setupShellQuoteFor(linux, %q) = %q, want %q", in, got, want)
 		}
+	}
+	windows := map[string]string{
+		`C:/work/repo`:              `C:/work/repo`,
+		`C:\work\my repo`:           `"C:\work\my repo"`,
+		`C:\Work\Pat's repo`:        `"C:\Work\Pat's repo"`,
+		`C:\my repo\`:               `"C:\my repo\\"`,
+		"Fix the user's login":      `"Fix the user's login"`,
+		"Fix a & b > c":             `"Fix a & b > c"`,
+		`C:\a&calc`:                 setupRetypeValue,
+		`a" & calc & "`:             setupRetypeValue,
+		"a” ; calc ; “":             setupRetypeValue,
+		"run $(calc) now":           setupRetypeValue,
+		"run `calc now":             setupRetypeValue,
+		"a %CMDCMDLINE:~-1%& calc ": setupRetypeValue,
+		"first line\ncalc":          setupRetypeValue,
+	}
+	for in, want := range windows {
+		if got := setupShellQuoteFor("windows", in); got != want {
+			t.Errorf("setupShellQuoteFor(windows, %q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSetupNeverOpensTheNeighbourOfAPathEndingInASpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows drops a trailing space from a folder name")
+	}
+	d := newSetupDaemon(t)
+	clearGitEnv(t)
+	exact := filepath.Join(gitRepo(t, false), "work ")
+	plain := strings.TrimSuffix(exact, " ")
+	gitIn(t, filepath.Dir(exact), "init", "-q", "-b", "main", plain)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", exact, "--json")
+	project := stepNamed(t, decodeSetup(t, out), "project")
+	if ExitCode(err) != setupExitNeedsHuman || project.Status != setupNeedsHuman || !strings.Contains(project.Detail, strconv.Quote(exact)) {
+		t.Fatalf("missing folder: err = %v, project step = %+v", err, project)
+	}
+	if n := countRequests(d, "POST /api/v1/projects"); n != 0 {
+		t.Fatalf("registered a project for a missing folder (%d requests)", n)
+	}
+
+	gitIn(t, filepath.Dir(exact), "init", "-q", "-b", "main", exact)
+	registerOnPost(d, exact, "")
+	out, _, _ = executeCLI(t, fakeClockDeps(), "setup", "--path", exact, "--json")
+	var body addProjectRequest
+	if err := json.Unmarshal([]byte(d.bodies["POST /api/v1/projects"]), &body); err != nil || body.Path != exact {
+		t.Fatalf("registered %q (%v), want %q\n%s", body.Path, err, exact, out)
 	}
 }
 
@@ -963,7 +1012,7 @@ func TestSetupCheckReportsNonGitAndUnbornPaths(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
-	for dir, want := range map[string]string{plain: " init && git -C ", unborn: "commit --allow-empty"} {
+	for dir, want := range map[string]string{plain: setupCommandSequence(runtime.GOOS, " init", "git -C "), unborn: "commit --allow-empty"} {
 		out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", dir, "--check", "--json")
 		if got := ExitCode(err); got != setupExitNeedsHuman {
 			t.Fatalf("%s: exit = %d (%v)", dir, got, err)
@@ -1154,7 +1203,7 @@ func TestSetupRemoteWithUnresolvableHeadNeedsHuman(t *testing.T) {
 	}
 	res := decodeSetup(t, out)
 	project := stepNamed(t, res, "project")
-	wantFix := fmt.Sprintf("git -C %s fetch origin && git -C %s remote set-head origin --auto", setupShellQuote(repo), setupShellQuote(repo))
+	wantFix := setupCommandSequence(runtime.GOOS, "git -C "+setupShellQuote(repo)+" fetch origin", "git -C "+setupShellQuote(repo)+" remote set-head origin --auto")
 	if project.Status != setupNeedsHuman || project.Fix != wantFix || !strings.Contains(project.Detail, "origin's default branch could not be resolved") || !strings.Contains(project.Detail, "ao project set-config calc --default-branch <branch>") {
 		t.Fatalf("project step = %+v", project)
 	}

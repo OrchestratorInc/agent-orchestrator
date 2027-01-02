@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -270,6 +271,35 @@ func TestManager_AddNamesTheProjectAfterItsFolder(t *testing.T) {
 				t.Fatalf("project = %q named %q, want %q named %q", proj.ID, proj.Name, tc.id, tc.name)
 			}
 		})
+	}
+}
+
+func TestManager_AddNeverUsesTheNeighbourOfAPathEndingInASpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows drops a trailing space from a folder name")
+	}
+	ctx := context.Background()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	makeRepo := func(path string) {
+		t.Helper()
+		if out, err := exec.Command("git", "init", "-b", "main", path).CombinedOutput(); err != nil {
+			t.Fatalf("git unavailable: %v (%s)", err, out)
+		}
+		commitEmpty(t, path)
+	}
+	makeRepo(filepath.Join(home, "work"))
+	inputs := []string{filepath.Join(home, "work "), "~/work "}
+	for _, input := range inputs {
+		_, err := newManager(t).Add(ctx, project.AddInput{Path: input})
+		wantCode(t, err, "INVALID_PATH")
+	}
+	makeRepo(filepath.Join(home, "work "))
+	for _, input := range inputs {
+		proj, err := newManager(t).Add(ctx, project.AddInput{Path: input})
+		if err != nil || proj.Path != filepath.Join(home, "work ") {
+			t.Fatalf("Add(%q) = %q, %v; want the exact folder", input, proj.Path, err)
+		}
 	}
 }
 

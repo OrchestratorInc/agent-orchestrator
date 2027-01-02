@@ -1252,12 +1252,7 @@ func projectDisplayName(row domain.ProjectRecord) string {
 }
 
 func normalizePath(raw string) (string, error) {
-	// Keep a path that names an existing entry as given, since a folder's name
-	// may start or end with whitespace; trim only one that does not.
-	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
-		raw = strings.TrimSpace(raw)
-	}
-	if raw == "" {
+	if strings.TrimSpace(raw) == "" {
 		return "", apierr.Invalid("PATH_REQUIRED", "Repository path is required", nil)
 	}
 	if strings.HasPrefix(raw, "~") {
@@ -1275,7 +1270,14 @@ func normalizePath(raw string) (string, error) {
 	if err != nil {
 		return "", apierr.Invalid("INVALID_PATH", "Repository path is invalid", nil)
 	}
-	return filepath.Clean(abs), nil
+	abs = filepath.Clean(abs)
+	// A folder's name may start or end with whitespace: trimming it could pick a neighbouring folder.
+	if raw != strings.TrimSpace(raw) {
+		if exists, err := folderExists(abs); err != nil || !exists {
+			return "", apierr.Invalid("INVALID_PATH", fmt.Sprintf("No folder can be opened at exactly %q. The path starts or ends with whitespace; remove it if that is a mistake", raw), nil)
+		}
+	}
+	return abs, nil
 }
 
 // folderExists reports whether path currently exists as a directory. Only
