@@ -138,6 +138,17 @@ A failed external link preview shows the plain link. Orchestrator waits briefly 
 	<Accordion title="Can I use Connect Mobile on public Wi-Fi?">
 		Do not use a plaintext LAN endpoint on an untrusted network. Use an available secure endpoint from [Connect Mobile](/configuration/remote-access). Keep the primary daemon private. If mobile push is missing, check phone notification permission, that the phone is still listed under Connected devices, and daemon connectivity.
 	</Accordion>
+	<Accordion title="Why does + only show Choose Photo when I try to attach a file?">
+		Codex may show **Choose Photo** without **Choose File**.
+
+		On Android or iOS, tap `+` in an existing chat with your paired computer. **Choose File** can appear when the agent accepts a file’s text in the message, as Claude Code does. This text picker allows up to 500 KB per file, including JSON, XML and YAML. PDFs and videos may be grayed out.
+
+		**Attach a file from your phone**
+
+		In your phone’s file manager, tap **Share → Orchestrator**. If **Share to** lists the chat, select it and check the file before tapping **Send**. Otherwise, paste a short excerpt with secrets removed.
+
+		**New task** has a separate picker. Like **Share to**, it allows up to 8 nonempty files on a paired computer (50 MiB each, 100 MiB total). Both exclude SVG.
+	</Accordion>
 </Accordions>
 
 ## Still stuck
