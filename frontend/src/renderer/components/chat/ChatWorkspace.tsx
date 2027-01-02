@@ -2486,7 +2486,7 @@ function ChatWorkspaceContent({
 		() =>
 			!hideHeader ? onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), () => {
 				// Working in the right sidebar, the shortcut closes its tab instead.
-				if (tabShortcutsTargetInspector()) return;
+				if (isSettingsPageOpen() || tabShortcutsTargetInspector()) return;
 				if (closeFocusedSplitPane) closeFocusedSplitPane();
 				else if (activeWorkspaceTab?.onClose) activeWorkspaceTab.onClose();
 				else if (shellTarget) onCloseShellTerminal?.(shellTarget.handleId);
@@ -8369,7 +8369,10 @@ export function Timeline({
 					variant="secondary"
 					aria-label="Jump to latest"
 					title="Jump to latest"
-					onClick={() => requestEnd("smooth")}
+					onClick={(event) => {
+						if (event.detail === 0) scroller.current?.focus({ preventScroll: true });
+						requestEnd("smooth");
+					}}
 					className="chat-jump-to-latest absolute bottom-3 left-1/2 size-12 -translate-x-1/2 rounded-full border-border-strong bg-raised p-0 text-foreground shadow-sm hover:bg-surface dark:bg-raised dark:hover:bg-surface"
 				>
 					<ArrowDown aria-hidden="true" className="size-icon-lg" />

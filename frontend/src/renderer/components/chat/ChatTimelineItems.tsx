@@ -673,10 +673,12 @@ function TwoRowTimelineMarker({
  *
  * While a compaction runs in a live turn the live row says so (see
  * LiveResponseStatus); this row is what stays in the turn. It has the live row's
- * height, slot and type, so the handoff between the two moves nothing.
+ * height, slot and type, so the handoff between the two moves nothing. In a chat
+ * drawn as bubbles it is a quiet reply bubble, as the usage limit's line is.
  */
 export function CompactionMarker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
+	const bubbles = useContext(BubbleReplies);
 	const running = activity.status === "running";
 	const failed = activity.status === "failed" || activity.status === "cancelled";
 	const label = running
@@ -698,17 +700,21 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			data-chat-activity-id={activity.id}
 			data-testid="compaction-row"
 			data-compaction-failed={failed || undefined}
-			className="-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"
+			className={bubbles
+				? cn(REPLY_BUBBLE_CLASS, "flex min-w-0 select-none items-center gap-2 text-muted-foreground")
+				: "-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"}
 		>
 			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
 				<ScrollText className="size-icon-xs" />
 			</span>
-			<span className="shrink-0">{label}</span>
-			{detail ? (
-				<span className="min-w-0 truncate tabular-nums text-passive" title={detail}>
-					{detail}
-				</span>
-			) : null}
+			<span className={bubbles ? "min-w-0" : "contents"}>
+				<span className={bubbles ? undefined : "shrink-0"}>{label}</span>
+				{detail ? (
+					<span className={cn("tabular-nums text-passive", bubbles ? "ml-2" : "min-w-0 truncate")} title={detail}>
+						{detail}
+					</span>
+				) : null}
+			</span>
 		</div>
 	);
 }
@@ -2880,6 +2886,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		return (
 			<div className="min-w-0" hidden={hideStartup === "all" || (hideStartup && Boolean(startupLabel))}>
 				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={typing || phrase === "you" || (phrase === "waiting" && !stepSettled)}
+					time={compacting && Number.isFinite(labelStarted) ? elapsed(labelStarted) : undefined}
 					immediate={Boolean(startupLabel) || compacting || phrase === "you"} enters={labelEnters && Boolean(entranceKey)} />
 			</div>
 		);

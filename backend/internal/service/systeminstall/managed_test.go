@@ -132,7 +132,7 @@ func newManagedCodexFixture(t *testing.T, sessions []domain.SessionRecord) *mana
 	})
 	s.commands = commandRunnerFunc(func(_ context.Context, argv []string, stdout, _ io.Writer) error {
 		if len(argv) > 0 && argv[0] == "ps" {
-			_, err := io.WriteString(stdout, "1 /usr/local/bin/ao\n")
+			_, err := io.WriteString(stdout, "1 0 0 S 01:00 /usr/local/bin/ao /usr/local/bin/ao\n")
 			return err
 		}
 		if len(argv) == 2 && argv[1] == "--version" {
@@ -679,20 +679,81 @@ func TestManagedCopyCountsAsOwnedByItsMethod(t *testing.T) {
 	}
 }
 
-func TestReleasesAreKeptWhileAReviewerRunsTheHarness(t *testing.T) {
+func TestReviewerKeepsOnlyTheReleaseItRuns(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	for _, version := range []string{"1.1.0", "1.2.0", "1.3.0"} {
+		f.update(t, version)
+	}
+	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{SessionID: "worker-1", Harness: domain.ReviewerCodex, HandleID: domain.ReviewerChatHandlePrefix + "review-1"}}}
+	versions := filepath.Join(f.root, "codex", "versions")
+	executable := ""
+	f.s.commands = commandRunnerFunc(func(_ context.Context, argv []string, out, _ io.Writer) error {
+		text := "9 1 0 S 2-00:00:00 codex " + filepath.Join(f.root, "bin", "codex") + " app-server\n"
+		if argv[0] == "lsof" {
+			text = executable
+		}
+		_, err := io.WriteString(out, text)
+		return err
+	})
+	installed := func() []string {
+		entries, err := os.ReadDir(versions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if got := installed(); !slices.Equal(got, []string{"v1", "v2", "v3"}) {
+		t.Fatalf("releases = %v; want all kept while the reviewer's release is unknown", got)
+	}
+	executable = "p9\nftxt\nn" + filepath.Join(versions, "v2", "bin", "codex") + "\n"
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if got := installed(); !slices.Equal(got, []string{"v2", "v3"}) {
+		t.Fatalf("releases = %v; want the reviewer's v2 and current v3", got)
+	}
+}
+
+func TestScriptAgentReviewerKeepsEveryRelease(t *testing.T) {
 	f := newManagedCodexFixture(t, nil)
 	f.update(t, "1.1.0")
 	f.update(t, "1.2.0")
-	// A reviewer is not a session, so no release row says which copy it runs.
-	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{SessionID: "worker-1", Harness: domain.ReviewerCodex, HandleID: "pane-1"}}}
-	f.s.RemoveUnusedManagedReleases(context.Background())
-	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v1")); err != nil {
-		t.Fatalf("deleted a release while a reviewer could run it: %v", err)
+	if err := os.Rename(filepath.Join(f.root, "codex"), filepath.Join(f.root, string(TargetCopilot))); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(f.root, string(TargetCopilot), "versions", "v1")
+	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{{SessionID: "worker-1", Harness: domain.ReviewerHarness(TargetCopilot), HandleID: "pane-1"}}}
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("deleted a release a script agent's reviewer could run: %v", err)
 	}
 	f.s.reviewers = nil
-	f.s.RemoveUnusedManagedReleases(context.Background())
-	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v1")); !os.IsNotExist(err) {
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Fatalf("the unused release was kept once no reviewer ran: %v", err)
+	}
+}
+
+func TestReleaseSwitchDuringTheProcessScanSkipsCleanup(t *testing.T) {
+	f := newManagedCodexFixture(t, nil)
+	f.update(t, "1.1.0")
+	f.update(t, "1.2.0")
+	commands, switched := f.s.commands, false
+	f.s.commands = commandRunnerFunc(func(ctx context.Context, argv []string, out, errOut io.Writer) error {
+		if argv[0] == "ps" && !switched {
+			switched = true
+			if job := f.update(t, "1.3.0"); job.Status != StatusSucceeded {
+				t.Errorf("update = %+v", job)
+			}
+		}
+		return commands.Run(ctx, argv, out, errOut)
+	})
+	f.s.RemoveUnusedManagedReleases(t.Context())
+	if _, err := os.Stat(filepath.Join(f.root, "codex", "versions", "v2")); err != nil || !switched {
+		t.Fatalf("switched=%v; release current at the scan was removed: %v", switched, err)
 	}
 }
 
@@ -1131,6 +1192,9 @@ func TestManagedCleanupRetainsEveryReleaseUntilReviewerIsProvenExited(t *testing
 	f := newManagedCodexFixture(t, nil)
 	f.update(t, "1.1.0")
 	f.update(t, "1.2.0")
+	if err := os.WriteFile(filepath.Join(f.root, "codex", unsettledMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	h := domain.ReviewerHandle{SessionID: "worker", Harness: domain.ReviewerHarness(TargetCodex), HandleID: "review-worker", LaunchID: "saved"}
 	f.s.reviewers = reviewerListerStub{handles: []domain.ReviewerHandle{h}}
 	probe := &reviewerReleaseProbe{}

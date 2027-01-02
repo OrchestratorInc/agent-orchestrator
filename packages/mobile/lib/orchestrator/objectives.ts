@@ -3,6 +3,7 @@
 // each with its own look, or one the person writes. Also how a new one is
 // named and coloured so it doesn't clash with the machine's others.
 import { DEFAULT_BOT_CHARACTER, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
+import { freeOrchestratorName } from "../../../shared/orchestrator/names";
 
 export type OrchestratorObjective = { id: string; title: string; subtitle: string; text: string; color: BotColor; character: BotCharacter };
 
@@ -49,15 +50,6 @@ export function nextOrchestratorColor(used: readonly string[]): BotColor {
 	return DEFAULT_COLOR_ORDER.find((color) => !colors.has(color)) ?? DEFAULT_COLOR_ORDER[used.length % DEFAULT_COLOR_ORDER.length];
 }
 
-/** "Orchestrator N" for the first N, from the count up, that no project or orchestrator is named. */
-export function nextOrchestratorName(taken: readonly string[]): string {
-	const names = new Set(taken.map((name) => name.trim().toLowerCase()));
-	for (let n = taken.length + 1; ; n++) {
-		const name = `Orchestrator ${n}`;
-		if (!names.has(name.toLowerCase())) return name;
-	}
-}
-
 /** `base`, or `base 2`, `base 3`… once a project or orchestrator has that name. */
 export function uniqueOrchestratorName(base: string, taken: readonly string[]): string {
 	const names = new Set(taken.map((name) => name.trim().toLowerCase()));
@@ -68,10 +60,10 @@ export function uniqueOrchestratorName(base: string, taken: readonly string[]): 
 	}
 }
 
-/** What a new orchestrator starts as: a template's name and look, or "Orchestrator N" in the next free colour. */
-export function startingIdentity(objective: OrchestratorObjective | undefined, taken: readonly string[], usedLooks: readonly string[]): { name: string; color: BotColor; character: BotCharacter } {
+/** What a new orchestrator starts as: a template's name and look, or a free name from `nameOrder` in the next free colour. */
+export function startingIdentity(objective: OrchestratorObjective | undefined, taken: readonly string[], usedLooks: readonly string[], nameOrder: readonly string[]): { name: string; color: BotColor; character: BotCharacter } {
 	if (objective) return { name: uniqueOrchestratorName(objective.title, taken), color: objective.color, character: objective.character };
-	return { name: nextOrchestratorName(taken), color: nextOrchestratorColor(usedLooks), character: DEFAULT_BOT_CHARACTER };
+	return { name: freeOrchestratorName(nameOrder, taken), color: nextOrchestratorColor(usedLooks), character: DEFAULT_BOT_CHARACTER };
 }
 
 /**

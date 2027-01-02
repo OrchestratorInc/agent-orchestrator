@@ -6,12 +6,15 @@ import { CLOUD_CHAT_NEWEST, cloudChatHistoryPartial } from "../lib/cloud-chat-hi
 import { CLOUD_PREVIEW_EVENT_TYPES, CLOUD_PROMPT_EVENT_TYPES, cloudPreviewMessages, cloudPreviewPage, missesPrompts } from "../lib/cloud-message-preview";
 import type { CloudCpOrganization, CloudCpSession } from "../lib/cloud-cp/types";
 import { clientForSessionHost } from "../lib/host-clients";
+import { listedSessions } from "../lib/listed-session";
+import { CLOUD_LINK_HOST } from "../lib/session-links";
 import type { WorkspaceSummary } from "../types/workspace";
 import { cloudOrgQueryKey } from "./useCloudOrg";
 import { useCloudCp } from "./useCloudCp";
 import { toSnapshot } from "./useConversation";
+import { machineIdQueryOptions } from "./useHostMove";
 import { useOrchestratorMode } from "./useOrchestratorMode";
-import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { cachedRemoteWorkspaces, cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 /** While nothing else says a chat changed: its machine's events are down, or it is a closed Cloud chat. */
 const BOT_LAST_MESSAGE_REFETCH_MS = 10_000;
@@ -45,10 +48,9 @@ async function conversationPage(homeSessionId: string, hostId: string | undefine
  * A chat that is open answers from its own page, without a request. `kept` is what
  * the row shows now: it stands while that page holds no message the chat shows.
  */
-async function daemonLastMessage(homeSessionId: string, hostId: string | undefined, hideWakes: boolean, queryClient: QueryClient, kept: BotMessagePreview | null | undefined, signal?: AbortSignal): Promise<BotMessagePreview | null> {
+async function daemonLastMessage(homeSessionId: string, hostId: string | undefined, hideWakes: boolean, queryClient: QueryClient, titleOf: SessionTitleOf, kept: BotMessagePreview | null | undefined, signal?: AbortSignal): Promise<BotMessagePreview | null> {
 	const held = heldBotChat(queryClient, homeSessionId, hostId);
 	let page = held ?? await conversationPage(homeSessionId, hostId, { limit: BOT_LAST_MESSAGE_TAIL }, signal);
-	const titleOf = sessionTitleOf(queryClient, hostId);
 	let messages = shownChatMessages(page, hideWakes);
 	let preview = latestBotMessagePreview(messages, titleOf);
 	const work = botRowWork(page, hideWakes);
@@ -71,18 +73,22 @@ async function daemonLastMessage(homeSessionId: string, hostId: string | undefin
 }
 
 /**
- * Titles for the sessions a preview links to, from the lists the sidebar already read. `cloud` is the account to
- * read them for: another account's lists can still be cached. A shared bot's own organization is not that account's.
+ * Titles for the sessions a preview links to, from the lists the sidebar already read: the place a link names, else
+ * the chat's own (`source`, a machine or Cloud). `cloud` is the account to read Cloud's for: another account's lists
+ * can still be cached. A shared bot's own organization is not that account's.
  */
-function sessionTitleOf(queryClient: QueryClient, hostId: string | undefined, cloud?: { baseUrl: string; userId: string }): SessionTitleOf {
-	return ({ projectId, sessionId }) => {
-		const workspaces = cloud
-			? queryClient.getQueryData<WorkspaceSummary[]>([...sharedCloudWorkspacesQueryKey, cloud.baseUrl, cloud.userId])
-			: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId));
-		const listed = workspaces?.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId);
-		if (listed || !cloud) return listed?.title;
+function sessionTitleOf(queryClient: QueryClient, source: string | undefined, cloud: { baseUrl: string; userId: string }): SessionTitleOf {
+	const listsOf = (machine?: string) => (machine ? cachedRemoteWorkspaces(queryClient, machine) : undefined)
+		?? queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(machine)) ?? [];
+	return (target) => {
+		const inCloud = (target.hostId ?? source) === CLOUD_LINK_HOST;
+		const workspaces = inCloud
+			? queryClient.getQueryData<WorkspaceSummary[]>([...sharedCloudWorkspacesQueryKey, cloud.baseUrl, cloud.userId]) ?? []
+			: target.hostId ? [...listsOf(), ...listsOf(target.hostId)] : listsOf(source);
+		const listed = listedSessions(target, workspaces, queryClient.getQueryData(machineIdQueryOptions.queryKey))[0]?.session;
+		if (listed || !inCloud) return listed?.title;
 		const org = queryClient.getQueryData<CloudCpOrganization>([...cloudOrgQueryKey, cloud.baseUrl, cloud.userId]);
-		return queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloud.baseUrl, org?.id ?? ""])?.find((session) => session.id === sessionId)?.displayName;
+		return queryClient.getQueryData<CloudCpSession[]>([...cloudSessionsQueryKey, cloud.baseUrl, org?.id ?? ""])?.find((session) => session.id === target.sessionId)?.displayName;
 	};
 }
 
@@ -101,8 +107,8 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 	return useQuery({
 		queryKey,
 		queryFn: async ({ signal }): Promise<BotMessagePreview | null> => {
+			const titleOf = sessionTitleOf(queryClient, cloudOrgId ? CLOUD_LINK_HOST : hostId, { baseUrl, userId });
 			if (cloudOrgId) {
-				const titleOf = sessionTitleOf(queryClient, undefined, { baseUrl, userId });
 				const held = heldCloudBotChat(queryClient, cloudOrgId, homeSessionId as string);
 				if (held) {
 					const recent = held.slice(-CLOUD_HELD_TAIL);
@@ -138,7 +144,7 @@ export function useBotLastMessage(homeSessionId: string | undefined, hostId?: st
 				// session's own activity there is wakes its chat hides.
 				return first ? { text: "", at: first.createdAt, fromUser: true, ...(readsBack ? { assistantMessageTimes: [] } : {}) } : null;
 			}
-			return daemonLastMessage(homeSessionId as string, hostId, localV2, queryClient, queryClient.getQueryData<BotMessagePreview | null>(queryKey), signal);
+			return daemonLastMessage(homeSessionId as string, hostId, localV2, queryClient, titleOf, queryClient.getQueryData<BotMessagePreview | null>(queryKey), signal);
 		},
 		enabled: Boolean(homeSessionId),
 		refetchInterval: () => !homeSessionId ? false : !cloudOrgId && botRowsFollowEvents(queryClient, hostId) ? BOT_LAST_MESSAGE_FALLBACK_MS : BOT_LAST_MESSAGE_REFETCH_MS,

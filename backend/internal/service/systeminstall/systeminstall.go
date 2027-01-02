@@ -484,6 +484,7 @@ type Service struct {
 	managedRoot                string
 	managedReleasesPrunedEmpty bool
 	managedReleasesPrunedAt    time.Time
+	managedCleanupNotes        map[Target]string
 	now                        func() time.Time
 	// releases tracks the managed release each session launch runs.
 	releases ManagedReleaseStore

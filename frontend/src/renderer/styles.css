@@ -5880,6 +5880,12 @@ html [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-code]
 	color: inherit;
 }
 
+:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) blockquote,
+:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised blockquote {
+	border-color: currentColor;
+	color: inherit;
+}
+
 :root:root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]) .chat-human-fold + button,
 :root:root [data-bubble-turn] [data-chat-focus-bubble].bg-raised .chat-human-fold + button {
 	--bridge-interactive-hover: color-mix(in oklch, currentColor 5%, transparent);
@@ -8726,6 +8732,18 @@ html[data-theme="light"][data-window-translucent="true"] .center-panel-surface {
 	--surface: var(--color-bg-secondary);
 }
 
+/* Dark: the user's bubble in a bubble chat is a solid fill, not the material.
+ * Code and chips on it keep the opaque centre's surfaces, or they would show
+ * the fill. */
+html[data-window-translucent="true"]:not([data-theme="light"]) [data-bubble-turn] :is(.cursor-chat-human-message:not([data-queued]), [data-chat-focus-bubble].bg-raised) {
+	--color-bg-primary: var(--solid-bg-sidebar);
+	--color-bg-secondary: var(--solid-bg-secondary);
+	--color-bg-tertiary: var(--solid-bg-tertiary);
+	--muted: var(--solid-muted);
+	--secondary: var(--solid-secondary);
+	--accent: var(--solid-accent);
+}
+
 /* A Cloud session's startup, startup-failure and interface-switch screens
  * cover the session beneath them; on a clear canvas that session would show
  * through, so they keep the solid one. */
@@ -9129,6 +9147,11 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 
 .onboarding-preview-window :is(.text-background, .hover\:text-background:hover) {
 	color: var(--solid-bg-primary);
+}
+
+[data-session-preview-card] [data-testid="board-session-card"] {
+	max-height: var(--radix-hover-card-content-available-height);
+	overflow-y: auto;
 }
 
 /* Sidebar hover preview: lift the card off the sidebar. In dark it resolves to

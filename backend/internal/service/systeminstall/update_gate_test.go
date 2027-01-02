@@ -143,7 +143,7 @@ func updateWhileRunningService(t *testing.T, sessions []domain.SessionRecord) (*
 	baseCommands := s.commands
 	s.commands = commandRunnerFunc(func(ctx context.Context, argv []string, out, stderr io.Writer) error {
 		if argv[0] == "ps" {
-			_, err := io.WriteString(out, "1 /usr/local/bin/ao\n")
+			_, err := io.WriteString(out, "1 0 0 S 01:00 /usr/local/bin/ao /usr/local/bin/ao\n")
 			return err
 		}
 		if len(argv) == 3 && argv[0] == "brew" && argv[1] == "--cellar" {
