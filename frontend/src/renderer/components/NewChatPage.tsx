@@ -3,7 +3,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Cloud, Folder, FolderPlus, Monitor, Plus, Smartphone, StickyNote } from "@/components/app-icons";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
@@ -14,6 +14,7 @@ import { fetchWorkspaceFilePaths, seedOpeningLocalEcho, useStageAttachments, typ
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiErrorMessage } from "../lib/api-client";
 import { PLAN_REFUSAL_CODES } from "../lib/cloud-cp/client";
+import { openNewChatComposers } from "../lib/new-task-link";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, getChatComposerMutation, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { labelForHost } from "../lib/host-clients";
@@ -88,7 +89,9 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	// Picks made here stay on this page: Home keeps its recents.
 	const pagePath = home ? "/" : "/new";
 	// A Cloud task's session starts spinning up as the page opens (not Coder's).
-	const task = useTaskLaunch({ projectId, hostId });
+	// A website can open a new-task link, so until its text is sent or cleared nothing is prepared for it.
+	const newTaskLink = useUiStore((state) => state.newTaskLinks[hostId ?? "local"] ?? null);
+	const task = useTaskLaunch({ projectId, hostId, holdPreparation: newTaskLink !== null });
 	const folder = useNewChatFolder(projectId, hostId, !report);
 	const folderRef = useRef(folder.request);
 	folderRef.current = folder.request;
@@ -139,9 +142,22 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		setRestoredDraft({ revision: draftRevision, text: readChatSessionDraft(draftScope).composer.text });
 	}
 	const { noteBriefTyped } = task;
+	const liveSend = useRef<LiveSend | null>(null);
 	const noteComposerInput = useCallback((text: string) => {
 		if (text && text !== restoredDraft.text) noteBriefTyped();
-	}, [noteBriefTyped, restoredDraft.text]);
+		if (!text && !liveSend.current) useUiStore.getState().setNewTaskLink(null, hostId);
+	}, [hostId, noteBriefTyped, restoredDraft.text]);
+	useEffect(() => {
+		const { composer } = readChatSessionDraft(draftScope);
+		if (!composer.text && !composer.delivery) useUiStore.getState().setNewTaskLink(null, hostId);
+	}, [draftScope, hostId]);
+	const appliedLink = useRef<typeof newTaskLink>(null);
+	const linkAgentReady = Boolean(newTaskLink?.agent && task.agent.agents && task.agentChoices.some((choice) => choice.id === newTaskLink.agent && !choice.unavailable));
+	useEffect(() => {
+		if (!newTaskLink?.agent || !linkAgentReady || liveSend.current || appliedLink.current === newTaskLink) return;
+		appliedLink.current = newTaskLink;
+		taskRef.current.switchAgent(newTaskLink.agent);
+	}, [linkAgentReady, newTaskLink]);
 	// Drafts are kept per computer, so the typed brief follows the switch and
 	// joins any brief already waiting there. Staged attachments live on the
 	// computer that staged them and stay behind.
@@ -155,7 +171,12 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 			const { text, attachments } = readChatSessionDraft(draftScope).composer;
 			const nextScope = newChatDraftScope(nextHost);
 			const waiting = readChatSessionDraft(nextScope).composer.text;
-			if (text && waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok) {
+			const { newTaskLinks, setNewTaskLink } = useUiStore.getState();
+			const nextLink = newTaskLinks[nextHost ?? "local"] ?? null;
+			// The link named an agent for this computer only.
+			const marked = !text || !newTaskLink || setNewTaskLink({ prompt: newTaskLink.prompt }, nextHost);
+			if (!marked || (text && waiting !== text && !writeChatComposerText(nextScope, waiting.trim() ? `${waiting}\n\n${text}` : text).ok)) {
+				setNewTaskLink(nextLink, nextHost);
 				showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
 				return;
 			}
@@ -457,7 +478,6 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 	};
 
 	// On a New Task request, the send the composer waits on lets go and finishes in the background.
-	const liveSend = useRef<LiveSend | null>(null);
 	const send = (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
 		let release!: () => void;
 		const released = new Promise<void>((resolve) => { release = resolve; });
@@ -710,6 +730,8 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 		</div>
 	) : null);
 
+	const linkNotice = newTaskLink && !pending ? <p role="status" className="px-1 text-xs text-warning">{t("newTask.linkNotice")}</p> : null;
+
 	return (
 		<div className="relative flex h-full min-h-0 flex-col" data-telemetry-surface="new_chat">
 			{/* No session yet: the shared session frame with no tabs holds the header's
@@ -776,7 +798,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 						{hostId ? null : <MobileConnected />}
 					</>
 				}
-				onComposerInput={task.briefTyped ? undefined : noteComposerInput}
+				onComposerInput={task.briefTyped && !newTaskLink ? undefined : noteComposerInput}
 				onSend={send}
 				busy={pending}
 				// The Cloud session started for this task is still coming up.
@@ -806,6 +828,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 								agents: task.agentChoices,
 								disabled: task.agent.disabled,
 								onPendingChange: (next) => {
+									appliedLink.current = newTaskLink;
 									if (next) task.switchAgent(next.harness, { model: next.model, effort: switchEffort(next) });
 								},
 								account: accountChoice,
@@ -816,7 +839,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 						/>
 					</>
 				)}
-				draftNotice={home ? <>{notice}{frozen || report ? null : <HomeRecents />}</> : notice}
+				draftNotice={<>{linkNotice}{notice}{!home || frozen || report ? null : <HomeRecents />}</>}
 			/>
 			{/* Try Cloud for someone who only works locally: one quiet line at the bottom
 			    that never moves the composer, gone once a task is on its way. */}
@@ -920,9 +943,6 @@ function briefName(text: string): string {
 	const name = sessionNameFromBrief(stagedAttachmentParts(text).body);
 	return name.length > 48 ? `${name.slice(0, 47).trimEnd()}…` : name;
 }
-
-// Each host's open new chat composer, so a restore never replaces typing that was not saved.
-const openNewChatComposers = new Map<string, RefObject<ChatComposerHandle | null>>();
 
 function reportBackgroundStartFailure(t: TFunction, live: LiveSend, hostId: string | undefined, text: string, error: unknown, blocked = false): void {
 	const scope = newChatDraftScope(hostId);

@@ -56,6 +56,12 @@ description: Common questions about the current Orchestrator desktop product.
 		No. A session commits to one controller at a time. Where the agent supports it, a session can hand off between interfaces, but Orchestrator drains or interrupts the old controller before activating the new one. See [Dashboard: switch interfaces](/dashboard#switch-interfaces).
 	</Accordion>
 
+	<Accordion title="Can a link open Orchestrator with a task filled in?">
+		Yes, in desktop releases after 0.16.2. `ao-app://new-task?prompt=<text>` opens **New task** with the text filled in. Nothing starts until you send it. Percent-encode the prompt; it can be up to 8 KB. Add `&project=<id>` to choose a local project and `&agent=<id>` to choose an agent, such as `codex`. One this computer does not have is ignored.
+
+		Any website can open such a link, so read the whole task before you send it. Orchestrator asks before a link replaces a draft, and ignores links whose text has control or invisible characters.
+	</Accordion>
+
 	<Accordion title="How do I uninstall Orchestrator?">
 		If you set up Chrome mode, remove it while Orchestrator is still running, with **Settings → Browser → Chrome mode → Remove** or `ao browser chrome remove` (then remove the extension in `chrome://extensions`). If you ran `ao service install`, run `ao service uninstall`. Then quit Orchestrator completely (**Quit Orchestrator Completely** in the tray, or on Linux in the **File** menu) and run `ao stop` if `ao status` still reports a daemon.
 

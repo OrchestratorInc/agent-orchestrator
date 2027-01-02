@@ -2,6 +2,7 @@ import { desktopPostHogEnabled } from "./main/posthog-policy";
 import { createWrappedStatsCache, wrappedDatabasePath } from "./main/wrapped-cache";
 import { AoError, safeSentryCode } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
+import { classifyNewTaskLink } from "./main/new-task-link";
 import { classifyRemoteHostLink, type RemoteHostAddLink } from "./main/remote-host-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
@@ -153,7 +154,7 @@ import {
 	type AppShortcutId,
 	type KeybindingOverrides,
 } from "./shared/shortcuts";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, parseSlackReturnLink, type SlackReturn } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSignInReturnLink, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, parseSlackReturnLink, type NewTaskLink, type SlackReturn } from "./shared/deep-links";
 import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
@@ -556,6 +557,7 @@ let pendingSessionDeepLink: string | null = null;
 // handshake like pendingSessionDeepLink.
 let pendingSettingsSection: string | null = null;
 let pendingRemoteHostAddLink: RemoteHostAddLink | null = null;
+let pendingNewTaskLink: NewTaskLink | null = null;
 let daemonProcess: ChildProcess | null = null;
 let daemonProcessKeepAlive = false;
 // Set once this instance owns the single-instance lock; a no-op before that.
@@ -5538,6 +5540,12 @@ ipcMain.handle("remotes:takePendingAddLink", () => {
 	return link;
 });
 
+ipcMain.handle("app:takePendingNewTaskLink", () => {
+	const link = pendingNewTaskLink;
+	pendingNewTaskLink = null;
+	return link;
+});
+
 ipcMain.handle("cloud:takePendingShareLink", () => {
 	const link = pendingShareLink;
 	pendingShareLink = undefined;
@@ -5643,6 +5651,16 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		console.warn("AO: ignored a malformed remote-hosts link");
 		return;
 	}
+	const newTask = classifyNewTaskLink(url);
+	if (newTask && !newTask.ok) {
+		console.warn("AO: ignored a malformed new-task link");
+		return;
+	}
+	const sessionOrProject = normalizeSessionDeepLink(url) ?? normalizeProjectDeepLink(url);
+	if (!remoteHost && !newTask && !sessionOrProject && !isShareDeepLink(url) && !isSlackDeepLink(url) && !isBillingDeepLink(url) && !isSignInReturnLink(url)) {
+		console.warn("AO: ignored an unknown ao-app link");
+		return;
+	}
 	// macOS keeps the app (and tray) alive after the close button —
 	// window-all-closed does not quit — and a link clicked then fires open-url
 	// without activate, so nothing else recreates the shell. Hidden utility
@@ -5651,7 +5669,9 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// fresh shell mounts. Windows and Linux with the tray stay alive the same way.
 	// Before startup's own window, leave it to startup so only one shell opens.
 	if (!getShellWebContents() && windowRequestedAt > 0) void createWindow();
-	focusCloudWindow();
+	if (!newTask) focusCloudWindow();
+	// By name, as for a shared artifact above: the first window may not be the shell.
+	else if (mainWindow && !windowsAwaitingFirstShow.has(mainWindow)) focusMainWindow();
 	// A shared cloud session: the renderer redeems it and opens the session.
 	if (isShareDeepLink(url)) {
 		const contents = getShellWebContents();
@@ -5695,6 +5715,12 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		}
 		return;
 	}
+	if (newTask) {
+		pendingNewTaskLink = newTask.link;
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed()) contents.send("app:newTaskLink");
+		return;
+	}
 	// ao-app://sessions/… from external tools: forward the canonical URL to the
 	// shell, which re-reads it as its in-app ao:// form and resolves it against
 	// its workspace lists with the same session-links path as ao:// links
@@ -5702,8 +5728,7 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 	// the scheme and strips query/hash/trailing slashes the ao:// parser would
 	// reject. Queue it while the renderer is still mounting (cold start) —
 	// flushed on renderer ready, same handshake as pendingFolderPath below.
-	const normalized = normalizeSessionDeepLink(url) ?? normalizeProjectDeepLink(url);
-	if (normalized) {
+	if (sessionOrProject) {
 		const contents = getShellWebContents()?.isDestroyed() ? null : getShellWebContents();
 		// The newest link wins: one queued for the readiness handshake is stale
 		// once a newer link arrives, so clear it here either way. Dropping it on
@@ -5712,9 +5737,9 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		// click last.
 		pendingSessionDeepLink = null;
 		if (contents && !contents.isLoading()) {
-			contents.send(OPEN_SESSION_DEEP_LINK_CHANNEL, normalized);
+			contents.send(OPEN_SESSION_DEEP_LINK_CHANNEL, sessionOrProject);
 		} else {
-			pendingSessionDeepLink = normalized;
+			pendingSessionDeepLink = sessionOrProject;
 		}
 		return;
 	}

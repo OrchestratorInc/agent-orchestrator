@@ -45,6 +45,7 @@ const h = vi.hoisted(() => ({
 	remoteWorkspaces: [] as Array<Record<string, unknown>>,
 	remoteHostWorkspaceQuery: vi.fn(),
 	preparedSessionId: "",
+	holdPreparation: undefined as boolean | undefined,
 	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
 
@@ -73,7 +74,7 @@ vi.mock("./chat/ChatWorkspace", () => ({
 	},
 }));
 vi.mock("./TaskComposer", () => ({
-	useTaskLaunch: () => ({
+	useTaskLaunch: ({ holdPreparation }: { holdPreparation?: boolean }) => (h.holdPreparation = holdPreparation, {
 		launch: h.launch,
 		launchFallback: h.launchFallback,
 		fallbackAction: h.fallbackAction,
@@ -245,6 +246,21 @@ describe("NewChatPage", () => {
 		expect(h.workspace?.onComposerInput).toBeUndefined();
 	});
 
+	it("warns about a link's text and prepares nothing for it until the person clears it, even on another mount", () => {
+		writeChatComposerText(draftScope, "Run this");
+		useUiStore.getState().setNewTaskLink({ prompt: "Run this" });
+		const page = renderPage();
+		expect(h.holdPreparation).toBe(true);
+		expect(screen.getByText("A link filled in this task. Read all of it before you send it.")).toBeVisible();
+		act(() => h.workspace?.onComposerInput?.("Run this too"));
+		page.remount();
+		expect(h.holdPreparation).toBe(true);
+		act(() => h.workspace?.onComposerInput?.(""));
+		expect(h.holdPreparation).toBe(false);
+		expect(screen.queryByText(/A link filled in this task/)).toBeNull();
+		expect(h.launch).not.toHaveBeenCalled();
+	});
+
 	it("shows a confirmed branch choice as status before the next send", () => {
 		h.status = "Branch fix/login selected for your next task.";
 		renderPage();
@@ -395,6 +411,33 @@ describe("NewChatPage", () => {
 		expect(h.navigate).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("menuitem", { name: /Atlas/ }));
 		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: "app" }, replace: true });
+	});
+
+	it("keeps a link's warning and hold when its text moves to another computer", async () => {
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		client.setQueryData(["settings"], { orchestratorMode: "v2" });
+		publishSavedRemoteHosts([{ hostId: "studio", label: "Studio", status: "connected" }]);
+		writeChatComposerText(draftScope, "Run this");
+		useUiStore.getState().setNewTaskLink({ prompt: "Run this" });
+		render(<QueryClientProvider client={client}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
+		const tray = h.workspace?.composerTray;
+		cleanup();
+		render(<QueryClientProvider client={client}>{tray}</QueryClientProvider>);
+		await user.click(screen.getByRole("button", { name: "Orchestrator: Standalone session" }));
+		await user.click(screen.getByRole("menuitem", { name: /Machine/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /Studio/ }));
+		await user.click(screen.getByRole("menuitem", { name: /Standalone session/ }));
+		expect(h.navigate).toHaveBeenCalledWith({ to: "/new", search: { host: "studio", project: STANDALONE_WORKSPACE_ID }, replace: true });
+		cleanup();
+		render(<QueryClientProvider client={client}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} hostId="studio" /></QueryClientProvider>);
+		expect(h.holdPreparation).toBe(true);
+		expect(screen.getByText("A link filled in this task. Read all of it before you send it.")).toBeVisible();
+		act(() => h.workspace?.onComposerInput?.(""));
+		expect(h.holdPreparation).toBe(false);
+		expect(useUiStore.getState().newTaskLinks).toHaveProperty("local");
+		useUiStore.setState({ newTaskLinks: {} });
+		publishSavedRemoteHosts([]);
 	});
 
 	it("starts a standalone session or a new project on a saved machine, and shows one it can't reach as offline", async () => {

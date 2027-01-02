@@ -13,6 +13,7 @@ import type { ProjectSettingsSection as ProjectFormSection } from "../components
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
 import type { WorkspaceSession } from "../types/workspace";
+import type { NewTaskLink } from "../../shared/deep-links";
 import type { LeaveShareTarget } from "../lib/leave-share";
 import type { FilesSelection } from "../hooks/useSessionWorkspaceFiles";
 import type { BackgroundTask } from "../hooks/useBackgroundTasks";
@@ -327,6 +328,17 @@ export type ArchiveModalRequest = {
 let archiveModalNonce = 0;
 let newTaskRequestNonce = 0;
 
+const newTaskLinkStorageKey = "ao.newTask.link.v1";
+
+function readStoredNewTaskLinks(): Record<string, NewTaskLink> {
+	try {
+		const links = JSON.parse(window.localStorage.getItem(newTaskLinkStorageKey) ?? "{}") as Record<string, NewTaskLink | null>;
+		return Object.fromEntries(Object.entries(links).filter((entry): entry is [string, NewTaskLink] => typeof entry[1]?.prompt === "string"));
+	} catch {
+		return {};
+	}
+}
+
 // Selection (which project/session is open) now lives in the URL — the router
 // is the single source of truth, read via route params. This store holds only
 // ephemeral UI: theme, sidebar collapse, command palette, per-session inspector
@@ -442,6 +454,8 @@ export type UiState = {
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
+	/** The ao-app://new-task link whose text each computer's New task draft holds, by host id or "local". */
+	newTaskLinks: Record<string, NewTaskLink>;
 	// Bumped per New Task request so an open new chat page resets even when its URL does not change.
 	newChatResetNonce: number;
 	// Bumped to give the new chat page a fresh mount once a starting send has let it go.
@@ -621,6 +635,8 @@ export type UiState = {
 	clearGlobalToast: () => void;
 	requestNewTask: (projectId: string, hostId?: string, options?: { cloudProject?: boolean; report?: boolean }) => void;
 	clearNewTaskRequest: () => void;
+	/** Kept across restarts, as the draft is. False when it could not be saved: then do not save the link's text either. */
+	setNewTaskLink: (link: NewTaskLink | null, hostId?: string) => boolean;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
 	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
@@ -985,6 +1001,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	newTaskRequest: null,
 	archiveModal: null,
 	newChatDraftRevision: 0,
+	newTaskLinks: readStoredNewTaskLinks(),
 	newChatResetNonce: 0,
 	newChatPageKey: 0,
 	newChatBackgroundStarts: [],
@@ -1809,6 +1826,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 		});
 	},
 	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),
+	setNewTaskLink: (link, hostId = "local") => {
+		const { [hostId]: current, ...others } = get().newTaskLinks;
+		if ((current ?? null) === link) return true;
+		const newTaskLinks = link ? { ...others, [hostId]: link } : others;
+		try {
+			window.localStorage.setItem(newTaskLinkStorageKey, JSON.stringify(newTaskLinks));
+		} catch {
+			if (link) return false;
+		}
+		set({ newTaskLinks });
+		return true;
+	},
 	openArchive: (request) =>
 		set(() => {
 			archiveModalNonce += 1;

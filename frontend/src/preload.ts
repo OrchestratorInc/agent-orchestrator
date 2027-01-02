@@ -41,7 +41,7 @@ import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-i
 import type { DictationAuthorization } from "./shared/dictation";
 import type { SlidePdfRequest } from "./shared/slide-pdf";
 import { dictationIpc } from "./shared/dictation-ipc";
-import { OPEN_SESSION_DEEP_LINK_CHANNEL, type SlackReturn } from "./shared/deep-links";
+import { OPEN_SESSION_DEEP_LINK_CHANNEL, type NewTaskLink, type SlackReturn } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
 import type { ConnectedHostView } from "./main/remote-registry";
 import type { HostUpdateView, RemoteHealth, SavedElsewhere } from "./main/remote-request";
@@ -401,6 +401,15 @@ const api = {
 				if (activeOpenFolderPathListener === listener) activeOpenFolderPathListener = null;
 			};
 		},
+		// ao-app://new-task: take the link with takePendingNewTaskLink.
+		onNewTaskLink: (listener: () => void) => {
+			const wrapped = () => listener();
+			ipcRenderer.on("app:newTaskLink", wrapped);
+			return () => {
+				ipcRenderer.off("app:newTaskLink", wrapped);
+			};
+		},
+		takePendingNewTaskLink: () => ipcRenderer.invoke("app:takePendingNewTaskLink") as Promise<NewTaskLink | null>,
 		// Fired by the main process for ao-app://sessions/… deep links from
 		// external tools; the payload is the raw URL and the shell resolves it
 		// with the same session-links path as in-app ao:// links.

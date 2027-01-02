@@ -61,6 +61,19 @@ export function normalizeProjectDeepLink(raw: string): string | null {
 	return url.toString();
 }
 
+/** A task ao-app://new-task asks to fill in; any page can open that link, so it is never sent. */
+export type NewTaskLink = { prompt: string; projectId?: string; agent?: string };
+
+/** ao-app://callback, where a browser sign-in returns. */
+export function isSignInReturnLink(raw: string): boolean {
+	try {
+		const url = new URL(raw);
+		return url.protocol === "ao-app:" && url.hostname === "callback";
+	} catch {
+		return false;
+	}
+}
+
 /** What Slack's approval page answered: a code to finish connecting with, or why it did not. */
 export type SlackReturn = { state: string; code: string } | { state: string; error: string };
 

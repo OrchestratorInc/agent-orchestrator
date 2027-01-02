@@ -26,6 +26,7 @@ import { BrowserTurnRuntime } from "../components/BrowserTurnRuntime";
 import { CloudBotMentionRuntime } from "../components/chat/CloudBotMentionRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { CloudModelCatalogWarmer } from "../components/CloudModelCatalogWarmer";
+import { NewTaskLinkHost } from "../components/NewTaskLinkHost";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
 import { ArchiveOnMergeNotice } from "../components/ArchiveOnMergeNotice";
@@ -2180,6 +2181,7 @@ function ShellLayout() {
 					</div>
 				) : null}
 				<NewTaskNavigator />
+				{onboardingCoversShell ? null : <NewTaskLinkHost />}
 				<LinkNoAccessDialog
 					noAccess={linkNoAccess}
 					onOpenChange={(next) => {
