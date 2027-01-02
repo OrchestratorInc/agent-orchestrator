@@ -1173,7 +1173,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		V1Report: func(context.Context, domain.ReportRecord) { reportCoordinator.Wake() },
 		Logger:   log,
 	})
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: orchestratorEvents.ReportCreated, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(ctx context.Context, rec domain.ReportRecord) {
+		orchestratorEvents.ReportCreated(ctx, rec)
+		sessionSvc.WatchReportedReviews(rec.SessionID, rec.Outputs)
+	}, Serialize: reportCoordinator.Exclusive, RoutineOutputs: sessionSvc, Mode: settingsSvc.OrchestratorMode,
 		Orchestrated: func(ctx context.Context, projectID domain.ProjectID) bool {
 			active := true
 			orchestrators, err := sessionSvc.List(ctx, sessionsvc.ListFilter{ProjectID: projectID, Active: &active, OrchestratorOnly: true})

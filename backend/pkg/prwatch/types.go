@@ -1,6 +1,10 @@
 package prwatch
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // PR events a PR watch waits for.
 const (
@@ -102,6 +106,33 @@ type WatchedThreads struct {
 // Open is how many of the account's threads nobody has answered yet.
 func (t WatchedThreads) Open() int {
 	return t.Mine - t.Resolved - t.Outdated - t.Replied
+}
+
+// WithEarlier adds the page read before t.
+func (t WatchedThreads) WithEarlier(page WatchedThreads) WatchedThreads {
+	t.Mine += page.Mine
+	t.Resolved += page.Resolved
+	t.Outdated += page.Outdated
+	t.Replied += page.Replied
+	t.Actionable += page.Actionable
+	t.Read += page.Read
+	t.Before = page.Before
+	t.Partial = t.Before != "" || t.Read != t.Total
+	return t
+}
+
+// Answers says how the account's threads were answered, such as "2 resolved, 1 replied to".
+func (t WatchedThreads) Answers() string {
+	var how []string
+	for _, part := range []struct {
+		count int
+		text  string
+	}{{t.Resolved, "resolved"}, {t.Replied, "replied to"}, {t.Outdated, "outdated"}} {
+		if part.count > 0 {
+			how = append(how, fmt.Sprintf("%d %s", part.count, part.text))
+		}
+	}
+	return strings.Join(how, ", ")
 }
 
 // Verdict makes a watch due, satisfies it, or records what it saw.

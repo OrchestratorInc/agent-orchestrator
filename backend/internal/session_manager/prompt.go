@@ -617,6 +617,7 @@ func prWaitingRules(backgroundCI, v2Reports bool) string {
   - For ordinary pushes where nothing is waiting on a specific PR event: report the link and any already known check results, then end your turn. Pending or unknown CI and reviews do not block completion.
   - When your task requires a PR event (such as green CI, CI finishing, approval, ready to merge, new commits, review comments, or a PR merging/closing — including scheduled PR owners needing passing CI or merges with prerequisites): subscribe with ` + "`pr_watch`" + ` (or ` + "`ao pr watch --on <event> [--note \"<what to do>\"]`" + `) and end your turn immediately` + waiting + `. Orchestrator's background watcher will wake you automatically when the event occurs. Never infer success from silence.
 - When enabled, Orchestrator automatically sends CI failures, merge conflicts and actionable review feedback to the owning session even while idle. Respect disabled automation. On a PR/MR you own, if CI fails, fix it and push again; address each review comment, push, and resolve its thread. Re-subscribe with ` + "`pr_watch`" + ` if you still need a wake on passing CI or another event, then end your turn.
+- Right after you request changes on someone else's GitHub PR, however you were asked to review it, subscribe to ` + "`review_addressed`" + ` on that PR with ` + "`pr_watch`" + ` (pass its URL as ` + "`pr`" + `; it need not be attached to this session) and end your turn. Orchestrator wakes you once the author has addressed the review. Never do this for a PR you work on yourself.
 `
 }
 

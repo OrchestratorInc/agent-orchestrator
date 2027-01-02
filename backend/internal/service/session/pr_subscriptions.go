@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type prSubscriptionStore interface {
@@ -36,6 +37,8 @@ type CreatePRSubscriptionInput struct {
 	Events  []domain.PRSubscriptionEvent
 	Note    string
 	HeadSHA string
+	// automatic marks a watch set because the session reported a review.
+	automatic bool
 }
 
 // CreatePRSubscriptionResult is the new watch with the PR's state when it was created.
@@ -75,16 +78,22 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 
 	events, err := domain.NormalizePRSubscriptionEvents(in.Events)
 	if err != nil {
-		return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "At least one valid event is required (ci_passed, ci_failed, ci_finished, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, merged, closed)", nil)
+		return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "At least one valid event is required (ci_passed, ci_failed, ci_finished, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, review_addressed, merged, closed)", nil)
 	}
 	note := strings.TrimSpace(in.Note)
 	if utf8.RuneCountInString(note) > domain.MaxPRSubscriptionNoteChars {
 		return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", fmt.Sprintf("Note must be %d characters or fewer", domain.MaxPRSubscriptionNoteChars), nil)
 	}
 
-	pr, err := s.resolvePRForSubscription(ctx, subStore, rec, strings.TrimSpace(in.PR))
+	pr, err := s.resolvePRForSubscription(ctx, subStore, rec, strings.TrimSpace(in.PR), events)
 	if err != nil {
 		return CreatePRSubscriptionResult{}, err
+	}
+	if pr.Provider == "gitlab" && slices.Contains(events, domain.PREventReviewAddressed) {
+		return CreatePRSubscriptionResult{}, apierr.Invalid("INVALID_PR_SUBSCRIPTION", "review_addressed works only on GitHub pull requests. Use new_commits or review_comment.", nil)
+	}
+	if pr.SessionID == id && !rec.ReviewsOnly() && slices.Contains(events, domain.PREventReviewAddressed) {
+		return CreatePRSubscriptionResult{}, apierr.Conflict("PR_IS_OWN_WORK", "review_addressed is for reviewing someone else's pull request, and this one is attached to this session as its own work. If you only review it, run ao session claim-pr <pr> --no-takeover --review first.", nil)
 	}
 
 	expectedHeadSHA := strings.ToLower(strings.TrimSpace(in.HeadSHA))
@@ -98,6 +107,11 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 		return CreatePRSubscriptionResult{}, err
 	}
 	baseline.ExplicitHead = expectedHeadSHA != ""
+	if slices.Contains(events, domain.PREventReviewAddressed) {
+		if baseline.Review, err = reviewBaseline(ctx, subStore, id, pr, in.automatic); err != nil {
+			return CreatePRSubscriptionResult{}, err
+		}
+	}
 	if expectedHeadSHA != "" && pr.HeadSHA != "" && expectedHeadSHA != pr.HeadSHA {
 		roots := s.sessionCheckouts(ctx, rec)
 		if pr.SessionID != id {
@@ -149,6 +163,11 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 	if err != nil {
 		return CreatePRSubscriptionResult{}, err
 	}
+	if created.WantsEvent(domain.PREventReviewAddressed) {
+		if err := replaceAutomaticReviewWatch(ctx, subStore, created); err != nil {
+			return CreatePRSubscriptionResult{}, err
+		}
+	}
 	return CreatePRSubscriptionResult{
 		Subscription:        created,
 		PROwnerSessionID:    pr.SessionID,
@@ -157,6 +176,83 @@ func (s *Service) CreatePRSubscription(ctx context.Context, id domain.SessionID,
 		CurrentMergeability: pr.Mergeability,
 		CurrentHeadSHA:      pr.HeadSHA,
 	}, nil
+}
+
+// reviewBaseline starts a review_addressed watch where an open one it replaces stands, or after the commits an earlier
+// one already woke the session for.
+func reviewBaseline(ctx context.Context, store prSubscriptionStore, id domain.SessionID, pr domain.PullRequest, automatic bool) (domain.PRReviewBaseline, error) {
+	baseline := domain.PRReviewBaseline{Automatic: automatic, SinceHead: strings.TrimSpace(pr.HeadSHA)}
+	subs, err := store.ListPRSubscriptionsBySession(ctx, id, true)
+	if err != nil {
+		return baseline, err
+	}
+	woken := false
+	for _, sub := range subs {
+		if sub.PRURL != pr.URL || !sub.WantsEvent(domain.PREventReviewAddressed) {
+			continue
+		}
+		if automatic && sub.ClosedAt.IsZero() {
+			return baseline, domain.ErrReviewWatchKept
+		}
+		if automatic && sub.FiredSummary == domain.PRSubscriptionDeclined && sub.ClosedAt.After(baseline.DeclinedAt) {
+			baseline.DeclinedAt = sub.ClosedAt
+		}
+		seen := sub.Baseline.Review
+		if sub.Status == domain.PRSubscriptionActive && seen.Head != "" {
+			seen.Automatic, seen.DeclinedAt = automatic, time.Time{}
+			return seen, nil
+		}
+		if !woken && sub.FiredEvent == domain.PREventReviewAddressed {
+			woken = true
+			baseline.ReviewID, baseline.ReviewAt, baseline.SinceHead = seen.ReviewID, seen.ReviewAt, seen.Head
+		}
+	}
+	return baseline, nil
+}
+
+// WatchReportedReviews sets a review_addressed watch on each GitHub PR a session reported having reviewed. The watch
+// ends silently at its first read unless the account's review requests changes.
+func (s *Service) WatchReportedReviews(id domain.SessionID, outputs []domain.ReportOutput) {
+	outputs = slices.DeleteFunc(slices.Clone(outputs), func(o domain.ReportOutput) bool { return o.Kind != domain.ReportOutputPRReviewed })
+	if len(outputs) == 0 {
+		return
+	}
+	work := func() {
+		parent := s.backgroundContext
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parent, createdPRClaimTimeout)
+		defer cancel()
+		for _, output := range outputs {
+			_, err := s.CreatePRSubscription(ctx, id, CreatePRSubscriptionInput{PR: output.Reference, Events: []domain.PRSubscriptionEvent{domain.PREventReviewAddressed}, automatic: true})
+			if err != nil && s.logger != nil {
+				s.logger.Info("no review_addressed watch for the reported review", "session", id, "pr", output.Reference, "reason", err)
+			}
+		}
+	}
+	if s.runBackground != nil {
+		s.runBackground(work)
+		return
+	}
+	go work()
+}
+
+// replaceAutomaticReviewWatch closes the watch Orchestrator set for the same review, so the session is woken once.
+func replaceAutomaticReviewWatch(ctx context.Context, store prSubscriptionStore, created domain.PRSubscription) error {
+	open, err := store.ListPRSubscriptionsBySession(ctx, created.SessionID, false)
+	if err != nil {
+		return err
+	}
+	for _, sub := range open {
+		if sub.ID == created.ID || sub.PRURL != created.PRURL || !sub.Baseline.Review.Automatic {
+			continue
+		}
+		if _, err := store.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", created.CreatedAt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ListPRSubscriptions returns the session's watches, even while Background CI is off.
@@ -196,7 +292,11 @@ func (s *Service) CancelPRSubscription(ctx context.Context, id domain.SessionID,
 		return sub, nil
 	}
 	now := s.clock().UTC()
-	if _, err := subStore.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", "", now); err != nil {
+	summary := ""
+	if sub.WantsEvent(domain.PREventReviewAddressed) {
+		summary = domain.PRSubscriptionDeclined
+	}
+	if _, err := subStore.ClosePRSubscription(ctx, sub.ID, domain.PRSubscriptionCanceled, "", summary, now); err != nil {
 		return domain.PRSubscription{}, err
 	}
 	updated, found, err := subStore.GetPRSubscription(ctx, sub.ID)
@@ -216,6 +316,7 @@ func (s *Service) resolvePRForSubscription(
 	subStore prSubscriptionStore,
 	rec domain.SessionRecord,
 	ref string,
+	events []domain.PRSubscriptionEvent,
 ) (domain.PullRequest, error) {
 	ownPRs, err := s.store.ListPRsBySession(ctx, rec.ID)
 	if err != nil {
@@ -277,10 +378,46 @@ func (s *Service) resolvePRForSubscription(
 			} else if found {
 				return pr, nil
 			}
+			if repo.Provider == "github" && watchableUnattached(events) {
+				return s.fetchUnattachedPR(ctx, subStore, ports.SCMPRRef{Repo: repo, Number: parsedNum, URL: normalizedURL})
+			}
 		}
 	}
 
-	return domain.PullRequest{}, apierr.NotFound("PR_NOT_TRACKED", "Pull request is not tracked by Orchestrator yet. If this is your PR, attach it with pr_claim (or ao session claim-pr) first.")
+	return domain.PullRequest{}, apierr.NotFound("PR_NOT_TRACKED", "Pull request is not tracked by Orchestrator yet. If this is your PR, attach it with pr_claim (or ao session claim-pr) first. A GitHub PR you only review needs no attaching for review_addressed, alone or with merged and closed.")
+}
+
+// watchableUnattached reports whether events can be decided for a PR that no session has attached.
+func watchableUnattached(events []domain.PRSubscriptionEvent) bool {
+	return slices.Contains(events, domain.PREventReviewAddressed) && !slices.ContainsFunc(events, func(e domain.PRSubscriptionEvent) bool {
+		return e != domain.PREventReviewAddressed && e != domain.PREventMerged && e != domain.PREventClosed
+	})
+}
+
+// fetchUnattachedPR reads a PR that no session has attached and stores nothing: a stored PR would belong to a session,
+// and Orchestrator would start to act on it.
+func (s *Service) fetchUnattachedPR(ctx context.Context, subStore prSubscriptionStore, ref ports.SCMPRRef) (domain.PullRequest, error) {
+	if s.scm == nil {
+		return domain.PullRequest{}, apierr.Unavailable("SCM_UNAVAILABLE", "GitHub is unavailable")
+	}
+	obs, err := s.fetchClaimObservation(ctx, ref)
+	switch {
+	case errors.Is(err, ErrPRNotFound):
+		return domain.PullRequest{}, apierr.NotFound("PR_NOT_FOUND", "Unknown pull request")
+	case err != nil:
+		return domain.PullRequest{}, apierr.Unavailable("SCM_UNAVAILABLE", "The pull request could not be read from GitHub. Try again.")
+	case obs.PR.Merged || obs.PR.Closed:
+		return domain.PullRequest{}, apierr.Conflict("PR_NOT_OPEN", "The pull request is not open", nil)
+	}
+	prURL := firstNonEmpty(obs.PR.URL, ref.URL)
+	if pr, found, err := subStore.GetPR(ctx, prURL); err != nil || found {
+		return pr, err
+	}
+	return domain.PullRequest{
+		URL: prURL, Number: ref.Number, Provider: ref.Repo.Provider, Host: ref.Repo.Host, Repo: ref.Repo.Repo,
+		HeadSHA: obs.PR.HeadSHA, SourceBranch: obs.PR.SourceBranch, Author: obs.PR.Author, Draft: obs.PR.Draft,
+		CI: domain.CIState(obs.CI.Summary), Review: domain.ReviewDecision(obs.Review.Decision), Mergeability: domain.Mergeability(obs.Mergeability.State),
+	}, nil
 }
 
 func (s *Service) buildPRSubscriptionBaseline(ctx context.Context, pr domain.PullRequest, events []domain.PRSubscriptionEvent) (domain.PRSubscriptionBaseline, error) {

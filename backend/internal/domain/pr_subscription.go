@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 // PRSubscriptionEvent names a PR change a watch can wait for.
@@ -23,6 +24,7 @@ const (
 	PREventMergeConflict    PRSubscriptionEvent = "merge_conflict"
 	PREventReadyToMerge     PRSubscriptionEvent = "ready_to_merge"
 	PREventNewCommits       PRSubscriptionEvent = "new_commits"
+	PREventReviewAddressed  PRSubscriptionEvent = "review_addressed"
 	PREventMerged           PRSubscriptionEvent = "merged"
 	PREventClosed           PRSubscriptionEvent = "closed"
 	PREventSuperseded       PRSubscriptionEvent = "superseded"
@@ -43,16 +45,24 @@ const (
 const (
 	PRSubscriptionNoChecksGrace = 2 * time.Minute
 	PRSubscriptionReadyGrace    = 45 * time.Second
+	// PRSubscriptionReviewQuiet is how long a PR must go without a push before review_addressed fires.
+	PRSubscriptionReviewQuiet = 5 * time.Minute
 	// PRSubscriptionReviewTextGrace outlasts the observer's review interval, so a verdict and its review wake once.
 	PRSubscriptionReviewTextGrace = 3 * time.Minute
 	MaxPRSubscriptionNoteChars    = 1000
 	MaxActivePRSubscriptions      = 25
 )
 
+// PRSubscriptionDeclined is the summary of a review_addressed watch the session canceled itself. Orchestrator does not
+// set it again for the same review.
+const PRSubscriptionDeclined = "Canceled by the session."
+
 // Errors returned when a watch cannot be stored.
 var (
 	ErrInvalidPRSubscription      = errors.New("invalid PR subscription")
 	ErrPRSubscriptionLimitReached = errors.New("too many active PR subscriptions")
+	// ErrReviewWatchKept means the session already has, or canceled, the review_addressed watch Orchestrator would set.
+	ErrReviewWatchKept = errors.New("review_addressed watch kept as it is")
 )
 
 // AllPRSubscriptionEvents returns every event a caller may request.
@@ -67,6 +77,7 @@ func AllPRSubscriptionEvents() []PRSubscriptionEvent {
 		PREventMergeConflict,
 		PREventReadyToMerge,
 		PREventNewCommits,
+		PREventReviewAddressed,
 		PREventMerged,
 		PREventClosed,
 	}
@@ -78,7 +89,7 @@ func ValidPRSubscriptionEvent(e PRSubscriptionEvent) bool {
 	case PREventCIPassed, PREventCIFailed, PREventCIFinished,
 		PREventApproved, PREventChangesRequested, PREventReviewComment,
 		PREventMergeConflict, PREventReadyToMerge, PREventNewCommits,
-		PREventMerged, PREventClosed:
+		PREventReviewAddressed, PREventMerged, PREventClosed:
 		return true
 	}
 	return false
@@ -129,6 +140,40 @@ type PRSubscriptionBaseline struct {
 	Reported  []string `json:"reported,omitempty"`
 	// ReviewTextWaitAt is when changes were requested before the review itself was read.
 	ReviewTextWaitAt time.Time `json:"reviewTextWaitAt,omitzero"`
+
+	Review PRReviewBaseline `json:"review,omitzero"`
+}
+
+// PRReviewBaseline is what a review_addressed watch knows of the account's review and the answers to it.
+type PRReviewBaseline struct {
+	// Automatic marks a watch Orchestrator set itself, which lasts only while the account's review requests changes.
+	Automatic bool `json:"automatic,omitempty"`
+	// DeclinedAt is when the session last canceled its watch: an automatic one waits only for a later review.
+	DeclinedAt time.Time `json:"declinedAt,omitzero"`
+	// ReviewID is the account's review that waits for the author, submitted at ReviewAt.
+	ReviewID string    `json:"reviewId,omitempty"`
+	ReviewAt time.Time `json:"reviewAt,omitzero"`
+	// SinceHead is the commit the author has to move on from.
+	SinceHead string `json:"sinceHead,omitempty"`
+	// Head is the latest commit, first seen at HeadAt.
+	Head   string    `json:"head,omitempty"`
+	HeadAt time.Time `json:"headAt,omitzero"`
+	// Request is the open request for the account's review; KnownRequest is one that is not news.
+	Request      string `json:"request,omitempty"`
+	KnownRequest string `json:"knownRequest,omitempty"`
+	// Threads are the account's threads as read at ThreadsAt, zero before the first read.
+	Threads   prwatch.WatchedThreads `json:"threads,omitzero"`
+	ThreadsAt time.Time              `json:"threadsAt,omitzero"`
+}
+
+// QuietAt is when the latest push has been followed by enough silence.
+func (b PRReviewBaseline) QuietAt() time.Time {
+	return b.HeadAt.Add(PRSubscriptionReviewQuiet)
+}
+
+// NeedsRead reports whether the review must be read again to decide the watch: after a push, and once the PR is quiet.
+func (b PRReviewBaseline) NeedsRead(now time.Time) bool {
+	return b.ThreadsAt.IsZero() || b.ThreadsAt.Before(b.HeadAt) || (!now.Before(b.QuietAt()) && b.ThreadsAt.Before(b.QuietAt()))
 }
 
 // PRSubscription is a session's one-shot watch on a pull request.

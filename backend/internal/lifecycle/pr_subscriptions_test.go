@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
 )
 
 type subscriptionFakeStore struct {
@@ -17,6 +19,7 @@ type subscriptionFakeStore struct {
 	details    map[string]domain.PullRequestDetails
 	reserveErr error
 	settleErr  error
+	unattached bool
 }
 
 func newSubscriptionFakeStore() *subscriptionFakeStore {
@@ -37,6 +40,11 @@ func (s *subscriptionFakeStore) ListActivePRSubscriptionsByPR(_ context.Context,
 	return out, nil
 }
 
+func (s *subscriptionFakeStore) CreatePRSubscription(_ context.Context, sub domain.PRSubscription) (domain.PRSubscription, error) {
+	s.subs[sub.ID] = sub
+	return sub, sub.Validate()
+}
+
 func (s *subscriptionFakeStore) ListPRSubscriptionsBySession(_ context.Context, id domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error) {
 	var out []domain.PRSubscription
 	for _, sub := range s.subs {
@@ -47,10 +55,18 @@ func (s *subscriptionFakeStore) ListPRSubscriptionsBySession(_ context.Context, 
 	return out, nil
 }
 
+// UpdatePRSubscriptionBaseline encodes the baseline as the database does, so a restart keeps only what is stored.
 func (s *subscriptionFakeStore) UpdatePRSubscriptionBaseline(_ context.Context, id string, baseline domain.PRSubscriptionBaseline) error {
+	raw, err := json.Marshal(baseline)
+	if err != nil {
+		return err
+	}
 	sub, ok := s.subs[id]
 	if ok && sub.Status == domain.PRSubscriptionActive {
-		sub.Baseline = baseline
+		sub.Baseline = domain.PRSubscriptionBaseline{}
+		if err := json.Unmarshal(raw, &sub.Baseline); err != nil {
+			return err
+		}
 		s.subs[id] = sub
 	}
 	return nil
@@ -126,6 +142,13 @@ func (s *subscriptionFakeStore) observe(t *testing.T, m *Manager, owner domain.S
 	if err := m.ApplySCMObservation(ctx, owner, o); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (s *subscriptionFakeStore) GetPR(ctx context.Context, prURL string) (domain.PullRequest, bool, error) {
+	if s.unattached {
+		return domain.PullRequest{}, false, nil
+	}
+	return s.fakeStore.GetPR(ctx, prURL)
 }
 
 func (s *subscriptionFakeStore) GetPRDetails(_ context.Context, prURL string) (domain.PullRequestDetails, bool, error) {
@@ -800,5 +823,247 @@ func TestExplicitHeadIsSupersededOnlyByAPushAfterTheWatchBegan(t *testing.T) {
 		if got := fire(step.head); got != step.want {
 			t.Fatalf("head %q fired %q, want %q", step.head, got, step.want)
 		}
+	}
+}
+
+// reviewing is a session that claimed someone else's PR with --review, whose review asked for changes on commit "c1".
+type reviewing struct {
+	t   *testing.T
+	m   *Manager
+	st  *subscriptionFakeStore
+	msg *fakeMessenger
+	now time.Time
+	off bool
+	own ports.SCMOwnReview
+}
+
+func newReviewing(t *testing.T) *reviewing {
+	r := &reviewing{t: t, st: newSubscriptionFakeStore(), msg: &fakeMessenger{}, now: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)}
+	rec := working("mer-1")
+	rec.AutoInjectReview, rec.CreatedAt = false, r.now.Add(-time.Hour)
+	r.st.sessions["mer-1"] = rec
+	r.own.Standing = &ports.SCMReviewSummaryObservation{ID: "r1", State: string(domain.ReviewChangesRequest), TargetSHA: "c1", SubmittedAt: r.now.Add(-time.Minute)}
+	r.restart()
+	return r
+}
+
+func (r *reviewing) restart() {
+	r.m = New(r.st, r.msg)
+	r.m.clock = func() time.Time { return r.now }
+	r.m.SetBackgroundCIEnabled(func(context.Context) bool { return !r.off })
+}
+
+func (r *reviewing) look(after time.Duration, head string) int {
+	r.t.Helper()
+	r.now = r.now.Add(after)
+	o := watchedObservation(domain.CIPending, head)
+	own := r.own
+	o.Review.Own = &own
+	r.st.observe(r.t, r.m, "mer-1", o)
+	return len(r.msg.sent())
+}
+
+func (r *reviewing) want(sent, wakes int, why string) {
+	r.t.Helper()
+	if sent != wakes {
+		r.t.Fatalf("%s: wakes = %d, want %d: %q", why, sent, wakes, r.msg.sent())
+	}
+}
+
+func TestReviewSessionWakesOnceTheAuthorAddressedItsReview(t *testing.T) {
+	answered := prwatch.WatchedThreads{Mine: 2, Resolved: 1, Replied: 1}
+
+	t.Run("once after a burst of pushes", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Threads = prwatch.WatchedThreads{Mine: 2}
+		r.want(r.look(0, "c1"), 0, "right after the review")
+		r.want(r.look(time.Hour, "c2"), 0, "first push")
+		r.want(r.look(time.Hour, "c2"), 0, "a push alone while comments are open")
+		r.own.Threads = answered
+		r.want(r.look(time.Minute, "c3"), 0, "answered with a push")
+		r.want(r.look(4*time.Minute, "c4"), 0, "another push")
+		r.want(r.look(4*time.Minute, "c4"), 0, "not quiet yet")
+		r.restart()
+		r.want(r.look(time.Minute, "c4"), 1, "quiet, across a restart")
+		r.want(r.look(time.Hour, "c5"), 1, "the same review again")
+		r.restart()
+		r.want(r.look(time.Hour, "c5"), 1, "the same review after a restart")
+		if text := r.msg.sent()[0]; !strings.Contains(text, "c1..c4") || !strings.Contains(text, "1 resolved, 1 replied to") || !strings.Contains(text, reviewAgainInstruction) {
+			t.Fatalf("message = %q", text)
+		}
+		r.own.Standing = &ports.SCMReviewSummaryObservation{ID: "r2", State: string(domain.ReviewChangesRequest), TargetSHA: "c5", SubmittedAt: r.now}
+		r.want(r.look(time.Hour, "c5"), 1, "a second review without an answer")
+		r.look(time.Hour, "c6")
+		r.want(r.look(5*time.Minute, "c6"), 2, "a second review answered")
+	})
+
+	t.Run("a review without line comments waits for commits", func(t *testing.T) {
+		r := newReviewing(t)
+		r.want(r.look(0, "c1"), 0, "right after the review")
+		r.want(r.look(24*time.Hour, "c1"), 0, "nothing pushed")
+		r.want(r.look(time.Minute, "c2"), 0, "just pushed")
+		r.want(r.look(5*time.Minute, "c2"), 1, "pushed and quiet")
+	})
+
+	t.Run("a push made while the review was written does not answer it", func(t *testing.T) {
+		r := newReviewing(t)
+		r.look(0, "c2")
+		r.want(r.look(time.Hour, "c2"), 0, "older push")
+		r.st.details[watchedPR] = domain.PullRequestDetails{Commits: []domain.PullRequestCommit{{SHA: "c2", CommittedAt: r.own.Standing.SubmittedAt.Add(time.Minute)}}}
+		r.want(r.look(time.Minute, "c2"), 1, "the commit's time, read later, shows it came after the review")
+	})
+
+	t.Run("not on a thread read from before the PR was quiet", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Threads = answered
+		r.look(0, "c1")
+		r.look(time.Hour, "c2")
+		r.now = r.now.Add(5 * time.Minute)
+		r.st.observe(t, r.m, "mer-1", watchedObservation(domain.CIPending, "c2"))
+		r.want(len(r.msg.sent()), 0, "the review could not be read")
+		r.want(r.look(time.Minute, "c2"), 1, "read again")
+	})
+
+	t.Run("a new review request", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Threads, r.own.RequestID = prwatch.WatchedThreads{Mine: 2}, "request-1"
+		r.look(0, "c1")
+		r.want(r.look(time.Hour, "c1"), 0, "a request from before the watch")
+		r.own.RequestID = "request-2"
+		r.want(r.look(time.Minute, "c1"), 1, "requested again")
+	})
+
+	t.Run("a watch replaced while a new request waits for quiet", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Threads, r.own.RequestID = prwatch.WatchedThreads{Mine: 2}, "request-1"
+		r.look(0, "c1")
+		r.own.RequestID = "request-2"
+		r.want(r.look(time.Minute, "c2"), 0, "just pushed and requested")
+		for id, sub := range r.st.subs {
+			delete(r.st.subs, id)
+			sub.ID, sub.Baseline.Review.Automatic = "sub_explicit", false
+			r.st.subs[sub.ID] = sub
+		}
+		r.want(r.look(5*time.Minute, "c2"), 1, "quiet")
+		r.want(r.look(time.Hour, "c2"), 1, "the same request again")
+	})
+
+	t.Run("a declined review that a partial read cannot find", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Standing, r.own.ReviewsPartial, r.own.Threads = nil, true, answered
+		sub := watch("sub_a", domain.PREventReviewAddressed)
+		sub.Baseline.Review = domain.PRReviewBaseline{Automatic: true, DeclinedAt: r.now}
+		if _, err := r.st.CreatePRSubscription(ctx, sub); err != nil {
+			t.Fatal(err)
+		}
+		r.look(0, "c1")
+		r.look(time.Minute, "c2")
+		r.want(r.look(time.Hour, "c2"), 0, "no review after the cancellation is known")
+		r.own.Standing = &ports.SCMReviewSummaryObservation{ID: "note", State: string(domain.ReviewNone), Body: "note", TargetSHA: "c2", SubmittedAt: r.now}
+		r.look(time.Minute, "c2")
+		r.look(time.Minute, "c3")
+		r.want(r.look(time.Hour, "c3"), 0, "only a comment came after the cancellation")
+	})
+
+	t.Run("a PR that no session attached", func(t *testing.T) {
+		r := newReviewing(t)
+		r.own.Threads, r.st.unattached = answered, true
+		rec := r.st.sessions["mer-1"]
+		rec.AutoInjectCI, rec.AutoInjectReview, rec.AutoReviewEnabled = true, true, true
+		r.st.sessions["mer-1"] = rec
+		sub := watch("sub_a", domain.PREventReviewAddressed)
+		if _, err := r.st.CreatePRSubscription(ctx, sub); err != nil {
+			t.Fatal(err)
+		}
+		look := func(after time.Duration, head string) int {
+			r.now = r.now.Add(after)
+			o := watchedObservation(domain.CIFailing, head)
+			own := r.own
+			o.Review.Own = &own
+			if err := r.m.ApplyWatchedPR(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+			return len(r.msg.sent())
+		}
+		r.want(look(0, "c1"), 0, "failing CI must not reach a reviewer")
+		r.want(look(time.Hour, "c2"), 0, "just pushed")
+		r.want(look(5*time.Minute, "c2"), 1, "pushed and quiet")
+		r.want(look(time.Hour, "c3"), 1, "the watch is spent")
+	})
+}
+
+func TestAutomaticReviewWatchBelongsOnlyToAWaitingReviewSession(t *testing.T) {
+	open := func(r *reviewing) int {
+		subs, _ := r.st.ListPRSubscriptionsBySession(ctx, "mer-1", false)
+		return len(subs)
+	}
+	for name, change := range map[string]func(*reviewing){
+		"switch off": func(r *reviewing) { r.off = true },
+		"a session that fixes the PR": func(r *reviewing) {
+			rec := r.st.sessions["mer-1"]
+			rec.AutoInjectCI = true
+			r.st.sessions["mer-1"] = rec
+		},
+		"a review from before the session": func(r *reviewing) { r.own.Standing.SubmittedAt = r.now.Add(-2 * time.Hour) },
+		"a comment-only review":            func(r *reviewing) { r.own.Standing.State = string(domain.ReviewNone) },
+	} {
+		r := newReviewing(t)
+		change(r)
+		r.look(0, "c1")
+		if r.look(time.Hour, "c2"); open(r) != 0 {
+			t.Fatalf("%s: a watch was set", name)
+		}
+	}
+
+	r := newReviewing(t)
+	r.look(0, "c1")
+	if r.look(time.Minute, "c1"); open(r) != 1 {
+		t.Fatalf("watches = %d, want one", open(r))
+	}
+	r.own.Standing, r.own.ReviewsPartial = nil, true
+	if r.look(time.Minute, "c1"); open(r) != 1 {
+		t.Fatal("a review that was not read is not withdrawn")
+	}
+	r.own.ReviewsPartial, r.own.Approved = false, true
+	if r.want(r.look(time.Hour, "c2"), 0, "approved"); open(r) != 0 {
+		t.Fatal("the watch must end once the account approves")
+	}
+	r.own.Standing, r.own.Approved = &ports.SCMReviewSummaryObservation{ID: "r2", State: string(domain.ReviewChangesRequest), SubmittedAt: r.now}, false
+	if r.look(time.Minute, "c2"); open(r) != 1 {
+		t.Fatal("a new change request needs a new watch")
+	}
+	for id, sub := range r.st.subs {
+		if sub.ClosedAt.IsZero() {
+			if _, err := r.st.ClosePRSubscription(ctx, id, domain.PRSubscriptionCanceled, "", domain.PRSubscriptionDeclined, r.now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if r.look(time.Hour, "c3"); open(r) != 0 {
+		t.Fatal("a watch the session canceled must not come back for the same review")
+	}
+
+	declined := watch("sub_declined", domain.PREventReviewAddressed)
+	declined.Baseline.Review = domain.PRReviewBaseline{Automatic: true, DeclinedAt: r.now}
+	if _, err := r.st.CreatePRSubscription(ctx, declined); err != nil {
+		t.Fatal(err)
+	}
+	if r.look(time.Minute, "c3"); open(r) != 0 {
+		t.Fatal("reporting the review the session declined must not bring its watch back")
+	}
+	r.own.Standing = &ports.SCMReviewSummaryObservation{ID: "r3", State: string(domain.ReviewChangesRequest), SubmittedAt: r.now}
+	if r.look(time.Minute, "c3"); open(r) != 1 {
+		t.Fatal("a review after the canceled one needs a watch")
+	}
+
+	for id, sub := range r.st.subs {
+		sub.Baseline.Review.Automatic = false
+		r.st.subs[id] = sub
+	}
+	rec := r.st.sessions["mer-1"]
+	rec.AutoInjectCI = true
+	r.st.sessions["mer-1"] = rec
+	if r.look(time.Minute, "c3"); open(r) != 0 {
+		t.Fatal("a session that took the PR over must not keep its own review watch either")
 	}
 }

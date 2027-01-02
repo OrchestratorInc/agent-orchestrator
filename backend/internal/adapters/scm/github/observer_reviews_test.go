@@ -197,6 +197,25 @@ func TestFetchReviewThreadsRejectsUncertainBodies(t *testing.T) {
 	}
 }
 
+func TestFetchReviewThreadsTellsTheAccountsOwnReviewFromItsAnswers(t *testing.T) {
+	f := newReviewFixture(t)
+	f.review["state"], f.review["viewerDidAuthor"] = "CHANGES_REQUESTED", true
+	last := func(mine bool) {
+		f.thread["lastComment"] = map[string]any{"nodes": []any{map[string]any{"viewerDidAuthor": mine, "replyTo": map[string]any{"viewerDidAuthor": true}}}}
+	}
+	last(true)
+	own := f.fetch(t, 1).Own
+	if own.Standing == nil || own.Standing.ID != "review" || own.Threads.Mine != 1 || own.Threads.Open() != 1 {
+		t.Fatalf("the account's own reply must leave its thread open: %+v", own)
+	}
+	last(false)
+	f.review["state"] = "APPROVED"
+	own = f.fetch(t, 2).Own
+	if own.Standing != nil || !own.Approved || own.Threads.Replied != 1 || own.Threads.Open() != 0 {
+		t.Fatalf("answered and approved: %+v", own)
+	}
+}
+
 func TestFetchReviewThreadsConcurrentReaders(t *testing.T) {
 	f := newReviewFixture(t)
 	want := f.fetch(t, 1)

@@ -495,14 +495,14 @@ func (p *Provider) FetchFailedCheckLogTail(ctx context.Context, repo ports.SCMRe
 
 // FetchReviewThreads fetches review threads separately from the fast PR/CI path.
 func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (ports.SCMReviewObservation, error) {
-	latest, reviews, decision, pi, err := p.fetchReviewThreadPage(ctx, ref, "", true)
+	review, pi, err := p.fetchReviewThreadPage(ctx, ref, "", true)
 	if err != nil {
 		return ports.SCMReviewObservation{}, err
 	}
 	if !boolv(pi["hasPreviousPage"]) {
-		return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: latest}, nil
+		return review, nil
 	}
-	out := latest
+	latest := review.Threads
 	startCursor := str(pi["startCursor"])
 	// GitHub returns nodes in connection order even when selecting last:N, so
 	// latest[0] is the oldest thread in the latest window. If that boundary
@@ -514,14 +514,15 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			p.logger.Warn("github scm: review thread page is partial but missing start cursor",
 				"repo", repoFullName(ref.Repo), "pr", ref.Number)
 		} else {
-			older, _, _, olderPI, err := p.fetchReviewThreadPage(ctx, ref, startCursor, false)
+			older, olderPI, err := p.fetchReviewThreadPage(ctx, ref, startCursor, false)
 			if err != nil {
 				return ports.SCMReviewObservation{}, err
 			}
-			combined := make([]ports.SCMReviewThreadObservation, 0, len(older)+len(latest))
-			combined = append(combined, older...)
+			review.Own.Threads = review.Own.Threads.WithEarlier(older.Own.Threads)
+			combined := make([]ports.SCMReviewThreadObservation, 0, len(older.Threads)+len(latest))
+			combined = append(combined, older.Threads...)
 			combined = append(combined, latest...)
-			out = combined
+			review.Threads = combined
 			if boolv(olderPI["hasPreviousPage"]) {
 				p.logger.Warn("github scm: review thread page limit reached",
 					"repo", repoFullName(ref.Repo), "pr", ref.Number,
@@ -529,7 +530,8 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			}
 		}
 	}
-	return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: out, Partial: true}, nil
+	review.Partial = true
+	return review, nil
 }
 
 type restListPull struct {
@@ -1130,18 +1132,21 @@ func (p *Provider) readReviewPage(ctx context.Context, ref ports.SCMPRRef, befor
 	return data, nil
 }
 
-func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews bool) ([]ports.SCMReviewThreadObservation, []ports.SCMReviewSummaryObservation, string, map[string]any, error) {
+func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews bool) (ports.SCMReviewObservation, map[string]any, error) {
 	data, err := p.readReviewPage(ctx, ref, beforeCursor, includeReviews)
 	if err != nil {
-		return nil, nil, "", nil, err
+		return ports.SCMReviewObservation{}, nil, err
 	}
 	repoData, _ := data["repo"].(map[string]any)
 	pr, _ := repoData["pullRequest"].(map[string]any)
 	if pr == nil {
-		return nil, nil, "", nil, errors.Errorf("%w: pull request not found in review response", ErrNotFound)
+		return ports.SCMReviewObservation{}, nil, errors.Errorf("%w: pull request not found in review response", ErrNotFound)
 	}
 	decision := string(reviewDecisionFromGraphQL(pr))
+	own := &ports.SCMOwnReview{}
 	reviewSummaries, _ := pr["reviewSummaries"].(map[string]any)
+	reviewsPage, _ := reviewSummaries["pageInfo"].(map[string]any)
+	own.ReviewsPartial = boolv(reviewsPage["hasPreviousPage"])
 	reviews := make([]ports.SCMReviewSummaryObservation, 0, len(nodes(reviewSummaries["nodes"])))
 	for _, review := range nodes(reviewSummaries["nodes"]) {
 		summary := scmReviewSummaryFromGraphQL(review)
@@ -1149,14 +1154,21 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 			continue
 		}
 		reviews = append(reviews, summary)
+		if boolv(review["viewerDidAuthor"]) {
+			addOwnReview(own, summary)
+		}
+	}
+	if request, ok := pr["viewerLatestReviewRequest"].(map[string]any); ok {
+		own.RequestID = str(request["id"])
 	}
 	threads, _ := pr["reviewThreads"].(map[string]any)
 	out := make([]ports.SCMReviewThreadObservation, 0, len(nodes(threads["nodes"])))
 	for _, th := range nodes(threads["nodes"]) {
 		out = append(out, scmThreadFromGraphQL(th))
 	}
+	own.Threads = ownThreads(threads, "lastComment")
 	pi, _ := threads["pageInfo"].(map[string]any)
-	return out, reviews, decision, pi, nil
+	return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: out, Own: own}, pi, nil
 }
 
 func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews bool) string {
@@ -1174,15 +1186,30 @@ func reviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews,
 	}
 	reviewSelection := ""
 	if includeReviews {
-		reviewSelection = fmt.Sprintf(" reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt%s commit{ oid } author{ login __typename } updatedAt lastEditedAt isMinimized } }", githubReviewSummaryLimit, body)
+		reviewSelection = fmt.Sprintf(" viewerLatestReviewRequest{ id } reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt%s commit{ oid } viewerDidAuthor author{ login __typename } updatedAt lastEditedAt isMinimized } pageInfo{ hasPreviousPage } }", githubReviewSummaryLimit, body)
 	}
 	return fmt.Sprintf(`query{
 viewer{ id }
-repo: repository(owner:%s,name:%s){ viewerPermission pullRequest(number:%d){ id reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
-  id isResolved path line diffSide
+repo: repository(owner:%s,name:%s){ viewerPermission pullRequest(number:%d){ id reviewDecision%s reviewThreads(last:%d, before:%s){ totalCount nodes{
+  id isResolved isOutdated path line diffSide
   comments(first:%d){ nodes{ id%s url createdAt pullRequestReview{ databaseId } author{ login __typename } updatedAt lastEditedAt isMinimized } }
+  lastComment: comments(last:1){ %s }
 } pageInfo{ hasPreviousPage startCursor } } } }
-}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread, body)
+}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread, body, lastCommentFields)
+}
+
+// addOwnReview takes the account's reviews oldest first. A reply in a thread is a comment-only review without a body.
+func addOwnReview(own *ports.SCMOwnReview, review ports.SCMReviewSummaryObservation) {
+	switch domain.ReviewDecision(review.State) {
+	case domain.ReviewApproved:
+		own.Standing, own.Approved = nil, true
+	case domain.ReviewChangesRequest:
+		own.Standing, own.Approved = &review, false
+	case domain.ReviewNone:
+		if strings.TrimSpace(review.Body) != "" && (own.Standing == nil || own.Standing.State == string(domain.ReviewNone)) {
+			own.Standing = &review
+		}
+	}
 }
 
 func scmReviewSummaryFromGraphQL(review map[string]any) ports.SCMReviewSummaryObservation {

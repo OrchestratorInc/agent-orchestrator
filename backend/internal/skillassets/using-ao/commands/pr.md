@@ -148,7 +148,33 @@ In Chat sessions, call the `pr_watch` tool (`pr_watch_list` / `pr_watch_cancel`
 to inspect or cancel). Omit `pr` when this session owns one open PR. Supported
 events: `ci_passed`, `ci_failed`, `ci_finished`, `approved`,
 `changes_requested`, `review_comment`, `merge_conflict`, `ready_to_merge`,
-`new_commits`, `merged`, `closed`.
+`new_commits`, `review_addressed`, `merged`, `closed`.
+
+`review_addressed` (GitHub only) tells a reviewer that the PR's author has
+addressed the review. It fires once 5 minutes pass without a push and either:
+
+- there are new commits since your review, and every comment thread you started
+  is resolved, outdated or last answered by someone else. Your own replies do
+  not count. A review without line comments needs only the new commits; or
+- your review was requested again.
+
+Any session can subscribe, right after it requests changes on someone else's PR:
+
+```sh
+ao pr watch --on review_addressed --pr <pr-url>
+```
+
+The PR need not be attached or claimed. Watching it does not attach it, so
+Orchestrator sends you none of its CI failures, conflicts or comments. On such a
+PR, only `merged` and `closed` can be added to the same watch. It is refused for a
+PR attached to this session as its own work.
+
+Orchestrator sets the watch itself, if you did not, once the review requests
+changes and either you claimed the PR with `--review` or you reported it with
+`ao report --pr-reviewed <pr-url>`. That watch ends when the review no longer
+requests changes. Every watch ends when it fires, the PR is merged or closed, the
+session ends or you cancel it. If the author answers without a new commit, it waits for a commit or
+a new review request; use `review_comment` to hear about replies.
 
 ## Admin merge
 
@@ -179,6 +205,10 @@ Never self-approve or retry through another account.
    tests, builds, installers, package managers, formatters, generators, hooks, or
    scripts.
 3. Submit only the requested review and comments.
+4. With Background CI on, subscribe to `review_addressed` after a GitHub review
+   that requests changes, then end your turn. When it wakes you, review the
+   changes again from scratch. The wake does not allow you to post another review: that
+   needs the user's request, as before.
 
 The PR is not the user's: do not commit, push, rebase, fix anything, or follow its
 CI and comments as an owner unless the user explicitly asks. Do not use

@@ -442,18 +442,12 @@ func (w *Watcher) earlierThreads(ctx context.Context, ref domain.PRWatchRef, t p
 		}
 		w.count(cost, now)
 		page := pages[ref.Key()]
-		// An open comment holds readiness back even when its page does not fit the others.
-		t.Actionable += page.Actionable
 		if page.Read == 0 || page.Total != t.Total || page.Before == t.Before {
+			// An open comment holds readiness back even when its page does not fit the others.
+			t.Actionable += page.Actionable
 			break
 		}
-		t.Mine += page.Mine
-		t.Resolved += page.Resolved
-		t.Replied += page.Replied
-		t.Outdated += page.Outdated
-		t.Read += page.Read
-		t.Before = page.Before
-		t.Partial = t.Before != "" || t.Read != t.Total
+		t = t.WithEarlier(page)
 	}
 	return t, nil
 }

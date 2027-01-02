@@ -824,7 +824,9 @@ var catalog = []catalogTool{
 		"Subscribes this session to Orchestrator's background PR watcher for one or more events, then returns immediately. "+
 			"Do not poll, sleep, or run gh pr checks --watch: call this and end your turn, and Orchestrator will wake you when the event occurs. "+
 			"Prefer ci_finished when waiting on CI so you wake on pass, fail, or no checks. "+
-			"Events: ci_finished, ci_passed, ci_failed, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, merged, closed.", true,
+			"Events: ci_finished, ci_passed, ci_failed, approved, changes_requested, review_comment, merge_conflict, ready_to_merge, new_commits, review_addressed, merged, closed. "+
+			"review_addressed waits until the PR's author has addressed your review: new commits and an answer to each of your comments, or a new review request, then 5 minutes without a push. "+
+			"Subscribe to it right after you request changes on someone else's PR; that PR need not be attached to this session.", true,
 		map[string]any{
 			"events": map[string]any{
 				"type":     "array",
@@ -835,7 +837,7 @@ var catalog = []catalogTool{
 						"ci_passed", "ci_failed", "ci_finished",
 						"approved", "changes_requested", "review_comment",
 						"merge_conflict", "ready_to_merge", "new_commits",
-						"merged", "closed",
+						"review_addressed", "merged", "closed",
 					},
 				},
 				"description": "One or more PR events that should wake this session.",

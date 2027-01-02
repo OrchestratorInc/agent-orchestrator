@@ -830,6 +830,11 @@ type SessionControllerOwner struct {
 	ControllerGeneration   string
 }
 
+// ReviewsOnly reports the state a --review claim leaves a session in: every automatic reaction to its PRs is off.
+func (r SessionRecord) ReviewsOnly() bool {
+	return !r.AutoInjectCI && !r.AutoInjectReview && !r.AutoReviewEnabled
+}
+
 // ControllerOwner returns the fields that fence process/controller ownership.
 func (r SessionRecord) ControllerOwner() SessionControllerOwner {
 	return SessionControllerOwner{

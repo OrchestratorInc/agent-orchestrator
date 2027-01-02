@@ -47,6 +47,9 @@ func (s *Store) CreatePRSubscription(ctx context.Context, sub domain.PRSubscript
 		activeCount := 0
 		for _, row := range existing {
 			other := prSubscriptionFromGen(row)
+			if sub.Baseline.Review.Automatic && other.PRURL == sub.PRURL && other.WantsEvent(domain.PREventReviewAddressed) {
+				return domain.ErrReviewWatchKept
+			}
 			if other.PRURL == sub.PRURL && prSubscriptionEventSetKey(other.Events) == targetKey {
 				if _, err := q.ClosePRSubscription(ctx, gen.ClosePRSubscriptionParams{
 					Status:   string(domain.PRSubscriptionCanceled),
