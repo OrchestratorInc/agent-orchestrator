@@ -90,11 +90,11 @@ describe("OrchestratorDetails", () => {
 		expect(backend.saveIdentity).toHaveBeenLastCalledWith("release", { objectiveRules: "- Ship hourly" });
 
 		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("Ship faster."));
-		expect(texts(tree)).toContain("A new objective clears these rules, and it writes new ones.");
+		expect(texts(tree)).toContain("It follows these rules until it writes new ones for this objective.");
 		backend.listRoutines.mockResolvedValue([{ id: "rt_1", name: "Daily progress check", scheduleText: "Every day at 9:00", paused: false }]);
 		await act(async () => tree.root.findByProps({ title: "Save objective" }).props.onPress());
 		expect(backend.saveIdentity).toHaveBeenLastCalledWith("release", { objective: "Ship faster." });
-		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("");
+		expect(tree.root.findByProps({ testID: "details-objective-rules" }).props.value).toBe("- Ship hourly");
 		expect(tree.root.findAllByProps({ testID: "details-routine-rt_1" })).not.toHaveLength(0);
 		backend.listRoutines.mockResolvedValue([]);
 

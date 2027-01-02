@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // Conversation persistence for Chat sessions.
@@ -1233,7 +1234,20 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 // Chat turn failed, that turn's error ("" when the provider gave none).
 // Sessions whose latest turn did not fail are absent from the result.
 func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
-	out := make(map[domain.SessionID]string)
+	turns, err := s.FailedLatestTurns(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[domain.SessionID]string, len(turns))
+	for id, turn := range turns {
+		out[id] = turn.Error
+	}
+	return out, nil
+}
+
+// FailedLatestTurns is ListFailedLatestTurns with when each turn failed and whether it continues by itself.
+func (s *Store) FailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.FailedTurn, error) {
+	out := make(map[domain.SessionID]domain.FailedTurn)
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -1246,7 +1260,11 @@ func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionI
 		return nil, errors.Errorf("list failed latest turns: %w", err)
 	}
 	for _, row := range rows {
-		out[domain.SessionID(row.SessionID)] = row.ErrorMessage
+		at := row.RequestedAt
+		if row.CompletedAt.Valid {
+			at = row.CompletedAt.Time
+		}
+		out[domain.SessionID(row.SessionID)] = domain.FailedTurn{Error: row.ErrorMessage, At: at, Resumes: row.UsageLimitAutoResume != 0}
 	}
 	return out, nil
 }
@@ -3439,7 +3457,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 	}
 	return domain.QueuedTurn{
 		TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
-		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
+		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0, Edited: row.Revision > 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
 		SenderDisplayName:   row.SenderDisplayName,
 		SenderHost:          senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
@@ -4463,6 +4481,29 @@ func (s *Store) SetTurnArtifacts(
 	return rows > 0, nil
 }
 
+// SetTurnQuickReplies records the one-click replies offered with a provider
+// turn's message, replacing any earlier ones. It reports whether a turn matched.
+func (s *Store) SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error) {
+	if providerTurnID == "" {
+		return false, nil
+	}
+	encoded, err := json.Marshal(domain.ConversationQuickReplies{Replies: replies})
+	if err != nil {
+		return false, errors.Errorf("encode quick replies for %s: %w", providerTurnID, err)
+	}
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	rows, err := q.UpdateConversationTurnQuickReplies(ctx, gen.UpdateConversationTurnQuickRepliesParams{
+		QuickRepliesJson: string(encoded),
+		ConversationID:   conversationID,
+		ProviderTurnID:   providerTurnID,
+	})
+	if err != nil {
+		return false, errors.Errorf("set quick replies for %s: %w", providerTurnID, err)
+	}
+	return rows > 0, nil
+}
+
 // ResolveApproval marks an approval answered. It only matches a still-pending
 // row, so a card the user left on screen cannot answer a newer request.
 func (s *Store) ResolveApproval(
@@ -4481,6 +4522,34 @@ func (s *Store) ResolveApproval(
 		return errors.Errorf("resolve approval %s: %w", requestID, err)
 	}
 	return nil
+}
+
+// UpdatePendingInput rewrites a question that is still open, and reports false once it is answered or closed.
+func (s *Store) UpdatePendingInput(ctx context.Context, conversationID, requestID, summary, detailJSON string, now time.Time) (bool, error) {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	rows, err := q.UpdatePendingConversationInput(ctx, gen.UpdatePendingConversationInputParams{
+		Summary: summary, DetailJson: detailJSON, UpdatedAt: now, ConversationID: conversationID, RequestID: requestID,
+	})
+	if err != nil {
+		return false, errors.Errorf("update input %s: %w", requestID, err)
+	}
+	return rows > 0, nil
+}
+
+// LastReviewAnswer reports whether the user has answered a review question in the project, and the reviewer they last chose.
+func (s *Store) LastReviewAnswer(ctx context.Context, project domain.ProjectID) (reviewer domain.ReviewerConfig, answered bool, err error) {
+	raw, err := s.qr.LastReviewAnswer(ctx, optionalProjectID(project))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ReviewerConfig{}, false, nil
+	}
+	if err != nil {
+		return domain.ReviewerConfig{}, false, errors.Errorf("last review answer in %s: %w", project, err)
+	}
+	if raw != "" && (json.Unmarshal([]byte(raw), &reviewer) != nil || !reviewer.Harness.IsKnown()) {
+		reviewer = domain.ReviewerConfig{}
+	}
+	return reviewer, true, nil
 }
 
 // HasPendingConversationInteractions reports whether the durable conversation
@@ -5427,6 +5496,7 @@ func (s *Store) loadConversationSnapshotRange(
 		turn.HasRetryAttempt = row.HasRetryAttempt
 		turn.HasHumanPrompt = row.HasHumanPrompt
 		turn.HasEventPrompt = row.HasEventPrompt
+		turn.UserPrompted = (row.HasHumanPrompt || row.HasEventPrompt) && !row.HasUnauthoredPrompt
 		presentation.filterInactiveProviderTurn(&turn)
 		snapshot.Turns = append(snapshot.Turns, turn)
 	}
@@ -5536,7 +5606,7 @@ func (s *Store) LoadConversationSnapshot(
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}
-	promptOrigins, err := s.conversationPromptOrigins(ctx, conversationID)
+	turnPrompts, err := s.conversationTurnPrompts(ctx, conversationID)
 	if err != nil {
 		return ConversationSnapshot{}, err
 	}
@@ -5567,8 +5637,9 @@ func (s *Store) LoadConversationSnapshot(
 	for _, row := range turnRows {
 		turn := turnToDomain(row)
 		turn.HasRetryAttempt = retriedSources[turn.ID]
-		turn.HasHumanPrompt = promptOrigins[turn.ID][domain.MessageOriginHuman]
-		turn.HasEventPrompt = promptOrigins[turn.ID][domain.MessageOriginAutomation]
+		prompts := turnPrompts[turn.ID]
+		turn.HasHumanPrompt, turn.HasEventPrompt = prompts.human, prompts.event
+		turn.UserPrompted = (prompts.human || prompts.event) && !prompts.unauthored
 		presentation.filterInactiveProviderTurn(&turn)
 		snapshot.Turns = append(snapshot.Turns, turn)
 	}
@@ -5613,17 +5684,21 @@ func (s *Store) conversationRetriedSources(ctx context.Context, conversationID s
 	return sources, nil
 }
 
-func (s *Store) conversationPromptOrigins(ctx context.Context, conversationID string) (map[string]map[domain.MessageOrigin]bool, error) {
+type turnPromptFacts struct{ human, event, unauthored bool }
+
+func (s *Store) conversationTurnPrompts(ctx context.Context, conversationID string) (map[string]turnPromptFacts, error) {
 	rows, err := s.qr.SelectConversationPromptOrigins(ctx, conversationID)
 	if err != nil {
 		return nil, errors.Errorf("select conversation prompt origins: %w", err)
 	}
-	turns := make(map[string]map[domain.MessageOrigin]bool, len(rows))
+	turns := make(map[string]turnPromptFacts, len(rows))
 	for _, row := range rows {
-		if turns[row.TurnID] == nil {
-			turns[row.TurnID] = map[domain.MessageOrigin]bool{}
-		}
-		turns[row.TurnID][row.Origin] = true
+		prompts := turns[row.TurnID]
+		event := row.Origin == domain.MessageOriginAutomation
+		prompts.human = prompts.human || !event
+		prompts.event = prompts.event || event
+		prompts.unauthored = prompts.unauthored || (event && row.AuthoredByUser == 0)
+		turns[row.TurnID] = prompts
 	}
 	return turns, nil
 }
@@ -5991,6 +6066,12 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 			turn.Artifacts = &artifacts
 		}
 	}
+	if row.QuickRepliesJson != "" {
+		var quick domain.ConversationQuickReplies
+		if err := json.Unmarshal([]byte(row.QuickRepliesJson), &quick); err == nil && len(quick.Replies) > 0 {
+			turn.QuickReplies = &quick
+		}
+	}
 	if row.PlanJson != "" {
 		var plan domain.ConversationPlan
 		// Dropped rather than surfaced half decoded, the same rule the diff follows: a
@@ -6084,6 +6165,35 @@ func (s *Store) ProviderEventsSince(
 	return rows, nil
 }
 
+// PruneProviderEvents settles the rows received before before in the next
+// window of archive rows after afterID. It deletes rows no replay can bring
+// back, empties the payloads of the rest, and returns the id of the window's
+// last old row to continue from; it returns afterID when the window has none.
+func (s *Store) PruneProviderEvents(ctx context.Context, afterID int64, before time.Time, window int64) (next, deleted int64, err error) {
+	end, err := s.qr.SelectProviderEventWindowEnd(ctx, gen.SelectProviderEventWindowEndParams{
+		AfterID: afterID, WindowRows: window, Before: before.UTC(),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return afterID, 0, nil
+	}
+	if err != nil {
+		return afterID, 0, errors.Errorf("read provider event window: %w", err)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err = s.inTx(ctx, "prune provider events", func(q *gen.Queries) error {
+		if deleted, err = q.DeleteSettledProviderEvents(ctx, gen.DeleteSettledProviderEventsParams{AfterID: afterID, ThroughID: end, Before: before.UTC()}); err != nil {
+			return err
+		}
+		_, err = q.ClearSettledProviderEventPayloads(ctx, gen.ClearSettledProviderEventPayloadsParams{AfterID: afterID, ThroughID: end, Before: before.UTC()})
+		return err
+	})
+	if err != nil {
+		return afterID, 0, err
+	}
+	return end, deleted, nil
+}
+
 type steerRetryInput struct {
 	Text                       string              `json:"text"`
 	Content                    []ports.ChatContent `json:"content"`
@@ -6135,7 +6245,15 @@ func (s *Store) UserSteeredTurn(ctx context.Context, turnID string) (bool, error
 	return false, nil
 }
 
+// turnPrompt is what a turn was asked, to send it again.
 func (s *Store) turnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
+	prompt, err := s.sentTurnPrompt(ctx, conversationID, turnID, state)
+	prompt.Text = domain.WithoutSlackReply(prompt.Text)
+	prompt.ProviderInputText = domain.WithoutSlackReply(prompt.ProviderInputText)
+	return prompt, err
+}
+
+func (s *Store) sentTurnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
 	row, err := s.qr.SelectRetryableConversationPrompt(ctx, gen.SelectRetryableConversationPromptParams{
 		ID: turnID, ConversationID: conversationID, State: state,
 	})

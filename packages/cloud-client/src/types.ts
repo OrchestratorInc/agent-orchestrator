@@ -44,6 +44,8 @@ export type ProjectRoutine = Schemas["ProjectRoutine"];
 export type ProjectRoutineList = Schemas["ProjectRoutineList"];
 export type ProjectFollowUp = Schemas["ProjectFollowUp"];
 export type ProjectFollowUpList = Schemas["ProjectFollowUpList"];
+export type NeedsYouItem = Schemas["NeedsYouItem"];
+export type NeedsYouList = Schemas["NeedsYouList"];
 export type SetOrchestratorIdentityInput = Schemas["SetOrchestratorIdentityInput"];
 export type ProjectRepositoryEntry = Schemas["ProjectRepositoryEntry"];
 export type ProjectRepositoryList = Schemas["ProjectRepositoryList"];
@@ -93,6 +95,20 @@ export type ServiceKeyComputer = Schemas["ServiceKeyComputer"];
 export type SetServiceKeyComputersInput = Schemas["SetServiceKeyComputersInput"];
 export type CreateServiceKeyInput = Schemas["CreateServiceKeyInput"];
 export type CreatedServiceKey = Schemas["CreatedServiceKey"];
+
+export type SlackConnection = Schemas["SlackConnection"];
+export type SlackConnectionResponse = Schemas["SlackConnectionResponse"];
+export type SlackAuthorization = Schemas["SlackAuthorization"];
+export type ConnectSlackInput = Schemas["ConnectSlackInput"];
+export type SlackBot = Schemas["SlackBot"];
+export type UpdateSlackBotInput = Schemas["UpdateSlackBotInput"];
+export type SlackBotList = Schemas["SlackBotList"];
+export type SlackChannel = Schemas["SlackChannel"];
+export type SlackChannelList = Schemas["SlackChannelList"];
+/** The orchestrator a bot belongs to: a Cloud project, or with hostId a project on that computer. */
+export type SlackBotPlace = Pick<SlackBot, "projectId" | "hostId">;
+export type SlackBotResponse = Schemas["SlackBotResponse"];
+
 export type CustomModelProtocol = Schemas["CustomModelProtocol"];
 export type CustomModelAuthStyle = Schemas["CustomModelAuthStyle"];
 export type CustomModelListStatus = Schemas["CustomModelListStatus"];
@@ -165,10 +181,17 @@ export type CreateSessionInput = Schemas["CreateSessionInput"];
 export type DeleteSessionResponse = Schemas["DeleteSessionResponse"];
 export type UpdateSessionInput = Schemas["UpdateSessionInput"];
 export type SessionPinResponse = Schemas["SessionPinResponse"];
+export type SessionReadResponse = Schemas["SessionReadResponse"];
 export type SessionAgentUsageLimit = Schemas["SessionAgentUsageLimit"];
 export type SessionAgentUsageLimitResponse =
   Schemas["SessionAgentUsageLimitResponse"];
 export type SessionPage = Schemas["SessionPage"];
+export type SessionFolder = Schemas["SessionFolder"];
+export type SessionFolderList = Schemas["SessionFolderList"];
+export type SessionFolderResult = Schemas["SessionFolderResult"];
+export type SessionFolderCreated = Schemas["SessionFolderCreated"];
+export type CreateSessionFolderInput = Schemas["CreateSessionFolderInput"];
+export type AssignSessionFolderInput = Schemas["AssignSessionFolderInput"];
 export type SessionInterfaceMode = Schemas["SessionInterfaceMode"];
 export type SessionInterfaceTransitionPolicy =
   Schemas["SessionInterfaceTransitionPolicy"];
@@ -176,6 +199,7 @@ export type SessionInterfaceTransitionPhase =
   Schemas["SessionInterfaceTransitionPhase"];
 export type SessionInterfaceTransition =
   Schemas["SessionInterfaceTransition"];
+export type SavedTerminal = Schemas["SavedTerminal"];
 export type SessionInterfaceTransitionStatus =
   Schemas["SessionInterfaceTransitionStatus"];
 export type StartSessionInterfaceTransitionInput =

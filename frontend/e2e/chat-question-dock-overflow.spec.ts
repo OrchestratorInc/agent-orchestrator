@@ -136,11 +136,16 @@ test("every focused answer row keeps its whole focus ring inside the scrolling a
 	}
 	expect(await body.evaluate((node) => node.scrollTop > 0)).toBe(true);
 
-	// The browser scrolls to the Other field, which sits inside the row that draws the ring.
+	// The browser scrolls to the Other field, which shows focus on its own edge.
 	await page.keyboard.press("Tab");
 	const other = dock.getByRole("textbox", { name: "Other" });
 	await expect(other).toBeFocused();
-	await expectRingUnclipped(body, other);
+	const bodyHandle = await body.elementHandle();
+	await expect.poll(() => other.evaluate((field, bodyNode) => {
+		const rect = field.getBoundingClientRect();
+		const bodyRect = (bodyNode as Element).getBoundingClientRect();
+		return rect.top >= bodyRect.top - 0.5 && rect.bottom <= bodyRect.bottom + 0.5;
+	}, bodyHandle)).toBe(true);
 
 	// Back into the picked choice and up the list: each step scrolls a row in at the top edge.
 	await page.keyboard.press("Shift+Tab");

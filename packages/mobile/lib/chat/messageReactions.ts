@@ -1,11 +1,11 @@
 // Emoji reactions and replies to one message in an orchestrator's chat, in the
 // form the desktop sends and reads (its BotMessageActions.tsx): a message that
 // carries one excerpt, whose id says what it is. Pure, so it is unit-tested.
+import { REACTION_PREFIX } from "../../../shared/chat/reaction";
 import type { ActivityDetail, ChatExcerpt, ConversationContentSummary, ConversationItem } from "./types";
 
 export const REACTIONS = ["👍", "👎", "❤️", "😂", "🎉", "😮", "🤔", "🔥"] as const;
 
-const REACTION_PREFIX = "bot-reaction:";
 const REPLY_PREFIX = "bot-reply:";
 /** The most quoted text the daemon takes with one message. */
 const MOST_BYTES = 24 * 1024;
@@ -74,7 +74,7 @@ type SentReaction = Reaction & { key?: string };
 export function reactionOf(item: ConversationItem): SentReaction | undefined {
 	if (item.kind === "activity") {
 		if (item.detail?.event !== "steer" || !Array.isArray(item.detail.content)) return undefined;
-		return reactionIn(steeredReferences(item.detail), item.detail.text ?? item.summary);
+		return reactionIn([...item.detail.content as ConversationContentSummary[], ...steeredReferences(item.detail)], item.detail.text ?? item.summary);
 	}
 	if (item.role !== "user") return undefined;
 	return reactionIn(item.content, item.text);

@@ -3,9 +3,9 @@ package session
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -29,12 +29,16 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/workspacereader"
 )
 
 const (
-	maxWorkspaceFiles     = 5000
-	maxWorkspaceFileBytes = 256 * 1024
-	maxWorkspaceDiffBytes = 512 * 1024
+	maxWorkspaceFiles            = 5000
+	maxWorkspaceFileBytes        = 256 * 1024
+	maxWorkspaceDiffBytes        = 512 * 1024
+	maxUntrackedLineCountBytes   = 4 * 1024 * 1024
+	maxUntrackedRefreshBytes     = 16 * 1024 * 1024
+	untrackedLineCountChunkBytes = 32 * 1024
 	// AO's agent adapters write this marker into self-ignoring .gitignore
 	// files beside their workspace-local control files. Scratch workspaces have
 	// no Git index to hide that infrastructure from the review surfaces, so the
@@ -50,21 +54,21 @@ const (
 	// maxCommitLogCommits caps a Commits menu to its newest commits. GitHub's
 	// pull request commits API stops at the same 250.
 	maxCommitLogCommits = 250
-	// maxCommitLogBytes caps each of a Commits menu's two git log passes, so a
-	// huge commit cannot become an unbounded in-memory buffer.
+	// maxCommitLogBytes bounds metadata; combined file details get twice
+	// that budget so a huge commit stays bounded.
 	maxCommitLogBytes = 2 * 1024 * 1024
 )
 
 // WorkspaceFileStatus describes a session-worktree file relative to its compare base.
-type WorkspaceFileStatus string
+type WorkspaceFileStatus = workspacereader.FileStatus
 
 // Workspace file status values reported by the session workspace browser.
 const (
-	WorkspaceFileUnmodified WorkspaceFileStatus = "unmodified"
-	WorkspaceFileModified   WorkspaceFileStatus = "modified"
-	WorkspaceFileAdded      WorkspaceFileStatus = "added"
-	WorkspaceFileDeleted    WorkspaceFileStatus = "deleted"
-	WorkspaceFileRenamed    WorkspaceFileStatus = "renamed"
+	WorkspaceFileUnmodified WorkspaceFileStatus = workspacereader.FileUnmodified
+	WorkspaceFileModified   WorkspaceFileStatus = workspacereader.FileModified
+	WorkspaceFileAdded      WorkspaceFileStatus = workspacereader.FileAdded
+	WorkspaceFileDeleted    WorkspaceFileStatus = workspacereader.FileDeleted
+	WorkspaceFileRenamed    WorkspaceFileStatus = workspacereader.FileRenamed
 )
 
 // WorkspaceCompareMode describes the Git revision used for workspace diffs.
@@ -293,6 +297,7 @@ func (s *Service) InvalidateWorkspaceCache(id domain.SessionID) {
 // session worktree, annotated with their current git status against the
 // session's recorded base when available.
 func (s *Service) ListWorkspaceFiles(ctx context.Context, id domain.SessionID) (WorkspaceFiles, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	rec, err := s.sessionWorkspaceRecord(ctx, id)
 	if err != nil {
 		return WorkspaceFiles{}, err
@@ -428,7 +433,7 @@ func (s *Service) GetWorkspaceFile(ctx context.Context, id domain.SessionID, raw
 		return WorkspaceFileDetail{}, err
 	}
 	if target.scratch {
-		detail, err := scratchWorkspaceFile(target.root, id, target.rel)
+		detail, err := scratchWorkspaceFile(ctx, target.root, id, target.rel)
 		return finalizeWorkspaceFileDetail(detail), err
 	}
 	detail, err := workspaceFileDetail(ctx, id, target.root, target.prefix, target.rel, section, target.compare, target.changes)
@@ -675,25 +680,7 @@ func (s *Service) GetWorkspaceFileBlob(ctx context.Context, id domain.SessionID,
 
 // workspaceImageMediaTypes are the raster formats the diff viewer previews.
 // SVG is deliberately absent: it is a text file, so it keeps its line diff.
-var workspaceImageMediaTypes = map[string]string{
-	".apng": "image/apng",
-	".avif": "image/avif",
-	".bmp":  "image/bmp",
-	".gif":  "image/gif",
-	".ico":  "image/x-icon",
-	".jfif": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".jpg":  "image/jpeg",
-	".png":  "image/png",
-	".webp": "image/webp",
-}
-
-// workspaceImageMediaType reports the image media type for a path, or "" when
-// the extension is not a previewable image.
-func workspaceImageMediaType(rel string) string {
-	// The name keeps its spaces; only the extension lookup ignores them.
-	return workspaceImageMediaTypes[strings.ToLower(strings.TrimSpace(path.Ext(rel)))]
-}
+func workspaceImageMediaType(rel string) string { return workspacereader.ImageMediaType(rel) }
 
 // workspaceImageDetailMediaType reports the media type the diff viewer should
 // preview a file with. A file that still has readable text keeps its line diff,
@@ -1272,6 +1259,7 @@ func (s *Service) resolveWorkspaceChanges(
 ) (workspaceCompareTarget, workspaceChangeSet, error) {
 	key := workspaceCacheKey{session: id, root: root}
 	if cached, ok := s.workspaceCache.get(key); ok {
+		seedUntrackedCounts(ctx, root, cached.changes)
 		return cached.compare, cached.changes, nil
 	}
 	v, err, _ := s.workspaceGroup.Do(key.String(), func() (any, error) {
@@ -1299,6 +1287,7 @@ func (s *Service) resolveWorkspaceChanges(
 	if !ok {
 		return workspaceCompareTarget{}, workspaceChangeSet{}, errors.Errorf("resolveWorkspaceChanges: unexpected singleflight result type %T", v)
 	}
+	seedUntrackedCounts(ctx, root, entry.changes)
 	return entry.compare, entry.changes, nil
 }
 
@@ -1540,6 +1529,7 @@ func joinWorkspaceRelative(prefix, rel string) string {
 }
 
 func scratchWorkspaceFiles(ctx context.Context, root string) ([]WorkspaceFileSummary, bool, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	rootResolved, err := resolvedWorkspaceRoot(root)
 	if err != nil {
 		return nil, false, err
@@ -1616,7 +1606,10 @@ func scratchWorkspaceFiles(ctx context.Context, root string) ([]WorkspaceFileSum
 		additions := 0
 		if !binary {
 			if sniffTruncated {
-				additions, _ = countUntrackedTextLines(rootResolved, rel)
+				additions, _ = countUntrackedTextLines(ctx, rootResolved, rel)
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 			} else {
 				additions = textLineCount(content)
 			}
@@ -1719,7 +1712,7 @@ func isStandaloneScratchWorkspace(rec domain.SessionRecord) bool {
 	return rec.IsStandalone() && rec.Kind == domain.KindWorker
 }
 
-func scratchWorkspaceFile(root string, id domain.SessionID, rel string) (WorkspaceFileDetail, error) {
+func scratchWorkspaceFile(ctx context.Context, root string, id domain.SessionID, rel string) (WorkspaceFileDetail, error) {
 	file, info, err := confinedWorkspaceFile(root, rel)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
@@ -1730,7 +1723,14 @@ func scratchWorkspaceFile(root string, id domain.SessionID, rel string) (Workspa
 	}
 	additions := 0
 	if !binary {
-		additions = textLineCount(content)
+		if truncated {
+			additions, _ = countUntrackedTextLines(ctx, root, rel)
+			if err := ctx.Err(); err != nil {
+				return WorkspaceFileDetail{}, err
+			}
+		} else {
+			additions = textLineCount(content)
+		}
 	}
 	detail := WorkspaceFileDetail{
 		SessionID:        id,
@@ -1875,6 +1875,7 @@ func (c workspaceChangeSet) changedPaths() map[string]struct{} {
 }
 
 func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChangeSet, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	var (
 		diffStatuses, statusStatuses map[string]WorkspaceFileStatus
 		diffPrevious, statusPrevious map[string]string
@@ -1918,6 +1919,7 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 		previous[rel] = prev
 	}
 	untracked := map[string]struct{}{}
+	var untrackedPaths []string
 	for rel, status := range statuses {
 		if status != WorkspaceFileAdded {
 			continue
@@ -1935,7 +1937,14 @@ func workspaceChangeMaps(ctx context.Context, root, base string) (workspaceChang
 		if _, ok := counts[rel]; ok {
 			continue
 		}
-		additions, ok := countUntrackedTextLines(root, rel)
+		untrackedPaths = append(untrackedPaths, rel)
+	}
+	sort.Strings(untrackedPaths)
+	for _, rel := range untrackedPaths {
+		additions, ok := countUntrackedTextLines(ctx, root, rel)
+		if err := ctx.Err(); err != nil {
+			return workspaceChangeSet{}, err
+		}
 		if ok {
 			counts[rel] = [2]int{additions, 0}
 		}
@@ -1965,7 +1974,7 @@ func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSec
 		return err
 	})
 	g.Go(func() error {
-		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached")
+		statuses, previous, counts, err := workspaceDiffStats(gctx, root, "--cached", "--ignore-submodules=none")
 		if err != nil {
 			return err
 		}
@@ -1985,8 +1994,8 @@ func workspaceGitState(ctx context.Context, root, base string) (WorkspaceFileSec
 		if err != nil {
 			return err
 		}
-		sections.Untracked = buildUntrackedSummaries(root, paths)
-		return nil
+		sections.Untracked, err = buildUntrackedSummaries(gctx, root, paths)
+		return err
 	})
 	if base = strings.TrimSpace(base); base != "" && base != "HEAD" {
 		g.Go(func() error {
@@ -2069,8 +2078,8 @@ func workspaceUncommittedFiles(ctx context.Context, root, prefix string, exclude
 		if err != nil {
 			return err
 		}
-		untracked = buildUntrackedSummaries(root, paths)
-		return nil
+		untracked, err = buildUntrackedSummaries(gctx, root, paths)
+		return err
 	})
 	if err := g.Wait(); err != nil {
 		return nil, err
@@ -2156,17 +2165,21 @@ func buildSectionSummaries(root string, statuses map[string]WorkspaceFileStatus,
 // buildUntrackedSummaries turns a set of untracked paths into sorted
 // WorkspaceFileSummary rows, counting text lines the same way the base..
 // worktree Files list treats an untracked added file.
-func buildUntrackedSummaries(root string, paths []string) []WorkspaceFileSummary {
+func buildUntrackedSummaries(ctx context.Context, root string, paths []string) ([]WorkspaceFileSummary, error) {
+	ctx = withUntrackedLineCountBudget(ctx, maxUntrackedRefreshBytes)
 	sorted := append([]string(nil), paths...)
 	sort.Strings(sorted)
 	files := make([]WorkspaceFileSummary, 0, len(sorted))
 	for _, rel := range sorted {
 		rel = filepath.ToSlash(rel)
-		additions, _ := countUntrackedTextLines(root, rel)
+		additions, _ := countUntrackedTextLines(ctx, root, rel)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		size, binary := workspaceFileSizeAndBinary(root, rel, WorkspaceFileAdded)
 		files = append(files, WorkspaceFileSummary{Path: rel, Status: WorkspaceFileAdded, Additions: additions, Size: size, Binary: binary})
 	}
-	return files
+	return files, nil
 }
 
 // workspaceSummaryFromFiles aggregates the base..worktree Files list
@@ -2201,9 +2214,32 @@ func gitCommitLog(ctx context.Context, root, base string) ([]CommitSummary, bool
 	if err != nil {
 		return nil, false, err
 	}
+	type fileMetadata struct {
+		size   int64
+		binary bool
+	}
+	metadata := map[string]fileMetadata{}
 	for i := range commits {
 		change := changes[commits[i].SHA]
-		commits[i].Files = buildSectionSummaries(root, change.statuses, counts[commits[i].SHA], change.previous)
+		paths := slices.Sorted(maps.Keys(change.statuses))
+		files := make([]WorkspaceFileSummary, 0, len(paths))
+		for _, path := range paths {
+			status := change.statuses[path]
+			values := counts[commits[i].SHA][path]
+			file := WorkspaceFileSummary{Path: path, PreviousPath: change.previous[path], Status: status, Additions: values[0], Deletions: values[1]}
+			if change.truncated && status != WorkspaceFileDeleted {
+				file.Binary = change.binary[path]
+			} else if status != WorkspaceFileDeleted {
+				entry, ok := metadata[path]
+				if !ok {
+					entry.size, entry.binary = workspaceFileSizeAndBinary(root, path, status)
+					metadata[path] = entry
+				}
+				file.Size, file.Binary = entry.size, entry.binary
+			}
+			files = append(files, file)
+		}
+		commits[i].Files = files
 	}
 	return commits, truncated, nil
 }
@@ -2213,106 +2249,32 @@ func gitCommitLogChanges(ctx context.Context, root, revRange string, maxCommits,
 	return gitCommitLogChangesArgs(ctx, root, []string{revRange}, maxCommits, maxBytes)
 }
 
-// gitCommitLogChangesArgs lists up to maxCommits commits selected by revArgs
-// (a range, or e.g. --first-parent and a tip), newest first, with each
-// commit's name-status changes and numstat counts. Both are collected in two
-// Git passes, rather than spawning Git once or twice for every commit, and
-// each pass keeps at most maxBytes of output. A commit either fits whole in
-// both passes or is left out, never listed with part of its files. truncated
-// reports that older commits were left out.
+// gitCommitLogChangesArgs lists commit identities with bounded file details.
 func gitCommitLogChangesArgs(ctx context.Context, root string, revArgs []string, maxCommits, maxBytes int) ([]CommitSummary, map[string]commitChangeSet, map[string]map[string][2]int, bool, error) {
-	// Reading one commit past the cap tells a full list from a truncated one.
-	maxCount := "--max-count=" + strconv.Itoa(maxCommits+1)
-	statusArgs := append([]string{"log", maxCount, "--encoding=UTF-8", "--format=%x1e%H%x1f%s%x1f%an%x1f%aI", "--name-status", "--find-renames", "-z"}, revArgs...)
-	numstatArgs := append([]string{"log", maxCount, "--format=%x1e%H", "--numstat", "--find-renames", "-z"}, revArgs...)
-	var statusOutput, numstatOutput string
-	var statusCapped, numstatCapped bool
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() (err error) {
-		statusOutput, statusCapped, err = gitWorkspaceOutputCapped(gctx, root, maxBytes, statusArgs...)
-		return err
-	})
-	g.Go(func() (err error) {
-		numstatOutput, numstatCapped, err = gitWorkspaceOutputCapped(gctx, root, maxBytes, numstatArgs...)
-		return err
-	})
-	if err := g.Wait(); err != nil {
+	rows, truncated, err := workspacereader.ReadGitLog(ctx, workspaceGitReader(root), revArgs, workspacereader.GitLogOptions{MaxCommits: maxCommits, MaxBytes: maxBytes})
+	if err != nil {
 		return nil, nil, nil, false, err
 	}
-	commits, changes := parseCommitStatusLog(wholeCommitChunks(statusOutput, statusCapped))
-	counts := parseCommitNumstatLog(wholeCommitChunks(numstatOutput, numstatCapped))
-	truncated := statusCapped || numstatCapped
-	if numstatCapped {
-		// Past the numstat pass's last whole commit, text files would read as
-		// binary for want of counts.
-		for i, commit := range commits {
-			if _, ok := counts[commit.SHA]; !ok {
-				commits = commits[:i]
-				break
-			}
+	commits := make([]CommitSummary, 0, len(rows))
+	changes := map[string]commitChangeSet{}
+	counts := map[string]map[string][2]int{}
+	for _, row := range rows {
+		if row.DetailsTruncated {
+			row.Statuses = nil
+			row.Counts = nil
 		}
-	}
-	if len(commits) > maxCommits {
-		commits = commits[:maxCommits]
-		truncated = true
+		commits = append(commits, CommitSummary{SHA: row.SHA, Subject: row.Subject, Author: row.Author, Timestamp: row.Timestamp})
+		changes[row.SHA] = commitChangeSet{statuses: row.Statuses, previous: row.Previous, binary: row.Binary, truncated: row.DetailsTruncated}
+		counts[row.SHA] = row.Counts
 	}
 	return commits, changes, counts, truncated, nil
 }
 
-// wholeCommitChunks drops the commit a capped git log pass stopped partway
-// through. Every commit's chunk starts with \x1e, so all output before the
-// last one is whole.
-func wholeCommitChunks(out string, capped bool) string {
-	if !capped {
-		return out
-	}
-	if end := strings.LastIndexByte(out, '\x1e'); end >= 0 {
-		return out[:end]
-	}
-	return ""
-}
-
 type commitChangeSet struct {
-	statuses map[string]WorkspaceFileStatus
-	previous map[string]string
-}
-
-func parseCommitStatusLog(out string) ([]CommitSummary, map[string]commitChangeSet) {
-	chunks := strings.Split(out, "\x1e")
-	commits := make([]CommitSummary, 0, len(chunks)-1)
-	changes := make(map[string]commitChangeSet, len(chunks)-1)
-	for _, chunk := range chunks[1:] {
-		headerEnd := strings.IndexByte(chunk, 0)
-		if headerEnd < 0 {
-			continue
-		}
-		fields := strings.Split(chunk[:headerEnd], "\x1f")
-		if len(fields) < 4 {
-			continue
-		}
-		timestamp, _ := time.Parse(time.RFC3339, fields[3])
-		commit := CommitSummary{SHA: fields[0], Subject: fields[1], Author: fields[2], Timestamp: timestamp}
-		statuses, previous := parseNameStatusOutput(strings.TrimLeft(chunk[headerEnd+1:], "\r\n"))
-		commits = append(commits, commit)
-		changes[commit.SHA] = commitChangeSet{statuses: statuses, previous: previous}
-	}
-	return commits, changes
-}
-
-func parseCommitNumstatLog(out string) map[string]map[string][2]int {
-	result := map[string]map[string][2]int{}
-	for _, chunk := range strings.Split(out, "\x1e")[1:] {
-		headerEnd := strings.IndexByte(chunk, 0)
-		if headerEnd < 0 {
-			continue
-		}
-		sha := strings.TrimSpace(chunk[:headerEnd])
-		if sha == "" {
-			continue
-		}
-		result[sha] = parseNumstatOutput(strings.TrimLeft(chunk[headerEnd+1:], "\x00\r\n"))
-	}
-	return result
+	binary    map[string]bool
+	truncated bool
+	statuses  map[string]WorkspaceFileStatus
+	previous  map[string]string
 }
 
 // gitAheadBehind reports HEAD's commit counts against its upstream, falling
@@ -2392,37 +2354,23 @@ func classifyWorkspaceStatus(xy string) WorkspaceFileStatus {
 // workspaceDiffStats obtains status, rename sources and line counts in one
 // Git traversal. Separate name-status and numstat calls each rescan the worktree.
 func workspaceDiffStats(ctx context.Context, root string, revArgs ...string) (map[string]WorkspaceFileStatus, map[string]string, map[string][2]int, error) {
-	args := append([]string{"diff", "--raw", "--numstat", "--find-renames", "-z"}, revArgs...)
-	args = append(args, "--")
-	out, err := gitWorkspaceOutput(ctx, root, args...)
+	changes, _, err := workspacereader.ReadGitChanges(ctx, workspaceGitReader(root), revArgs)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	parts := splitNUL(out)
 	statuses := map[string]WorkspaceFileStatus{}
 	previous := map[string]string{}
-	index := 0
-	for index < len(parts) && strings.HasPrefix(parts[index], ":") {
-		fields := strings.Fields(parts[index])
-		if len(fields) != 5 || index+1 >= len(parts) {
-			return nil, nil, nil, errors.Errorf("invalid Git raw diff record")
+	counts := map[string][2]int{}
+	for path, change := range changes {
+		statuses[path] = change.Status
+		if change.PreviousPath != "" {
+			previous[path] = change.PreviousPath
 		}
-		code := fields[4]
-		oldPath := filepath.ToSlash(parts[index+1])
-		newPath := oldPath
-		index += 2
-		status := classifyNameStatus(code)
-		if status == WorkspaceFileRenamed {
-			if index >= len(parts) {
-				return nil, nil, nil, errors.Errorf("invalid Git rename record")
-			}
-			newPath = filepath.ToSlash(parts[index])
-			index++
-			previous[newPath] = oldPath
+		if change.Counted && !change.Binary {
+			counts[path] = [2]int{change.Additions, change.Deletions}
 		}
-		statuses[newPath] = status
 	}
-	return statuses, previous, parseNumstatOutput(strings.Join(parts[index:], "\x00")), nil
+	return statuses, previous, counts, nil
 }
 
 // workspaceDiffNameStatus runs `git diff --name-status` with the given
@@ -2445,69 +2393,7 @@ func workspaceDiffNameStatusPaths(ctx context.Context, root string, revArgs, pat
 }
 
 func parseNameStatusOutput(out string) (map[string]WorkspaceFileStatus, map[string]string) {
-	parts := splitNUL(out)
-	statuses := map[string]WorkspaceFileStatus{}
-	previous := map[string]string{}
-	for i := 0; i < len(parts); {
-		statusCode, paths, next := parseGitStatusRecord(parts, i)
-		i = next
-		if statusCode == "" || len(paths) == 0 {
-			continue
-		}
-		status := classifyNameStatus(statusCode)
-		rel := filepath.ToSlash(paths[len(paths)-1])
-		statuses[rel] = status
-		if status == WorkspaceFileRenamed && len(paths) > 1 {
-			previous[rel] = filepath.ToSlash(paths[0])
-		}
-	}
-	return statuses, previous
-}
-
-func parseGitStatusRecord(parts []string, i int) (string, []string, int) {
-	if i >= len(parts) {
-		return "", nil, i + 1
-	}
-	token := parts[i]
-	if fields := strings.Split(token, "\t"); len(fields) >= 2 {
-		status := fields[0]
-		if status == "" {
-			return "", nil, i + 1
-		}
-		if strings.HasPrefix(status, "R") || strings.HasPrefix(status, "C") {
-			if len(fields) >= 3 {
-				return status, []string{fields[1], fields[2]}, i + 1
-			}
-			return status, fields[1:], i + 1
-		}
-		return status, []string{fields[1]}, i + 1
-	}
-	status := token
-	if strings.HasPrefix(status, "R") || strings.HasPrefix(status, "C") {
-		if i+2 >= len(parts) {
-			return status, nil, len(parts)
-		}
-		return status, []string{parts[i+1], parts[i+2]}, i + 3
-	}
-	if i+1 >= len(parts) {
-		return status, nil, len(parts)
-	}
-	return status, []string{parts[i+1]}, i + 2
-}
-
-func classifyNameStatus(status string) WorkspaceFileStatus {
-	switch status[0] {
-	case 'A':
-		return WorkspaceFileAdded
-	case 'D':
-		return WorkspaceFileDeleted
-	case 'R', 'C':
-		return WorkspaceFileRenamed
-	case 'M', 'T':
-		return WorkspaceFileModified
-	default:
-		return WorkspaceFileModified
-	}
+	return workspacereader.ParseGitNameStatus(out)
 }
 
 // workspaceDiffNumstat runs `git diff --numstat` with the given revision
@@ -2527,43 +2413,7 @@ func workspaceDiffNumstatPaths(ctx context.Context, root string, revArgs, paths 
 	return parseNumstatOutput(out), nil
 }
 
-func parseNumstatOutput(out string) map[string][2]int {
-	counts := map[string][2]int{}
-	parts := splitNUL(out)
-	for i := 0; i < len(parts); {
-		fields := strings.SplitN(parts[i], "\t", 3)
-		i++
-		if len(fields) < 3 {
-			continue
-		}
-		additions, addOK := parseNumstatField(fields[0])
-		deletions, delOK := parseNumstatField(fields[1])
-		if !addOK || !delOK {
-			if fields[2] == "" && i+2 <= len(parts) {
-				i += 2
-			}
-			continue
-		}
-		rel := fields[2]
-		if rel == "" && i+2 <= len(parts) {
-			rel = parts[i+1]
-			i += 2
-		}
-		if rel == "" {
-			continue
-		}
-		counts[filepath.ToSlash(rel)] = [2]int{additions, deletions}
-	}
-	return counts
-}
-
-func parseNumstatField(raw string) (int, bool) {
-	if raw == "-" {
-		return 0, false
-	}
-	n, err := strconv.Atoi(raw)
-	return n, err == nil
-}
+func parseNumstatOutput(out string) map[string][2]int { return workspacereader.ParseGitNumstat(out) }
 
 func workspaceFileSizeAndBinary(root, rel string, status WorkspaceFileStatus) (int64, bool) {
 	if status == WorkspaceFileDeleted {
@@ -2602,7 +2452,7 @@ func workspaceFileDiff(ctx context.Context, root, base, rel string, status Works
 	case WorkspaceFileSectionUncommitted:
 		args = append(args, headRevOrEmptyTree(ctx, root))
 	case WorkspaceFileSectionStaged:
-		args = append(args, "--cached")
+		args = append(args, "--cached", "--ignore-submodules=none")
 	case WorkspaceFileSectionUnstaged:
 		// No revision arg: worktree vs index.
 	default:
@@ -2622,24 +2472,7 @@ func workspaceFileDiff(ctx context.Context, root, base, rel string, status Works
 }
 
 func syntheticAddedFileDiff(rel, content string) string {
-	lines := strings.SplitAfter(content, "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		lines = nil
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "diff --git a/%s b/%s\n", rel, rel)
-	b.WriteString("new file mode 100644\n")
-	b.WriteString("--- /dev/null\n")
-	fmt.Fprintf(&b, "+++ b/%s\n", rel)
-	fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", len(lines))
-	for _, line := range lines {
-		b.WriteByte('+')
-		b.WriteString(line)
-		if !strings.HasSuffix(line, "\n") {
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
+	return workspacereader.AddedFileDiff(rel, content)
 }
 
 func confinedWorkspaceFile(root, rel string) (string, os.FileInfo, error) {
@@ -2731,16 +2564,8 @@ func readWorkspaceTextFile(file string, limit int) (string, bool, bool, error) {
 	if bytes.IndexByte(data, 0) >= 0 {
 		return "", true, truncated, nil
 	}
-	if !utf8.Valid(data) && truncated {
-		// A bounded preview can end in the middle of a valid multi-byte rune.
-		// Remove only that possible partial suffix; invalid UTF-8 elsewhere is
-		// still classified as binary below.
-		for trim := 1; trim < utf8.UTFMax && trim < len(data); trim++ {
-			if candidate := data[:len(data)-trim]; utf8.Valid(candidate) {
-				data = candidate
-				break
-			}
-		}
+	if truncated {
+		data = trimPartialRune(data)
 	}
 	if !utf8.Valid(data) {
 		return "", true, truncated, nil
@@ -2748,23 +2573,182 @@ func readWorkspaceTextFile(file string, limit int) (string, bool, bool, error) {
 	return string(data), false, truncated, nil
 }
 
+// trimPartialRune drops the multi-byte rune a bounded read cut in half. Invalid
+// UTF-8 elsewhere is kept, so the caller still sees a binary file.
+func trimPartialRune(data []byte) []byte {
+	if utf8.Valid(data) {
+		return data
+	}
+	for trim := 1; trim < utf8.UTFMax && trim < len(data); trim++ {
+		if candidate := data[:len(data)-trim]; utf8.Valid(candidate) {
+			return candidate
+		}
+	}
+	return data
+}
+
 func isBinary(data []byte) bool {
 	return bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data)
 }
 
-func countUntrackedTextLines(root, rel string) (int, bool) {
-	file, _, err := confinedWorkspaceFile(root, rel)
+type untrackedCountBudgetKey struct{}
+
+type untrackedCountResult struct {
+	lines int
+	ok    bool
+}
+
+type untrackedLineCountBudget struct {
+	mu        sync.Mutex
+	remaining int64
+	seen      map[string]untrackedCountResult
+}
+
+func withUntrackedLineCountBudget(ctx context.Context, limit int64) context.Context {
+	if ctx.Value(untrackedCountBudgetKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, untrackedCountBudgetKey{}, &untrackedLineCountBudget{
+		remaining: limit,
+		seen:      map[string]untrackedCountResult{},
+	})
+}
+
+func untrackedLineCountBudgetFrom(ctx context.Context) *untrackedLineCountBudget {
+	budget, _ := ctx.Value(untrackedCountBudgetKey{}).(*untrackedLineCountBudget)
+	return budget
+}
+
+func seedUntrackedCounts(ctx context.Context, root string, changes workspaceChangeSet) {
+	budget := untrackedLineCountBudgetFrom(ctx)
+	if budget == nil || len(changes.untracked) == 0 {
+		return
+	}
+	for rel := range changes.untracked {
+		file, _, err := confinedWorkspaceFile(root, rel)
+		if err != nil {
+			continue
+		}
+		lines, ok := changes.counts[rel]
+		budget.mu.Lock()
+		if _, exists := budget.seen[file]; !exists {
+			budget.seen[file] = untrackedCountResult{lines: lines[0], ok: ok}
+		}
+		budget.mu.Unlock()
+	}
+}
+
+func (b *untrackedLineCountBudget) consume(n int64) bool {
+	if b == nil {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.remaining < n {
+		b.remaining = 0
+		return false
+	}
+	b.remaining -= n
+	return true
+}
+
+func countUntrackedTextLines(ctx context.Context, root, rel string) (int, bool) {
+	if ctx.Err() != nil {
+		return 0, false
+	}
+	file, info, err := confinedWorkspaceFile(root, rel)
 	if err != nil {
 		return 0, false
 	}
-	content, binary, _, err := readWorkspaceTextFile(file, maxWorkspaceFileBytes)
-	if err != nil || binary {
+	budget := untrackedLineCountBudgetFrom(ctx)
+	if budget != nil {
+		budget.mu.Lock()
+		if cached, ok := budget.seen[file]; ok {
+			budget.mu.Unlock()
+			return cached.lines, cached.ok
+		}
+		budget.mu.Unlock()
+	}
+	if info.Size() > maxUntrackedLineCountBytes {
 		return 0, false
 	}
-	if content == "" {
-		return 0, true
+	if budget != nil {
+		budget.mu.Lock()
+		tooLarge := info.Size() > budget.remaining
+		budget.mu.Unlock()
+		if tooLarge {
+			return 0, false
+		}
 	}
-	return textLineCount(content), true
+	lines, ok := countWorkspaceTextLines(ctx, file, maxUntrackedLineCountBytes, budget)
+	if budget != nil && ctx.Err() == nil {
+		budget.mu.Lock()
+		if _, exists := budget.seen[file]; !exists {
+			budget.seen[file] = untrackedCountResult{lines: lines, ok: ok}
+		}
+		budget.mu.Unlock()
+	}
+	return lines, ok
+}
+
+func countWorkspaceTextLines(ctx context.Context, file string, maxBytes int64, budget *untrackedLineCountBudget) (int, bool) {
+	if ctx.Err() != nil {
+		return 0, false
+	}
+	handle, err := os.Open(file)
+	if err != nil {
+		return 0, false
+	}
+	defer func() { _ = handle.Close() }()
+	buf := make([]byte, untrackedLineCountChunkBytes+utf8.UTFMax)
+	carryLen := 0
+	var totalBytes int64
+	newlines := 0
+	var lastByte byte
+	for {
+		if ctx.Err() != nil {
+			return 0, false
+		}
+		n, err := handle.Read(buf[carryLen:])
+		if n > 0 {
+			totalBytes += int64(n)
+			if totalBytes > maxBytes || !budget.consume(int64(n)) {
+				return 0, false
+			}
+			added := buf[carryLen : carryLen+n]
+			if bytes.IndexByte(added, 0) >= 0 {
+				return 0, false
+			}
+			newlines += bytes.Count(added, []byte{'\n'})
+			lastByte = added[len(added)-1]
+		}
+		chunk := buf[:carryLen+n]
+		if err == io.EOF {
+			if !utf8.Valid(chunk) {
+				return 0, false
+			}
+			if totalBytes == 0 {
+				return 0, true
+			}
+			return newlines + btoi(lastByte != '\n'), true
+		}
+		if err != nil {
+			return 0, false
+		}
+		validEnd := len(chunk)
+		for trim := 1; trim < utf8.UTFMax && trim <= len(chunk); trim++ {
+			if utf8.RuneStart(chunk[len(chunk)-trim]) {
+				if !utf8.FullRune(chunk[len(chunk)-trim:]) {
+					validEnd = len(chunk) - trim
+				}
+				break
+			}
+		}
+		if !utf8.Valid(chunk[:validEnd]) {
+			return 0, false
+		}
+		carryLen = copy(buf, chunk[validEnd:])
+	}
 }
 
 func textLineCount(content string) int {
@@ -2775,28 +2759,13 @@ func textLineCount(content string) int {
 }
 
 func truncateUTF8(in string, limit int) (string, bool) {
-	if len(in) <= limit {
-		return in, false
-	}
-	end := 0
-	for i := range in {
-		if i > limit {
-			break
-		}
-		end = i
-	}
-	if end == 0 {
-		end = limit
-	}
-	return in[:end], true
+	return workspacereader.TruncateUTF8(in, limit)
 }
 
 // workspaceGitCommand builds the non-interactive, hook-free Git command every
 // workspace read runs, before any output handling.
 func workspaceGitCommand(ctx context.Context, root string, args ...string) *exec.Cmd {
-	globalArgs := make([]string, 0, 12+len(args))
-	globalArgs = append(globalArgs, "--no-pager", "--no-optional-locks", "-c", "core.hooksPath="+os.DevNull, "-c", "diff.external=", "-c", "diff.suppressBlankEmpty=false", "-c", "core.fsmonitor=false", "-C", root)
-	cmd := aoprocess.CommandContext(ctx, "git", append(globalArgs, args...)...)
+	cmd := aoprocess.CommandContext(ctx, "git", workspacereader.GitReadArgs(root, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
 	return cmd
 }

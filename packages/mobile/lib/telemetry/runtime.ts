@@ -292,6 +292,10 @@ export function trackExperimentToggled(change: { experiment?: string; enabled: b
 		: { toggle: "experiment", experiment: change.experiment, enabled: change.enabled });
 }
 
+export function trackOrchestratorV2Intro(action: "shown" | "turn_on" | "not_now" | "dismissed", openedFrom: "offer" | "settings"): void {
+	telemetry?.capture(MOBILE_EVENTS.orchestratorV2IntroAction, { action, opened_from: openedFrom });
+}
+
 // ---- Launch timing ----------------------------------------------------------
 
 let launchHistory: Promise<{ previous: string | null; everActive: boolean }> | null = null;

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { noPRDetails } from "../lib/pr-display";
 import { PRDescriptionBody } from "./PRDescriptionBody";
+import { TooltipProvider } from "./ui/tooltip";
 
 const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary => ({
   ...noPRDetails(),
@@ -30,7 +31,7 @@ const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary =>
 
 const loaded = (overrides: Partial<SessionPRSummary> = {}) => summary({ detailsObservedAt: "2026-10-22T00:00:00Z", ...overrides });
 
-const renderDescription = (pr: SessionPRSummary) => render(<PRDescriptionBody pr={pr} />);
+const renderDescription = (pr: SessionPRSummary) => render(<PRDescriptionBody pr={pr} />, { wrapper: TooltipProvider });
 
 describe("PRDescriptionBody", () => {
   it("renders the body as markdown that never runs raw HTML", () => {

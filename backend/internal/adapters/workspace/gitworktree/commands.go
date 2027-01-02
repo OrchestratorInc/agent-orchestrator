@@ -18,6 +18,17 @@ func fetchBranchArgs(repo, remote, branch string) []string {
 	return []string{"-C", repo, "fetch", remote, "+refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch}
 }
 
+// gitFatalExitCode is git's own "cannot do this at all", such as outside a repository.
+const gitFatalExitCode = 128
+
+// remoteBranchMissingExitCode is what `git ls-remote --exit-code` returns when
+// the remote answered and has no matching ref.
+const remoteBranchMissingExitCode = 2
+
+func remoteBranchExistsArgs(repo, remote, branch string) []string {
+	return []string{"-C", repo, "ls-remote", "--exit-code", "--heads", remote, "refs/heads/" + branch}
+}
+
 // worktreeAddForce is git's documented override for "<path> is a missing but
 // already registered worktree" (git's own hint for that failure is "use
 // 'add -f' to override"). It re-registers a path whose registration outlived

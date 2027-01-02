@@ -10,8 +10,8 @@ const tell = (id: string, minute: number) =>
 	({ kind: "activity", id, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "PR is up" } }, createdAt: at(minute) }) as ConversationItem;
 
 describe("timeStampedMessageIds", () => {
-	it("stamps the first message and any from either side after a quiet spell of 15 minutes", () => {
-		const items = [message("a", "user", 0), message("b", "assistant", 1), message("c", "user", 10), message("d", "assistant", 40), tell("e", 50), tell("f", 70)];
+	it("stamps the first message and any from either side after a quiet spell of 10 minutes", () => {
+		const items = [message("a", "user", 0), message("b", "assistant", 1), message("c", "user", 10), message("d", "assistant", 20), tell("e", 29), tell("f", 50)];
 		expect([...timeStampedMessageIds(items)]).toEqual(["a", "d", "f"]);
 	});
 

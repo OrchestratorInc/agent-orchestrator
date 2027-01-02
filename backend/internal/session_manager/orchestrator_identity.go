@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -130,7 +131,7 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		// V1 keeps the objective in its prompt and a live OBJECTIVE.md, as on main.
 		setObjective(cfg, project, m.writeObjectiveFile(project))
 		if sessionID != "" {
-			m.noteBuiltPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil))
+			m.noteBuiltPrompt(sessionID, orchestratorPromptKey(domain.OrchestratorModeV1, nil, false))
 		}
 		return nil
 	}
@@ -138,7 +139,7 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 	if err != nil {
 		return err
 	}
-	cfg.V2 = true
+	cfg.V2, cfg.Slack = true, m.slackOffered()
 	shown, err := m.orchestratorIdentity(ctx, withoutObjective(project))
 	if err != nil {
 		return err
@@ -151,7 +152,7 @@ func (m *Manager) orchestratorV2Prompt(ctx context.Context, cfg *systemPromptCon
 		cfg.Project.Name = identity.Name
 	}
 	if sessionID != "" {
-		m.noteBuiltPrompt(sessionID, orchestratorPromptKey(mode, identity))
+		m.noteBuiltPrompt(sessionID, orchestratorPromptKey(mode, identity, cfg.Slack))
 	}
 	return nil
 }
@@ -162,18 +163,23 @@ func withoutObjective(project domain.ProjectRecord) domain.ProjectRecord {
 		return project
 	}
 	identity := *project.Config.Identity
-	identity.Objective, identity.ObjectiveTemplate, identity.ObjectiveRules, identity.PRWatch, identity.PRWatchLimit = "", "", "", false, 0
+	identity.Objective, identity.ObjectiveTemplate, identity.ObjectiveRules, identity.ObjectiveRulesFor, identity.PRWatch = "", "", "", "", false
 	project.Config.Identity = &identity
 	return project
 }
 
-func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte) string {
+func orchestratorPromptKey(mode domain.OrchestratorMode, identity []byte, slack bool) string {
 	if mode != domain.OrchestratorModeV2 {
 		return string(domain.OrchestratorModeV1)
 	}
 	sum := sha256.Sum256(identity)
-	return string(mode) + ":" + builtInV2PromptHash() + ":" + hex.EncodeToString(sum[:])
+	return string(mode) + ":" + builtInV2PromptHash(slack) + ":" + hex.EncodeToString(sum[:])
 }
+
+// SetSlackOffered wires whether AO Cloud offers Slack bots; nil is no.
+func (m *Manager) SetSlackOffered(offered func() bool) { m.slack = offered }
+
+func (m *Manager) slackOffered() bool { return m.slack != nil && m.slack() }
 
 // noteBuiltPrompt remembers the key of the prompt last built for id, until a launch or adoption reports what the
 // process really runs on.
@@ -198,7 +204,7 @@ func (m *Manager) recordPromptLaunch(ctx context.Context, id domain.SessionID, g
 	if builtKey == "" {
 		return
 	}
-	v1 := builtKey == orchestratorPromptKey(domain.OrchestratorModeV1, nil)
+	v1 := builtKey == orchestratorPromptKey(domain.OrchestratorModeV1, nil, false)
 	launches, ok := m.store.(promptLaunchStore)
 	key := builtKey
 	switch {
@@ -235,7 +241,7 @@ func (m *Manager) noteOrchestratorPrompt(id domain.SessionID, key string) {
 func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID domain.ProjectID) (string, error) {
 	mode := m.orchestratorMode(ctx)
 	if mode != domain.OrchestratorModeV2 {
-		return orchestratorPromptKey(mode, nil), nil
+		return orchestratorPromptKey(mode, nil, false), nil
 	}
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
@@ -246,7 +252,7 @@ func (m *Manager) currentOrchestratorPromptKey(ctx context.Context, projectID do
 		return "", err
 	}
 	m.writeIdentityFile(project.ID, identity)
-	return orchestratorPromptKey(mode, identity), nil
+	return orchestratorPromptKey(mode, identity, m.slackOffered()), nil
 }
 
 // ErrOrchestratorChatOnly reports a switch to a terminal that a V2 orchestrator refuses.
@@ -265,15 +271,32 @@ func (m *Manager) MoveTerminalOrchestratorsToChat(ctx context.Context) error {
 	return nil
 }
 
+// replacedOrchestrator reports whether the project has a newer orchestrator, awake or asleep, as when the user reopened its
+// earlier terminal in V1. Moving that one to Chat too would give the project two.
+func replacedOrchestrator(rec domain.SessionRecord, recs []domain.SessionRecord) bool {
+	return rec.Kind == domain.KindOrchestrator && slices.ContainsFunc(recs, func(other domain.SessionRecord) bool {
+		return other.Kind == domain.KindOrchestrator && other.ProjectID == rec.ProjectID && !other.IsTerminated &&
+			other.CreatedAt.After(rec.CreatedAt)
+	})
+}
+
 // moveTerminalOrchestratorToChat starts the switch once the orchestrator's turn ends. One that cannot switch stays in
-// its terminal, where its wakes still tell the user the plain facts.
+// its terminal, where its wakes still tell the user the plain facts. One with unsent text moves when the user opens it.
 func (m *Manager) moveTerminalOrchestratorToChat(ctx context.Context, rec domain.SessionRecord) {
 	if !m.chatOnlyOrchestrator(ctx, rec.Kind) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI ||
 		rec.IsTerminated || rec.HibernatedAt != nil || rec.Activity.State == domain.ActivityExited || rec.ProvisionState.IsProvisioning() ||
-		m.chat == nil || !m.chat.SupportsChat(rec.Harness) {
+		m.chat == nil || !m.chat.SupportsChat(rec.Harness) || m.probeComposer(ctx, rec, m.lastTerminalInputAt(rec), probeStop) != nil {
 		return
 	}
-	_, err := m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,
+	recs, err := m.store.ListSessions(ctx, rec.ProjectID)
+	if err != nil {
+		m.logger.Warn("list a project's orchestrators", "sessionID", rec.ID, "error", err)
+		return
+	}
+	if replacedOrchestrator(rec, recs) {
+		return
+	}
+	_, err = m.StartInterfaceTransition(ctx, rec.ID, domain.SessionModeChat,
 		domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
 	if err != nil && !errors.Is(err, ErrInterfaceTransitionInProgress) && !errors.Is(err, ErrInterfaceAlreadySelected) {
 		m.logger.Warn("move terminal orchestrator to chat", "sessionID", rec.ID, "error", err)
@@ -308,8 +331,8 @@ func (m *Manager) RefreshOrchestratorPrompts(ctx context.Context, projectID doma
 	return errors.Join(errs...)
 }
 
-// RefreshOrchestratorPromptsAfterStart restarts, one at a time, the V2 orchestrators whose adopted process runs on a
-// prompt this build has replaced. Busy ones follow once idle.
+// RefreshOrchestratorPromptsAfterStart restarts, one at a time, the V2 orchestrators whose process runs on a prompt that
+// was replaced for all of them, by this build or AO Cloud's Slack offer. Busy ones follow once idle.
 func (m *Manager) RefreshOrchestratorPromptsAfterStart(ctx context.Context) error {
 	if m.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
 		return nil
@@ -544,6 +567,6 @@ func (m *Manager) writeObjectiveFile(project domain.ProjectRecord) string {
 func setObjective(cfg *systemPromptConfig, project domain.ProjectRecord, file string) {
 	if identity := project.Config.Identity; identity != nil && strings.TrimSpace(identity.Objective) != "" {
 		cfg.Objective, cfg.ObjectiveFile = identity.Objective, file
-		cfg.ObjectiveRules, cfg.PRWatch, cfg.PRWatchLimit = identity.ObjectiveRules, identity.PRWatch, identity.PRWatchMax()
+		cfg.ObjectiveRules, cfg.ObjectiveRulesFor, cfg.PRWatch = identity.ObjectiveRules, identity.ObjectiveRulesFor, identity.PRWatch
 	}
 }

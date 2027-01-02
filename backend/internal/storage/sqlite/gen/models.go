@@ -203,7 +203,9 @@ type AppSetting struct {
 	OrchestratorNeedsYouNotifications bool
 	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
+	BrowserScripts                    bool
 	BackgroundCI                      bool
+	MoreArtifacts                     bool
 }
 
 type Automation struct {
@@ -273,6 +275,8 @@ type BotMention struct {
 	Reply           string
 	ReplyShared     int64
 	CreatedAt       time.Time
+	CloudOrgID      string
+	CloudSequence   int64
 }
 
 type CancelledMove struct {
@@ -525,6 +529,7 @@ type ConversationTurn struct {
 	ReasoningEffort                string
 	UsageLimitArmVersion           int64
 	UsageLimitRequiresVerification int64
+	QuickRepliesJson               string
 }
 
 type DeletedSessionAccountUsage struct {
@@ -1054,6 +1059,7 @@ type SessionArtifact struct {
 	FileMtime      int64
 	PreviousPaths  string
 	CreatedAt      time.Time
+	SavedAt        sql.NullTime
 }
 
 type SessionArtifactVersion struct {

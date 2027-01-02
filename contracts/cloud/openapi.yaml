@@ -37,6 +37,7 @@ tags:
   - name: Billing
   - name: Automations
   - name: Service Keys
+  - name: Slack
   - name: Compute
 paths:
   /api/cloud/v1/me:
@@ -411,7 +412,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -498,7 +499,7 @@ paths:
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor, opencode and agy. Present only
+        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -552,7 +553,7 @@ paths:
         each model response reports as it forwards it, so an account appears
         once a session has used it, and an account removed since is still
         listed. Counting is by the hour: since is rounded down and until up
-        to the hour. Cursor accounts never appear: Cursor's model traffic
+        to the hour. Cursor and Grok accounts never appear: their model traffic
         does not pass through the control plane. Present only on a control
         plane whose CurrentAccount reports agentAccounts. The window is
         validated, not clamped: since must be before until (after rounding),
@@ -609,7 +610,7 @@ paths:
         usage by period and session. The window is read as
         listAgentAccountTokenUsage reads it: since is rounded down and until
         up to the hour, 30 days by default, at most 400, and an invalid
-        window is refused with 400 invalid_request. Cursor sessions never
+        window is refused with 400 invalid_request. Cursor and Grok sessions never
         appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts.
       parameters:
         - name: since
@@ -1611,7 +1612,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     get:
       operationId: listUserAgentModels
       x-ao-key-level: read
@@ -3139,6 +3140,28 @@ paths:
                 $ref: "#/components/schemas/ProjectRoutineList"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/needs-you:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listNeedsYou
+      tags: [Projects]
+      description: >-
+        What an orchestrator's workers wait on the user for: permission
+        requests first, then the longest wait first. It holds only what is in
+        sessions the caller can open, and leaves out a question the
+        orchestrator still has.
+        Only on a control plane whose offering lists orchestrator.needs-you.
+      responses:
+        "200":
+          description: What waits for the user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NeedsYouList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/follow-ups:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -3628,6 +3651,360 @@ paths:
                 $ref: "#/components/schemas/AutomationSubscription"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/slack:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: getSlackConnection
+      tags: [Slack]
+      description: >-
+        The caller's own Slack connection in this organization, null when they
+        have none. The Slack operations answer only while features lists
+        slack; without it they answer 404.
+      responses:
+        "200":
+          description: The caller's Slack connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackConnectionResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: disconnectSlack
+      tags: [Slack]
+      description: >-
+        Forgets the caller's Slack connection and revokes it at Slack. 409
+        SLACK_HAS_BOTS while they still have Slack bots in this organization.
+      responses:
+        "204":
+          description: Slack is disconnected.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/slack/authorize:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: authorizeSlack
+      tags: [Slack]
+      description: >-
+        Starts connecting a Slack workspace, or connecting it again. The
+        caller opens authorizeUrl in a browser and picks a workspace; Slack's
+        answer then returns to the desktop app as
+        ao-app://slack?code=...&state=... (or error=...&state=...), and
+        connectSlack finishes it.
+      responses:
+        "201":
+          description: The Slack page to open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackAuthorization"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/slack/connection:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    post:
+      operationId: connectSlack
+      tags: [Slack]
+      description: >-
+        Finishes connecting Slack with the state and code Slack returned. Only
+        the person who started it can, in the same organization, once. 400
+        SLACK_LINK_EXPIRED for any other state or code, 409
+        SLACK_GRANT_INCOMPLETE when they did not allow everything asked for in
+        one workspace, 409 SLACK_HAS_BOTS when they pick another workspace or
+        Slack account while they still have bots, 403 SLACK_OTHER_WORKSPACE
+        for a workspace the deployment does not allow.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConnectSlackInput"
+      responses:
+        "200":
+          description: The new connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackConnectionResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/slack/bots:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listSlackBots
+      tags: [Slack]
+      description: >-
+        Every Slack bot the caller has in this organization, those of
+        orchestrators on their own computers included, also when the computer
+        is no longer linked.
+      responses:
+        "200":
+          description: The caller's Slack bots.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: getSlackBot
+      tags: [Slack]
+      description: >-
+        The Slack bot the caller has for this project's orchestrator, null
+        when they have none.
+      responses:
+        "200":
+          description: The caller's Slack bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createSlackBot
+      tags: [Slack]
+      description: >-
+        Makes a Slack app for this project's orchestrator and installs it in
+        the caller's connected workspace, named after the orchestrator. It can
+        take a minute or two. Only the orchestrator's owner can (403
+        NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409
+        SLACK_NEEDS_V2). 403 SLACK_OTHER_WORKSPACE when the deployment no
+        longer allows their workspace. 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT,
+        SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL, SLACK_APP_LIMIT,
+        SLACK_NAME_REFUSED and SLACK_BUSY say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app
+        and SLACK_REFUSED for any other refusal; both carry a message to show.
+      responses:
+        "201":
+          description: The new bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateSlackBot
+      tags: [Slack]
+      description: >-
+        Changes who the caller's bot answers and where. What is left out stays
+        as it is. 404 not_found when the caller has no bot here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSlackBotInput"
+      responses:
+        "200":
+          description: The changed bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSlackBot
+      tags: [Slack]
+      description: >-
+        Deletes the bot's Slack app, then the bot. When Slack fails the bot
+        stays in state deleting and the control plane tries again. 409
+        SLACK_BOT_BUSY while it is still being made.
+      parameters:
+        - name: forget
+          in: query
+          description: >-
+            Also forget the bot when Slack does not let the caller delete its
+            app; the app then stays in Slack for a workspace admin to remove.
+          schema:
+            type: boolean
+      responses:
+        "204":
+          description: The bot is gone.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/reinstall:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: reinstallSlackBot
+      tags: [Slack]
+      description: >-
+        Installs the bot's Slack app again, with the permissions this version
+        asks for. Its messages and channels stay. Refusals are those of
+        createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed,
+        SLACK_APP_GONE when Slack no longer has its app.
+      responses:
+        "200":
+          description: The reinstalled bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/channels:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listSlackBotChannels
+      tags: [Slack]
+      description: >-
+        The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL
+        when its app lacks the permission to list them.
+      responses:
+        "200":
+          description: The bot's channels.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackChannelList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: projectId
+        in: path
+        required: true
+        description: The project's id on that computer.
+        schema:
+          type: string
+    get:
+      operationId: getComputerSlackBot
+      tags: [Slack]
+      description: >-
+        The Slack bot of an orchestrator on the caller's own linked computer,
+        null when it has none.
+      responses:
+        "200":
+          description: The caller's Slack bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createComputerSlackBot
+      tags: [Slack]
+      description: >-
+        As createSlackBot, for an orchestrator on the caller's own computer.
+        409 COMPUTER_OFFLINE when the computer does not answer, 404 when it is
+        not linked to the caller's account or has no such project. Messages
+        sent to the bot while the computer is off wait up to a day.
+      responses:
+        "201":
+          description: The new bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateComputerSlackBot
+      tags: [Slack]
+      description: >-
+        As updateSlackBot. Only the owner can use a computer's bot, so
+        teammates true is 409 SLACK_OWNER_ONLY.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSlackBotInput"
+      responses:
+        "200":
+          description: The changed bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteComputerSlackBot
+      tags: [Slack]
+      description: >-
+        As deleteSlackBot. The computer need not be linked or on.
+      parameters:
+        - name: forget
+          in: query
+          description: >-
+            Also forget the bot when Slack does not let the caller delete its
+            app; the app then stays in Slack for a workspace admin to remove.
+          schema:
+            type: boolean
+      responses:
+        "204":
+          description: The bot is gone.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/reinstall:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: projectId
+        in: path
+        required: true
+        description: The project's id on that computer.
+        schema:
+          type: string
+    post:
+      operationId: reinstallComputerSlackBot
+      tags: [Slack]
+      description: >-
+        Installs the bot's Slack app again, with the permissions this version
+        asks for. Its messages and channels stay. Refusals are those of
+        createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed,
+        SLACK_APP_GONE when Slack no longer has its app.
+      responses:
+        "200":
+          description: The reinstalled bot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackBotResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/channels:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/RemoteHostId"
+      - name: projectId
+        in: path
+        required: true
+        description: The project's id on that computer.
+        schema:
+          type: string
+    get:
+      operationId: listComputerSlackBotChannels
+      tags: [Slack]
+      description: >-
+        The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL
+        when its app lacks the permission to list them.
+      responses:
+        "200":
+          description: The bot's channels.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackChannelList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/service-keys:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -3753,6 +4130,120 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ChatSearchResults"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/session-folders:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listSessionFolders
+      x-ao-key-level: read
+      tags: [Sessions]
+      description: >-
+        The folders of every project the caller sees in the organization, or of
+        one project, with the sessions in each. A project's folders are shared
+        by everyone in it.
+      parameters:
+        - name: projectId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The folders, oldest first in each project.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: createSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Make a folder, optionally with sessions in it. A name the project
+        already has, ignoring case, returns that folder with created false and
+        adds the sessions to it. Either every session moves or none does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSessionFolderInput"
+      responses:
+        "200":
+          description: The folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderCreated"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/assign:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    post:
+      operationId: assignSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: >-
+        Move sessions into a folder, out of the one each was in, or out of
+        their folders when folderId is omitted. Only the project's workers can
+        be in a folder. Either every session moves or none does.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignSessionFolderInput"
+      responses:
+        "204":
+          description: The sessions were moved.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/session-folders/{folderId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: folderId
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      operationId: renameSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenameSessionFolderInput"
+      responses:
+        "200":
+          description: The renamed folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFolderResult"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSessionFolder
+      x-ao-key-level: operate
+      tags: [Sessions]
+      description: Delete a folder. Its sessions stay in the project.
+      responses:
+        "204":
+          description: The folder was deleted.
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions:
@@ -4126,6 +4617,33 @@ paths:
                 $ref: "#/components/schemas/SessionPinResponse"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/read:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: markSessionRead
+      tags: [Sessions]
+      description: >-
+        Records how far the caller has read the session's chat, for every
+        device they use. Send the time of the newest reply they were shown.
+        The mark is one person's and only moves forward: an earlier time
+        changes nothing, and a time ahead of the server's clock counts as now.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkSessionReadInput"
+      responses:
+        "200":
+          description: How far the caller has now read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionReadResponse"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/paused-auto-resume:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -4206,6 +4724,28 @@ paths:
                 properties:
                   transition:
                     $ref: "#/components/schemas/SessionInterfaceTransition"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSavedTerminal
+      tags: [Sessions]
+      parameters:
+        - name: output
+          in: query
+          description: Include the terminal's output.
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The terminal chat the session had before it moved to Chat, if any.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedTerminal"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/interface-transition:
@@ -5121,7 +5661,7 @@ paths:
         The model tokens the session's coding agent used, in total and by
         model, its reviews included. The control plane counts the usage each
         model response reports as it forwards it; metered is false for a
-        coding agent whose model traffic does not pass through it (Cursor),
+        coding agent whose model traffic does not pass through it (Cursor, Grok),
         whose usage is then not counted. Available to anyone who can see the
         session. An older control plane answers 404.
       responses:
@@ -6204,6 +6744,18 @@ paths:
             request's comment. The control plane does not take it as only the
             sender's own words. Not for a continuation (422). A control plane
             that does not know it ignores it.
+        - name: keepQuestionsOpen
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: >-
+            Questions the agent asked without waiting stay open and can still
+            be answered after this message. Without it, a person's message
+            closes the ones its sender may answer. While the running turn
+            waits on a question that is not async or on an approval, the
+            message stays queued: steering it into that turn would cancel the
+            request. A control plane that does not know it ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/UserTimezone"
       requestBody:
@@ -6248,8 +6800,13 @@ paths:
             open the session), `outside_session` (a guest named someone who
             isn't in the session, or a team), `too_many` (more than 20), or
             `team_too_large` (the teams named, with the people named, reach
-            more than 100 people, counted before access is checked). Nothing
-            is appended.
+            more than 100 people, counted before access is checked). For an
+            orchestrator: `orchestrator_unavailable` (no such orchestrator, or
+            the caller can't write in its chat), `orchestrator_paused`,
+            `orchestrator_self` (this chat's own), `too_many_orchestrators`
+            (more than 5) or `orchestrator_not_here` (a steer, a comment, a
+            message with attachments or a continuation, or a service key).
+            Nothing is appended.
           $ref: "#/components/responses/ValidationError"
         "429":
           description: >-
@@ -7845,6 +8402,16 @@ paths:
         message is never both steered and run. Offered when offering.features
         lists queued-steer.
       parameters:
+        - name: keepQuestionsOpen
+          in: query
+          required: false
+          schema:
+            type: boolean
+          description: >-
+            A running turn that waits on a question that is not async or on
+            an approval is not steered, which would cancel the request
+            (TURN_NOT_STEERABLE; the message stays queued). A control plane
+            that does not know it ignores it.
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: false
@@ -8714,7 +9281,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy]
+          enum: [claude-code, codex, cursor, opencode, agy, grok]
     put:
       operationId: putAgentProviderConnection
       tags: [Providers]
@@ -9851,6 +10418,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkerRenderResult"
+        "401":
+          $ref: "#/components/responses/WorkerUnauthorized"
+        "403":
+          $ref: "#/components/responses/WorkerScopeRequired"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/worker/quick-replies:
+    post:
+      operationId: suggestWorkerQuickReplies
+      tags: [Worker Execution]
+      security:
+        - workerAuth: []
+      description: |
+        Offers one-click replies with the message of the turn an Orchestrator
+        V2 orchestrator is running, which is what the suggest_replies tool of
+        `ao mcp` calls in a Cloud sandbox. It returns at once: the turn is not
+        paused and nobody is notified. The control plane appends a
+        chat.activity event for the running turn whose activity is
+        {id: "quick-replies", kind: "quick_replies", status: "completed",
+        summary: "", detail: {replies: [{label, text, recommended}]}}. The
+        newest one of a turn wins. A client shows them under the
+        orchestrator's latest message until the user sends anything, and
+        sends a picked reply's text as an ordinary user message; a client
+        that does not know the kind ignores it. 400 quick_replies_invalid
+        without 2 different replies; 409 quick_replies_not_orchestrator from
+        a session that is not an orchestrator's; 409 quick_replies_no_active_turn when no turn of
+        the session is running on this worker. Requires `worker:connect`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkerQuickRepliesInput"
+      responses:
+        "204":
+          description: The replies are on the running turn.
         "401":
           $ref: "#/components/responses/WorkerUnauthorized"
         "403":
@@ -11440,6 +12043,15 @@ paths:
       responses:
         "204":
           description: Published.
+          headers:
+            X-AO-Slack:
+              description: >-
+                "1" while this control plane offers Slack bots, so the
+                machine's orchestrators know they can be asked to send in
+                Slack. Absent otherwise, and on an older control plane.
+              schema:
+                type: string
+                enum: ["1"]
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -11483,6 +12095,50 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
+          $ref: "#/components/responses/Error"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/remote-hosts/{hostId}/slack-messages:
+    parameters:
+      - $ref: "#/components/parameters/RemoteHostId"
+    post:
+      operationId: sendRemoteHostSlackMessage
+      tags: [Remote Hosts]
+      security:
+        - hostDigest: []
+          hostSignature: []
+        - hostDigest: []
+      description: |
+        The machine sends a Slack message that the user asked an orchestrator
+        on it to send, as that orchestrator's Slack bot. A repeated `id` with
+        the same content is posted once and answers as the first did. A
+        deployment that predates this route answers 404 without an error
+        envelope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RemoteHostSlackMessage"
+      responses:
+        "200":
+          description: Slack has the message.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RemoteHostSlackMessageSent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
+          $ref: "#/components/responses/Error"
+        "409":
+          description: "Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED`, `SLACK_OTHER_WORKSPACE` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it."
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -12688,6 +13344,34 @@ components:
         repair:
           type: boolean
           description: Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset.
+    RemoteHostSlackMessage:
+      type: object
+      additionalProperties: false
+      required: [id, projectId, to, text]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The machine's own id for this message.
+        projectId:
+          type: string
+          minLength: 1
+          description: The project on the machine whose orchestrator sends it.
+        to:
+          type: string
+          minLength: 1
+          description: A channel the bot is in, by name or ID, or `me` for the user's own direct messages.
+        text:
+          type: string
+          minLength: 1
+    RemoteHostSlackMessageSent:
+      type: object
+      required: [to]
+      properties:
+        to:
+          type: string
+          description: The channel as `#name`, or `me`.
     RemoteHostBot:
       type: object
       additionalProperties: false
@@ -13749,7 +14433,11 @@ components:
             Without mentions, those operations answer 501 not_implemented and
             a message's or steer's mentions are ignored (it goes to the agent
             as plain text and notifies nobody); a client shows none of the
-            feature. byo_compute when the organization may run sessions on
+            feature. mentions.orchestrators, sent only with mentions, when a
+            message may also name Orchestrator V2 orchestrators of the
+            organization (OrchestratorMentionToken,
+            MentionCandidates.orchestrators); without it a client sends no such
+            token. byo_compute when the organization may run sessions on
             its own compute accounts (the Compute operations, a session's
             computeConnectionId and a project's defaultComputeConnectionId):
             the deployment has bring-your-own compute on, the organization
@@ -13768,12 +14456,14 @@ components:
             (getSessionForkOptions, forkSession); without it a client offers
             no Fork. orchestrator.objectives when createOrchestrator takes
             objectiveTemplate and setOrchestratorIdentity takes objectiveRules,
-            prWatch, prWatchLimit and morningBrief; without it a client sends
+            prWatch and morningBrief; without it a client sends
             none of them. orchestrator.objective-template when
             setOrchestratorIdentity also takes objectiveTemplate; without it a
             client sends none. orchestrator.follow-ups when
             listProjectFollowUps and cancelProjectFollowUp answer; without it a
-            client lists no reminders or watches.
+            client lists no reminders or watches. orchestrator.needs-you when
+            listNeedsYou answers; without it a client shows what the session
+            list says.
             shared-composers when everyone who can write in a shared Chat
             session writes at the same time (SessionLiveState.collaboration,
             sessionPublishDraft, sessionReadDraft, sessionPublishSelection,
@@ -13786,8 +14476,10 @@ components:
             Desktop tab and doesn't poll the desktop. repository-requests
             when a session may ask for a repository outside its project
             (listProjectRepositoryRequests); without it no new requests are
-            recorded and a client shows none and reads none. Empty when none
-            apply.
+            recorded and a client shows none and reads none. slack when people
+            can connect a Slack workspace and give their own Orchestrator V2
+            orchestrators Slack bots (the Slack operations); without it a
+            client shows none of it. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -14284,6 +14976,158 @@ components:
           description: The selected computer IDs. Omission means no computers are selected.
           items:
             type: string
+    SlackConnection:
+      type: object
+      additionalProperties: false
+      required: [teamId, teamName, slackUserId, reconnect, connectedAt]
+      properties:
+        teamId:
+          type: string
+        teamName:
+          type: string
+        slackUserId:
+          type: string
+          description: The caller's own Slack account in the workspace.
+        reconnect:
+          type: boolean
+          description: Slack no longer accepts this connection, so the caller has to connect again.
+        connectedAt:
+          type: string
+          format: date-time
+    SlackConnectionResponse:
+      type: object
+      additionalProperties: false
+      required: [connection]
+      properties:
+        connection:
+          oneOf:
+            - $ref: "#/components/schemas/SlackConnection"
+            - type: "null"
+    SlackAuthorization:
+      type: object
+      additionalProperties: false
+      required: [authorizeUrl, expiresAt]
+      properties:
+        authorizeUrl:
+          type: string
+          format: uri
+        expiresAt:
+          type: string
+          format: date-time
+    ConnectSlackInput:
+      type: object
+      additionalProperties: false
+      required: [state, code]
+      properties:
+        state:
+          type: string
+        code:
+          type: string
+    SlackBot:
+      type: object
+      additionalProperties: false
+      required: [projectId, name, state, createdAt]
+      properties:
+        projectId:
+          type: string
+          description: The orchestrator's project, on the computer hostId names when that is present.
+        hostId:
+          type: string
+          description: The caller's computer the orchestrator runs on. Absent for a Cloud project.
+        name:
+          type: string
+        state:
+          type: string
+          enum: [creating, active, deleting]
+        appId:
+          type: string
+          description: The bot's Slack app. Absent until Slack made it.
+        teammates:
+          type: boolean
+          description: >-
+            People the orchestrator is shared with may use the bot too, each
+            with their own Slack connection and the access they already have.
+            Absent means false.
+        channels:
+          type: boolean
+          description: >-
+            The bot answers in channels, not only in direct messages. Absent
+            means true.
+        people:
+          type: [array, "null"]
+          description: >-
+            User ids of the only teammates who may use the bot while teammates
+            is true. Null or absent means all of them.
+          items:
+            type: string
+        channelIds:
+          type: [array, "null"]
+          description: >-
+            Slack ids of the only channels the bot answers in while channels is
+            true. Null or absent means all of them.
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+    UpdateSlackBotInput:
+      type: object
+      additionalProperties: false
+      properties:
+        teammates:
+          type: boolean
+        channels:
+          type: boolean
+        people:
+          type: [array, "null"]
+          description: Null for all teammates.
+          maxItems: 500
+          items:
+            type: string
+        channelIds:
+          type: [array, "null"]
+          description: Null for all channels.
+          maxItems: 500
+          items:
+            type: string
+    SlackChannel:
+      type: object
+      additionalProperties: false
+      required: [id, name, private]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        private:
+          type: boolean
+    SlackChannelList:
+      type: object
+      additionalProperties: false
+      required: [channels]
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: "#/components/schemas/SlackChannel"
+    SlackBotResponse:
+      type: object
+      additionalProperties: false
+      required: [bot]
+      properties:
+        bot:
+          oneOf:
+            - $ref: "#/components/schemas/SlackBot"
+            - type: "null"
+    SlackBotList:
+      type: object
+      additionalProperties: false
+      required: [bots]
+      properties:
+        bots:
+          type: array
+          items:
+            $ref: "#/components/schemas/SlackBot"
     ServiceKeyList:
       type: object
       additionalProperties: false
@@ -14511,7 +15355,14 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
-          description: Input tokens written to the prompt cache (Anthropic models).
+          description: Input tokens written to the prompt cache, by vendors that report them.
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            The part of cacheCreationInputTokens written with a one-hour
+            lifetime, which costs more than the five-minute one. A control
+            plane that does not count it leaves it out.
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -14552,6 +15403,9 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -14573,7 +15427,7 @@ components:
           type: boolean
           description: >-
             False when the session's coding agent sends its model traffic
-            straight to its vendor (Cursor), so its usage is not counted.
+            straight to its vendor (Cursor, Grok), so its usage is not counted.
         total:
           $ref: "#/components/schemas/CloudTokenCounts"
         byModel:
@@ -14606,7 +15460,9 @@ components:
         its session. sessionTitle, harness, projectId and projectName are
         empty strings when the caller can no longer see the session (they
         left its organization, say), and the project fields are empty for a
-        session without a project.
+        session without a project. An hour whose requests are priced
+        differently comes as several items, one per serviceTier and
+        requestInputAboveTokens; their counts do not overlap.
       properties:
         hour:
           type: string
@@ -14655,6 +15511,9 @@ components:
         cacheCreationInputTokens:
           type: integer
           minimum: 0
+        cacheCreation1hInputTokens:
+          type: integer
+          minimum: 0
         cacheReadInputTokens:
           type: integer
           minimum: 0
@@ -14664,9 +15523,28 @@ components:
         totalTokens:
           type: integer
           minimum: 0
+        serviceTier:
+          type: string
+          maxLength: 64
+          description: >-
+            The speed tier these requests ran at, as the vendor names it
+            (such as fast, priority, flex or ultrafast). Left out for the
+            standard tier, and by a control plane that does not count tiers.
+        requestInputAboveTokens:
+          type: integer
+          minimum: 0
+          description: >-
+            Each of these requests had more input tokens than this, cached
+            and cache-written input included: vendors charge more for a
+            request whose input is over a model's threshold, which an hour's
+            total cannot show. Left out when no such size was passed, and by
+            a control plane that does not count it.
     CloudAgentHarness:
       type: string
-      enum: [claude-code, codex, cursor, opencode, agy]
+      description: >-
+        grok is Grok Unified (v2). A control plane that runs it lists grok in
+        CurrentAccount chatHarnesses; a client offers Grok only then.
+      enum: [claude-code, codex, cursor, opencode, agy, grok]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -14680,8 +15558,8 @@ components:
           description: Cursor CLI mode. Omit or use an empty string for the agent default.
         effort:
           type: string
-          enum: ["", low, medium, high, xhigh, max]
-          description: Reasoning effort for Codex or Claude Code. Claude Code does not accept xhigh.
+          enum: ["", none, minimal, low, medium, high, xhigh, max, ultra]
+          description: Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]
@@ -14709,7 +15587,9 @@ components:
       required: [harness]
       properties:
         harness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          type: string
+          description: Grok does not run as a Cloud reviewer.
+          enum: [claude-code, codex, cursor, opencode, agy]
         agentConfig:
           $ref: "#/components/schemas/ProjectAgentConfig"
     ProjectConfig:
@@ -14731,7 +15611,7 @@ components:
           maxItems: 1
           items:
             $ref: "#/components/schemas/ProjectReviewer"
-          description: Empty or absent uses the session agent for reviews.
+          description: Empty or absent uses the session agent when it is Claude Code or Codex, and Claude Code for any other agent.
         autoReview:
           type: boolean
           description: Defaults to enabled when absent. Independent of session autoInjectReview feedback delivery.
@@ -16359,14 +17239,16 @@ components:
         objectiveRules:
           type: string
           description: How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these.
+        objectiveRulesStale:
+          type: boolean
+          description: True while objectiveRules are still the ones of the objective before this one. They stay in force until the orchestrator saves new ones.
         prWatch:
           type: boolean
           description: Whether the orchestrator has the PR watch tool.
         prWatchLimit:
           type: integer
-          minimum: 1
-          maximum: 50
-          description: How many different PRs it may watch at once. Absent means the default, 5.
+          deprecated: true
+          description: Ignored. Any number of PRs can be watched. Older control planes return their limit here.
         setUp:
           type: boolean
           description: Whether its first-open setup (look and name) is done.
@@ -16383,9 +17265,7 @@ components:
         servers' saves. Limits shared with local orchestrators: name up to 64
         characters with no control characters or '@' and no leading or
         trailing spaces; color "colour" or "colour.character", up to 32
-        characters; objective up to 16 KB; objectiveRules up to 8 KB;
-        prWatchLimit 1 to 50. A changed objective clears objectiveTemplate,
-        objectiveRules, prWatch and prWatchLimit.
+        characters; objective up to 16 KB; objectiveRules up to 8 KB.
       properties:
         name:
           type: string
@@ -16408,8 +17288,8 @@ components:
           type: boolean
         prWatchLimit:
           type: integer
-          minimum: 1
-          maximum: 50
+          deprecated: true
+          description: Ignored.
         setUp:
           type: boolean
     CreateOrchestratorInput:
@@ -16579,6 +17459,46 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProjectFollowUp"
+    NeedsYouItem:
+      type: object
+      required: [id, kind, sessionId, sessionName]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [permission, question, review, merge, failed, stuck]
+        title:
+          type: string
+          description: One short line. Absent when nothing says more than the kind.
+        more:
+          type: integer
+          description: How many further questions the question card has.
+        text:
+          type: string
+          description: The whole text the title is taken from.
+        sessionId:
+          type: string
+          format: uuid
+        sessionName:
+          type: string
+        requestId:
+          type: string
+          description: The question or permission request in the session's chat.
+        prUrl:
+          type: string
+        since:
+          type: string
+          format: date-time
+          description: When it began to wait for the user. Absent when that is not known.
+    NeedsYouList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/NeedsYouItem"
     PauseProjectRoutineInput:
       type: object
       additionalProperties: false
@@ -16600,12 +17520,17 @@ components:
         Omitted or null fields keep their stored value. Name, color and
         objective are trimmed, then held to OrchestratorIdentity's limits; a
         value that breaks them is refused with 422 validation_error.
-        objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to
+        objectiveRules, prWatch and morningBrief are sent only to
         a control plane whose offering lists orchestrator.objectives. They
-        need an objective: objectiveRules that are not empty, prWatch true,
-        a prWatchLimit or morningBrief true without one are refused with 422
-        validation_error. An empty objectiveRules clears them. prWatchLimit is
-        1 to 50 (50 is "all"). morningBrief true adds the objective-managed
+        need an objective: objectiveRules that are not empty, prWatch true
+        or morningBrief true without one are refused with 422
+        validation_error. An empty objectiveRules clears them. A changed
+        objective keeps objectiveRules, prWatch, the orchestrator's PR
+        watches and its routines until the orchestrator replaces them, and
+        has it look at them again. An empty objective removes the ones that
+        came with it, and keeps what the user made or asked for. Saving the
+        previous objective again brings its setup back. prWatchLimit is
+        accepted from older clients and ignored. morningBrief true adds the objective-managed
         daily 9 am brief and false removes it. objectiveTemplate, sent only
         with an objective and only to a control plane whose offering lists
         orchestrator.objective-template, makes that objective the ready one it
@@ -16627,8 +17552,8 @@ components:
           type: [boolean, "null"]
         prWatchLimit:
           type: [integer, "null"]
-          minimum: 1
-          maximum: 50
+          deprecated: true
+          description: Ignored. Any number of PRs can be watched.
         morningBrief:
           type: [boolean, "null"]
         setUp:
@@ -18589,6 +19514,72 @@ components:
       oneOf:
         - $ref: "#/components/schemas/PersonMentionToken"
         - $ref: "#/components/schemas/TeamMentionToken"
+        - $ref: "#/components/schemas/OrchestratorMentionToken"
+    OrchestratorMentionToken:
+      type: object
+      additionalProperties: false
+      required: [kind, projectId]
+      description: >-
+        The Orchestrator V2 orchestrator of another project in the session's
+        organization, named in a message (sendMessage only; steers, comments
+        and reruns refuse it). The control plane passes the message's text to
+        that orchestrator as an automated message, never as the sender's own
+        instruction, so it can't authorize anything that needs a person's
+        direct request, such as approving a pull request. That copy is a
+        chat.user_message without authorUserId, whose origin is `automation`
+        and whose clientMessageId starts with `orchestrator-mention:`; a client
+        shows it, and its reply, under its senderLabel. The sender must be
+        able to write in that orchestrator's chat, both now and when the
+        message is delivered and run. The session it was sent from gets the
+        outcome as a chat.activity whose detail.event is `bot_reply`
+        (BotReply). The other chat is told which chat asked only when everyone
+        who can open it can open this session too, and an answer's text comes
+        back only when everyone who can open this session can open the other
+        chat. It opens no aside and notifies nobody. At most 5 in one message,
+        and not together with attachments or a continuation.
+      properties:
+        kind:
+          type: string
+          const: orchestrator
+        projectId:
+          type: string
+          format: uuid
+    BotReply:
+      type: object
+      required: [name, projectId, sessionId, status, text, mention]
+      description: >-
+        What became of an orchestrator mention: detail.botReply of a
+        chat.activity (kind system, detail.event `bot_reply`) in the session
+        the message was sent from. The newest one of a mention replaces its
+        earlier ones.
+      properties:
+        name:
+          type: string
+          description: The orchestrator's name.
+        projectId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          description: The orchestrator's chat, by id. Empty when the message never reached one.
+        status:
+          type: string
+          enum: [answered, needs_input, failed]
+        text:
+          type: string
+          description: The answer; empty when it failed or is private.
+        private:
+          type: boolean
+          description: >-
+            The orchestrator answered, but someone who can open this session
+            can't open its chat, so the answer stays there and text is empty.
+        mention:
+          type: string
+          description: Ties the notices of one mention together.
+        reason:
+          type: string
+          enum: [not_delivered]
+          description: With failed, that the orchestrator never got the message.
     PersonMentionToken:
       type: object
       additionalProperties: false
@@ -18616,17 +19607,17 @@ components:
       additionalProperties: false
       required: [kind, id, name]
       description: >-
-        A person or team a message or steer named, as recorded on its event,
+        A person, team or orchestrator a message or steer named, as recorded on its event,
         so a transcript can draw it as a chip. name is the name it had when
         the message was sent and never an email address.
       properties:
         kind:
           type: string
-          enum: [person, team]
+          enum: [person, team, orchestrator]
         id:
           type: string
           format: uuid
-          description: The person's userId or the team's teamId.
+          description: The person's userId, the team's teamId or the orchestrator's projectId.
         name:
           type: string
     MentionCandidates:
@@ -18668,6 +19659,26 @@ components:
                 format: uuid
               name:
                 type: string
+        orchestrators:
+          type: array
+          description: >-
+            Orchestrator V2 orchestrators of the organization's other projects
+            whose chat the caller can write in, by name. Only members of the
+            organization get any, and only while the offering lists
+            mentions.orchestrators.
+          items:
+            type: object
+            additionalProperties: false
+            required: [projectId, name, look]
+            properties:
+              projectId:
+                type: string
+                format: uuid
+              name:
+                type: string
+              look:
+                type: string
+                description: The orchestrator's look (its identity's color); may be empty.
     Aside:
       type: object
       additionalProperties: false
@@ -19737,6 +20748,26 @@ components:
         completedAt:
           type: string
           format: date-time
+    SavedTerminal:
+      type: object
+      additionalProperties: false
+      required: [kept]
+      properties:
+        movedAt:
+          type: string
+          format: date-time
+          description: When the session left its terminal for Chat. Absent for one that never ran in a terminal.
+        kept:
+          type: boolean
+          description: The terminal's output was kept.
+        cols:
+          type: integer
+          description: The width the output was drawn for, when known.
+        rows:
+          type: integer
+        data:
+          type: string
+          description: The terminal's output, base64. Only with output=true.
     SessionInterfaceTransitionStatus:
       type: object
       additionalProperties: false
@@ -20011,6 +21042,14 @@ components:
         ownerName:
           type: string
           description: The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it.
+        parentSessionId:
+          type: string
+          format: uuid
+          description: >-
+            The orchestrator session this one belongs to, always in the same
+            project: the one that started it, or the project's orchestrator
+            that adopted it when it was created. Omitted for a session
+            without one, and by older control planes.
         outputType:
           $ref: "#/components/schemas/SessionOutputType"
         artifactCount:
@@ -20044,6 +21083,14 @@ components:
           type: string
           format: date-time
           description: When the caller pinned the session; present only while pinned.
+        readAt:
+          type: string
+          format: date-time
+          description: >-
+            How far the caller has read the session's chat on any of their
+            devices, on the session read, list and rename routes: replies
+            after it are unread. Absent when they never read it, and from
+            older control planes.
         agentUsageLimit:
           $ref: "#/components/schemas/SessionAgentUsageLimit"
         sideChats:
@@ -20372,6 +21419,31 @@ components:
         expiresAt:
           type: string
           format: date-time
+    WorkerQuickRepliesInput:
+      type: object
+      additionalProperties: false
+      required: [replies]
+      properties:
+        replies:
+          type: array
+          minItems: 2
+          description: The replies offered; repeats are dropped, and the first 4 are kept.
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, text]
+            properties:
+              label:
+                type: string
+                minLength: 1
+                description: The button's words; cut at 60 characters.
+              text:
+                type: string
+                maxLength: 200
+                description: The user message it sends, not starting with /; the label when empty.
+              recommended:
+                type: boolean
+                description: The one reply the orchestrator recommends; it is shown first.
     WorkerRenderInput:
       type: object
       additionalProperties: false
@@ -21895,6 +22967,13 @@ components:
             first. Send it only when /me offering.features lists
             session.nameFromPrompt: an older control plane rejects the whole
             create.
+        folder:
+          type: string
+          maxLength: 80
+          description: >-
+            The session folder a worker starts in, by id or name. A name the
+            project does not have makes the folder. An older control plane
+            rejects the whole create.
         prompt:
           type: string
           maxLength: 65536
@@ -22293,6 +23372,25 @@ components:
         pinnedAt:
           type: string
           format: date-time
+    MarkSessionReadInput:
+      type: object
+      additionalProperties: false
+      required: [upTo]
+      properties:
+        upTo:
+          type: string
+          format: date-time
+    SessionReadResponse:
+      type: object
+      additionalProperties: false
+      required: [sessionId, readAt]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        readAt:
+          type: string
+          format: date-time
     UpdateSessionPreferencesInput:
       type: object
       additionalProperties: false
@@ -22344,11 +23442,112 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/HarnessStatus"
+    SessionFolder:
+      type: object
+      required: [id, projectId, name, sessionIds, createdBy, createdAt]
+      properties:
+        id:
+          type: string
+        projectId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        sessionIds:
+          type: array
+          description: The project's workers in the folder, archived ones included.
+          items:
+            type: string
+            format: uuid
+        createdBy:
+          type: string
+          enum: [user, agent]
+        createdBySessionId:
+          type: string
+          format: uuid
+          description: The session that made the folder, when an agent did.
+        createdByUserId:
+          type: string
+          format: uuid
+          description: The person who made the folder, when a person did.
+        createdAt:
+          type: string
+          format: date-time
+    SessionFolderList:
+      type: object
+      required: [folders]
+      properties:
+        folders:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionFolder"
+    SessionFolderResult:
+      type: object
+      required: [folder]
+      properties:
+        folder:
+          $ref: "#/components/schemas/SessionFolder"
+    SessionFolderCreated:
+      type: object
+      required: [folder, created]
+      properties:
+        folder:
+          $ref: "#/components/schemas/SessionFolder"
+        created:
+          type: boolean
+          description: False when the project already had a folder with this name.
+    CreateSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        sessionIds:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+    AssignSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [sessionIds]
+      properties:
+        folderId:
+          type: string
+          description: The folder to move the sessions into. Omitted, they leave their folders.
+        sessionIds:
+          type: array
+          maxItems: 1000
+          items:
+            type: string
+            format: uuid
+    RenameSessionFolderInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
     SessionPage:
       type: object
       additionalProperties: false
       required: [items, page]
       properties:
+        folders:
+          type: array
+          description: >-
+            The session folders of the listed projects, on the first page only.
+            Absent on later pages and from an older control plane.
+          items:
+            $ref: "#/components/schemas/SessionFolder"
         items:
           type: array
           items:
@@ -25510,7 +26709,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, agy, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false

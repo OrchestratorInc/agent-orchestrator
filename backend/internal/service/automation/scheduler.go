@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rivo/uniseg"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -31,6 +33,9 @@ type SessionSpawner interface {
 	// The scheduler has no blocking Kill, so no close path can wait on cleanup.
 	RequestAutomationKill(context.Context, domain.SessionID, string) (sessionmanager.KillResult, error)
 	ResumeAutomationAgent(context.Context, domain.SessionID, string) error
+	// SetAutomationModel moves an open chat to the definition's model for the turn
+	// clientMessageID will start. It changes nothing once that turn was delivered.
+	SetAutomationModel(ctx context.Context, id domain.SessionID, model, effort, clientMessageID, ownerID string) error
 	SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error
 }
 
@@ -154,7 +159,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	if run.Prompt != "" {
 		prompt = run.Prompt
 	}
-	if id, ok := s.lastRunSession(ctx, store, definition); ok {
+	if id, ok := s.lastRunSession(ctx, store, definition, run.ID); ok {
 		if err := s.spawner.SendAutomationPrompt(ctx, id, prompt, string(run.ID), definition.DisplayName, definition.OwnerID); err != nil {
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 			return errors.Join(err, markErr)
@@ -220,7 +225,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	return err
 }
 
-func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, definition domain.Automation) (domain.SessionID, bool) {
+func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, definition domain.Automation, runID domain.AutomationRunID) (domain.SessionID, bool) {
 	if !definition.ContinueSession {
 		return "", false
 	}
@@ -238,6 +243,12 @@ func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, defi
 	if session.Activity.State == domain.ActivityExited {
 		if err := s.spawner.ResumeAutomationAgent(ctx, id, definition.OwnerID); err != nil {
 			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
+			return "", false
+		}
+	}
+	if definition.Model != "" {
+		if err := s.spawner.SetAutomationModel(ctx, id, definition.Model, definition.Effort, string(runID), definition.OwnerID); err != nil {
+			s.logger.Warn("automation run starts a new session: model change failed", "automation", definition.ID, "session", id, "err", err)
 			return "", false
 		}
 	}
@@ -525,7 +536,13 @@ func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerS
 func runError(err error) string {
 	message := strings.Join(strings.Fields(err.Error()), " ")
 	if len(message) > maxRunErrorBytes {
-		message = message[:maxRunErrorBytes]
+		graphemes := uniseg.NewGraphemes(message)
+		for graphemes.Next() {
+			start, end := graphemes.Positions()
+			if end > maxRunErrorBytes {
+				return message[:start]
+			}
+		}
 	}
 	return message
 }

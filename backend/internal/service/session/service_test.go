@@ -537,6 +537,10 @@ func (f *fakeStore) ListSessionArtifactsForSessions(_ context.Context, ids []dom
 	return out, nil
 }
 
+func (f *fakeStore) MarkSessionArtifactSaved(context.Context, domain.SessionID, domain.SessionArtifactRegistration, time.Time) error {
+	return nil
+}
+
 func (f *fakeStore) RemoveSessionArtifact(_ context.Context, id domain.SessionID, path string) error {
 	f.artifacts[id] = slices.DeleteFunc(f.artifacts[id], func(p string) bool { return p == path })
 	return nil

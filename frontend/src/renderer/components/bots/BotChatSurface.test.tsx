@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readBotSetup, resetBotSetupCache } from "../../lib/bot-setup";
@@ -57,9 +57,9 @@ import { BotChatSurface } from "./BotChatSurface";
 
 const orchestrator: BotView = { id: "p1", name: "Web", color: "teal", homeSessionId: "home-1", repos: [], orchestrator: true };
 
-function show(record?: object) {
+function show(record?: object, bot = orchestrator) {
 	if (record) window.localStorage.setItem("ao.bots.setup.p1", JSON.stringify(record));
-	render(<BotChatSurface bot={orchestrator} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+	render(<BotChatSurface bot={bot} panelOpen={false} onPanelOpenChange={vi.fn()} />);
 	return screen.getByTestId("chat");
 }
 
@@ -77,6 +77,38 @@ describe("BotChatSurface", () => {
 
 	it("asks a new orchestrator's setup inside its chat", () => {
 		expect(show()).toContainElement(screen.getByTestId("setup"));
+	});
+
+	it("asks a project that came with its own repo nothing, even where an earlier load left the question open", () => {
+		show(undefined, { ...orchestrator, reposPending: true });
+		expect(window.localStorage.getItem("ao.bots.setup.p1")).toBeNull();
+		cleanup();
+		resetBotSetupCache();
+		show({}, { ...orchestrator, repos: [{ id: "web", name: "web", path: "/src/web", fixed: true }] });
+		expect(screen.queryByTestId("setup")).toBeNull();
+	});
+
+	it("asks nothing of an orchestrator made on another client, even where it once did", () => {
+		const madeElsewhere = { ...orchestrator, setUp: true };
+		window.localStorage.setItem("ao.bots.setup.p1", "{}");
+		const { unmount } = render(<BotChatSurface bot={madeElsewhere} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent("Setting up Web");
+		unmount();
+		window.localStorage.setItem("ao.bots.setup.p1", "{}");
+		resetBotSetupCache();
+		state.last = { fromUser: false };
+		render(<BotChatSurface bot={madeElsewhere} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.queryByTestId("setup")).not.toBeInTheDocument();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+	});
+
+	it("keeps an unanswered question open once its first visit marked the orchestrator set up", () => {
+		show();
+		cleanup();
+		resetBotSetupCache();
+		render(<BotChatSurface bot={{ ...orchestrator, setUp: true }} panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(screen.getByTestId("setup")).toBeInTheDocument();
 	});
 
 	it("leaves the opening of a chat made in the onboarding on this computer to the orchestrator itself", () => {

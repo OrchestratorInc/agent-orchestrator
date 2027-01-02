@@ -194,6 +194,7 @@ var relaunchSteps = map[string]struct{}{
 // error code stays out of Sentry until it is deliberately added to this list.
 // Each is a fixed string in AO's source, never text from a request or an error.
 var safeErrorCodes = map[string]struct{}{
+	"ACTIVE_WORKERS_CHECK_FAILED":               {},
 	"AGENT_RESUME_FAILED":                       {},
 	"AGENT_AUTH_DATA_HOME_UNAVAILABLE":          {},
 	"AGENT_AUTH_TERMINAL_UNAVAILABLE":           {},
@@ -212,6 +213,8 @@ var safeErrorCodes = map[string]struct{}{
 	"CODEX_GLOBAL_CREDENTIAL_STORE_UNSUPPORTED": {},
 	"CODEX_RESET_CREDIT_UNSUPPORTED":            {},
 	"COMPUTER_USE_TIMELINE_UNREADABLE":          {},
+	"GITHUB_AUTH_CHECK_FAILED":                  {},
+	"GITHUB_AUTH_CHECK_UNAVAILABLE":             {},
 	"GITHUB_AUTH_TERMINAL_UNAVAILABLE":          {},
 	"HOOKS_UNAVAILABLE":                         {},
 	"HOOK_CALL_FAILED":                          {},
@@ -221,7 +224,9 @@ var safeErrorCodes = map[string]struct{}{
 	"MODEL_DISCOVERY_UNAVAILABLE":               {},
 	"MODEL_EFFORT_PROBE_FAILED":                 {},
 	"MODEL_EFFORT_PROBE_UNAVAILABLE":            {},
+	"NEEDS_YOU_LIST_FAILED":                     {},
 	"NOT_IMPLEMENTED":                           {},
+	"OBJECTIVE_SUGGESTION_UNAVAILABLE":          {},
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
 	"PROJECT_REPO_ADD_FAILED":                   {},
@@ -255,6 +260,7 @@ var safeErrorCodes = map[string]struct{}{
 	"SHELL_TERMINAL_NO_SESSION_LOOKUP":          {},
 	"SHELL_TERMINAL_NO_SHELL":                   {},
 	"SHELL_TERMINAL_NO_WORKING_DIR":             {},
+	"SLACK_SEND_FAILED":                         {},
 	"SPAWN_BROWSER_CAPABILITY_FAILED":           {},
 	"SPAWN_COMMIT_FAILED":                       {},
 	"SPAWN_CREATE_FAILED":                       {},
