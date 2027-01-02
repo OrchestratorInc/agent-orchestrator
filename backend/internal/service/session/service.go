@@ -728,6 +728,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return newestSession(existing), 0, 0, nil
 		}
 	}
+	if cfg.Admit != nil {
+		if err := cfg.Admit(ctx); err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+	}
 	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
 }
 

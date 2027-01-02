@@ -27,9 +27,13 @@ const (
 	maxConcurrentLaunches = 4
 	// Matches the base budget of an API spawn; Setup steps extend both.
 	launchBudget = 2 * time.Minute
+	// How often a claimed run waiting for a launch slot looks for a pause.
+	pausedClaimInterval = 5 * time.Second
 
 	unfinishedRunMessage = "Did not finish before the next scheduled run"
 )
+
+var errPausedBeforeLaunch = errors.New("paused before launch")
 
 // SessionSpawner is the existing user-facing session launch boundary.
 type SessionSpawner interface {
@@ -136,16 +140,45 @@ func (s *Service) StartTick(ctx context.Context, at time.Time) (wait func() erro
 }
 
 func (s *Service) dispatchWhenFree(ctx context.Context, store schedulerStore, run domain.AutomationRun, now time.Time) error {
-	select {
-	case s.launchSlots <- struct{}{}:
-		defer func() { <-s.launchSlots }()
-	case <-ctx.Done():
+	for waiting := true; waiting; {
+		select {
+		case s.launchSlots <- struct{}{}:
+			defer func() { <-s.launchSlots }()
+			waiting = false
+		case <-ctx.Done():
+			waiting = false
+		case <-time.After(pausedClaimInterval):
+			if err := s.admitLaunch(ctx, run); errors.Is(err, errPausedBeforeLaunch) {
+				return releaseRefusedRun(ctx, store, run, err, now)
+			}
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, "Scheduler stopped before launch", now)
 		return errors.Join(err, releaseErr)
 	}
 	return s.dispatch(ctx, store, run, now)
+}
+
+// admitLaunch refuses a scheduled run whose automation was paused after the claim.
+func (s *Service) admitLaunch(ctx context.Context, run domain.AutomationRun) error {
+	if run.Manual {
+		return nil
+	}
+	definition, err := s.definition(ctx, run.AutomationID)
+	if err == nil && !definition.Enabled {
+		err = errPausedBeforeLaunch
+	}
+	return err
+}
+
+// releaseRefusedRun returns a run to pending. A pause is not reported as an error.
+func releaseRefusedRun(ctx context.Context, store schedulerStore, run domain.AutomationRun, refusal error, now time.Time) error {
+	_, err := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(refusal), now)
+	if errors.Is(refusal, errPausedBeforeLaunch) {
+		return err
+	}
+	return errors.Join(refusal, err)
 }
 
 // markLaunching counts attempts, because a released run can be claimed again
@@ -205,8 +238,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		return errors.Join(err, releaseErr)
 	}
 	if !definition.Enabled && !run.Manual {
-		_, err := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, "Paused before launch", now)
-		return err
+		return releaseRefusedRun(ctx, store, run, errPausedBeforeLaunch, now)
 	}
 	launchCtx, timedOut, release := ports.NewSpawnRequestContext(ctx, launchBudget)
 	defer release()
@@ -215,6 +247,9 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		prompt = run.Prompt
 	}
 	if id, ok := s.lastRunSession(launchCtx, store, definition); ok {
+		if err := s.admitLaunch(ctx, run); err != nil {
+			return releaseRefusedRun(ctx, store, run, err, now)
+		}
 		if err := s.spawner.SendAutomationPrompt(launchCtx, id, prompt, string(run.ID), definition.DisplayName, definition.OwnerID); err != nil {
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 			return errors.Join(err, markErr)
@@ -238,9 +273,13 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		EffortOverride: definition.Model != "" || definition.Effort != "",
 		Prompt:         prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,
 		AutomationID: definition.ID, ManualStart: run.Manual,
+		Admit:               func(ctx context.Context) error { return s.admitLaunch(ctx, run) },
 		AutomationOwnerID:   definition.OwnerID,
 		AutomationOwnerName: definition.OwnerName,
 	})
+	if errors.Is(spawnErr, errPausedBeforeLaunch) {
+		return releaseRefusedRun(ctx, store, run, spawnErr, now)
+	}
 	if spawnErr != nil {
 		var apiError *apierr.Error
 		if session, ok, lookupErr := store.GetSessionByAutomationRunID(context.WithoutCancel(ctx), run.ID); lookupErr != nil {

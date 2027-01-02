@@ -166,6 +166,31 @@ func TestOrchestratorSpawnStopsWaitingAtItsDeadline(t *testing.T) {
 	}
 }
 
+// Admit must be asked after the wait for the project, not before it.
+func TestOrchestratorSpawnAsksAdmitOnceItHoldsTheProject(t *testing.T) {
+	spawns := 0
+	svc := NewWithDeps(Deps{Manager: &fakeCommander{spawnHook: func(context.Context) { spawns++ }}, Store: newFakeStore()})
+	unlock := svc.lockOrchestratorProject("mer")
+	refused := errors.New("paused")
+	asked, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, Admit: func(context.Context) error {
+			close(asked)
+			return refused
+		}})
+		done <- err
+	}()
+	select {
+	case <-asked:
+		t.Fatal("Admit was asked while another start held the project")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; !errors.Is(err, refused) || spawns != 0 {
+		t.Fatalf("Spawn = %v after %d starts, want the refusal and none", err, spawns)
+	}
+}
+
 func (*receivingCommander) CancelReceive(context.Context, string) error { return nil }
 
 func (*receivingCommander) ConfirmReceive(_ context.Context, t domain.SessionTransfer, rec domain.SessionRecord, effects []sessionmanager.ReceiveEffect) (bool, []string, error) {

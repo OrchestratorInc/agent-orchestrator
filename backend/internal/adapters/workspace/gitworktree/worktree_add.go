@@ -61,7 +61,8 @@ func runWorktreeAdd(ctx context.Context, cmd *exec.Cmd, path string) ([]byte, er
 }
 
 // checkoutWritten reports whether git has filled the new worktree at path. A
-// new worktree has no index until its checkout has written every file.
+// new worktree has no index until its checkout has written every file. A lock on
+// that index says nothing here: a hook that stages files takes one too.
 func checkoutWritten(path string) bool {
 	link, err := os.ReadFile(filepath.Join(path, ".git"))
 	if err != nil {
@@ -74,9 +75,6 @@ func checkoutWritten(path string) bool {
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(path, gitDir)
 	}
-	if _, err := os.Stat(filepath.Join(gitDir, "index")); err != nil {
-		return false
-	}
-	_, err = os.Stat(filepath.Join(gitDir, "index.lock"))
-	return os.IsNotExist(err)
+	_, err = os.Stat(filepath.Join(gitDir, "index"))
+	return err == nil
 }

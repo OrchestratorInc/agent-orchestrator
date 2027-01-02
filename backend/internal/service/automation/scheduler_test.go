@@ -3,6 +3,7 @@ package automation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -187,9 +188,16 @@ type recordingSpawner struct {
 	killFreed      bool
 	spawnErr       error
 	leaveSeedOnErr bool
+	onWait         func()
 }
 
-func (s *recordingSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+func (s *recordingSpawner) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if s.onWait != nil {
+		s.onWait()
+		if err := cfg.Admit(ctx); err != nil {
+			return domain.Session{}, 0, 0, err
+		}
+	}
 	s.calls = append(s.calls, cfg)
 	id := domain.SessionID("scheduled-session-" + string(rune('1'+len(s.calls)-1)))
 	if s.spawnErr != nil {
@@ -219,6 +227,9 @@ func (s *recordingSpawner) RequestAutomationKill(_ context.Context, id domain.Se
 
 func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.SessionID, _ string) error {
 	s.resumed = append(s.resumed, id)
+	if s.onWait != nil {
+		s.onWait()
+	}
 	return nil
 }
 
@@ -348,6 +359,66 @@ func TestPauseAfterClaimStopsScheduledLaunch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A pause that lands while a launch resumes its chat or waits for the project
+// still stops a scheduled run, but not a Run now.
+func TestPauseDuringLaunchWaitStopsScheduledRun(t *testing.T) {
+	now := time.Date(2026, time.August, 25, 12, 0, 0, 0, time.UTC)
+	for _, resumes := range []bool{false, true} {
+		for _, manual := range []bool{false, true} {
+			t.Run(fmt.Sprintf("resumes=%v/manual=%v", resumes, manual), func(t *testing.T) {
+				store := continuedRunStore(now, domain.SessionRecord{ID: "session-1", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Activity: domain.Activity{State: domain.ActivityExited}})
+				definition := store.automations["automation-1"]
+				definition.ContinueSession = resumes
+				store.automations["automation-1"] = definition
+				run := store.runs["run-2"]
+				run.Manual = manual
+				store.runs["run-2"] = run
+				spawner := &recordingSpawner{store: store, onWait: func() {
+					definition.Enabled = false
+					store.automations["automation-1"] = definition
+				}}
+				svc := New(Deps{Store: store, Spawner: spawner})
+
+				if err := svc.Tick(context.Background(), now); err != nil {
+					t.Fatal(err)
+				}
+				want := domain.AutomationRunPending
+				if manual {
+					want = domain.AutomationRunRunning
+				}
+				if got := store.runs["run-2"].Status; got != want {
+					t.Fatalf("run = %s, want %s", got, want)
+				}
+				if launched := len(spawner.calls)+len(spawner.sent) > 0; launched != manual {
+					t.Fatalf("launched = %v, want %v", launched, manual)
+				}
+			})
+		}
+	}
+}
+
+// With every slot taken, a paused run must return to pending on its own, or
+// Run now keeps reporting a run in progress.
+func TestPausedRunLeavesTheWaitForALaunchSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now().UTC()
+		store := newSchedulerStore()
+		store.automations["a"] = domain.Automation{ID: "a", ProjectID: "p", Enabled: true, NextRunAt: now.Add(24 * time.Hour)}
+		store.runs["r"] = domain.AutomationRun{ID: "r", AutomationID: "a", ScheduledFor: now, Status: domain.AutomationRunPending}
+		spawner := &recordingSpawner{store: store}
+		svc := New(Deps{Store: pauseAfterClaimStore{store}, Spawner: spawner})
+		for range maxConcurrentLaunches {
+			svc.launchSlots <- struct{}{}
+		}
+		if err := svc.Tick(t.Context(), now); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.runs["r"].Status; got != domain.AutomationRunPending || len(spawner.calls) != 0 {
+			t.Fatalf("run = %s after %d launches, want pending and none", got, len(spawner.calls))
+		}
+	})
 }
 
 // Catch-up dispatches the newest due occurrence without replaying stale work.
