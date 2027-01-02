@@ -110,6 +110,16 @@ ao doctor --json
 	</Accordion>
 </Accordions>
 
+### GitHub API rate limit after only a few PRs
+
+Orchestrator checks PRs, CI results and reviews in the background. [GitHub's API rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) apply to those requests too. Chat's **Usage limit reached** refers to your agent's account.
+
+**Keep working locally** while Orchestrator waits to retry PR updates. Avoid repeated refreshes. For current checks and reviews before merging, choose **Open on GitHub** in the PR tab.
+
+A later `gh api rate_limit` reading shows the CLI account's primary limits at that time. Even with requests left, you can't rule out a secondary limit on a burst of requests. The local daemon tries `AO_GITHUB_TOKEN`, then `GITHUB_TOKEN`, then `gh`, so accounts can differ.
+
+If it recurs, report the exact warning, where it appeared, your last action, time and time zone, app and OS versions, and how many projects and sessions were open. Omit tokens and private details.
+
 ## Browser preview
 
 A failed external link preview shows the plain link. Orchestrator waits briefly before trying that same URL again; previews for other URLs still load.
