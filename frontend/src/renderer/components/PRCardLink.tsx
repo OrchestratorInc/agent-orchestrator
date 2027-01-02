@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ExternalLinkProps } from "@aoagents/product-ui";
+import { isModifiedLinkClick } from "../lib/external-link-policy";
 import type { UiControl } from "../lib/ui-usage-registry";
 import { AppLink } from "./AppLink";
 import { ProductExternalLink } from "./ProductExternalLink";
@@ -23,7 +24,7 @@ export function SessionCardLink(props: ExternalLinkProps) {
 			onClick={(event) => {
 				event.stopPropagation();
 				// A modified click still goes to the browser, as on any other link.
-				if (event.metaKey || event.ctrlKey || event.altKey) return;
+				if (isModifiedLinkClick(event)) return;
 				event.preventDefault();
 				open(props.section);
 			}}

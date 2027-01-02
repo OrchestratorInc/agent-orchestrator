@@ -3,7 +3,7 @@ import { use, createContext, useContext, useEffect, useImperativeHandle, useRef,
 import { Copy, ExternalLink, FileText, } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../lib/bridge";
-import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
+import { isModifiedLinkClick, isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { useLinkPreview } from "../hooks/useLinkPreview";
 import { ChatPROwners } from "../hooks/usePullRequestPreview";
 import { canonicalPRUrl } from "../lib/pr-display";
@@ -79,7 +79,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 				}
 				if (!browserLink) return;
 				event.preventDefault();
-				if (openBrowser && (inAppOnly || !webLink || (!event.ctrlKey && !event.metaKey && !event.altKey))) openBrowser(href);
+				if (openBrowser && (inAppOnly || !webLink || !isModifiedLinkClick(event))) openBrowser(href);
 				else if (!inAppOnly) void openLinkInSystemBrowser(href);
 			}}
 			onAuxClick={(event) => {

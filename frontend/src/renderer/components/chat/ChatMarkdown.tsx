@@ -80,6 +80,7 @@ import { artifactLink, artifactLinkForPath, artifactLinkForTarget, hasArtifactDi
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
+	isModifiedLinkClick,
 	isPotentialWorkspaceFileLink,
 	isWebLink,
 	openLinkInSystemBrowser,
@@ -1093,7 +1094,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				}
 				// A PR a local session owns opens in its PR view; a modified click,
 				// or a PR no session owns, opens like any other link.
-				if (pullRequest && !pullRequestPage && href && openPullRequest && !event.metaKey && !event.ctrlKey && !event.altKey && openPullRequest(href)) {
+				if (pullRequest && !pullRequestPage && href && openPullRequest && !isModifiedLinkClick(event) && openPullRequest(href)) {
 					event.preventDefault();
 					return;
 				}
@@ -1536,9 +1537,6 @@ const COMPONENTS: Components = {
 		<summary {...props} className="text-muted-foreground transition-colors hover:text-foreground">{children}</summary>
 	),
 
-	// Match terminal links: a plain HTTP(S) click uses the session's AO Browser;
-	// Cmd/Ctrl- or Option/Alt-click and non-web schemes use the system browser,
-	// and right-click offers the system browser and copying the address.
 	a: MarkdownLink,
 
 	img: MarkdownImage,
