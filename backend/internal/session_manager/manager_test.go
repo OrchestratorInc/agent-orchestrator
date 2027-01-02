@@ -2278,6 +2278,146 @@ func TestSpawn_OrchestratorPermissionCeiling(t *testing.T) {
 	}
 }
 
+func TestSpawn_ReviewPermissionPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		projectPerm domain.PermissionMode
+		parentPerm  domain.PermissionMode
+		withParent  bool
+		harness     domain.AgentHarness
+		requested   domain.PermissionMode
+		wantError   bool
+		wantActive  domain.PermissionMode
+	}{
+		{
+			name:        "orchestrator review clamps to project default ceiling",
+			projectPerm: domain.PermissionModeDefault,
+			parentPerm:  domain.PermissionModeBypassPermissions,
+			withParent:  true,
+			wantActive:  domain.PermissionModeDefault,
+		},
+		{
+			name:        "orchestrator review clamps to project accept-edits ceiling",
+			projectPerm: domain.PermissionModeAcceptEdits,
+			parentPerm:  domain.PermissionModeBypassPermissions,
+			withParent:  true,
+			wantActive:  domain.PermissionModeAcceptEdits,
+		},
+		{
+			name:        "plain shell review clamps to project default ceiling",
+			projectPerm: domain.PermissionModeDefault,
+			wantActive:  domain.PermissionModeDefault,
+		},
+		{
+			name:        "plain shell review clamps to project accept-edits ceiling",
+			projectPerm: domain.PermissionModeAcceptEdits,
+			wantActive:  domain.PermissionModeAcceptEdits,
+		},
+		{
+			name:        "saved bypass setting does not reach plain shell review",
+			projectPerm: domain.PermissionModeBypassPermissions,
+			wantActive:  domain.PermissionModeAuto,
+		},
+		{
+			name:        "saved bypass setting does not reach orchestrator review",
+			projectPerm: domain.PermissionModeBypassPermissions,
+			parentPerm:  domain.PermissionModeBypassPermissions,
+			withParent:  true,
+			wantActive:  domain.PermissionModeAuto,
+		},
+		{
+			name:       "explicit permission with review is rejected",
+			requested:  domain.PermissionModeAuto,
+			withParent: true,
+			wantError:  true,
+		},
+		{
+			name:      "unreal harness cannot run reviews",
+			harness:   domain.HarnessUnreal,
+			wantError: true,
+		},
+		{
+			name:      "amp harness cannot run reviews",
+			harness:   domain.HarnessAmp,
+			wantError: true,
+		},
+		{
+			name:      "pi harness cannot run reviews",
+			harness:   domain.HarnessPi,
+			wantError: true,
+		},
+		{
+			name:      "prime-agent harness cannot run reviews",
+			harness:   domain.HarnessPrimeAgent,
+			wantError: true,
+		},
+		{
+			name:      "tau harness cannot run reviews",
+			harness:   domain.HarnessTau,
+			wantError: true,
+		},
+		{
+			name:      "freebuff harness cannot run reviews",
+			harness:   domain.HarnessFreebuff,
+			wantError: true,
+		},
+		{
+			name:      "perplexity harness cannot run reviews",
+			harness:   domain.HarnessPerplexity,
+			wantError: true,
+		},
+		{
+			name:      "opencode harness cannot run reviews",
+			harness:   domain.HarnessOpenCode,
+			wantError: true,
+		},
+		{
+			name:      "opencode-v2 harness cannot run reviews",
+			harness:   domain.HarnessOpenCodeV2,
+			wantError: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			project := st.projects["mer"]
+			project.Config.Worker.AgentConfig.Permissions = tc.projectPerm
+			st.projects["mer"] = project
+			parentID := domain.SessionID("")
+			if tc.withParent {
+				parentID = "mer-0"
+				st.sessions[parentID] = domain.SessionRecord{ID: parentID, ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode}
+				st.conversations[parentID] = domain.ConversationRecord{
+					SessionID: parentID, Settings: domain.ConversationSettings{ApprovalMode: tc.parentPerm},
+				}
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: parentID,
+				Harness: tc.harness, Review: true,
+				AgentConfig: ports.AgentConfig{Permissions: tc.requested},
+			})
+			if tc.wantError {
+				wantErr := ErrReviewHarnessUnsupported
+				if tc.requested != "" {
+					wantErr = ErrSpawnPermissionExceedsPolicy
+				}
+				if !errors.Is(err, wantErr) {
+					t.Fatalf("spawn error = %v, want %v", err, wantErr)
+				}
+				if rt.created != 0 {
+					t.Fatal("runtime was created for rejected review spawn")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("review spawn failed: %v", err)
+			}
+			if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(tc.wantActive) {
+				t.Fatalf("review permission environment = %q, want %q", got, tc.wantActive)
+			}
+		})
+	}
+}
+
 func TestSpawn_OrchestratorPermissionCeilingUsesParentSessionWithoutChat(t *testing.T) {
 	m, st, rt, _ := newManager()
 	st.sessions["mer-0"] = domain.SessionRecord{

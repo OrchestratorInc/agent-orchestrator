@@ -15375,9 +15375,11 @@ export interface components {
             branch?: string;
             browserTemporary?: boolean;
             clientRequestId?: string;
+            defaultModel?: boolean;
             displayName?: string;
             displayNameExplicit?: boolean;
             effort?: string;
+            effortOverride?: null | boolean;
             fastMode?: boolean;
             folder?: string;
             /** @enum {string} */
@@ -15395,6 +15397,7 @@ export interface components {
             prompt?: string;
             /** @enum {string} */
             requestedOutput?: "artifact";
+            review?: boolean;
             senderSessionId?: string;
             terminateOnPrMerge?: null | boolean;
             /** @enum {string} */

@@ -203,3 +203,46 @@ func TestSavedModelDefaultUsesTheRoleHarness(t *testing.T) {
 		t.Fatalf("got model %q harness %q; want the role's default, with the harness left to Spawn", got.AgentConfig.Model, got.Harness)
 	}
 }
+
+func TestSavedModelDefaultAppliesWhenDefaultModelRequested(t *testing.T) {
+	ctx := context.Background()
+	project := domain.ProjectConfig{
+		Worker: domain.RoleOverride{
+			Harness: domain.HarnessCodex,
+			AgentConfig: domain.AgentConfig{
+				Model:  "gpt-5.6-sol",
+				Effort: "low",
+				Mode:   "ultra",
+			},
+		},
+	}
+
+	m := savedDefaultsManager(savedDefaultsFake{
+		harness: map[domain.AgentHarness]domain.HarnessDefault{
+			domain.HarnessClaudeCode: {DefaultModel: "sonnet", DefaultEffort: "high"},
+		},
+	}, ports.AgentModelInfo{ID: "sonnet"})
+
+	cfg := ports.SpawnConfig{
+		ProjectID:   "p",
+		Kind:        domain.KindWorker,
+		Harness:     domain.HarnessClaudeCode,
+		Review:      true,
+		AgentConfig: ports.AgentConfig{DefaultModel: true},
+	}
+	got := m.withSavedModelDefault(ctx, cfg, project)
+	if got.AgentConfig.Model != "sonnet" || got.AgentConfig.Effort != "high" || !got.ModelFromSettings || !got.EffortFromSettings {
+		t.Fatalf("withSavedModelDefault = %+v, want sonnet/high from settings", got)
+	}
+	applied := applySpawnAgentConfig(effectiveAgentConfig(got.Harness, got.Kind, project), got.AgentConfig)
+	if applied.Model != "sonnet" || applied.Effort != "high" || applied.Mode != "" || applied.DefaultModel {
+		t.Fatalf("applied = %+v, want sonnet/high with cleared worker mode", applied)
+	}
+
+	none := savedDefaultsManager(savedDefaultsFake{})
+	gotNone := none.withSavedModelDefault(ctx, cfg, project)
+	appliedNone := applySpawnAgentConfig(effectiveAgentConfig(gotNone.Harness, gotNone.Kind, project), gotNone.AgentConfig)
+	if appliedNone.Model != "" || appliedNone.Mode != "" || !appliedNone.DefaultModel {
+		t.Fatalf("applied without saved default = %+v, want empty model/mode and DefaultModel=true", appliedNone)
+	}
+}

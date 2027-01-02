@@ -2390,6 +2390,31 @@ func TestSessionsAPI_SpawnPassesEffortToService(t *testing.T) {
 	if svc.lastSpawn.EffortOverride {
 		t.Fatal("service EffortOverride = true for omitted effort, want false")
 	}
+
+	// An explicit effortOverride: false marks request-carried effort as inherited.
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions",
+		`{"kind":"worker","harness":"codex","prompt":"fix","displayName":"third","model":"sonnet","effort":"high","effortOverride":false}`)
+	if status != http.StatusCreated {
+		t.Fatalf("POST session = %d, want 201; body=%s", status, body)
+	}
+	if svc.lastSpawn.EffortOverride || !svc.lastSpawn.EffortInherited {
+		t.Fatalf("service EffortOverride=%v EffortInherited=%v, want false/true", svc.lastSpawn.EffortOverride, svc.lastSpawn.EffortInherited)
+	}
+
+	// Review spawn forwards review and defaultModel; approvalMode is rejected.
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions",
+		`{"kind":"worker","harness":"claude-code","prompt":"review","displayName":"rev","review":true,"defaultModel":true}`)
+	if status != http.StatusCreated {
+		t.Fatalf("POST review session = %d, want 201; body=%s", status, body)
+	}
+	if !svc.lastSpawn.Review || !svc.lastSpawn.AgentConfig.DefaultModel {
+		t.Fatalf("lastSpawn = %+v, want Review=true DefaultModel=true", svc.lastSpawn)
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions",
+		`{"kind":"worker","harness":"codex","prompt":"review","displayName":"rev2","review":true,"approvalMode":"bypass-permissions"}`)
+	if status != http.StatusBadRequest || !strings.Contains(string(body), "REVIEW_PERMISSION_FORBIDDEN") {
+		t.Fatalf("POST review with approvalMode = %d %s, want 400 REVIEW_PERMISSION_FORBIDDEN", status, body)
+	}
 }
 
 func TestSessionsAPI_SpawnPassesParentSessionToService(t *testing.T) {

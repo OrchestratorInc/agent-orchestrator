@@ -35,7 +35,7 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 		return cfg
 	}
 	base := effectiveAgentConfig(harness, cfg.Kind, project)
-	if base.Model != "" || base.DefaultModel || base.Mode != "" {
+	if !cfg.AgentConfig.DefaultModel && (base.Model != "" || base.DefaultModel || base.Mode != "") {
 		return cfg
 	}
 	// Each field falls through on its own: a standalone default that names
@@ -56,7 +56,11 @@ func (m *Manager) withSavedModelDefault(ctx context.Context, cfg ports.SpawnConf
 		cfg.AgentConfig.Model = model
 		cfg.ModelFromSettings = true
 	}
-	if effort != "" && !cfg.EffortOverride && strings.TrimSpace(cfg.AgentConfig.Effort) == "" && base.Effort == "" {
+	baseEffort := base.Effort
+	if cfg.AgentConfig.DefaultModel {
+		baseEffort = ""
+	}
+	if effort != "" && !cfg.EffortOverride && strings.TrimSpace(cfg.AgentConfig.Effort) == "" && baseEffort == "" {
 		cfg.AgentConfig.Effort = effort
 		cfg.EffortFromSettings = true
 	}

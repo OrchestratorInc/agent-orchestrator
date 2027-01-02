@@ -951,6 +951,8 @@ type SpawnSessionRequest struct {
 	Mode domain.SessionMode `json:"mode,omitempty" enum:"chat,tui"`
 	// ApprovalMode overrides the project/default policy for this spawn.
 	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	// Review marks a PR review worker whose permission mode is fixed by AO.
+	Review bool `json:"review,omitempty"`
 	// Prompt is the opening message. A subagent started without one, from outside
 	// any session, is a chat the user opens in a tab beside its parent session.
 	Prompt string `json:"prompt,omitempty" maxLength:"102400"`
@@ -958,8 +960,12 @@ type SpawnSessionRequest struct {
 	// keeps the resolved project/role default. The daemon validates that the
 	// selected harness can honor the model before launching.
 	Model string `json:"model,omitempty" maxLength:"256"`
+	// DefaultModel clears inherited project/role model so the agent uses its own default.
+	DefaultModel bool `json:"defaultModel,omitempty"`
 	// Effort is the optional reasoning level for the selected model.
 	Effort string `json:"effort,omitempty" maxLength:"32"`
+	// EffortOverride preserves whether effort was explicitly supplied by the caller.
+	EffortOverride *bool `json:"effortOverride,omitempty"`
 	// AccountID is the subscription account the agent starts on. Empty uses the
 	// provider's default account.
 	AccountID string `json:"accountId,omitempty" maxLength:"128"`
