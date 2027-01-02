@@ -22,6 +22,15 @@ const codeRabbitBody = [
 ].join("\n");
 
 describe("PRMarkdown", () => {
+	it("keeps web links and images usable regardless of scheme case", () => {
+		const body = "[Guide](HTTPS://example.com/Guide?Page=One#Intro) ![Diagram](HtTp://example.com/Diagram.png)";
+		render(<PRMarkdown body={body} />);
+
+		expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute("href", "https://example.com/Guide?Page=One#Intro");
+		fireEvent.click(screen.getByRole("button", { name: "Open image: Diagram" }));
+		expect(screen.getByRole("img", { name: "Diagram" })).toHaveAttribute("src", "http://example.com/Diagram.png");
+	});
+
 	it("reads a bot's HTML as text and images, never as literal tags", () => {
 		const { container } = render(<PRMarkdown body={codeRabbitBody} />);
 		const text = container.textContent ?? "";

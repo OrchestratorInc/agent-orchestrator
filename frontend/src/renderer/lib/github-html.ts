@@ -21,6 +21,19 @@ const schema = {
 	protocols: { ...defaultSchema.protocols, href: [...(defaultSchema.protocols?.href ?? []), "ao"] },
 };
 
+function rehypeNormalizeWebSchemes() {
+	return function walk(parent: Root | Element) {
+		for (const node of parent.children) {
+			if (node.type !== "element") continue;
+			const key = node.tagName === "a" ? "href" : node.tagName === "img" ? "src" : undefined;
+			if (key && typeof node.properties[key] === "string") {
+				node.properties[key] = node.properties[key].replace(/^https?:/i, (scheme) => scheme.toLowerCase());
+			}
+			walk(node);
+		}
+	};
+}
+
 export function isReviewAsset(src: unknown): src is string {
 	return typeof src === "string" && /^https:\/\/storage\.googleapis\.com\/coderabbit_public_assets\/(?:[\w-]+\/)*[\w-]+\.(?:svg|gif|png)$/.test(src);
 }
@@ -86,7 +99,7 @@ function prepareComment(theme: string) {
 
 export function commentPlugins(theme: string, prUrl?: string, emoji?: Record<string, string>): Options["rehypePlugins"] {
 	// Headings get their ids before sanitizing, which prefixes every id as GitHub does.
-	return [rehypeRaw, rehypeSlug, [rehypeSanitize, {
+	return [rehypeRaw, rehypeNormalizeWebSchemes, rehypeSlug, [rehypeSanitize, {
 		...schema,
 		tagNames: [...(schema.tagNames ?? []), "picture", "source", "video"],
 		attributes: { ...schema.attributes, img: ["src", "alt", "width", "height"], source: ["media", "src", "srcSet"], video: ["src"] },
@@ -94,7 +107,7 @@ export function commentPlugins(theme: string, prUrl?: string, emoji?: Record<str
 }
 
 /** For chat, which never loads remote images: an `<img>` keeps no attributes. */
-export const GITHUB_HTML_REHYPE_NO_IMAGES: Options["rehypePlugins"] = [rehypeRaw, [rehypeSanitize, {
+export const GITHUB_HTML_REHYPE_NO_IMAGES: Options["rehypePlugins"] = [rehypeRaw, rehypeNormalizeWebSchemes, [rehypeSanitize, {
 	...schema,
 	attributes: { ...schema.attributes, img: [], code: [["className", /^language-./, "math-inline", "math-display"]] },
 }]];
