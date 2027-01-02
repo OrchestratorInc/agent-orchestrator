@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agyusage"
 )
 
 func TestClaudeLimitsAutoResumeResetUsesOnlyUnambiguousRollingWindows(t *testing.T) {
@@ -451,13 +452,13 @@ func TestUsageDropsMalformedResetsWithoutLosingSiblings(t *testing.T) {
 	now := time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
 	for _, raw := range []string{`"tomorrow"`, `"2026-02-31T02:03:04Z"`, `"2026-08-03T10:00:00+24:00"`, `123`, `""`} {
 		t.Run("agy/"+raw, func(t *testing.T) {
-			var data agyUsageData
+			var data agyusage.Data
 			if err := json.Unmarshal([]byte(`{"groups":[{"buckets":[
 				{"id":"bad","remaining_fraction":1,"reset_time":`+raw+`},
 				{"id":"good","remaining_fraction":0.5,"reset_time":null}]}]}`), &data); err != nil {
 				t.Fatal(err)
 			}
-			got := data.limits(now)
+			got := agyLimits(data, now)
 			if !got.Incomplete || len(got.Windows) != 1 || got.Windows[0].ID != "good" || got.Windows[0].UsedPercent != 50 || got.Windows[0].ResetsAt != nil {
 				t.Fatalf("limits = %+v", got)
 			}

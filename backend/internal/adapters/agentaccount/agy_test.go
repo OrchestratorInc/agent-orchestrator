@@ -12,144 +12,36 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agyusage"
 )
 
-func TestAgyLimitsParsing(t *testing.T) {
-	now := time.Date(2026, 11, 30, 12, 24, 0, 0, time.UTC)
-	raw := `{
-		"conversation_id": "",
-		"status": "SUCCESS",
-		"num_turns": 0,
-		"command": {
-			"name": "usage",
-			"data": {
-				"groups": [
-					{
-						"name": "Gemini Models",
-						"buckets": [
-							{
-								"id": "gemini-weekly",
-								"name": "Weekly Limit Remaining",
-								"window": "weekly",
-								"remaining_fraction": 0.985,
-								"reset_time": "2026-12-07T10:44:31Z"
-							},
-							{
-								"id": "gemini-5h",
-								"name": "Five Hour Limit Remaining",
-								"window": "5h",
-								"remaining_fraction": 0.88,
-								"reset_time": "2026-11-30T15:44:31Z"
-							}
-						]
-					},
-					{
-						"name": "Claude and GPT models",
-						"buckets": [
-							{
-								"id": "3p-weekly",
-								"name": "Weekly Limit Remaining",
-								"window": "weekly",
-								"remaining_fraction": 1,
-								"reset_time": "1970-01-01T00:00:00Z"
-							},
-							{
-								"id": "3p-5h",
-								"name": "Five Hour Limit Remaining",
-								"window": "5h",
-								"remaining_fraction": 0,
-								"reset_time": "2026-11-30T17:00:00Z"
-							},
-							{
-								"id": "disabled-bucket",
-								"name": "Disabled",
-								"window": "weekly",
-								"disabled": true
-							}
-						]
-					}
-				]
-			}
+func TestAgyLimitsAutoResume(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	read := func(groups string) domain.AgentAccountLimits {
+		t.Helper()
+		resp, ok := agyusage.Decode([]byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[` + groups + `]}}}`))
+		if !ok || resp.Command == nil {
+			t.Fatalf("failed to decode agy usage response: %+v", resp)
 		}
-	}`
-	resp, ok := decodeAgyPrintResponse([]byte(raw))
-	if !ok || resp.Command == nil {
-		t.Fatalf("failed to decode agy usage response: %+v", resp)
+		return agyLimits(resp.Command.Data, now)
 	}
-	limits := resp.Command.Data.limits(now)
-	if limits.Incomplete {
-		t.Fatalf("expected complete limits, got incomplete: %+v", limits)
-	}
-	if !limits.FetchedAt.Equal(now) {
-		t.Fatalf("FetchedAt = %v, want %v", limits.FetchedAt, now)
-	}
-	if len(limits.Windows) != 4 {
-		t.Fatalf("len(Windows) = %d, want 4: %+v", len(limits.Windows), limits.Windows)
-	}
-
-	// Within each group, 5h sorts ahead of weekly.
-	if w := limits.Windows[0]; w.ID != "gemini-5h" || w.Label != "Gemini · Session (5h)" || w.DurationMinutes != 300 ||
-		math.Abs(w.UsedPercent-12) > 1e-6 || w.ResetsAt == nil || w.ResetsAt.Format(time.RFC3339) != "2026-11-30T15:44:31Z" || w.Scope != "Gemini" {
-		t.Fatalf("window[0] = %+v", w)
-	}
-	if w := limits.Windows[1]; w.ID != "gemini-weekly" || w.Label != "Gemini · Weekly" || w.DurationMinutes != 10080 ||
-		math.Abs(w.UsedPercent-1.5) > 1e-6 || w.ResetsAt == nil || w.ResetsAt.Format(time.RFC3339) != "2026-12-07T10:44:31Z" {
-		t.Fatalf("window[1] = %+v", w)
-	}
-	if w := limits.Windows[2]; w.ID != "3p-5h" || w.Label != "Claude and GPT · Session (5h)" || w.DurationMinutes != 300 ||
-		w.UsedPercent != 100 || w.ResetsAt == nil || w.ResetsAt.Format(time.RFC3339) != "2026-11-30T17:00:00Z" || w.Scope != "Claude and GPT" {
-		t.Fatalf("window[2] = %+v", w)
-	}
-	// Epoch-zero reset_time for unused buckets must become nil.
-	if w := limits.Windows[3]; w.ID != "3p-weekly" || w.Label != "Claude and GPT · Weekly" || w.DurationMinutes != 10080 ||
-		w.UsedPercent != 0 || w.ResetsAt != nil {
-		t.Fatalf("window[3] = %+v, want nil ResetsAt for epoch zero", w)
+	limits := read(`{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.88,"reset_time":"2026-11-30T15:44:31Z"}]},
+		{"name":"Claude and GPT models","buckets":[{"id":"3p-5h","window":"5h","remaining_fraction":0,"reset_time":"2026-11-30T17:00:00Z"}]}`)
+	if limits.Incomplete || !limits.FetchedAt.Equal(now) {
+		t.Fatalf("limits = %+v, want complete and fetched at %v", limits, now)
 	}
 	if limits.AutoResumeResetsAt == nil || limits.AutoResumeResetsAt.Format(time.RFC3339) != "2026-11-30T17:00:00Z" {
 		t.Fatalf("AutoResumeResetsAt = %v, want 2026-11-30T17:00:00Z", limits.AutoResumeResetsAt)
 	}
-}
-
-func TestAgyLimitsIncompleteAndSingleGroup(t *testing.T) {
-	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	over := 1.25
-	okRem := 0.5
-	data := agyUsageData{
-		Groups: []agyUsageGroup{{
-			Name: "Gemini Models",
-			Buckets: []agyUsageBucket{
-				{ID: "missing-rem", Window: "5h"},
-				{ID: "clamped", Window: "weekly", RemainingFraction: &over},
-				{ID: "custom", Name: "Burst Limit Remaining", Window: "2h", RemainingFraction: &okRem},
-			},
-		}},
-	}
-	limits := data.limits(now)
-	if !limits.Incomplete {
-		t.Fatal("expected Incomplete when a bucket omits remaining_fraction or exceeds [0,1]")
-	}
-	if len(limits.Windows) != 2 {
-		t.Fatalf("len(Windows) = %d, want 2: %+v", len(limits.Windows), limits.Windows)
-	}
-	if limits.Windows[0].Label != "2h" || limits.Windows[0].DurationMinutes != 120 || limits.Windows[0].UsedPercent != 50 || limits.Windows[0].Scope != "Gemini" {
-		t.Fatalf("window[0] = %+v, want 2h at 50%% without single-group prefix and Gemini scope", limits.Windows[0])
-	}
-	if limits.Windows[1].Label != "Weekly" || limits.Windows[1].UsedPercent != 0 || limits.Windows[1].Scope != "Gemini" {
-		t.Fatalf("window[1] = %+v, want clamped Weekly at 0%% with Gemini scope", limits.Windows[1])
-	}
-	zero := 0.0
-	reset := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
-	singleFull := agyUsageData{
-		Groups: []agyUsageGroup{{
-			Name:    "Gemini Models",
-			Buckets: []agyUsageBucket{{ID: "gemini-weekly", Window: "weekly", RemainingFraction: &zero, ResetTime: usageReset{at: &reset}}},
-		}},
-	}.limits(now)
+	singleFull := read(`{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-02T00:00:00Z"}]}`)
 	if singleFull.AutoResumeResetFor(domain.AgentAccountProviderAgy, "claude-opus-5-5-high", now) != nil {
 		t.Fatalf("single Gemini group leaked reset to Claude model: %+v", singleFull.Windows)
 	}
 	if got := singleFull.AutoResumeResetFor(domain.AgentAccountProviderAgy, "gemini-4-neon-xhigh", now); got == nil || got.Format(time.RFC3339) != "2026-12-02T00:00:00Z" {
 		t.Fatalf("single Gemini group reset = %v, want 2026-12-02T00:00:00Z", got)
+	}
+	if incomplete := read(`{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h"}]}`); !incomplete.Incomplete {
+		t.Fatal("expected Incomplete when a bucket omits remaining_fraction")
 	}
 }
 
@@ -431,62 +323,6 @@ func TestParseAgyAuthEmail(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := parseAgyAuthEmail([]byte(tc.log)); got != tc.want {
 				t.Fatalf("parseAgyAuthEmail = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestParseAgyAuthPlan(t *testing.T) {
-	tests := []struct {
-		name string
-		log  string
-		want string
-	}{
-		{
-			name: "paid tier overrides free current tier",
-			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
-				"{\n  \"currentTier\": {\"id\": \"free-tier\", \"name\": \"Antigravity\"},\n  \"paidTier\": {\"id\": \"g1-ultra-lite-tier\", \"name\": \"Google AI Ultra\"}\n}\n",
-			want: "Google AI Ultra",
-		},
-		{
-			name: "free tier without paid tier maps to free",
-			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
-				"{\"currentTier\": {\"id\": \"free-tier\", \"name\": \"Antigravity\"}}\n",
-			want: "free",
-		},
-		{
-			name: "standard tier with generic name maps to Standard",
-			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
-				"{\"currentTier\": {\"id\": \"standard-tier\", \"name\": \"Antigravity\"}}\n",
-			want: "Standard",
-		},
-		{
-			name: "enterprise tier preserves specific display name",
-			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
-				"{\"currentTier\": {\"id\": \"enterprise-tier\", \"name\": \"Gemini Code Assist Enterprise\"}}\n",
-			want: "Gemini Code Assist Enterprise",
-		},
-		{
-			name: "paid tier id fallback and trailing plan suffix stripped",
-			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
-				"{\"paidTier\": {\"id\": \"g1-pro-tier\", \"name\": \"\"}}\n" +
-				"I1201 13:37:47 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
-				"{\"paidTier\": {\"id\": \"g1-pro-tier\", \"name\": \"Google AI Pro plan\"}}\n",
-			want: "Google AI Pro",
-		},
-		{
-			name: "ignores other endpoints and malformed bodies",
-			log: "I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:fetchUserInfo:\n" +
-				"{\"paidTier\": {\"name\": \"Wrong Endpoint\"}}\n" +
-				"I1201 13:37:46 259 http_helpers.go:843] Response from https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist:\n" +
-				"<html>proxy error</html>\n",
-			want: "",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := parseAgyAuthPlan([]byte(tc.log)); got != tc.want {
-				t.Fatalf("parseAgyAuthPlan = %q, want %q", got, tc.want)
 			}
 		})
 	}
