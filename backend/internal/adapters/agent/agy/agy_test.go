@@ -616,3 +616,28 @@ func TestErrorOriginStack(t *testing.T) {
 	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
 	errorstest.RequireOriginStack(t, err, "adapters/agent/agy")
 }
+
+func TestResolveAgyBinaryFindsNativeWindowsInstall(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the native installer path is Windows-specific")
+	}
+	localAppData, pathDir := t.TempDir(), t.TempDir()
+	t.Setenv("LOCALAPPDATA", localAppData)
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("PATH", pathDir)
+	native := filepath.Join(localAppData, "agy", "bin", "agy.exe")
+	onPath := filepath.Join(pathDir, "agy.exe")
+	for _, want := range []string{native, onPath} {
+		if err := os.MkdirAll(filepath.Dir(want), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(want, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ResolveAgyBinary(context.Background())
+		if err != nil || !strings.EqualFold(got, want) {
+			t.Fatalf("ResolveAgyBinary = %q, %v; want %q", got, err, want)
+		}
+	}
+}
