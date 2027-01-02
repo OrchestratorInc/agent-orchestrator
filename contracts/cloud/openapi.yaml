@@ -2584,6 +2584,79 @@ paths:
                 $ref: "#/components/schemas/BrowserSignins"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/sign-ins:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listSavedSignIns
+      tags: [Projects]
+      description: >-
+        The sign-ins the caller saved in the project, by name: websites, apps
+        and command-line tools they signed in to in a session's private window
+        (openSessionSignIn) and chose to save. Every session the caller starts
+        in the project begins with them on its Cloud Desktop, except sessions
+        an issue, a webhook, an automation or a service key starts, and forks.
+        That includes the workers of the caller's own orchestrator, whose tasks
+        the orchestrator writes: such a worker gets them only when the caller
+        started every orchestrator above it, none of those is an exception
+        itself, and nobody else has taken part in it or in any of them.
+        Only the caller's own are listed, and nothing of a sign-in itself is
+        ever returned. The other sign-in operations are offered with
+        saved-sign-ins in the organization's features (Offering.features) and
+        answer 404 SAVED_SIGN_INS_DISABLED without it. This one and the two
+        that delete answer without it too, so that people can always see and
+        remove what they saved; nothing is saved or used then, and sessions
+        is empty.
+      responses:
+        "200":
+          description: The caller's saved sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedSignInList"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteSavedSignIns
+      tags: [Projects]
+      description: >-
+        Delete every sign-in the caller saved in the project, and take them off
+        the caller's running sessions. The sites and tools are not told, so it
+        does not end a copy: signing out there does.
+      responses:
+        "200":
+          description: The list without them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedSignInList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/projects/{projectId}/sign-ins/{savedSignInId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ProjectId"
+      - name: savedSignInId
+        in: path
+        required: true
+        description: The id of a SavedSignIn.
+        schema:
+          type: string
+          format: uuid
+    delete:
+      operationId: deleteSavedSignIn
+      tags: [Projects]
+      description: Delete one sign-in the caller saved, as deleteSavedSignIns does for all of them.
+      responses:
+        "200":
+          description: The list without it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedSignInList"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -7874,6 +7947,240 @@ paths:
                     type: boolean
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listSessionSignIns
+      tags: [Sessions]
+      description: >-
+        The sign-ins of a session with a Cloud Desktop, oldest first: those its
+        agent asked the person who started the session to make, and those that
+        person saved earlier, which the session started with. Only that person
+        gets them; anyone else in the session gets an empty list. A session
+        where nobody may sign in for the agent has none: one an issue, a
+        webhook, an automation or a service key started, a fork, or a worker of
+        such an orchestrator (listSavedSignIns says when a worker counts as the
+        person's). Once somebody else takes part in the session, or in an
+        orchestrator above it, no new sign-in is asked for or made, and the
+        person still gets the earlier ones, with state ended and endedReason
+        somebody_else. SessionLiveState.signInsVersion says when to read it
+        again. While a sign-in is on the session's machine,
+        only that person can open its desktop (403 SIGN_INS_ON_DESKTOP), and
+        anyone else's step in the session first takes the sign-ins off, which
+        can answer 409 SIGN_INS_LEAVING: try again in a moment.
+      responses:
+        "200":
+          description: The session's sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionSignInList"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/open:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: openSessionSignIn
+      tags: [Sessions]
+      description: >-
+        Open the private window for a sign-in the agent asked for (state
+        asked): a second desktop on the session's machine, run by a user of
+        its own, whose screen, keys, clipboard and files the agent's user
+        cannot read. A program the agent installed or built can still read
+        what is typed into it (warning untrusted_program). The answer comes at once with state opening; the window
+        can be watched and used once the state is open. One window is open in
+        a session at a time (409 sign_in_window_open). 409 SESSION_PAUSED when
+        the session is paused, and 409 sign_in_not_allowed once somebody else
+        has taken part in the session or in an orchestrator above it, or while
+        a reviewer works in it. Only the person who started the session may
+        call this and the operations below; anyone
+        else gets 404.
+      responses:
+        "202":
+          description: The sign-in, whose window is opening.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionSignIn"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/link:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: createSignInLink
+      tags: [Sessions]
+      description: >-
+        Make a link to the control plane's own page for this sign-in, which
+        works in any phone or computer browser: there the person signs in to
+        Orchestrator, opens the private window and finishes without the
+        desktop app. Offered with sign-in-links in Offering.features, and 404
+        SAVED_SIGN_INS_DISABLED without it. The link
+        alone opens nothing: only the person who started the session gets
+        past its page, for this one sign-in, once, and before expiresAt.
+        Reading the page, as a link preview does, uses nothing up. A new link
+        replaces an unused one, and once it is used the browser that had the
+        sign-in before loses it. A link can be made while this sign-in's own
+        window is open: that window then goes on in the browser that uses the
+        link. A conflict once the sign-in is over, and refused where the
+        person may not sign in. The window of another sign-in of the session
+        refuses only the use of the link, on the page.
+      responses:
+        "201":
+          description: The link.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInLink"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/finish:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: finishSessionSignIn
+      tags: [Sessions]
+      description: >-
+        The person is signed in (state open). AO reads the signed-in state,
+        closes the window and moves that state to the agent's desktop. When
+        the password or code the person typed is in that state, nothing moves
+        unless they agree to it (allowSessionSignIn). When nothing was signed
+        in, the window stays: the state is open again, with problem
+        nothing_found.
+        With save it is kept for the person's next sessions in the project,
+        for 30 days, after they looked at the saved copy (state checking,
+        checkSessionSignIn). Without it the sign-in lasts for this session
+        only and does not leave the machine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FinishSessionSignInInput"
+      responses:
+        "202":
+          description: The sign-in, which AO is taking over.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionSignIn"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/check:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: checkSessionSignIn
+      tags: [Sessions]
+      description: >-
+        Whether the person is signed in in the copy AO saved, which the window
+        shows opened fresh (state checking). With signedIn false the copy is
+        deleted, notSaved says it cannot be saved, and the sign-in lasts for
+        this session only. With signedIn true the state can come back to
+        checking with notSaved keeps_password, when the program kept a password
+        typed into the copy: nothing is saved then, and the person is asked. A
+        conflict while notSaved is keeps_password: there is no copy to look at
+        (allowSessionSignIn).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckSessionSignInInput"
+      responses:
+        "202":
+          description: The sign-in, on its way to the agent's desktop.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionSignIn"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/allow:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: allowSessionSignIn
+      tags: [Sessions]
+      description: >-
+        Let the agent have a sign-in for this session although the password or
+        code the person typed is in its files, where the agent can read it
+        (state checking with notSaved keeps_password). Only for a person who
+        was told so and agreed. It is never saved. closeSessionSignIn is the
+        no. A conflict for any other sign-in or window.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AllowSessionSignInInput"
+      responses:
+        "202":
+          description: The sign-in, on its way to the agent's desktop.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionSignIn"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/close:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: closeSessionSignIn
+      tags: [Sessions]
+      description: >-
+        Close the private window and keep nothing from it, in state checking
+        too: the agent does not get the sign-in. The request goes back to state
+        asked, so the person can still sign in later. Once the state is
+        loading it is too late: the sign-in is returned unchanged.
+      responses:
+        "200":
+          description: The sign-in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionSignIn"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/decline:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+      - $ref: "#/components/parameters/SignInId"
+    post:
+      operationId: declineSessionSignIn
+      tags: [Sessions]
+      description: >-
+        Say no to a sign-in the agent asked for, in state asked or while its
+        private window is open, which closes it and keeps nothing from it. The
+        agent is told, and goes on without it. Once the state is loading it is
+        too late, and a conflict: the agent gets the sign-in, so tell the
+        person.
+      responses:
+        "200":
+          description: The declined sign-in.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionSignIn"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-settings:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -12453,6 +12760,14 @@ components:
       schema:
         type: string
         format: uuid
+    SignInId:
+      name: signInId
+      in: path
+      required: true
+      description: The id of a SessionSignIn.
+      schema:
+        type: string
+        format: uuid
     WriteRequestId:
       name: requestId
       in: path
@@ -14473,7 +14788,15 @@ components:
             Desktop, each session's isolated virtual Linux desktop (its
             desktop routes are outside this contract); without it those
             routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no
-            Desktop tab and doesn't poll the desktop. repository-requests
+            Desktop tab and doesn't poll the desktop. saved-sign-ins when the
+            person who started a session with a Cloud Desktop can sign in for
+            its agent in a private window and save the sign-in
+            (listSessionSignIns, listSavedSignIns; the window's stream is
+            outside this contract, like the desktop's); without it a client
+            shows no sign-in card, and lists saved sign-ins only for the
+            person to remove. sign-in-links when the person can also do so in
+            any browser (createSignInLink); without it a client offers its own
+            private window, or says where one is. repository-requests
             when a session may ask for a repository outside its project
             (listProjectRepositoryRequests); without it no new requests are
             recorded and a client shows none and reads none. slack when people
@@ -16321,6 +16644,232 @@ components:
           maxItems: 20000
           items:
             $ref: "#/components/schemas/BrowserSigninCookie"
+    SignInKind:
+      type: string
+      enum: [website, app, command]
+      description: >-
+        website: a site in the desktop's browser. app: a desktop app. command:
+        a command-line tool that keeps a login file.
+    SessionSignInList:
+      type: object
+      additionalProperties: false
+      required: [signIns]
+      properties:
+        signIns:
+          type: array
+          items:
+            $ref: "#/components/schemas/SessionSignIn"
+    SessionSignIn:
+      type: object
+      additionalProperties: false
+      description: >-
+        One sign-in of a session (listSessionSignIns). It never holds a
+        password, a code, a cookie or a file of the sign-in.
+      required: [id, kind, name, state, saved, warnings, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/SignInKind"
+        name:
+          type: string
+          description: >-
+            What is signed in to, as the machine names it and never in the
+            agent's words: the site's host, the app's program or the command.
+        reason:
+          type: string
+          maxLength: 300
+          description: >-
+            Why the agent asks, in its own words on one line. Show it as a
+            quote of the agent. Absent for a sign-in saved earlier.
+        state:
+          type: string
+          enum: [asked, opening, open, saving, checking, loading, signed_in, declined, ended]
+          description: >-
+            asked: it waits for the person. opening: the private window is
+            starting. open: the person signs in there. saving: the person is
+            done and AO takes the sign-in over. checking: the window shows the
+            saved copy opened fresh, and the person says whether it is signed
+            in (checkSessionSignIn); or notSaved is keeps_password, and the
+            person says whether the agent may have it all the same
+            (allowSessionSignIn). loading: it is being put on the agent's
+            desktop. signed_in: the agent's desktop has it. declined: the person said no. ended:
+            it is not on the agent's desktop any more (endedReason).
+        windowId:
+          type: string
+          format: uuid
+          description: >-
+            The private window that is open, while there is one (states
+            opening, open, saving and checking). Each openSessionSignIn makes a
+            new one. finish, check and allow name the window the person
+            answered for, and are a conflict for any other, so that a late
+            answer never counts for a later window. close and decline name
+            none, and close whichever is open.
+        warnings:
+          type: array
+          description: >-
+            What the person should know before signing in, besides that the
+            agent can act as them there. powerful_account: the account can
+            reach much more, such as email, a cloud console, a code host or a
+            payment dashboard. untrusted_program: the agent installed or built
+            this program, so it can read what is typed into it. Its sign-in is
+            never saved: finish with save gives it to this session only, with
+            notSaved failed.
+            orchestrator_account: this is Orchestrator itself, whose full
+            account could approve the agent's own requests; use a test
+            account. A client shows nothing for a value it does not know.
+          items:
+            type: string
+        saved:
+          type: boolean
+          description: Whether it is saved for the person's next sessions in the project.
+        savedUntil:
+          type: string
+          format: date-time
+          description: When the saved copy is deleted. Absent when saved is false.
+        notSaved:
+          type: string
+          description: >-
+            Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out
+            when it was opened fresh, as for a tool that ties its sign-in to
+            one computer. keeps_password: the program wrote the typed password
+            or code into its files, where the agent could read it, so AO asks
+            the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO
+            could not store it, or does not save such a sign-in, as for the
+            warning untrusted_program or when another saved sign-in keeps its
+            login in the same place. A client takes a value it does not know
+            for failed.
+        problem:
+          type: string
+          description: >-
+            Why the last window did not end in a sign-in. The state is asked
+            again, except for nothing_found: nothing was signed in when the
+            person said so, and the window is still open (state open).
+            window_failed: it could not open. not_private: the agent
+            could look into it on this machine, so AO does not offer it.
+            timed_out: nobody used it.
+            own_orchestrator_account: the person signed in with their own
+            Orchestrator account, which the agent must not hold. load_failed:
+            it could not be put on the agent's desktop. A client takes a value
+            it does not know for window_failed.
+        endedReason:
+          type: string
+          description: >-
+            Why AO took it off the agent's desktop. somebody_else: another
+            person took part in the session or in an orchestrator above it.
+            reviewer: a reviewer agent started on the machine. removed: the
+            person deleted the saved copy. expired: its 30 days are over. signed_out: it did not work
+            any more. new_machine: it was for this session only, and the
+            session got a new machine. A client gives no reason for a value it
+            does not know.
+        replacesSaved:
+          type: boolean
+          description: >-
+            The person's saved sign-in did not work on this machine, so the
+            agent asks again. Absent when false.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    SignInLink:
+      type: object
+      additionalProperties: false
+      required: [url, expiresAt]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: >-
+            The page's address: the base address a client reaches this control
+            plane at, then /sign-in/ and one segment of letters, digits, - and
+            _, with no query or fragment. Open it in the person's browser. A
+            client opens no address of another form, and keeps none: it asks
+            for a new link each time.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Until when the link can be used, some minutes from now.
+    FinishSessionSignInInput:
+      type: object
+      additionalProperties: false
+      required: [windowId, save]
+      properties:
+        windowId:
+          $ref: "#/components/schemas/SignInWindowId"
+        save:
+          type: boolean
+          description: Whether to keep the sign-in for the person's next sessions in the project. A client offers it off by default.
+    CheckSessionSignInInput:
+      type: object
+      additionalProperties: false
+      required: [windowId, signedIn]
+      properties:
+        windowId:
+          $ref: "#/components/schemas/SignInWindowId"
+        signedIn:
+          type: boolean
+          description: Whether the person sees themselves signed in in the saved copy.
+    AllowSessionSignInInput:
+      type: object
+      additionalProperties: false
+      required: [windowId]
+      properties:
+        windowId:
+          $ref: "#/components/schemas/SignInWindowId"
+    SignInWindowId:
+      type: string
+      format: uuid
+      description: The windowId of the SessionSignIn that the person was shown and answers for.
+    SavedSignInList:
+      type: object
+      additionalProperties: false
+      required: [signIns]
+      properties:
+        signIns:
+          type: array
+          items:
+            $ref: "#/components/schemas/SavedSignIn"
+    SavedSignIn:
+      type: object
+      additionalProperties: false
+      description: A sign-in a person saved in a project (listSavedSignIns), without anything of the sign-in itself.
+      required: [id, kind, name, savedAt, expiresAt, sessions]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/SignInKind"
+        name:
+          type: string
+          description: As in SessionSignIn.
+        savedAt:
+          type: string
+          format: date-time
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: When a session last started with it. Absent until one did.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When AO deletes it, 30 days after it was saved.
+        sessions:
+          type: array
+          description: The caller's running sessions that have it now, by name.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
     SecretMode:
       type: string
       enum: [proxy, machine]
@@ -24571,6 +25120,9 @@ components:
         repositoryRequestsVersion:
           type: string
           description: Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none.
+        signInsVersion:
+          type: string
+          description: Changes whenever one of the session's sign-ins does (listSessionSignIns), so a client re-reads them at once. Sent only to the person who started the session. Absent while it has none, and when saved-sign-ins is not offered.
         you:
           type: string
           format: uuid

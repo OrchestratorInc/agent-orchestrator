@@ -17,7 +17,7 @@ import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, SAVED_SIGN_INS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -80,6 +80,8 @@ import { cloudCatalogModel, cloudCatalogOffers, sameCloudModel } from "../../lib
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
+import { SessionSignIns } from "../SessionSignIns";
+import { SIGN_IN_LINKS_FEATURE } from "../../../../../packages/shared/cloud/sign-in-link";
 import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { uiUsage } from "../../lib/ui-usage-telemetry";
@@ -3631,6 +3633,7 @@ export function CloudSessionChatSurface({
 				<>
 					<CloudBackgroundTasks client={client} orgId={cloud?.orgId} sessionId={session.id} live={live} />
 					<SessionRestoreComposerRow key={`restore-row-${session.id}`} session={session} readOnly={readOnly} />
+					{cloud && !session.isTerminated && offering.features.includes(SAVED_SIGN_INS_FEATURE) ? <SessionSignIns key={`sign-ins-${session.id}`} inBrowser={offering.features.includes(SIGN_IN_LINKS_FEATURE)} orgId={cloud.orgId} sessionId={session.id} version={live?.signInsVersion} /> : null}
 					{switchError ? (
 						<ComposerErrorNotice
 							title={appI18n.t("agentSwitch.couldNotSwitch")}

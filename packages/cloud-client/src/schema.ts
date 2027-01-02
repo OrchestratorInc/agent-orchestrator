@@ -1129,6 +1129,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The sign-ins the caller saved in the project, by name: websites, apps and command-line tools they signed in to in a session's private window (openSessionSignIn) and chose to save. Every session the caller starts in the project begins with them on its Cloud Desktop, except sessions an issue, a webhook, an automation or a service key starts, and forks. That includes the workers of the caller's own orchestrator, whose tasks the orchestrator writes: such a worker gets them only when the caller started every orchestrator above it, none of those is an exception itself, and nobody else has taken part in it or in any of them. Only the caller's own are listed, and nothing of a sign-in itself is ever returned. The other sign-in operations are offered with saved-sign-ins in the organization's features (Offering.features) and answer 404 SAVED_SIGN_INS_DISABLED without it. This one and the two that delete answer without it too, so that people can always see and remove what they saved; nothing is saved or used then, and sessions is empty. */
+        get: operations["listSavedSignIns"];
+        put?: never;
+        post?: never;
+        /** @description Delete every sign-in the caller saved in the project, and take them off the caller's running sessions. The sites and tools are not told, so it does not end a copy: signing out there does. */
+        delete: operations["deleteSavedSignIns"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/sign-ins/{savedSignInId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The id of a SavedSignIn. */
+                savedSignInId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Delete one sign-in the caller saved, as deleteSavedSignIns does for all of them. */
+        delete: operations["deleteSavedSignIn"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/intake": {
         parameters: {
             query?: never;
@@ -3960,6 +4003,180 @@ export interface paths {
         put?: never;
         /** @description Stop one background task the session's agent left running. Allowed to whoever may stop the session's turn; anyone else gets 403. It never wakes a paused session: a task that already ended, that the agent cannot stop, or whose session has no running worker answers 409 BACKGROUND_TASK_NOT_STOPPABLE. The stopped task leaves SessionLiveState.backgroundTasks on the live stream. */
         post: operations["sessionStopBackgroundTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description The sign-ins of a session with a Cloud Desktop, oldest first: those its agent asked the person who started the session to make, and those that person saved earlier, which the session started with. Only that person gets them; anyone else in the session gets an empty list. A session where nobody may sign in for the agent has none: one an issue, a webhook, an automation or a service key started, a fork, or a worker of such an orchestrator (listSavedSignIns says when a worker counts as the person's). Once somebody else takes part in the session, or in an orchestrator above it, no new sign-in is asked for or made, and the person still gets the earlier ones, with state ended and endedReason somebody_else. SessionLiveState.signInsVersion says when to read it again. While a sign-in is on the session's machine, only that person can open its desktop (403 SIGN_INS_ON_DESKTOP), and anyone else's step in the session first takes the sign-ins off, which can answer 409 SIGN_INS_LEAVING: try again in a moment. */
+        get: operations["listSessionSignIns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Open the private window for a sign-in the agent asked for (state asked): a second desktop on the session's machine, run by a user of its own, whose screen, keys, clipboard and files the agent's user cannot read. A program the agent installed or built can still read what is typed into it (warning untrusted_program). The answer comes at once with state opening; the window can be watched and used once the state is open. One window is open in a session at a time (409 sign_in_window_open). 409 SESSION_PAUSED when the session is paused, and 409 sign_in_not_allowed once somebody else has taken part in the session or in an orchestrator above it, or while a reviewer works in it. Only the person who started the session may call this and the operations below; anyone else gets 404. */
+        post: operations["openSessionSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Make a link to the control plane's own page for this sign-in, which works in any phone or computer browser: there the person signs in to Orchestrator, opens the private window and finishes without the desktop app. Offered with sign-in-links in Offering.features, and 404 SAVED_SIGN_INS_DISABLED without it. The link alone opens nothing: only the person who started the session gets past its page, for this one sign-in, once, and before expiresAt. Reading the page, as a link preview does, uses nothing up. A new link replaces an unused one, and once it is used the browser that had the sign-in before loses it. A link can be made while this sign-in's own window is open: that window then goes on in the browser that uses the link. A conflict once the sign-in is over, and refused where the person may not sign in. The window of another sign-in of the session refuses only the use of the link, on the page. */
+        post: operations["createSignInLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The person is signed in (state open). AO reads the signed-in state, closes the window and moves that state to the agent's desktop. When the password or code the person typed is in that state, nothing moves unless they agree to it (allowSessionSignIn). When nothing was signed in, the window stays: the state is open again, with problem nothing_found. With save it is kept for the person's next sessions in the project, for 30 days, after they looked at the saved copy (state checking, checkSessionSignIn). Without it the sign-in lasts for this session only and does not leave the machine. */
+        post: operations["finishSessionSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Whether the person is signed in in the copy AO saved, which the window shows opened fresh (state checking). With signedIn false the copy is deleted, notSaved says it cannot be saved, and the sign-in lasts for this session only. With signedIn true the state can come back to checking with notSaved keeps_password, when the program kept a password typed into the copy: nothing is saved then, and the person is asked. A conflict while notSaved is keeps_password: there is no copy to look at (allowSessionSignIn). */
+        post: operations["checkSessionSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/allow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Let the agent have a sign-in for this session although the password or code the person typed is in its files, where the agent can read it (state checking with notSaved keeps_password). Only for a person who was told so and agreed. It is never saved. closeSessionSignIn is the no. A conflict for any other sign-in or window. */
+        post: operations["allowSessionSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Close the private window and keep nothing from it, in state checking too: the agent does not get the sign-in. The request goes back to state asked, so the person can still sign in later. Once the state is loading it is too late: the sign-in is returned unchanged. */
+        post: operations["closeSessionSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/sign-ins/{signInId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Say no to a sign-in the agent asked for, in state asked or while its private window is open, which closes it and keeps nothing from it. The agent is told, and goes on without it. Once the state is loading it is too late, and a conflict: the agent gets the sign-in, so tell the person. */
+        post: operations["declineSessionSignIn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7098,7 +7315,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. saved-sign-ins when the person who started a session with a Cloud Desktop can sign in for its agent in a private window and save the sign-in (listSessionSignIns, listSavedSignIns; the window's stream is outside this contract, like the desktop's); without it a client shows no sign-in card, and lists saved sign-ins only for the person to remove. sign-in-links when the person can also do so in any browser (createSignInLink); without it a client offers its own private window, or says where one is. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7941,6 +8158,114 @@ export interface components {
             /** @description How many sites the cookies come from, for counts in logs and the UI. */
             sites: number;
             cookies: components["schemas"]["BrowserSigninCookie"][];
+        };
+        /**
+         * @description website: a site in the desktop's browser. app: a desktop app. command: a command-line tool that keeps a login file.
+         * @enum {string}
+         */
+        SignInKind: "website" | "app" | "command";
+        SessionSignInList: {
+            signIns: components["schemas"]["SessionSignIn"][];
+        };
+        /** @description One sign-in of a session (listSessionSignIns). It never holds a password, a code, a cookie or a file of the sign-in. */
+        SessionSignIn: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["SignInKind"];
+            /** @description What is signed in to, as the machine names it and never in the agent's words: the site's host, the app's program or the command. */
+            name: string;
+            /** @description Why the agent asks, in its own words on one line. Show it as a quote of the agent. Absent for a sign-in saved earlier. */
+            reason?: string;
+            /**
+             * @description asked: it waits for the person. opening: the private window is starting. open: the person signs in there. saving: the person is done and AO takes the sign-in over. checking: the window shows the saved copy opened fresh, and the person says whether it is signed in (checkSessionSignIn); or notSaved is keeps_password, and the person says whether the agent may have it all the same (allowSessionSignIn). loading: it is being put on the agent's desktop. signed_in: the agent's desktop has it. declined: the person said no. ended: it is not on the agent's desktop any more (endedReason).
+             * @enum {string}
+             */
+            state: "asked" | "opening" | "open" | "saving" | "checking" | "loading" | "signed_in" | "declined" | "ended";
+            /**
+             * Format: uuid
+             * @description The private window that is open, while there is one (states opening, open, saving and checking). Each openSessionSignIn makes a new one. finish, check and allow name the window the person answered for, and are a conflict for any other, so that a late answer never counts for a later window. close and decline name none, and close whichever is open.
+             */
+            windowId?: string;
+            /** @description What the person should know before signing in, besides that the agent can act as them there. powerful_account: the account can reach much more, such as email, a cloud console, a code host or a payment dashboard. untrusted_program: the agent installed or built this program, so it can read what is typed into it. Its sign-in is never saved: finish with save gives it to this session only, with notSaved failed. orchestrator_account: this is Orchestrator itself, whose full account could approve the agent's own requests; use a test account. A client shows nothing for a value it does not know. */
+            warnings: string[];
+            /** @description Whether it is saved for the person's next sessions in the project. */
+            saved: boolean;
+            /**
+             * Format: date-time
+             * @description When the saved copy is deleted. Absent when saved is false.
+             */
+            savedUntil?: string;
+            /** @description Why it cannot be saved, so it lasts for this session only. signed_out: the copy was signed out when it was opened fresh, as for a tool that ties its sign-in to one computer. keeps_password: the program wrote the typed password or code into its files, where the agent could read it, so AO asks the person first (allowSessionSignIn). too_big: it is over 10 MB. failed: AO could not store it, or does not save such a sign-in, as for the warning untrusted_program or when another saved sign-in keeps its login in the same place. A client takes a value it does not know for failed. */
+            notSaved?: string;
+            /** @description Why the last window did not end in a sign-in. The state is asked again, except for nothing_found: nothing was signed in when the person said so, and the window is still open (state open). window_failed: it could not open. not_private: the agent could look into it on this machine, so AO does not offer it. timed_out: nobody used it. own_orchestrator_account: the person signed in with their own Orchestrator account, which the agent must not hold. load_failed: it could not be put on the agent's desktop. A client takes a value it does not know for window_failed. */
+            problem?: string;
+            /** @description Why AO took it off the agent's desktop. somebody_else: another person took part in the session or in an orchestrator above it. reviewer: a reviewer agent started on the machine. removed: the person deleted the saved copy. expired: its 30 days are over. signed_out: it did not work any more. new_machine: it was for this session only, and the session got a new machine. A client gives no reason for a value it does not know. */
+            endedReason?: string;
+            /** @description The person's saved sign-in did not work on this machine, so the agent asks again. Absent when false. */
+            replacesSaved?: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        SignInLink: {
+            /**
+             * Format: uri
+             * @description The page's address: the base address a client reaches this control plane at, then /sign-in/ and one segment of letters, digits, - and _, with no query or fragment. Open it in the person's browser. A client opens no address of another form, and keeps none: it asks for a new link each time.
+             */
+            url: string;
+            /**
+             * Format: date-time
+             * @description Until when the link can be used, some minutes from now.
+             */
+            expiresAt: string;
+        };
+        FinishSessionSignInInput: {
+            windowId: components["schemas"]["SignInWindowId"];
+            /** @description Whether to keep the sign-in for the person's next sessions in the project. A client offers it off by default. */
+            save: boolean;
+        };
+        CheckSessionSignInInput: {
+            windowId: components["schemas"]["SignInWindowId"];
+            /** @description Whether the person sees themselves signed in in the saved copy. */
+            signedIn: boolean;
+        };
+        AllowSessionSignInInput: {
+            windowId: components["schemas"]["SignInWindowId"];
+        };
+        /**
+         * Format: uuid
+         * @description The windowId of the SessionSignIn that the person was shown and answers for.
+         */
+        SignInWindowId: string;
+        SavedSignInList: {
+            signIns: components["schemas"]["SavedSignIn"][];
+        };
+        /** @description A sign-in a person saved in a project (listSavedSignIns), without anything of the sign-in itself. */
+        SavedSignIn: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["SignInKind"];
+            /** @description As in SessionSignIn. */
+            name: string;
+            /** Format: date-time */
+            savedAt: string;
+            /**
+             * Format: date-time
+             * @description When a session last started with it. Absent until one did.
+             */
+            lastUsedAt?: string;
+            /**
+             * Format: date-time
+             * @description When AO deletes it, 30 days after it was saved.
+             */
+            expiresAt: string;
+            /** @description The caller's running sessions that have it now, by name. */
+            sessions: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            }[];
         };
         /**
          * @description proxy: the sandbox gets only the placeholder, and the control plane adds the value to requests sent through the secret proxy to one of the secret's hosts. machine: for values that cannot be proxied (a database password, an SSH key), the value is written into the session's machine at start, as an environment variable or a file; the coding agent and everyone using the session can read it, and AO hides it only from the chat, transcripts and terminal output it records.
@@ -11736,6 +12061,8 @@ export interface components {
             mergeRequestsVersion?: string;
             /** @description Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none. */
             repositoryRequestsVersion?: string;
+            /** @description Changes whenever one of the session's sign-ins does (listSessionSignIns), so a client re-reads them at once. Sent only to the person who started the session. Absent while it has none, and when saved-sign-ins is not offered. */
+            signInsVersion?: string;
             /**
              * Format: uuid
              * @description The user this stream is authenticated as. Clients compare against it rather than an identity they remember.
@@ -13302,6 +13629,8 @@ export interface components {
         /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
         WorkspaceRepository: string;
         TurnId: string;
+        /** @description The id of a SessionSignIn. */
+        SignInId: string;
         /** @description The id of a request for write access (SessionCollaboration.writeRequests). */
         WriteRequestId: string;
         /** @description The asideId on the event of the message that started the aside: its chat.user_message event, or for a steer the event the steer request returned (chat.turn_steer_requested); or the asideId createSessionAside returned. */
@@ -15820,6 +16149,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrowserSignins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSavedSignIns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's saved sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedSignInList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSavedSignIns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list without them. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedSignInList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSavedSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+                /** @description The id of a SavedSignIn. */
+                savedSignInId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list without it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedSignInList"];
                 };
             };
             default: components["responses"]["Error"];
@@ -20952,6 +21355,224 @@ export interface operations {
                     "application/json": {
                         ok: boolean;
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionSignIns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSignInList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    openSessionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-in, whose window is opening. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSignIn"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSignInLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInLink"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    finishSessionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishSessionSignInInput"];
+            };
+        };
+        responses: {
+            /** @description The sign-in, which AO is taking over. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSignIn"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkSessionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckSessionSignInInput"];
+            };
+        };
+        responses: {
+            /** @description The sign-in, on its way to the agent's desktop. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSignIn"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    allowSessionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowSessionSignInInput"];
+            };
+        };
+        responses: {
+            /** @description The sign-in, on its way to the agent's desktop. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSignIn"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    closeSessionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSignIn"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    declineSessionSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description The id of a SessionSignIn. */
+                signInId: components["parameters"]["SignInId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The declined sign-in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSignIn"];
                 };
             };
             default: components["responses"]["Error"];

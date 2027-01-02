@@ -108,6 +108,11 @@ import type {
 	CloudCpUpdateSecretRequest,
 	CloudCpProjectIntakeStatus,
 	CloudCpBrowserSignins,
+	CloudCpSavedSignInList,
+	CloudCpSessionSignIn,
+	CloudCpSessionSignInList,
+	CloudCpSignInLink,
+	CloudCpSignInStep,
 	CloudCpAutomation,
 	CloudCpAutomationList,
 	CloudCpAutomationRun,
@@ -323,6 +328,17 @@ export interface CloudCpClient {
 	stopCommandRun(orgId: string, sessionId: string, runId: string, options?: CloudCpRequestOptions): Promise<CloudCpCommandRun>;
 	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
 	getBrowserSignins(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpBrowserSignins>;
+	/** The caller's own saved sign-ins for the Cloud Desktop, by name only. Answers also while offering.features leaves out saved-sign-ins. */
+	listSavedSignIns(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpSavedSignInList>;
+	/** Removes one and answers what is left. */
+	deleteSavedSignIn(orgId: string, projectId: string, savedSignInId: string, options?: CloudCpRequestOptions): Promise<CloudCpSavedSignInList>;
+	/** Removes all of the caller's own in the project. */
+	deleteSavedSignIns(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpSavedSignInList>;
+	listSessionSignIns(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionSignInList>;
+	/** One step of the person's in a sign-in. */
+	stepSessionSignIn(orgId: string, sessionId: string, signInId: string, step: CloudCpSignInStep, options?: CloudCpRequestOptions): Promise<CloudCpSessionSignIn>;
+	/** A link that opens the sign-in in any browser (offered when offering.features lists sign-in-links). */
+	createSignInLink(orgId: string, sessionId: string, signInId: string, options?: CloudCpRequestOptions): Promise<CloudCpSignInLink>;
 	/** The organization's automations, newest first (offered when offering.features lists automations). */
 	listAutomations(orgId: string, query?: { projectId?: string; limit?: number; cursor?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAutomationList>;
 	/** Saves an automation that runs as the caller, with their coding-agent credential. */
@@ -1315,6 +1331,18 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
 		getBrowserSignins: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/browser-signins`, { signal: o?.signal }),
+		listSavedSignIns: (orgId, projectId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/sign-ins`, { signal: o?.signal }),
+		deleteSavedSignIn: (orgId, projectId, savedSignInId, o) =>
+			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/sign-ins/${seg(savedSignInId)}`, { signal: o?.signal }),
+		deleteSavedSignIns: (orgId, projectId, o) =>
+			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/sign-ins`, { signal: o?.signal }),
+		listSessionSignIns: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/sign-ins`, { signal: o?.signal }),
+		stepSessionSignIn: (orgId, sessionId, signInId, { action, ...body }, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/sign-ins/${seg(signInId)}/${action}`, { ...(Object.keys(body).length > 0 ? { body } : {}), signal: o?.signal }),
+		createSignInLink: (orgId, sessionId, signInId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/sign-ins/${seg(signInId)}/link`, { signal: o?.signal }),
 		listAutomations: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/automations`, {
 				query: { projectId: query?.projectId, limit: query?.limit, cursor: query?.cursor },

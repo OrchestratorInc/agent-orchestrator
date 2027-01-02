@@ -98,6 +98,34 @@ describe("createCloudDesktopProxy", () => {
 		}
 	});
 
+	it("opens a private sign-in window's stream only for a plain sign-in id", async () => {
+		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => cpUrl);
+		try {
+			const endpoint = await proxy.desktopEndpoint(cpUrl, "org-1", "ses-1");
+			const connect = (id: string) =>
+				new Promise<string>((resolve) => {
+					const ws = new WebSocket(`${endpoint!.signInWsUrl}${id}`);
+					ws.once("message", () => {
+						ws.close();
+						resolve("open");
+					});
+					ws.once("error", () => resolve("refused"));
+				});
+
+			expect(await connect("in-1")).toBe("open");
+			expect(lastPath).toBe("/api/cloud/v1/orgs/org-1/sessions/ses-1/sign-ins/in-1/stream");
+			expect(lastAuthHeader).toBe("Bearer cloud-bearer-secret");
+
+			lastPath = undefined;
+			expect(await connect("in-1%2F..%2F..%2Fdesktop")).toBe("refused");
+			expect(await connect("in-1/open")).toBe("refused");
+			expect(await connect("")).toBe("refused");
+			expect(lastPath).toBeUndefined();
+		} finally {
+			await proxy.close();
+		}
+	});
+
 	it("returns null for unconfigured control plane or missing token", async () => {
 		const proxy = createCloudDesktopProxy(() => "/tmp/unused", async () => "https://other.example");
 		try {

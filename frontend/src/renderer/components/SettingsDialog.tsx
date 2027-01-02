@@ -1,7 +1,7 @@
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { settingsSurface, type UiSurface } from "../lib/ui-surfaces";
 import type { AppIcon } from "./icons";
-import { Bot, Box, Check, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, MonitorCog, ScrollText, Share2, Slack, TriangleAlert, Wrench } from "@/components/app-icons";
+import { Bot, Box, Check, FolderGit2, GitPullRequest, KeyRound, Loader2, Lock, LogIn, MonitorCog, ScrollText, Share2, Slack, TriangleAlert, Wrench } from "@/components/app-icons";
 import { createPortal, flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { aoBridge } from "../lib/bridge";
@@ -16,7 +16,7 @@ import { useCloudSession } from "../lib/cloud-session";
 import { useMyTeams } from "../hooks/useTeams";
 import { useNotificationPreferences } from "../hooks/useNotificationPreferences";
 import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
-import { CODER_PROVIDER, OWN_CODER_NEEDS_PLAN_FEATURE, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, SLACK_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, OWN_CODER_NEEDS_PLAN_FEATURE, SAVED_SIGN_INS_FEATURE, SECRETS_FEATURE, SERVICE_KEYS_FEATURE, SHARE_FEATURE, SLACK_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
 import { COMPOSER_SELECTOR, useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { queryShown } from "../lib/dom-selectors";
 import { useSectionHistory } from "../hooks/useSectionHistory";
@@ -29,8 +29,10 @@ import { CloudProjectInstructionsSettings, CloudProjectRepositoriesSettings } fr
 import { CloudProjectSharingSettings } from "./CloudProjectSharingSettings";
 import { cloudProjectSettingsQueryKey } from "./CloudProjectSettingsForm";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useSavedSignIns } from "../hooks/useSavedSignIns";
 import { isCloudWorkspaceProject, normalizeWorkingDirectory, projectConfigText } from "../lib/cloud-project-repos";
 import { CloudProjectEnvironmentSettings, ProjectEnvironmentSettings } from "./ProjectEnvironmentSettings";
+import { SavedSignInsSection } from "./settings/SavedSignInsSection";
 import { SecretsSection } from "./settings/SecretsSection";
 import { ComputerSlackSection, SlackSection } from "./settings/SlackSection";
 import { useCloudProjectsQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
@@ -170,6 +172,8 @@ function useSettingsLayer(
 	});
 	const projectOffering = useCloudOffering(isCloudProjectSettings, cloudOrgId);
 	const projectSecrets = isCloudProjectSettings && projectOffering.features?.includes(SECRETS_FEATURE) === true;
+	const signInsOffered = isCloudProjectSettings && projectOffering.features?.includes(SAVED_SIGN_INS_FEATURE) === true;
+	const { list: signInsKept } = useSavedSignIns(cloudOrgId ?? "", projectId, isCloudProjectSettings && projectOffering.loaded && !signInsOffered);
 	const isProjectSettings = displaySettings?.scope === "project";
 	// Only a local or self-hosted project shows as an orchestrator, so only its
 	// settings read the mode; a Cloud project's never ask the daemon for it, and
@@ -239,6 +243,10 @@ function useSettingsLayer(
 	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
 	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
 	if (projectSecrets) projectSections.push({ id: "secrets", label: t("settings.secrets.title"), icon: Lock });
+	// Off, people still see and remove what they saved; the page stays until they leave it.
+	const signInsWanted = requestedProjectSection === "sign-ins";
+	const projectSignIns = signInsOffered || (isCloudProjectSettings && signInsKept.data !== undefined && (signInsWanted || signInsKept.data.signIns.length > 0));
+	if (projectSignIns) projectSections.push({ id: "sign-ins", label: t("settings.signIns.title"), icon: LogIn });
 	if (projectSlack) projectSections.push({ id: "slack", label: t("settings.slack.title"), icon: Slack });
 	// Sharing the whole project, as a session's Share does: only the project's
 	// own organization shares it, and only once WorkOS enables sharing for it.
@@ -249,7 +257,7 @@ function useSettingsLayer(
 	// The list is final only once the Cloud lookup and, for a Cloud project, its
 	// offering (Sharing) have loaded; until then the requested page stands, so a
 	// Cloud page never flashes General while it loads.
-	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || (offering.loaded && projectOffering.loaded && !(signInsWanted && signInsKept.isLoading) && (cloudSettingsProject !== undefined || cloudProjectRecord.isError)));
 	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		const nothingSaved = !projectSaveState.requestPending && (projectSaveState.blocked || (projectSaveState.phase === "idle" && !projectSaveState.dirty));
@@ -516,6 +524,9 @@ function useSettingsLayer(
 			}
 			if (displaySettings?.scope === "project" && projectSecrets && cloudOrgId !== undefined && activeProjectSection === "secrets") {
 				return <SecretsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
+			}
+			if (displaySettings?.scope === "project" && projectSignIns && cloudOrgId !== undefined && activeProjectSection === "sign-ins") {
+				return <SavedSignInsSection key={`${cloudOrgId}/${displaySettings.projectId}`} orgId={cloudOrgId} projectId={displaySettings.projectId} off={!signInsOffered} />;
 			}
 			if (displaySettings?.scope === "project" && projectSlack && activeProjectSection === "slack") {
 				return cloudOrgId !== undefined

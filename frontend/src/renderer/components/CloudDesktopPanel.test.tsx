@@ -4,8 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { subscribeChatComposerDesktopAnnotation, type ChatDesktopAnnotation } from "../lib/chat-context-bus";
 import { TooltipProvider } from "./ui/tooltip";
-import { CloudDesktopPanel, DEAD_LINK_MS, formatCloudDesktopAnnotation, HIDDEN_DISCONNECT_MS, RETRY_MAX_MS } from "./CloudDesktopPanel";
+import { DEAD_LINK_MS, RETRY_MAX_MS } from "../lib/desktop-stream";
+import { CloudDesktopPanel, formatCloudDesktopAnnotation, HIDDEN_DISCONNECT_MS } from "./CloudDesktopPanel";
 import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
+import { SignInScreen } from "./SignInScreen";
 
 class FakeWebSocket {
 	static OPEN = 1;
@@ -42,6 +44,7 @@ describe("CloudDesktopPanel", () => {
 		vi.spyOn(aoBridge.cloudCp, "desktopEndpoint").mockResolvedValue({
 			httpUrl: "http://127.0.0.1:45555/sec/key",
 			wsUrl: "ws://127.0.0.1:45555/sec/key/ws/desktop",
+			signInWsUrl: "ws://127.0.0.1:45555/sec/key/ws/sign-ins/",
 		});
 	});
 
@@ -412,6 +415,13 @@ describe("CloudDesktopPanel", () => {
 
 		expect(await screen.findByText(tryAgain)).toBeInTheDocument();
 		expect(screen.queryByText(editorsOnly)).not.toBeInTheDocument();
+		expect(FakeWebSocket.instances).toHaveLength(0);
+	});
+
+	it("tells a teammate why a desktop with a sign-in on it does not open", async () => {
+		vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(cpError(403, "SIGN_INS_ON_DESKTOP", "Only the person who started the session can open it.")));
+		renderPanel("ses-signed-in");
+		expect(await screen.findByText("The person who started this session signed in on this desktop, so only they can open it now.")).toBeInTheDocument();
 		expect(FakeWebSocket.instances).toHaveLength(0);
 	});
 
@@ -874,5 +884,82 @@ describe("CloudDesktopPanel", () => {
 			expect(await screen.findByTestId("cloud-desktop-start-btn")).toBeDisabled();
 			expect(screen.getByText("Only people who can edit this session can start its cloud desktop.")).toBeInTheDocument();
 		});
+	});
+});
+
+describe("SignInScreen", () => {
+	const sent = (ws: FakeWebSocket, ...types: string[]) => ws.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>).filter((message) => types.includes(String(message.type)));
+	const take = { type: "control", action: "take" };
+	const says = (ws: FakeWebSocket, message: Record<string, unknown>) => act(() => ws.onmessage?.({ data: JSON.stringify(message) }));
+
+	beforeEach(() => {
+		FakeWebSocket.instances = [];
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+		vi.spyOn(aoBridge.cloudCp, "desktopEndpoint").mockResolvedValue({ httpUrl: "http://127.0.0.1:1/k", wsUrl: "ws://127.0.0.1:1/k/ws/desktop", signInWsUrl: "ws://127.0.0.1:1/k/ws/sign-ins/" });
+	});
+	afterEach(() => {
+		cleanup();
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	const open = async () => {
+		render(<SignInScreen baseUrl="https://cloud.test" orgId="org-1" sessionId="s-1" signInId="in-1" hintId="hint" onLeave={() => {}} onPage={() => {}} onShown={() => {}} />);
+		await waitFor(() => expect(FakeWebSocket.instances[0]?.sent).toContain(JSON.stringify(take)));
+		const ws = FakeWebSocket.instances[0]!;
+		says(ws, { type: "state", holding: true });
+		ws.sent = [];
+		return { ws, keys: screen.getByTestId("sign-in-keys") as HTMLTextAreaElement };
+	};
+
+	it("takes control again before what the person does next, after the machine took it back", async () => {
+		const { ws, keys } = await open();
+		fireEvent.keyDown(keys, { key: "a", code: "KeyA" });
+		expect(sent(ws, "control", "paste")).toEqual([{ type: "paste", text: "a" }]);
+		says(ws, { type: "state", holding: false });
+		ws.sent = [];
+		fireEvent.keyDown(keys, { key: "b", code: "KeyB" });
+		expect(sent(ws, "control", "paste")).toEqual([take, { type: "paste", text: "b" }]);
+
+		says(ws, { type: "error", code: "CONTROL_BUSY" });
+		ws.sent = [];
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		expect(sent(ws, "control")).toEqual([take]);
+	});
+
+	it("takes control again after a long pause the machine has said nothing about", async () => {
+		const { ws, keys } = await open();
+		fireEvent.keyDown(keys, { key: "a", code: "KeyA" });
+		for (let second = 0; second < 125; second += 5) {
+			await act(() => vi.advanceTimersByTimeAsync(5_000));
+			says(ws, { type: "pong" });
+		}
+		ws.sent = [];
+		fireEvent.keyDown(keys, { key: "b", code: "KeyB" });
+		expect(sent(ws, "control", "paste")).toEqual([take, { type: "paste", text: "b" }]);
+	});
+
+	it("sends an accent key and its letter as the one character they make, and keeps none of it", async () => {
+		const { ws, keys } = await open();
+		expect(fireEvent.keyDown(keys, { key: "Dead", code: "BracketLeft" })).toBe(true);
+		expect(fireEvent.keyDown(keys, { key: "e", code: "KeyE" })).toBe(true);
+		fireEvent.input(keys, { target: { value: "é" } });
+		expect(sent(ws, "key", "paste")).toEqual([{ type: "paste", text: "é" }]);
+		expect(keys.value).toBe("");
+		expect(fireEvent.keyDown(keys, { key: "e", code: "KeyE" })).toBe(false);
+	});
+
+	it("leaves a dead connection and waits longer after each failure", async () => {
+		const { ws } = await open();
+		await act(() => vi.advanceTimersByTimeAsync(DEAD_LINK_MS + 2_500));
+		expect(ws.readyState).toBe(3);
+		await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(2));
+		act(() => FakeWebSocket.instances[1]!.onclose?.());
+		await act(() => vi.advanceTimersByTimeAsync(1_500));
+		expect(FakeWebSocket.instances).toHaveLength(2);
+		await act(() => vi.advanceTimersByTimeAsync(1_000));
+		expect(FakeWebSocket.instances).toHaveLength(3);
 	});
 });

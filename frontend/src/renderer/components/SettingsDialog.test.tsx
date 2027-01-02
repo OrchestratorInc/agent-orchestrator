@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -119,6 +119,7 @@ vi.mock("./ProjectInstructionsSettings", () => ({
 // mocked so these tests need no QueryClientProvider (same pattern as Sidebar).
 // Cloud is off unless a test turns it on (then the org can share, as for Teams).
 const teamsGate = vi.hoisted(() => ({ cloudEnabled: false, teams: true, myTeamsAsked: [] as boolean[], secretsOrgs: [] as string[] }));
+const signIns = vi.hoisted(() => ({ asked: false, kept: undefined as { id: string; name: string }[] | undefined, remove: vi.fn() }));
 vi.mock("../hooks/useCloudGate", () => ({
 	useCloudGate: () => ({ cloudEnabled: teamsGate.cloudEnabled, localEnabled: true }),
 }));
@@ -128,10 +129,20 @@ vi.mock("../hooks/useCloudGate", () => ({
 vi.mock("../hooks/useCloudOffering", () => ({
 	useCloudOffering: (_enabled?: boolean, forOrgId?: string) => {
 		const orgId = forOrgId || "org-1";
-		return { customCoder: false, selfServeBilling: false, ...(teamsGate.cloudEnabled ? { features: ["share", ...(teamsGate.secretsOrgs.includes(orgId) ? ["secrets"] : [])], org: { id: orgId } } : {}) };
+		return { customCoder: false, selfServeBilling: false, ...(teamsGate.cloudEnabled ? { loaded: true, features: ["share", ...(teamsGate.secretsOrgs.includes(orgId) ? ["secrets"] : [])], org: { id: orgId } } : {}) };
 	},
 }));
 
+vi.mock("../hooks/useSavedSignIns", () => ({
+	useSavedSignIns: (_orgId: string, _projectId: string, enabled = true) => {
+		signIns.asked ||= enabled;
+		const kept = enabled ? signIns.kept : undefined;
+		return {
+			client: { deleteSavedSignIn: signIns.remove }, ready: true, userId: "user-1", queryKey: ["cloud-saved-sign-ins"],
+			list: { isLoading: false, isPending: false, isError: kept === undefined, data: kept && { signIns: kept.map((one) => ({ kind: "website", expiresAt: "2026-02-01T00:00:00Z", sessions: [], ...one })) } },
+		};
+	},
+}));
 vi.mock("./settings/SecretsSection", () => ({
 	SecretsSection: ({ orgId, scope }: { orgId: string; scope: { projectId: string } }) => <div data-testid="secrets-section">{orgId}/{scope.projectId}</div>,
 }));
@@ -155,6 +166,9 @@ describe("SettingsDialog", () => {
 		useUiStore.setState({ developerMode: false, settingsModal: null, navigationGestures: true });
 		cloudProjectsState.data = [];
 		teamsGate.secretsOrgs = [];
+		signIns.asked = false;
+		signIns.kept = undefined;
+		signIns.remove.mockReset().mockResolvedValue({ signIns: [] });
 		cloudProjectsState.isLoading = false;
 		cloudProjectsState.isError = false;
 		cloudProjectsState.error = null;
@@ -448,6 +462,34 @@ describe("SettingsDialog", () => {
 		useUiStore.getState().openProjectSettings("cloud-2", { cloudOrgId: "org-2", section: "secrets" });
 		renderSettingsDialog();
 		expect(await screen.findByTestId("secrets-section")).toHaveTextContent("org-2/cloud-2");
+	});
+
+	it.each([
+		["the person has none", []],
+		["an older control plane refuses the list", undefined],
+	])("shows no saved sign-ins while the feature is off and %s", async (_when, kept) => {
+		teamsGate.cloudEnabled = true;
+		signIns.kept = kept;
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		renderSettingsDialog();
+		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
+		expect(signIns.asked).toBe(true);
+		expect(screen.queryByRole("button", { name: "Saved sign-ins" })).not.toBeInTheDocument();
+	});
+
+	it("still lists and removes saved sign-ins while the feature is off", async () => {
+		teamsGate.cloudEnabled = true;
+		signIns.kept = [{ id: "saved-1", name: "tickets.example.com" }];
+		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
+		useUiStore.getState().openProjectSettings("cloud-1");
+		renderSettingsDialog();
+		fireEvent.click(await screen.findByRole("button", { name: "Saved sign-ins" }));
+		expect(await screen.findByText(/Saving sign-ins is turned off/)).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Remove tickets.example.com" }));
+		fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+		await waitFor(() => expect(signIns.remove).toHaveBeenCalledWith("org-1", "cloud-1", "saved-1"));
+		await waitFor(() => expect(screen.queryByText("Remove tickets.example.com?")).not.toBeInTheDocument());
 	});
 
 	it("opens a cloud project's Scripts page from the control plane", async () => {

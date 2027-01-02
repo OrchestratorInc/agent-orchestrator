@@ -109,6 +109,8 @@ import { cloudTurnLifecycle } from "./turnLifecycle";
 import { useCloudConversation } from "./useCloudConversation";
 import { ORCHESTRATOR_MENTIONS_FEATURE, useCloudComposerBots } from "./useCloudComposerBots";
 import { useComposerLease } from "./useComposerLease";
+import { SIGN_IN_LINKS_FEATURE } from "../../../shared/cloud/sign-in-link";
+import { SAVED_SIGN_INS_FEATURE, SignInNeededBanner } from "./SignInNeededBanner";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
 import { readSessionPeople, useSessionPeople } from "./peopleStore";
@@ -650,6 +652,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const messageActions = useMessageActions({ on: hasFace, items: snapshot?.items, storageKey: `cloud.${sessionId}`, newId: Crypto.randomUUID, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
 	useSwipeToReply(canAnswer);
 	const showMessage = useCallback((source: MessageSource) => messageActions?.finder.show?.(source), [messageActions?.finder]);
+	const sessionOrg = orgId === org?.id ? org : cloud.me?.organizations.find((item) => item.id === orgId);
+	const signInsOffered = sessionOrg?.offering?.features.includes(SAVED_SIGN_INS_FEATURE) === true;
 	const queuedActions = queuedMessageActions({ shared: isShared, orgId, activeOrg: org, organizations: cloud.me?.organizations, canWrite: !readOnly && !terminated });
 	// A picked agent takes the next message, so a Continue to the running one would be left waiting.
 	const again = useTurnsAgain(snapshot, queuedActions.retry || queuedActions.continue);
@@ -1117,6 +1121,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					onSecondary={canSwitch ? requestSwitch : undefined}
 				/>
 			) : null}
+			{client && orgId && live?.signInsVersion && !terminated && signInsOffered ? <SignInNeededBanner key={sessionId} inBrowser={sessionOrg?.offering?.features.includes(SIGN_IN_LINKS_FEATURE) === true} client={client} orgId={orgId} sessionId={sessionId} version={live.signInsVersion} /> : null}
 			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 		</>
 	);
