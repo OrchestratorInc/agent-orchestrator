@@ -454,6 +454,7 @@
 	"chat.usageLimit.scheduled": "La reanudación automática está programada.",
 	"chat.usageLimit.scheduledAt": "Se reanudará automáticamente a las {{time}}.",
 	"chat.usageLimit.resetsAt": "Se restablece a las {{time}}.",
+	"chat.usageLimit.loadingReset": "Cargando la hora de restablecimiento",
 	"chat.usageLimit.waiting": "La reanudación automática está esperando para volver a intentarlo.",
 	"chat.usageLimit.resume": "Reanudar",
 	"chat.usageLimit.resumeOn": "Reanudar con {{name}}",

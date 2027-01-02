@@ -70,7 +70,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		await waitFor(() => expect(picker).toHaveTextContent("work@example.com"));
 
 		await user.click(picker);
-		expect(screen.getByRole("option", { name: "old@example.com" })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByRole("option", { name: /old@example.com.*Signed out/ })).toHaveAttribute("aria-disabled", "true");
 		expect(screen.getByRole("option", { name: "me@example.com" }).querySelector("[role='img']")).toHaveAttribute("aria-label", "me@example.com");
 		await user.click(screen.getByRole("option", { name: "me@example.com" }));
 		expect(cloud.switchSessionAgentAccount).toHaveBeenCalledWith("org-1", "s-1", { accountId: "a-2" });
@@ -334,7 +334,7 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		cloud.getSessionAgentAccount.mockReturnValueOnce(next.promise);
 		await act(async () => result.current.choice!.onPick("a-2"));
 		await waitFor(() => expect(cloud.getSessionAgentAccount).toHaveBeenCalledTimes(2));
-		expect(result.current.status).toBe("");
+		expect(result.current.status).toBe("Checking your account…");
 		expect(result.current.choice?.value).toBe("a-1");
 		await act(async () => { await queryClient.invalidateQueries({ queryKey: ["session-interface-transition"] }); });
 		await waitFor(() => expect(cloud.getInterfaceTransition).toHaveBeenCalledTimes(3));

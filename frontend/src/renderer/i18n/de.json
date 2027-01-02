@@ -447,6 +447,7 @@
 	"chat.usageLimit.scheduled": "Die automatische Fortsetzung ist geplant.",
 	"chat.usageLimit.scheduledAt": "Wird um {{time}} automatisch fortgesetzt.",
 	"chat.usageLimit.resetsAt": "Wird um {{time}} zurückgesetzt.",
+	"chat.usageLimit.loadingReset": "Zeitpunkt der Zurücksetzung wird geladen",
 	"chat.usageLimit.waiting": "Die automatische Fortsetzung wartet auf einen erneuten Versuch.",
 	"chat.usageLimit.resume": "Fortsetzen",
 	"chat.usageLimit.resumeOn": "Mit {{name}} fortsetzen",

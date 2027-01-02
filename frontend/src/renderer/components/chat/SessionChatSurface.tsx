@@ -3,7 +3,8 @@ import { apiErrorException } from "../../lib/api-error-exception";
 import { markAgentSwitched } from "../../lib/agent-switch-coachmark";
 import type { components } from "../../../api/schema";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { useSessionAccountSwitch } from "../SessionAccountSummary";
+import { useNextAgentAccount, useSessionAccountSwitch } from "../SessionAccountSummary";
+import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
 import type { OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { ForkSessionContext } from "../SessionForkControls";
 import { useTranslation } from "react-i18next";
@@ -639,11 +640,17 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const pendingUnavailable = displayedSwitch ? permissionModes?.unavailable.get(displayedSwitch.harness) : undefined;
 	const accountSwitch = useSessionAccountSwitch(session, hostId ?? session.hostId);
 	const account = accountSwitch.loading ? undefined : accountSwitch.choice;
+	const nextAccount = useNextAgentAccount(session, displayedSwitch?.harness, hostId ?? session.hostId);
+	// A sent switch stays shown after the session already runs the picked agent.
+	const pendingAccount = nextAccount.shown ? nextAccount.choice
+		: agentAccountProviderFor(displayedSwitch?.harness) === agentAccountProviderFor(session.provider) ? account : undefined;
+	const accountError = accountSwitch.error || nextAccount.error;
+	const clearAccountError = accountSwitch.error ? accountSwitch.clearError : nextAccount.clearError;
 	const agentSwitch = useMemo(
 		() => shownHarness && !session.cloud && !newWorkDisabled
-			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account }
+			? { projectId: session.workspaceId, hostId, pending: displayedSwitch, pendingPermissionModes, chatPermissionMode, onPendingChange: choosePendingSwitch, disabled: switchBlocked, ultracode, autoCompact, account, pendingAccount }
 			: undefined,
-		[account, autoCompact, chatPermissionMode, choosePendingSwitch, displayedSwitch, hostId, newWorkDisabled, pendingPermissionModes, session.cloud, session.workspaceId, shownHarness, switchBlocked, ultracode],
+		[account, autoCompact, chatPermissionMode, choosePendingSwitch, displayedSwitch, hostId, newWorkDisabled, pendingAccount, pendingPermissionModes, session.cloud, session.workspaceId, shownHarness, switchBlocked, ultracode],
 	);
 	useEffect(() => {
 		if (acceptedLocalTurnObserved && pendingAcceptedTurnId) {
@@ -1363,11 +1370,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						message={apiErrorMessage(switchError)}
 						onDismiss={clearSwitchError}
 					/>
-				) : accountSwitch.error ? (
+				) : accountError ? (
 					<ComposerErrorNotice
 						title={t("settings.agentAccounts.switchFailed")}
-						message={accountSwitch.error}
-						onDismiss={accountSwitch.clearError}
+						message={accountError}
+						onDismiss={clearAccountError}
 					/>
 				) : undefined)}
 			</>
@@ -1394,8 +1401,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			interfaceSwitch?.errorNotice,
 			switchError,
 			clearSwitchError,
-			accountSwitch.error,
-			accountSwitch.clearError,
+			accountError,
+			clearAccountError,
 			t,
 		],
 	);
@@ -1692,7 +1699,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onOpenFileDefault={onOpenFileDefault}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
-				retryControl={resumeOnPickedAgent ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}
+				retryControl={pendingSwitch ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent, resumeOn: agentLabel(pendingSwitch.harness) } : commands.retryControl}
 				onEditMessage={commands.editMessage}
 				editMessagePending={commands.editMessagePending}
 				editMessageError={commands.editMessageError}

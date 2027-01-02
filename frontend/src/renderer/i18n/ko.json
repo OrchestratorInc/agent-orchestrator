@@ -447,6 +447,7 @@
 	"chat.usageLimit.scheduled": "자동 재개가 예약되었습니다.",
 	"chat.usageLimit.scheduledAt": "{{time}}에 자동으로 재개됩니다.",
 	"chat.usageLimit.resetsAt": "{{time}}에 초기화됩니다.",
+	"chat.usageLimit.loadingReset": "초기화 시간 불러오는 중",
 	"chat.usageLimit.waiting": "자동 재개가 재시도를 기다리고 있습니다.",
 	"chat.usageLimit.resume": "재개",
 	"chat.usageLimit.resumeOn": "{{name}}(으)로 재개",
