@@ -6,7 +6,7 @@ import { prReviewBranch, usePRReview } from "../hooks/usePRReview";
 import { annotationSource } from "../lib/files-review-selection";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
-import { Input } from "./ui/input";
+import { FilesFilterField } from "./SessionFileExplorer";
 import { PanelMessage } from "./WorkspaceDiffView";
 
 /**
@@ -49,9 +49,7 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 				sessionId={sessionId}
 				split={split}
 				summaryTrailing={
-					<div className="w-40 min-w-0 shrink py-1">
-						<Input aria-label={t("files.explorer.filter")} onChange={(event) => setFilter(event.target.value)} placeholder={t("files.explorer.filterPlaceholder")} value={filter} />
-					</div>
+					<FilesFilterField className="w-40 shrink" compact onChange={setFilter} onEscape={filter ? () => setFilter("") : undefined} value={filter} />
 				}
 				target={review.target}
 			/>
