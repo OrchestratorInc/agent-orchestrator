@@ -27,6 +27,8 @@ ao doctor --json
 
 `WORKSPACE_PARENT_COMMIT_FAILED` alone doesn’t tell you why Git refused the commit. Check Git’s error privately. If a hook or signing failed, keep those protections enabled. If the cause is unclear, [get help](#still-stuck) with your app version and a redacted error.
 
+If Git has no usable identity, [update Orchestrator](/migration#updates) to a version that includes [the fallback](https://github.com/OrchestratorInc/agent-orchestrator/pull/13980). It uses your Git identity when Git can resolve one, and otherwise commits as `Agent Orchestrator <ao@example.com>`. If only a name or only an email is set and Git can’t fill in the other, the fallback replaces both.
+
 On **v0.16.3** and other builds without a fallback, **check Git identity** only if Git reports `Author identity unknown`, `Committer identity unknown` or `unable to auto-detect email address`. Use Bash outside any repository, on the same machine and OS account as Orchestrator. These commands print only exit codes.
 
 ```text title="Bash"
