@@ -6,7 +6,7 @@ import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 // the AO Cloud token like every other control-plane call.
 
 import { formatCapturedFileReferences, type ChatFileReference } from "../../shared/chat-file-reference";
-import { DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS } from "../../shared/cloud-binary";
+import { DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS } from "../../shared/cloud-binary";
 import type { CloudCpProxyBinaryRequestInit, CloudCpProxyBinaryResponse } from "../../main/cloud-cp-proxy";
 import { cloudSizeError, diskFile } from "./cloud-attachment-size";
 import { aoBridge } from "./bridge";
@@ -53,8 +53,8 @@ const RENDERER_TIMEOUT_GRACE_MS = 15_000;
 const UPLOAD_BYTES_PER_SECOND = 128 * 1024;
 
 /** How long an upload of this many bytes may take. */
-export function uploadTimeoutMs(bytes: number): number {
-	return Math.min(MAX_CLOUD_CP_BINARY_TIMEOUT_MS, 60_000 + Math.ceil(bytes / UPLOAD_BYTES_PER_SECOND) * 1000);
+export function uploadTimeoutMs(bytes: number, ceiling = MAX_CLOUD_CP_BINARY_TIMEOUT_MS): number {
+	return Math.min(ceiling, 60_000 + Math.ceil(bytes / UPLOAD_BYTES_PER_SECOND) * 1000);
 }
 
 function isAbort(error: unknown): boolean {
@@ -129,7 +129,7 @@ export async function uploadCloudAttachment(
 	};
 	let response: CloudCpProxyBinaryResponse;
 	if (diskFile(source)) {
-		response = await binaryRequest(request, { signal: options.signal, timeoutMs: uploadTimeoutMs(source.size) }, source);
+		response = await binaryRequest(request, { signal: options.signal, timeoutMs: uploadTimeoutMs(source.size, MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS) }, source);
 	} else {
 		if (source) {
 			const error = cloudSizeError(file.name, source.size, Infinity, source);

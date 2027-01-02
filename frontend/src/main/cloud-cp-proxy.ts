@@ -28,6 +28,7 @@ import {
 	DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS,
 	MAX_CLOUD_CP_BINARY_BYTES,
 	MAX_CLOUD_CP_BINARY_TIMEOUT_MS,
+	MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS,
 } from "../shared/cloud-binary";
 
 export const CLOUD_CP_REQUEST_CHANNEL = "cloudCp:request";
@@ -94,7 +95,7 @@ export interface CloudCpProxyBinaryRequestInit {
 	body?: Uint8Array;
 	/** Names the request for cloudCp:cancelBinary; one the renderer chose. */
 	requestId?: string;
-	/** How long the request may take, at most MAX_CLOUD_CP_BINARY_TIMEOUT_MS. */
+	/** Requested timeout, capped by main according to the upload source. */
 	timeoutMs?: number;
 	/**
 	 * The id of the account the work was started for. When set, the request is
@@ -609,7 +610,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	async function requestBinary(init: unknown, sender?: CloudCpBinarySender, source?: PickedFile): Promise<CloudCpProxyBinaryResponse> {
 		const valid = validateBinaryInit(init);
 		const cancelled = new AbortController();
-		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS);
+		const ceiling = source ? MAX_CLOUD_FILE_UPLOAD_TIMEOUT_MS : MAX_CLOUD_CP_BINARY_TIMEOUT_MS;
+		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, ceiling);
 		const timeout = AbortSignal.timeout(timeoutMs);
 		const signal = AbortSignal.any([cancelled.signal, timeout]);
 		const untrack = trackBinaryRequest(sender, valid.requestId, cancelled);
