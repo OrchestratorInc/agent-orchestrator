@@ -3,7 +3,7 @@
 // and the control plane adds it, through standalone.js, to a cloud session's
 // HTML file framed in the desktop app. The host turns it on and off with the
 // MCP Apps message ui/notifications/host-context-changed, params.comments
-// ({ on, picking, pending, accent, tint, pins, marks, reveal }); LocalArtifactPageComments.tsx
+// ({ on, picking, select, pending, accent, tint, pins, marks, reveal }); LocalArtifactPageComments.tsx
 // in the desktop app is the host. It never contains a closing script tag: it
 // is served inline.
 //
@@ -23,13 +23,13 @@ function createCommentMode(notify, zoomOf) {
     // into view; its place is then reported (ao/commentRect) until the host
     // lets it go. Escape is reported (ao/commentEscape) while the host has
     // comments on, as the page has focus.
-    var commentOn = false, picking = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
+    var commentOn = false, picking = false, select = false, accent = "#3b82f6", tint = "rgba(59,130,246,0.14)";
     var pinColors = null, places = new Map();
     // One pin per comment, kept across redraws: a pin replaced between press and release would lose its click.
     var pinButtons = new Map();
     var marks = [], revealId = null, markLayer = null, pickBox = null, hovered = null, picked = null, commentStyle = null;
     // Quotes and paths apart: page text may read like a path.
-    var picks = new Map(), elementPicks = new Map(), pendingRange = null, pendingQuote = null, selectionScheduled = false, pressAt = null, pressing = false, dragged = false;
+    var picks = new Map(), elementPicks = new Map(), pendingRange = null, pendingQuote = null, dismissedRange = null, selectionScheduled = false, pressAt = null, pressing = false, dragged = false, selectPressControl = false;
     // A new reveal scrolls its text into view once, when that text is first found: it may render after the reveal.
     var scrollPending = false;
     function commentUi(node) {
@@ -270,7 +270,12 @@ function createCommentMode(notify, zoomOf) {
     function stale(target) {
       return target.nodeType ? !target.isConnected : target.collapsed || !target.startContainer.isConnected;
     }
+    function sameRange(a, b) {
+      return a && b && a.startContainer === b.startContainer && a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
+    }
     function applyPending(quote) {
+      if (quote === null && pendingRange && !picking && select && (!pressing || selectPressControl)) dismissedRange = pendingRange;
+      else if (quote !== null) dismissedRange = null;
       pendingQuote = quote;
       var target = quote === null ? undefined : picks.get(quote);
       if (target && stale(target)) target = undefined;
@@ -295,23 +300,40 @@ function createCommentMode(notify, zoomOf) {
         pickSelection();
       });
     }
+    function inControl(node) {
+      var el = elementOf(node);
+      return Boolean(el && el.closest && el.closest(CONTROLS));
+    }
+    function rangeIntersectsControl(range) {
+      if (inControl(range.commonAncestorContainer) || inControl(range.startContainer) || inControl(range.endContainer)) return true;
+      var common = elementOf(range.commonAncestorContainer);
+      if (!common || !common.querySelectorAll) return false;
+      var controls = common.querySelectorAll(CONTROLS);
+      for (var i = 0; i < controls.length; i++) {
+        if (range.intersectsNode(controls[i])) return true;
+      }
+      return false;
+    }
     function pickSelection() {
-      if (!picking) return;
+      if (!picking && !select) return;
+      if (!picking && selectPressControl) return;
       var range = pageSelection();
       if (!range) return;
+      if (!picking && rangeIntersectsControl(range)) return;
       // The longest quote a comment sends whole (MAX_SELECTION_LENGTH in artifact-comment-batch.ts).
       var quoted = rangeText(range, 1200);
       var text = quoted.text.replace(/\s+/g, " ").trim();
       if (!text) {
-        clearSelection();
+        if (picking) clearSelection();
         return;
       }
       var pick = range.cloneRange();
       // A drag may begin at the end of the block before the text it quotes.
       pick.setStart(quoted.first.node, quoted.first.offset);
       if (quoted.cut) pick.setEnd(quoted.cut.node, quoted.cut.offset);
+      if (!picking && dismissedRange && (sameRange(range, dismissedRange) || sameRange(pick, dismissedRange))) return;
       remember(text, pick);
-      clearSelection();
+      if (picking) clearSelection();
       pendingRange = pick;
       picked = pick;
       paintPending();
@@ -506,7 +528,12 @@ function createCommentMode(notify, zoomOf) {
       ensureCommentUi();
       var wasPicking = picking;
       picking = commentOn && c.picking === true;
-      if (!picking) pressing = false;
+      select = commentOn && c.select === true;
+      if (!picking && !select) {
+        pressing = false;
+        selectPressControl = false;
+        dismissedRange = null;
+      }
       // A selection made before comment mode is not one to comment on.
       if (picking && !wasPicking) clearSelection();
       if (!picking && markLayer) markLayer.style.pointerEvents = "";
@@ -561,8 +588,27 @@ function createCommentMode(notify, zoomOf) {
     }
     ["pointerdown", "mousedown", "pointerup", "mouseup", "pointercancel", "dblclick", "auxclick", "submit", "selectstart", "dragstart"].forEach(function (type) {
       document.addEventListener(type, function (e) {
-        if (!picking || !e.isTrusted) return;
+        if (!e.isTrusted) return;
         var up = type === "pointerup" || type === "mouseup";
+        if (!picking) {
+          if (!select || commentUi(e.target)) return;
+          if (type === "mousedown") {
+            if (!primary(e)) return;
+            pressing = true;
+            dismissedRange = null;
+            selectPressControl = inControl(e.target);
+            if (pendingQuote !== null || picked !== null) notify("ao/commentDismiss", {});
+          } else if (type === "mouseup" && primary(e)) {
+            var fromControl = selectPressControl;
+            selectPressControl = false;
+            pressing = false;
+            if (!fromControl) scheduleSelectionPick();
+          } else if (type === "pointercancel") {
+            selectPressControl = false;
+            pressing = false;
+          }
+          return;
+        }
         if (up || type === "pointercancel") {
           pressing = false;
           if (markLayer) markLayer.style.pointerEvents = "";
@@ -602,7 +648,11 @@ function createCommentMode(notify, zoomOf) {
     // A press keeps its default, so the page must not see focus move or the selection change.
     ["focus", "focusin", "blur", "focusout", "selectionchange"].forEach(function (type) {
       document.addEventListener(type, function (e) {
-        if (!picking || commentUi(e.target)) return;
+        if (!picking) {
+          if (type === "selectionchange" && select) dismissedRange = null;
+          return;
+        }
+        if (commentUi(e.target)) return;
         e.stopPropagation();
         e.stopImmediatePropagation();
         var el = e.target;
@@ -615,8 +665,9 @@ function createCommentMode(notify, zoomOf) {
       }, true);
     });
     document.addEventListener("keyup", function (e) {
-      // Mid-drag the release reports the selection.
-      if (picking && e.isTrusted && !pressing && (e.key === "Shift" || e.key === "Meta" || e.key === "Control")) scheduleSelectionPick();
+      if (!e.isTrusted || !(e.key === "Shift" || e.key === "Meta" || e.key === "Control")) return;
+      if (picking && !pressing) scheduleSelectionPick();
+      else if (select && !pressing && !inControl(e.target)) scheduleSelectionPick();
     }, true);
     document.addEventListener("click", function (e) {
       if (!picking || !e.isTrusted || commentUi(e.target)) return;

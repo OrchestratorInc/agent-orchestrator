@@ -112,7 +112,8 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	wrapperRef: RefObject<HTMLElement | null>;
 }) {
 	const frame = useFrameIn(wrapperRef);
-	const { comments, key } = queue;
+	const { comments, key, noFeedback } = queue;
+	const canComment = !noFeedback;
 	const linkThread = queue.published?.thread;
 	const picking = useArtifactCommentsStore((state) => state.pickingFor === key);
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
@@ -150,9 +151,11 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	const shownIndex = shownId ? comments.findIndex((comment) => comment.id === shownId) : -1;
 	const reveal = shownIndex >= 0 ? shownId : null;
 	const pending = target?.quote ?? null;
-	const context = useMemo(() => ({ on: true, picking, pending, ...theme, marks, reveal }), [marks, pending, picking, reveal, theme]);
+	const context = useMemo(() => ({ on: true, picking, select: canComment, pending, ...theme, marks, reveal }), [canComment, marks, pending, picking, reveal, theme]);
 	const contextRef = useRef(context);
 	contextRef.current = context;
+	const canCommentRef = useRef(canComment);
+	canCommentRef.current = canComment;
 
 	// The page hears the comments' state now, on every load, and that they are off when this goes.
 	useEffect(() => {
@@ -194,6 +197,11 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 		else return false;
 		return true;
 	}, [key, setPicking, setShown]);
+	const dismissEmptyComposer = useCallback(() => {
+		const model = annotationRef.current;
+		const open = model.targets.find((item) => isPickedTarget(item) && item.path === path && fileAnnotationKey(item) === stateRef.current.targetKey);
+		if (open && !model.draftFor(open).trim()) model.cancel(open);
+	}, [path]);
 	// When the page's report of a press closed a layer, so main's report of it, coming second, does nothing.
 	const pageEscapeAtRef = useRef(Number.NEGATIVE_INFINITY);
 	// In a preview or full screen main dispatches the page's Escape on the frame: it is handled here first.
@@ -226,7 +234,8 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 			const model = annotationRef.current;
 			if (method === "ao/commentPick") {
 				const text = typeof params.text === "string" ? params.text.trim() : "";
-				if (!isBox(params.rect) || useArtifactCommentsStore.getState().pickingFor !== key) return;
+				const inPicking = useArtifactCommentsStore.getState().pickingFor === key;
+				if (!isBox(params.rect) || !canCommentRef.current || (!inPicking && !text)) return;
 				// An element with no text (an image, a chart) is told by what it is, and found again by its signature.
 				const element = text ? undefined : describeElementBy(typeof params.tag === "string" ? params.tag : "", typeof params.name === "string" ? params.name : "");
 				const next = text
@@ -262,6 +271,8 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 					// No place yet may be a page still drawing: the timer decides when it has none.
 					setShownBox(isBox(params.rect) ? { ...params.rect, scrolledAway: params.scrolledAway === true } : null);
 				}
+			} else if (method === "ao/commentDismiss") {
+				dismissEmptyComposer();
 			} else if (method === "ao/commentEscape") {
 				// Main reports the same press inside a preview, full screen or Find (above).
 				if (!heldByEscapeSurface(frame) && escapeOneLayer()) pageEscapeAtRef.current = performance.now();
@@ -269,7 +280,7 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, [escapeOneLayer, frame, key, path, setPicking, setShown]);
+	}, [dismissEmptyComposer, escapeOneLayer, frame, key, path, setPicking, setShown]);
 
 	const composerRef = useRef<HTMLDivElement>(null);
 	const cardRef = useRef<HTMLDivElement>(null);
@@ -278,6 +289,19 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 	usePlaceBeside(cardRef, frame, shownBox, true);
 	const shown = shownIndex >= 0 ? comments[shownIndex]! : null;
 	useDismissShown(cardRef, Boolean(shown && shownBox));
+	const composerOpen = Boolean(target && pickedBox);
+	useEffect(() => {
+		if (!composerOpen) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const el = event.target as Element | null;
+			if (el?.closest?.("[data-artifact-comment-ui], [role='menu']")) return;
+			const dialog = el?.closest?.("[role='dialog'], [role='alertdialog']");
+			if (dialog && !(composerRef.current && dialog.contains(composerRef.current))) return;
+			dismissEmptyComposer();
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+	}, [composerOpen, dismissEmptyComposer]);
 
 	return (
 		<>

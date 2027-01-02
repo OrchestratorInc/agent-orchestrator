@@ -49,14 +49,48 @@ describe("LocalArtifactPageComments", () => {
 		useArtifactCommentsStore.setState({ pending: {}, sending: [], pickingFor: null, shown: null });
 	});
 
-	it("opens a comment on the element the page reports picked, only in comment mode", () => {
+	it("opens a comment on a text selection outside comment mode, keeps element picks for comment mode, and ignores view-only pages", () => {
 		const annotation = annotationModel();
 		render(<Harness annotation={annotation} queue={queueWith([])} />);
-		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
+		fromPage("ao/commentPick", { text: "", name: "Chart", tag: "img", rect: { x: 10, y: 20, w: 200, h: 120 } });
 		expect(annotation.begin).not.toHaveBeenCalled();
-		act(() => useArtifactCommentsStore.getState().setPicking(key));
 		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
 		expect(annotation.begin).toHaveBeenCalledWith({ path: "page.html", side: "file", surface: "focused", quote: "What happened" });
+
+		cleanup();
+		const roAnnotation = annotationModel();
+		render(<Harness annotation={roAnnotation} queue={{ ...queueWith([]), noFeedback: true } as unknown as ArtifactCommentQueue} />);
+		const post = vi.spyOn(document.querySelector("iframe")!.contentWindow!, "postMessage");
+		act(() => useArtifactCommentsStore.getState().setPicking(key));
+		expect(post).toHaveBeenCalledWith(expect.objectContaining({ params: { comments: expect.objectContaining({ select: false }) } }), "*");
+		act(() => useArtifactCommentsStore.getState().setPicking(null));
+		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
+		expect(roAnnotation.begin).not.toHaveBeenCalled();
+	});
+
+	it("closes an empty composer when clicking outside or in the page, and keeps a written one open", () => {
+		const open = { path: "page.html", side: "file" as const, surface: "focused" as const, quote: "What happened" };
+		let draft = "";
+		const cancel = vi.fn();
+		const annotation = { ...annotationModel(), targets: [open], draftFor: () => draft, cancel } as unknown as FileAnnotationModel;
+		render(<Harness annotation={annotation} queue={queueWith([])} />);
+		fromPage("ao/commentPick", { text: "What happened", tag: "h2", rect: { x: 10, y: 20, w: 200, h: 24 } });
+		fromPage("ao/commentDismiss", {});
+		expect(cancel).toHaveBeenCalledTimes(1);
+
+		draft = "Keep me";
+		fromPage("ao/commentDismiss", {});
+		expect(cancel).toHaveBeenCalledTimes(1);
+		act(() => {
+			document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+		});
+		expect(cancel).toHaveBeenCalledTimes(1);
+
+		draft = "";
+		act(() => {
+			document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+		});
+		expect(cancel).toHaveBeenCalledTimes(2);
 	});
 
 	it("opens a comment on a picked element with no text by its name, not a quote the page cannot find again", () => {
