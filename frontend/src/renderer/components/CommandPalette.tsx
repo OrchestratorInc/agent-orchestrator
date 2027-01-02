@@ -50,6 +50,7 @@ import {
 	commandPaletteChatSearchQueryOptions,
 	commandPaletteCloudChatSearchQueryOptions,
 	commandPaletteContentSearchQueryOptions,
+	commandPaletteExactFileSearchQueryOptions,
 	commandPaletteFileSearchAvailable,
 	commandPaletteFileSearchQueryOptions,
 } from "../lib/command-palette-file-search";
@@ -460,7 +461,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			sameSearchTarget(previousQuery?.queryKey, fileSearchOptions.queryKey, fileSearchTerm) ? previous : undefined,
 	});
 	const exactFileSearchEnabled = fileSearchEnabled && parsedFileQuery.line !== undefined;
-	const exactFileSearchOptions = commandPaletteFileSearchQueryOptions({
+	const exactFileSearchOptions = commandPaletteExactFileSearchQueryOptions({
 		target: activeFileTarget ?? { projectId: "", sessionId: "" },
 		query: normalizedFileQuery,
 		errorMessage: t("command.searchFilesError"),
@@ -814,11 +815,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		[filePickerWorkspace],
 	);
 	const exactFileMatches = useMemo(
-		() => exactFileSearchEnabled && exactFileSearchQuery.data
-			? exactFileSearchQuery.data.results.filter((file) =>
-				file.path === normalizedFileQuery || file.path.split("/").pop() === normalizedFileQuery)
-			: [],
-		[exactFileSearchEnabled, exactFileSearchQuery.data, normalizedFileQuery],
+		() => exactFileSearchEnabled && exactFileSearchQuery.data ? exactFileSearchQuery.data.results : [],
+		[exactFileSearchEnabled, exactFileSearchQuery.data],
 	);
 	const fileItems = useMemo(
 		() => activeFileTarget && fileSearchEnabled

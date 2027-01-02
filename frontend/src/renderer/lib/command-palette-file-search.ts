@@ -5,13 +5,14 @@ import { apiClient } from "./api-client";
 import { clientForSessionHost } from "./host-clients";
 import { cloudHostId } from "./hosts";
 import { sessionWorkspaceSearchQueryOptions } from "../hooks/useSessionWorkspaceFiles";
-import type { WorkspaceFileSearchItem, WorkspaceFileSearchTarget } from "./command-palette";
+import { isExactWorkspaceFileMatch, type WorkspaceFileSearchItem, type WorkspaceFileSearchTarget } from "./command-palette";
 
 export const COMMAND_PALETTE_FILE_SEARCH_LIMIT = 20;
 
 export type CommandPaletteFileSearchResponse = {
 	results: WorkspaceFileSearchItem[];
 	truncated: boolean;
+	nextCursor?: string;
 };
 
 type CommandPaletteFileSearchArgs = {
@@ -30,6 +31,7 @@ type CommandPaletteFileSearchQueryOptions = {
 function normalizeSearchResponse(response: {
 	results: Array<{ path: string; status?: string; binary?: boolean }>;
 	truncated: boolean;
+	nextCursor?: string;
 }): CommandPaletteFileSearchResponse {
 	return {
 		results: response.results.map((result) => ({
@@ -38,6 +40,7 @@ function normalizeSearchResponse(response: {
 			...(result.binary !== undefined ? { binary: result.binary } : {}),
 		})),
 		truncated: response.truncated,
+		...(response.nextCursor ? { nextCursor: response.nextCursor } : {}),
 	};
 }
 
@@ -63,6 +66,39 @@ export function commandPaletteFileSearchQueryOptions(
 		...options,
 		queryFn: async (context: { signal?: AbortSignal } = {}) =>
 			normalizeSearchResponse(await options.queryFn(context)),
+	};
+}
+
+export function commandPaletteExactFileSearchQueryOptions(
+	args: CommandPaletteFileSearchArgs,
+): CommandPaletteFileSearchQueryOptions {
+	const { target, query, errorMessage } = args;
+	const hostId = targetHostId(target);
+	return {
+		queryKey: ["palette-exact-file-search", hostId ?? "", target.sessionId, query] as const,
+		queryFn: async ({ signal }: { signal?: AbortSignal } = {}): Promise<CommandPaletteFileSearchResponse> => {
+			const seen = new Set<string>();
+			let cursor: string | undefined;
+			let truncated = false;
+			const matches: WorkspaceFileSearchItem[] = [];
+			do {
+				const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/search", {
+					params: { path: { sessionId: target.sessionId }, query: { query, limit: 100, ...(cursor ? { cursor } : {}) } },
+					signal,
+				});
+				if (error) throw apiErrorException(error, errorMessage);
+				if (!data) throw new Error(errorMessage);
+				const page = normalizeSearchResponse(data);
+				truncated ||= page.truncated;
+				for (const item of page.results) {
+					if (isExactWorkspaceFileMatch(item.path, query)) matches.push(item);
+				}
+				if (matches.length > 0 || !page.nextCursor || seen.has(page.nextCursor)) break;
+				seen.add(page.nextCursor);
+				cursor = page.nextCursor;
+			} while (cursor);
+			return { results: matches, truncated };
+		},
 	};
 }
 

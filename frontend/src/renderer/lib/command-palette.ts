@@ -330,6 +330,15 @@ function workspacePathParts(path: string): { basename: string; directory?: strin
 	return { basename, ...(directory ? { directory } : {}) };
 }
 
+export function normalizeFileSearchQuery(query: string): string {
+	return query.replace(/^\.\//, "").replace(/^\.\\/, "");
+}
+
+export function isExactWorkspaceFileMatch(path: string, query: string): boolean {
+	const normalized = normalizeFileSearchQuery(query);
+	return path === normalized || path.split("/").pop() === normalized;
+}
+
 export function parseFileSearchQuery(query: string): { path: string; line?: number } {
 	const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(query);
 	if (!match) return { path: query };
