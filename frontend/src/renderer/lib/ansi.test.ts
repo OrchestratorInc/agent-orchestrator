@@ -20,6 +20,10 @@ describe("stripAnsi", () => {
 		expect(stripAnsi(`${ESC}[32mok${ESC}[0m  pkg/a`)).toBe("ok  pkg/a");
 	});
 
+	it("discards a CSI prefix interrupted by a new escape", () => {
+		expect(stripAnsi(`a${ESC}[1;${ESC}[32mb${ESC}[0m`)).toBe("ab");
+	});
+
 	it("removes a CSI sequence whose final byte is @", () => {
 		// The widely copied ansi-regex omits `@` from its final-byte class, and `@` is
 		// exactly what codex was observed emitting — so this is the case a borrowed
