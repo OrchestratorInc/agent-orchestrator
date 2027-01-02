@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { appI18n } from "../i18n";
+import { useLocaleStore } from "../stores/locale-store";
 import { useUiStore } from "../stores/ui-store";
 import { apiErrorCode, apiErrorMessage } from "./api-client";
 import { aoBridge } from "./bridge";
@@ -18,7 +19,7 @@ import { useCloudCp } from "../hooks/useCloudCp";
  * to repeat. addedAt and attempts bound the retries.
  */
 export type UnfinishedMove = (
-	| { kind: "complete"; host?: string; sessionId: string; moveId: string; orgId: string; cloudSessionId: string }
+	| { kind: "complete"; imagesOmitted?: number; host?: string; sessionId: string; moveId: string; orgId: string; cloudSessionId: string }
 	| {
 			kind: "delete-cloud";
 			orgId: string;
@@ -83,6 +84,7 @@ export type CancelledMove = (
 	accountId?: string;
 };
 
+const appStartedAt = Date.now();
 const STORAGE_KEY = "ao.move.unfinished";
 /** Apart from the others: an app from before Cancel would take one for a Cloud session to delete. */
 const CANCELLED_KEY = "ao.move.cancelled";
@@ -465,6 +467,10 @@ export function useFinishUnfinishedMoves() {
 						useUiStore.getState().showGlobalToast(appI18n.t("moveHere.finishKeptInUse"), undefined, { tone: "info" });
 					} else if (outcome === "done") {
 						store().remove(move);
+						if (move.kind === "complete" && move.imagesOmitted && (move.addedAt ?? 0) < appStartedAt) {
+							await useLocaleStore.getState().load().catch(() => undefined);
+							useUiStore.getState().showGlobalToast(appI18n.t("move.warnImages"), undefined, { tone: "info" });
+						}
 					} else if (outcome !== "retry") {
 						store().remove(move);
 						reportGaveUp(move, outcome.failed);
@@ -525,6 +531,7 @@ export interface UnsettledMove {
 	moveId: string;
 	orgId: string;
 	request: CloudSessionRequest;
+	imagesOmitted?: number;
 	/** The createSession idempotency key; the move id when absent. */
 	key?: string;
 	pushed?: MovePushed;

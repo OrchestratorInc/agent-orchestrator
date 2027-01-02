@@ -6,6 +6,7 @@ import type { clientForSessionHost } from "./host-clients";
 import { gitRefusalText } from "./cloud-move-state";
 import { isCloudWorkspaceProject, projectRepositoryUrls } from "./cloud-project-repos";
 import { repoKey } from "./repo-key";
+import { base64ToBytes } from "./terminal-mux";
 
 type DaemonClient = ReturnType<typeof clientForSessionHost>;
 
@@ -52,7 +53,7 @@ export function leftArtifacts(left: readonly { path: string; size: number }[]): 
 /** Something the move left behind. */
 export type MoveWarning =
 	| {
-			kind: "transcript" | "sidecar" | "interface";
+			kind: "transcript" | "sidecar" | "interface" | "images";
 			/** Why, for transcript and sidecar; for interface, the agent that runs in the terminal instead of Chat. */
 			reason: string;
 	  }
@@ -216,6 +217,7 @@ export type CloudSessionRequest = Parameters<CloudCpClient["createSession"]>[1];
  */
 export interface MoveCloudRequest {
 	current?: CloudSessionRequest;
+	imagesOmitted?: number;
 	key?: string;
 	pushed?: MovePushed;
 	createUnsettled?: boolean;
@@ -296,6 +298,7 @@ export interface MoveDeps {
 	 * agent here.
 	 */
 	cloudRequest?: MoveCloudRequest;
+	transcriptUnavailable?: string;
 	/**
 	 * Called with the Cloud request just before each create, so the caller can
 	 * keep it past a quit: a relaunch then finishes this move under the same
@@ -501,6 +504,7 @@ export async function moveSession(
 		}
 
 		stopIfCancelled(signal, "import", pushed);
+		if (state.imagesOmitted && request.transcriptImportId) warnings.push({ kind: "images", reason: "too_large" });
 		deps.onStep?.("complete");
 		const { error: unrecorded } = await deps.source
 			.POST("/api/v1/sessions/{sessionId}/move/complete", {
@@ -594,6 +598,13 @@ export async function moveSession(
 		: await unlessCancelled(signal, moveCancelled("import", pushed), carryTranscript(deps, path, state.key ?? moveId, target.harness));
 	const transcriptImportId = carried?.importId;
 	warnings = carried?.warnings ?? [];
+	if (!state.current) {
+		state.imagesOmitted = carried?.imagesOmitted;
+		if (!transcriptImportId) {
+			const reason = !sameAgent ? "agent_changed" : carried?.failure ?? deps.transcriptUnavailable ?? "unavailable";
+			console.warn("Cloud move falling back to the summary note", { sessionId: input.sessionId, reason });
+		}
+	}
 	// The session keeps its interface: a session in Chat stays in Chat when
 	// Cloud runs its agent there, and otherwise continues in the terminal.
 	const inChat = m.mode === "chat";
@@ -672,34 +683,33 @@ async function carryTranscript(
 	path: { params: { path: { sessionId: string } } },
 	importId: string,
 	harness: string,
-): Promise<{ importId?: string; warnings: MoveWarning[] }> {
+): Promise<{ importId?: string; warnings: MoveWarning[]; imagesOmitted?: number; failure?: string }> {
 	if (!deps.uploadTranscript) return { warnings: [] };
-	const decode = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 	let transcript;
 	try {
 		const answer = await deps.source.GET("/api/v1/sessions/{sessionId}/move/transcript", path);
-		if (!answer.data) return { warnings: [{ kind: "transcript", reason: apiErrorMessage(answer.error, "This computer could not read the conversation.") }] };
+		if (!answer.data) return { failure: apiErrorCode(answer.error) ?? "export_failed", warnings: [{ kind: "transcript", reason: apiErrorMessage(answer.error, "This computer could not read the conversation.") }] };
 		transcript = answer.data;
 	} catch {
-		return { warnings: [{ kind: "transcript", reason: "This computer's Orchestrator did not answer." }] };
+		return { failure: "daemon_unreachable", warnings: [{ kind: "transcript", reason: "This computer's Orchestrator did not answer." }] };
 	}
 	if (deps.signal?.aborted) return { warnings: [] };
 	try {
-		await deps.uploadTranscript(importId, harness, transcript.agentSessionId, decode(transcript.transcriptGzip));
+		await deps.uploadTranscript(importId, harness, transcript.agentSessionId, base64ToBytes(transcript.transcriptGzip));
 	} catch (error) {
-		return { warnings: [{ kind: "transcript", reason: apiErrorMessage(error, "The upload failed.") }] };
+		return { failure: "upload_failed", warnings: [{ kind: "transcript", reason: apiErrorMessage(error, "The upload failed.") }] };
 	}
 	const warnings: MoveWarning[] = [];
 	if (transcript.sidecarOmitted) {
 		warnings.push({ kind: "sidecar", reason: transcript.sidecarOmitted === "too_large" ? "It is over Orchestrator Cloud's upload limit." : "This computer could not read it." });
 	} else if (transcript.sidecarGzip && deps.uploadTranscriptSidecar && !deps.signal?.aborted) {
 		try {
-			await deps.uploadTranscriptSidecar(importId, decode(transcript.sidecarGzip));
+			await deps.uploadTranscriptSidecar(importId, base64ToBytes(transcript.sidecarGzip));
 		} catch (error) {
 			warnings.push({ kind: "sidecar", reason: apiErrorMessage(error, "The upload failed.") });
 		}
 	}
-	return { importId, warnings };
+	return { importId, warnings, imagesOmitted: transcript.imagesOmitted };
 }
 
 export interface MoveHereDeps {
