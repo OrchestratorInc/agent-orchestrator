@@ -336,6 +336,8 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
 		}
 		config.Identity = storedConfig.Identity
+		// Keep stored instructions so a save built from an older read cannot revert them.
+		config.AgentRules, config.OrchestratorRules = storedConfig.AgentRules, storedConfig.OrchestratorRules
 		// The objective's routines follow the stored identity: a save prepared before an objective change must not bring back the old ones.
 		config.Routines = append(slices.DeleteFunc(slices.Clone(config.Routines), func(r domain.OrchestratorRoutine) bool { return r.ObjectiveManaged }),
 			slices.DeleteFunc(slices.Clone(storedConfig.Routines), func(r domain.OrchestratorRoutine) bool { return !r.ObjectiveManaged })...)
