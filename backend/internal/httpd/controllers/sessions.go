@@ -922,7 +922,7 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 		c.serveArtifactVersionFile(w, r, sess, assetPath, version)
 		return
 	}
-	if fromArtifacts && r.URL.Query().Has(playbackQuery) {
+	if fromArtifacts && opensPlayback(r) && c.PlaybackCopies.Enabled(r.Context()) {
 		redirectToPlayback(w, r, rec.Metadata.ArtifactDir, assetPath)
 		return
 	}

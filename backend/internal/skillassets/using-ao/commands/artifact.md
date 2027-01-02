@@ -62,7 +62,7 @@ ffmpeg -i in.mov -vf "scale=w='min(1920,iw)':h='min(1920,ih)':force_original_asp
 ```
 
 With Remotion, render with `--gop=60 --max-rate=6M --buffer-size=12M`. Skip this
-when there is no `ffmpeg`: do not install it for this. The video still plays.
+when there is no `ffmpeg`: do not install it for this. Most videos still play.
 
 ## What registering does
 
@@ -152,7 +152,7 @@ ao artifact share proof/index.html
   run it after each change you want the link to show. Once the user has made
   the link public or shared it with someone, `share` refuses (exit 5): only the
   user can change that link, from the app. Tell them the file changed.
-- While the More Artifacts preview is on, slides (`.slides.html`) and sheets
+- While the Artifacts v2 preview is on, slides (`.slides.html`) and sheets
   (`.sheet.html`) can't be published, except from a Cloud session: `share`
   refuses them (exit 5). When it does, do not publish a copy under another name;
   tell the user. `unshare` still works for one published earlier.

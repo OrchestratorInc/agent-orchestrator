@@ -43,31 +43,63 @@ func Name(file *os.File) (string, error) {
 
 // Maker makes copies in the background, one at a time.
 type Maker struct {
-	ctx    context.Context
-	logger *slog.Logger
-	slot   sync.Mutex
+	ctx     context.Context
+	dataDir string
+	logger  *slog.Logger
+	slot    sync.Mutex
 
 	mu      sync.Mutex
+	enabled func(context.Context) bool
 	working string
 	cancel  context.CancelFunc
 	stopped chan struct{}
 }
 
-// New returns a Maker whose work ends with ctx, and continues what an earlier
-// daemon left unfinished under dataDir.
+// New returns a Maker whose work ends with ctx. It makes no copies until Start.
 func New(ctx context.Context, dataDir string, logger *slog.Logger) *Maker {
-	m := &Maker{ctx: ctx, logger: logger}
-	left, _ := filepath.Glob(filepath.Join(sessionartifacts.Dir(dataDir, "*"), sessionartifacts.VersionsDir, "playback", "*.todo"))
+	return &Maker{ctx: ctx, dataDir: dataDir, logger: logger}
+}
+
+// Start supplies the Artifacts v2 switch and, while that is on, continues what
+// an earlier daemon left unfinished.
+func (m *Maker) Start(enabled func(context.Context) bool) {
+	m.mu.Lock()
+	m.enabled = enabled
+	m.mu.Unlock()
+	if !m.Enabled(m.ctx) {
+		return
+	}
+	left, _ := filepath.Glob(filepath.Join(sessionartifacts.Dir(m.dataDir, "*"), sessionartifacts.VersionsDir, "playback", "*.todo"))
 	for _, todo := range left {
 		go m.work(filepath.Dir(filepath.Dir(filepath.Dir(todo))), todo)
 	}
-	return m
+}
+
+// Enabled is whether videos get copies and play from them.
+func (m *Maker) Enabled(ctx context.Context) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	enabled := m.enabled
+	m.mu.Unlock()
+	return enabled != nil && enabled(ctx)
+}
+
+// Cancel ends the copy being made, for when the switch goes off. Those queued
+// behind it then find it off.
+func (m *Maker) Cancel() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.cancel != nil {
+		m.cancel()
+	}
 }
 
 // Add queues the videos among paths, which are relative to the artifact
 // directory dir. Without ffmpeg there is nothing to do: the videos play as they are.
 func (m *Maker) Add(dir string, paths []string) {
-	if m == nil {
+	if m == nil || !m.Enabled(m.ctx) {
 		return
 	}
 	if _, ok := videocopy.Find(); !ok {
@@ -125,7 +157,7 @@ func (m *Maker) work(dir, todo string) {
 	}
 	path, starts, _ := strings.Cut(string(asked), "\n")
 	copied := strings.TrimSuffix(todo, ".todo") + ".mp4"
-	if name, err := nameAt(dir, path); err == nil && len(starts) < maxStarts && filepath.Join(dir, name) == copied {
+	if name, err := nameAt(dir, path); m.Enabled(ctx) && err == nil && len(starts) < maxStarts && filepath.Join(dir, name) == copied {
 		if tools, ok := videocopy.Find(); ok && os.WriteFile(todo, append(asked, '.'), 0o600) == nil {
 			if _, err := tools.Make(ctx, filepath.Join(dir, filepath.FromSlash(path)), copied); err != nil {
 				m.logger.Warn("video copy failed; the original plays", "err", err)

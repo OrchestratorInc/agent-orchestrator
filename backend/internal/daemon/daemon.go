@@ -1067,6 +1067,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
 	sessMgr.SetMoreArtifactsEnabled(settingsSvc.MoreArtifactsEnabled)
+	sessionSvc.PlaybackCopies().Start(settingsSvc.MoreArtifactsEnabled)
+	settingsSvc.SetMoreArtifactsObserver(sessionSvc.PlaybackCopies().Cancel)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	scriptsAvailable := func() bool {
 		status := browserBroker.Status()

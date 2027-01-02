@@ -62,7 +62,7 @@ type Snapshot struct {
 	// Advanced, in Developer mode): new sessions credit Orchestrator on their
 	// commits and PRs, unless the project turns a part off. Off by default.
 	CommitAttribution bool
-	// MoreArtifacts is the More Artifacts preview (Settings, General, in
+	// MoreArtifacts is the Artifacts v2 preview (Settings, General, in
 	// Developer mode). Off by default.
 	MoreArtifacts bool
 	// SkillSharing gives every agent the user's skills it does not load itself
@@ -161,6 +161,7 @@ type Service struct {
 	claudeInChromeChanged atomic.Pointer[func()]
 	// archiveOnMergeTurnedOn is told after Archive on merge is saved on.
 	archiveOnMergeTurnedOn atomic.Pointer[func()]
+	moreArtifactsTurnedOff atomic.Pointer[func()]
 	// claudeInChrome is the last Claude in Chrome choice read or saved, kept
 	// for a read that fails. A save bumps claudeInChromeGen, so a read that
 	// began before it cannot put the old choice back.
@@ -318,19 +319,27 @@ func (s *Service) SetCommitAttribution(ctx context.Context, enabled bool) (Snaps
 	return s.Get(ctx)
 }
 
-// MoreArtifactsEnabled reports the More Artifacts preview switch. The session
-// manager reads it when it writes a session's instructions; a read failure
-// counts as off.
+// MoreArtifactsEnabled reports the Artifacts v2 preview switch. The session
+// manager reads it when it writes a session's instructions, and playbackcopy
+// before it copies a video; a read failure counts as off.
 func (s *Service) MoreArtifactsEnabled(ctx context.Context) bool {
 	snapshot, err := s.store.GetAppSettings(ctx)
 	return err == nil && snapshot.MoreArtifacts
 }
 
-// SetMoreArtifacts switches the More Artifacts preview. Sessions already
+// SetMoreArtifactsObserver supplies what runs after Artifacts v2 is saved off.
+func (s *Service) SetMoreArtifactsObserver(turnedOff func()) {
+	s.moreArtifactsTurnedOff.Store(&turnedOff)
+}
+
+// SetMoreArtifacts switches the Artifacts v2 preview. Sessions already
 // running keep the instructions they started with.
 func (s *Service) SetMoreArtifacts(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetMoreArtifacts(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
+	}
+	if turnedOff := s.moreArtifactsTurnedOff.Load(); !enabled && turnedOff != nil && *turnedOff != nil {
+		(*turnedOff)()
 	}
 	return s.Get(ctx)
 }
