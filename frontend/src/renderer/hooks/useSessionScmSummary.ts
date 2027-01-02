@@ -198,6 +198,6 @@ export function useSessionScmSummary(
 	return useQuery<SessionScmSummaryData>({
 		...read,
 		enabled: enabled && read.enabled,
-		refetchInterval: (query) => (query.state.status === "error" ? 5_000 : false),
+		refetchInterval: (query) => (hostId ? 15_000 : query.state.status === "error" ? 5_000 : false),
 	});
 }

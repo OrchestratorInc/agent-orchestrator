@@ -167,16 +167,30 @@ func (s *Service) SetOnScreen(viewer string, urls []string) {
 	}
 }
 
-// Subscribe returns every change a look finds. The channel closes when its reader falls behind.
+// Subscribe returns what is known of the PRs on screen, since a reader that reconnects may have missed it, and then
+// every change a look finds. The channel closes when its reader falls behind.
 func (s *Service) Subscribe() (<-chan Preview, func()) {
-	changes := make(chan Preview, 256)
 	l := s.live
 	if l == nil {
 		return nil, func() {}
 	}
+	shown := map[string]bool{}
 	l.mu.Lock()
+	for _, list := range l.viewers {
+		for key := range list.refs {
+			shown[key] = true
+		}
+	}
+	changes := make(chan Preview, 256+len(shown))
 	l.subscribers[changes] = struct{}{}
 	l.mu.Unlock()
+	for key := range shown {
+		if entry, ok := s.lookup(key); !ok {
+			l.forget(key)
+		} else if entry.failure == failureNone {
+			l.publishTo(changes, entry.preview)
+		}
+	}
 	return changes, func() {
 		l.mu.Lock()
 		delete(l.subscribers, changes)
@@ -188,12 +202,25 @@ func (l *live) publish(p Preview) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for changes := range l.subscribers {
-		select {
-		case changes <- p:
-		default:
-			delete(l.subscribers, changes)
-			close(changes)
-		}
+		l.send(changes, p)
+	}
+}
+
+func (l *live) publishTo(changes chan Preview, p Preview) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.subscribers[changes]; ok {
+		l.send(changes, p)
+	}
+}
+
+// send drops a reader that fell behind. The caller holds mu.
+func (l *live) send(changes chan Preview, p Preview) {
+	select {
+	case changes <- p:
+	default:
+		delete(l.subscribers, changes)
+		close(changes)
 	}
 }
 
@@ -448,9 +475,9 @@ func (s *Service) readChanged(ctx context.Context, refs []domain.PRWatchRef, prs
 		if first || !ok || known.failure != failureNone {
 			continue
 		}
-		early[i] = true
 		if tracked, ok := l.tracked(ctx, known.preview.URL); ok {
 			l.Refresher.RequestSessionRefresh(tracked.SessionID)
+			early[i] = true
 		}
 	}
 	l.spend(now)
