@@ -1,6 +1,6 @@
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
-import type { CloudProject, CloudSession, CloudShareRole, CloudSharedProject, CloudSharedSessionParticipants } from "./types";
+import type { CloudProject, CloudSession, CloudShareRole, CloudSharedProject, CloudSessionParticipant } from "./types";
 
 // Cloud projects and sessions people in other organizations shared with this
 // person, as the desktop reads them (frontend/src/renderer/hooks/
@@ -118,18 +118,9 @@ export function sharedAccessLabel(access: SharedSessionAccess): string | undefin
 	return access.via ? `${level} · via ${access.via}` : level;
 }
 
-/**
- * Each shared session's role for `userId`, from the participants the control
- * plane lists: theirs is the highest any of their grants gives there, their
- * own or a team's. A session that doesn't list them is left out (unknown).
- */
-export function participantRoles(sessions: readonly CloudSharedSessionParticipants[], userId: string): Map<string, CloudShareRole> {
-	const roles = new Map<string, CloudShareRole>();
-	for (const session of sessions) {
-		const me = session.participants.find((participant) => participant.userId === userId);
-		if (me?.role === "viewer" || me?.role === "editor") roles.set(session.sessionId, me.role);
-	}
-	return roles;
+export function participantRole(people: readonly CloudSessionParticipant[] | undefined, userId: string): CloudShareRole | undefined {
+	const role = people?.find((person) => person.userId === userId)?.role;
+	return role === "editor" || role === "viewer" ? role : undefined;
 }
 
 /** The control plane reads at most this many sessions' participants at once. */
@@ -163,10 +154,9 @@ export function findSharedSession(projects: readonly SharedCloudProject[], sessi
 	return undefined;
 }
 
-/** How many shared projects' sessions are read at once. */
 const SHARED_READ_CONCURRENCY = 4;
 
-async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapSharedReads<T, R>(items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> {
 	const results = new Array<R>(items.length);
 	let next = 0;
 	const worker = async () => {
@@ -175,7 +165,7 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: 
 			results[index] = await run(items[index]!);
 		}
 	};
-	await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+	await Promise.all(Array.from({ length: Math.min(SHARED_READ_CONCURRENCY, items.length) }, worker));
 	return results;
 }
 
@@ -184,41 +174,41 @@ function sharingUnsupported(cause: unknown): boolean {
 	return cause instanceof CloudError && (cause.status === 404 || cause.status === 501);
 }
 
+export function sharingDenied(cause: unknown): boolean {
+	return cause instanceof CloudError && [401, 403, 404, 410].includes(cause.status);
+}
+
 export type SharedRead = {
 	projects: SharedCloudProject[];
+	active: [orgId: string, sessionIds: string[]][];
 	/** By session id. */
 	access: Record<string, SharedSessionAccess>;
 };
 
-/**
- * Everything shared with the person, with each shared session's role. A
- * project whose sessions fail to read keeps the sessions `previous` had for
- * it, so one failing project doesn't empty the list; roles that fail to read
- * likewise keep their last value.
- */
 export async function loadSharedProjects(
-	client: Pick<CloudClient, "listSharedProjects" | "listSharedProjectSessions" | "listSessionParticipants">,
-	options: { activeOrgId: string | undefined; userId: string | undefined; previous?: SharedRead },
+	client: Pick<CloudClient, "listSharedProjects" | "listSharedProjectSessions">,
+	options: { activeOrgId: string | undefined; previous?: SharedRead; isCurrent?: () => boolean },
 ): Promise<SharedRead> {
 	let items: CloudSharedProject[];
 	try {
 		({ shared: items } = await client.listSharedProjects());
 	} catch (cause) {
-		if (sharingUnsupported(cause)) return { projects: [], access: {} };
+		if (sharingUnsupported(cause)) return { projects: [], active: [], access: {} };
 		throw cause;
 	}
 	const previous = new Map((options.previous?.projects ?? []).map((project) => [project.key, project]));
 	const groups = groupSharedProjects(items ?? [], options.activeOrgId);
-	const projects = await mapLimited(groups, SHARED_READ_CONCURRENCY, async (group): Promise<SharedCloudProject> => {
+	const projects = await mapSharedReads(groups, async (group): Promise<SharedCloudProject> => {
 		const project = group[0]!.project;
 		const key = sharedProjectKey(project.orgId, project.id);
 		let sessions: CloudSession[];
 		try {
-			({ sessions } = await client.listSharedProjectSessions(project.orgId, project.id));
+			sessions = options.isCurrent?.() === false ? [] : (await client.listSharedProjectSessions(project.orgId, project.id)).sessions;
 		} catch (cause) {
 			const known = previous.get(key);
-			if (!known) throw cause;
-			sessions = known.sessions;
+			if (sharingDenied(cause)) sessions = [];
+			else if (known) sessions = known.sessions;
+			else throw cause;
 		}
 		return { key, orgId: project.orgId, project, share: cloudShareOf(group), sessions: sessions ?? [] };
 	});
@@ -226,32 +216,14 @@ export async function loadSharedProjects(
 	const access: Record<string, SharedSessionAccess> = {};
 	const byOrg = new Map<string, string[]>();
 	for (const project of projects) {
+		const ids = byOrg.get(project.orgId) ?? [];
 		for (const session of project.sessions) {
 			access[session.id] = { via: sharedSessionVia(project.share, session.id) };
-			if (!session.isTerminated) byOrg.set(project.orgId, [...(byOrg.get(project.orgId) ?? []), session.id]);
+			if (!session.isTerminated) ids.push(session.id);
 		}
+		if (ids.length) byOrg.set(project.orgId, ids);
 	}
-	const userId = options.userId;
-	if (userId) {
-		const reads = [...byOrg].flatMap(([orgId, ids]) => participantBatches(ids).map((batch) => ({ orgId, batch })));
-		await mapLimited(reads, SHARED_READ_CONCURRENCY, async ({ orgId, batch }) => {
-			try {
-				const { sessions } = await client.listSessionParticipants(orgId, batch);
-				const roles = participantRoles(sessions ?? [], userId);
-				for (const id of batch) {
-					const role = roles.get(id);
-					if (role) access[id] = { ...access[id], role };
-				}
-			} catch {
-				// Roles are a label on the list; the last ones known stand in.
-				for (const id of batch) {
-					const role = options.previous?.access[id]?.role;
-					if (role) access[id] = { ...access[id], role };
-				}
-			}
-		});
-	}
-	return { projects: sortSharedProjects(projects), access };
+	return { projects: sortSharedProjects(projects), active: [...byOrg], access };
 }
 
 export type CloudSessionOrg = {
