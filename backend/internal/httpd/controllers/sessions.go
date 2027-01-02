@@ -124,6 +124,7 @@ type SessionService interface {
 	SetAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error)
 	SetAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error)
 	SetParent(ctx context.Context, id, parent domain.SessionID) (domain.Session, error)
+	SetAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches) (domain.Session, error)
 	SetReviewerHarness(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig) (domain.Session, error)
 	SetAutoReview(ctx context.Context, id domain.SessionID, enabled bool) (domain.Session, error)
 	Send(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment) error
@@ -385,6 +386,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Patch("/sessions/{sessionId}/auto-inject-review", c.setAutoInjectReviewPolicy)
 	r.Patch("/sessions/{sessionId}/auto-inject-ci", c.setAutoInjectCIPolicy)
 	r.Patch("/sessions/{sessionId}/parent", c.setParent)
+	r.Patch("/sessions/{sessionId}/auto-fix", c.setAutoFix)
 	r.Put("/sessions/{sessionId}/reviewer", c.setReviewer)
 	r.Put("/sessions/{sessionId}/auto-review", c.setAutoReview)
 	r.Post("/sessions/{sessionId}/restore", c.restore)
@@ -2721,6 +2723,28 @@ func parentOutOfReach(ctx context.Context, parent domain.SessionID, record func(
 	action, _ := access.ActionByID("session.set-parent")
 	rec, err := record(ctx, parent)
 	return err != nil || grant.Check(action, string(rec.ProjectID), true) != nil
+}
+
+func (c *SessionsController) setAutoFix(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/sessions/{sessionId}/auto-fix")
+		return
+	}
+	var in SetSessionAutoFixRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.AutoInjectCI == nil && in.AutoInjectReview == nil && in.AutoInjectConflicts == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "AUTO_FIX_REQUIRED", "At least one of autoInjectCI, autoInjectReview and autoInjectConflicts is required", nil)
+		return
+	}
+	sess, err := c.Svc.SetAutoFix(r.Context(), sessionID(r), domain.AutoFixSwitches{CI: in.AutoInjectCI, Review: in.AutoInjectReview, Conflicts: in.AutoInjectConflicts})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, SetSessionAutoFixResponse{OK: true, SessionID: sessionID(r), Session: sessionView(r, c.HostID, sess)})
 }
 
 func (c *SessionsController) setReviewer(w http.ResponseWriter, r *http.Request) {

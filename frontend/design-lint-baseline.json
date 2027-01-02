@@ -170,7 +170,7 @@
 		"src/renderer/components/chat/ChatMarkdown.tsx": 21,
 		"src/renderer/components/chat/ChatSelectionActions.tsx": 2,
 		"src/renderer/components/chat/ChatStatusBanners.tsx": 2,
-		"src/renderer/components/chat/ChatTimelineItems.tsx": 59,
+		"src/renderer/components/chat/ChatTimelineItems.tsx": 58,
 		"src/renderer/components/chat/ChatWorkspace.tsx": 9,
 		"src/renderer/components/chat/CloudMessageAttachments.tsx": 1,
 		"src/renderer/components/chat/ComposerArtifactPicker.tsx": 5,

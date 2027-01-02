@@ -372,9 +372,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	// re-polls.
 	var blockedCheckErr error
 	if o.Mergeability == domain.MergeConflicting {
-		// The session's "Automatically fix CI failures" switch also covers merge
-		// conflicts, so a session reviewing someone else's PR with the switch off
-		// is never told to rebase it. Fail closed: an unreadable policy skips
+		// A session reviewing someone else's PR has the merge-conflict switch off,
+		// so it is never told to rebase it. Fail closed: an unreadable policy skips
 		// this nudge and is surfaced below.
 		//
 		// A PR stacked on another open PR is nudged too. The provider judges
@@ -385,13 +384,13 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		pr, prFound, prErr := m.store.GetPR(ctx, o.URL)
 		switch {
 		case prErr != nil:
-			blockedCheckErr = errors.Errorf("load CI injection policy for %s: %w", o.URL, prErr)
+			blockedCheckErr = errors.Errorf("load merge-conflict policy for %s: %w", o.URL, prErr)
 		case !prFound:
-			blockedCheckErr = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
-		case pr.AutoInjectCI && m.stackParentMoving(ctx, o.URL):
+			blockedCheckErr = errors.Errorf("load merge-conflict policy for %s: PR not found", o.URL)
+		case pr.AutoInjectConflicts && m.stackParentMoving(ctx, o.URL):
 			// Stacked on a parent still moving: rebasing now would have to be
 			// done again. The follow-up sweep tells it once the parent settles.
-		case pr.AutoInjectCI:
+		case pr.AutoInjectConflicts:
 			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: mergeConflictSignature(o.Mergeability, pr.HeadSHA), msg: mergeConflictMessage(ident, o.TargetBranch, o.URL), maxAttempts: 0, urgent: true,
 				fb: base.with(deliverytelemetry.FeedbackMergeConflict, time.Time{})})
 		}

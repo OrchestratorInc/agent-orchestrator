@@ -503,6 +503,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSetSessionMergePolicyResponse":            "SetSessionMergePolicyResponse",
 	"ControllersSetSessionAutoInjectReviewRequest":        "SetSessionAutoInjectReviewRequest",
 	"ControllersSetSessionAutoInjectReviewResponse":       "SetSessionAutoInjectReviewResponse",
+	"ControllersSetSessionAutoFixRequest":                 "SetSessionAutoFixRequest",
+	"ControllersSetSessionAutoFixResponse":                "SetSessionAutoFixResponse",
 	"ControllersSetSessionAutoInjectCIRequest":            "SetSessionAutoInjectCIRequest",
 	"ControllersSetSessionParentRequest":                  "SetSessionParentRequest",
 	"ControllersSetSessionAutoInjectCIResponse":           "SetSessionAutoInjectCIResponse",
@@ -6467,8 +6469,21 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPatch, path: "/api/v1/sessions/{sessionId}/auto-fix", id: "setSessionAutoFix", tag: "sessions",
+			summary:    "Set any of a session's automatic fixing switches together",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SetSessionAutoFixRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SetSessionAutoFixResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPatch, path: "/api/v1/sessions/{sessionId}/auto-inject-ci", id: "setSessionAutoInjectCI", tag: "sessions",
-			summary:    "Set automatic CI-failure injection for a session and its PRs",
+			summary:    "Set automatic CI-failure and merge-conflict injection for a session and its PRs",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.SetSessionAutoInjectCIRequest{},
 			resps: []respUnit{
