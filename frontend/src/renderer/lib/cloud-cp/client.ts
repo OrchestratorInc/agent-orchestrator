@@ -203,6 +203,7 @@ import type {
 	CloudCpSessionReadResponse,
 	CloudCpSessionAgentUsageLimitResponse,
 	CloudCpArtifactAccessResponse,
+	CloudCpArtifactVideoUrlResponse,
 	CloudCpRenderAccessResponse,
 	CloudCpArtifactVersion,
 	CloudCpArtifactVersionSummary,
@@ -406,6 +407,8 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpArtifactAccessResponse>;
+	/** Where to play one of a session's videos from, until expiresAt. */
+	getSessionArtifactVideoUrl(orgId: string, sessionId: string, path: string, options?: CloudCpRequestOptions): Promise<CloudCpArtifactVideoUrlResponse>;
 	/** A short-lived path that serves one of a session's chat renders to a sandboxed frame, without a bearer header. */
 	createSessionRenderAccess(
 		orgId: string,
@@ -1405,6 +1408,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-usage-limit/resume`, { body: { turnId }, signal: o?.signal }),
 		createSessionArtifactAccess: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/access`, { signal: o?.signal }),
+		getSessionArtifactVideoUrl: (orgId, sessionId, path, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/artifacts/video-url`, { query: { path }, signal: o?.signal }),
 		createSessionRenderAccess: (orgId, sessionId, renderId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/renders/${seg(renderId)}/access`, { signal: o?.signal }),
 		listSharedArtifacts: (o) => requestJson("GET", "/me/shared-artifacts", { signal: o?.signal }),

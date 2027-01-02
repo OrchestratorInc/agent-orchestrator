@@ -5,6 +5,7 @@ import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
+import { useCloudVideoAddress } from "../hooks/useCloudVideoAddress";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
@@ -222,6 +223,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, onSheetPage, publishedFil
 	const cloud = Boolean(artifact.cloud);
 	const access = useCloudArtifactAccess({ id: artifact.sessionId, cloud: artifact.cloud }, cloud);
 	const pinned = usePinnedArtifactUrl(cloud ? access.data : undefined, cloud ? artifact.path : undefined, artifact.updatedAt);
+	const videoAddress = useCloudVideoAddress({ orgId: artifact.cloud?.orgId, sessionId: artifact.sessionId, path: artifact.path, version: artifact.updatedAt }, cloud);
 	const { client: cloudClient } = useCloudCp(cloud);
 	const page = artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
 	const moreArtifacts = useMoreArtifacts();
@@ -262,7 +264,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, onSheetPage, publishedFil
 		};
 		const sendMessage = async (message: string) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }, { quotesOthers: quotesComment(message) }); };
 		if (artifact.kind === "html") return withPageComments(<CloudArtifactFrame cacheGroup={`cloud:${artifact.sessionId}:${artifact.path}`} cacheKey={`cloud:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={accessRefused} owner={{ sessionId: artifact.sessionId, path: artifact.path, cloud: true }} title={nameOf(artifact.name)} url={pinned.url} />, sendMessage);
-		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={!takesNotes} onAccessRefused={accessRefused} onSent={openSent} path={artifact.path} publishedSlug={publishedSlug} publishedWithoutComments={publishedWithoutComments} rawUrl={pinned.url} readOnly sendMessage={sendMessage} sessionId={artifact.sessionId} />;
+		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={!takesNotes} onAccessRefused={accessRefused} onSent={openSent} path={artifact.path} publishedSlug={publishedSlug} publishedWithoutComments={publishedWithoutComments} rawUrl={pinned.url} readOnly sendMessage={sendMessage} sessionId={artifact.sessionId} videoAddress={videoAddress} />;
 	}
 	// Another host's page has no inline origin here: it is framed, sandboxed, from its proxy's artifact origin.
 	if (artifact.kind === "html" && artifact.hostId && artifact.hostId !== LOCAL_HOST && artifact.rawUrl) {

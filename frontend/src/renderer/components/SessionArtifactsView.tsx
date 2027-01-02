@@ -10,6 +10,7 @@ import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
+import { useCloudVideoAddress, type VideoAddress } from "../hooks/useCloudVideoAddress";
 import { useHostServesMediaVersions, useRestoreArtifactVersion, type CloudArtifactVersions } from "../hooks/useArtifactVersions";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
@@ -517,6 +518,7 @@ function ArtifactViewerBody({
 	active,
 	artifact,
 	artifactRoot,
+	videoAddress,
 	cloud = false,
 	cloudVersions,
 	onAccessRefused,
@@ -546,6 +548,7 @@ function ArtifactViewerBody({
 	artifact: SessionArtifact;
 	/** A cloud file's access prefix, which relative links resolve against. */
 	artifactRoot?: string;
+	videoAddress?: VideoAddress;
 	/** Reads the file through the cloud bridge. */
 	cloud?: boolean;
 	/** A cloud file's versions, kept by the control plane. */
@@ -616,6 +619,7 @@ function ArtifactViewerBody({
 						artifactName={artifact.name}
 						initialEditing={initialEditing}
 						artifactRoot={artifactRoot}
+						videoAddress={videoAddress}
 						cloud={cloud}
 						onAccessRefused={onAccessRefused}
 						feedbackRequestKey={showingPage ? undefined : feedbackRequestKey}
@@ -1097,6 +1101,7 @@ export function SessionArtifactsView({
 	// An open cloud file keeps the URL it opened with while the access prefix
 	// is refreshed, so the refresh does not reload it.
 	const pinned = usePinnedArtifactUrl(cloud ? cloudRoot : undefined, cloud ? listed?.path : undefined, listed?.updatedAt);
+	const videoAddress = useCloudVideoAddress({ orgId: session.cloud?.orgId, sessionId: session.id, path: listed?.path, version: listed?.updatedAt }, cloud);
 	const selected = listed && cloud ? { ...listed, rawUrl: pinned.url } : listed;
 	const moreArtifacts = useMoreArtifacts();
 	// Only while the deck is on screen as slides: its source, an earlier version, a deck too large to edit, or one whose slides can't be
@@ -1346,6 +1351,7 @@ export function SessionArtifactsView({
 							htmlSource={showingHtmlSource}
 							initialEditing={editingPath === selected.path && Boolean(selectedFile.data?.editable && selectedFile.data?.fileFingerprint) && !selectedFile.data?.binary && !selectedFile.data?.contentTruncated}
 							artifactRoot={cloud ? pinned.root : undefined}
+							videoAddress={videoAddress}
 							cloud={cloud}
 							cloudVersions={cloud ? cloudVersions : undefined}
 							onAccessRefused={cloud ? accessRefused : undefined}

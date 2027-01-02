@@ -18,6 +18,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 		baseUrl: "https://cp.test",
 	}),
 }));
+vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: [], isLoading: false }) }));
 vi.mock("../lib/cloud-cp/renderer-client", () => ({ cloudCpFetch: mocks.fetch }));
 vi.mock("./PdfPreview", () => ({
 	PdfPreview: ({ cloud, onError, src }: { cloud?: boolean; onError: () => void; src: string }) => <button data-cloud={String(cloud)} data-src={src} data-testid="pdf-thumbnail" onClick={onError} type="button" />,

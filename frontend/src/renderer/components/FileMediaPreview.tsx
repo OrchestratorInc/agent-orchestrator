@@ -62,6 +62,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 		setDraftOpen(false);
 	}, [src]);
 	const takesComments = Boolean(commentQueue && positionKey && (kind === "video" || (kind === "image" && (picking || hasMediaComments || draftOpen))));
+	const address = source.kind === "artifact" && source.savedVersion === undefined && kind === "video" ? source.videoAddress : undefined;
 	const imageZoom = useArtifactZoomTarget(kind === "image" && !takesComments);
 	const usable = src !== undefined && failedSrc !== src;
 	useEffect(() => {
@@ -76,6 +77,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 		if (url && !src && !media.failed) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 		return <PanelMessage action={url ? <RetryButton onClick={retry} /> : undefined}>{t("files.error.loadFile")}</PanelMessage>;
 	}
+	if (address && !address.src) return <PanelMessage>{t("files.loading")}</PanelMessage>;
 	// A cloud file's link may have expired: take a fresh one, once per file
 	// version, which changes src and loads again. A file that fails with a
 	// fresh link too, such as a corrupt one, shows the failure.
@@ -83,7 +85,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 	const fileVersion = `${path}\n${version}`;
 	const onError = () => {
 		setFailedSrc(src);
-		if (refreshLink && refreshedFor !== fileVersion) {
+		if (refreshLink && !address && refreshedFor !== fileVersion) {
 			setRefreshedFor(fileVersion);
 			refreshLink();
 		}
@@ -93,7 +95,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 		return (
 			// A video's player keeps its own inset, so the line above its controls runs edge to edge.
 			<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden", kind !== "video" && "p-3")}>
-				<LocalArtifactMediaComments active={active} crossOrigin={crossOrigin} key={src} kind={kind} onDraftOpenChange={setDraftOpen} onError={onError} onStale={refreshLink} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
+				<LocalArtifactMediaComments address={address} active={active} crossOrigin={crossOrigin} key={src} kind={kind} onDraftOpenChange={setDraftOpen} onError={onError} onStale={refreshLink} positionKey={positionKey} queue={commentQueue} src={src} title={path} />
 			</div>
 		);
 	}
@@ -112,7 +114,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 			) : kind === "video" && source.kind === "artifact" ? (
 				// The artifact viewer's player is the comment workspace's, so opening comments keeps it.
 				<div className="size-full min-h-0 min-w-0">
-					<ArtifactVideoPlayer active={active} crossOrigin={crossOrigin} key={src} onError={onError} onStale={refreshLink} positionKey={positionKey} src={src} title={path} />
+					<ArtifactVideoPlayer address={address} active={active} crossOrigin={crossOrigin} key={src} onError={onError} onStale={refreshLink} positionKey={positionKey} src={src} title={path} />
 				</div>
 			) : kind === "video" ? (
 				// A workspace or snapshot file comes from this machine or the daemon: load it whole, so it plays and seeks without waiting.

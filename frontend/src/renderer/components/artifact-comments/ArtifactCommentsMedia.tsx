@@ -26,6 +26,7 @@ import {
 	type ArtifactCommentThread,
 	type CommentsSelectionRect,
 } from "../../../shared/artifact-comments";
+import type { VideoAddress } from "../../hooks/useCloudVideoAddress";
 import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime } from "../../lib/media-playback";
 import { bufferedRanges, dropQueuedSeek, holdSeek, playbackUrl, releaseDetachedVideo, reloadVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
 import { artifactCommentAnchorText } from "./anchor-label";
@@ -85,13 +86,16 @@ export function artifactCommentTimelinePoints(groups: readonly ArtifactCommentGr
  */
 const NO_THREADS: readonly ArtifactCommentThread[] = [];
 const ignore = () => undefined;
+/** The soonest a paused video takes a new address, whatever its expiry says. */
+const RENEW_EARLIEST_MS = 10_000;
 
 /**
  * The artifact viewer's video player: the same player as the comment
  * workspace's (without comments), so opening comments keeps the player and
  * the moment it was at.
  */
-export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onStale, positionKey, src, title }: {
+export function ArtifactVideoPlayer({ active = true, address, crossOrigin, onError, onStale, positionKey, src, title }: {
+	address?: VideoAddress;
 	/** False while the viewer is mounted but hidden: the video then doesn't start, and pauses if playing. */
 	active?: boolean;
 	crossOrigin?: "anonymous" | "use-credentials";
@@ -104,6 +108,7 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onSta
 	return (
 		<ArtifactCommentsMedia
 			active={active}
+			address={address}
 			autoPlay
 			crossOrigin={crossOrigin}
 			kind="video"
@@ -121,9 +126,9 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onSta
 	);
 }
 
-export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, getAddress, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, selectedId, src, threads, title, tone: toneName = "thread", pinText }: {
-	/** Where a video that failed to load is now, when not at `src`, such as behind a link that expires. */
-	getAddress?: () => Promise<string | undefined>;
+export function ArtifactCommentsMedia({ active = true, address, autoPlay = false, crossOrigin, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, selectedId, src, threads, title, tone: toneName = "thread", pinText }: {
+	/** Where a video plays from until that expires, when not `src`. */
+	address?: VideoAddress;
 	kind: "image" | "video";
 	src: string;
 	title: string;
@@ -164,7 +169,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 }) {
 	const { t } = useTranslation();
 	// Only a daemon picks the copy; a Cloud address (no crossOrigin) is played as given.
-	const playSrc = kind === "video" && crossOrigin ? playbackUrl(src) : src;
+	const playSrc = address?.src ?? (kind === "video" && crossOrigin ? playbackUrl(src) : src);
 	const tone = TONES[toneName];
 	const rootRef = useRef<HTMLDivElement>(null);
 	const imageRef = useRef<HTMLImageElement>(null);
@@ -341,14 +346,20 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		seekRef.current(selectedTime);
 	}, [selectedId, selectedTime]);
 	// A new URL reloads the video from 00:00: it comes back where it was (or at the selected moment).
-	const firstSrc = useRef(src);
+	const firstSrc = useRef(playSrc);
 	const selectedTimeRef = useRef(selectedTime);
 	selectedTimeRef.current = selectedTime;
 	useEffect(() => {
-		if (src === firstSrc.current) return;
-		firstSrc.current = src;
+		if (playSrc === firstSrc.current) return;
+		firstSrc.current = playSrc;
 		pendingSeek.current ??= selectedTimeRef.current ?? lastTime.current;
-	}, [src]);
+	}, [playSrc]);
+	const { renew, renewAt } = address ?? {};
+	useEffect(() => {
+		if (playing || !renew || renewAt === undefined) return;
+		const timer = window.setTimeout(renew, Math.max(RENEW_EARLIEST_MS, renewAt - Date.now()));
+		return () => window.clearTimeout(timer);
+	}, [playing, renew, renewAt]);
 
 	// Where the selected pin, rectangle or dot is, for the popover beside it.
 	// Measured when something that moves it changes (the box, the length, the
@@ -623,7 +634,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					onCanPlayThrough={() => setLoading(false)}
 					onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
 					onError={(event) => {
-						void reloadVideo(event.currentTarget, getAddress ?? (async () => playSrc)).then((reloaded) => {
+						void reloadVideo(event.currentTarget, address?.getAddress ?? (async () => playSrc)).then((reloaded) => {
 							if (reloaded) return;
 							setLoading(false);
 							onError?.();
