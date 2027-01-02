@@ -379,3 +379,26 @@ it("keeps local and remote chat images separate across host and theme changes", 
 		client.clear();
 	}
 });
+
+it("skips passing chat cards and delays the live fallback from each new paint attempt", async () => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/files/", expiresAt: Date.now() + 600_000 });
+	mocks.paint.mockResolvedValue(null);
+	const tile = (id: string) => <QueryClientProvider client={client}><ArtifactTileThumbnail chat row={{ ...file, id }} /></QueryClientProvider>;
+	const view = render(tile("first"));
+	scrollIntoView();
+	scrollIntoView(false);
+	await act(() => vi.advanceTimersByTimeAsync(300));
+	expect.soft(mocks.paint).not.toHaveBeenCalled();
+	expect.soft(screen.queryByTestId("live-thumbnail")).toBeNull();
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(100));
+	expect.soft(screen.queryByTestId("live-thumbnail")).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(80));
+	expect(screen.getByTestId("live-thumbnail")).toBeTruthy();
+	view.rerender(tile("second"));
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	view.unmount();
+	client.clear();
+});

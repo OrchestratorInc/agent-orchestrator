@@ -236,12 +236,8 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 	const paint = useSyncExternalStore(subscribe, () => enabled ? readPaint(key) : undefined);
 	const image = paint === "denied" ? undefined : paint;
 	const localPage = !bound && row.kind === "html";
-	const [fallback, setFallback] = useState(false);
-	useEffect(() => {
-		if (!row.cloud || !enabled || paint || fallback) return;
-		const timer = setTimeout(() => setFallback(true), 150);
-		return () => clearTimeout(timer);
-	}, [row.cloud, enabled, paint, fallback]);
+	const [fallback, setFallback] = useState<string>();
+	const cloud = Boolean(row.cloud);
 	const live = useLiveLease(liveKey(job), localPage && !paint);
 	const container = useRef<HTMLSpanElement>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -274,31 +270,45 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 		const element = container.current;
 		if (!element || !enabled) return;
 		let timer: ReturnType<typeof setTimeout>;
+		let fallbackTimer: ReturnType<typeof setTimeout>;
 		let generation = 0;
 		const observer = new IntersectionObserver(([entry]) => {
 			clearTimeout(timer);
+			clearTimeout(fallbackTimer);
+			setFallback(undefined);
 			const current = ++generation;
 			if (!entry?.isIntersecting) return;
 			let attempts = 0;
 			const attempt = async () => {
 				if (current !== generation || element.querySelector('[data-preview-state="unavailable"]')) return;
+				if (cloud && !readPaint(key)) {
+					setFallback(undefined);
+					fallbackTimer = setTimeout(() => setFallback(key), 150);
+				}
 				const result = await refresh();
-				if (result === "retry" && current === generation && ++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
+				if (current !== generation) return;
+				if (result === "done") {
+					clearTimeout(fallbackTimer);
+					setFallback(undefined);
+				} else if (++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
 			};
-			void attempt();
+			if (readPaint(key)) void attempt();
+			else timer = setTimeout(attempt, 12);
 		}, { root: element.closest('[role="log"]'), rootMargin: "800px 0px" });
 		observer.observe(element);
 		return () => {
 			generation++;
 			clearTimeout(timer);
+			clearTimeout(fallbackTimer);
+			setFallback(undefined);
 			observer.disconnect();
 		};
-	}, [key, enabled, expiresAt, denied, row.sessionId]);
+	}, [key, enabled, expiresAt, denied, row.sessionId, cloud]);
 
 	return (
 		<span ref={container} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
 			{image ? <canvas ref={canvas} width={tileSize.width} height={tileSize.height} className="size-full" />
-				: (row.cloud && !fallback) || signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
+				: (cloud && fallback !== key) || signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
 				: <ArtifactThumbnail key={key} row={row} pageHeight={tileSize.pageHeight} view={view} />}
 		</span>
 	);
