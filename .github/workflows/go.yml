@@ -237,6 +237,9 @@ jobs:
           path: ~/go/pkg/mod
           key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
 
+      - name: Test Qwen Windows standalone shim discovery
+        run: go test -race -count=1 -v -run '^TestResolveQwenBinaryWindowsStandalone$' ./internal/adapters/agent/qwen
+
       - name: Test workspace path classification
         run: go test -race -count=1 -v -run '^TestResolveWorkspacePathClassifiesPaths$' ./internal/service/session
 
