@@ -6,15 +6,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
 type accountServer struct {
+	resumes  []usageLimitResume
 	mu       sync.Mutex
 	requests []string
 	switches []switchSessionAccountRequest
@@ -48,7 +53,14 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/agents/accounts":
 			_, _ = io.WriteString(w, accounts)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/agents/accounts/work/default":
-			_, _ = io.WriteString(w, accounts)
+			switch final {
+			case "missing":
+				_, _ = io.WriteString(w, `{"accounts":[]}`)
+			case "superseded":
+				_, _ = io.WriteString(w, accounts)
+			default:
+				_, _ = io.WriteString(w, `{"accounts":[{"id":"work","provider":"claude","email":"work@example.com","default":true}]}`)
+			}
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1":
 			_, _ = io.WriteString(w, `{"session":`+sessionJSON("demo-1", "demo", "worker", "idle", false)+`}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/ghost":
@@ -66,7 +78,22 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 			state.switches = append(state.switches, req)
 			state.mu.Unlock()
 			w.WriteHeader(http.StatusAccepted)
-			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":"requested","targetAccountId":`+jsonQuote(req.AccountID)+`}}`)
+			phase := "requested"
+			if final == "immediate" {
+				phase = "recovery_required"
+			}
+			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":`+jsonQuote(phase)+`,"targetAccountId":`+jsonQuote(req.AccountID)+`},"resumeTurnId":"turn-1","resumeHarness":"claude-code"}`)
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/agents/accounts/sessions/demo-2":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"error":"conflict","code":"AGENT_ACCOUNT_UNCHANGED","message":"already on that account"}`)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/conversation/usage-limit/resume"):
+			var req usageLimitResume
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			state.mu.Lock()
+			state.resumes = append(state.resumes, req)
+			state.mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"turnId":"turn-2","state":"queued"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1/interface-transition":
 			state.mu.Lock()
 			state.polls++
@@ -78,6 +105,15 @@ func newAccountServer(t *testing.T, final string) (*httptest.Server, *accountSer
 				id, phase = "t-2", "draining"
 			}
 			state.mu.Unlock()
+			switch phase {
+			case "refused":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"error":"forbidden","code":"GRANT_REFUSED","message":"read refused","requestId":"req-1"}`)
+				return
+			case "wrong":
+				_, _ = io.WriteString(w, `{"transition":{"id":"t-1","phase":"completed","targetAccountId":"other"}}`)
+				return
+			}
 			_, _ = io.WriteString(w, `{"supported":true,"targetMode":"chat","transition":{"id":"`+id+`","phase":"`+phase+`","errorDetail":"the account is signed out"}}`)
 		default:
 			http.NotFound(w, r)
@@ -201,7 +237,7 @@ func TestAccountListAcceptsOpenCodeAgent(t *testing.T) {
 	if got, err := accountProvider("opencode"); err != nil || got != "opencode" {
 		t.Fatalf("accountProvider(opencode) = %q, %v, want opencode", got, err)
 	}
-	if _, err := accountProvider("aider"); err == nil || !strings.Contains(err.Error(), "claude-code, codex, agy, or opencode") {
+	if _, err := accountProvider("aider"); err == nil || !strings.Contains(err.Error(), "claude-code, codex, agy, opencode, or grok") {
 		t.Fatalf("accountProvider(aider) err = %v, want the accepted agents listed", err)
 	}
 }
@@ -221,6 +257,9 @@ func TestAccountDefault(t *testing.T) {
 
 func TestAccountShowDefaultsToThisSession(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "demo-1")
+	if _, state, err := runAccountCLI(t, "completed", "account", "show", " "); ExitCode(err) != 2 || len(state.requests) > 0 {
+		t.Fatalf("blank id: requests=%v err=%v", state.requests, err)
+	}
 	out, _, err := runAccountCLI(t, "completed", "account", "show")
 	if err != nil {
 		t.Fatalf("account show: %v", err)
@@ -289,5 +328,132 @@ func TestAccountSwitchWaitStopsWhenSuperseded(t *testing.T) {
 	}
 	if state.polls != 2 {
 		t.Fatalf("polled %d times, want 2", state.polls)
+	}
+}
+
+func TestAccountSwitchResume(t *testing.T) {
+	old := accountSwitchPoll
+	accountSwitchPoll = time.Millisecond
+	t.Cleanup(func() { accountSwitchPoll = old })
+	resumed := func(state *accountServer, want ...usageLimitResume) bool { return slices.Equal(state.resumes, want) }
+	out, state, err := runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume")
+	if err != nil || state.polls != 2 || !resumed(state, usageLimitResume{TurnID: "turn-1", AccountID: "work", Harness: "claude-code"}) || !reflect.DeepEqual(state.switches, []switchSessionAccountRequest{{AccountID: "work", Resume: true}}) || !strings.Contains(out, "moved demo-1 to work\nresumed") {
+		t.Fatalf("resume after the move: out = %q requests = %v err = %v", out, state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "failed", "account", "switch", "demo-1", "work", "--resume")
+	if err == nil || !resumed(state) {
+		t.Fatalf("resume after a failed move: requests = %v err = %v", state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "completed", "account", "switch", "demo-2", "work", "--resume")
+	if err != nil || !resumed(state, usageLimitResume{AccountID: "work"}) {
+		t.Fatalf("rerun after the move: requests = %v err = %v", state.requests, err)
+	}
+	_, state, err = runAccountCLI(t, "completed", "account", "switch", "demo-1", "work", "--resume", "--stop-turn")
+	if ExitCode(err) != 2 || len(state.switches) != 0 {
+		t.Fatalf("--resume --stop-turn: requests = %v err = %v", state.requests, err)
+	}
+}
+
+func TestAccountDefaultNeedsConfirmation(t *testing.T) {
+	for _, final := range []string{"missing", "superseded"} {
+		out, _, err := runAccountCLI(t, final, "account", "default", "work", "--json")
+		if ExitCode(err) != 1 || out != "" || !strings.Contains(err.Error(), "ao account ls") {
+			t.Fatalf("%s: out = %q, err = %v", final, out, err)
+		}
+	}
+}
+
+func TestAccountSwitchReportsLastConfirmedTransition(t *testing.T) {
+	old := accountSwitchPoll
+	accountSwitchPoll = time.Millisecond
+	t.Cleanup(func() { accountSwitchPoll = old })
+	for _, tc := range []struct {
+		final, phase string
+		flags        []string
+		exit         int
+	}{
+		{"immediate", "recovery_required", nil, 1},
+		{"failed", "failed", []string{"--wait"}, 1},
+		{"superseded", "draining", []string{"--wait"}, 1},
+		{"wrong", "draining", []string{"--wait"}, 1},
+		{"refused", "draining", []string{"--wait"}, 5},
+		{"completed", "completed", []string{"--wait"}, 0},
+		{"refused", "draining", []string{"--resume"}, 5},
+		{"completed", "completed", []string{"--resume"}, 0},
+	} {
+		t.Run(tc.final, func(t *testing.T) {
+			out, _, err := runAccountCLI(t, tc.final, append([]string{"account", "switch", "demo-1", "work", "--json"}, tc.flags...)...)
+			var got switchSessionAccountResponse
+			if ExitCode(err) != tc.exit || json.Unmarshal([]byte(out), &got) != nil || got.Transition.ID != "t-1" || string(got.Transition.Phase) != tc.phase || got.Transition.TargetAccountID != "work" ||
+				got.Resumed != (tc.exit == 0 && slices.Contains(tc.flags, "--resume")) {
+				t.Fatalf("out = %q, exit = %d, err = %v", out, ExitCode(err), err)
+			}
+		})
+	}
+}
+
+func TestAccountSwitchRejectsInvalidWaitBeforeMoving(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "demo-1")
+	for _, flags := range [][]string{{"--wait"}, {"--timeout", "2s"}, {"--wait", "--stop-turn", "--timeout", "0s"}} {
+		_, state, err := runAccountCLI(t, "completed", append([]string{"account", "switch", "demo-1", "work"}, flags...)...)
+		if ExitCode(err) != 2 || len(state.switches) != 0 {
+			t.Fatalf("%v: switches=%v err=%v", flags, state.switches, err)
+		}
+	}
+}
+
+func TestAccountSwitchTimeoutDuringPoll(t *testing.T) {
+	cfg := setConfigEnv(t)
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: 1, Port: 1234, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		timeout, flag string
+		polls         int
+	}{{"500ms", "--wait", 0}, {"2s", "--wait", 1}, {"2s", "--resume", 1}} {
+		synctest.Test(t, func(t *testing.T) {
+			writes, polls := 0, 0
+			recovering := false
+			transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				switch r.URL.Path {
+				case "/api/v1/agents/accounts/sessions/demo-1":
+					writes++
+					return jsonResponse(202, `{"ok":true,"sessionId":"demo-1","transition":{"id":"t-1","phase":"draining","targetAccountId":"work"}}`), nil
+				case "/api/v1/access/actions/session.interface-transition":
+					return jsonResponse(http.StatusOK, `{"action":{"id":"session.interface-transition","method":"GET","path":"/api/v1/sessions/{sessionId}/interface-transition","parameters":[{"name":"sessionId","in":"path"}]}}`), nil
+				case "/api/v1/sessions/demo-1/interface-transition":
+					if recovering && r.Method == http.MethodGet {
+						return jsonResponse(http.StatusOK, `{"transition":{"id":"t-1","phase":"cancelled","targetAccountId":"work"}}`), nil
+					}
+					polls++
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				case "/api/v1/sessions/demo-1/conversation/usage-limit/resume":
+					t.Error("resumed before the move ended")
+					return jsonResponse(404, ""), nil
+				default:
+					return jsonResponse(404, ""), nil
+				}
+			})
+			deps := Deps{ProcessAlive: func(int) bool { return true }, HTTPClient: &http.Client{Transport: transport}}
+			out, _, err := executeCLIRoot(t, deps, "account", "switch", "demo-1", "work", tc.flag, "--timeout", tc.timeout, "--json")
+			var stderr strings.Builder
+			if err != nil {
+				PrintError(&stderr, err)
+			}
+			var failure struct{ Error cliErrorBody }
+			var got switchSessionAccountResponse
+			if ExitCode(err) != 4 || writes != 1 || polls != tc.polls ||
+				json.Unmarshal([]byte(out), &got) != nil || got.Transition.ID != "t-1" || got.Transition.Phase != "draining" || got.Transition.TargetAccountID != "work" ||
+				json.Unmarshal([]byte(stderr.String()), &failure) != nil || failure.Error.ExitCode != 4 || !strings.Contains(failure.Error.Hint, `ao call session.interface-transition --input '{"sessionId":"demo-1"}'`) || !strings.Contains(failure.Error.Hint, got.Transition.ID) {
+				t.Fatalf("writes=%d polls=%d stdout=%s stderr=%s", writes, polls, out, stderr.String())
+			}
+			recovering = true
+			out, _, err = executeCLIRoot(t, deps, "call", "session.interface-transition", "--input", `{"sessionId":"demo-1"}`)
+			var status sessionTransitionStatus
+			if err != nil || writes != 1 || json.Unmarshal([]byte(out), &status) != nil || status.Transition == nil || status.Transition.ID != got.Transition.ID || status.Transition.Phase != "cancelled" {
+				t.Fatalf("recovery writes=%d out=%s err=%v", writes, out, err)
+			}
+		})
 	}
 }

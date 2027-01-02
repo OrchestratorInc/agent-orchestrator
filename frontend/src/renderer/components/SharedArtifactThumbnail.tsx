@@ -1,3 +1,4 @@
+import { useArtifactName } from "../hooks/useMoreArtifacts";
 import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
@@ -33,6 +34,7 @@ function isSharedImage(row: ArtifactRow): boolean {
  * preview an expired token nor count as an open.
  */
 export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow; previewLive: boolean }) {
+	const nameOf = useArtifactName();
 	const container = useRef<HTMLSpanElement>(null);
 	// Near the screen once (the view is asked for), and near it now (a page is drawn).
 	const [seen, setSeen] = useState(false);
@@ -109,7 +111,7 @@ export function SharedArtifactThumbnail({ row, previewLive }: { row: ArtifactRow
 					src={contentUrl}
 					style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT, transform: `scale(${width / PAGE_WIDTH})` }}
 					tabIndex={-1}
-					title={row.name}
+					title={nameOf(row.name)}
 				/>
 			) : (
 				<span className="absolute inset-0 grid place-items-center text-passive">

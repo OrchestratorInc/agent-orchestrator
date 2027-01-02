@@ -20,6 +20,11 @@
 			// Resolves from frontend/, not from the mobile app.
 			"files": ["**/packages/mobile/scripts/generate-file-icons.mjs"],
 			"rules": { "ao/no-undeclared-package": ["error", { "allow": ["react-dom"] }] }
+		},
+		{
+			// A Vite and tsconfig alias for the private browser engine or its stub.
+			"files": ["**/src/main/**"],
+			"rules": { "ao/no-undeclared-package": ["error", { "allow": ["@ao/browser-engine-optional"] }] }
 		}
 	]
 }

@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, View, type StyleProp, type ViewInstance, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { interpolate, LayoutAnimationConfig, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming, ZoomIn, ZoomOut } from "react-native-reanimated";
+import Animated, { interpolate, LayoutAnimationConfig, useAnimatedStyle, useSharedValue, withDelay, withSequence, withSpring, withTiming, ZoomIn, ZoomOut, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
@@ -44,7 +44,6 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 	children: ReactNode;
 	testID?: string;
 }) {
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const reduceMotion = useReducedMotion();
 	const actions = useContext(MessageActionsContext);
@@ -53,7 +52,9 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 	const [lifted, setLifted] = useState(false);
 	const x = useSharedValue(0);
 	const armed = useSharedValue(false);
-	const lit = useSharedValue(0);
+	// Built on first use: a bubble scrolled past pays for neither.
+	const [swiped, setSwiped] = useState(false);
+	const [flashes, setFlashes] = useState(0);
 	const reaction = target && actions?.reactions.get(reactionKey(target));
 	const canReply = Boolean(target && swipes && actions?.reply);
 
@@ -64,9 +65,9 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 		return finder.add({
 			source: { messageId, revision, start },
 			view: () => box.current,
-			flash: () => { lit.value = withSequence(withTiming(1, { duration: duration.base }), withDelay(LIT_MS, withTiming(0, { duration: duration.slower }))); },
+			flash: () => setFlashes((count) => count + 1),
 		});
-	}, [finder, lit, messageId, revision, start]);
+	}, [finder, messageId, revision, start]);
 
 	const latest = useRef({ target, copyText, own, bubble, children, actions, openMenu, reaction });
 	latest.current = { target, copyText, own, bubble, children, actions, openMenu, reaction };
@@ -89,6 +90,7 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 		if (target) actions?.reply?.(target);
 	}, []);
 	const bump = useCallback(() => haptics.armed(), []);
+	const showArrow = useCallback(() => setSwiped(true), []);
 
 	const gesture = useMemo(() => {
 		const swipe = Gesture.Pan()
@@ -96,6 +98,7 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 			.activeOffsetX(14)
 			.failOffsetX(-10)
 			.failOffsetY([-10, 10])
+			.onStart(() => scheduleOnRN(showArrow))
 			.onUpdate((event) => {
 				const dragged = Math.max(0, event.translationX);
 				x.value = dragged <= REPLY_AT ? dragged : REPLY_AT + (dragged - REPLY_AT) * RESISTANCE;
@@ -114,23 +117,18 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 			});
 		const hold = Gesture.LongPress().minDuration(HOLD_MS).maxDistance(12).onStart(() => scheduleOnRN(open));
 		return Gesture.Race(swipe, hold);
-	}, [armed, bump, canReply, open, reduceMotion, reply, x]);
+	}, [armed, bump, canReply, open, reduceMotion, reply, showArrow, x]);
 	const moved = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-	const arrow = useAnimatedStyle(() => ({
-		opacity: interpolate(x.value, [12, REPLY_AT], [0, 1], "clamp"),
-		transform: [{ scale: interpolate(x.value, [12, REPLY_AT], [0.5, 1], "clamp") }],
-	}));
-	const glow = useAnimatedStyle(() => ({ opacity: lit.value }));
 	const text = useMemo(() => ({ selectable: false, openMenu: open }), [open]);
 
 	return (
 		<View style={[own ? styles.own : styles.theirs, size]}>
-			{canReply ? <Animated.View pointerEvents="none" style={[styles.arrow, arrow]}><AppSymbol name="reply" size={iconSize.sm} color={t.textPrimary} /></Animated.View> : null}
+			{canReply && swiped ? <ReplyArrow x={x} /> : null}
 			<GestureDetector gesture={gesture}>
 				<Animated.View style={[moved, lifted && styles.lifted]}>
 					<View ref={box} collapsable={false} style={bubble} testID={testID}>
 						<BubbleTextContext.Provider value={text}>{children}</BubbleTextContext.Provider>
-						{target ? <Animated.View pointerEvents="none" style={[bubble, styles.glow, own && styles.glowOwn, glow]} /> : null}
+						{target && flashes ? <Highlight flashes={flashes} style={[bubble, styles.glow, own && styles.glowOwn]} /> : null}
 					</View>
 					<LayoutAnimationConfig skipEntering>
 						{reaction ? (
@@ -145,6 +143,24 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 			</GestureDetector>
 		</View>
 	);
+}
+
+function ReplyArrow({ x }: { x: SharedValue<number> }) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	const arrow = useAnimatedStyle(() => ({
+		opacity: interpolate(x.value, [12, REPLY_AT], [0, 1], "clamp"),
+		transform: [{ scale: interpolate(x.value, [12, REPLY_AT], [0.5, 1], "clamp") }],
+	}));
+	return <Animated.View pointerEvents="none" style={[styles.arrow, arrow]}><AppSymbol name="reply" size={iconSize.sm} color={t.textPrimary} /></Animated.View>;
+}
+
+/** Lights up on each flash, from however lit it still is. */
+function Highlight({ flashes, style }: { flashes: number; style: StyleProp<ViewStyle> }) {
+	const lit = useSharedValue(0);
+	useEffect(() => { lit.value = withSequence(withTiming(1, { duration: duration.base }), withDelay(LIT_MS, withTiming(0, { duration: duration.slower }))); }, [flashes, lit]);
+	const glow = useAnimatedStyle(() => ({ opacity: lit.value }));
+	return <Animated.View pointerEvents="none" style={[style, glow]} />;
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({

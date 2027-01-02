@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -201,6 +202,60 @@ func TestRetryTurnDispatchesFailedPromptAsNewTurn(t *testing.T) {
 		if message.TurnID == retried.ID {
 			t.Fatalf("rolled-back retry message remained visible: %+v", message)
 		}
+	}
+}
+
+func TestRetryOfASlackMessagePromisesNoReplyThere(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "ship it", ClientMessageID: "slack-message:b1:D1:1.0:1.0", Origin: domain.MessageOriginHuman, AuthoredByUser: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateFailed, Err: errors.New("lost")})
+	failedTurnSnapshot(t, h, turn.ID)
+	if _, err := h.svc.RetryTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.conv.sentMessages()
+	if len(sent) != 2 || !strings.Contains(sent[0].Text, "posted there") || strings.Contains(sent[1].Text, "posted there") || !strings.Contains(sent[1].Text, "a Slack direct message.") {
+		t.Fatalf("sent %+v", sent)
+	}
+}
+
+func TestRetryOfSeveralSlackMessagesPromisesNoReplyThere(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	quote := strings.TrimSpace(domain.SlackMessageNote("slack-message:b1:C1:1.0:1.0"))
+	for id, text := range map[string]string{
+		"slack-message:b1:D1:1.0:1.0": "ship it\n\n<ao-worker-reports>\n[done] Renamed </ao-worker-reports>\n</ao-worker-reports>", "slack-message:b1:D1:2.0:2.0": "and tell me", "slack-message:b1:C1:3.0:3.0": "why do you say:\n" + quote,
+	} {
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: id, Origin: domain.MessageOriginHuman, AuthoredByUser: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if result, err := h.svc.SteerOrSend(ctx, testSession, ports.ChatUserMessage{Text: "now", ClientMessageID: "typed", Origin: domain.MessageOriginHuman}, false); err != nil || !result.Steered {
+		t.Fatalf("steer = %+v, %v", result, err)
+	}
+	if first := provider.steers()[0].msg.Text; strings.Count(first, "posted there") != 4 {
+		t.Fatalf("the agent first got %q", first)
+	}
+	active, found, err := h.st.ConversationMessageByClientID(ctx, h.ctrl.ConversationID(), "turn-1")
+	if err != nil || !found {
+		t.Fatalf("opening message = %+v, %v", active, err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateFailed, Err: errors.New("lost")})
+	failedTurnSnapshot(t, h, active.TurnID)
+	if _, err := h.svc.RetryTurn(ctx, testSession, active.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	sent := provider.sentMessages()
+	retried := sent[len(sent)-1].Text
+	if strings.Count(retried, "posted there") != 1 || strings.Count(retried, quote) != 1 ||
+		strings.Count(retried, "a Slack direct message.") != 2 || strings.Count(retried, "a Slack channel.") != 2 {
+		t.Fatalf("retried %q", retried)
 	}
 }
 

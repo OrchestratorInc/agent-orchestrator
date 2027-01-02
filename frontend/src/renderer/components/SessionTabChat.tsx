@@ -1,4 +1,4 @@
-import { useContext, useEffect } from "react";
+import { useCallback, useContext, useEffect } from "react";
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReadKey, useSessionReadStore } from "../stores/session-read-store";
@@ -6,6 +6,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { CloudSessionChatSurface } from "./chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
 import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
+import { useFullscreenArtifact } from "./SessionArtifactsView";
 import { SessionTopbarProvider } from "./SessionTopbarPortal";
 
 export function SessionTabChat({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
@@ -18,13 +19,16 @@ export function SessionTabChat({ session, hostId }: { session: WorkspaceSession;
 		const updated = Date.parse(session.updatedAt);
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [markRead, session, visible]);
+	const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session, hostId);
+	const openArtifact = useCallback((target: { path: string }) => openFullscreenArtifact(target.path), [openFullscreenArtifact]);
 	return (
 		<SessionTopbarProvider>
 			{session.cloud ? (
-				<CloudSessionChatSurface session={session} sideChatsHosted={false} />
+				<CloudSessionChatSurface onOpenArtifact={openArtifact} session={session} sideChatsHosted={false} />
 			) : (
-				<SessionChatSurface session={session} hostId={hostId} assetBaseUrl={hostBase} daemonReady={hostId ? Boolean(hostBase) : undefined} sideChatsHosted={false} />
+				<SessionChatSurface session={session} hostId={hostId} assetBaseUrl={hostBase} daemonReady={hostId ? Boolean(hostBase) : undefined} onOpenArtifact={openArtifact} sideChatsHosted={false} />
 			)}
+			{fullscreenArtifact}
 		</SessionTopbarProvider>
 	);
 }

@@ -29,8 +29,9 @@ export {
 	prSummaryBlockReason,
 };
 export type { PRBlockReason, PRReviewer };
-import { LOCAL_HOST } from "./hosts";
-import { isOrchestratorSession, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
+import { LOCAL_HOST, sessionUiKey } from "./hosts";
+import { isArchivedSession } from "./standalone-archive";
+import { isOrchestratorSession, type PRCheckCounts, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
 import { appI18n, type PluralMessageKey } from "../i18n";
 import type {
 	PRCardPresentation,
@@ -123,6 +124,10 @@ export function prThreadDiffUrl(url: string): string {
 	return url.replace(/#discussion_r(\d+)$/, "/files#r$1");
 }
 
+/** The anchor of the comment, review comment or review a GitHub link names, such as `issuecomment-12`. */
+export function prCommentAnchor(url: string | undefined): string | undefined {
+	return /#(issuecomment-\d+|discussion_r\d+|pullrequestreview-\d+)$/.exec(url ?? "")?.[1];
+}
 
 // Older daemons and cloud responses can omit the provider's explanation list.
 // Keep the display layer tolerant of that wire-format drift because the PR
@@ -148,7 +153,7 @@ export function samePRUrl(a: string | undefined, b: string | undefined): boolean
 }
 
 export function canonicalPRUrl(rawUrl: string): string | undefined {
-	const url = normalizedPRUrl(rawUrl);
+	const url = normalizedPRUrl(rawUrl)?.replace(/^https?:\/\/(?:www\.)?github\.com\//, "https://github.com/");
 	return url?.startsWith("https://github.com/") ? url.toLowerCase() : url;
 }
 
@@ -204,6 +209,18 @@ export function sessionPRLookup(current?: WorkspaceSession, sessions: readonly W
 		return { session, pr: "headSha" in pr ? pr : sessionPRFactToSummary(session, pr) };
 	}
 	return { prs, findPR };
+}
+
+/** The live sessions that have claimed the PR, on any machine or Cloud org, in the order given after the chat's own. */
+export function sessionPRClaimants(url: string, current: WorkspaceSession, sessions: readonly WorkspaceSession[]): WorkspaceSession[] {
+	const seen = new Set<string>();
+	return [current, ...sessions].filter((session) => {
+		const key = sessionUiKey(session.id, session.hostId);
+		if (seen.has(key)) return false;
+		seen.add(key);
+		if (isArchivedSession(session) || (session !== current && isOrchestratorSession(session))) return false;
+		return session.prs?.some((pr) => samePRUrl(pr.url, url));
+	});
 }
 
 // Workspace updates and the detailed SCM read arrive independently. Keep
@@ -400,7 +417,7 @@ function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean })
 	const queued = prMergeQueueEntry(pr);
 	let primary: PRCardStatus;
 	if (pr.state === "merged") {
-		primary = cardStatus("lifecycle", "pr.card.merged", "success");
+		primary = cardStatus("lifecycle", "pr.card.merged", "merged");
 	} else if (pr.state === "closed") {
 		primary = cardStatus("lifecycle", "pr.card.closed", "passive");
 	} else if (queued) {
@@ -1293,15 +1310,20 @@ export type PRQuickStatus = {
  */
 export type PRChecksBreakdown = { passed: number; failed: number; running: number; skipped: number };
 
-export function prChecksBreakdown(checks: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[]): PRChecksBreakdown {
-	const breakdown: PRChecksBreakdown = { passed: 0, failed: 0, running: 0, skipped: 0 };
-	for (const check of checks) {
-		if (check.status === "passed") breakdown.passed++;
-		else if (check.status === "failed") breakdown.failed++;
-		else if (check.status === "skipped" || check.status === "cancelled") breakdown.skipped++;
-		else breakdown.running++;
+type ListedChecks = readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[];
+
+function prCheckCounts(checks: ListedChecks): PRCheckCounts {
+	const counts: PRCheckCounts = { passed: 0, failed: 0, running: 0, skipped: 0, cancelled: 0 };
+	for (const { status } of checks) {
+		if (status === "passed" || status === "failed" || status === "skipped" || status === "cancelled") counts[status]++;
+		else counts.running++;
 	}
-	return breakdown;
+	return counts;
+}
+
+export function prChecksBreakdown(checks: ListedChecks | PRCheckCounts): PRChecksBreakdown {
+	const { cancelled, ...counts } = "passed" in checks ? checks : prCheckCounts(checks);
+	return { ...counts, skipped: counts.skipped + cancelled };
 }
 
 /** The breakdown in words, worst first, for the hover and screen readers: "1 failing · 4 running · 7 passed". */
@@ -1325,7 +1347,8 @@ export function prChecksBreakdownLabel(breakdown: PRChecksBreakdown): string {
  */
 export function prQuickStatus(
 	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
-	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
+	/** The checks as listed, or only their counts, which the session list carries. */
+	checks?: ListedChecks | PRCheckCounts,
 	/** The CI state the checks were listed with, which says whether they are this run's. */
 	checksCi?: SessionPRSummary["ci"]["state"],
 	/**
@@ -1335,13 +1358,10 @@ export function prQuickStatus(
 	 */
 	awaitingChecks = false,
 ): PRQuickStatus {
-	const listed = checks ?? [];
-	const counted = listed.filter((check) => check.status !== "skipped" && check.status !== "cancelled");
-	const total = counted.length;
-	const failed = counted.filter((check) => check.status === "failed").length;
-	const passed = counted.filter((check) => check.status === "passed").length;
-	const waiting = total - failed - passed;
-	const cancelled = listed.some((check) => check.status === "cancelled");
+	const listed = checks && "passed" in checks ? checks : prCheckCounts(checks ?? []);
+	const { passed, failed, running: waiting } = listed;
+	const total = passed + failed + waiting;
+	const cancelled = listed.cancelled > 0;
 	// The provider calls a run with a cancelled check failing; the checks that
 	// actually ran say whether it is still going or passed.
 	const ci = pr.ci === "failing" && cancelled && failed === 0
@@ -1381,7 +1401,7 @@ export function prQuickStatus(
 	}
 	// Just opened or pushed to: the provider has not listed a check yet. Saying so
 	// beats a bare "Open", which reads as if nothing were happening.
-	if (awaitingChecks && (ci ?? "unknown") === "unknown" && listed.length === 0) {
+	if (awaitingChecks && (ci ?? "unknown") === "unknown" && total + listed.skipped + listed.cancelled === 0) {
 		return { label: appI18n.t("pr.card.checksStarting"), className: "text-muted-foreground", starting: true };
 	}
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };

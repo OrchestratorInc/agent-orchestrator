@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -23,16 +23,17 @@ export function useHostMove(session: WorkspaceSession | undefined, { poll = fals
 	});
 }
 
+export const machineIdQueryOptions = queryOptions({
+	queryKey: ["machine-id"],
+	staleTime: Infinity,
+	queryFn: async () => {
+		const res = await apiClient.GET("/api/v1/identity");
+		if (!res.data) throw apiErrorException(res.error, "Could not read this computer's ID");
+		return res.data.hostId;
+	},
+});
+
 /** This computer's machine ID, which is how another computer records it. */
 export function useMachineId(enabled: boolean): string | undefined {
-	return useQuery({
-		queryKey: ["machine-id"],
-		enabled,
-		staleTime: Infinity,
-		queryFn: async () => {
-			const res = await apiClient.GET("/api/v1/identity");
-			if (!res.data) throw apiErrorException(res.error, "Could not read this computer's ID");
-			return res.data.hostId;
-		},
-	}).data;
+	return useQuery({ ...machineIdQueryOptions, enabled }).data;
 }

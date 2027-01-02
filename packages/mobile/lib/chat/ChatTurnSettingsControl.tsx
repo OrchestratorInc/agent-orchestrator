@@ -45,7 +45,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 	// The effort has its slider; everything else the provider offers is listed
 	// under the models, or Android would have no way to reach it.
 	const otherRows = rows.filter((row) => row !== modelRow && row !== effortRow && row !== approvalRow);
-	const modelChoices = splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
+	const modelChoices = modelWheel ? null : splitModelChoices(modelRow?.choices ?? [], snapshot.harness);
 	const parts = turnSettingsParts(snapshot, models, options);
 	const off = Boolean(disabled);
 
@@ -113,93 +113,97 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 					// The capsule shows the model alone; TalkBack hears what it is a choice of.
 					contentDescription={pending ? `Next message switches to ${otherAgents?.agents.find((agent) => agent.id === pending.harness)?.label ?? pending.harness}, ${pending.modelLabel}` : parts.model ? `Model, ${parts.model}` : "Model"}
 				>
-					{modelChoices.latest.map((choice) => (
-						<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
-					))}
-					{modelChoices.older.length ? (
+					{modelChoices ? (
 						<>
-							<HorizontalDivider color={t.borderDefault} />
-							<DropdownMenu expanded={openMenu === "older"} properties={KEEP_KEYBOARD} onDismissRequest={() => setOpenMenu("model")} color={t.bgElevated}>
-								<DropdownMenu.Trigger>
-									<MenuRow
-										label="Older models"
-										trailing={<Icon source={materialDrawable("chevron_right")} size={iconSize.xl} tint={t.textTertiary} />}
-										width={MENU_WIDTH}
-										onClick={() => setOpenMenu("older")}
-									/>
-								</DropdownMenu.Trigger>
-								<DropdownMenu.Items>
-									{modelChoices.older.map((choice) => (
-										<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
-									))}
-								</DropdownMenu.Items>
-							</DropdownMenu>
+							{modelChoices.latest.map((choice) => (
+								<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
+							))}
+							{modelChoices.older.length ? (
+								<>
+									<HorizontalDivider color={t.borderDefault} />
+									<DropdownMenu expanded={openMenu === "older"} properties={KEEP_KEYBOARD} onDismissRequest={() => setOpenMenu("model")} color={t.bgElevated}>
+										<DropdownMenu.Trigger>
+											<MenuRow
+												label="Older models"
+												trailing={<Icon source={materialDrawable("chevron_right")} size={iconSize.xl} tint={t.textTertiary} />}
+												width={MENU_WIDTH}
+												onClick={() => setOpenMenu("older")}
+											/>
+										</DropdownMenu.Trigger>
+										<DropdownMenu.Items>
+											{modelChoices.older.map((choice) => (
+												<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={!pending && choice.selected} width={MENU_WIDTH} onClick={() => chooseCurrent(modelRow!, choice.value)} />
+											))}
+										</DropdownMenu.Items>
+									</DropdownMenu>
+								</>
+							) : null}
+							{/* The other agents, each opening onto its models as in the new
+							    task's menu; choosing one switches the session's agent. */}
+							{otherAgents?.agents.length ? <HorizontalDivider color={t.borderDefault} /> : null}
+							{otherAgents?.agents.map((agent) => {
+								const list = otherAgents.models[agent.id];
+								const row = (model: { id: string; label: string; unavailableReason?: string }) => <MenuRow key={model.id} label={model.label} unavailableReason={model.unavailableReason} selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id} width={MENU_WIDTH} onClick={() => pick(agent.id, model, list?.defaultLabel)} />;
+								return (
+									<DropdownMenu key={agent.id} expanded={openMenu === `agent:${agent.id}` || openMenu === `agent-older:${agent.id}`} properties={SUBMENU} onDismissRequest={() => setOpenMenu("model")} color={t.bgElevated}>
+										<DropdownMenu.Trigger>
+											<DropdownMenuItem enabled={!otherAgents.disabled} onClick={() => setOpenMenu((current) => current === `agent:${agent.id}` ? "model" : `agent:${agent.id}`)} elementColors={{ textColor: t.textPrimary }} modifiers={[width(MENU_WIDTH), testID(`chat-agent-${agent.id}`)]}>
+												<DropdownMenuItem.Text>
+													<Text maxLines={1} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{agent.label}</Text>
+												</DropdownMenuItem.Text>
+												<DropdownMenuItem.LeadingIcon><HarnessMark harness={agent.id} /></DropdownMenuItem.LeadingIcon>
+												<DropdownMenuItem.TrailingIcon>
+													<Icon source={materialDrawable("chevron_right")} size={iconSize.xl} tint={t.textTertiary} />
+												</DropdownMenuItem.TrailingIcon>
+											</DropdownMenuItem>
+										</DropdownMenu.Trigger>
+										<DropdownMenu.Items>
+											{[{ id: AUTOMATIC_MODEL, label: defaultModelChoice(list?.defaultLabel) }, ...(list?.models ?? [])].map(row)}
+											{list?.older?.length ? (
+												<>
+													<HorizontalDivider color={t.borderDefault} />
+													<DropdownMenu expanded={openMenu === `agent-older:${agent.id}`} properties={KEEP_KEYBOARD} onDismissRequest={() => setOpenMenu(`agent:${agent.id}`)} color={t.bgElevated}>
+														<DropdownMenu.Trigger>
+															<MenuRow
+																label="Older models"
+																trailing={<Icon source={materialDrawable("chevron_right")} size={iconSize.xl} tint={t.textTertiary} />}
+																width={MENU_WIDTH}
+																onClick={() => setOpenMenu(`agent-older:${agent.id}`)}
+															/>
+														</DropdownMenu.Trigger>
+														<DropdownMenu.Items>
+															{list.older.map(row)}
+														</DropdownMenu.Items>
+													</DropdownMenu>
+												</>
+											) : null}
+										</DropdownMenu.Items>
+									</DropdownMenu>
+								);
+							})}
+							{otherRows.length ? <HorizontalDivider color={t.borderDefault} /> : null}
+							{otherRows.map((row) => row.kind === "boolean" ? (
+								<MenuRow key={row.id} label={row.label} selected={Boolean(row.enabled)} width={MENU_WIDTH} onClick={() => toggle(row)} />
+							) : (
+								<DropdownMenu key={row.id} expanded={openMenu === `setting:${row.id}`} properties={KEEP_KEYBOARD} onDismissRequest={() => setOpenMenu("model")} color={t.bgElevated}>
+									<DropdownMenu.Trigger>
+										{/* Titled with its current choice, so TalkBack hears it without opening. */}
+										<MenuRow
+											label={`${row.label}: ${row.value}`}
+											trailing={<Icon source={materialDrawable("chevron_right")} size={iconSize.xl} tint={t.textTertiary} />}
+											width={MENU_WIDTH}
+											onClick={() => setOpenMenu(`setting:${row.id}`)}
+										/>
+									</DropdownMenu.Trigger>
+									<DropdownMenu.Items>
+										{row.choices.map((choice) => (
+											<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={choice.selected} width={MENU_WIDTH} onClick={() => choose(row, choice.value)} />
+										))}
+									</DropdownMenu.Items>
+								</DropdownMenu>
+							))}
 						</>
 					) : null}
-					{/* The other agents, each opening onto its models as in the new
-					    task's menu; choosing one switches the session's agent. */}
-					{otherAgents?.agents.length ? <HorizontalDivider color={t.borderDefault} /> : null}
-					{otherAgents?.agents.map((agent) => {
-						const list = otherAgents.models[agent.id];
-						const row = (model: { id: string; label: string; unavailableReason?: string }) => <MenuRow key={model.id} label={model.label} unavailableReason={model.unavailableReason} selected={pending?.harness === agent.id && (pending.model ?? AUTOMATIC_MODEL) === model.id} width={MENU_WIDTH} onClick={() => pick(agent.id, model, list?.defaultLabel)} />;
-						return (
-							<DropdownMenu key={agent.id} expanded={openMenu === `agent:${agent.id}` || openMenu === `agent-older:${agent.id}`} properties={SUBMENU} onDismissRequest={() => setOpenMenu("model")} color={t.bgElevated}>
-								<DropdownMenu.Trigger>
-									<DropdownMenuItem enabled={!otherAgents.disabled} onClick={() => setOpenMenu((current) => current === `agent:${agent.id}` ? "model" : `agent:${agent.id}`)} elementColors={{ textColor: t.textPrimary }} modifiers={[width(MENU_WIDTH), testID(`chat-agent-${agent.id}`)]}>
-										<DropdownMenuItem.Text>
-											<Text maxLines={1} overflow="ellipsis" style={{ typography: "bodyLarge", fontFamily: font.regular }}>{agent.label}</Text>
-										</DropdownMenuItem.Text>
-										<DropdownMenuItem.LeadingIcon><HarnessMark harness={agent.id} /></DropdownMenuItem.LeadingIcon>
-										<DropdownMenuItem.TrailingIcon>
-											<Icon source={materialDrawable("chevron_right")} size={iconSize.xl} tint={t.textTertiary} />
-										</DropdownMenuItem.TrailingIcon>
-									</DropdownMenuItem>
-								</DropdownMenu.Trigger>
-								<DropdownMenu.Items>
-									{[{ id: AUTOMATIC_MODEL, label: defaultModelChoice(list?.defaultLabel) }, ...(list?.models ?? [])].map(row)}
-									{list?.older?.length ? (
-										<>
-											<HorizontalDivider color={t.borderDefault} />
-											<DropdownMenu expanded={openMenu === `agent-older:${agent.id}`} properties={KEEP_KEYBOARD} onDismissRequest={() => setOpenMenu(`agent:${agent.id}`)} color={t.bgElevated}>
-												<DropdownMenu.Trigger>
-													<MenuRow
-														label="Older models"
-														trailing={<Icon source={materialDrawable("chevron_right")} size={iconSize.xl} tint={t.textTertiary} />}
-														width={MENU_WIDTH}
-														onClick={() => setOpenMenu(`agent-older:${agent.id}`)}
-													/>
-												</DropdownMenu.Trigger>
-												<DropdownMenu.Items>
-													{list.older.map(row)}
-												</DropdownMenu.Items>
-											</DropdownMenu>
-										</>
-									) : null}
-								</DropdownMenu.Items>
-							</DropdownMenu>
-						);
-					})}
-					{otherRows.length ? <HorizontalDivider color={t.borderDefault} /> : null}
-					{otherRows.map((row) => row.kind === "boolean" ? (
-						<MenuRow key={row.id} label={row.label} selected={Boolean(row.enabled)} width={MENU_WIDTH} onClick={() => toggle(row)} />
-					) : (
-						<DropdownMenu key={row.id} expanded={openMenu === `setting:${row.id}`} properties={KEEP_KEYBOARD} onDismissRequest={() => setOpenMenu("model")} color={t.bgElevated}>
-							<DropdownMenu.Trigger>
-								{/* Titled with its current choice, so TalkBack hears it without opening. */}
-								<MenuRow
-									label={`${row.label}: ${row.value}`}
-									trailing={<Icon source={materialDrawable("chevron_right")} size={iconSize.xl} tint={t.textTertiary} />}
-									width={MENU_WIDTH}
-									onClick={() => setOpenMenu(`setting:${row.id}`)}
-								/>
-							</DropdownMenu.Trigger>
-							<DropdownMenu.Items>
-								{row.choices.map((choice) => (
-									<MenuRow key={choice.value} label={choice.label} unavailableReason={choice.unavailableReason} selected={choice.selected} width={MENU_WIDTH} onClick={() => choose(row, choice.value)} />
-								))}
-							</DropdownMenu.Items>
-						</DropdownMenu>
-					))}
 				</ModelCapsuleMenu>
 			}
 			// The effort as a speedometer lit to the chosen level; a tap opens the

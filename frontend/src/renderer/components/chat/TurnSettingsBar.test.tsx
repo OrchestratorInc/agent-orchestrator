@@ -521,7 +521,7 @@ describe("ACP session config options", () => {
 		expect(screen.getByRole("menuitemradio", { name: "Claude Opus 4.8" })).toBeInTheDocument();
 		expect(screen.getByRole("menuitemradio", { name: "Claude Sonnet 4" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitemradio", { name: "GPT-5.3" })).not.toBeInTheDocument();
-		expect(screen.queryByText("Showing 2 of 2 matching models", { exact: true })).not.toBeInTheDocument();
+		expect(screen.getByText("Showing 2 of 2 matching models")).toHaveClass("sr-only");
 	});
 
 	it("fires exactly one change per mouse click on a toggle switch", async () => {
@@ -2099,6 +2099,40 @@ describe("agent picker effort names", () => {
 		const { rows, shown } = efforts([{ value: "default", name: "Default" }, { value: "high", name: "High" }, { value: "xhigh", name: "Xhigh" }]);
 		expect(rows.map((effort) => effort.label)).toEqual(["High", "Xhigh"]);
 		expect(shown).toBe("Xhigh");
+	});
+
+	it("offers unverified choices for a listed configured-gateway model with no effort metadata", async () => {
+		const user = userEvent.setup();
+		render(
+			<TurnSettingsBar
+				harness="codex"
+				models={[{ id: "gateway-model", displayName: "Gateway model", default: true }]}
+				catalogSource="configured"
+				settings={{ model: "gateway-model" }}
+				onChange={vi.fn()}
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" }));
+		await user.click(screen.getByRole("menuitem", { name: /^Effort/ }));
+
+		expect(screen.getByText("Unverified — provider did not report effort levels")).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "Low" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "Medium" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "High" })).toBeInTheDocument();
+	});
+
+	it("does not offer unverified efforts when no model is chosen and the catalog has no default", async () => {
+		const user = userEvent.setup();
+		render(
+			<TurnSettingsBar
+				harness="codex"
+				models={[{ id: "model-1", displayName: "Model 1", default: false }]}
+				settings={{}}
+				onChange={vi.fn()}
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" }));
+		expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
 	});
 });
 

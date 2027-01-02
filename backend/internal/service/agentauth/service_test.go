@@ -589,6 +589,28 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 	}
 }
 
+// Connecting gives the account's web sessions access to this computer, so only
+// the reviewed command may run, and never from the deleted auth workspace.
+func TestConnectRunsOnlyTheReviewedCommandFromHome(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opener := &recordingTerminalOpener{terminal: shellterm.ShellTerminal{HandleID: "connect-terminal"}}
+	svc := NewWithAgentResolver(nil, managedExecutableResolver{agentID: "perplexity", path: "/managed/perplexity"}, opener, "")
+	result, err := svc.Connect(context.Background(), "perplexity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/managed/perplexity", "connect", "--cwd", home}; !reflect.DeepEqual(opener.input.Argv, want) || result.Action != ActionConnect {
+		t.Fatalf("argv = %v, want %v; action %q", opener.input.Argv, want, result.Action)
+	}
+	var apiErr *apierr.Error
+	if _, err := svc.Connect(context.Background(), "codex"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_CONNECT_UNSUPPORTED" || opener.calls != 1 {
+		t.Fatalf("codex connect error = %v, terminals opened = %d", err, opener.calls)
+	}
+}
+
 // MiniMax's bare logout targets the China account, so a saved Global login
 // must reach the CLI as --region global.
 func TestMiniMaxLogoutTargetsSavedRegion(t *testing.T) {

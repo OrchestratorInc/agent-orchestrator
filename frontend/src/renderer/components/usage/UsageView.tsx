@@ -18,6 +18,7 @@ import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
+import { EmptyState } from "../EmptyState";
 import { PageTopbar, PageTopbarTitle } from "../PageTopbar";
 import { FilterChip } from "../PageToolbar";
 import { Button } from "../ui/button";
@@ -51,6 +52,7 @@ const PERIODS = [
 	{ days: 30, label: "usage.period.month" },
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
+const DEFAULT_DAYS = 7;
 
 export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
@@ -58,7 +60,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const [selectedScope, setScope] = useState<UsageScope>(initialScope ?? (initialView === "aoCloud" ? "cloud" : "local"));
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
-	const [days, setDays] = useState(7);
+	const [days, setDays] = useState(DEFAULT_DAYS);
 	const [offset, setOffset] = useState(0);
 	const [projectFilter, setProjectFilter] = useState(ALL_PROJECTS);
 	// A refresh in flight: a vendor read (Codex limits) can outlast every query's fetch.
@@ -99,6 +101,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const accountActions = useAgentAccountActions();
 	const isLimits = !isCloud && view === "limits";
 	const showPeriod = view === "spend";
+	const periodChosen = days !== DEFAULT_DAYS || offset !== 0;
 	// AO Cloud's subscription logins and their plan limits: Cloud's Limits view.
 	const cloudAccounts = useCloudAgentAccounts(cloudLimitsView);
 	const cloudLimits = useCloudAgentAccountLimits(cloudLimitsView);
@@ -145,14 +148,14 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
 	const cloudLimitsBody = cloudLimits.data === null ? (
 		// The control plane keeps accounts but doesn't report their limits.
-		<div className="flex flex-col items-center gap-1 py-16 text-center">
+		<div className="flex flex-1 flex-col items-center justify-center gap-1 pb-empty-offset-y text-center">
 			<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
 			<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
 		</div>
 	) : cloudAccounts.data ? (
 		<>
 			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
-			<CloudUsageLimits accounts={cloudAccounts.data} limits={cloudLimits.data ?? []} now={now} />
+			<CloudUsageLimits accounts={cloudAccounts.data} illustration={!cloudLimitsError} limits={cloudLimits.data ?? []} now={now} />
 		</>
 	) : cloudAccounts.error ? (
 		failed(cloudAccounts.error)
@@ -256,16 +259,17 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			</div>
 			<ScrollArea.Root asChild type="hover" scrollHideDelay={500}>
 				<main className="relative min-h-0 flex-1 overflow-hidden">
-					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none">
-						<div className="mx-auto w-full max-w-6xl px-6 pt-5 pb-6">
+					{/* An empty page sits in the middle of the height; Radix's inner box has to stretch for that. */}
+					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none [&>div]:flex! [&>div]:min-h-full [&>div]:flex-col">
+						<div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pt-5 pb-6">
 							<UsageNudge className="mb-5" />
 							{isCloud ? (
 								<>
 									{cloudPlan ? <CloudPlanUsage now={now} /> : cloudLimitsView ? cloudLimitsBody : cloudUsage.data ? (
 										<>
 											{staleError(cloudUsage.error)}
-											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60")}>
-												<CloudTokenUsage usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
+											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60", cloudUsage.data.report.rows.length === 0 && "flex flex-1 flex-col")}>
+												<CloudTokenUsage illustration={!periodChosen && !cloudUsage.error} usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
 											</div>
 										</>
 									) : cloudUsage.error ? (
@@ -278,7 +282,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 								accounts.data ? (
 									<>
 										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} now={now} />
+										<UsageLimits accounts={accounts.data} illustration={!accounts.error} now={now} />
 									</>
 								) : accounts.isLoading ? (
 									loading
@@ -299,10 +303,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 							) : report.error ? (
 								failed(report.error)
 							) : (
-								<div className="flex flex-col items-center gap-1 py-16 text-center">
-									<p className="text-control font-medium text-foreground">{t("usage.empty.title")}</p>
-									<p className="max-w-sm text-xs text-muted-foreground">{t("usage.empty.body")}</p>
-								</div>
+								<EmptyState className="flex-1 justify-center pb-empty-offset-y" scene={periodChosen || projectFilter !== ALL_PROJECTS ? undefined : "usage"} title={t("usage.empty.title")} description={t("usage.empty.body")} />
 							)}
 						</div>
 					</ScrollArea.Viewport>

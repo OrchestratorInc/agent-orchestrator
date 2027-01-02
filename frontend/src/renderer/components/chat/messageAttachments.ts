@@ -8,28 +8,47 @@ import { officeKind, type OfficeKind } from "../../lib/office-files";
 const ATTACHMENT_REFERENCE_BLOCK =
 	/(?:^|\n\n)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$/;
 const REFERENCE_BLOCKS_PER_MESSAGE = 2;
-const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
-export function stagedAttachmentParts(text: string): { body: string; attachments: string[] } {
+// Agent sends carry the original basename alongside the generated path.
+// Only the path may identify bytes. The label is for display and Save.
+function stagedReference(line: string): { path: string; name?: string } | undefined {
+	const marker = " (name ";
+	const at = line.indexOf(marker);
+	const path = at < 0 ? line : line.slice(0, at);
+	if (!STAGED_ATTACHMENT_PATH.test(path)) return;
+	if (at < 0) return { path };
+	if (!line.endsWith(")")) return;
+	try {
+		const name: unknown = JSON.parse(line.slice(at + marker.length, -1));
+		if (typeof name !== "string" || !name.trim() || name === "." || name === ".." || /[/\\\p{Cc}]/u.test(name)) return;
+		return { path, name };
+	} catch {
+		return;
+	}
+}
+
+export function stagedAttachmentParts(text: string): { body: string; attachments: string[]; names?: Record<string, string> } {
 	let body = text;
 	let attachments: string[] = [];
+	let names: Record<string, string> | undefined;
 	for (let block = 0; block < REFERENCE_BLOCKS_PER_MESSAGE; block++) {
 		const match = ATTACHMENT_REFERENCE_BLOCK.exec(body);
 		if (!match?.[1]) break;
-		const paths = match[1]
-			.trimEnd()
-			.split("\n")
-			.map((line) => line.slice(2));
+		const refs = match[1].trimEnd().split("\n").map((line) => stagedReference(line.slice(2)));
 		// Only reinterpret paths AO itself stages. A user can write an identically
 		// worded example about docs/screenshot.png; that prose must remain untouched.
-		if (paths.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) break;
-		attachments = [...paths, ...attachments];
+		if (!refs.every((ref) => ref !== undefined)) break;
+		for (const { path, name } of refs) {
+			if (name !== undefined) (names ??= {})[path] = name;
+		}
+		attachments = [...refs.map(({ path }) => path), ...attachments];
 		// The match begins at the generated separator, so slicing at its index
 		// removes only AO-owned text and preserves the authored body byte-for-byte.
 		body = body.slice(0, match.index);
 	}
-	return { body, attachments };
+	return names ? { body, attachments, names } : { body, attachments };
 }
 
 /**
@@ -37,10 +56,11 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
  * brief, so the same instruction reaches the agent whether a file was attached at
  * spawn or mid-conversation.
  */
-export function withAttachmentReferences(text: string, paths: string[]): string {
+export function withAttachmentReferences(text: string, paths: string[], names?: Readonly<Record<string, string>>): string {
 	if (paths.length === 0) return text;
 	const lead = text.trim() === "" ? "" : `${text}\n\n`;
-	return `${lead}Attached files (read these files in the workspace):\n${paths.map((path) => `- ${path}`).join("\n")}`;
+	const line = (path: string) => names?.[path] === undefined ? `- ${path}` : `- ${path} (name ${JSON.stringify(names[path])})`;
+	return `${lead}Attached files (read these files in the workspace):\n${paths.map(line).join("\n")}`;
 }
 
 // The extension the daemon gives a file sent with a new task, by MIME type
@@ -83,6 +103,11 @@ function spawnAttachmentExtension(mimeType: string): string {
 	if (known) return known;
 	const subtype = type.split("/")[1]?.split("+")[0];
 	return subtype ? `.${subtype}` : ".bin";
+}
+
+/** Where a file still uploading is drawn from, named with the extension the daemon will give it. */
+export function pendingAttachmentPath(id: string, mimeType: string): string {
+	return `.ao/attachments/attachment-pending-${id.replace(/[^A-Za-z0-9._-]/g, "")}${spawnAttachmentExtension(mimeType)}`;
 }
 
 /**

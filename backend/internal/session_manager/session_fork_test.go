@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -281,21 +283,24 @@ func forkDeleteManager(t *testing.T, harness domain.AgentHarness) (*Manager, str
 	return m, native
 }
 
-func TestDeletingForkLeavesNoLeftovers(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
-		m, native := forkDeleteManager(t, harness)
-		if err := m.DeleteSession(context.Background(), "mer-5", false); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Stat(m.artifactDir("mer-5")); err != nil {
-			t.Fatalf("%s: fork artifacts removed before the caller chose: %v", harness, err)
-		}
-		if _, err := os.Stat(filepath.Join(native, "native-mer-5.jsonl")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s: fork's native session left: %v", harness, err)
-		}
-		if _, err := os.Stat(filepath.Join(native, "native-mer-0.jsonl")); err != nil {
-			t.Fatalf("%s: source's native session removed: %v", harness, err)
-		}
+func TestDeletingForkKeepsAgentTranscripts(t *testing.T) {
+	m, native := forkDeleteManager(t, domain.HarnessClaudeCode)
+	st := m.store.(lineageStore)
+	rec := st.sessions["mer-5"]
+	rec.Mode, rec.Metadata.AgentSessionID = domain.SessionModeTUI, "personal-chat"
+	st.sessions["mer-5"] = rec
+	personal := filepath.Join(native, "personal-chat.jsonl")
+	if err := os.WriteFile(personal, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteSession(context.Background(), "mer-5", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.artifactDir("mer-5")); err != nil {
+		t.Fatalf("fork artifacts removed before the caller chose: %v", err)
+	}
+	if _, err := os.Stat(personal); err != nil {
+		t.Fatalf("a chat opened in the fork with /resume was deleted: %v", err)
 	}
 }
 
@@ -830,6 +835,105 @@ func TestOlderTurnForkKeepsAnArtifactRenamedLater(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dst, "final.html")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("final.html, named after the forked turn, was copied: %v", err)
+	}
+}
+
+// A fork lists the same deliverables as its original, as artifacts of its own.
+// A fork of an older turn lists the ones registered by then, under the names
+// they had.
+func TestForkRegistersTheArtifactsItsOriginalHad(t *testing.T) {
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	ctx := context.Background()
+	store := sqlitetest.MustOpenAt(t, filepath.Join(m.dataDir, "db"))
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "ao", Path: m.dataDir, RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	m.store = store
+	capturer := artifactversions.New(store, m.dataDir, nil)
+	m.SetArtifactScanner(capturer)
+	now := time.Now().UTC()
+	session := func() domain.SessionRecord {
+		t.Helper()
+		rec, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "ao", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, CreatedAt: now, UpdatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	source := session()
+	src := m.artifactDir(source.ID)
+	rows := func(id domain.SessionID) []domain.SessionArtifactRecord {
+		t.Helper()
+		rows, err := store.ListSessionArtifacts(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	track := func() {
+		t.Helper()
+		if _, err := capturer.Track(ctx, source, rows(source.ID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register := func(path string, at time.Time) {
+		t.Helper()
+		registration, err := sessionartifacts.Registrable(src, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.AddSessionArtifacts(ctx, source.ID, []domain.SessionArtifactRegistration{registration}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, filepath.Join(src, "docs", "page.html"), "page")
+	writeTestFile(t, filepath.Join(src, "docs", "final.html"), "draft")
+	writeTestFile(t, filepath.Join(src, "chart.png"), "chart")
+	register("docs/page.html", now)
+	track()
+	cutoff := now.Add(time.Minute)
+	if err := capturer.SnapshotTurn(ctx, source, []string{"turn-2"}); err != nil {
+		t.Fatal(err)
+	}
+	// The page and an unregistered file swap names.
+	for _, move := range [][2]string{{"page.html", "tmp"}, {"final.html", "page.html"}, {"tmp", "final.html"}} {
+		if err := os.Rename(filepath.Join(src, "docs", move[0]), filepath.Join(src, "docs", move[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Left for the fork to notice: no scan runs after the swap.
+	register("chart.png", cutoff.Add(time.Minute))
+
+	sourceIDs := map[string]bool{}
+	for _, row := range rows(source.ID) {
+		sourceIDs[row.ID] = true
+	}
+	for name, tc := range map[string]struct {
+		fork ports.SpawnFork
+		want []string
+	}{
+		"latest turn": {ports.SpawnFork{SourceSessionID: source.ID}, []string{"chart.png", "docs/final.html"}},
+		"older turn":  {ports.SpawnFork{SourceSessionID: source.ID, ArtifactsAsOf: cutoff, ArtifactsTurnID: "turn-2"}, []string{"docs/page.html"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fork := session()
+			if err := m.copyForkFiles(ctx, &tc.fork, fork.ID, m.artifactDir(fork.ID)); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, row := range rows(fork.ID) {
+				if sourceIDs[row.ID] {
+					t.Fatalf("the fork shares artifact %s with its original", row.Path)
+				}
+				if row.RegisteredAt != nil {
+					got = append(got, row.Path)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("registered in the fork = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

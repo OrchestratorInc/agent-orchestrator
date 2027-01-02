@@ -9,6 +9,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // CreateOrchestratorDigestItem queues one digest line; false when its report is already queued.
@@ -151,17 +153,34 @@ func (s *Store) WakeTurnReply(ctx context.Context, turnID string) (domain.TurnSt
 	if turn.State != domain.TurnStateCompleted {
 		return turn.State, "", nil
 	}
-	texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, sql.NullString{String: turnID, Valid: turnID != ""})
+	parts, err := s.finalTexts(ctx, turnID, domain.KeepDotsInCode)
 	if err != nil {
-		return "", "", errors.Errorf("read final reply of turn %s: %w", turnID, err)
-	}
-	var parts []string
-	for _, text := range texts {
-		if text = strings.TrimSpace(text); text != "" {
-			parts = append(parts, text)
-		}
+		return "", "", err
 	}
 	return turn.State, strings.Join(parts, "\n\n"), nil
+}
+
+// finalTexts are the assistant texts a turn ended with after its last tool call. A turn that wrote nothing after
+// offering its quick replies ended with what it wrote before them.
+func (s *Store) finalTexts(ctx context.Context, turnID string, clean func(string) string) ([]string, error) {
+	for _, skipQuickReplies := range []bool{false, true} {
+		texts, err := s.qr.SelectFinalAssistantTextsForTurn(ctx, gen.SelectFinalAssistantTextsForTurnParams{
+			TurnID: nullableString(turnID), SkipQuickReplies: skipQuickReplies, QuickReplyCalls: quickreply.CallSummaries,
+		})
+		if err != nil {
+			return nil, errors.Errorf("read final reply of turn %s: %w", turnID, err)
+		}
+		var parts []string
+		for _, text := range texts {
+			if text = strings.TrimSpace(clean(text)); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		if len(parts) > 0 {
+			return parts, nil
+		}
+	}
+	return nil, nil
 }
 
 // WakeTurnUser reports the turn a wake ended in, whether the user's own message joined it, and what the
@@ -195,6 +214,29 @@ func (s *Store) WakeTurnUser(ctx context.Context, turnID string) (endedIn string
 		said = append(said, texts...)
 	}
 	return endedIn, joined, said, nil
+}
+
+// TurnFromSubagent reports whether a turn brought an orchestrator its own subagents' results.
+func (s *Store) TurnFromSubagent(ctx context.Context, turnID string) (bool, error) {
+	var from bool
+	err := s.readDB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM conversation_messages
+		WHERE turn_id = ? AND role = 'user' AND origin = 'automation' AND authored_by_user = 0 AND instr(text, ?) > 0)`, turnID, orchestratorv2.SubagentNote).Scan(&from)
+	if err != nil {
+		return false, errors.Errorf("read what started turn %s: %w", turnID, err)
+	}
+	return from, nil
+}
+
+// OpenQuestionText is everything a turn's question cards the user has not answered say: questions, context and options.
+func (s *Store) OpenQuestionText(ctx context.Context, turnID string) (string, error) {
+	var text string
+	err := s.readDB.QueryRowContext(ctx, `SELECT COALESCE(group_concat(a.summary || char(10) || COALESCE((
+		SELECT group_concat(t.value, char(10)) FROM json_tree(CASE WHEN json_valid(a.detail_json) THEN a.detail_json ELSE '{}' END) t WHERE t.type = 'text'), ''), char(10)), '')
+		FROM conversation_activities a WHERE a.turn_id = ? AND a.kind = 'user_input' AND a.status = 'pending'`, turnID).Scan(&text)
+	if err != nil {
+		return "", errors.Errorf("read open question of turn %s: %w", turnID, err)
+	}
+	return text, nil
 }
 
 func (s *Store) redeliveredTurn(ctx context.Context, turnID string) (gen.ConversationTurn, error) {
