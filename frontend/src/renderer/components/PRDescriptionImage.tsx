@@ -33,30 +33,34 @@ export function linksOnlyImages(node: LinkNode): boolean {
 }
 
 /**
- * An image in the PR body as a small placeholder in the text. It loads nothing
- * until it is opened; then the picture shows centred over the app via the
- * shared `MediaViewer`, with a link to the original for images the provider
- * only serves to a signed-in browser (attachments on a private repository).
+ * A web image as a small placeholder in the text. It loads nothing until it is
+ * opened; then the picture shows centred over the app via the shared
+ * `MediaViewer`, with a link to the original. In a PR body that link is for
+ * images the provider only serves to a signed-in browser (attachments on a
+ * private repository). `inert` is for a placeholder inside a link.
  */
-export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string }) {
+export function PRDescriptionImage({ alt, src, pullRequest = true, inert = false }: { alt?: string; src?: string; pullRequest?: boolean; inert?: boolean }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
+	const address = isWebImageUrl(src) ? src : undefined;
+	const [opened, setOpened] = useState<string>();
+	if (opened !== undefined && opened !== address) setOpened(undefined);
 	const name = alt?.trim() || t("pr.description.image");
-	const items = useMemo<MediaViewerItem[]>(() => (src && isWebImageUrl(src) ? [{
+	const items = useMemo<MediaViewerItem[]>(() => (address ? [{
 		kind: "image",
-		src,
+		src: address,
 		name,
-		openOriginalUrl: src,
+		openOriginalUrl: address,
+		crossOrigin: undefined,
 		referrerPolicy: "no-referrer",
 		errorFallback: (
 			<>
 				<Image aria-hidden="true" className="size-icon-md text-passive" />
-				<p className="m-0 max-w-sm text-center text-xs text-muted-foreground">{t("pr.description.imageFailed")}</p>
+				<p className="m-0 max-w-sm text-center text-xs text-muted-foreground">{t(pullRequest ? "pr.description.imageFailed" : "files.imagePreviewFailed")}</p>
 			</>
 		),
-	}] : []), [name, src, t]);
+	}] : []), [address, name, pullRequest, t]);
 
-	if (!isWebImageUrl(src)) {
+	if (inert || !address) {
 		return (
 			<span className="inline-flex max-w-full items-center gap-1 align-middle text-passive">
 				<Image aria-hidden="true" className="size-icon-xs shrink-0" />
@@ -74,18 +78,19 @@ export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string })
 					"transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
 				)}
 				data-testid="pr-description-image"
-				onClick={() => setOpen(true)}
+				onClick={() => setOpened(address)}
+				title={address}
 				type="button"
 			>
 				<Image aria-hidden="true" className="size-icon-xs shrink-0" />
 				<span className="truncate">{name}</span>
 			</Pressable>
-			{open ? (
+			{opened === address ? (
 				<MediaViewer
-					ariaDescription={t("pr.description.imageFromDescription")}
+					ariaDescription={pullRequest ? t("pr.description.imageFromDescription") : undefined}
 					index={0}
 					items={items}
-					onOpenChange={setOpen}
+					onOpenChange={(open) => setOpened(open ? address : undefined)}
 				/>
 			) : null}
 		</>

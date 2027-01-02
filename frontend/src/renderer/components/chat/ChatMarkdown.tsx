@@ -65,6 +65,7 @@ import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { isHostLocalWebLink } from "../../lib/loopback";
+import { webMarkdownAssetAddress } from "../../lib/markdown-image-resolver";
 import { canonicalLanguage, streamingCodeHighlighter } from "../../lib/code-highlight";
 import { fenceOf, textOf } from "../../lib/markdown-fence";
 import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISLAND, LINK_ISLAND, cellIslands, cellWrap, codeBlockIsland, codeIsland, headingIslands, imageIsland, islandHref, linkIsland, proseIslands, tableScroller, unescapeHtml } from "../../lib/stream-islands";
@@ -123,6 +124,7 @@ import { PlaceChipContent } from "./PlaceChip";
 import { AOMascot } from "../AOMascot";
 import { ChipLabel, COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, ComposerChipSourcesContext, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
+import { PRDescriptionImage } from "../PRDescriptionImage";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import { useChatWorkspaceVideoSrc } from "./chat-image-source";
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
@@ -1222,14 +1224,17 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	const safeOrigin = useContext(SafeOriginContent);
 	const inert = useContext(InertImages);
+	const insideLink = useContext(InsideMarkdownLink);
 	const { remoteHost } = useContext(OpenChatLink);
 	if (safeOrigin || inert) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
-	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
+	const webAddress = typeof src === "string" ? webMarkdownAssetAddress(src) : undefined;
+	if (remoteHost && typeof src === "string" && isHostLocalWebLink(webAddress ?? src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;
 	}
 	if (typeof src === "string" && fileMediaKind(src.replace(/[?#].*$/, "")) === "video") {
 		return <MarkdownVideo src={src} alt={alt} />;
 	}
+	if (webAddress) return <PRDescriptionImage alt={alt} src={webAddress} pullRequest={false} inert={insideLink} />;
 	return <ChatImage src={src} alt={alt} />;
 }
 

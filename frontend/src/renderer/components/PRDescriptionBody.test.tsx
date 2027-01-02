@@ -119,6 +119,12 @@ describe("PRDescriptionBody", () => {
     expect(container.querySelector("details li code")?.textContent).toBe("line");
   });
 
+  it("opens an image on this computer without the app's origin", async () => {
+    renderDescription(loaded({ description: "![local](http://127.0.0.1:3001/api/v1/shot)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Open image: local" }));
+    expect(within(screen.getByTestId("pr-image-gallery")).getByRole("img", { name: "local" })).not.toHaveAttribute("crossorigin");
+  });
+
   it("shows images full size, each opening the gallery at itself", async () => {
     renderDescription(loaded({ description: "Text.\n\n![one](https://github.com/user-attachments/assets/1)\n\n![two](https://github.com/user-attachments/assets/2)" }));
     const pane = within(screen.getByTestId("pr-description"));
