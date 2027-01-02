@@ -72,7 +72,7 @@ function attentionTargets(clientId: string): AttentionTarget[] {
 }
 
 /**
- * Reports whether the person is using this desktop to this computer's daemon
+ * Reports whether the person is at this computer to this computer's daemon
  * and to every connected remote host, with what it shows of each one's
  * notifications; each holds back those phone pushes meanwhile.
  */
@@ -82,8 +82,8 @@ export function useDesktopAttentionReporter(): void {
 		// end the lease of the one that replaced it (a remount, a reload).
 		const clientId = crypto.randomUUID();
 		const stop = startAttentionReporter({
-			getAttended: () => aoBridge.attention.get(),
-			onAttendedChange: (listener) => aoBridge.attention.onChange(listener),
+			getAttention: () => aoBridge.attention.get(),
+			onAttentionChange: (listener) => aoBridge.attention.onChange(listener),
 			targets: () => attentionTargets(clientId),
 			onTargetsChange: subscribeConnectedHosts,
 			onNotificationsChange: subscribeNotificationPreferences,

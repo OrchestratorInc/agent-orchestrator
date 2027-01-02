@@ -12,7 +12,7 @@ vi.mock("../chat/SessionChatSurface", () => ({ SessionChatSurface: (props: objec
 vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: {} }) }));
 vi.mock("../../hooks/useHostConnection", () => ({ useHostConnection: (hostId?: string) => (hostId ? connection : {}) }));
 vi.mock("../../lib/api-client", async (original) => ({ ...(await original<object>()), apiClient: { POST: post } }));
-vi.mock("../../lib/bridge", () => ({ aoBridge: { attention: { get: async () => true, onChange: () => () => {} } } }));
+vi.mock("../../lib/bridge", () => ({ aoBridge: { attention: { get: async () => "app", onChange: () => () => {} } } }));
 vi.mock("./BotLookPopover", () => ({ BotLookPopover: () => null }));
 vi.mock("./BotRepoTray", () => ({ BotRepoTray: () => null }));
 vi.mock("./bot-ops", () => ({ useBotOps: () => ({ updating: false, update: vi.fn(), sessions: { data: workers }, prSessions: started }) }));

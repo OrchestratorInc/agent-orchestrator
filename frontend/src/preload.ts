@@ -75,6 +75,7 @@ import {
 } from "./shared/telemetry-policy";
 import type { MigrationState } from "./main/app-state";
 import type { PrivacyGuideRequest, PrivacyGuideTarget, PrivacyPane } from "./main/privacy-guide";
+import type { Attention } from "./shared/attention";
 import type { NotificationShowResult } from "./shared/notification-holdout";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, isExitFeedbackVersion, type ExitFeedbackRequest, type ExitFeedbackState } from "./shared/exit-feedback";
 import type { UpdateSettings, UpdateStatus, UpdateInstallResult } from "./main/update-settings";
@@ -1115,10 +1116,9 @@ const api = {
 		},
 	},
 	attention: {
-		/** Whether the person is using the app now: focused window, recent input, screen unlocked. */
-		get: () => ipcRenderer.invoke("attention:get") as Promise<boolean>,
-		onChange: (listener: (attended: boolean) => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, attended: boolean) => listener(attended);
+		get: () => ipcRenderer.invoke("attention:get") as Promise<Attention>,
+		onChange: (listener: (attention: Attention) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, attention: Attention) => listener(attention);
 			ipcRenderer.on("attention:changed", wrapped);
 			return () => {
 				ipcRenderer.off("attention:changed", wrapped);

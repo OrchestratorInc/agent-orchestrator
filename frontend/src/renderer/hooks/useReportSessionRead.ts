@@ -16,8 +16,8 @@ function useSeen(): boolean {
 	const [visible, setVisible] = useState(() => document.visibilityState === "visible");
 	useEffect(() => {
 		let live = true;
-		const stop = aoBridge.attention.onChange((value) => { if (live) setAttended(value); });
-		void aoBridge.attention.get().then((value) => { if (live) setAttended(value); }, () => undefined);
+		const stop = aoBridge.attention.onChange((value) => { if (live) setAttended(value === "app"); });
+		void aoBridge.attention.get().then((value) => { if (live) setAttended(value === "app"); }, () => undefined);
 		const onVisibility = () => setVisible(document.visibilityState === "visible");
 		document.addEventListener("visibilitychange", onVisibility);
 		return () => {

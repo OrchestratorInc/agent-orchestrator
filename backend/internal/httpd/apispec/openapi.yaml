@@ -3897,8 +3897,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Report whether the person is using this desktop app, holding back phone
-        pushes while they are
+      summary: Report whether the person is at this desktop, holding back phone pushes
+        while they are
       tags:
       - push
   /api/v1/automations:
@@ -39455,10 +39455,14 @@ components:
       type: object
     ReportAttentionRequest:
       properties:
+        atComputer:
+          description: True while the computer has had recent input, whichever app
+            is in front. Holds back phone pushes without counting as using the desktop
+            app. The lease ends at once when this and attended are both false.
+          type: boolean
         attended:
           description: 'True while the person is using the desktop app: its window
-            is focused and the computer has had recent input. False ends the lease
-            at once.'
+            is focused and the computer has had recent input.'
           type: boolean
         notifications:
           $ref: '#/components/schemas/AttentionNotifications'
@@ -39466,8 +39470,8 @@ components:
             its notification settings. Phone pushes are held back only for those.
             Omitted: it shows every one.'
         ttlSeconds:
-          description: How long an attended lease lasts without renewal. Defaults
-            to 75 and is capped at 120.
+          description: How long the lease lasts without renewal. Defaults to 75 and
+            is capped at 120.
           type: integer
       required:
       - attended

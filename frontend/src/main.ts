@@ -5271,7 +5271,7 @@ ipcMain.handle("notifications:keepAlertingInBackground", (event, enabled: boolea
 	event.sender.setBackgroundThrottling(enabled !== true);
 });
 
-ipcMain.handle("attention:get", () => desktopAttention?.attended() ?? false);
+ipcMain.handle("attention:get", () => desktopAttention?.current() ?? "away");
 
 ipcMain.handle("notifications:setBadge", (_event, count: number) => {
 	if (!mainWindow) return { error: "no mainWindow" };
@@ -5877,7 +5877,7 @@ void app.whenReady().then(async () => {
 	desktopAttention = createDesktopAttention({
 		getWindow: () => mainWindow,
 		powerMonitor,
-		onChange: (attended) => getShellWebContents()?.send("attention:changed", attended),
+		onChange: (attention) => getShellWebContents()?.send("attention:changed", attention),
 	});
 	powerMonitor.on("suspend", () => recordUpdateDiagnostic("power-suspend"));
 	powerMonitor.on("resume", () => recordUpdateDiagnostic("power-resume"));

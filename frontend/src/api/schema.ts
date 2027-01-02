@@ -1381,7 +1381,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Report whether the person is using this desktop app, holding back phone pushes while they are */
+        /** Report whether the person is at this desktop, holding back phone pushes while they are */
         put: operations["reportAttention"];
         post?: never;
         /** End this desktop app's attention lease, as when it quits */
@@ -13760,11 +13760,13 @@ export interface components {
             requiredActions: string[];
         };
         ReportAttentionRequest: {
-            /** @description True while the person is using the desktop app: its window is focused and the computer has had recent input. False ends the lease at once. */
+            /** @description True while the computer has had recent input, whichever app is in front. Holds back phone pushes without counting as using the desktop app. The lease ends at once when this and attended are both false. */
+            atComputer?: boolean;
+            /** @description True while the person is using the desktop app: its window is focused and the computer has had recent input. */
             attended: boolean;
             /** @description Which of this daemon's notifications the desktop shows, following its notification settings. Phone pushes are held back only for those. Omitted: it shows every one. */
             notifications?: components["schemas"]["AttentionNotifications"];
-            /** @description How long an attended lease lasts without renewal. Defaults to 75 and is capped at 120. */
+            /** @description How long the lease lasts without renewal. Defaults to 75 and is capped at 120. */
             ttlSeconds?: number;
         };
         ReportOutputRequest: {

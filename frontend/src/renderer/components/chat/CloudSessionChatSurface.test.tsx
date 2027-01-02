@@ -7053,7 +7053,7 @@ describe("CloudSessionChatSurface in Orchestrator V2", () => {
 
 	it.each(["bot", "session"])("tells Cloud the newest reply it shows is read on a %s page, once its history is there and no file covers it", async (page) => {
 		const event = (sequence: number, type: string, payload: object) => ({ sequence, type, sessionId: "session-1", createdAt: `2026-11-02T00:00:0${sequence}Z`, payload });
-		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue(true);
+		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue("app");
 		onTestFinished(() => attended.mockRestore());
 		cloudMocks.markSessionRead.mockClear();
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
@@ -7084,7 +7084,7 @@ describe("CloudSessionChatSurface in Orchestrator V2", () => {
 
 	it("does not tell Cloud a wake's reply is read while the page with its prompt is still loading", async () => {
 		const event = (sequence: number, type: string, payload: object) => ({ sequence, type, sessionId: "session-1", createdAt: `2026-11-02T00:00:0${sequence}Z`, payload });
-		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue(true);
+		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue("app");
 		onTestFinished(() => attended.mockRestore());
 		cloudMocks.markSessionRead.mockClear();
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
@@ -7113,7 +7113,7 @@ describe("CloudSessionChatSurface in Orchestrator V2", () => {
 
 	it.each([[false, undefined], [true, "2026-11-02T00:00:04.000Z"]])("tells Cloud nothing about replies a chat moved out of its terminal leaves out (replied since: %s)", async (replied, readUpTo) => {
 		const event = (sequence: number, type: string, payload: object) => ({ sequence, type, sessionId: "session-1", createdAt: `2026-11-02T00:00:0${sequence}Z`, payload });
-		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue(true);
+		const attended = vi.spyOn(window.ao!.attention, "get").mockResolvedValue("app");
 		onTestFinished(() => attended.mockRestore());
 		cloudMocks.markSessionRead.mockClear();
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });

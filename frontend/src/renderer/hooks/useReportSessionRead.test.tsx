@@ -3,23 +3,24 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CloudCpError } from "../lib/cloud-cp/errors";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
+import type { Attention } from "../../shared/attention";
 import type { WorkspaceSession } from "../types/workspace";
 import { useReportCloudSessionRead, useReportSessionRead } from "./useReportSessionRead";
 
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
 const { localPost, remotePost, bridge, cloud } = vi.hoisted(() => {
-	const listeners = new Set<(attended: boolean) => void>();
+	const listeners = new Set<(attention: Attention) => void>();
 	return {
 		cloud: { client: { markSessionRead: vi.fn(async (_org: string, _id: string, readAt: string) => ({ readAt })) }, ready: true, userId: "user-1" },
 		localPost: vi.fn(async () => ({ response: new Response(null, { status: 200 }) })),
 		remotePost: vi.fn(async () => ({ response: new Response(null, { status: 200 }) })),
 		bridge: {
-			attended: true,
+			attention: "app" as Attention,
 			listeners,
-			set(attended: boolean) {
-				this.attended = attended;
-				for (const listener of listeners) listener(attended);
+			set(attention: Attention) {
+				this.attention = attention;
+				for (const listener of listeners) listener(attention);
 			},
 		},
 	};
@@ -31,8 +32,8 @@ vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ POST: remotePost
 vi.mock("../lib/bridge", () => ({
 	aoBridge: {
 		attention: {
-			get: async () => bridge.attended,
-			onChange: (listener: (attended: boolean) => void) => {
+			get: async () => bridge.attention,
+			onChange: (listener: (attention: Attention) => void) => {
 				bridge.listeners.add(listener);
 				return () => bridge.listeners.delete(listener);
 			},
@@ -49,7 +50,7 @@ describe("useReportSessionRead", () => {
 	beforeEach(() => {
 		localPost.mockClear();
 		remotePost.mockClear();
-		bridge.attended = true;
+		bridge.attention = "app";
 		bridge.listeners.clear();
 		Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
 	});
@@ -89,12 +90,12 @@ describe("useReportSessionRead", () => {
 		expect(localPost).not.toHaveBeenCalled();
 	});
 
-	it("waits until the person is at this desktop", async () => {
-		bridge.attended = false;
+	it("waits until the person is in Orchestrator, not just at the computer", async () => {
+		bridge.attention = "computer";
 		renderHook(() => useReportSessionRead(unread()));
 		await settle();
 		expect(localPost).not.toHaveBeenCalled();
-		act(() => bridge.set(true));
+		act(() => bridge.set("app"));
 		expect(localPost).toHaveBeenCalledTimes(1);
 	});
 
@@ -126,16 +127,16 @@ describe("useReportSessionRead", () => {
 		renderHook(() => useReportSessionRead(unread()));
 		await settle();
 		expect(localPost).toHaveBeenCalledTimes(1);
-		act(() => bridge.set(false));
-		act(() => bridge.set(true));
+		act(() => bridge.set("away"));
+		act(() => bridge.set("app"));
 		await settle();
 		expect(localPost).toHaveBeenCalledTimes(2);
-		act(() => bridge.set(false));
-		act(() => bridge.set(true));
+		act(() => bridge.set("away"));
+		act(() => bridge.set("app"));
 		await settle();
 		expect(localPost).toHaveBeenCalledTimes(3);
-		act(() => bridge.set(false));
-		act(() => bridge.set(true));
+		act(() => bridge.set("away"));
+		act(() => bridge.set("app"));
 		await settle();
 		expect(localPost).toHaveBeenCalledTimes(3);
 	});
@@ -166,7 +167,7 @@ describe("useReportCloudSessionRead", () => {
 	const reply = Date.parse("2026-12-15T10:00:00Z");
 	beforeEach(() => {
 		cloud.client.markSessionRead.mockClear();
-		bridge.attended = true;
+		bridge.attention = "app";
 	});
 
 	it("tells Cloud each newer reply once, and nothing already read on another device", async () => {
@@ -180,10 +181,10 @@ describe("useReportCloudSessionRead", () => {
 	});
 
 	it("marks nothing while the window is not in front, or for a chat shared by another organization", async () => {
-		bridge.attended = false;
+		bridge.attention = "computer";
 		renderHook(() => useReportCloudSessionRead(session(), reply));
 		await settle();
-		bridge.attended = true;
+		bridge.attention = "app";
 		renderHook(() => useReportCloudSessionRead(session({ cloud: { orgId: "org", shared: true } } as Partial<WorkspaceSession>), reply));
 		await settle();
 		expect(cloud.client.markSessionRead).not.toHaveBeenCalled();
@@ -207,8 +208,8 @@ describe("useReportCloudSessionRead", () => {
 				.mockRejectedValueOnce(new CloudCpError("not found", { status: 404 }));
 			renderHook(() => useReportCloudSessionRead(session(), reply));
 			await settle();
-			act(() => bridge.set(false));
-			act(() => bridge.set(true));
+			act(() => bridge.set("away"));
+			act(() => bridge.set("app"));
 			await settle();
 			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
 			await act(() => vi.advanceTimersByTimeAsync(60_000));
@@ -230,8 +231,8 @@ describe("useReportCloudSessionRead", () => {
 			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
 			await act(() => vi.advanceTimersByTimeAsync(60_000));
 			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(2);
-			act(() => bridge.set(false));
-			act(() => bridge.set(true));
+			act(() => bridge.set("away"));
+			act(() => bridge.set("app"));
 			await settle();
 			expect(cloud.client.markSessionRead).toHaveBeenCalledTimes(3);
 		} finally {
