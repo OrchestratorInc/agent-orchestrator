@@ -16,6 +16,7 @@ import {
 	type ArtifactSnapshotJob,
 	artifactSnapshotDimensions,
 } from "../shared/artifact-snapshot";
+import { guardFrameNavigation } from "./render-frame-guard";
 import { SnapshotCancelledError, type SnapshotRenderer, SnapshotUnavailableError } from "./artifact-snapshots";
 
 /** The page reports one of these while it draws the preview. */
@@ -38,6 +39,7 @@ type WindowDeps = {
 	/** The snapshot page's URL in the running renderer. */
 	pageUrl: () => string;
 	preload: string;
+	remotePages: Parameters<typeof guardFrameNavigation>[1];
 	/** Whether the app's own window is open. The hidden window is only ever opened while it is: on macOS the app outlives its window, and a hidden window left open then breaks reopening it. */
 	shellOpen: () => boolean;
 };
@@ -106,6 +108,7 @@ export function createArtifactSnapshotRenderer(deps: WindowDeps): { render: Snap
 			// session-wide handlers: a permission handler here would apply to the whole app.
 			contents.setWindowOpenHandler(() => ({ action: "deny" }));
 			contents.on("will-navigate", (event) => event.preventDefault());
+			guardFrameNavigation(contents, deps.remotePages);
 			contents.setAudioMuted(true);
 			contents.setFrameRate(IDLE_FRAME_RATE);
 			sizes.set(window, `${ARTIFACT_SNAPSHOT_WIDTH}x${ARTIFACT_SNAPSHOT_HEIGHT}`);

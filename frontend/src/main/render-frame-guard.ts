@@ -1,4 +1,6 @@
+import type { WebContents, WebFrameMain } from "electron";
 import { isAgentPageUrl, isCloudRenderPageUrl } from "../shared/agent-page-url";
+import type { RemoteRegistry } from "./remote-registry";
 
 const TRACKED_ARTIFACT_FRAME_PREFIXES = ["ao-artifact-frame-", "ao-cloud-frame-"];
 
@@ -40,9 +42,15 @@ export function cloudArtifactPrefix(url: URL): string | undefined {
  * changes only), as does a cloud session's render page on its control
  * plane. A cloud artifact file may open another file of its session,
  * under the same access prefix, and nothing else. isRemoteRender names a
- * remote host's render on its proxy's render origin, held like a render.
+ * remote host's render on its proxy's render origin, held like a render;
+ * isRemoteArtifact its HTML artifact, held to its session's artifact origin.
  */
-export function blocksRenderFrameNavigation(currentUrl: string, targetUrl: string, isRemoteRender: (url: string) => boolean = () => false): boolean {
+export function blocksRenderFrameNavigation(
+	currentUrl: string,
+	targetUrl: string,
+	isRemoteRender: (url: string) => boolean = () => false,
+	isRemoteArtifact: (url: string) => boolean = () => false,
+): boolean {
 	let currentParsed: URL;
 	try {
 		currentParsed = new URL(currentUrl);
@@ -58,6 +66,7 @@ export function blocksRenderFrameNavigation(currentUrl: string, targetUrl: strin
 			return true;
 		}
 	}
+	if (isRemoteArtifact(currentUrl)) return !isRemoteArtifact(targetUrl) || new URL(targetUrl).origin !== currentParsed.origin;
 	if (!isAgentPageUrl(currentUrl) && !isCloudRenderPageUrl(currentUrl) && !isRemoteRender(currentUrl)) return false;
 	const current = new URL(currentUrl);
 	try {
@@ -66,4 +75,22 @@ export function blocksRenderFrameNavigation(currentUrl: string, targetUrl: strin
 	} catch {
 		return true;
 	}
+}
+
+/**
+ * Applies blocksRenderFrameNavigation to every frame in one of the app's own
+ * windows. The app moving its own frame (to the daemon's new port, or to an
+ * artifact's inline origin) is not the page navigating away: onAppMove gets it.
+ */
+export function guardFrameNavigation(
+	contents: Pick<WebContents, "on" | "mainFrame">,
+	remotePages: Pick<RemoteRegistry, "isRenderUrl" | "isArtifactUrl">,
+	onAppMove: (frame: WebFrameMain) => void = () => undefined,
+): void {
+	contents.on("will-frame-navigate", (event) => {
+		if (event.isMainFrame || !event.frame) return;
+		const app = contents.mainFrame;
+		if (event.initiator?.processId === app.processId && event.initiator.routingId === app.routingId) return onAppMove(event.frame);
+		if (blocksRenderFrameNavigation(event.frame.url, event.url, (url) => remotePages.isRenderUrl(url), (url) => remotePages.isArtifactUrl(url))) event.preventDefault();
+	});
 }
