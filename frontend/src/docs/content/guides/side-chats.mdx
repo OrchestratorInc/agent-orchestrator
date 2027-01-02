@@ -17,7 +17,9 @@ A new side chat starts on the model and effort the main chat has selected at tha
 
 In a Cloud session, three side chats can answer at the same time, because each runs another agent in the session's sandbox. A message past that shows **Waiting for another side chat to finish** and starts on its own when one ends.
 
-Side chats work in Chat sessions on this computer, and in Cloud sessions where the Cloud deployment offers them. They are not offered for sessions on a remote host, for terminal-mode sessions, or for agents that cannot resume a conversation. An orchestrator's chat accepts `/btw` too.
+Side chats work in Chat sessions on this computer, in Chat sessions on a [remote host](/configuration/remote-access), and in Cloud sessions where the Cloud deployment offers them. They are not offered for terminal-mode sessions, for agents that cannot resume a conversation, or for a remote host that runs an older Orchestrator or gives your devices **View only** access.
+
+A side chat of a session on a remote host runs on that host. If the connection drops, the messages and your draft stay on screen and catch up when it returns. A message that could not be confirmed offers **Retry delivery**, which never sends it twice. An orchestrator's chat accepts `/btw` too.
 
 ## What a side chat can see
 
@@ -25,7 +27,7 @@ A side chat uses the session's agent and starts from a copy of the main chat's h
 
 The side chat shares the session's worktree. It sees the same files and Git state as the main chat. The agent is told not to change files, Git state, or settings unless you ask it to in the side chat, but nothing on disk enforces that. Side chats do not use subagents.
 
-On this computer, an artifact made in a side chat is saved to the session: it is listed in the session's **Artifacts** tab, and its preview card shows under that side chat's reply, not in the main chat. The exception is a file the agent writes or changes with a shell command and does not add as an artifact: if another chat in the session is working at the same time, that file's card can show under the main chat's reply instead, or not at all.
+On this computer and on a remote host, an artifact made in a side chat is saved to the session: it is listed in the session's **Artifacts** tab, and its preview card shows under that side chat's reply, not in the main chat. The exception is a file the agent writes or changes with a shell command and does not add as an artifact: if another chat in the session is working at the same time, that file's card can show under the main chat's reply instead, or not at all.
 
 ## Quote a message
 
@@ -35,7 +37,7 @@ Select text in any chat and choose **Add to chat**, or press **Cmd+L** (Ctrl+L o
 
 Click the side chat tab's close button, then choose **Delete** in the **Delete side chat?** dialog. Deleting stops the side chat's running work and removes its messages and draft, so copy anything you want to keep first. Artifacts it made stay with the session.
 
-On this computer, side chats last for the current run of Orchestrator: restarting the app removes them. In a Cloud session, they stay until you delete them.
+On this computer, side chats last for the current run of Orchestrator: restarting the app removes them. On a remote host, they last for the current run of Orchestrator on that host, so restarting the app on this computer keeps them. In a Cloud session, they stay until you delete them.
 
 <Cards>
 	<Card title="Dashboard" href="/dashboard" description="Where the Side chat tab sits in the inspector." />
