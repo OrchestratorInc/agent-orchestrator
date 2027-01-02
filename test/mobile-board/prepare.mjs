@@ -1,0 +1,33 @@
+import { copyFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { validateRows } from "./rows.mjs";
+
+if (!/^\/tmp\/mobile-board\.[A-Za-z0-9]{8}\/packages\/mobile$/.test(realpathSync("."))) {
+	throw new Error("Run build.sh to prepare a disposable export");
+}
+
+const rows = JSON.parse(readFileSync(process.argv[2], "utf8"));
+validateRows(rows);
+
+const app = JSON.parse(readFileSync("app.json", "utf8"));
+app.expo.android.package = "aoagents.dev.test";
+app.expo.android.blockedPermissions = ["android.permission.INTERNET"];
+app.expo.updates = { enabled: false };
+writeFileSync("app.json", JSON.stringify(app, null, 2));
+
+const store = readFileSync("lib/store.tsx", "utf8");
+const provider = "export function AppProvider({ children }: { children: ReactNode }) {";
+const parts = store.split(provider);
+if (parts.length !== 2 || !parts[1].trim().endsWith("</AppContext.Provider>;\n}")) {
+	throw new Error("Check the board store's provider boundary before adapting the fixture");
+}
+copyFileSync(new URL("./fixture.ts", import.meta.url), "lib/boardFixture.ts");
+writeFileSync("lib/syntheticRows.ts", 'import type { HostedSession } from "./hostedRows";\nexport const rows: HostedSession[] = ' + JSON.stringify(rows) + ";\n");
+writeFileSync("lib/store.tsx", parts[0] + `import { boardFixture } from "./boardFixture";
+
+${provider}
+	const [value] = useState(boardFixture);
+	return <AppContext.Provider value={value}>
+		<AppStoreChannelProvider value={value}>{children}</AppStoreChannelProvider>
+	</AppContext.Provider>;
+}
+`);
