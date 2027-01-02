@@ -11,7 +11,10 @@ export interface ArtifactSearchEngine {
   reveal(match: Range | ArtifactSearchMatch | undefined): void;
   observe(root: Element | ShadowRoot, changed: () => void): () => void;
 }
-export function createArtifactSearchEngine(exceptions: Record<string, string>): ArtifactSearchEngine;
+export interface ArtifactSearchOptions {
+  pdfLineWraps?: boolean;
+}
+export function createArtifactSearchEngine(exceptions: Record<string, string>, options?: ArtifactSearchOptions): ArtifactSearchEngine;
 export namespace createArtifactSearchEngine {
   /** Focus in these keeps its own Find and Escape: code editors, terminals, an editing view. */
   const nativeFindSelector: string;

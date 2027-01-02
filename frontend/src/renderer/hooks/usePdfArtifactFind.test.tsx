@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PDFDocumentProxy } from "pdfjs-dist";
@@ -20,6 +20,12 @@ function Pdf({ pdf, texts }: { pdf: PDFDocumentProxy; texts: string[] }) {
 	const root = useRef<HTMLDivElement>(null);
 	usePdfArtifactFind(pdf, root, true);
 	return <div ref={root} data-testid="pdf">{texts.map((text, index) => <Page key={index} page={index + 1} text={text} />)}</div>;
+}
+function WrappedPdf({ lines }: { lines: string[] }) {
+	const root = useRef<HTMLDivElement>(null);
+	const pdf = useMemo(() => ({ numPages: 1, getPage: vi.fn(async () => ({ getTextContent: async () => ({ items: lines.map((str, i) => ({ str, hasEOL: i < lines.length - 1 })) }) })) }) as unknown as PDFDocumentProxy, [lines]);
+	usePdfArtifactFind(pdf, root, true);
+	return <div ref={root} data-testid="pdf"><div data-page-number={1}><div className="pdf-text-layer">{lines.map((line, i) => <span key={i}>{line}{i < lines.length - 1 ? <br /> : null}</span>)}</div></div></div>;
 }
 function fakePdf(texts: string[]) {
 	return { numPages: texts.length, getPage: vi.fn(async (page: number) => ({ getTextContent: async () => ({ items: [{ str: texts[page - 1], hasEOL: false }] }) })) } as unknown as PDFDocumentProxy;
@@ -76,6 +82,36 @@ describe("PDF artifact find", () => {
 		await waitFor(() => expect((CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value?.toString()).toBe("oﬃce"));
 		fireEvent.change(input, { target: { value: "102" } });
 		await screen.findByText("No results");
+	});
+	it.each([
+		[["规", "格"], "规格", "规格"],
+		[["人々の", "暮らし"], "人々の暮らし", "人々の暮らし"],
+		[["COVID-", "19"], "COVID-19", "COVID-19"],
+		[["2020-", "2021"], "2020-2021", "2020-2021"],
+		[["コンピュー", "ター"], "コンピューター", "コンピューター"],
+		[["𠮷", "野"], "𠮷野", "𠮷野"],
+		[["か\u3099", "く"], "がく", "か\u3099く"],
+		[["COVID-", "１９"], "COVID-19", "COVID-１９"],
+		[["COVID‐", "19"], "COVID‐19", "COVID‐19"],
+		[["你好，", "世界"], "你好，世界", "你好，世界"],
+		[["规格"], "规格", "规格"],
+		[["人々の暮らし"], "人々の暮らし", "人々の暮らし"],
+		[["COVID-19"], "COVID-19", "COVID-19"],
+		[["2020-2021"], "2020-2021", "2020-2021"],
+	])("matches CJK and hyphenated-number PDF wraps and same-line controls for %j", async (lines, query, expected) => {
+		render(<ArtifactFindScope identity={`wrap-${lines.join("|")}`}><WrappedPdf lines={lines} /></ArtifactFindScope>);
+		await search(query); await screen.findByText("1/1");
+		await waitFor(() => {
+			const range = (CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value;
+			expect(range?.toString()).toBe(expected);
+		});
+	});
+	it("preserves prose line breaks and explicit whitespace around wraps", async () => {
+		render(<ArtifactFindScope identity="prose-wrap"><WrappedPdf lines={["hello", "world", "规 ", "格"]} /></ArtifactFindScope>);
+		const input = await search("helloworld"); await screen.findByText("No results");
+		fireEvent.change(input, { target: { value: "hello world" } }); await screen.findByText("1/1");
+		fireEvent.change(input, { target: { value: "规格" } }); await screen.findByText("No results");
+		fireEvent.change(input, { target: { value: "规 格" } }); await screen.findByText("1/1");
 	});
 	it("distinguishes scanned documents from a text search with no matches", async () => {
 		render(<ArtifactFindScope identity="scan"><Pdf pdf={fakePdf(["", ""])} texts={["", ""]} /></ArtifactFindScope>);

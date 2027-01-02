@@ -1,7 +1,7 @@
 // Shared by the renderer and the sandbox bootstrap. The host supplies the
 // session find Unicode fold table; no document text crosses the frame boundary.
-export function createArtifactSearchEngine(exceptions) {
-  var owned;
+export function createArtifactSearchEngine(exceptions, options) {
+  var owned, pdfLineWraps = Boolean(options && options.pdfLineWraps);
   async function cooperate(iterator, signal) {
     var deadline = performance.now() + 8, step;
     do {
@@ -15,19 +15,35 @@ export function createArtifactSearchEngine(exceptions) {
     if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
     return step.value;
   }
+  var cjkChar = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\uFF0C\uFF1A\uFF1F\uFF01\uFF08\uFF09]/u;
+  function narrowChar(c) {
+    var code = c.charCodeAt(0);
+    return (code >= 0xFF10 && code <= 0xFF19) || (code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A)
+      ? String.fromCharCode(code - 0xFEE0) : c;
+  }
+  function baseChar(item) {
+    if (!item) return "";
+    var cp = item.segment.normalize("NFC").codePointAt(0);
+    return cp === undefined ? "" : narrowChar(String.fromCodePoint(cp));
+  }
+  function isSoftPdfWrap(segments, index) {
+    if (!/^(?:\r\n|\n|\r)$/.test(segments[index].segment)) return false;
+    var prev = baseChar(segments[index - 1]), next = baseChar(segments[index + 1]), before = baseChar(segments[index - 2]);
+    if (!prev || !next) return false;
+    return (cjkChar.test(prev) && cjkChar.test(next)) || (/^[-\u2010]$/.test(prev) && /[\p{L}\p{N}]/u.test(before) && /[0-9]/.test(next));
+  }
   function* fold(source) {
-    if (/^[\x00-\x7F]*$/.test(source)) {
+    if (/^[\x00-\x7F]*$/.test(source) && !(pdfLineWraps && /-(?:\r\n|\n|\r)[0-9]/.test(source))) {
       var ascii = source.toLowerCase().replace(/[\t-\r]/g, " ");
       if (!/ {2}/.test(ascii)) return { text: ascii, starts: [], ends: [], identity: true };
     }
-    var text = "", starts = [], ends = [], count = 0;
-    function narrow(c) {
-      var code = c.charCodeAt(0);
-      return (code >= 0xFF10 && code <= 0xFF19) || (code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A)
-        ? String.fromCharCode(code - 0xFEE0) : c;
-    }
-    for (var item of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(source)) {
-      var value = Array.from(item.segment.normalize("NFD"), function (c) { var folded = narrow(c); return exceptions[folded] || folded.toLowerCase(); }).join("");
+    var text = "", starts = [], ends = [], count = 0, segIndex = 0;
+    var segmenter = new Intl.Segmenter("und", { granularity: "grapheme" });
+    var segments = pdfLineWraps ? Array.from(segmenter.segment(source)) : segmenter.segment(source);
+    for (var item of segments) {
+      if (pdfLineWraps && isSoftPdfWrap(segments, segIndex)) { segIndex++; continue; }
+      segIndex++;
+      var value = Array.from(item.segment.normalize("NFD"), function (c) { var folded = narrowChar(c); return exceptions[folded] || folded.toLowerCase(); }).join("");
       for (var c of value) {
         var next = /[\p{White_Space}\uFEFF]/u.test(c) ? " " : c;
         if (next === " " && text.endsWith(" ")) { ends[ends.length - 1] = item.index + item.segment.length; continue; }
