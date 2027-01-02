@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parseUnifiedDiff } from "./diff-parser";
 
@@ -88,5 +89,60 @@ describe("parseUnifiedDiff", () => {
 			["add", "d"],
 		]);
 		expect(parseUnifiedDiff(raw).filter((row) => row.kind === "hunk")).toHaveLength(2);
+	});
+
+	it("never throws on arbitrary strings and keeps intra-line segments lossless", async () => {
+		await fc.assert(
+			fc.property(fc.string({ maxLength: 400 }), (raw) => {
+				const parsed = parseUnifiedDiff(raw);
+				for (const row of parsed) {
+					if (row.segments) {
+						expect(row.segments.map((s) => s.text).join("")).toBe(row.text);
+					}
+					if (row.kind === "add") expect(row.oldNo).toBeNull();
+					if (row.kind === "del") expect(row.newNo).toBeNull();
+				}
+			}),
+			{ numRuns: 500 },
+		);
+	});
+
+	it("preserves exact line counts and text in counted hunks even for header-like lines", async () => {
+		const lineText = fc.oneof(
+			fc.constantFrom("-- old", "++ new", "diff --git a/x b/x", "index 123..456", "plain line", "const a = 1;"),
+			fc.string({ maxLength: 40 }).map((s) => s.replace(/[\r\n]/g, "")),
+		);
+		const entry = fc.tuple(fc.constantFrom(" ", "+", "-"), lineText);
+		await fc.assert(
+			fc.property(
+				fc.integer({ min: 1, max: 50 }),
+				fc.integer({ min: 1, max: 50 }),
+				fc.array(entry, { minLength: 1, maxLength: 20 }),
+				(oldStart, newStart, entries) => {
+					const oldCount = entries.filter(([m]) => m !== "+").length;
+					const newCount = entries.filter(([m]) => m !== "-").length;
+					const diff = [
+						"diff --git a/f.txt b/f.txt",
+						"--- a/f.txt",
+						"+++ b/f.txt",
+						`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`,
+						...entries.map(([m, text]) => `${m}${text}`),
+					].join("\n");
+					const parsed = parseUnifiedDiff(diff);
+					const body = parsed.filter((r) => r.kind !== "hunk");
+					expect(body).toHaveLength(entries.length);
+					for (let i = 0; i < entries.length; i += 1) {
+						const [marker, text] = entries[i]!;
+						const row = body[i]!;
+						expect(row.kind).toBe(marker === "+" ? "add" : marker === "-" ? "del" : "context");
+						expect(row.text).toBe(text);
+						if (row.segments) {
+							expect(row.segments.map((s) => s.text).join("")).toBe(text);
+						}
+					}
+				},
+			),
+			{ numRuns: 500 },
+		);
 	});
 });

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { clampPreviewText, isMarkdownFilePath, isMarkdownPreviewPath, parseMarkdownFrontmatter, stripMarkdownFrontmatter, stripMarkdownPreviewAnchor } from "./markdown-frontmatter";
 
@@ -92,5 +93,24 @@ describe("parseMarkdownFrontmatter", () => {
 		expect(isMarkdownFilePath("docs/check?draft.md")).toBe(true);
 		expect(isMarkdownFilePath("docs/guide.md?draft")).toBe(false);
 		expect(isMarkdownFilePath("docs/notes.txt")).toBe(false);
+	});
+
+	it("preserves invariants across arbitrary markdown and frontmatter inputs", async () => {
+		const mdText = fc.string({ maxLength: 400 });
+		await fc.assert(
+			fc.property(mdText, (raw) => {
+				const parsed = parseMarkdownFrontmatter(raw);
+				expect(["ok", "absent", "malformed"]).toContain(parsed.status);
+				const stripped = stripMarkdownFrontmatter(raw);
+				expect(stripped.length).toBeLessThanOrEqual(raw.length);
+				if (parsed.status === "absent") {
+					expect(stripped).toBe(raw);
+				}
+				const clamped = clampPreviewText(raw);
+				expect(clamped.length).toBeLessThanOrEqual(280);
+				expect(clamped).not.toMatch(/[\r\n]/);
+			}),
+			{ numRuns: 500 },
+		);
 	});
 });

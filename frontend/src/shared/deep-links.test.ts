@@ -1,6 +1,7 @@
 // @vitest-environment node
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { isSessionDeepLink, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, OPEN_SESSION_DEEP_LINK_CHANNEL, parseSlackReturnLink } from "./deep-links";
+import { isProjectDeepLink, isSessionDeepLink, isSlackDeepLink, normalizeProjectDeepLink, normalizeSessionDeepLink, OPEN_SESSION_DEEP_LINK_CHANNEL, parseSlackReturnLink } from "./deep-links";
 
 describe("isSessionDeepLink", () => {
 	it("accepts a valid session link", () => {
@@ -120,5 +121,61 @@ describe("parseSlackReturnLink", () => {
 	it("claims a broken Slack link, so it never reads as a sign-in", () => {
 		expect(isSlackDeepLink("ao-app://slack?code=12.34")).toBe(true);
 		expect(isSlackDeepLink("ao-app://callback?code=12.34")).toBe(false);
+	});
+});
+
+describe("deep-links properties", () => {
+	it("normalizes iff the predicate accepts and is idempotent without query, hash, or trailing slash", async () => {
+		const segment = fc.stringMatching(/^[a-zA-Z0-9._-]{1,20}$/);
+		const urlArb = fc.oneof(
+			fc.string(),
+			fc.tuple(
+				fc.constantFrom("ao-app", "AO-APP", "https"),
+				fc.constantFrom("sessions", "projects", "slack", "billing"),
+				fc.array(segment, { minLength: 0, maxLength: 4 }),
+				fc.constantFrom("", "/", "//", "?a=1", "#top", "/?x=1#y"),
+			).map(([scheme, host, parts, tail]) => `${scheme}://${host}${parts.length ? `/${parts.join("/")}` : ""}${tail}`),
+		);
+		await fc.assert(
+			fc.property(urlArb, (raw) => {
+				const sessionNorm = normalizeSessionDeepLink(raw);
+				expect(sessionNorm !== null).toBe(isSessionDeepLink(raw));
+				if (sessionNorm !== null) {
+					expect(sessionNorm.startsWith("ao-app://sessions/")).toBe(true);
+					expect(sessionNorm).not.toMatch(/[?#]|\/$/);
+					expect(normalizeSessionDeepLink(sessionNorm)).toBe(sessionNorm);
+				}
+
+				const projectNorm = normalizeProjectDeepLink(raw);
+				expect(projectNorm !== null).toBe(isProjectDeepLink(raw));
+				if (projectNorm !== null) {
+					expect(projectNorm.startsWith("ao-app://projects/")).toBe(true);
+					expect(projectNorm).not.toMatch(/[?#]|\/$/);
+					expect(normalizeProjectDeepLink(projectNorm)).toBe(projectNorm);
+				}
+			}),
+			{ numRuns: 500 },
+		);
+	});
+
+	it("parseSlackReturnLink enforces mutual exclusion and character allowlists", async () => {
+		await fc.assert(
+			fc.property(fc.string(), fc.string(), fc.string(), (state, code, error) => {
+				const params = new URLSearchParams();
+				if (state) params.append("state", state);
+				if (code) params.append("code", code);
+				if (error) params.append("error", error);
+				const parsed = parseSlackReturnLink(`ao-app://slack?${params.toString()}`);
+				if (!parsed) return;
+				expect(parsed.state).toMatch(/^[\w-]{20,200}$/);
+				if ("code" in parsed) {
+					expect("error" in parsed).toBe(false);
+					expect(parsed.code).toMatch(/^[\w.-]{1,512}$/);
+				} else {
+					expect(parsed.error).toMatch(/^\w{1,64}$/);
+				}
+			}),
+			{ numRuns: 500 },
+		);
 	});
 });

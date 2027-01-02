@@ -1,6 +1,7 @@
 // @vitest-environment node
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { canOpenInUserBrowser, classifySiteResponse } from "./browser-site-block";
+import { canOpenInUserBrowser, classifySiteResponse, isLoopbackHost } from "./browser-site-block";
 
 describe("classifySiteResponse", () => {
 	it("recognises a Cloudflare challenge in any header casing", () => {
@@ -74,5 +75,46 @@ describe("canOpenInUserBrowser", () => {
 		expect(canOpenInUserBrowser("https://github.com/aoagents/ao", { onHost: true })).toBe(true);
 		// A mapped public address is not loopback.
 		expect(canOpenInUserBrowser("http://[::ffff:8.8.8.8]/", { onHost: true })).toBe(true);
+	});
+
+	it("never opens non-http schemes, preview origins, or remote-host loopback addresses", async () => {
+		await fc.assert(
+			fc.property(
+				fc.constantFrom("file", "javascript", "data", "chrome", "ao-app", "ftp"),
+				fc.string({ maxLength: 40 }),
+				(scheme, rest) => {
+					expect(canOpenInUserBrowser(`${scheme}://${rest}`)).toBe(false);
+				},
+			),
+			{ numRuns: 300 },
+		);
+		await fc.assert(
+			fc.property(
+				fc.constantFrom("http", "https"),
+				fc.stringMatching(/^[0-9a-f]{32}$/),
+				fc.integer({ min: 1, max: 65535 }),
+				(scheme, hex, port) => {
+					expect(canOpenInUserBrowser(`${scheme}://ao-preview-${hex}.localhost:${port}/`)).toBe(false);
+				},
+			),
+			{ numRuns: 300 },
+		);
+		await fc.assert(
+			fc.property(
+				fc.oneof(
+					fc.tuple(fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })).map(
+						([b, c, d]) => `127.${b}.${c}.${d}`,
+					),
+					fc.stringMatching(/^[a-z0-9]{1,12}$/).map((sub) => `${sub}.localhost`),
+					fc.constantFrom("localhost", "[::1]", "0.0.0.0", "[::ffff:127.0.0.1]"),
+				),
+				fc.integer({ min: 1, max: 65535 }),
+				(host, port) => {
+					expect(isLoopbackHost(host)).toBe(true);
+					expect(canOpenInUserBrowser(`http://${host}:${port}/`, { onHost: true })).toBe(false);
+				},
+			),
+			{ numRuns: 500 },
+		);
 	});
 });
