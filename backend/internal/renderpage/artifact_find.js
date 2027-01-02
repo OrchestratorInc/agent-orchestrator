@@ -1,7 +1,7 @@
 // Shared by the renderer and the sandbox bootstrap. The host supplies the
 // session find Unicode fold table; no document text crosses the frame boundary.
-export function createArtifactSearchEngine(exceptions) {
-  var owned;
+export function createArtifactSearchEngine(exceptions, options) {
+  var owned, pdfEquivalence = Boolean(options && options.pdfEquivalence);
   async function cooperate(iterator, signal) {
     var deadline = performance.now() + 8, step;
     do {
@@ -26,8 +26,17 @@ export function createArtifactSearchEngine(exceptions) {
       return (code >= 0xFF10 && code <= 0xFF19) || (code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A)
         ? String.fromCharCode(code - 0xFEE0) : c;
     }
+    function normalizeChar(c) {
+      var folded = narrow(c);
+      if (pdfEquivalence) {
+        if (folded === "\u00BD") return "1/2";
+        if (folded === "\u2044") return "/";
+        if (folded === "\u2010") return "-";
+      }
+      return exceptions[folded] || folded.toLowerCase();
+    }
     for (var item of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(source)) {
-      var value = Array.from(item.segment.normalize("NFD"), function (c) { var folded = narrow(c); return exceptions[folded] || folded.toLowerCase(); }).join("");
+      var value = Array.from(item.segment.normalize("NFD"), normalizeChar).join("");
       for (var c of value) {
         var next = /[\p{White_Space}\uFEFF]/u.test(c) ? " " : c;
         if (next === " " && text.endsWith(" ")) { ends[ends.length - 1] = item.index + item.segment.length; continue; }
@@ -47,6 +56,10 @@ export function createArtifactSearchEngine(exceptions) {
       if (start < 0) break;
       var end = start + needle.length;
       if (/^\p{M}/u.test(folded.text.slice(end))) { from = end; continue; }
+      if (pdfEquivalence && !folded.identity && (
+        (start > 0 && folded.starts[start] === folded.starts[start - 1] && source[folded.starts[start]] === "\u00BD") ||
+        (end < folded.text.length && folded.ends[end - 1] === folded.ends[end] && source[folded.starts[end - 1]] === "\u00BD")
+      )) { from = start + 1; continue; }
       found.push({ start: folded.identity ? start : folded.starts[start], end: folded.identity ? end : folded.ends[end - 1] });
       from = end;
       while (!folded.identity && from < folded.text.length && folded.starts[from] < folded.ends[end - 1]) from++;
