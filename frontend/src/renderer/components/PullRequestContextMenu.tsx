@@ -124,12 +124,12 @@ function PullRequestMenu({ onLoading, ...place }: Place & { onLoading: (loading:
 	const session = usePullRequestSession(place);
 	const writes = useCloudPRAccess(session).writes;
 	const summaries = useSessionScmSummary(session?.id, Boolean(session), session?.cloud?.orgId, session?.autoInjectCI, session?.hostId);
-	const preview = useQuery({ ...pullRequestPreviewQueryOptions(url), enabled: !session && detectProviderFromUrl(url) === "github" }, queryClient);
+	const preview = useQuery({ ...pullRequestPreviewQueryOptions(url), enabled: false }, queryClient);
 	const pr = session && summaries.data ? sessionPRDisplaySummaries(session, summaries.data.prs).find((item) => samePRUrl(item.url, url) || samePRUrl(item.htmlUrl, url)) : undefined;
 	const facts = session?.prs.find((item) => samePRUrl(item.url, url));
 	const [actions, setActions] = useState<Actions>(NO_ACTIONS);
 	const shown = pr?.headSha !== undefined && writes ? pr : undefined;
-	const reading = summaries.isLoading || (!session && preview.isLoading) || (shown ? actions === NO_ACTIONS || actions.loading : false);
+	const reading = summaries.isLoading || (shown ? actions === NO_ACTIONS || actions.loading : false);
 	useEffect(() => onLoading(reading), [onLoading, reading]);
 
 	const pageUrl = place.copyUrl ?? (pr?.htmlUrl || url);

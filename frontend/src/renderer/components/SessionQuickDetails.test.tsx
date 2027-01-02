@@ -1339,7 +1339,8 @@ describe("SessionQuickDetailsPanel", () => {
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
-		// Asked when the row shows, not when the menu opens.
+		// Asked when the row is pointed at or focused, not when the menu opens.
+		fireEvent.focus(screen.getByTestId("quick-details-pr-row"));
 		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", { params: { path: { id: "42" }, query: { prUrl: "https://github.com/org/repo/pull/42" } } }));
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
@@ -1364,6 +1365,7 @@ describe("SessionQuickDetailsPanel", () => {
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
+		fireEvent.focus(screen.getByTestId("quick-details-pr-row"));
 		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", expect.anything()));
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		expect(screen.queryByRole("menu")).toBeNull();
