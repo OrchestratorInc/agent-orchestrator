@@ -1,5 +1,6 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 
 const fixtures = vi.hoisted(() => ({
@@ -33,6 +34,7 @@ vi.mock("expo-router", async () => {
 	const { useEffect } = await import("react");
 	return {
 		useFocusEffect: (effect: () => () => void) => useEffect(effect, [effect]),
+		useIsFocused: () => true,
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
 		useRouter: () => fixtures.router,
@@ -78,6 +80,7 @@ vi.mock("./ui", async () => {
 });
 
 import { ArtifactHistorySheet } from "./ArtifactHistorySheet";
+import { beginFrameList, clearAccess } from "./artifactFrames";
 import SessionArtifactsScreen from "../app/artifacts/[sessionId]";
 import { MachineOfflineState } from "./MachineOfflineState";
 
@@ -200,6 +203,51 @@ describe("session artifacts while the connection is away", () => {
 		expect(titles()).toEqual([]);
 		expect(nodes("ActivityIndicator")).toHaveLength(1);
 	});
+});
+
+it.each(["Cloud", "paired"])("recovers an unlisted %s gallery overtaken by a chat listing", async (kind) => {
+	const old = { path: "old.png", name: "old.png", kind: "file" as const, size: 150, updatedAt: "1" };
+	const current = { ...old, path: "new.png", name: "new.png" };
+	const pending = Promise.withResolvers<typeof old[]>();
+	const list = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue([current]);
+	const backend = { key: "shared", cloud: kind === "Cloud", galleryScope: kind === "Cloud" ? {} : undefined, list } as unknown as ArtifactsBackend;
+	fixtures.backend = backend;
+	await openArtifacts();
+	const id = fixtures.params.sessionId;
+	const chat = { ...backend, galleryScope: undefined };
+	if (!backend.cloud) beginFrameList(chat, id).accept([old]);
+	beginFrameList(chat, id).accept([{ ...current, shareUrl: "https://example.org/other", shareAccess: "anyone" }]);
+	await act(async () => { pending.resolve([old]); });
+	expect(nodes("FlatList")[0]!.props.data).toEqual([current]);
+	if (!backend.cloud) expect(list).toHaveBeenCalledTimes(1);
+});
+
+it.each(["chat", "viewer"])("keeps additions from a newer %s listing when a Cloud gallery refresh finishes late", async (source) => {
+	const first = { path: "one.png", name: "one.png", kind: "file" as const, size: 150, updatedAt: "1" };
+	const added = { ...first, path: "two.png", name: "two.png" };
+	const pending = Promise.withResolvers<SessionArtifact[]>();
+	const list = vi.fn().mockResolvedValueOnce([first]).mockReturnValueOnce(pending.promise).mockResolvedValue([first, added]);
+	const backend = { key: "gallery", cloud: true, galleryScope: {}, list } as unknown as ArtifactsBackend;
+	fixtures.backend = backend;
+	await openArtifacts();
+	const files = () => nodes("FlatList")[0]!.props.data;
+	expect(files()).toEqual([first]);
+	act(() => { nodes("FlatList")[0]!.props.refreshControl.props.onRefresh(); });
+	const newer = source === "viewer" ? backend : { ...backend, galleryScope: undefined };
+	beginFrameList(newer, fixtures.params.sessionId).accept([first, source === "viewer" ? added : { ...added, shareUrl: "https://example.org/other" }]);
+	await act(async () => { pending.resolve(source === "viewer" ? [first] : [first, added]); });
+	expect(files()).toEqual([first, added]);
+	expect(list).toHaveBeenCalledTimes(source === "viewer" ? 2 : 3);
+});
+
+it("does not restore a Cloud gallery from a list sent before access was lost", async () => {
+	const stale = Promise.withResolvers<SessionArtifact[]>();
+	const backend = { key: "shared", cloud: true, galleryScope: {}, list: () => stale.promise } as unknown as ArtifactsBackend;
+	fixtures.backend = backend;
+	await openArtifacts();
+	clearAccess(backend, fixtures.params.sessionId);
+	await act(async () => { stale.resolve([{ path: "old.png", name: "old.png", kind: "file", size: 150, updatedAt: "1" }]); });
+	expect(nodes("FlatList")).toHaveLength(0);
 });
 
 it("keeps the gallery retry busy through a failed poll and recovers after another failure", async () => {

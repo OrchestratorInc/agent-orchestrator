@@ -54,8 +54,9 @@ export function artifactAssetLoader(config: ServerConfig, sessionId: string, sig
  * a rewritten page; without one the page is read afresh on each mount.
  * `failed` asks the caller to fall back to the page's URL.
  */
-export function useInlinedArtifactPage({ linked, preservePreview, enabled, backend, sessionId, path, version, signal, limits = CARD_PAGE_LIMITS }: {
+export function useInlinedArtifactPage({ linked, preparedPage, preservePreview, enabled, backend, sessionId, path, version, signal, limits = CARD_PAGE_LIMITS }: {
 	linked?(path: string): boolean;
+	preparedPage?: Promise<string>;
 	preservePreview?: boolean;
 	enabled: boolean;
 	/** The machine's daemon or Orchestrator Cloud (artifactsBackend.ts). */
@@ -77,7 +78,7 @@ export function useInlinedArtifactPage({ linked, preservePreview, enabled, backe
 		// A page with no known version is read on every mount (see cachedArtifactPage).
 		cachedArtifactPage(page, version, async () => {
 			// The page as the desktop frames it (a daemon writes AO's theme in).
-			const html = await backend.page(sessionId, path, signal);
+			const html = await (preparedPage ?? backend.page(sessionId, path, signal));
 			if (signal?.aborted) throw new Error("Cancelled");
 			const loader = backend.assetLoader(sessionId, signal);
 			async function read<T>(dependency: string, load: () => Promise<T>) {
@@ -98,7 +99,7 @@ export function useInlinedArtifactPage({ linked, preservePreview, enabled, backe
 			.then((html) => { if (live) setState({ key, html, failed: false }); })
 			.catch((error) => { if (live) setState({ key, failed: true, error }); });
 		return () => { live = false; };
-	}, [active, backend, key, limits, linked, page, path, preservePreview, sessionId, signal, version]);
+	}, [active, backend, key, limits, linked, page, path, preparedPage, preservePreview, sessionId, signal, version]);
 	if (!active || state.key !== key) return { failed: false };
 	return { html: state.html, failed: state.failed, error: state.error };
 }

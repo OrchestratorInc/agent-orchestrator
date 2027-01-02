@@ -45,6 +45,11 @@ function recordKey(host: string, sessionId: string, path: string): string {
 	return JSON.stringify([host, sessionId, path]);
 }
 
+export function hasSessionShareRecords(all: Records, host: string, sessionId: string): boolean {
+	const prefix = JSON.stringify([host, sessionId]).slice(0, -1) + ",";
+	return Object.keys(all).some((key) => key.startsWith(prefix));
+}
+
 async function readRecords(key: string): Promise<Records | null> {
 	const raw = await AsyncStorage.getItem(key);
 	const parsed: unknown = raw ? JSON.parse(raw) : null;

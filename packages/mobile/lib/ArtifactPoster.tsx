@@ -1,11 +1,12 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import { Image } from "expo-image";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { AppState, Platform, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from "react-native";
-import { fallbackImageKey, frameKey, lastFrameKey, readFrame, refreshFrame, retryFrame, subscribeFrames, trimFrames, type Attempt, type PosterFrame } from "./artifactFrames";
+import { fallbackImageKey, frameKey, lastFrameKey, prepareFramePage, readFrame, refreshFrame, retryFrame, subscribeFrames, trimFrames, type Attempt, type PosterFrame } from "./artifactFrames";
 import { forgetOnCloudAccountChange } from "./cloud/accountCaches";
 import { previewDecodesAtViewSize } from "./imageDecode";
 import { ArtifactThumbnail, hasContentThumbnail } from "./ArtifactThumbnail";
+import { ArtifactGalleryImage, type GalleryPriority } from "./ArtifactGalleryImage";
 import { artifactExtensionLabel, artifactViewKind, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { artifactVisual } from "./artifactVisual";
@@ -38,6 +39,8 @@ type Props = {
 	sessionId: string;
 	/** On screen: the preview of its contents may load. */
 	visible: boolean;
+	gallery?: GalleryPriority;
+	onPhotoLoad?(): void;
 	/** A listed file's modified time, for the images a markdown card shows. */
 	versionOf(path: string): string | undefined;
 	/** Bumped to let a preview that failed try again (a pull to refresh). */
@@ -51,25 +54,30 @@ export function ArtifactPoster(props: Props) {
 	const { theme: t, scheme, style: themeStyle } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
 	const { width, height, scale, fontScale } = useWindowDimensions();
-	const key = backend && frameKey(backend, sessionId, artifact, JSON.stringify([scheme, themeStyle, width, height, scale, fontScale, StyleSheet.flatten(style)]));
+	const gallery = props.gallery && artifactViewKind(artifact) === "image" ? props.gallery : undefined;
+	const appearance = !gallery && backend ? JSON.stringify([scheme, themeStyle, width, height, scale, fontScale, StyleSheet.flatten(style)]) : undefined;
+	const key = appearance && backend ? frameKey(backend, sessionId, artifact, appearance) : null;
 	const [versions, setVersions] = useState<{ current: typeof key; previous?: string }>({ current: key });
 	if (versions.current !== key || (!props.visible && versions.previous)) {
 		setVersions({ current: key, previous: props.visible ? lastFrameKey(versions.current, versions.previous) : undefined });
 	}
 	const visual = artifactVisual(artifact, t);
-	return (
-		<View style={[styles.poster, { backgroundColor: visual.tint }, style]}>
-			<Feather name={visual.icon} size={iconSize} color={visual.color} />
-			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.extension, { color: visual.color }]}>{artifactExtensionLabel(artifact.path)}</Text>
-			{backend && key && (hasContentThumbnail(artifact) || artifactViewKind(artifact) === "image") ?
-				<Preview key={key} {...props} backend={backend} cacheKey={key} previousKey={versions.previous} /> : null}
-		</View>
-	);
+	const fallback = <>
+		<Feather name={visual.icon} size={iconSize} color={visual.color} />
+		<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.extension, { color: visual.color }]}>{artifactExtensionLabel(artifact.path)}</Text>
+	</>;
+	let poster = fallback;
+	if (backend && gallery) {
+		poster = <ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority={gallery} onLoad={props.onPhotoLoad} retries={props.retries} fallback={fallback} />;
+	} else if (backend && key && (hasContentThumbnail(artifact) || artifactViewKind(artifact) === "image")) {
+		poster = <Preview key={key} {...props} backend={backend} appearance={appearance} cacheKey={key} previousKey={versions.previous} fallback={fallback} />;
+	}
+	return <View style={[styles.poster, { backgroundColor: visual.tint }, style]}>{poster}</View>;
 }
 
-type PreviewProps = Props & { backend: ArtifactsBackend; cacheKey: string; previousKey?: string };
+type PreviewProps = Props & { backend: ArtifactsBackend; cacheKey: string; appearance?: string; previousKey?: string };
 
-function Preview(props: PreviewProps) {
+function Preview({ fallback, ...props }: PreviewProps & { fallback: ReactNode }) {
 	const { backend, sessionId, artifact, visible, retries, cacheKey, previousKey } = props;
 	const allowed = useVerifiedOnMount(backend);
 	const [layers, setLayers] = useState<{ attempt?: Attempt; previous?: Attempt; front: number }>({ front: 0 });
@@ -83,10 +91,16 @@ function Preview(props: PreviewProps) {
 	const image = useSyncExternalStore(subscribeFrames, () => readFrame(cacheKey, visible, previousKey));
 	const verified = useVerifiedFor(backend, visible ? cacheKey : null);
 	const path = artifact.path;
+	const galleryAppearance = backend.galleryScope && artifact.updatedAt && artifact.size > 0 && artifactViewKind(artifact) === "html" ? props.appearance : undefined;
 	useLayoutEffect(() => {
 		if (!verified) return;
-		return refreshFrame(cacheKey, { backend, sessionId, path }, setAttempt, { previous: previousKey, deferWarm: true });
-	}, [verified, backend, sessionId, path, cacheKey, previousKey, setAttempt]);
+		return refreshFrame(cacheKey, { backend, sessionId, path, galleryAppearance }, setAttempt, { previous: previousKey, deferWarm: true });
+	}, [verified, backend, sessionId, path, cacheKey, previousKey, galleryAppearance, setAttempt]);
+
+	useEffect(() => {
+		if (visible || image || props.gallery !== "low" || artifactViewKind(artifact) !== "html") return;
+		return prepareFramePage(cacheKey, backend, sessionId, artifact);
+	}, [artifact, backend, cacheKey, image, props.gallery, retries, sessionId, visible]);
 
 	const lastRefresh = useRef(retries);
 	useLayoutEffect(() => {
@@ -95,8 +109,8 @@ function Preview(props: PreviewProps) {
 		if (changed && retries) retryFrame(cacheKey, setAttempt);
 	}, [retries, cacheKey, setAttempt]);
 
-	if (!allowed) return null;
 	const { attempt, previous } = layers;
+	if (!allowed || (!image && (!verified || (!attempt && !previous)))) return fallback;
 	return <>
 		<Layer key={layers.front} {...props} attempt={verified ? attempt : undefined} image={image} />
 		{verified && previous ? <Layer key={1 - layers.front} {...props} attempt={previous} /> : null}

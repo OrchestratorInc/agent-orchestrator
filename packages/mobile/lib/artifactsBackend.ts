@@ -36,6 +36,7 @@ export type ArtifactsBackend = {
 	/** For caches: names the machine (its stable host id), or the Cloud account. */
 	key: string;
 	cloud: boolean;
+	galleryScope?: object;
 	/** Whether this person may delete a file or restore a version (on Cloud, the session's creator). */
 	canChange: boolean;
 	list(sessionId: string, signal?: AbortSignal): Promise<SessionArtifact[]>;
@@ -52,7 +53,9 @@ export type ArtifactsBackend = {
 	page(sessionId: string, path: string, signal?: AbortSignal): Promise<string>;
 	/** Where an image file loads from; undefined for a path that cannot be requested. */
 	imageSource(sessionId: string, path: string, version?: string): ArtifactSource | undefined;
-	imageStatus?(path: string, signal: AbortSignal): Promise<number>;
+	thumbnailSource?(sessionId: string, path: string, digest: string): ArtifactSource | undefined;
+	readPreviews?(paths: string[], signal: AbortSignal): Promise<SessionArtifact[]>;
+	imageStatus?(path: string, signal: AbortSignal, thumbnail?: string): Promise<number>;
 	/** Where a web view loads a file by itself: a page, or media. */
 	webSource(sessionId: string, path: string): ArtifactSource | undefined;
 	/**

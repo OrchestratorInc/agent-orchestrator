@@ -6,7 +6,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem
 
 import { forgetShareRecords, recordShare, shareRecordsGeneration } from "../artifactShareLinks";
 import { forgetCloudAccountCaches } from "./accountCaches";
-import { clearCloudArtifactAccess, cloudArtifactAccess, cloudArtifactsBackend, useCloudArtifactAccess } from "./artifacts";
+import { clearCloudArtifactAccess, cloudArtifactAccess, cloudArtifactListing, cloudArtifactsBackend, useCloudArtifactAccess } from "./artifacts";
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 
@@ -34,6 +34,19 @@ describe("a cloud session's artifact access", () => {
 		expect((await cloudArtifactAccess(cloud, "org", "s1")).root).toBe(a.root);
 		expect(cloud.createArtifactAccess).toHaveBeenCalledTimes(1);
 		expect(cloud.createArtifactAccess).toHaveBeenCalledWith("org", "s1");
+	});
+
+	it("isolates gallery snapshots when an access grant changes even if the signed prefix repeats", async () => {
+		const cloud = client({ createArtifactAccess: async () => ({ filesPrefix: "/api/cloud/v1/artifact-files/shared/", expiresAt: inMinutes(10) }) });
+		const { root } = await cloudArtifactAccess(cloud, "org", "s1");
+		const gallery = () => cloudArtifactsBackend({ client: cloud, orgId: "org", sessionId: "s1", root, canChange: true, renew() {}, list: async () => [] });
+		const scope = gallery().galleryScope;
+		expect(scope).toBeDefined();
+		expect(gallery().galleryScope).toBe(scope);
+		await cloudArtifactAccess(cloud, "org", "s1", { renew: true });
+		expect(gallery().galleryScope).not.toBe(scope);
+		forgetCloudAccountCaches();
+		expect(gallery().galleryScope).toBeUndefined();
 	});
 
 	it("asks again for one nearly spent, or when told to renew", async () => {
@@ -125,6 +138,28 @@ describe("a cloud session's artifacts backend", () => {
 		expect(files.markdownImageSource("s1", "docs/readme.md", "https://example.com/a.png")).toEqual({ uri: "https://example.com/a.png" });
 	});
 
+	it("accepts only bounded, revision-bound image previews and keeps the original source distinct", async () => {
+		const sha256 = "a".repeat(64);
+		const imagePreview = { width: 12000, height: 4000, base64: "/9j/AA==", thumbnail: true };
+		const cloud = client({ listSessionArtifacts: async () => ({ artifacts: [
+			{ path: "cover #2.png", sha256, imagePreview },
+			{ path: "logo.png", sha256, imagePreview: { ...imagePreview, base64: "iVBORw0KGgoAAA==" } },
+			{ path: "nohash.png", imagePreview },
+			{ path: "invalid.jpg", sha256, imagePreview: { ...imagePreview, base64: "https://wrong.test" } },
+			{ path: "large.jpg", sha256, imagePreview: { ...imagePreview, base64: "/9j/" + "A".repeat(8192) } },
+		] }) });
+		const gallery = cloudArtifactListing(cloud, "org", "s1", false, true);
+		const files = await gallery.list("s1");
+		expect(files.find((file) => file.path === "cover #2.png")?.imagePreview).toEqual({ width: 12000, height: 4000, dataUri: "data:image/jpeg;base64,/9j/AA==", thumbnail: true });
+		expect(files.find((file) => file.path === "logo.png")?.imagePreview?.dataUri).toBe("data:image/png;base64,iVBORw0KGgoAAA==");
+		expect(files.find((file) => file.path === "nohash.png")?.imagePreview).toBeUndefined();
+		expect(files.filter((file) => file.imagePreview?.dataUri)).toHaveLength(2);
+		const api = backend(cloud);
+		expect(api.thumbnailSource?.("s1", "cover #2.png", sha256)?.uri).toBe(`${ROOT}cover%20%232.png?thumbnail=${sha256}`);
+		expect(api.imageSource("s1", "cover #2.png")?.uri).toBe(`${ROOT}cover%20%232.png`);
+		expect(api.thumbnailSource?.("s1", "../other.jpg", sha256)).toBeUndefined();
+	});
+
 	it("reads a file's text, and tries once more with fresh access when the old one is refused", async () => {
 		const cloud = client();
 		const fetchMock = vi.fn()
@@ -154,6 +189,27 @@ describe("a cloud session's artifacts backend", () => {
 	it("says a removed file is gone", async () => {
 		vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 404 })));
 		await expect(backend(client()).text("s1", "old.md")).rejects.toThrow("no longer in this session's artifacts");
+	});
+
+	it("cancels a gallery's pending first list on refresh without reusing it for the next visit", async () => {
+		const listSessionArtifacts = vi.fn()
+			.mockImplementationOnce((_org, _session, signal: AbortSignal) => new Promise((_, reject) => {
+				signal.addEventListener("abort", () => reject(Object.assign(new Error("cancelled"), { name: "AbortError" })));
+			}))
+			.mockResolvedValueOnce({ artifacts: [{ path: "current.png" }] })
+			.mockResolvedValueOnce({ artifacts: [{ path: "removed.png" }] })
+			.mockResolvedValueOnce({ artifacts: [] });
+		const gallery = cloudArtifactListing(client({ listSessionArtifacts }), "org", "s1", false);
+		const leave = gallery.prepare();
+		const controller = new AbortController();
+		const pending = gallery.list("s1", controller.signal);
+		controller.abort();
+		await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+		expect(await gallery.list("s1")).toMatchObject([{ path: "current.png" }]);
+		leave();
+		const closeBeforeAccess = gallery.prepare();
+		closeBeforeAccess();
+		expect(await gallery.list("s1")).toEqual([]);
 	});
 
 	it("lists the session's files newest first and reads their versions", async () => {
@@ -191,11 +247,14 @@ describe("a cloud session's artifacts backend", () => {
 		const none = [["out/report.html", undefined, undefined], ["old.md", undefined, undefined]];
 
 		expect(await list("first")).toEqual(none);
+		expect(listArtifactShares).not.toHaveBeenCalled();
 		const key = backend(client()).key;
 		await recordShare(key, "first", "out/report.html", "l1", { since: shareRecordsGeneration() });
 		await recordShare(key, "first", "old.md", "l2", { since: shareRecordsGeneration() });
 		expect(await list("first")).toEqual(published);
+		listArtifactShares.mockClear();
 		expect(await list("second")).toEqual(none);
+		expect(listArtifactShares).not.toHaveBeenCalled();
 		// Committed again since: still its link, so Republish can update it.
 		expect(await list("first", sha("b"))).toEqual(published);
 		// Only the session's creator publishes its files, so nobody else's list asks.
@@ -206,12 +265,17 @@ describe("a cloud session's artifacts backend", () => {
 	});
 
 	it("still lists the files when the links can't be read (a control plane without share links answers 404)", async () => {
+		const listArtifactShares = vi.fn(async () => { throw new CloudError("Not found.", { status: 404, code: "not_found" }); });
 		const files = backend(client({
 			listSessionArtifacts: vi.fn(async () => ({ artifacts: [{ path: "a.md", name: "a.md", kind: "markdown", size: 3, sha256: "a".repeat(64), updatedAt: "2026-11-08T09:00:00Z" }] })),
-			listArtifactShares: vi.fn(async () => { throw new CloudError("Not found.", { status: 404, code: "not_found" }); }),
+			listArtifactShares,
 		}));
-		expect(await files.list("s1")).toMatchObject([{ path: "a.md" }]);
-		expect((await files.list("s1"))[0].shareUrl).toBeUndefined();
+		await recordShare(files.key, "s1", "a.md", "published", { since: shareRecordsGeneration() });
+		const result = await files.list("s1");
+		expect(listArtifactShares).toHaveBeenCalled();
+		expect(result).toMatchObject([{ path: "a.md" }]);
+		expect(result[0].shareUrl).toBeUndefined();
+		await forgetShareRecords();
 	});
 
 	it("deletes and restores through the control plane, and says a refusal in its words", async () => {

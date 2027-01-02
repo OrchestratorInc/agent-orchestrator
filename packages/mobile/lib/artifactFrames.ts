@@ -3,14 +3,15 @@ import type { ArtifactsBackend } from "./artifactsBackend";
 import { forgetOnCloudAccountChange } from "./cloud/accountCaches";
 
 export type PosterFrame = { readonly __expo_shared_object_id__: number; readonly bytes: number; readonly uniform?: boolean };
-type File = { backend: ArtifactsBackend; sessionId: string; path: string };
+type File = { backend: ArtifactsBackend; sessionId: string; path: string; galleryAppearance?: string };
 type Dependencies = Set<string>;
-type Cached = File & { image: PosterFrame; dependencies: Dependencies };
+type Cached = File & { image: PosterFrame; dependencies: Dependencies; closedVersion?: string };
 type Start = (attempt: Attempt | undefined, previous?: Attempt) => void;
 export type Attempt = {
 	id: number;
 	signal: AbortSignal;
 	hasPreview: boolean;
+	preparedPage?: Promise<string>;
 	dependOn(path: string, listed?: boolean): boolean;
 	painted(): void;
 	keepLive(): void;
@@ -29,9 +30,21 @@ type Display = File & {
 };
 
 const frames = new Map<string, Cached>();
+const pendingPages = new Map<string, File & { listedVersion: string; cancel(): void; take(signal: AbortSignal): Promise<string> | undefined }>();
 const displays = new Map<string, Display>();
 const runtime = Date.now();
 const fallbackImages = new Map<string, File & { id: string }>();
+export type GalleryImage = File & {
+	id: string;
+	listedVersion: string | undefined;
+	revoked: boolean;
+	ratio?: number;
+	dataUri?: string;
+	views: Map<symbol, () => void>;
+	waiting: Set<() => void>;
+};
+const MAX_GALLERY_IMAGES = 256;
+const galleryImages = new Map<string, GalleryImage>();
 let pressure = 0;
 const listeners = new Set<() => void>();
 const scopes = new WeakMap<ArtifactsBackend, number>();
@@ -45,7 +58,7 @@ let running = 0;
 let nextAttempt = 0;
 
 function version(file: SessionArtifact) {
-	return JSON.stringify([file.updatedAt, file.size]);
+	return JSON.stringify([file.updatedAt, file.size, file.sha256]);
 }
 
 export function frameKey(backend: ArtifactsBackend, sessionId: string, file: SessionArtifact, appearance: string): string {
@@ -89,6 +102,44 @@ export function readFrame(key: string, visible = false, previous?: string) {
 	return display ? display.image : cachedFrame(key, previous)?.image;
 }
 
+export function prepareFramePage(key: string, backend: ArtifactsBackend, sessionId: string, file: SessionArtifact) {
+	const { path } = file;
+	const listedVersion = version(file);
+	if (pendingPages.has(key) || frames.has(key) || displays.has(key) || lists.get(listKey(backend, sessionId))?.paths?.get(path) !== listedVersion) return;
+	const controller = new AbortController();
+	let page: Promise<string> | undefined;
+	let timer = setTimeout(() => {
+		timer = setTimeout(cancel, 5000);
+		page = backend.page(sessionId, path, controller.signal);
+		void page.catch((error) => {
+			if (pendingPages.get(key)?.cancel !== cancel) return;
+			cancel();
+			const lost = accessLost(error);
+			if (lost) clearAccess(backend, sessionId, lost === "file" ? path : undefined);
+		});
+	}, 160);
+	function cancel() {
+		if (pendingPages.get(key)?.cancel !== cancel) return;
+		pendingPages.delete(key);
+		clearTimeout(timer);
+		controller.abort();
+	}
+	pendingPages.set(key, {
+		backend, sessionId, path, listedVersion, cancel,
+		take(signal) {
+			if (!page) {
+				cancel();
+				return;
+			}
+			pendingPages.delete(key);
+			clearTimeout(timer);
+			signal.addEventListener("abort", () => controller.abort(), { once: true });
+			return page;
+		},
+	});
+	return cancel;
+}
+
 export function fallbackImageKey(key: string, file: File) {
 	const entry = fallbackImages.get(key) ?? { ...file, id: `poster-${runtime}-${++nextScope}` };
 	fallbackImages.delete(key);
@@ -97,8 +148,109 @@ export function fallbackImageKey(key: string, file: File) {
 	return entry.id;
 }
 
+function trimGallery(keep?: GalleryImage) {
+	if (galleryImages.size <= MAX_GALLERY_IMAGES) return;
+	for (const [key, image] of galleryImages) {
+		if (image !== keep && !image.views.size && !image.waiting.size) galleryImages.delete(key);
+		if (galleryImages.size <= MAX_GALLERY_IMAGES) return;
+	}
+}
+
+export function galleryImage(backend: ArtifactsBackend, sessionId: string, file: SessionArtifact, request: string, cachedOnly: boolean) {
+	const key = JSON.stringify([backend.key, sessionId, file.path, request]) + "\n" + version(file);
+	const previous = galleryImages.get(key);
+	if (cachedOnly && (!previous?.ratio || previous.revoked)) return;
+	const restore = previous?.revoked && file.updatedAt && previous.listedVersion && previous.listedVersion === lists.get(listKey(backend, sessionId))?.paths?.get(file.path);
+	const image: GalleryImage = previous && !previous.revoked ? previous : {
+		backend, sessionId, path: file.path, id: restore ? previous.id : `gallery-${runtime}-${++nextScope}`,
+		listedVersion: file.size > 0 ? version(file) : undefined, revoked: false, views: new Map(), waiting: new Set(),
+	};
+	galleryImages.delete(key);
+	galleryImages.set(key, image);
+	trimGallery(image);
+	return image;
+}
+
+function denied(list: ActiveList | undefined, path: string) {
+	return list?.denied === "all" || list?.denied?.has(path);
+}
+
+export function galleryAccessDenied(backend: ArtifactsBackend, sessionId: string, path: string) {
+	return denied(lists.get(listKey(backend, sessionId)), path);
+}
+
+export function galleryImageState(image: GalleryImage | undefined, view?: symbol) {
+	if (!image || image.revoked) return "unavailable";
+	const list = lists.get(listKey(image.backend, image.sessionId));
+	if (denied(list, image.path)) return "unavailable";
+	const paths = list?.paths;
+	const listed = paths?.get(image.path);
+	if (listed === null || (paths && image.listedVersion && listed !== image.listedVersion)) return "unavailable";
+	if (image.ratio) return "loaded";
+	if (view && image.views.keys().next().value === view) return image.dataUri ? "ready-preview" : "ready";
+	return image.dataUri ? "preview" : "waiting";
+}
+
+export function whenGalleryImageRelisted(image: GalleryImage, retry: () => void) {
+	if (!image.backend.cloud || !image.listedVersion) return;
+	const list = lists.get(listKey(image.backend, image.sessionId));
+	if (!list || (image.revoked && !list.revokedImages?.has(image))) return;
+	const waiting = list.waitingForRelist ??= new Set();
+	const check = () => {
+		if (denied(list, image.path) || list.paths?.get(image.path) !== image.listedVersion) return;
+		waiting.delete(check);
+		retry();
+	};
+	waiting.add(check);
+	check();
+	return () => { waiting.delete(check); };
+}
+
+export function watchGalleryImage(image: GalleryImage, view: symbol, notify: () => void, passive = false) {
+	if (passive) {
+		image.waiting.add(notify);
+		return () => {
+			image.waiting.delete(notify);
+			trimGallery();
+		};
+	}
+	image.views.set(view, notify);
+	return () => {
+		image.views.delete(view);
+		if (!image.ratio) image.views.values().next().value?.();
+		trimGallery();
+	};
+}
+
+export function galleryImageLoaded(image: GalleryImage, width: number, height: number) {
+	if (image.revoked || image.ratio) return;
+	image.ratio = width > 0 && height > 0 ? width / height : 1;
+	notifyGalleryImage(image);
+}
+
+export function galleryPreviewLoaded(image: GalleryImage, dataUri: string) {
+	if (image.revoked || image.dataUri) return;
+	image.dataUri = dataUri;
+	notifyGalleryImage(image);
+}
+
+function notifyGalleryImage(image: GalleryImage) {
+	image.views.forEach((notify) => notify());
+	image.waiting.forEach((notify) => notify());
+}
+
+function revokeGalleryImage(key: string, image: GalleryImage, keepKey = false) {
+	if (!keepKey) galleryImages.delete(key);
+	const list = lists.get(listKey(image.backend, image.sessionId));
+	if (list && image.backend.cloud) (list.revokedImages ??= new WeakSet()).add(image);
+	image.revoked = true;
+	image.dataUri = undefined;
+	notifyGalleryImage(image);
+}
+
 export function trimFrames() {
 	pressure++;
+	pendingPages.forEach((page) => page.cancel());
 	fallbackImages.clear();
 	frames.clear();
 	bytes = 0;
@@ -111,9 +263,10 @@ function remove(key: string) {
 	frames.delete(key);
 }
 
-function publish(key: string, file: Display, image: PosterFrame) {
+function publish(key: string, file: Display, image: PosterFrame, standalone: boolean) {
 	remove(key);
-	frames.set(key, { backend: file.backend, sessionId: file.sessionId, path: file.path, image, dependencies: new Set(file.dependencies) });
+	const { backend, sessionId, path } = file;
+	frames.set(key, { backend, sessionId, path, image, dependencies: new Set(file.dependencies), galleryAppearance: standalone ? file.galleryAppearance : undefined });
 	bytes += image.bytes;
 	while (frames.size > 24 || bytes > 12 << 20) remove(frames.keys().next().value!);
 }
@@ -137,10 +290,23 @@ function dropLive(display: Display, start: Start) {
 
 function invalidate(matches: (file: File, dependencies: Dependencies | undefined, key: string) => boolean, mode: "remove" | "clear" | ((path: string) => boolean)) {
 	let changed = false;
+	for (const [key, page] of pendingPages) if (matches(page, undefined, key)) page.cancel();
+	for (const [key, file] of galleryImages) {
+		if (!matches(file, undefined, key)) continue;
+		if (mode === "remove" && lists.has(listKey(file.backend, file.sessionId))) continue;
+		revokeGalleryImage(key, file);
+	}
 	for (const [key, file] of fallbackImages) if (matches(file, undefined, key)) fallbackImages.delete(key);
-	for (const [key, file] of frames) {
+	for (const [key, file] of [...frames]) {
 		if (!matches(file, file.dependencies, key)) continue;
-		remove(key);
+		const listed = mode === "remove" && file.galleryAppearance && !file.closedVersion
+			&& lists.get(listKey(file.backend, file.sessionId))?.paths?.get(file.path);
+		if (listed && key.endsWith("\n" + listed)) {
+			frames.delete(key);
+			frames.set("closed:" + key, { ...file, closedVersion: listed });
+		} else {
+			remove(key);
+		}
 		changed = true;
 	}
 	for (const [key, display] of displays) {
@@ -174,6 +340,15 @@ export function forgetFrames(matches?: (file: File) => boolean) {
 forgetOnCloudAccountChange(() => forgetFrames());
 
 export function clearAccess(backend: ArtifactsBackend, sessionId: string, path?: string) {
+	const key = listKey(backend, sessionId);
+	const list = lists.get(key);
+	if (list) list.pairedFiles = undefined;
+	if (list && backend.cloud) {
+		list.gallery = undefined;
+		if (!path) list.denied = "all";
+		else if (list.denied !== "all") list.denied = (list.denied ?? new Set<string>()).add(path);
+		pendingLists.get(key)?.clear();
+	}
 	const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
 	invalidate((file) => scoped(file) && (!path || file.path === path), "clear");
 	if (path) invalidate((file, dependencies) => scoped(file) && !!dependencies?.has(path), (dependency) => dependency === path);
@@ -181,20 +356,47 @@ export function clearAccess(backend: ArtifactsBackend, sessionId: string, path?:
 
 const pendingLists = new Map<string, Set<symbol>>();
 
-const lists = new Map<string, { users: number; paths?: Map<string, string | null> }>();
+type ActiveList = {
+	users: number;
+	galleryUsers: number;
+	paths?: Map<string, string | null>;
+	pairedFiles?: SessionArtifact[];
+	denied?: Set<string> | "all";
+	revokedImages?: WeakSet<GalleryImage>;
+	waitingForRelist?: Set<() => void>;
+	gallery?: { scope: object; files: SessionArtifact[]; current: boolean };
+};
+const lists = new Map<string, ActiveList>();
 
 function listKey(backend: ArtifactsBackend, sessionId: string) {
 	return JSON.stringify([backend.key, sessionId]);
 }
 
+export function activeGallery(backend: ArtifactsBackend, sessionId: string) {
+	const gallery = lists.get(listKey(backend, sessionId))?.gallery;
+	if (gallery && gallery.scope === backend.galleryScope) return gallery.files;
+}
+
 export function retainFrameList(backend: ArtifactsBackend, sessionId: string) {
 	const key = listKey(backend, sessionId);
-	const list = lists.get(key) ?? { users: 0 };
+	const list: ActiveList = lists.get(key) ?? { users: 0, galleryUsers: 0 };
 	list.users++;
+	if (backend.galleryScope) list.galleryUsers++;
 	lists.set(key, list);
 	return () => {
 		list.users--;
-		if (!list.users && lists.get(key) === list) lists.delete(key);
+		if (backend.galleryScope) {
+			list.galleryUsers--;
+			if (list.galleryUsers === 0) list.gallery = undefined;
+		}
+		if (!list.users && lists.get(key) === list) {
+			lists.delete(key);
+			for (const [id, image] of galleryImages) {
+				if (image.backend.key !== backend.key || image.sessionId !== sessionId) continue;
+				const reusable = backend.cloud && !!image.ratio && !!image.listedVersion && list.paths?.get(image.path) === image.listedVersion;
+				revokeGalleryImage(id, image, reusable);
+			}
+		}
 	};
 }
 
@@ -235,6 +437,7 @@ function applyDeletion(backend: ArtifactsBackend, sessionId: string, artifact: S
 
 export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 	const key = listKey(backend, sessionId);
+	const owner = lists.get(key);
 	const requests = pendingLists.get(key) ?? new Set<symbol>();
 	const token = Symbol();
 	requests.add(token);
@@ -245,6 +448,13 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 	}
 	return {
 		cancel,
+		current: () => requests.has(token),
+		overtaken: () => !requests.has(token) && !!owner?.paths && !owner.denied && lists.get(key) === owner,
+		currentFiles() {
+			if (!backend.cloud) return owner?.pairedFiles?.map(({ shareUrl, shareAccess, ...file }) => file);
+			const gallery = owner?.gallery;
+			if (gallery?.current && gallery.scope === backend.galleryScope) return gallery.files;
+		},
 		accept(files: SessionArtifact[]) {
 			if (!requests.has(token)) return;
 			for (const older of requests) {
@@ -254,10 +464,40 @@ export function beginFrameList(backend: ArtifactsBackend, sessionId: string) {
 			cancel();
 			const paths = new Map(files.map((file) => [file.path, version(file)]));
 			const list = lists.get(key);
-			if (list) list.paths = paths;
+			if (list) {
+				list.paths = paths;
+				list.denied = undefined;
+				if (!backend.cloud) list.pairedFiles = files;
+				if (backend.galleryScope && list.galleryUsers) list.gallery = { scope: backend.galleryScope, files, current: true };
+				else if (list.gallery?.files.some((file) => paths.get(file.path) !== version(file))) list.gallery = undefined;
+				else if (list.gallery) list.gallery.current = false;
+			}
 			const scoped = (file: File) => file.backend.key === backend.key && file.sessionId === sessionId;
-			invalidate((file) => scoped(file) && !paths.has(file.path), "clear");
+			invalidate((file) => {
+				if (!scoped(file)) return false;
+				if ("closedVersion" in file && file.closedVersion) return paths.get(file.path) !== file.closedVersion;
+				if ("listedVersion" in file) return !!file.listedVersion && paths.get(file.path) !== file.listedVersion;
+				return !paths.has(file.path);
+			}, "clear");
 			invalidate((file, dependencies) => scoped(file) && !!dependencies && [...dependencies].some((path) => !paths.has(path)), (path) => !paths.has(path));
+			list?.waitingForRelist?.forEach((check) => check());
+			if (!list || !backend.galleryScope) return;
+			for (const [id, cached] of frames) {
+				if (!cached.closedVersion || !cached.galleryAppearance || !scoped(cached)) continue;
+				const entry = files.find((file) => file.path === cached.path);
+				if (!entry || cached.backend.galleryScope !== backend.galleryScope
+					|| id !== "closed:" + frameKey(cached.backend, sessionId, entry, cached.galleryAppearance)) {
+					remove(id);
+					continue;
+				}
+				const next = frameKey(backend, sessionId, entry, cached.galleryAppearance);
+				if (frames.has(next) || displays.has(next)) {
+					remove(id);
+					continue;
+				}
+				frames.delete(id);
+				frames.set(next, { ...cached, backend, closedVersion: undefined });
+			}
 		},
 	};
 }
@@ -275,6 +515,7 @@ function pump() {
 		const controller = new AbortController();
 		const generation = pressure;
 		let painted = false;
+		let standalone = true;
 		display.owner = owner;
 		running++;
 
@@ -289,7 +530,9 @@ function pump() {
 			id: ++nextAttempt,
 			signal: controller.signal,
 			hasPreview: !!display.image || display.live.has(owner),
+			preparedPage: pendingPages.get(key)?.take(controller.signal),
 			dependOn(path, listed = true) {
+				standalone = false;
 				if (controller.signal.aborted || display.excluded?.has(path)) return false;
 				const paths = lists.get(scope)?.paths;
 				if (paths && (paths.get(path) === null || (listed && !paths.has(path)))) return false;
@@ -332,7 +575,7 @@ function pump() {
 					display.image = image;
 					display.borrowed = false;
 					display.dependencies = dependencies;
-					if (!image.uniform && generation === pressure) publish(key, display, image);
+					if (!image.uniform && generation === pressure) publish(key, display, image, standalone);
 					display.live.forEach((_, start) => { dropLive(display, start); start(undefined); });
 					listeners.forEach((notify) => notify());
 				}

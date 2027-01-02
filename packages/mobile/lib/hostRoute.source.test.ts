@@ -104,7 +104,9 @@ describe("retained-stack host routes", () => {
 		expectBefore(poster, "JSON.stringify([attempt?.id, sourceKey(thumbnail)])", "const picture = useVerifiedFor(backend, request) ? thumbnail : undefined;");
 		const artifact = source("../app/artifact/[sessionId].tsx");
 		const strip = between(artifact, "function StripPreview(", "function PagerTitle(");
-		expectBefore(strip, "backend.imageSource(sessionId, artifact.path, artifact.updatedAt)", "const picture = useVerifiedFor(backend, sourceKey(wanted)) ? wanted : undefined;");
+		expect(strip).toContain("<ArtifactGalleryImage ");
+		const gallery = source("./ArtifactGalleryImage.tsx");
+		expectBefore(gallery, "backend.imageSource(sessionId, path, updatedAt)", "const picture = useVerifiedFor(backend, ready && !failed ? loading : null) ? wanted : undefined;");
 		expect(between(artifact, "function ArtifactFilmstrip(", "function StripPreview(")).toContain("<StripPreview ");
 		const body = between(artifact, "function ArtifactBody(", "function NoPreview(");
 		expectBefore(body, "const playable = useVerifiedFor(backend, active && (kind === \"video\" || kind === \"audio\") ? \"play\" : null);", "const stream = backend.streamSource(");

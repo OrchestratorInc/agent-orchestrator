@@ -45,6 +45,23 @@ describe("cloud client", () => {
 		expect(calls[0].init.body).toBeUndefined();
 	});
 
+	it("scopes an authorized gallery's embedded images to the revalidated session", async () => {
+		let status = 200;
+		const { client, calls } = harness(() => status === 200
+			? new Response(JSON.stringify({ artifacts: [{ path: "photo.jpg", imagePreview: { base64: "private" } }] }), { headers: { ETag: '"gallery"' } })
+			: new Response(null, { status }));
+		const previous = await client.listSessionArtifacts("org", "a", undefined, {});
+		expect(calls[0].url).toMatch(/artifacts\?imagePreviews=true$/);
+		status = 304;
+		expect(await client.listSessionArtifacts("org", "a", undefined, { previous })).toBe(previous);
+		expect(new Headers(calls[1].init.headers).get("If-None-Match")).toBe('"gallery"');
+		await expect(client.listSessionArtifacts("org", "b", undefined, { previous })).rejects.toMatchObject({ status: 304 });
+		await expect(client.listSessionArtifacts("org", "a")).rejects.toMatchObject({ status: 304 });
+		expect(calls.at(-1)?.url).toMatch(/artifacts$/);
+		status = 403;
+		await expect(client.listSessionArtifacts("org", "a", undefined, { previous })).rejects.toMatchObject({ status: 403 });
+	});
+
 	it("reuses only the exact session page that the server revalidates and propagates lost access", async () => {
 		const original = { items: [{ id: "a" }], page: { hasMore: true, nextCursor: "second" } };
 		const tag = 'W/"sessions-first"';

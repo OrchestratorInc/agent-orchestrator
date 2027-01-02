@@ -20,6 +20,9 @@ export type SessionArtifact = {
 	kind: ArtifactKind;
 	size: number;
 	updatedAt: string;
+	sha256?: string;
+	imagePreview?: { width: number; height: number; dataUri?: string; thumbnail: boolean };
+	imagePreviewPending?: boolean;
 	/**
 	 * The file's link, shown and shared: only one the person's own Cloud list
 	 * has (see withVerifiedShareLinks), or Cloud's own for a Cloud session.
@@ -75,26 +78,44 @@ const MARKDOWN = /\.(md|markdown)$/i;
 const BINARY_EXTENSION = /\.(zip|gz|tgz|tar|bz2|xz|zst|7z|rar|jar|war|apk|aab|ipa|dmg|iso|exe|dll|so|dylib|bin|o|a|class|wasm|pyc|doc|docx|xls|xlsx|ppt|pptx|odt|ods|odp|pages|numbers|key|epub|sqlite|sqlite3|db|parquet|avro|orc|feather|arrow|npy|npz|pkl|pickle|h5|hdf5|onnx|pt|pth|safetensors|ckpt|woff|woff2|ttf|otf|eot|psd|ai|sketch|fig|blend|glb|fbx)$/i;
 
 /** Reads the wire `artifactFiles`, dropping anything malformed. A machine's link stays a claim (reportedShareUrl) until verified. */
-export function parseArtifacts(raw: unknown): SessionArtifact[] {
+export function parseArtifacts(raw: unknown, cloud = false): SessionArtifact[] {
 	if (!Array.isArray(raw)) return [];
 	const out: SessionArtifact[] = [];
 	for (const item of raw) {
 		if (!item || typeof item !== "object") continue;
-		const { path, name, kind, size, updatedAt, shareUrl, registered, previousPaths } = item as Record<string, unknown>;
+		const { path, name, kind, size, updatedAt, shareUrl, registered, previousPaths, sha256, imagePreview, imagePreviewPending } = item as Record<string, unknown>;
 		if (typeof path !== "string" || !isSafeArtifactPath(path)) continue;
 		const link = artifactShareUrl(shareUrl);
+		const revision = cloud && typeof sha256 === "string" && /^[0-9a-f]{64}$/.test(sha256) ? sha256 : undefined;
+		const preview = revision ? parseImagePreview(imagePreview) : undefined;
 		out.push({
 			path,
 			name: typeof name === "string" && name ? name : path.split("/").pop() || path,
 			kind: kind === "html" || kind === "markdown" ? kind : "file",
 			size: typeof size === "number" && size >= 0 ? size : 0,
 			updatedAt: typeof updatedAt === "string" ? updatedAt : "",
+			...(revision ? { sha256: revision } : {}),
+			...(preview ? { imagePreview: preview } : {}),
+			...(revision && !preview && imagePreviewPending === true ? { imagePreviewPending: true } : {}),
 			...(link ? { reportedShareUrl: link } : {}),
 			...(registered === true ? { registered } : {}),
 			...(Array.isArray(previousPaths) ? { previousPaths: previousPaths.filter((entry): entry is string => typeof entry === "string") } : {}),
 		});
 	}
 	return out;
+}
+
+function parseImagePreview(value: unknown): SessionArtifact["imagePreview"] {
+	if (!value || typeof value !== "object") return;
+	const { width, height, base64, thumbnail } = value as Record<string, unknown>;
+	if (typeof width !== "number" || !Number.isSafeInteger(width) || width < 1 ||
+		typeof height !== "number" || !Number.isSafeInteger(height) || height < 1) return;
+	let dataUri: string | undefined;
+	if (typeof base64 === "string" && base64.length <= 5464 && base64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+		if (base64.startsWith("/9j/")) dataUri = "data:image/jpeg;base64," + base64;
+		if (base64.startsWith("iVBORw0KGgo")) dataUri = "data:image/png;base64," + base64;
+	}
+	return { width, height, dataUri, thumbnail: thumbnail === true };
 }
 
 const MAX_SHARE_URL_LENGTH = 512;

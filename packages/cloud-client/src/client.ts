@@ -766,11 +766,25 @@ export class CloudClient {
   listArtifacts(
     orgId: string,
     sessionId: string,
+    options: RequestOptions & { imagePreviews?: boolean } = {},
+  ): Promise<SessionArtifactList> {
+    return this.request(
+      this.withQuery(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/artifacts`), {
+        imagePreviews: options.imagePreviews ? "true" : undefined,
+      }),
+      { signal: options.signal },
+    );
+  }
+
+  readArtifactPreviews(
+    orgId: string,
+    sessionId: string,
+    paths: string[],
     options: RequestOptions = {},
   ): Promise<SessionArtifactList> {
     return this.request(
-      this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/artifacts`),
-      options,
+      this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/artifacts/previews`),
+      { method: "POST", body: { paths }, signal: options.signal },
     );
   }
 
