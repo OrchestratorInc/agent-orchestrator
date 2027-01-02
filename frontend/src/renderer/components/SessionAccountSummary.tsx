@@ -1,11 +1,11 @@
-import { hashKey, useIsMutating, useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, useIsMutating, useMutation, useMutationState, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { LoaderCircle } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AccountBadge } from "./AccountBadge";
 import { accountLetters } from "../lib/account-identity";
 import { type AgentAccount, type AgentAccountProvider, agentAccountChoiceOption, agentAccountLabelById, agentAccountProviderFor, agentAccountUsable, oneRowPerLogin, useAgentAccountActions, useAgentAccounts, useSessionAgentAccounts } from "../hooks/useAgentAccounts";
-import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
+import { cloudAgentAccountName, CLOUD_ACCOUNT_SWITCH_HARNESSES, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts, useCloudNextAgentAccount, useCloudSessionAgentAccount } from "../hooks/useCloudAgentAccounts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { useCloudOffering } from "../hooks/useCloudOffering";
@@ -14,7 +14,7 @@ import { useSettings } from "../hooks/useSettings";
 import { type SessionInterfaceContext, type SessionInterfaceTransition, type SessionInterfaceTransitionStatus, acceptSessionTransition, interfaceTransitionIsActive, useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { CLOUD_AGENT_PROVIDERS } from "../lib/cloud-agents";
 import { refreshAccountQueries } from "../lib/account-queries";
-import type { CloudCpInterfaceTransition } from "../lib/cloud-cp";
+import type { CloudCpAgentAccount, CloudCpInterfaceTransition } from "../lib/cloud-cp";
 import { LOCAL_HOST } from "../lib/hosts";
 import { midTurn } from "../lib/move-runner";
 import type { WorkspaceSession } from "../types/workspace";
@@ -89,23 +89,72 @@ export function useNextAgentAccount(session: WorkspaceSession, nextHarness: stri
 	const accounts = useAgentAccounts(shown, hostId);
 	const saved = useSessionAgentAccounts(shown ? session.id : undefined, hostId);
 	const { setNextAccount } = useAgentAccountActions(hostId);
-	const { mutate, reset, variables, isPending, error } = useMutation({
-		retry: false,
-		mutationFn: (pick: { sessionId: string; harness: string; accountId: string }) => setNextAccount(pick.sessionId, pick.harness, pick.accountId),
-	});
-	const mine = shown && variables?.sessionId === session.id && variables.harness === nextHarness;
-	const saving = mine && isPending;
-	const currentId = saving ? variables.accountId
-		: provider ? saved.data?.[provider] ?? accounts.data?.find((account) => account.provider === provider && account.default && agentAccountUsable(account))?.id : undefined;
+	const pick = useNextAccountPick(session.id, shown ? nextHarness : undefined, setNextAccount);
+	const currentId = pick.savingId
+		?? (provider ? saved.data?.[provider] ?? accounts.data?.find((account) => account.provider === provider && account.default && agentAccountUsable(account))?.id : undefined);
 	const { options } = useAccountOptions(accounts.data, provider, currentId);
-	const ready = shown && accounts.isSuccess && saved.isSuccess;
-	const choice = useMemo<AccountChoice | undefined>(() => ready && nextHarness ? {
+	const choice = useNextAccountChoice(pick, shown && accounts.isSuccess && saved.isSuccess, options, currentId);
+	return { shown, choice, error: pick.error, clearError: pick.clearError };
+}
+
+type NextAccountPick = { sessionId: string; harness: string; accountId: string };
+const nextAccountPickKey = ["pick-next-agent-account"];
+const nextAccountSaves = new WeakMap<QueryClient, Map<string, Promise<void>>>();
+
+function useNextAccountPick(sessionId: string, harness: string | undefined, save: (sessionId: string, harness: string, accountId: string) => Promise<void>) {
+	const queryClient = useQueryClient();
+	const { mutate } = useMutation({
+		mutationKey: nextAccountPickKey,
+		retry: false,
+		mutationFn: (pick: NextAccountPick) => {
+			const saves = nextAccountSaves.get(queryClient) ?? new Map<string, Promise<void>>();
+			nextAccountSaves.set(queryClient, saves);
+			const key = hashKey([pick.sessionId, pick.harness]);
+			const request = save(pick.sessionId, pick.harness, pick.accountId).finally(() => {
+				if (saves.get(key) === request) saves.delete(key);
+			});
+			saves.set(key, request);
+			return request;
+		},
+	});
+	const picks = useMutationState({
+		filters: { mutationKey: nextAccountPickKey, exact: true },
+		select: ({ state }) => ({ ...(state.variables as NextAccountPick), status: state.status, error: state.error }),
+	});
+	const latest = picks.findLast((pick) => pick.sessionId === sessionId && pick.harness === harness);
+	const onPick = useCallback((accountId: string) => { if (harness) mutate({ sessionId, harness, accountId }); }, [harness, mutate, sessionId]);
+	const saved = useCallback(() => nextAccountSaves.get(queryClient)?.get(hashKey([sessionId, harness])) ?? Promise.resolve(), [harness, queryClient, sessionId]);
+	const clearError = useCallback(() => {
+		const cache = queryClient.getMutationCache();
+		for (const mutation of cache.findAll({ mutationKey: nextAccountPickKey, exact: true, status: "error" })) {
+			const pick = mutation.state.variables as NextAccountPick;
+			if (pick.sessionId === sessionId && pick.harness === harness) cache.remove(mutation);
+		}
+	}, [harness, queryClient, sessionId]);
+	return { savingId: latest?.status === "pending" ? latest.accountId : undefined, onPick, saved, error: latest?.error?.message ?? "", clearError };
+}
+
+function useNextAccountChoice({ savingId, onPick }: ReturnType<typeof useNextAccountPick>, ready: boolean, options: AccountChoice["options"], value?: string) {
+	return useMemo<AccountChoice | undefined>(() => ready ? {
 		options,
-		value: currentId,
-		onPick: (accountId) => mutate({ sessionId: session.id, harness: nextHarness, accountId }),
-		disabled: saving || options.length < (options.some((option) => option.id === currentId) ? 2 : 1),
-	} : undefined, [currentId, mutate, nextHarness, options, ready, saving, session.id]);
-	return { shown, choice, error: mine && error ? error.message : "", clearError: reset };
+		value,
+		onPick,
+		disabled: Boolean(savingId) || options.length < (options.some((option) => option.id === value) ? 2 : 1),
+	} : undefined, [onPick, options, ready, savingId, value]);
+}
+
+/** useNextAgentAccount for a Cloud session: its creator picks, from their Cloud accounts. */
+export function useCloudNextAccount(session: WorkspaceSession, nextHarness: string | undefined, { meUserId, ownLogin, agentAccounts }: Pick<ReturnType<typeof useCloudSessionAccountSwitch>, "meUserId" | "ownLogin" | "agentAccounts">) {
+	const orgId = session.cloud?.orgId;
+	const shown = Boolean(orgId && meUserId && ownLogin && agentAccounts && !session.isTerminated &&
+		nextHarness && nextHarness !== session.provider && CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(nextHarness));
+	const accounts = useCloudAgentAccounts(shown);
+	const saved = useCloudNextAgentAccount(shown ? orgId : undefined, session.id, nextHarness);
+	const { setNextAccount } = useCloudAgentAccountActions();
+	const pick = useNextAccountPick(session.id, shown ? nextHarness : undefined, (sessionId, harness, accountId) => setNextAccount(orgId!, sessionId, harness, accountId));
+	const { options } = useCloudAccountOptions(accounts.data, nextHarness);
+	const choice = useNextAccountChoice(pick, shown && accounts.isSuccess && Boolean(saved.data), options, pick.savingId ?? saved.data?.accountId);
+	return { choice, saved: pick.saved, error: pick.error, clearError: pick.clearError };
 }
 
 type MoveRequest = { scope: object } & (
@@ -363,6 +412,29 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 	</section>;
 }
 
+function useCloudAccountOptions(accounts: CloudCpAgentAccount[] | undefined, harness: string | undefined) {
+	const { t } = useTranslation();
+	const providerAccounts = useMemo(() => (accounts ?? []).filter((account) => account.agent === harness), [accounts, harness]);
+	const letters = useMemo(
+		() => accountLetters(providerAccounts.map((account) => ({ id: account.id, name: account.name || undefined, email: account.email || undefined, provider: account.agent }))),
+		[providerAccounts],
+	);
+	// An account that stopped working cannot take the session; the control plane refuses it.
+	// Kept by reference while its inputs hold, as the local choice is: the chat's
+	// agent picker memoizes on it, and a new one each render re-renders the composer.
+	const options = useMemo(() => providerAccounts.map((account) => ({
+		id: account.id,
+		label: cloudAgentAccountName(account, t),
+		disabled: account.validationState !== "valid",
+		disabledReason: account.validationState === "valid" ? undefined : t(account.validationState === "invalid" ? "settings.agentAccounts.signedOut" : "settings.harness.health.authUnverified"),
+		name: account.name || undefined,
+		email: account.email || undefined,
+		color: account.color || undefined,
+		letters: letters.get(account.id),
+	})), [letters, providerAccounts, t]);
+	return { providerAccounts, options };
+}
+
 /** useSessionAccountSwitch for a Cloud session: its creator's Cloud accounts for
  * its agent, and the move to another through the control plane. It answers in
  * the same shape, so the composer's account chip and the inspector's row show
@@ -390,31 +462,11 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession, { readLo
 	const accounts = useCloudAgentAccounts(readBinding);
 	const current = useCloudSessionAgentAccount(readBinding ? orgId : undefined, readBinding ? session.id : undefined, session.provider);
 	const actions = useCloudAgentAccountActions();
-	const providerAccounts = useMemo(
-		() => (accounts.data ?? []).filter((account) => account.agent === session.provider),
-		[accounts.data, session.provider],
-	);
-	const letters = useMemo(
-		() => accountLetters(providerAccounts.map((account) => ({ id: account.id, name: account.name || undefined, email: account.email || undefined, provider: account.agent }))),
-		[providerAccounts],
-	);
+	const { providerAccounts, options } = useCloudAccountOptions(accounts.data, session.provider);
 	const label = (id: string | undefined) => {
 		const account = accounts.data?.find((candidate) => candidate.id === id);
 		return account ? cloudAgentAccountName(account, t) : t("settings.agentAccounts.removedAccount");
 	};
-	// An account that stopped working cannot take the session; the control plane refuses it.
-	// Kept by reference while its inputs hold, as the local choice is: the chat's
-	// agent picker memoizes on it, and a new one each render re-renders the composer.
-	const options = useMemo(() => providerAccounts.map((account) => ({
-		id: account.id,
-		label: cloudAgentAccountName(account, t),
-		disabled: account.validationState !== "valid",
-		disabledReason: account.validationState === "valid" ? undefined : t(account.validationState === "invalid" ? "settings.agentAccounts.signedOut" : "settings.harness.health.authUnverified"),
-		name: account.name || undefined,
-		email: account.email || undefined,
-		color: account.color || undefined,
-		letters: letters.get(account.id),
-	})), [letters, providerAccounts, t]);
 	const savedId = readBinding && current.isSuccess && current.data.agent === session.provider ? current.data.accountId : undefined;
 	const bindingPending = ownerPending || (readBinding && (current.isPending || current.fetchStatus !== "idle"));
 	const bindingId = bindingPending ? undefined : savedId;

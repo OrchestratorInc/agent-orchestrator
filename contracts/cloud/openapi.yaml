@@ -4684,9 +4684,19 @@ paths:
     get:
       operationId: getSessionAgentAccount
       tags: [Sessions]
+      parameters:
+        - name: agent
+          in: query
+          description: >-
+            An agent the session may not run yet: answers the account a
+            switch to it would start on. Without it, the running agent's. A
+            control plane that predates it ignores it and answers the running
+            agent's, which the response's agent tells.
+          schema:
+            $ref: "#/components/schemas/CloudAgentHarness"
       responses:
         "200":
-          description: The account the session's agent runs on.
+          description: The account the agent runs on, or would start on.
           content:
             application/json:
               schema:
@@ -4724,6 +4734,37 @@ paths:
                 properties:
                   transition:
                     $ref: "#/components/schemas/SessionInterfaceTransition"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/agent-account/next:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    put:
+      operationId: setNextSessionAgentAccount
+      tags: [Sessions]
+      description: >-
+        Saves which of its creator's accounts an agent the session does not
+        run starts on once the session switches to it. Nothing restarts.
+        Only the session's creator may choose it. 409
+        AGENT_ACCOUNT_AGENT_RUNNING for the agent the session runs (use
+        switchSessionAgentAccount), 409 INTERFACE_TRANSITION_IN_PROGRESS
+        while a switch runs, 422 AGENT_ACCOUNT_UNUSABLE for an account that
+        is not signed in or is another agent's, 409 CUSTOM_MODEL_BOUND for a
+        session on a custom model connection.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetNextSessionAgentAccountInput"
+      responses:
+        "200":
+          description: The account the agent will start on.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionAgentAccount"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal:
@@ -26943,6 +26984,16 @@ components:
           type: string
           format: date-time
           description: When the session started running on it.
+    SetNextSessionAgentAccountInput:
+      type: object
+      additionalProperties: false
+      required: [agent, accountId]
+      properties:
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        accountId:
+          type: string
+          format: uuid
     SwitchSessionAgentAccountInput:
       type: object
       additionalProperties: false

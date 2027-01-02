@@ -76,6 +76,7 @@ const cloudMocks = vi.hoisted(() => ({
 	listAgentAccounts: vi.fn(),
 	getSessionAgentAccount: vi.fn(),
 	switchSessionAgentAccount: vi.fn(),
+	setNextSessionAgentAccount: vi.fn(),
 	listCommandRuns: vi.fn(),
 	resumeSessionAgentUsageLimit: vi.fn(),
 	setSessionChatSettings: vi.fn(),
@@ -254,8 +255,7 @@ describe("CloudSessionChatSurface", () => {
 			cloudMocks.chatProps.mockClear();
 		});
 
-		function renderSurface() {
-			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		function renderSurface(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
 			return render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
 		}
 
@@ -268,6 +268,98 @@ describe("CloudSessionChatSurface", () => {
 				] });
 				cloudMocks.getSessionAgentAccount.mockReset().mockResolvedValue({ accountId: "a-1", agent: "codex" });
 				cloudMocks.switchSessionAgentAccount.mockReset().mockResolvedValue({ transition: { id: "account-move", phase: "requested" } });
+			});
+
+			it.each(["current", "older"])("picks the next agent's account before the switch with a %s control plane", async (controlPlane) => {
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid" },
+					{ id: "b-1", agent: "claude-code", name: "Work", validationState: "valid" },
+					{ id: "b-2", agent: "claude-code", name: "Personal", validationState: "valid" },
+					{ id: "c-1", agent: "cursor", name: "Work", validationState: "valid" },
+					{ id: "c-2", agent: "cursor", name: "Personal", validationState: "valid" },
+				] });
+				// An older control plane ignores the agent asked for and answers for the running one.
+				cloudMocks.getSessionAgentAccount.mockImplementation(async (_org: string, _session: string, options?: { agent?: string }) =>
+					controlPlane === "current" && options?.agent === "claude-code" ? { agent: "claude-code", accountId: "b-1" }
+						: controlPlane === "current" && options?.agent === "cursor" ? { agent: "cursor", accountId: "c-1" }
+						: { agent: "codex", accountId: "a-1" });
+				const savePick: Record<string, (error?: Error) => void> = {};
+				cloudMocks.setNextSessionAgentAccount.mockReset().mockImplementation((_org: string, _session: string, pick: { agent: string; accountId: string }) => new Promise((resolve, reject) => {
+					savePick[pick.agent] = (error) => error ? reject(error) : resolve(pick);
+				}));
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				const view = renderSurface(queryClient);
+				const picker = () => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch;
+				await waitFor(() => expect(picker()?.account?.value).toBe("a-1"));
+				act(() => picker().onPendingChange({ harness: "claude-code", model: "claude-opus-4-5", effort: "high" }));
+				if (controlPlane === "older") {
+					await waitFor(() => expect(cloudMocks.getSessionAgentAccount.mock.calls.some(([, , options]) => options?.agent === "claude-code")).toBe(true));
+					await waitFor(() => expect(picker().pending?.harness).toBe("claude-code"));
+					expect(picker().pendingAccount).toBeUndefined();
+					return;
+				}
+				await waitFor(() => expect(picker().pendingAccount?.value).toBe("b-1"));
+				act(() => picker().pendingAccount.onPick("b-2"));
+				await waitFor(() => expect(picker().pendingAccount?.value).toBe("b-2"));
+				expect(cloudMocks.setNextSessionAgentAccount).toHaveBeenCalledExactlyOnceWith("org-1", session.id, { agent: "claude-code", accountId: "b-2" });
+				expect(cloudMocks.switchSessionAgentAccount).not.toHaveBeenCalled();
+				expect(picker().account.value).toBe("a-1");
+
+				act(() => picker().onPendingChange({ harness: "cursor" }));
+				await waitFor(() => expect(picker().pendingAccount?.value).toBe("c-1"));
+				act(() => picker().pendingAccount.onPick("c-2"));
+				await waitFor(() => expect(picker().pendingAccount?.value).toBe("c-2"));
+				act(() => picker().onPendingChange({ harness: "claude-code" }));
+				await waitFor(() => expect(picker().pendingAccount).toMatchObject({ value: "b-2", disabled: true }));
+				act(() => picker().onPendingChange({ harness: "cursor" }));
+				await waitFor(() => expect(picker().pendingAccount).toMatchObject({ value: "c-2", disabled: true }));
+				await act(async () => { savePick["claude-code"](new Error("Sign in to Claude again")); });
+				expect(screen.queryByText("Sign in to Claude again")).toBeNull();
+				act(() => picker().onPendingChange({ harness: "claude-code" }));
+				expect(await screen.findByText("Sign in to Claude again")).toBeTruthy();
+				expect(picker().pendingAccount).toMatchObject({ value: "b-1", disabled: false });
+				fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+				await waitFor(() => expect(screen.queryByText("Sign in to Claude again")).toBeNull());
+
+				view.unmount();
+				renderSurface(queryClient);
+				act(() => picker().onPendingChange({ harness: "cursor" }));
+				await waitFor(() => expect(picker().pendingAccount).toMatchObject({ value: "c-2", disabled: true }));
+
+				cloudMocks.startInterfaceTransition.mockClear();
+				let sent = Promise.resolve();
+				act(() => { sent = cloudMocks.chatProps.mock.lastCall?.[0].onSend("now with Cursor", undefined, "pick-then-send"); });
+				await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+				expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+				savePick.cursor();
+				await act(async () => { await sent; });
+				expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledOnce();
+			});
+
+			it("neither switches nor sends when the awaited account save fails", async () => {
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid" },
+					{ id: "b-1", agent: "claude-code", name: "Work", validationState: "valid" },
+					{ id: "b-2", agent: "claude-code", name: "Personal", validationState: "valid" },
+				] });
+				cloudMocks.getSessionAgentAccount.mockImplementation(async (_org: string, _session: string, options?: { agent?: string }) =>
+					options?.agent === "claude-code" ? { agent: "claude-code", accountId: "b-1" } : { agent: "codex", accountId: "a-1" });
+				let failSave = (_error: Error) => {};
+				cloudMocks.setNextSessionAgentAccount.mockReset().mockImplementation(() => new Promise((_resolve, reject) => { failSave = reject; }));
+				renderSurface();
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				await waitFor(() => expect(chat()?.agentSwitch?.account?.value).toBe("a-1"));
+				act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code" }));
+				await waitFor(() => expect(chat().agentSwitch.pendingAccount?.value).toBe("b-1"));
+				act(() => chat().agentSwitch.pendingAccount.onPick("b-2"));
+				await waitFor(() => expect(chat().agentSwitch.pendingAccount).toMatchObject({ value: "b-2", disabled: true }));
+
+				let sent: Promise<unknown> = Promise.resolve();
+				act(() => { sent = chat().onSend("only on Personal", undefined, "pick-then-send"); });
+				const refused = expect(sent).rejects.toMatchObject({ code: "AGENT_SWITCH_FAILED" });
+				await act(async () => { failSave(new Error("Sign in to Claude again")); await refused; });
+				expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 			});
 
 			it.each(["valid", "invalid"])("judges a failed turn by the %s bound login even when the default says otherwise", async (bound) => {
