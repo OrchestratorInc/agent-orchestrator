@@ -966,6 +966,12 @@ The CLI and daemon share the same environment-driven config:
 | `AO_SHUTDOWN_TIMEOUT` | `10s`                | Graceful shutdown cap. Also scales how long a new daemon waits for the data dir (8x + 18s, plus the installer wait). |
 | `AO_INSTALLER_SHUTDOWN_TIMEOUT` | about `285s` | How long the daemon waits at shutdown for an agent CLI install or update it started to stop and clean up. Never less than `AO_SHUTDOWN_TIMEOUT`. A new daemon on the same data directory waits for this too. Tests set it low. |
 | `AO_TOKEN`            | unset                | Agent token the CLI presents. The caller is then held to that token's grant.                   |
+| `AO_MEMORY_GUARD`     | `off`                | Experimental, macOS only. `enforce` stops at most one session at a time under sustained memory pressure; `observe` only logs what it would stop. |
+| `AO_MEMORY_GUARD_MIN_MB` | larger of 1 GiB and 5% of RAM | Smallest session the memory guard considers, in MiB. |
+| `AO_MEMORY_GUARD_SUSTAIN` | `30s`            | How long critical pressure must last. A warning must last four times as long. |
+| `AO_MEMORY_GUARD_RECOVERY` | `2m`            | How long the memory guard waits after stopping a session before it considers another. |
+| `AO_MEMORY_GUARD_INTERVAL` | `5s`            | How often the memory guard reads the pressure level. |
+| `AO_MEMORY_GUARD_PRESSURE_FILE` | unset      | Development only: read `normal`, `warn` or `critical` from this file instead of the kernel. |
 | `AO_KEEP_DAEMON`      | unset (off)          | Keep the desktop app's daemon running after the window closes; stop only via `ao stop`. (fork) |
 | `AO_DISABLE_GPU`      | unset (off)          | Skip Chromium hardware acceleration; escape hatch for broken Linux GPU drivers.                |
 

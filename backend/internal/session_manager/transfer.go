@@ -242,7 +242,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		return domain.SessionTransfer{}, err
 	}
 	reopen = hold
-	if _, err := m.exitAgent(ctx, id, stopTurn, true); err != nil && !errors.Is(err, ErrAgentExited) {
+	if _, err := m.exitAgent(ctx, id, stopTurn, true, nil); err != nil && !errors.Is(err, ErrAgentExited) {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: stop agent: %w", id, err)
 	}
 	stopped = true

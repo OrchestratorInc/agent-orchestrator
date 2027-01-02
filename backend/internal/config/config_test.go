@@ -894,6 +894,34 @@ func TestLoadTerminateOnPRMerge(t *testing.T) {
 	}
 }
 
+func TestLoadMemoryGuardIsOffUnlessOptedIn(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.MemoryGuard.Mode != MemoryGuardOff {
+		t.Fatalf("MemoryGuard.Mode = %q, want off by default", cfg.MemoryGuard.Mode)
+	}
+	t.Setenv("AO_MEMORY_GUARD", " Enforce ")
+	t.Setenv("AO_MEMORY_GUARD_MIN_MB", "64")
+	t.Setenv("AO_MEMORY_GUARD_SUSTAIN", "3s")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.MemoryGuard.Mode != MemoryGuardEnforce || cfg.MemoryGuard.MinBytes != 64<<20 || cfg.MemoryGuard.Sustain != 3*time.Second {
+		t.Fatalf("MemoryGuard = %+v", cfg.MemoryGuard)
+	}
+	for name, raw := range map[string]string{"AO_MEMORY_GUARD": "kill", "AO_MEMORY_GUARD_MIN_MB": "0", "AO_MEMORY_GUARD_RECOVERY": "-1s"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, raw)
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load with %s=%q: want error", name, raw)
+			}
+		})
+	}
+}
+
 func TestLocalOnlyOverridesEveryOtherSetting(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AO_DATA_DIR", dir)

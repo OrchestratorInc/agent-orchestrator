@@ -61,6 +61,7 @@ var (
 	ErrSessionMoved        = errors.New("session: moved to AO Cloud")
 	ErrAgentNotExited      = errors.New("session: agent has not exited")
 	ErrAgentExitInProgress = errors.New("session: agent exit is already in progress")
+	ErrAgentFenceChanged   = errors.New("session: agent launch changed since it was observed")
 	ErrIncompleteHandle    = errors.New("session: incomplete teardown handle")
 	// ErrProjectNotResolvable means the spawn's project has no usable repo
 	// (unregistered, archived, or missing a path). The API maps it to a 400.
@@ -4920,14 +4921,32 @@ func (m *Manager) relaunchRestoredSession(ctx context.Context, rec domain.Sessio
 // exact ResumeAgentWithMode call. It is a stop on purpose, so the restart
 // sweep does not start the agent again.
 func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	return m.exitAgent(ctx, id, true, true)
+	return m.exitAgent(ctx, id, true, true, nil)
+}
+
+// AgentFence names one agent launch: a terminal launch or a Chat controller generation.
+type AgentFence struct {
+	RuntimeLaunchID      string
+	ControllerGeneration string
+}
+
+func (f AgentFence) matches(rec domain.SessionRecord) bool {
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		return f.ControllerGeneration != "" && strings.TrimSpace(rec.Metadata.ControllerGeneration) == f.ControllerGeneration
+	}
+	return f.RuntimeLaunchID != "" && strings.TrimSpace(rec.Metadata.RuntimeLaunchID) == f.RuntimeLaunchID
+}
+
+// ExitAgentFenced is ExitAgent, refused with ErrAgentFenceChanged once another launch has replaced fence's.
+func (m *Manager) ExitAgentFenced(ctx context.Context, id domain.SessionID, fence AgentFence) (domain.SessionRecord, error) {
+	return m.exitAgent(ctx, id, true, true, &fence)
 }
 
 // exitAgent is ExitAgent. stopTurn false refuses an agent mid-turn (a move to
 // another computer waits for it to finish); cancelRestart false keeps the
 // restart markers a quit recorded before stopping, so a crash mid-stop still
 // resumes.
-func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, cancelRestart bool) (domain.SessionRecord, error) {
+func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, cancelRestart bool, fence *AgentFence) (domain.SessionRecord, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
@@ -4950,6 +4969,9 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, stopTurn, 
 	}
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrTerminated)
+	}
+	if fence != nil && !fence.matches(rec) {
+		return domain.SessionRecord{}, errors.Errorf("exit agent %s: %w", id, ErrAgentFenceChanged)
 	}
 	if !stopTurn && rec.Activity.State != domain.ActivityExited && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
 		lastInput, release := m.beginTerminalInputDrain(rec)
@@ -5136,21 +5158,36 @@ func (m *Manager) hibernateEligibleChat(ctx context.Context, id domain.SessionID
 	if !ok {
 		return nil
 	}
+	_, err := m.hibernateChatWith(ctx, id, hibernator.HibernateChat)
+	return err
+}
+
+// HibernateChatForMemoryPressure releases one idle Chat provider; false means it was busy, viewed or not Chat.
+func (m *Manager) HibernateChatForMemoryPressure(ctx context.Context, id domain.SessionID) (bool, error) {
+	hibernator, ok := m.chat.(interface {
+		HibernateChatForMemoryPressure(context.Context, domain.SessionID) (bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	return m.hibernateChatWith(ctx, id, hibernator.HibernateChatForMemoryPressure)
+}
+
+func (m *Manager) hibernateChatWith(ctx context.Context, id domain.SessionID, hibernate func(context.Context, domain.SessionID) (bool, error)) (bool, error) {
 	operationCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := m.beginAgentOperation(operationCtx, id, agentOperationHibernate); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	defer m.endAgentOperation(id, agentOperationHibernate)
 	active, err := m.hasActiveInterfaceTransition(operationCtx, id)
 	if err != nil || active {
-		return err
+		return false, err
 	}
-	_, err = hibernator.HibernateChat(operationCtx, id)
-	return err
+	return hibernate(operationCtx, id)
 }
 
 // WakeHibernatedChat waits for an in-flight hibernation or wake, then resumes

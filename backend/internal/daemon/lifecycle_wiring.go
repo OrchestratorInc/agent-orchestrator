@@ -1079,6 +1079,10 @@ func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.Sess
 	return c.svc.HibernateChatForUpdate(ctx, id)
 }
 
+func (c chatLauncher) HibernateChatForMemoryPressure(ctx context.Context, id domain.SessionID) (bool, error) {
+	return c.svc.HibernateChatForMemoryPressure(ctx, id)
+}
+
 func (c chatLauncher) RestartForLaunchChange(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.RestartForLaunchChange(ctx, id)
 }

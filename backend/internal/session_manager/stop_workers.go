@@ -164,7 +164,7 @@ func (m *Manager) ForceStopWorkersForShutdown(
 					}
 				}
 			} else {
-				_, stopErr = m.exitAgent(ctx, rec.ID, true, true)
+				_, stopErr = m.exitAgent(ctx, rec.ID, true, true, nil)
 				if errors.Is(stopErr, ErrAgentExited) {
 					stopErr = nil
 				}

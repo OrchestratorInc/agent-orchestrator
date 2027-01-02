@@ -241,13 +241,14 @@ type hibernateOptions struct {
 	launchChange     bool
 	promptRefresh    bool
 	endpointRefresh  bool
+	memoryPressure   bool
 	targetController *Controller
 }
 
 // enabled reports whether this stop applies. A finished subagent's process
 // stops whatever the hibernation setting.
 func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
-	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || o.endpointRefresh || (rec.Kind == domain.KindSubagent && !rec.IsTabChat()) {
+	if o.versionRefresh || o.forUpdate || o.otherWriter || o.launchChange || o.promptRefresh || o.endpointRefresh || o.memoryPressure || (rec.Kind == domain.KindSubagent && !rec.IsTabChat()) {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
@@ -302,6 +303,11 @@ func (s *Service) HibernateChatForVersionRefresh(ctx context.Context, id domain.
 // pending approvals and background work still keep it running.
 func (s *Service) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
 	return s.hibernateChat(ctx, id, hibernateOptions{forUpdate: true, ignoreViews: true})
+}
+
+// HibernateChatForMemoryPressure stops an idle, unviewed provider whatever the hibernation setting.
+func (s *Service) HibernateChatForMemoryPressure(ctx context.Context, id domain.SessionID) (bool, error) {
+	return s.hibernateChat(ctx, id, hibernateOptions{memoryPressure: true, minIdle: chatHibernateGrace})
 }
 
 // RestartForLaunchChange stops an idle provider, even while the user views

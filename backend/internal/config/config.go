@@ -276,6 +276,24 @@ type Config struct {
 	// TerminateOnPRMerge is the daemon-wide default for whether worker sessions auto-terminate
 	// when their PR is merged (AO_TERMINATE_ON_PR_MERGE). Nil falls back to hardcoded true.
 	TerminateOnPRMerge *bool
+	MemoryGuard        MemoryGuardConfig
+}
+
+// Memory guard modes (AO_MEMORY_GUARD); off is the default.
+const (
+	MemoryGuardOff     = "off"
+	MemoryGuardObserve = "observe"
+	MemoryGuardEnforce = "enforce"
+)
+
+// MemoryGuardConfig tunes the memory-pressure guard; zero values keep its defaults.
+type MemoryGuardConfig struct {
+	Mode         string
+	PressureFile string
+	MinBytes     uint64
+	Sustain      time.Duration
+	Recovery     time.Duration
+	Interval     time.Duration
 }
 
 // Addr returns the host:port the HTTP server binds. It uses net.JoinHostPort so
@@ -485,6 +503,11 @@ func Load() (Config, error) {
 		}
 		cfg.TerminateOnPRMerge = &v
 	}
+	guard, err := loadMemoryGuard()
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.MemoryGuard = guard
 	if raw, present := os.LookupEnv("AO_TELEMETRY_EVENTS"); present && strings.TrimSpace(raw) != "" {
 		v, err := parseToggleEnv("AO_TELEMETRY_EVENTS", raw)
 		if err != nil {
@@ -805,6 +828,40 @@ func parseAgentBrowserURL(raw string) (string, error) {
 		return "", errors.Errorf("invalid AO_AGENT_BROWSER_URL %q: must be a loopback http URL without credentials or query", raw)
 	}
 	return strings.TrimRight(raw, "/"), nil
+}
+
+func loadMemoryGuard() (MemoryGuardConfig, error) {
+	guard := MemoryGuardConfig{Mode: MemoryGuardOff}
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("AO_MEMORY_GUARD"))); raw != "" {
+		switch raw {
+		case MemoryGuardOff, MemoryGuardObserve, MemoryGuardEnforce:
+			guard.Mode = raw
+		default:
+			return MemoryGuardConfig{}, errors.Errorf("AO_MEMORY_GUARD must be off|observe|enforce")
+		}
+	}
+	guard.PressureFile = strings.TrimSpace(os.Getenv("AO_MEMORY_GUARD_PRESSURE_FILE"))
+	if raw := strings.TrimSpace(os.Getenv("AO_MEMORY_GUARD_MIN_MB")); raw != "" {
+		mb, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil || mb == 0 {
+			return MemoryGuardConfig{}, errors.Errorf("invalid AO_MEMORY_GUARD_MIN_MB %q: must be a positive whole number", raw)
+		}
+		guard.MinBytes = mb << 20
+	}
+	for name, dst := range map[string]*time.Duration{
+		"AO_MEMORY_GUARD_SUSTAIN":  &guard.Sustain,
+		"AO_MEMORY_GUARD_RECOVERY": &guard.Recovery,
+		"AO_MEMORY_GUARD_INTERVAL": &guard.Interval,
+	} {
+		if raw := strings.TrimSpace(os.Getenv(name)); raw != "" {
+			d, err := parsePositiveDuration(name, raw)
+			if err != nil {
+				return MemoryGuardConfig{}, err
+			}
+			*dst = d
+		}
+	}
+	return guard, nil
 }
 
 // parsePositiveDuration rejects zero and negative durations: a zero

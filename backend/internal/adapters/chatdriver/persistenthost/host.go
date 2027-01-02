@@ -628,6 +628,16 @@ func HostPIDWithStart(dataDir, sessionID string) (int, time.Time, bool) {
 	return d.PID, d.StartedAt, true
 }
 
+// SessionHost returns the live host serving sessionID, the latest moment it can have started,
+// and whether it serves only that session.
+func SessionHost(dataDir, sessionID string) (pid int, startedBy time.Time, dedicated bool) {
+	pid, startedBy, ok := HostPIDWithStart(dataDir, sessionID)
+	if !ok || startedBy.IsZero() || !processalive.Alive(pid) {
+		return 0, time.Time{}, false
+	}
+	return pid, startedBy, !mayBePoolHost(dataDir, pid)
+}
+
 // Shutdown terminates current session ownership and waits for it to end.
 // Missing/dead hosts are harmless; unknown live owners fail closed.
 // The protocol acknowledgement only confirms that shutdown was requested.

@@ -2977,6 +2977,35 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 	}
 }
 
+func TestExitAgentFencedStopsOnlyTheObservedLaunch(t *testing.T) {
+	m, st, runtime, _ := newManager()
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		Activity: domain.Activity{State: domain.ActivityActive},
+		Metadata: domain.SessionMetadata{
+			WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1",
+			RuntimeHandleID: "ptyhost-v1:mer-1", RuntimeLaunchID: "launch-current", AgentSessionID: "native-thread-1",
+		},
+	}
+	runtime.aliveByHandle = map[string]bool{"ptyhost-v1:mer-1": true}
+	for _, fence := range []AgentFence{{RuntimeLaunchID: "launch-old"}, {}, {ControllerGeneration: "launch-current"}} {
+		if _, err := m.ExitAgentFenced(ctx, "mer-1", fence); !errors.Is(err, ErrAgentFenceChanged) {
+			t.Fatalf("fence %+v: err = %v, want ErrAgentFenceChanged", fence, err)
+		}
+	}
+	if runtime.destroyed != 0 || st.sessions["mer-1"].Activity.State != domain.ActivityActive {
+		t.Fatalf("a stale fence touched the session: destroyed=%d activity=%s", runtime.destroyed, st.sessions["mer-1"].Activity.State)
+	}
+	got, err := m.ExitAgentFenced(ctx, "mer-1", AgentFence{RuntimeLaunchID: "launch-current"})
+	if err != nil {
+		t.Fatalf("ExitAgentFenced: %v", err)
+	}
+	if runtime.destroyed != 1 || got.IsTerminated || got.Activity.State != domain.ActivityExited ||
+		got.Metadata.WorkspacePath != "/ws/mer-1" || got.Metadata.AgentSessionID != "native-thread-1" {
+		t.Fatalf("fenced exit = destroyed %d, %+v", runtime.destroyed, got)
+	}
+}
+
 func newExitedResumeManager(t *testing.T, runtime runtimeController, agent ports.Agent) (*Manager, *fakeStore, *fakeWorkspace) {
 	t.Helper()
 	return newExitedResumeManagerWith(t, runtime, agent, &fakeMessenger{})

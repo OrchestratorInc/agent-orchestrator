@@ -2141,6 +2141,17 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				}
 			}
 		}()
+		if guard := newMemoryGuard(cfg, store, runtimeAdapter, sessMgr, log); guard != nil {
+			go func() {
+				defer sentryobs.RecoverBackground()
+				select {
+				case <-done:
+				case <-ctx.Done():
+					return
+				}
+				guard.Run(ctx)
+			}()
+		}
 		go func() {
 			defer sentryobs.RecoverBackground()
 			select {

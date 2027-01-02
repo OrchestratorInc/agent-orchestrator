@@ -20,6 +20,9 @@ import (
 const (
 	protocolCodexPool  Protocol = "codex-pool"
 	protocolClaudePool Protocol = "claude-pool"
+
+	codexPoolDir  = "codex-servers"
+	claudePoolDir = "claude-servers"
 )
 
 type poolRequest struct {
@@ -29,11 +32,11 @@ type poolRequest struct {
 }
 
 func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
-	dir := filepath.Join(cfg.DataDir, "codex-servers")
+	dir := filepath.Join(cfg.DataDir, codexPoolDir)
 	protocol := protocolCodexPool
 	req := &poolRequest{ID: cfg.SessionID}
 	if cfg.Protocol == ProtocolACP {
-		dir = filepath.Join(cfg.DataDir, "claude-servers")
+		dir = filepath.Join(cfg.DataDir, claudePoolDir)
 		protocol = protocolClaudePool
 		req.Fingerprint = cfg.OwnershipFingerprint
 		cfg.Env, req.Env = processenv.SplitSession(cfg.Env)
@@ -72,6 +75,30 @@ func connectPool(ctx context.Context, cfg Config) (*Transport, error) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// mayBePoolHost checks the pools' own descriptors: a pooled session's descriptor names the pool's pid but not the pool.
+func mayBePoolHost(dataDir string, pid int) bool {
+	for _, name := range []string{codexPoolDir, claudePoolDir} {
+		dir := filepath.Join(dataDir, name)
+		entries, err := os.ReadDir(filepath.Join(dir, "chat-hosts"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			d, err := readDescriptor(dir, entry.Name())
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil || d.PID == pid {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type providerPool struct {

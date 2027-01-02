@@ -72,7 +72,7 @@ func (m *Manager) stopAgentsForQuit(ctx context.Context, keep func(domain.Sessio
 					}
 				}
 			} else {
-				_, stopErr = m.exitAgent(ctx, rec.ID, true, false)
+				_, stopErr = m.exitAgent(ctx, rec.ID, true, false, nil)
 				if errors.Is(stopErr, ErrAgentExited) {
 					stopErr = nil
 				}
