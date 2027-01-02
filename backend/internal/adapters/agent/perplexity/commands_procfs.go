@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 func localProcesses() ([]localProcess, error) {
@@ -20,12 +21,9 @@ func localProcesses() ([]localProcess, error) {
 		if err != nil {
 			continue
 		}
-		args, argsErr := os.ReadFile("/proc/" + entry.Name() + "/cmdline")
-		environ, environErr := os.ReadFile("/proc/" + entry.Name() + "/environ")
-		if argsErr != nil || environErr != nil {
-			continue
+		if args, environ, ok := process.Inspect(pid); ok {
+			processes = append(processes, localProcess{pid: pid, args: args, environ: environ})
 		}
-		processes = append(processes, localProcess{pid: pid, args: nulFields(args), environ: nulFields(environ)})
 	}
 	return processes, nil
 }

@@ -48,7 +48,7 @@ func selectedConnection(home string) (authprobe.Connection, domain.AgentAccountI
 	if _, err := os.Stat(filepath.Join(home, ".op.env")); err == nil {
 		return route, identity, false
 	}
-	assigned, known := overridingAssignments(home)
+	assigned, known := overridingAssignments(home, os.LookupEnv)
 	if !known {
 		return route, identity, false
 	}

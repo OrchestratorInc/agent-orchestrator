@@ -1338,11 +1338,7 @@ var englishLocaleFile = regexp.MustCompile(`^en(?:\.(?:core|tui|desktop))?\.ya?m
 // (SecretSource.is_enabled).
 func refuseSecretSources(config map[string]any) error {
 	secrets, _ := config["secrets"].(map[string]any)
-	if !slices.ContainsFunc(slices.Collect(maps.Values(secrets)), func(v any) bool {
-		source, ok := v.(map[string]any)
-		enabled, isBool := yaml11Bool(source["enabled"])
-		return ok && isBool && enabled
-	}) {
+	if !usesSecretSources(config) {
 		return nil
 	}
 	for name, source := range secrets {
@@ -1355,6 +1351,15 @@ func refuseSecretSources(config map[string]any) error {
 		}
 	}
 	return nil
+}
+
+func usesSecretSources(config map[string]any) bool {
+	secrets, _ := config["secrets"].(map[string]any)
+	return slices.ContainsFunc(slices.Collect(maps.Values(secrets)), func(v any) bool {
+		source, ok := v.(map[string]any)
+		enabled, isBool := yaml11Bool(source["enabled"])
+		return ok && isBool && enabled
+	})
 }
 
 func refuseDotenvOverrides(envFile string) error {

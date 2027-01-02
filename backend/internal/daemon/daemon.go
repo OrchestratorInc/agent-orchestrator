@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -787,10 +788,13 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				}, request.WorkingDir, log)
 			},
 			"hermes": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
+				// This can start the shared gateway, which a key change replaces only when it carries this mark.
+				env := map[string]string{"AO_DATA_DIR": cfg.DataDir}
+				maps.Copy(env, request.Env)
 				return chatdriveracp.DiscoverConfigOptionsForHarness(listCtx, chatdriveracp.Launch{
 					Command: request.Binary,
 					Args:    []string{"acp"},
-					Env:     request.Env,
+					Env:     env,
 				}, request.WorkingDir, domain.HarnessHermes, log)
 			},
 		},

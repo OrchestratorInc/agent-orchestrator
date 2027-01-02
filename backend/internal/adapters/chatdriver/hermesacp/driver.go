@@ -134,7 +134,10 @@ func resetsConversation(prompt []acpsdk.ContentBlock) bool {
 // instructions mirrors the TUI launch path. The native side is resolved by
 // OriginalEphemeralPrompt: an explicit prompt inherited through the
 // environment wins over the config.yaml overlay, mirroring GetAgentHooks.
-func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	if err := hermes.ReplaceStaleGateway(ctx, cfg.ResolvedBinary, cfg.Env); err != nil {
+		return nil, nil, err
+	}
 	args := []string{"acp"}
 	env := map[string]string(nil)
 	if prompt := strings.TrimSpace(cfg.SystemPrompt); prompt != "" {

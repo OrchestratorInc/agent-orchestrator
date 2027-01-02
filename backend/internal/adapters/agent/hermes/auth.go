@@ -122,7 +122,7 @@ func credentialStoreIdentity(ctx context.Context) (domain.AgentAccountIdentity, 
 	}
 	// A key that a dotenv layer Hermes loads with override assigns, even to
 	// empty, replaces the one AO's environment would pass down.
-	if assigned, known := overridingAssignments(home); known {
+	if assigned, known := overridingAssignments(home, os.LookupEnv); known {
 		inherited := slices.DeleteFunc(slices.Clone(hermesCredentialEnv), func(name string) bool {
 			_, ok := assigned[processEnvName(name)]
 			return ok
@@ -145,7 +145,7 @@ func credentialStoreIdentity(ctx context.Context) (domain.AgentAccountIdentity, 
 // when it exists, otherwise the source checkout's project .env, and then any
 // managed scope's .env. known is false when a layer cannot be read the way
 // Hermes reads it, so no inherited key can be trusted.
-func overridingAssignments(home string) (assigned map[string]string, known bool) {
+func overridingAssignments(home string, inherited envLookup) (assigned map[string]string, known bool) {
 	assigned = map[string]string{}
 	layers := []string{filepath.Join(home, ".env")}
 	if _, err := os.Stat(layers[0]); errors.Is(err, os.ErrNotExist) {
@@ -166,7 +166,7 @@ func overridingAssignments(home string) (assigned map[string]string, known bool)
 		if value, ok := assigned[processEnvName(name)]; ok {
 			return value, true
 		}
-		return os.LookupEnv(name)
+		return inherited(name)
 	}
 	for _, layer := range layers {
 		bindings, err := dotenvBindings(layer)
