@@ -321,33 +321,15 @@ async function run(): Promise<void> {
 		const loadURL = view.webContents.loadURL.bind(view.webContents);
 		view.webContents.loadURL = async (url, loadOptions) => {
 			let timeout: ReturnType<typeof setTimeout> | undefined;
-			let onDOMReady: (() => void) | undefined;
-			let domReady: Promise<void> | undefined;
-			if (url === "about:blank") {
-				domReady = new Promise<void>((resolve) => {
-					onDOMReady = resolve;
-					view.webContents.once("dom-ready", onDOMReady);
-				});
-			}
 			const deadline = new Promise<never>((_resolve, reject) => {
 				timeout = setTimeout(() => reject(new Error(`timed out loading ${url}`)), 15_000);
 			});
 			const pendingLoad = loadURL(url, loadOptions);
 			void pendingLoad.catch(() => undefined);
 			try {
-				if (url !== "about:blank") {
-					await Promise.race([pendingLoad, deadline]);
-					return;
-				}
-				// Electron 33 can leave a redundant initial about:blank load promise
-				// unresolved after the document itself is ready. This exception is only
-				// for the initialization URL; real fixture navigations await loadURL so
-				// their committed navigation event cannot leak into the action baseline.
-				if (!domReady) throw new Error("about:blank readiness observer was not installed");
-				await Promise.race([pendingLoad, domReady, deadline]);
+				await Promise.race([pendingLoad, deadline]);
 			} finally {
 				if (timeout) clearTimeout(timeout);
-				if (onDOMReady) view.webContents.off("dom-ready", onDOMReady);
 			}
 		};
 		return view;
