@@ -111,14 +111,14 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 	const choose = useCallback((agentId: string, modelKey: string) => {
 		const { snapshot: snap, modelRow: row, pending: held, otherAgents: switching, agents: list } = latest.current;
 		const model = wheelChoice(list.find((agent) => agent.id === agentId), modelKey);
-		if (model?.unavailableReason) return;
+		if (!model || model.unavailableReason) return;
 		if (agentId === snap.harness) {
 			if (held) switching?.onPick(undefined);
-			if (row && !row.choices.find((choice) => choice.value === modelKey)?.selected) write(row, modelKey);
+			if (row && (snap.modelNeedsConfirmation || !row.choices.find((choice) => choice.value === modelKey)?.selected)) write(row, modelKey);
 			return;
 		}
 		// A switch to the agent's default stands on its starred model; that is not a pick of that model.
-		if (!model || (held?.harness === agentId && (held.model ?? defaultModelOf(switching, agentId) ?? AUTOMATIC_MODEL) === model.key)) return;
+		if (held?.harness === agentId && (held.model ?? defaultModelOf(switching, agentId) ?? AUTOMATIC_MODEL) === model.key) return;
 		const defaultLabel = switching?.models[agentId]?.defaultLabel;
 		switching?.onPick(repickedSwitch({
 			harness: agentId,

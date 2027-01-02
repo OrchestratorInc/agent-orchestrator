@@ -1,7 +1,9 @@
+import { useCloudTurnRecovery } from "./useCloudTurnRecovery";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
+import { useChatModelWheel } from "../chat/useChatModelWheel";
 import { NOT_REPORTED, turnSettingsRows } from "../chat/turnSettingsModel";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
 import { createCloudClient, type CloudClient } from "./client";
@@ -524,7 +526,121 @@ describe("a shared session's owner-set settings", () => {
 	const live = (extra: Record<string, unknown>) => ({
 		type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "u", chatSettings: {}, canConfigure: false, ...extra,
 	});
-	const withSettings = () => Object.assign(cloud(), { setSessionChatSettings: vi.fn(async () => ({})) });
+	const withSettings = () => Object.assign(cloud(), { setSessionChatSettings: vi.fn(async (_org: string, _session: string, _settings: { model?: string }) => ({})) });
+
+	it("never shares an older model when its local save finishes after a newer pick", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		const first = Promise.withResolvers<void>();
+		storage.setItem = async (_, value) => { if (JSON.parse(value).model === "early") await first.promise; };
+		let saving!: Promise<void>;
+		act(() => { saving = chat.chooseSettings({ model: "early" }); });
+		await act(async () => { await chat.chooseSettings({ model: "latest" }); });
+		await act(async () => { first.resolve(); await saving; });
+		expect(chat.settings.model).toBe("latest");
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "latest" });
+	});
+
+	it("hides another session's model immediately while the same harness reads its settings", async () => {
+		const client = cloud();
+		const read = Promise.withResolvers<string | null>();
+		storage.getItem = async (key) => key.endsWith("s2.cursor") ? read.promise : null;
+		const seen: (string | undefined)[] = [];
+		function Session({ id }: { id: string }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: id, initial: SESSION, active: true });
+			seen.push(chat.settings.model);
+			return null;
+		}
+		await act(async () => { renderer = create(<Session id="s1" />); });
+		await act(async () => chat.chooseSettings({ model: "first" }));
+		const stalePick = chat.chooseSettings;
+		seen.length = 0;
+		await act(async () => renderer!.update(<Session id="s2" />));
+		await act(async () => stalePick({ model: "late" }));
+		expect(seen.every((model) => !model)).toBe(true);
+		await act(async () => read.resolve(JSON.stringify({ model: "second" })));
+		expect(chat.settings.model).toBe("second");
+	});
+
+	it("waits for the owner's in-flight model share before Resume and rejects a superseded pick", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		const first = Promise.withResolvers<object>();
+		client.setSessionChatSettings.mockReturnValueOnce(first.promise);
+		await act(async () => chat.chooseSettings({ model: "next" }));
+		const saving = chat.shareModelForResume().catch((error: Error) => error);
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "next" });
+		await act(async () => chat.chooseSettings({ model: "last" }));
+		await act(async () => first.resolve({}));
+		expect(await saving).toBeInstanceOf(Error);
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "last" });
+	});
+
+	it("holds Resume for a local model until live permissions distinguish owner from guest", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		await act(async () => chat.chooseSettings({ model: "next" }));
+		await expect(chat.shareModelForResume()).rejects.toThrow(/permission/i);
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "next" });
+		act(() => streams.onLive?.(undefined));
+		await expect(chat.shareModelForResume()).rejects.toThrow(/permission/i);
+		act(() => streams.onLive?.(live({ chatSettings: { model: "owner" } })));
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(["saved", "failed"])("applies the newest model last before Resume when the older write is %s", async (outcome) => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		const first = Promise.withResolvers<object>();
+		const latest = Promise.withResolvers<object>();
+		const applied: string[] = [];
+		client.setSessionChatSettings
+			.mockImplementationOnce(async () => { await first.promise; applied.push("early"); return {}; })
+			.mockImplementationOnce(async () => { await latest.promise; applied.push("latest"); return {}; });
+		await act(async () => chat.chooseSettings({ model: "early" }));
+		await act(async () => chat.chooseSettings({ model: "latest" }));
+		const resumed = chat.shareModelForResume().then(() => applied.at(-1));
+		await act(async () => latest.resolve({}));
+		expect(applied).toEqual([]);
+		await act(async () => {
+			if (outcome === "failed") first.reject(new Error("offline"));
+			else first.resolve({});
+		});
+		expect(await resumed).toBe("latest");
+		expect(applied).toEqual(outcome === "failed" ? ["latest"] : ["early", "latest"]);
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "latest" });
+	});
+
+	it("drops an owner's queued model and holds Resume when the stream reconnects as a guest", async () => {
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		const first = Promise.withResolvers<object>();
+		client.setSessionChatSettings.mockReturnValueOnce(first.promise);
+		await act(async () => chat.chooseSettings({ model: "early" }));
+		await act(async () => chat.chooseSettings({ model: "queued" }));
+		const resumed = chat.shareModelForResume().catch((error: Error) => error);
+		act(() => streams.onLive?.(undefined));
+		act(() => streams.onLive?.(live({ chatSettings: { model: "owner" } })));
+		await act(async () => first.resolve({}));
+		expect(await resumed).toBeInstanceOf(Error);
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "early" });
+		expect(chat.settings.model).toBe("owner");
+	});
 
 	it("shows a guest the owner's settings, read-only", async () => {
 		const client = withSettings();
@@ -534,6 +650,7 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settingsLocked).toBe(true);
 		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high", plan: true });
 		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await chat.shareModelForResume();
 		expect(chat.settings.model).toBe("opus");
 		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 		// The stream dropping hands the composer back to the phone's own settings.
@@ -574,6 +691,27 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
 	});
 
+	it.each([
+		{ name: "live pick on an older server", current: {}, liveModel: "available" },
+		{ name: "explicit account default", current: { currentModel: "" }, liveModel: "locked" },
+	])("checks the $name before the unavailable launch model on Resume", async ({ current, liveModel }) => {
+		storage.getItem = async (key) => key.endsWith(".agy") ? JSON.stringify({ model: "locked" }) : null;
+		const models = [{ id: "available", displayName: "Available", default: true }];
+		const client = Object.assign(withSettings(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "agy", model: "locked", ...current,
+				agentUsageLimit: { turnId: "t9", heldAt: "first", autoResume: false } } }),
+			listChatModels: async () => ({ models, accountListed: true }),
+			listAgentModels: async () => ({ models, unavailableModels: [{ id: "locked", displayName: "Locked", default: false, description: "Unavailable" }] }),
+		});
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: liveModel } })));
+		expect(chat.models.find((item) => item.id === "locked")?.unavailableReason).toBeTruthy();
+		expect(chat.useSessionSettings).toBe(true);
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
 	it("shows the account default and keeps locked models before and after the AGY worker answers", async () => {
 		const reason = "Needs Google AI Pro or Ultra";
 		const model = "gemini-4-neon-high";
@@ -584,8 +722,9 @@ describe("a shared session's owner-set settings", () => {
 		const unavailableModels = [model, "gemini-4-neon-low"].map((id) => ({ id, displayName: "Gemini 4 Neon", default: false, description: reason }));
 		let answerWorker!: () => void;
 		const worker = new Promise<void>((resolve) => { answerWorker = resolve; });
-		const client = Object.assign(cloud(), {
-			getSession: async () => ({ session: { ...SESSION, harness: "agy", currentModel: model } }),
+		storage.getItem = async (key) => key.endsWith(".agy") ? JSON.stringify({ model }) : null;
+		const client = Object.assign(withSettings(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "agy", currentModel: model, agentUsageLimit: { turnId: "t9", heldAt: "now", autoResume: false } } }),
 			listChatModels: async () => { await worker; return { models, model, accountListed: true }; },
 			listAgentModels: vi.fn(async () => ({ models, unavailableModels }))
 				.mockResolvedValueOnce({ models, unavailableModels: unavailableModels.slice(0, 1) }),
@@ -594,7 +733,9 @@ describe("a shared session's owner-set settings", () => {
 		});
 		await open(client);
 		await settle();
-		act(() => streams.onLive?.(live({ canConfigure: true })));
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: models[0].id } })));
+		expect(chat.settings.model).toBe(model);
+		expect(chat.useSessionSettings).toBe(true);
 		const rows = () => turnSettingsRows(chat.snapshot!, chat.models, []);
 		for (const stage of ["waking", "ready"]) {
 			if (stage === "ready") {
@@ -609,6 +750,8 @@ describe("a shared session's owner-set settings", () => {
 			expect(effort?.value, stage).toBe("High");
 			expect(effort?.choices.map((choice) => choice.value).sort(), stage).toEqual(models.map((item) => item.id));
 			expect(chat.session?.currentModel).toBe(model);
+			await expect(chat.shareModelForResume()).rejects.toThrow(/choose another model/i);
+			expect(client.setSessionChatSettings).not.toHaveBeenCalled();
 			await act(async () => { await chat.send(stage); });
 			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage });
 		}
@@ -617,8 +760,28 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settings).toMatchObject({ model, approvalMode: "auto" });
 		expect(rows().find((row) => row.id === "model")?.value).toBe("Gemini 4 Hydrogen");
 		await expect(chat.chooseSettings({ model: "gemini-4-neon-low" })).rejects.toThrow(reason);
+		let wheel!: ReturnType<typeof useChatModelWheel>;
+		function Picker() {
+			wheel = useChatModelWheel({ snapshot: chat.snapshot!, models: chat.models, options: [], onSettings: chat.chooseSettings, onOption: async () => [] });
+			return null;
+		}
+		let picker!: ReactTestRenderer;
+		act(() => { picker = create(<Picker />); });
+		try {
+			expect(wheel.chosenModel).toBe(models[0].id);
+			await act(async () => wheel.choose("agy", models[0].id));
+			expect(chat.settings.model).toBe(models[0].id);
+			expect(chat.resumeModel).toBe(models[0].displayName);
+			expect(chat.useSessionSettings).toBe(false);
+			await act(async () => chat.shareModelForResume());
+			expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", expect.objectContaining({ model: models[0].id }));
+		} finally {
+			act(() => picker.unmount());
+		}
 		await act(async () => { await chat.chooseSettings({ model: models[1].id }); });
 		expect(rows().find((row) => row.id === "variant-effort")?.value).toBe("Low");
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", expect.objectContaining({ model: models[1].id }));
 	});
 
 	it("names no AGY model from the release list's default until the account's list answers", async () => {
@@ -931,6 +1094,102 @@ describe("a shared session's owner-set settings", () => {
 		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+		expect(chat.settingsShareError).toBeUndefined();
+	});
+
+	it("does not restore saved approval and plan mode over a newer shared policy on Resume", async () => {
+		storage.getItem = async () => JSON.stringify({ model: "sonnet", approvalMode: "auto", plan: true });
+		const client = withSettings();
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "sonnet", mode: "standard", approvalMode: "default" } })));
+		await chat.shareModelForResume();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "another-device", mode: "standard", approvalMode: "default" } })));
+		await expect(chat.shareModelForResume()).rejects.toThrow(/shared model changed/i);
+		expect(chat.snapshot?.modelNeedsConfirmation).toBe(true);
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ during: "no live update" },
+		{ during: "a viewer joining", update: { viewers: [{ userId: "guest", name: "Guest", role: "viewer" }], chatSettings: { model: "original", mode: "standard" } } },
+		{ during: "an approval change on the original model", update: { chatSettings: { model: "original", mode: "standard", approvalMode: "accept-edits" } } },
+		{ during: "a newer shared approval", update: { chatSettings: { model: "local", mode: "read-only", approvalMode: "accept-edits" } } },
+	])("waits for a successful Plan save without overwriting policy on Resume with $during", async ({ update }) => {
+		const client = Object.assign(withSettings(), { listChatModels: async () => ({ models: [], modes: ["plan"] }) });
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "claude-code", currentModel: "original",
+			agentUsageLimit: { turnId: "t9", heldAt: "first", autoResume: false } } });
+		const save = Promise.withResolvers<object>();
+		client.setSessionChatSettings.mockReturnValueOnce(save.promise);
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original", mode: "standard" } })));
+		expect(chat.planAvailable).toBe(true);
+		await act(async () => chat.chooseSettings({ model: "local", plan: true }));
+		expect(chat.resumeModel).toBe("local");
+		const resumed = vi.fn();
+		const waiting = chat.shareModelForResume().then(resumed);
+		await act(async () => { await Promise.resolve(); });
+		expect(resumed).not.toHaveBeenCalled();
+		if (update) act(() => streams.onLive?.(live({ canConfigure: true, ...update })));
+		await act(async () => { save.resolve({ chatSettings: { model: "local", mode: "read-only" } }); await waiting; });
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", { model: "local", mode: "read-only" });
+		expect(chat.settings.approvalMode).toBe(update?.chatSettings.approvalMode);
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a failed Plan change pending when Resume saved only the model", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("offline"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		await act(async () => chat.chooseSettings({ model: "local", plan: true }));
+		await act(async () => chat.shareModelForResume());
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "local" });
+		expect(chat.settingsShareError).toBe("offline");
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "local", mode: "read-only" });
+		expect(chat.settingsShareError).toBeUndefined();
+	});
+
+	it("cancels the failed share's retry once Resume saves the same model", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("offline"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "original" } })));
+		await act(async () => chat.chooseSettings({ model: "local" }));
+		expect(chat.settingsShareError).toBe("offline");
+		await act(async () => chat.shareModelForResume());
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "another-device" } })));
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
+		expect(chat.settingsShareError).toBeUndefined();
+	});
+
+	it("cannot retry an old model after choosing another while live permissions reconnect", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockImplementation(async (_org, _session, { model }) => {
+			if (model === "early") throw new Error("offline");
+			return {};
+		});
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		const owner = live({ canConfigure: true, chatSettings: { model: "original" } });
+		act(() => streams.onLive?.(owner));
+		await act(async () => chat.chooseSettings({ model: "early" }));
+		expect(chat.settingsShareError).toBe("offline");
+		act(() => streams.onLive?.(undefined));
+		await act(async () => chat.chooseSettings({ model: "latest" }));
+		await act(async () => { streams.onLive?.(owner); });
+		await act(async () => chat.shareModelForResume());
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS); });
+		expect(client.setSessionChatSettings.mock.calls.map(([, , settings]) => settings.model)).toEqual(["early", "latest"]);
 		expect(chat.settingsShareError).toBeUndefined();
 	});
 
@@ -1602,6 +1861,24 @@ describe("the owner's permission mode across devices", () => {
 		expect(client.sentMode()).toBe("accept-edits");
 	});
 
+	it("resumes a held turn on Cloud's model after changing only approval on this phone", async () => {
+		keep({ model: "phone", approvalMode: "auto", plan: true });
+		const client = owner();
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, currentModel: "shared",
+			agentUsageLimit: { turnId: "t9", heldAt: "first", autoResume: false } } });
+		await start(client);
+		await show(live({ model: "shared", mode: "standard" }));
+		await chat.shareModelForResume();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		await act(async () => chat.chooseSettings({ ...chat.settings, approvalMode: "accept-edits" }));
+		await settle();
+		expect(chat.resumeModel).toBeUndefined();
+		await act(async () => chat.shareModelForResume());
+		expect(client.setSessionChatSettings).toHaveBeenCalledExactlyOnceWith("org", "s1", {
+			model: "shared", mode: "standard", approvalMode: "accept-edits",
+		});
+	});
+
 	it("keeps a model just saved when the mode is changed before Cloud's settings are read again", async () => {
 		keep();
 		const client = owner();
@@ -1882,5 +2159,139 @@ describe("queued messages", () => {
 		await act(async () => { await chat.cancelQueuedTurn("later"); });
 		expect(queuedIds()).toEqual([]);
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
+	});
+});
+
+describe("worker model capabilities", () => {
+	function worker(model = "sonnet", held = true) {
+		let epoch = 1;
+		const stored = { model, reasoningEffort: "high", plan: true };
+		storage.getItem = async (key) => key.endsWith(".claude-code") ? JSON.stringify(stored) : null;
+		const catalog = (id: string, efforts?: string[]) => ({ models: [{ id, displayName: id, default: true, efforts, defaultEffort: efforts?.[0] }], modes: ["plan"] });
+		const old = catalog("sonnet", ["low", "high"]);
+		const client = Object.assign(cloud(), {
+			getSession: async () => ({ session: { ...SESSION, harness: "claude-code", currentModel: model, workerEpoch: epoch,
+				agentUsageLimit: held ? { turnId: "t9", heldAt: "first", autoResume: false } : undefined } }),
+			listChatModels: vi.fn(async () => old), listAgentModels: async () => old,
+			sendMessage: vi.fn(async (_org: string, _id: string, _input: object) => ({})),
+			setSessionChatSettings: vi.fn(async (_org: string, _id: string, _settings: object) => ({})),
+			resumeAgentUsageLimit: vi.fn(async () => ({})),
+		});
+		const frame = (effort = "high") => streams.onLive?.({
+			type: "session.live", viewers: [], composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false,
+			you: "u", canConfigure: true, chatSettings: held ? { model, reasoningEffort: effort, mode: "read-only", approvalMode: "default" } : {},
+		});
+		let recovery: ReturnType<typeof useCloudTurnRecovery>;
+		function Reader() {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active: true });
+			recovery = useCloudTurnRecovery({ client, orgId: "org", sessionId: "s1", limitedTurnId: "t9", heldAt: "first",
+				harness: "claude-code", workerEpoch: chat.session?.workerEpoch, switching: false, shareModel: chat.shareModelForResume, refresh: async () => {}, start: async () => {} });
+			return null;
+		}
+		return {
+			client, catalog, frame, resume: () => recovery!.resume!("t9"),
+			start: async () => { await act(async () => { renderer = create(<Reader />); }); await settle(); },
+			restart: async (next = 2) => { epoch = next; await act(async () => { await chat.refresh(); }); },
+		};
+	}
+
+	it.each(["same", "alias", "removed", "unknown"])("rechecks saved effort for Send, Plan and Resume (%s)", async (kind) => {
+		const model = kind === "alias" ? "sonnet[1m]" : "sonnet";
+		const { client, start, frame, catalog, restart, resume } = worker(model);
+		await start();
+		await act(async () => frame());
+		client.listChatModels.mockResolvedValue(catalog(kind === "removed" ? "opus" : "sonnet", kind === "unknown" ? undefined : ["low"]));
+		await restart();
+		if (kind === "unknown") {
+			await act(async () => { await chat.send("hello"); await resume(); });
+			expect(client.sendMessage.mock.calls[0][2]).toMatchObject({ model, reasoningEffort: "high", mode: "read-only" });
+			expect(client.resumeAgentUsageLimit).toHaveBeenCalledOnce();
+			return;
+		}
+		await act(async () => {
+			await expect(chat.send("hello")).rejects.toThrow(/model|effort/i);
+			await expect(resume()).rejects.toThrow(/model|effort/i);
+			await expect(chat.chooseSettings({ ...chat.settings, plan: false })).rejects.toThrow(/model|effort/i);
+		});
+		expect(chat.settings).toMatchObject({ model, reasoningEffort: "high", plan: true });
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		const next = kind === "removed" ? "opus" : model;
+		await act(async () => chat.chooseSettings({ ...chat.settings, model: next, reasoningEffort: "low" }));
+		await act(async () => { await chat.send("again"); await resume(); });
+		expect(client.sendMessage.mock.calls[0][2]).toMatchObject({ model: next, reasoningEffort: "low", mode: "read-only" });
+		expect(client.setSessionChatSettings.mock.calls[0][2]).toMatchObject({ model: next, reasoningEffort: "low", mode: "read-only" });
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledOnce();
+	});
+
+	it("keeps a plain restore on the live Low setting without publishing the saved High", async () => {
+		const { start, client, catalog, resume, frame } = worker();
+		client.listChatModels.mockResolvedValue(catalog("sonnet", ["low"]));
+		await start();
+		await act(async () => frame("low"));
+		await act(async () => { await resume(); });
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		expect(client.resumeAgentUsageLimit).toHaveBeenCalledOnce();
+		expect(chat.settings.reasoningEffort).toBe("high");
+	});
+
+	it("never seeds an empty session with an incompatible preference", async () => {
+		const { start, client, catalog, frame } = worker("sonnet", false);
+		client.listChatModels.mockResolvedValue(catalog("sonnet", ["low"]));
+		await start();
+		await act(async () => frame());
+		expect(client.setSessionChatSettings).not.toHaveBeenCalled();
+		expect(chat.settings.reasoningEffort).toBe("high");
+	});
+
+	it.each(["restart", "account"])("drops a queued save and Resume across a %s", async (change) => {
+		const { start, client, catalog, restart, resume, frame } = worker();
+		await start();
+		await act(async () => frame("low"));
+		const gate = Promise.withResolvers<object>();
+		client.setSessionChatSettings.mockReturnValueOnce(gate.promise);
+		await act(async () => chat.chooseSettings({ model: "sonnet", reasoningEffort: "low", plan: true }));
+		await act(async () => chat.chooseSettings({ model: "sonnet", reasoningEffort: "high", plan: true }));
+		let result!: Promise<unknown>;
+		act(() => { result = resume().catch((error: unknown) => error); });
+		if (change === "restart") {
+			client.listChatModels.mockResolvedValue(catalog("sonnet", ["low"]));
+			await restart();
+		} else forgetCloudAccountCaches();
+		await act(async () => { gate.resolve({}); await result; });
+		expect(client.setSessionChatSettings).toHaveBeenCalledOnce();
+		expect(client.resumeAgentUsageLimit).not.toHaveBeenCalled();
+	});
+
+	it("drops Send waiting for permissions across worker A → B → A", async () => {
+		const { start, client, restart, frame } = worker();
+		storage.getItem = async (key) => key.endsWith(".claude-code") ? JSON.stringify({ model: "sonnet", reasoningEffort: "high" }) : null;
+		await start();
+		vi.useFakeTimers();
+		let sent!: Promise<unknown>;
+		act(() => { sent = chat.send("waiting").catch((error: unknown) => error); });
+		await restart(2);
+		await restart(1);
+		await act(async () => { frame(); await vi.advanceTimersByTimeAsync(CLOUD_SETTINGS_WAIT_MS); });
+		expect(await sent).toBeInstanceOf(Error);
+		expect(client.sendMessage).not.toHaveBeenCalled();
+		await act(async () => { await chat.send("retry"); });
+		expect(client.sendMessage.mock.calls[0][2]).toMatchObject({ text: "retry", reasoningEffort: "high" });
+	});
+
+	it("holds a saved pick through delayed and failed replacement discovery and recovers", async () => {
+		const { start, client, catalog, restart, frame } = worker();
+		await start();
+		await act(async () => frame());
+		const delayed = Promise.withResolvers<ReturnType<typeof catalog>>();
+		client.listChatModels.mockReturnValueOnce(delayed.promise);
+		await restart();
+		await act(async () => { await expect(chat.send("waiting")).rejects.toThrow(); });
+		await act(async () => delayed.reject(new Error("offline")));
+		await act(async () => { await expect(chat.send("failed")).rejects.toThrow(); });
+		expect(client.listChatModels).toHaveBeenCalledTimes(3);
+		await act(async () => { await chat.send("back"); });
+		expect(client.sendMessage).toHaveBeenCalledOnce();
 	});
 });

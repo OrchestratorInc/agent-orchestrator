@@ -1,3 +1,4 @@
+import { rejectsEffort } from "../modelSelection";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FastToggle } from "../effort-slider";
@@ -73,9 +74,12 @@ export function useChatEffort({ snapshot, models, options, disabled, onSettings,
 	// on the slider. With it in effect, or no level reported, the fallback is
 	// shown checked; nothing is saved until a level is picked.
 	const saved = row?.choices.find((choice) => choice.selected)?.value;
-	const choices = useMemo<EffortChoice[]>(() => withFallbackEffort(row?.choices
-		.filter((choice) => !followsAgentLabel(choice.label))
-		.map((choice) => ({ value: choice.value, label: choice.label, selected: choice.selected })) ?? []), [row]);
+	const choices = useMemo<EffortChoice[]>(() => {
+		const levels = row?.choices.filter((choice) => !followsAgentLabel(choice.label))
+			.map(({ value, label, selected }) => ({ value, label, selected })) ?? [];
+		if (row?.target.kind === "settings" && rejectsEffort(levels.map((level) => level.value), snapshot.settings.reasoningEffort)) return levels;
+		return withFallbackEffort(levels);
+	}, [row, snapshot.settings.reasoningEffort]);
 	// Whether the slider is open, and the level being picked, live in the
 	// switch, not in the composer's state: the gauge and the slider host
 	// subscribe to it themselves.

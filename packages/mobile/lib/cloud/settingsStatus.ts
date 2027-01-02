@@ -1,6 +1,22 @@
 import type { SettingsTone } from "../SettingsForm.types";
-import { agentConnectionState, CLOUD_AGENT_LABELS, CLOUD_AGENTS } from "./agents";
+import { type AgentConnectionState, agentConnectionState, CLOUD_AGENT_LABELS, CLOUD_AGENTS } from "./agents";
 import type { CloudState } from "./CloudProvider";
+
+/** The saved credential's state, as the page's first row says it. */
+export function describeAgentStatus(state: AgentConnectionState | null, error: string | null): { value: string; tone: SettingsTone; note?: string } {
+	switch (state) {
+		case "connected":
+			return { value: "Connected", tone: "good" };
+		case "invalid":
+			return { value: "Sign in again", tone: "bad", note: "The saved credential stopped working. Connect it again below." };
+		case "pending":
+			return { value: "Checking…", tone: "default", note: "Orchestrator Cloud is checking the saved credential with the provider." };
+		case "none":
+			return { value: "Not connected", tone: "default" };
+		default:
+			return error ? { value: "Couldn't check", tone: "bad" } : { value: "Checking…", tone: "default" };
+	}
+}
 
 /**
  * Orchestrator Cloud's line in Settings' machine list, said the way a paired

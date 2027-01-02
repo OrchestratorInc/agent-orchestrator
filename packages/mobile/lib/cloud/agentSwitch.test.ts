@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { SessionInterfaceTransition } from "../chat/api";
 import type { ConversationSnapshot } from "../chat/types";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
+import { rankAgents } from "../agentPicker";
+import { cloudAgentCatalog } from "./spawnSource";
 import { cloudConversationSnapshot } from "./conversation";
 import { cloudTransitionInput } from "./interfaceTransition";
 import type { CloudClientEvent, CloudProviderConnection, CloudSession } from "./types";
@@ -21,6 +23,15 @@ const snapshot = (items: ConversationSnapshot["items"] = []): ConversationSnapsh
 });
 
 describe("cloud agent switch targets", () => {
+	it("offers a validated default API key for both new tasks and switches", () => {
+		const key = { ...connected("codex"), config: { credentialType: "api_key" } };
+		const connections = [key, { ...key, provider: "cursor", validationState: "pending" }, { ...key, provider: "opencode", validationState: "invalid" }];
+		const offered = connections.map((item) => item.provider);
+		const agents = rankAgents(cloudAgentCatalog(connections, offered));
+		expect(agents.filter((agent) => agent.selectable).map((agent) => agent.id)).toEqual(["codex"]);
+		expect(cloudAgentSwitchTargets({ switchable: offered, chatHarnesses: offered, connections, current: "claude-code" })).toEqual([{ id: "codex", label: "Codex" }]);
+	});
+
 	it("offers the switchable agents that run in Chat and are signed in, never the running one", () => {
 		expect(cloudAgentSwitchTargets({
 			switchable: ["claude-code", "codex", "cursor", "opencode", "codex"],
@@ -75,8 +86,13 @@ describe("a running cloud agent switch", () => {
 	// message sent then carried the old agent's model and effort to the new one.
 	it("holds a started switch until the session reads as the new agent, or the switch ends without it", () => {
 		expect(agentSwitchSettled("codex", "claude-code", undefined)).toBe(false);
+		expect(agentSwitchSettled("codex", "claude-code", undefined, true)).toBe(true);
+		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "completed" }), true)).toBe(false);
+		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "cancelled" }))).toBe(true);
 		expect(agentSwitchSettled("codex", "claude-code", transition())).toBe(false);
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "completed" }))).toBe(false);
+		expect(agentSwitchSettled("codex", "opencode", transition({ phase: "completed", targetHarness: "opencode" }))).toBe(true);
+		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "completed", targetHarness: "opencode" }))).toBe(false);
 		expect(agentSwitchSettled("codex", "codex", undefined)).toBe(true);
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed" }))).toBe(true);
 		expect(agentSwitchSettled("codex", "claude-code", transition({ phase: "failed", targetHarness: "opencode" }))).toBe(false);

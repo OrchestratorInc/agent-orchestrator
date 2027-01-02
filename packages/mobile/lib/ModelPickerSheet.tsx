@@ -10,6 +10,7 @@ import { haptics } from "./haptics";
 import { ComposerSearchField } from "./chat/ComposerSearchField";
 import { NativePickerList, type PickerOption } from "./NativePickerList";
 import { LoadingState } from "./LoadingState";
+import { normalizeModelSearch } from "./normalizeModelSearch";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { SheetHeader } from "./ui";
@@ -17,10 +18,6 @@ import { modelFamilies } from "./modelAvailability";
 import { listsModelVariants } from "../../shared/models/model-variants";
 import { space, type } from "./tokens";
 import { InlineHost } from "./native-host";
-
-function normalizeModelSearch(text: string): string {
-	return text.trim().normalize("NFC").toLowerCase();
-}
 
 export function ModelPickerSheet({ catalog, selected, loading, refreshing, error, onClose, onSelect, onRefresh }: {
 	catalog?: AgentModelCatalog;

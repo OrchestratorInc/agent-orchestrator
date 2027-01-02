@@ -12,6 +12,12 @@ const actions = (over: Partial<CloudSessionMenuState> = {}) =>
 	cloudSessionMenuGroups(state(over)).map((group) => [group.title, group.items.map((item) => item.action)]);
 
 describe("cloudSessionMenuGroups", () => {
+	it.each(["chat", "tui"] as const)("holds the switch to %s without claiming it is underway during an account move", (to) => {
+		const menu = cloudSessionMenuGroups(state({ interfaceSwitch: { to, switching: true, locked: true } }));
+		const item = menu.flatMap((group) => group.items).find((row) => row.action === `switch_${to}`);
+		expect(item).toMatchObject({ label: to === "chat" ? "Switch to Chat" : "Switch to Terminal UI", disabled: true });
+	});
+
 	it("offers the person's own session its shell, browser, pin, switch and Archive", () => {
 		expect(actions({ interfaceSwitch: { to: "tui", switching: false } })).toEqual([
 			["Open", ["shell", "browser"]],

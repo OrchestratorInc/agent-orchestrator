@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { forgetCloudAccountCaches } from "../cloud/accountCaches";
+import { useCloudAgentSwitchMenu } from "../cloud/useCloudAgentSwitchMenu";
+import type { CloudChatModels } from "../cloud/types";
 import type { ServerConfig } from "../config";
 
 const fixture = vi.hoisted(() => ({
@@ -47,6 +50,7 @@ beforeEach(() => {
 afterEach(() => {
 	act(() => renderer?.unmount());
 	renderer = undefined;
+	forgetCloudAccountCaches();
 	vi.unstubAllGlobals();
 });
 
@@ -228,4 +232,50 @@ it("builds each agent's full model list for the model picker beside the menu's",
 	await act(async () => { renderer = create(<Harness />); });
 	expect(menu?.models.codex?.models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
 	expect(menu?.allModels?.codex?.().models.map((model) => model.label)).toEqual(["GPT-6-Sol"]);
+});
+
+it("drops a machine's models and Fast choices together, including when the next machine fails", async () => {
+	const old = { ...config, hostId: "old" };
+	const next = { ...config, hostId: "new" };
+	const failed = Promise.withResolvers<never>();
+	fixture.getAgentModels.mockImplementation(async (cfg, id) => cfg === old
+		? { models: [{ id, label: "Local", supportsFast: true }] }
+		: failed.promise);
+	const seen: (AgentSwitchMenu | undefined)[] = [];
+	function Local({ cfg }: { cfg: ServerConfig }) {
+		menu = useOpenMenu({ cfg, current: "claude-code", enabled: true });
+		seen.push(menu);
+		return null;
+	}
+	await act(async () => { renderer = create(<Local cfg={old} />); });
+	expect(menu?.fast?.codex.models).toEqual(["codex"]);
+	seen.length = 0;
+	await act(async () => { renderer!.update(<Local cfg={next} />); });
+	expect(seen.every((entry) => !entry?.models.codex && !entry?.allModels?.codex && !entry?.fast?.codex)).toBe(true);
+	await act(async () => failed.reject(new Error("offline")));
+	expect(menu?.models.codex.total).toBe(0);
+	expect(menu?.allModels?.codex?.().total ?? 0).toBe(0);
+	expect(menu?.fast?.codex?.models ?? []).toEqual([]);
+});
+
+it("isolates cloud models across organizations, account changes and late responses", async () => {
+	const catalog = (id: string) => ({ models: [{ id, displayName: id, default: false }] });
+	const late = Promise.withResolvers<CloudChatModels>();
+	const current = Promise.withResolvers<CloudChatModels>();
+	const client = { listAgentModels: vi.fn().mockResolvedValueOnce(catalog("one")).mockReturnValueOnce(late.promise).mockReturnValueOnce(current.promise) };
+	const agents = [{ id: "codex", label: "Codex" }];
+	function Cloud({ orgId }: { orgId: string }) {
+		menu = useCloudAgentSwitchMenu({ client, orgId, agents });
+		return null;
+	}
+	await act(async () => { renderer = create(<Cloud orgId="a" />); });
+	expect(menu?.models.codex.models[0].id).toBe("one");
+	await act(async () => { renderer!.update(<Cloud orgId="b" />); });
+	expect(menu?.allModels?.codex).toBeUndefined();
+	forgetCloudAccountCaches();
+	await act(async () => { renderer!.update(<Cloud orgId="b" />); });
+	await act(async () => current.resolve(catalog("three")));
+	await act(async () => late.resolve(catalog("two")));
+	expect(menu?.models.codex.models[0].id).toBe("three");
+	expect(menu?.allModels?.codex?.().models[0].id).toBe("three");
 });

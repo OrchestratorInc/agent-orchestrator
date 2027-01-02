@@ -50,6 +50,7 @@ export type ConversationMenuState = {
 	switchingToTerminal?: boolean;
 	/** A switch back to Chat is starting or under way (a cloud Terminal UI session). */
 	switchingToChat?: boolean;
+	switchLocked?: boolean;
 	/** Something the agent produced is ready to preview. */
 	previewReady?: boolean;
 	/** The simulator or emulator this session holds, when it holds one. */
@@ -127,7 +128,7 @@ export function conversationMenuItem(action: ConversationMenuAction, state: Conv
 			action,
 			label: state.switchingToTerminal ? "Switching to Terminal UI…" : "Switch to Terminal UI",
 			subtitle: "Same session, worktree and conversation",
-			disabled: state.switchingToTerminal,
+			disabled: state.switchLocked || state.switchingToTerminal,
 			icon: { ios: "terminal", android: "terminal" },
 		};
 		case "delete": return { action, label: "Archive", subtitle: ARCHIVE_SESSION_HINT, destructive: true, icon: { ios: "archivebox", android: "archive" } };
@@ -139,7 +140,7 @@ export function conversationMenuItem(action: ConversationMenuAction, state: Conv
 			action,
 			label: state.switchingToChat ? "Switching to Chat…" : "Switch to Chat",
 			subtitle: "Same session, worktree and conversation",
-			disabled: state.switchingToChat,
+			disabled: state.switchLocked || state.switchingToChat,
 			icon: { ios: "bubble.left", android: "chat_bubble" },
 		};
 	}

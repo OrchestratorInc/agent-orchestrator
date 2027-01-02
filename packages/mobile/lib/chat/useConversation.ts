@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { checkModelSelection } from "../modelSelection";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
@@ -261,6 +262,7 @@ export function useMobileConversation(
 	machine: string,
 	sessionId: string,
 	options?: {
+		accountMoveId?: string;
 		reviewId?: string;
 		eventSessionId?: string;
 		boardReplyAt?: string | null;
@@ -285,6 +287,7 @@ export function useMobileConversation(
 ): MobileConversation {
 	const scope = options?.reviewId ? `review:${options.reviewId}` : sessionId;
 	const cacheKey = machine ? conversationPageCacheKey(machine, scope) : "";
+	const catalogKey = options?.accountMoveId ? JSON.stringify([cacheKey, options.accountMoveId]) : cacheKey;
 	const pendingKey = machine ? pendingSendKey(machine, scope) : "";
 	// A connection to some other machine (mid-switch) must not answer for this one.
 	const cfg = verified && machineIdentity(verified) === machine ? verified : null;
@@ -366,7 +369,7 @@ export function useMobileConversation(
 	const [unavailable, setUnavailable] = useState<{ code?: string; message: string }>();
 	// The remembered catalog of the agent this chat last ran, never another's: a
 	// chat that switched agents keeps the outgoing agent's catalog remembered.
-	const [initialCatalog] = useState(() => rememberedTurnOptions(cacheKey, initialState.pages.length ? mergeConversationPages(initialState.pages)?.harness : undefined));
+	const [initialCatalog] = useState(() => rememberedTurnOptions(catalogKey, initialState.pages.length ? mergeConversationPages(initialState.pages)?.harness : undefined));
 	const [models, setModels] = useState<ChatModel[]>(() => initialCatalog?.models ?? []);
 	const [configOptions, setConfigOptions] = useState<ChatConfigOption[]>(() => initialCatalog?.configOptions ?? []);
 	// The agent the models and options were read for: see `skills` below.
@@ -461,17 +464,23 @@ export function useMobileConversation(
 	// the outgoing agent's list would otherwise still be here, and the screen
 	// would remember it for the new agent (rememberedSkills).
 	const skills = reportedSkills.harness === snapshotHarness ? reportedSkills.skills : NO_SKILLS;
-	const catalogCurrent = catalogHarness === undefined || catalogHarness === snapshotHarness;
+	const catalogCurrent = (catalogHarness === undefined || catalogHarness === snapshotHarness) && (!harnessShown.current || harnessShown.current.cacheKey === catalogKey);
 	useEffect(() => {
 		if (!snapshotHarness) return;
 		const previous = harnessShown.current;
-		harnessShown.current = { cacheKey, harness: snapshotHarness };
-		if (previous?.cacheKey !== cacheKey) {
+		harnessShown.current = { cacheKey: catalogKey, harness: snapshotHarness };
+		if (previous && previous.cacheKey !== catalogKey) {
+			turnOptionsRequest.current++;
+			turnOptionsLoaded.current = false;
+			setModels([]);
+			setConfigOptions([]);
+		}
+		if (previous?.cacheKey !== catalogKey) {
 			// The first snapshot names the agent: a remembered catalog shown before
 			// it (no cached snapshot to check against) must be that agent's.
 			if (!turnOptionsLoaded.current) {
 				setCatalogHarness(snapshotHarness);
-				if (!rememberedTurnOptions(cacheKey, snapshotHarness)) {
+				if (!rememberedTurnOptions(catalogKey, snapshotHarness)) {
 					setModels([]);
 					setConfigOptions([]);
 				}
@@ -481,14 +490,14 @@ export function useMobileConversation(
 		if (previous.harness === snapshotHarness) return;
 		turnOptionsRequest.current++;
 		turnOptionsLoaded.current = false;
-		turnOptionsCache.delete(cacheKey);
+		turnOptionsCache.delete(catalogKey);
 		setCatalogHarness(snapshotHarness);
 		setModels([]);
 		setConfigOptions([]);
 		// Its "/" list too, which the New task page reuses (rememberedSkills).
 		skillsCache.delete(cacheKey);
 		setReportedSkills({ skills: NO_SKILLS });
-	}, [cacheKey, snapshotHarness]);
+	}, [cacheKey, catalogKey, snapshotHarness]);
 
 	// Puts `next` on screen in place of `old` (the newest pages): only the reply
 	// whose streaming text grew, when that is all that changed, else the pages.
@@ -741,15 +750,15 @@ export function useMobileConversation(
 		if (!cfg || unavailable || !hasConversation) return { models, configOptions };
 		if (options?.ifMissing) {
 			await turnOptionsInFlight.current?.catch(() => {});
-			if (turnOptionsLoaded.current) return rememberedTurnOptions(cacheKey, harnessRef.current) ?? { models, configOptions };
+			if (turnOptionsLoaded.current) return rememberedTurnOptions(catalogKey, harnessRef.current) ?? { models, configOptions };
 		}
 		const request = ++turnOptionsRequest.current;
 		// The agent this load is for: its answer is applied and remembered for it alone.
 		const harness = harnessRef.current;
-		if (options?.refresh) turnOptionsCache.delete(cacheKey);
+		if (options?.refresh) turnOptionsCache.delete(catalogKey);
 		// An empty catalog is usually a provider that is not up yet: it is not
 		// cached, so the next load asks again, and what it offered before stays.
-		const loading = turnOptionsCache.load(cacheKey, async () => {
+		const loading = turnOptionsCache.load(catalogKey, async () => {
 			return loadTurnOptionCatalog({
 				loadModels: () => getConversationModels(cfg, sessionId),
 				loadConfigOptions: () => getConversationConfigOptions(cfg, sessionId),
@@ -768,17 +777,17 @@ export function useMobileConversation(
 		const empty = isEmptyTurnOptionCatalog(catalog);
 		// Only the same agent's: after an agent switch the outgoing agent's
 		// models would be wrong, so an empty catalog then shows empty.
-		const shown = empty ? rememberedTurnOptions(cacheKey, harness) ?? catalog : catalog;
+		const shown = empty ? rememberedTurnOptions(catalogKey, harness) ?? catalog : catalog;
 		if (request !== turnOptionsRequest.current || harnessRef.current !== harness) return shown;
 		turnOptionsLoaded.current = !empty;
-		if (!empty) rememberTurnOptions(cacheKey, catalog, harness);
+		if (!empty) rememberTurnOptions(catalogKey, catalog, harness);
 		if (mounted.current) {
 			setCatalogHarness(harness);
 			setModels(shown.models);
 			setConfigOptions(shown.configOptions);
 		}
 		return shown;
-	}, [cacheKey, cfg, configOptions, hasConversation, models, sessionId, unavailable]);
+	}, [catalogKey, cfg, configOptions, hasConversation, models, sessionId, unavailable]);
 
 	const loadSkills = useCallback(async () => {
 		if (!cfg || unavailable || !hasConversation) return skills;
@@ -1384,9 +1393,21 @@ export function useMobileConversation(
 			runAction("edit", () => trackMessageSent("chat", () => withConnection((c) => editConversationMessage(c, sessionId, turnId, text, clientMessageId))), true, false),
 		[withConnection, runAction, sessionId],
 	);
+	const binding = useMemo(() => ({ catalogKey, harness: snapshotHarness }), [catalogKey, snapshotHarness]);
+	const catalog = useRef({ binding, models });
+	useLayoutEffect(() => {
+		catalog.current = { binding, models: catalogCurrent ? models : NO_MODELS };
+	}, [binding, catalogCurrent, models]);
 	const chooseSettings = useCallback(
-		(settings: TurnSettings) => runAction("settings", () => whileSaving(settingsWrites.current, () => withConnection((c) => setConversationSettings(c, sessionId, settings)))),
-		[withConnection, runAction, sessionId],
+		(settings: TurnSettings) => runAction("settings", () => whileSaving(settingsWrites.current, () => withConnection((c) => {
+			const current = catalog.current;
+			if (current.binding !== binding || turnOptionsInFlight.current || (options?.accountMoveId && !turnOptionsLoaded.current && (settings.model || settings.reasoningEffort))) {
+				throw new Error("Model settings are changing. Check the selection and try again.");
+			}
+			checkModelSelection(binding.harness, current.models, settings.model, settings.reasoningEffort);
+			return setConversationSettings(c, sessionId, settings);
+		}))),
+		[binding, options?.accountMoveId, withConnection, runAction, sessionId],
 	);
 	const setConfigOption = useCallback(
 		(optionId: string, value: { value: string } | { enabled: boolean }) =>
@@ -1395,10 +1416,10 @@ export function useMobileConversation(
 				const options = await whileSaving(settingsWrites.current, () => withConnection((c) => setConversationConfigOption(c, sessionId, optionId, value)));
 				// An agent switch during the request leaves these options the previous
 				// agent's: neither shown nor remembered for the new one.
-				if (harnessRef.current !== harness) return options;
+				if (harnessRef.current !== harness || catalog.current.binding !== binding) return options;
 				// The provider's own post-change catalog, kept for its conversation.
-				turnOptionsCache.set(cacheKey, { models, configOptions: options });
-				rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
+				turnOptionsCache.set(catalogKey, { models, configOptions: options });
+				rememberTurnOptions(catalogKey, { models, configOptions: options }, harness);
 				// The screen moved to another conversation (it stays mounted across
 				// them): these options are not that one's to show.
 				if (cacheKeyRef.current !== cacheKey) return options;
@@ -1409,7 +1430,7 @@ export function useMobileConversation(
 				if (options.length) turnOptionsLoaded.current = true;
 				return options;
 			}),
-		[cacheKey, withConnection, models, runAction, sessionId],
+		[binding, cacheKey, catalogKey, withConnection, models, runAction, sessionId],
 	);
 	const reloadMcp = useCallback(
 		async () => {
@@ -1446,13 +1467,13 @@ export function useMobileConversation(
 			if (harnessRef.current !== harness || cacheKeyRef.current !== cacheKey) return;
 			setCatalogHarness(harness);
 			setConfigOptions((old) => sameJson(old, options) ? old : options);
-			turnOptionsCache.set(cacheKey, { models, configOptions: options });
-			rememberTurnOptions(cacheKey, { models, configOptions: options }, harness);
+			turnOptionsCache.set(catalogKey, { models, configOptions: options });
+			rememberTurnOptions(catalogKey, { models, configOptions: options }, harness);
 		}, () => {}).finally(() => {
 			if (turnOptionsSyncing.current === syncing) turnOptionsSyncing.current = undefined;
 			if (syncing.again && mounted.current) syncTurnSettingsRef.current();
 		});
-	}, [cacheKey, cfg, hasConversation, models, scheduleRefresh, sessionId, unavailable]);
+	}, [cacheKey, catalogKey, cfg, hasConversation, models, scheduleRefresh, sessionId, unavailable]);
 	syncTurnSettingsRef.current = syncTurnSettings;
 
 	return {

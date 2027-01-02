@@ -4,7 +4,7 @@ import { Stack } from "expo-router";
 import { useMemo } from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import { AccountUsageAvatar } from "./AccountUsageAvatar";
-import { accountUsageAccessibilityLabel, agentAccountLabel, oneRowPerLogin, type AgentAccount } from "./agentAccounts";
+import { accountUsageAccessibilityLabel, agentAccountLabel, agentAccountUsable, oneRowPerLogin, type AgentAccount } from "./agentAccounts";
 import { glassCircle } from "./glass";
 import { haptics } from "./haptics";
 import { HEADER_PILL_SIZE, HeaderPillButton, PillHeaderRight } from "./headerPill";
@@ -28,7 +28,7 @@ export function SpawnAccountButton({ account, accounts, onPress }: { account?: A
 	// picked (a restored draft's, since removed) or a default is missing: the
 	// sheet is the only way to replace it. Not for a signed-out default alone,
 	// whose sheet would hold one row that cannot be chosen.
-	const shown = accounts.some((candidate) => candidate.signedIn);
+	const shown = accounts.some(agentAccountUsable);
 	const press = useMemo(() => () => { haptics.tap(); onPress(); }, [onPress]);
 	const pill = useMemo(() => (Platform.OS === "android" && shown ? (
 		<HeaderPillButton label={label} onPress={press} testID="spawn-account">

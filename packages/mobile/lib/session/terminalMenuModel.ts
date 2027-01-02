@@ -12,6 +12,7 @@ export type TerminalMenuState = {
 	checkingChat: boolean;
 	/** A switch to Chat is starting or under way. */
 	switchingToChat: boolean;
+	switchLocked?: boolean;
 	/** Something the agent produced is ready to preview. */
 	previewReady?: boolean;
 	/** The simulator or emulator this session holds, when it holds one. */
@@ -68,14 +69,14 @@ export function terminalMenuSections(state: TerminalMenuState): TerminalMenuSect
 	return sections.filter((section) => section.items.length > 0);
 }
 
-function switchToChatItem({ chatReady, checkingChat, switchingToChat }: TerminalMenuState): TerminalMenuItem {
+function switchToChatItem({ chatReady, checkingChat, switchingToChat, switchLocked }: TerminalMenuState): TerminalMenuItem {
 	return {
 		action: "switch_chat",
 		label: switchingToChat ? "Switching to Chat…" : checkingChat ? "Checking Chat…" : "Switch to Chat",
 		// Still offered before the daemon says yes: choosing it asks again and
 		// explains what is missing.
 		subtitle: chatReady ? undefined : "Not ready yet",
-		disabled: switchingToChat || checkingChat,
+		disabled: switchLocked || switchingToChat || checkingChat,
 		icon: "bubble.left",
 	};
 }

@@ -380,3 +380,57 @@ it("reads the agent's options again when the daemon announces a change", async (
 	await act(async () => {});
 	expect(modeShown()).toBe("dontAsk");
 });
+
+it.each(["same", "removed", "alias", "unknown"])("validates a paired settings replacement without adding effort to Send or Resume (%s)", async (kind) => {
+	const model = kind === "alias" ? "sonnet[1m]" : "sonnet";
+	const saved = { model, reasoningEffort: "high", planMode: true, autoCompactWindow: "50000" };
+	const serve = fixture.request.getMockImplementation()!;
+	fixture.request.mockImplementation(async (cfg, path) => {
+		if (path.endsWith("/config-options") || path.endsWith("/models")) return serve(cfg, path);
+		return { json: async () => ({ controller: "ready", harness: "claude-code", messages: [], settings: saved }) };
+	});
+	await open("replace-" + kind);
+	fixture.models = [{ id: "sonnet", displayName: "Sonnet", efforts: ["high"] }];
+	await act(async () => { await conversation.loadTurnOptions(); });
+	fixture.models = [{ id: kind === "removed" ? "opus" : "sonnet", displayName: "New", efforts: kind === "unknown" ? undefined : ["low"] }];
+	await act(async () => { await conversation.loadTurnOptions({ refresh: true }); });
+	const settings = { ...conversation.snapshot!.settings, approvalMode: "default" as const };
+	const patches = () => fixture.request.mock.calls.filter(([, path]) => path.endsWith("/settings")).map(([, , request]) => JSON.parse(request.body));
+	await act(async () => {
+		const save = conversation.chooseSettings(settings);
+		if (kind === "unknown") await save;
+		else await expect(save).rejects.toThrow(/model|effort/i);
+	});
+	expect(patches()).toEqual(kind === "unknown" ? [{ ...saved, approvalMode: "default" }] : []);
+	if (kind !== "unknown") {
+		await act(async () => { await conversation.chooseSettings({ ...settings, model: kind === "removed" ? "opus" : model, reasoningEffort: "low" }); });
+		expect(patches()[0]).toMatchObject({ reasoningEffort: "low", planMode: true, autoCompactWindow: "50000" });
+	}
+	await act(async () => { await conversation.send("hello", [], [], [], undefined, "test-id"); });
+	await act(async () => { await conversation.retryTurn("t9"); });
+	const posts = fixture.request.mock.calls.filter(([, , request]) => request?.method === "POST");
+	expect(posts.map(([, path]) => path.split("/conversation/")[1])).toEqual(["messages", "turns/t9/retry"]);
+	expect(JSON.parse(posts[0][2].body)).not.toHaveProperty("reasoningEffort");
+	expect(posts[1][2].body).toBeUndefined();
+});
+
+it("drops a previous account's answer and settings callback on a same-harness move", async () => {
+	function Moving({ id }: { id: string }) {
+		conversation = useMobileConversation(config, "qa-host", "same-agent", { accountMoveId: id });
+		return null;
+	}
+	await act(async () => { renderer = create(<Moving id="A" />); });
+	const old = conversation.chooseSettings;
+	const held = holdNextCatalog();
+	let previous!: Promise<unknown>;
+	await act(async () => { previous = conversation.loadTurnOptions(); });
+	await act(async () => renderer!.update(<Moving id="B" />));
+	fixture.models = [{ id: "opus", displayName: "Opus", efforts: ["low"] }];
+	await act(async () => { await conversation.loadTurnOptions(); });
+	await act(async () => { held.answer([modelOption]); await previous; });
+	expect(conversation.models).toEqual(fixture.models);
+	await act(async () => { await expect(old({ model: "opus", reasoningEffort: "high" })).rejects.toThrow(); });
+	expect(paths()).not.toContain("/settings");
+	await act(async () => { await conversation.chooseSettings({ model: "opus", reasoningEffort: "low" }); });
+	expect(paths()).toContain("/settings");
+});

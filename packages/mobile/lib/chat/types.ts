@@ -364,6 +364,7 @@ export type ConversationSnapshot = {
 	/** Absent on older hosts. */
 	batchedDeliveries?: BatchedDelivery[];
 	settings: TurnSettings;
+	modelNeedsConfirmation?: boolean;
 	title?: string;
 	usage?: ConversationUsage;
 	rateLimits?: ConversationRateLimits;

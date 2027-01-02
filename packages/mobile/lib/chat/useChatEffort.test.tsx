@@ -627,3 +627,14 @@ describe("chat effort", () => {
 		expect(effort.fast?.on).toBe(false);
 	});
 });
+
+it.each([true, false])("does not show an unchosen fallback for a rejected pick (cloud %s)", async (cloud) => {
+	const { onSettings } = render({
+		cloud, models: [{ id: "sonnet", displayName: "Sonnet", default: true, efforts: ["low"], defaultEffort: "low" }],
+		snapshot: snapshot({ settings: { model: "sonnet[1m]", reasoningEffort: "high", planMode: true } }),
+	});
+	expect(effort.choices).toEqual([{ value: "low", label: "Low", selected: false }]);
+	expect(onSettings).not.toHaveBeenCalled();
+	await act(async () => { effort.choose("low"); effort.commit(); });
+	expect(onSettings).toHaveBeenCalledWith({ model: "sonnet[1m]", reasoningEffort: "low", planMode: true });
+});

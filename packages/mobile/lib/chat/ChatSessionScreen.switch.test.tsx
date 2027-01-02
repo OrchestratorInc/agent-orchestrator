@@ -61,6 +61,7 @@ const fixtures = vi.hoisted(() => {
 		setWorkerRead: vi.fn(async (..._args: unknown[]) => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
 		link: { unreachable: false, health: "ok" },
+		config: { host: "dev.local" } as { host: string } | null,
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
 		agentAccounts: { accounts: [] as unknown[], current: undefined as string | undefined, reload: vi.fn(async () => undefined) },
@@ -108,7 +109,7 @@ const machineState = vi.hoisted(() => ({ current: null as null | { kind: string;
 vi.mock("./useComposerMachineState", () => ({ useComposerMachineState: (hostId: string | undefined) => { machineState.hostIds.push(hostId); return machineState.current; } }));
 vi.mock("../store", () => {
 	const snapshot = () => ({
-		config: { host: "dev.local" },
+		config: fixtures.config,
 		machine: "machine-1",
 		currentHostId: "host-1",
 		connection: "open",
@@ -242,6 +243,7 @@ beforeEach(() => {
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
 	fixtures.conversation = fixtures.freshConversation();
 	fixtures.link = { unreachable: false, health: "ok" };
+	fixtures.config = { host: "dev.local" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
 	fixtures.boardRows = [];
 	fixtures.presentation = undefined;
@@ -325,6 +327,13 @@ describe("Chat while it switches to Terminal", () => {
 		expect(banner.props).toMatchObject({ title: "Switching to Terminal UI · finishing current work", action: "Cancel" });
 		await act(async () => (banner.props.onPress as () => void)());
 		expect(fixtures.interfaceSwitch.cancel).toHaveBeenCalledTimes(1);
+		expect(composer().props.disabled).toBe(true);
+	});
+
+	it("shows the mode change even when a switch to Terminal names an account", async () => {
+		fixtures.interfaceSwitch.transition = { id: "move", phase: "target_starting", sourceMode: "chat", targetMode: "tui", targetAccountId: "work" };
+		await mount();
+		expect(card().props).toMatchObject({ title: "Switching to Terminal", message: "Resuming the same native conversation in the terminal." });
 		expect(composer().props.disabled).toBe(true);
 	});
 
@@ -499,7 +508,7 @@ describe("Switching the chat's agent", () => {
 // there, as desktop does, instead of retrying on the agent that hit the limit.
 describe("Resume after a usage limit", () => {
 	const menu = { agents: [{ id: "codex", label: "Codex" }], models: {} };
-	const recovery = () => find("TurnRecoveryProvider")[0].props.value as { limitedTurnId?: string; resume(id: string): Promise<void> };
+	const recovery = () => find("TurnRecoveryProvider")[0].props.value as { limitedTurnId?: string; resumeOn?: string; resume(id: string): Promise<void> };
 	const limited = async (send: typeof fixtures.conversation.send) => {
 		fixtures.agentSwitchMenu.mockReturnValue(menu);
 		fixtures.conversation = {
@@ -527,6 +536,7 @@ describe("Resume after a usage limit", () => {
 		const send = vi.fn(async (..._args: unknown[]) => "resume-1");
 		await limited(send);
 		await pickCodex();
+		expect(recovery().resumeOn).toBe("Codex");
 		expect(recovery().limitedTurnId).toBe("turn-1");
 		await act(async () => recovery().resume("turn-1"));
 		expect(send).toHaveBeenCalledTimes(1);
@@ -1043,6 +1053,41 @@ describe("Chat while it switches account", () => {
 		expect(composer().props.accounts).toBeUndefined();
 	});
 
+	it("starts only one move for two taps before the composer locks, then allows a retry", async () => {
+		const answer = Promise.withResolvers<unknown>();
+		fixtures.moveAccount.mockReturnValueOnce(answer.promise);
+		await mount();
+		const choose = composer().props.accounts.onPick;
+		act(() => { choose("w"); choose("w"); });
+		expect(fixtures.moveAccount).toHaveBeenCalledOnce();
+		await act(async () => answer.reject(new Error("refused")));
+		expect(composer().props.disabled).toBe(false);
+		await pick("w");
+		expect(fixtures.moveAccount).toHaveBeenCalledTimes(2);
+	});
+
+	it("ignores a confirmation after the screen has moved to another chat", async () => {
+		working();
+		await mount();
+		await pick("w");
+		await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
+		await answer("Stop and switch now");
+		expect(fixtures.moveAccount).not.toHaveBeenCalled();
+	});
+
+	it("offers a usable key in chat and drops the pick if it becomes unavailable", async () => {
+		const key = { id: "key", provider: "claude", kind: "api_key", name: "Work", signedIn: false, loggedIn: true };
+		fixtures.agentAccounts.accounts = [accounts[0], key];
+		await mount();
+		expect(composer().props.accounts.options[1]).toMatchObject({ title: "Work", disabled: false });
+		await pick("key");
+		expect(fixtures.moveAccount).toHaveBeenCalledWith(expect.anything(), "worker-1", "key", false);
+		fixtures.agentAccounts.accounts = [accounts[0], { ...key, loggedIn: false }];
+		await rerender();
+		await pick("key");
+		expect(fixtures.moveAccount).toHaveBeenCalledOnce();
+	});
+
 	it("moves an idle chat at once and names the account from the tap on", async () => {
 		let settle = () => {};
 		fixtures.moveAccount.mockImplementation(() => new Promise<void>((resolve) => { settle = resolve; }));
@@ -1134,6 +1179,48 @@ describe("Chat while it switches account", () => {
 		await pick("w");
 		expect(question()[0]).toBe("Couldn't switch account");
 		expect(composer().props).toMatchObject({ switchingAccount: undefined, disabled: false });
+	});
+
+	it("keeps a pending account move locked through reconnect and checks the new route", async () => {
+		const reply = Promise.withResolvers<unknown>();
+		fixtures.moveAccount.mockReturnValueOnce(reply.promise);
+		await mount();
+		await pick("w");
+		fixtures.config = null;
+		await rerender();
+		fixtures.config = { host: "other-route.local" };
+		await rerender();
+		expect(composer().props.switchingAccount).toBe("work@example.com");
+		await pick("w");
+		expect(fixtures.moveAccount).toHaveBeenCalledOnce();
+		await act(async () => reply.resolve(move("target_starting")));
+		expect(fixtures.interfaceSwitch.adopt).not.toHaveBeenCalled();
+		expect(fixtures.interfaceSwitch.refresh).toHaveBeenCalledOnce();
+	});
+
+	it("reports a refused move after the same chat reconnects on another route", async () => {
+		const reply = Promise.withResolvers<unknown>();
+		fixtures.moveAccount.mockReturnValueOnce(reply.promise);
+		await mount();
+		await pick("w");
+		fixtures.config = { host: "other-route.local" };
+		await rerender();
+		await act(async () => reply.reject(new Error("Account unavailable")));
+		expect(Alert.alert).toHaveBeenCalledWith("Couldn't switch account", "Account unavailable");
+		expect(composer().props.disabled).toBe(false);
+	});
+
+	it("keeps checking a lost move when its first recheck was superseded", async () => {
+		vi.useFakeTimers();
+		fixtures.moveAccount.mockRejectedValue(new UnreachableError("timeout"));
+		fixtures.interfaceSwitch.refresh.mockResolvedValueOnce({ ok: true, stale: true, status: {} })
+			.mockResolvedValueOnce({ ok: true, status: { transition: move("target_starting") } });
+		await mount();
+		await pick("w");
+		expect(composer().props.switchingAccount).toBe("work@example.com");
+		await act(async () => { await vi.advanceTimersByTimeAsync(MOVE_READ_RETRY_MS); });
+		expect(fixtures.interfaceSwitch.refresh).toHaveBeenCalledTimes(2);
+		expect(Alert.alert).not.toHaveBeenCalled();
 	});
 
 	it("keeps naming the account when a move's answer is lost, until the machine says whether it started", async () => {

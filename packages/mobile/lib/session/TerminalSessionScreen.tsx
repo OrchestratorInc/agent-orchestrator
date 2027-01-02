@@ -60,6 +60,7 @@ import { userFacingError } from "../connectionError";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
 import { isTerminalGoneError, TERMINAL_STATUS_LABEL, terminalErrorCopy, terminalExitedCopy } from "./terminalCopy";
 import { useTerminalMux } from "./useTerminalMux";
+import { switchCopy, switchNotice } from "./interfaceSwitchCopy";
 import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { createPaintDetector, TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { useInterfaceHandoff } from "./useInterfaceHandoff";
@@ -70,25 +71,6 @@ const FONT_SIZE = 12;
 
 /** A terminal with nothing running behind it: power, switched off. */
 const TERMINATED_GLYPH: PlatformSymbol = { ios: "power", android: "power_settings_new" };
-
-function terminalInterfacePhaseLabel(phase?: string): string {
-	switch (phase) {
-		case "draining":
-			return "Waiting for the current terminal turn to finish. New messages are queued safely.";
-		case "source_stopping":
-			return "Stopping the terminal controller before Chat starts.";
-		case "source_stopped":
-			return "Terminal controller stopped. The worktree and native conversation are unchanged.";
-		case "target_starting":
-			return "Resuming the same native conversation in Chat.";
-		case "activating":
-			return "Opening the Chat interface.";
-		case "completed":
-			return "Chat is ready. Opening it now.";
-		default:
-			return "Checking that Chat can resume this agent's native conversation.";
-	}
-}
 
 /**
  * `session` is what the route resolved when the board's lists do not hold this
@@ -267,26 +249,13 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	// The switch has finished but the route still shows this screen until the
 	// board's next poll; the card stays up through that gap.
 	const handoff = useInterfaceHandoff(interfaceSwitch.transition, "tui");
+	const copy = switchCopy("chat", interfaceSwitch.transition);
+	const accountMoving = copy.accountMove && interfaceTransitionActive;
 	const switchCardShown = interfaceTransitionActive || handoff.pending;
 	switchingRef.current = switchCardShown || interfaceSwitch.starting;
 	const interfaceRecoveryMessage = mobileInterfaceTransitionRecoveryMessage(interfaceSwitch.transition);
-	const interfaceTransitionNotice =
-		!interfaceTransitionActive &&
-		!interfaceSwitch.transition?.noticeAcknowledgedAt &&
-		(interfaceSwitch.transition?.phase === "failed" ||
-			interfaceSwitch.transition?.phase === "recovery_required")
-			? interfaceSwitch.transition
-			: undefined;
-	const interfaceTransitionRecovered =
-		interfaceTransitionNotice?.phase === "recovery_required" &&
-		interfaceTransitionNotice.errorCode === "DAEMON_RESTARTED";
-	const interfaceTransitionNoticeText =
-		interfaceTransitionNotice?.errorDetail ||
-		(interfaceTransitionRecovered
-			? "Orchestrator restored the session in its last committed interface."
-			: interfaceTransitionNotice?.phase === "recovery_required"
-				? "The interface switch needs recovery before more work is sent."
-				: "The interface switch failed; Terminal UI remains available.");
+	const transitionNotice = switchNotice(interfaceSwitch.transition);
+	const transitionNoticeId = interfaceSwitch.transition?.id;
 	const interfaceFailureRecovery = useMemo(
 		() => terminalInterfaceFailureRecovery(interfaceSwitch.transition),
 		[interfaceSwitch.transition?.errorCode],
@@ -835,7 +804,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		agentSession: !shellOnly,
 		chatReady: Boolean(interfaceSwitch.status?.supported),
 		checkingChat: rechecking,
-		switchingToChat: interfaceSwitch.starting || switchCardShown,
+		switchingToChat: interfaceSwitch.starting || (switchCardShown && !accountMoving),
+		switchLocked: accountMoving,
 		previewReady: hasPreview,
 		deviceName,
 		artifactCount,
@@ -845,7 +815,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		// A dead session's way back is Restore, in the overlay; a dead shell can
 		// still be closed.
 		close: reviewerPane ? "reviewer" : shellOnly ? "shell" : dead ? undefined : "archive",
-	}), [artifactCount, dead, deviceName, hasPreview, interfaceSwitch.starting, interfaceSwitch.status?.supported, rechecking, reviewerPane, shellOnly, switchCardShown, unpaired]);
+	}), [accountMoving, artifactCount, dead, deviceName, hasPreview, interfaceSwitch.starting, interfaceSwitch.status?.supported, rechecking, reviewerPane, shellOnly, switchCardShown, unpaired]);
 	// The bar holds only "⋯", as Chat's does: switch, preview and files buttons
 	// beside it cut the iOS title to about nine characters. Chat opens its
 	// actions as a sheet; the terminal keeps the platform's menu.
@@ -933,18 +903,18 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		<View style={[styles.screen, rootPad > 0 && { paddingBottom: rootPad }]}>
 			{headerItems}
 			<TerminalNotice notice={notice} onDismiss={clearNotice} />
-			{interfaceTransitionNotice ? (
+			{transitionNotice && transitionNoticeId ? (
 				// Not a transient notice: it waits for the user to acknowledge it, and
 				// it can carry a recovery action, so it is a row on both platforms.
-				<View style={[styles.transitionNotice, !interfaceTransitionRecovered && styles.transitionNoticeFailed]} accessibilityRole="alert">
+				<View style={[styles.transitionNotice, !transitionNotice.recovered && styles.transitionNoticeFailed]} accessibilityRole="alert">
 					<View style={styles.transitionNoticeRow}>
 						<AppSymbol
-							name={interfaceTransitionRecovered ? "info" : "error"}
+							name={transitionNotice.recovered ? "info" : "error"}
 							size={iconSize.md}
-							color={interfaceTransitionRecovered ? t.textSecondary : t.red}
+							color={transitionNotice.recovered ? t.textSecondary : t.red}
 						/>
-						<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.transitionNoticeText, !interfaceTransitionRecovered && styles.transitionNoticeTextFailed]}>
-							{interfaceTransitionNoticeText}
+						<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.transitionNoticeText, !transitionNotice.recovered && styles.transitionNoticeTextFailed]}>
+							{transitionNotice.text}
 							{interfaceSwitch.acknowledgeNoticeError
 								? ` Couldn't dismiss: ${interfaceSwitch.acknowledgeNoticeError}`
 								: ""}
@@ -954,7 +924,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 							busy={interfaceSwitch.acknowledgingNotice}
 							onPress={() => {
 								void interfaceSwitch
-									.acknowledgeNotice(interfaceTransitionNotice.id)
+									.acknowledgeNotice(transitionNoticeId)
 									.catch(() => {});
 							}}
 						/>
@@ -1014,8 +984,8 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 					/>
 				) : switchCardShown ? (
 					<InterfaceSwitchCard
-						title={interfaceRecoveryMessage ? "Interface recovery blocked" : "Switching to Chat"}
-						message={interfaceRecoveryMessage || terminalInterfacePhaseLabel(interfaceSwitch.transition?.phase)}
+						title={interfaceRecoveryMessage ? "Interface recovery blocked" : copy.title}
+						message={interfaceRecoveryMessage || copy.message}
 						blocked={Boolean(interfaceRecoveryMessage)}
 						cancellable={mobileInterfaceTransitionIsCancellable(interfaceSwitch.transition)}
 						cancelling={interfaceSwitch.cancelling}

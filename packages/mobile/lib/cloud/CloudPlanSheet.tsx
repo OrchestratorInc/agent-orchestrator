@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { UsageRow } from "../chat/ConversationUsageSheet";
 import { rowDividerWidth } from "../divider";
@@ -12,7 +13,7 @@ import { planResetCopy } from "./errors";
 import { useCreditOverflow } from "./credits";
 import { canContinueOnCredits, canManageCredits, cloudCredits, cloudPlanView, CREDITS_REQUIRED_CODE, creditsLabel, FREE_HOUR_SHEET_BODY, FREE_HOUR_USED_CODE, freePlanSummary, PLAN_DESKTOP_NOTE, planLimitReached, planRefusalTitle } from "./plan";
 import type { PlanSheetParams } from "./planRefusal";
-import { useCloudPlan } from "./planStore";
+import { cloudPlanGeneration, useCloudPlan } from "./planStore";
 
 /**
  * Why the organization's plan refused a request, in Cloud's own words and
@@ -26,7 +27,9 @@ import { useCloudPlan } from "./planStore";
  * credits, never buying them), and the sheet closes for the request to be
  * made again.
  */
-export function CloudPlanSheet({ code, message, resetsAt }: PlanSheetParams) {
+export function CloudPlanSheet(refusal: PlanSheetParams) {
+	const [openedFor] = useState(cloudPlanGeneration);
+	const { code, message, resetsAt } = openedFor === cloudPlanGeneration() ? refusal : {};
 	const styles = useThemedStyles(makeStyles);
 	const { client, org } = useCloud();
 	const plan = useCloudPlan(client, org?.id);

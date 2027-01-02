@@ -35,7 +35,7 @@ export function effortGaugeToggles(fast: FastToggle | undefined, ultracode: Fast
 export function effortGaugeLabel(choices: readonly EffortChoice[], toggles?: EffortGaugeToggles): string {
 	const on = [toggles?.ultracode && "Ultracode on", toggles?.fast && "Fast mode on"].filter((part): part is string => Boolean(part));
 	const offered = [toggles?.ultracode !== undefined && "Ultracode", toggles?.fast !== undefined && "Fast mode"].filter((part): part is string => Boolean(part));
-	const lead = choices.length || !offered.length ? `Effort, ${choices.find((choice) => choice.selected)?.label ?? "default"}` : offered.join(" and ");
+	const lead = choices.length || !offered.length ? `Effort, ${choices.find((choice) => choice.selected)?.label ?? (choices.length ? "choose a level" : "default")}` : offered.join(" and ");
 	return [lead, ...on].join(", ");
 }
 

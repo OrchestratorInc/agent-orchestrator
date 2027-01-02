@@ -60,9 +60,12 @@ export function agentSwitchTargetOf(transition: Pick<SessionInterfaceTransition,
  * switch from its status before the session is read again, while the old
  * agent's settings still show.
  */
-export function agentSwitchSettled(awaiting: string, harness: string | undefined, transition: SessionInterfaceTransition | undefined): boolean {
+export function agentSwitchSettled(awaiting: string, harness: string | undefined, transition: SessionInterfaceTransition | undefined, readAfterDisappearance = false): boolean {
 	if (awaiting === harness) return true;
-	return Boolean(transition && agentSwitchTargetOf(transition) === awaiting && !mobileInterfaceTransitionIsActive(transition) && transition.phase !== "completed");
+	if (!transition) return readAfterDisappearance && Boolean(harness);
+	const target = agentSwitchTargetOf(transition);
+	if (transition.phase === "completed") return Boolean(target && target === harness);
+	return target === awaiting && !mobileInterfaceTransitionIsActive(transition);
 }
 
 /** The agent switch running now, for the transcript's "Switching" line. */

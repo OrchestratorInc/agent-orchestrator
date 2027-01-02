@@ -54,6 +54,23 @@ describe("agent account usage", () => {
 		expect(agentAccountUsageSummary({ limits: full }, now)).toBe("Session (5h) full, resets in 3h");
 	});
 
+	it("offers logged-in keys and metered accounts without treating a different subscription login as usable", () => {
+		const key = { id: "key", kind: "api_key", name: "Team", provider: "claude", signedIn: false, loggedIn: true, default: true };
+		const rows = agentAccountOptions([
+			key,
+			{ ...key, id: "missing", loggedIn: false },
+			{ ...key, id: "unknown", loggedIn: undefined },
+			{ ...key, id: "metered", kind: "metered", name: "Console" },
+			{ ...key, id: "missing-metered", kind: "metered", loggedIn: false },
+			{ ...key, id: "subscription", kind: "subscription" },
+			{ ...key, id: "token", kind: "setup_token" },
+		]);
+		expect(rows.filter((row) => !row.disabled).map((row) => row.title)).toEqual(["Team", "Console"]);
+		expect(rows[0].detail).toBe("Default");
+		expect(accountUsageAccessibilityLabel("Team", { ...key, limits })).toBe("Account, Team");
+		expect(agentAccountOptions([{ ...key, kind: "setup_token", signedIn: true, loggedIn: undefined }])[0].disabled).toBe(false);
+	});
+
 	it("puts usage on each signed-in row, amber once a meter is nearly spent", () => {
 		const options = agentAccountOptions([
 			{ id: "c1", provider: "claude", email: "a@x.dev", signedIn: true, default: true, limits },
@@ -194,10 +211,12 @@ describe("useAgentAccounts", () => {
 	// The connection drops on every app switch and comes back verified: the
 	// accounts read a moment ago stay on screen, with nothing read again. On a
 	// slow link the return's reads held up everything the chat needed.
-	it("does not read the accounts again when only the connection came back", async () => {
+	it("keeps recent account usage across resume and reads changed usage and login after expiry", async () => {
+		let usedPercent = 45;
+		let signedIn = true;
 		vi.mocked(fetch).mockImplementation(async (url) => String(url).includes("/sessions/")
 			? json({ claude: "c1" })
-			: json({ accounts: [{ id: "c1", provider: "claude", email: "a@x.dev", signedIn: true, default: true }] }));
+			: json({ accounts: [{ id: "c1", provider: "claude", email: "a@x.dev", signedIn, default: true, limits: { windows: [{ label: "Week", usedPercent }] } }] }));
 		let live: typeof cfg | null = cfg;
 		let state!: ReturnType<typeof useAgentAccounts>;
 		function Probe() { state = useAgentAccounts(live, "claude-code", "ao-1"); return null; }
@@ -214,7 +233,9 @@ describe("useAgentAccounts", () => {
 		expect(vi.mocked(fetch).mock.calls.length).toBe(reads);
 		expect(state.current).toBe("c1");
 		expect(state.accounts.map((account) => account.id)).toEqual(["c1"]);
-		// Old by now: the next return reads them again.
+		expect(agentAccountPeakUsage(state.accounts[0])).toBe(45);
+		usedPercent = 67;
+		signedIn = false;
 		live = null;
 		act(() => { renderer.update(createElement(Probe)); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60_000); });
@@ -222,6 +243,8 @@ describe("useAgentAccounts", () => {
 		act(() => { renderer.update(createElement(Probe)); });
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 		expect(vi.mocked(fetch).mock.calls.length).toBe(reads + 2);
+		expect(agentAccountPeakUsage(state.accounts[0])).toBe(67);
+		expect(agentAccountOptions(state.accounts)[0]).toMatchObject({ disabled: true, detail: "Signed out" });
 		act(() => renderer.unmount());
 	});
 
@@ -290,7 +313,7 @@ describe("useAgentAccounts", () => {
 		probe.unmount();
 	});
 
-	it("drops a reload that lands after the agent changed, and hides the last agent's accounts at once", async () => {
+	it.each(["codex", "claude-code"])("drops a reload after Claude → Codex and finishing on %s", async (finish) => {
 		// The Claude list answers at once; a reload's list waits on `releaseLate`.
 		let releaseLate!: () => void;
 		let holdNext = false;
@@ -326,11 +349,39 @@ describe("useAgentAccounts", () => {
 		expect(seen[0]).toEqual([]);
 		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 		expect(state.accounts.map((account) => account.id)).toEqual(["x1"]);
-		// Claude's late answer is dropped: Codex's list stays, and the caller learns nothing.
+		if (finish === "claude-code") {
+			await act(async () => renderer.update(createElement(Probe, { harness: finish })));
+		}
 		await act(async () => { releaseLate(); await vi.advanceTimersByTimeAsync(0); });
 		await expect(late).resolves.toBeUndefined();
-		expect(state.accounts.map((account) => account.id)).toEqual(["x1"]);
+		expect(agentAccountProviderFor(cfg, "codex")).toBe("codex");
+		expect(state.accounts.map((account) => account.id)).toEqual([finish === "codex" ? "x1" : "c1"]);
 		act(() => renderer.unmount());
+	});
+
+	it("keeps a late paired usage refresh out of cloud and another machine with the same account id", async () => {
+		const pending = Promise.withResolvers<Response>();
+		const usage = (usedPercent: number) => json({ accounts: [{ id: "a", provider: "claude", signedIn: true, limits: { windows: [{ label: "Week", usedPercent }] } }] });
+		vi.mocked(fetch).mockResolvedValueOnce(usage(20)).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(usage(80));
+		let accounts!: ReturnType<typeof useAgentAccounts>;
+		function Probe({ host }: { host?: string }) {
+			accounts = useAgentAccounts(host ? { ...cfg, host } : null, host ? "claude-code" : undefined);
+			return null;
+		}
+		let tree!: ReactTestRenderer;
+		await act(async () => { tree = create(createElement(Probe, { host: "first.test" })); });
+		expect(agentAccountPeakUsage(accounts.accounts[0])).toBe(20);
+		const late = accounts.reload();
+		await act(async () => tree.update(createElement(Probe, {})));
+		expect(accounts.accounts).toEqual([]);
+		await expect(accounts.reload()).resolves.toBeUndefined();
+		expect(fetch).toHaveBeenCalledTimes(2);
+		await act(async () => tree.update(createElement(Probe, { host: "second.test" })));
+		await act(async () => { pending.resolve(usage(100)); await late; });
+		await expect(late).resolves.toBeUndefined();
+		expect(agentAccountPeakUsage(accounts.accounts[0])).toBe(80);
+		expect(accountUsageAccessibilityLabel("Work", accounts.accounts[0])).toBe("Account, Work, 80% of usage limit used");
+		act(() => tree.unmount());
 	});
 
 	it("reads an agy session's account", async () => {
