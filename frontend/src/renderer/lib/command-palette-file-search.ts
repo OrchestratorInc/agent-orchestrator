@@ -75,7 +75,9 @@ export function commandPaletteExactFileSearchQueryOptions(
 	const { target, query, errorMessage } = args;
 	const hostId = targetHostId(target);
 	return {
-		queryKey: ["palette-exact-file-search", hostId ?? "", target.sessionId, query] as const,
+		queryKey: hostId
+			? ["session-workspace-search", hostId, target.sessionId, query, "exact"] as const
+			: ["session-workspace-search", target.sessionId, query, "exact"] as const,
 		queryFn: async ({ signal }: { signal?: AbortSignal } = {}): Promise<CommandPaletteFileSearchResponse> => {
 			const seen = new Set<string>();
 			let cursor: string | undefined;
