@@ -32,6 +32,7 @@ import { formatMessageTimestamp, formatTime, humanVisibleText, QueuedNote, Respo
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { ConversationContentItems } from "./ConversationContentItems";
 import { CopyButton } from "./CopyButton";
+import { startErrorText } from "./SessionStartup";
 import { markdownPreviewLines } from "./AsideMarker";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { BotMascot } from "../bots/BotMascot";
@@ -1528,7 +1529,7 @@ function SpawnedAgentCard({ spawn }: { spawn: SpawnedWorker }) {
 	return (
 		<SessionLabelLink
 			href={href}
-			preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? session.provisionError : undefined }}
+			preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? startErrorText(session.provisionError, t) : undefined }}
 			className={AGENT_CARD_CLASS}
 		>
 			<span className="contents" data-testid="spawned-agent">{body}</span>
@@ -1638,6 +1639,7 @@ export function SpawnedAgentRow({ spawn, as: Row = "li", arrow = true }: {
 	/** Off under a thread, which already curves into the row. */
 	arrow?: boolean;
 }) {
+	const { t } = useTranslation();
 	const { sessionId } = spawn;
 	const session = useWorkerSession(sessionId);
 	const state = waitingState(session);
@@ -1670,7 +1672,7 @@ export function SpawnedAgentRow({ spawn, as: Row = "li", arrow = true }: {
 					href={href}
 					// Above the row, so the card never covers the worker under it. A start that
 					// failed says why on the card, since the row shows only its state.
-					preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? session.provisionError : undefined }}
+					preview={{ side: "top", align: "start", detail: session?.provisionState === "failed" ? startErrorText(session.provisionError, t) : undefined }}
 					className={SPAWN_LINK_CLASS}
 				>
 					{content}

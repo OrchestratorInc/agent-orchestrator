@@ -197,7 +197,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 			progress.publish(cleanupCtx)
 			cancel()
 		}
-		m.failAsyncChatSpawn(ctx, id, cause)
+		m.failAsyncChatSpawn(ctx, id, in.record.Kind, cause)
 		m.saveRequestedBranch(ctx, id, in.cfg)
 	}
 	if reusePublishedWorkspace {
@@ -561,7 +561,7 @@ func savedRequestedBranch(rec domain.SessionRecord, generated string) string {
 }
 
 // failAsyncChatSpawn preserves the visible row and queue for retry.
-func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, cause error) {
+func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, kind domain.SessionKind, cause error) {
 	// ctx is the start's own budget: a stage it killed is a timeout.
 	cause = classifySpawnError(ctx, RelabelSpawnTimeout(cause, ctx))
 	m.logger.Error("spawn: asynchronous chat start failed", "sessionID", id, "error", cause)
@@ -581,26 +581,60 @@ func (m *Manager) failAsyncChatSpawn(ctx context.Context, id domain.SessionID, c
 	defer cancel()
 	captureBackgroundFaultFor(cleanupCtx, cause, "chat_spawn", "", agent)
 	m.stopChatBestEffort(cleanupCtx, id)
-	// A failed Setup step already explains itself; the spawn stage prefix is noise.
-	message := cause.Error()
-	var setupErr *SetupStepError
-	if errors.As(cause, &setupErr) {
-		message = setupErr.Error()
-	} else if guidance, _, _, ok := ProjectNotARepoGuidance(cause); ok {
-		// A project folder that lost its .git: show how to recover, not
-		// git's raw exit 128 (#8905).
-		message = guidance
-	}
-	if _, err := m.setProvisionStateCause(cleanupCtx, id, domain.SessionProvisionFailed, message, cause); err != nil {
+	if _, err := m.setProvisionStateCause(cleanupCtx, id, domain.SessionProvisionFailed, startFailureMessage(kind, cause), cause); err != nil {
 		m.logger.Error("spawn: record failed start", "sessionID", id, "error", err)
 		captureBackgroundFault(cleanupCtx, err, "chat_spawn", "record_failure")
 	}
 }
 
+// These do not offer to move the session: a failed start removes its unused
+// worktree, and an account move needs one.
+const (
+	usageLimitedStart        = "The agent's account reached its usage limit, so this session could not start. "
+	usageLimitedStartMessage = usageLimitedStart +
+		"Any message you sent is saved. Retry after the limit resets, or start a new session with another model, account or agent."
+	usageLimitedStartNoRetryMessage = usageLimitedStart +
+		"Start a new one after the limit resets, or use another model, account or agent."
+	usageLimitedResumedStartMessage = usageLimitedStart +
+		"Retry after the limit resets, or start a new session with another model, account or agent. " +
+		"If your message shows as failed, send it again once the session starts."
+)
+
+func canRetryFailedStart(kind domain.SessionKind) bool {
+	return kind == domain.KindWorker || kind == domain.KindOrchestrator
+}
+
+// startFailureMessage explains a failed start in the user's terms.
+func startFailureMessage(kind domain.SessionKind, cause error) string {
+	var setupErr *SetupStepError
+	if errors.As(cause, &setupErr) {
+		return setupErr.Error()
+	}
+	if guidance, _, _, ok := ProjectNotARepoGuidance(cause); ok {
+		return guidance
+	}
+	if errors.Is(cause, ports.ErrChatUsageLimited) {
+		if !canRetryFailedStart(kind) {
+			return usageLimitedStartNoRetryMessage
+		}
+		return usageLimitedStartMessage
+	}
+	return cause.Error()
+}
+
+// resumedStartFailureMessage promises no delivery: a failed first dispatch has
+// already settled the opening message, and a retry must not send it twice.
+func resumedStartFailureMessage(cause error) string {
+	if errors.Is(cause, ports.ErrChatUsageLimited) {
+		return usageLimitedResumedStartMessage
+	}
+	return cause.Error()
+}
+
 // retryFailedChatSpawn reuses the published session and durable turn queue.
 // Queueing the opening brief again would send the user's task twice.
 func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRecord, releaseHarness func()) (RestoreResult, bool, error) {
-	if (rec.Kind != domain.KindWorker && rec.Kind != domain.KindOrchestrator) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat || m.chat == nil {
+	if !canRetryFailedStart(rec.Kind) || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat || m.chat == nil {
 		return RestoreResult{}, false, errors.Errorf("retry start %s: %w", rec.ID, ports.ErrChatUnsupported)
 	}
 	if m.chat.HasLiveChatController(rec.ID) {
@@ -611,7 +645,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, resumedStartFailureMessage(err), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -619,7 +653,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionReady, ""); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, err.Error(), err); writeErr != nil {
+			if _, writeErr := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, resumedStartFailureMessage(err), err); writeErr != nil {
 				return RestoreResult{}, false, errors.Join(err, writeErr)
 			}
 			return RestoreResult{}, false, err
@@ -638,7 +672,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		fail := func(cause error) (RestoreResult, bool, error) {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
-			if _, err := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, cause.Error(), cause); err != nil {
+			if _, err := m.setProvisionStateCause(cleanupCtx, rec.ID, domain.SessionProvisionFailed, resumedStartFailureMessage(cause), cause); err != nil {
 				return RestoreResult{}, false, errors.Join(cause, err)
 			}
 			return RestoreResult{}, false, cause

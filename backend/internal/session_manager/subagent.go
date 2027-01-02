@@ -201,7 +201,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 			done()
 		}()
 		if err := m.startSubagent(bg, launch); err != nil {
-			m.failAsyncChatSpawn(bg, id, agentlaunch.RedactError(err, project.Config.Env))
+			m.failAsyncChatSpawn(bg, id, rec.Kind, agentlaunch.RedactError(err, project.Config.Env))
 		}
 	})
 	return rec, len(cfg.Prompt), len(systemPrompt), nil

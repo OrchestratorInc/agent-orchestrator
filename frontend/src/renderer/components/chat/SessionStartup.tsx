@@ -34,6 +34,25 @@ export function isDefaultBranchUnresolvedError(error: string | undefined): boole
 	return error.includes("DEFAULT_BRANCH_UNRESOLVED") || error.toLowerCase().includes("default branch is unresolved");
 }
 
+const usageLimitedStart =
+	"The agent's account reached its usage limit, so this session could not start. Any message you sent is saved. Retry after the limit resets, or start a new session with another model, account or agent.";
+const usageLimitedStartNoRetry =
+	"The agent's account reached its usage limit, so this session could not start. Start a new one after the limit resets, or use another model, account or agent.";
+const usageLimitedResumedStart =
+	"The agent's account reached its usage limit, so this session could not start. Retry after the limit resets, or start a new session with another model, account or agent. If your message shows as failed, send it again once the session starts.";
+
+/** The daemon's usage limit message in the user's language, or undefined for any other start error. */
+export function usageLimitedStartText(error: string | undefined, t: TFunction): string | undefined {
+	if (error === usageLimitedStart) return t("chat.startup.usageLimited");
+	if (error === usageLimitedStartNoRetry) return t("chat.startup.usageLimitedNoRetry");
+	if (error === usageLimitedResumedStart) return t("chat.startup.usageLimitedResumed");
+	return undefined;
+}
+
+export function startErrorText(error: string | undefined, t: TFunction): string | undefined {
+	return usageLimitedStartText(error, t) ?? error;
+}
+
 /**
  * The quiet step list and failure details shown under LiveResponseStatus:
  * revealed on click while starting, and shown immediately if startup fails.
@@ -108,7 +127,7 @@ export function SessionStartup({
 							})}
 						</p>
 					) : null}
-					{error ? <p className="text-xs leading-snug text-muted-foreground">{error}</p> : null}
+					{error ? <p className="text-xs leading-snug text-muted-foreground">{startErrorText(error, t)}</p> : null}
 					{errorDetail ? <StartupErrorDetail detail={errorDetail} /> : null}
 					{onRetry || (defaultBranchUnresolved && onOpenProjectSettings) ? (
 						<div className="flex flex-wrap items-center gap-2">

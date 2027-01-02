@@ -111,7 +111,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		if disconnected || errors.Is(err, context.DeadlineExceeded) || forkCtx.Err() != nil {
 			return nil, errors.Errorf("%w: ACP fork outcome is unknown: %w", ports.ErrChatRecoveryInconclusive, errors.Join(err, forkCtx.Err()))
 		}
-		return nil, normalizeACPError("ACP session/fork", err)
+		return nil, usageLimitedOr(normalizeACPError("ACP session/fork", err))
 	}
 	childID := string(resp.SessionId)
 	conv.rememberSession(sessionParams{cwd: cfg.WorkspacePath, additional: additional, mcpServers: mcpServers, meta: meta})

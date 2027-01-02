@@ -297,7 +297,7 @@ import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { LOCAL_TURN_PREFIX, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
-import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
+import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel, usageLimitedStartText } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
 import { SubagentPanel, type SubagentPanelHost } from "./SubagentPanel";
 import { OpenSubagentContext, SubagentsBubble, SubagentTeam } from "./SubagentTeam";
@@ -3933,6 +3933,7 @@ function RollbackConfirmation({
 function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectSettings, retrying, retryError }: ComponentProps<typeof SessionStartup>) {
 	const { t } = useTranslation();
 	const defaultBranchUnresolved = isDefaultBranchUnresolvedError(error);
+	const usageLimited = usageLimitedStartText(error, t);
 	return (
 		<div data-testid="orchestrator-startup-status" className="px-2 text-xs text-muted-foreground">
 			<div role="alert" className="flex items-center gap-2">
@@ -3954,7 +3955,9 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 					})}
 				</p>
 			) : null}
-			{error ? (
+			{usageLimited ? (
+				<p className="mt-1.5 text-xs leading-snug">{usageLimited}</p>
+			) : error ? (
 				<details className="mt-2">
 					<summary>Error details</summary>
 					<p className="mt-1 break-words">{error}</p>

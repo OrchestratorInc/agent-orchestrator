@@ -323,6 +323,53 @@ func TestSpawnAsyncChat_ProjectNotARepoShowsRecoveryGuidance(t *testing.T) {
 	}
 }
 
+func TestSpawnAsyncChat_UsageLimitedStartSaysSoAndRetrySendsTheSavedPrompt(t *testing.T) {
+	launcher := &recordingLauncher{startErr: fmt.Errorf(`%w: ACP session/new: {"code":-32603,"message":"Internal error","data":{"details":"API error: 429"}}`, ports.ErrChatUsageLimited)}
+	m, st, _ := newChatManager(t, launcher)
+	m.browserCapabilities = browsersvc.NewAuthority()
+	deferred := deferredBackground(m)
+
+	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[0]()
+	stored := st.sessions[rec.ID]
+	if stored.ProvisionState != domain.SessionProvisionFailed || stored.ProvisionError != usageLimitedStartMessage {
+		t.Fatalf("provision = %q %q, want failed with the usage limit message", stored.ProvisionState, stored.ProvisionError)
+	}
+
+	launcher.startErr = nil
+	if _, err := m.ResumeAgentWithMode(context.Background(), rec.ID); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	(*deferred)[1]()
+	stored = st.sessions[rec.ID]
+	if stored.ProvisionState != domain.SessionProvisionReady || stored.ProvisionError != "" {
+		t.Fatalf("after retry = %q %q, want ready with no error", stored.ProvisionState, stored.ProvisionError)
+	}
+	if !slices.Equal(launcher.queued, []string{"do the thing"}) || len(launcher.drained) != 1 {
+		t.Fatalf("queued = %q, drained %d times, want the first message kept and sent once", launcher.queued, len(launcher.drained))
+	}
+}
+
+func TestSpawnAsyncChat_UsageLimitedSubagentIsNotToldToRetry(t *testing.T) {
+	launcher := &recordingLauncher{startErr: ports.ErrChatUsageLimited}
+	m, st, _ := newChatManager(t, launcher)
+	deferred := deferredBackground(m)
+	parent := subagentParent(t, st, ports.PermissionModeAuto)
+
+	rec, _, _, err := m.Spawn(context.Background(), subagentConfig(parent.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[0]()
+	stored := st.sessions[rec.ID]
+	if stored.ProvisionState != domain.SessionProvisionFailed || stored.ProvisionError != usageLimitedStartNoRetryMessage {
+		t.Fatalf("provision = %q %q, want failed without retry advice", stored.ProvisionState, stored.ProvisionError)
+	}
+}
+
 func TestSpawnAsyncChat_DrainFailureLeavesRetryableSession(t *testing.T) {
 	launcher := &recordingLauncher{drainErr: errors.New("controller stopped before dispatch")}
 	m, st, _ := newChatManager(t, launcher)
@@ -853,6 +900,22 @@ func TestResumeFailedAsyncChatSpawnExistingConversationBypassesLaunchTuning(t *t
 	}
 	if len(launcher.queued) != 0 || len(launcher.drained) != 1 {
 		t.Fatalf("prompts queued = %d, queues drained = %d, want 0 and 1", len(launcher.queued), len(launcher.drained))
+	}
+}
+
+func TestResumeFailedAsyncChatSpawn_UsageLimitDoesNotPromiseToSendAFailedMessage(t *testing.T) {
+	m, st, _ := newChatManager(t, &recordingLauncher{startErr: ports.ErrChatUsageLimited})
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID: "mer-1", ProjectID: chatTestProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+		ProvisionState: domain.SessionProvisionFailed,
+		Metadata:       domain.SessionMetadata{WorkspacePath: t.TempDir(), Branch: "ao/mer-1", ProviderConversationID: "thread-existing"},
+	}
+	if _, err := m.ResumeAgentWithMode(context.Background(), "mer-1"); !errors.Is(err, ports.ErrChatUsageLimited) {
+		t.Fatalf("retry error = %v, want the usage limit", err)
+	}
+	if stored := st.sessions["mer-1"]; stored.ProvisionState != domain.SessionProvisionFailed || stored.ProvisionError != usageLimitedResumedStartMessage {
+		t.Fatalf("provision = %q %q, want failed with advice to resend", stored.ProvisionState, stored.ProvisionError)
 	}
 }
 

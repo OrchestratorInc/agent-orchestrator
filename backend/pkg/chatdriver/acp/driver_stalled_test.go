@@ -1,13 +1,17 @@
 package acp
 
 import (
+	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -66,6 +70,39 @@ func TestUsageLimitedOrMarksResume429s(t *testing.T) {
 			err := usageLimitedOr(normalizeACPError("ACP session/set_config_option", tc.err))
 			if got := errors.Is(err, ports.ErrChatUsageLimited); got != tc.want {
 				t.Fatalf("usage limited = %v, want %v (%v)", got, tc.want, err)
+			}
+		})
+	}
+}
+
+// Claude Code picks the model while it opens a session, so an account at its
+// limit refuses session/new itself.
+func TestStartMarksUsageLimit429s(t *testing.T) {
+	refusal := func(details string) *acpsdk.RequestError {
+		return &acpsdk.RequestError{Code: -32603, Message: "Internal error", Data: map[string]any{"details": details}}
+	}
+	for name, tc := range map[string]struct {
+		err  *acpsdk.RequestError
+		want bool
+	}{
+		"429": {refusal("API error: 429 This request would exceed your account's rate limit. Please try again later · model not changed"), true},
+		"500": {refusal("API error: 500 · model not changed"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			driver := New(Config{
+				Harness:      domain.HarnessClaudeCode,
+				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+				Probe:        func(context.Context) error { return nil },
+				Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+			driver.useTestProcess(fakeSpawn(&fakeAgent{newSessionErr: tc.err}))
+			_, startErr := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			var cause interface{ FailureCause() string }
+			if !errors.As(startErr, &cause) || cause.FailureCause() != "agent_error" {
+				t.Fatalf("start error %v lost its agent_error cause", startErr)
+			}
+			if got := errors.Is(startErr, ports.ErrChatUsageLimited); got != tc.want {
+				t.Fatalf("usage limited = %v, want %v (%v)", got, tc.want, startErr)
 			}
 		})
 	}

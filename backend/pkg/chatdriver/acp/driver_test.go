@@ -891,6 +891,7 @@ type fakeAgent struct {
 	configErr          error
 	rejectOptionID     string
 	newSessionUpdates  []acpsdk.SessionUpdate
+	newSessionErr      error
 	// afterNewSession sends notifications concurrently with the session/new response.
 	afterNewSession     func(conn *acpsdk.AgentSideConnection)
 	options             map[string]string
@@ -1180,6 +1181,9 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: "claude-session-1", Update: update}); err != nil {
 			return acpsdk.NewSessionResponse{}, err
 		}
+	}
+	if a.newSessionErr != nil {
+		return acpsdk.NewSessionResponse{}, a.newSessionErr
 	}
 	if a.afterNewSession != nil {
 		go a.afterNewSession(a.conn)
