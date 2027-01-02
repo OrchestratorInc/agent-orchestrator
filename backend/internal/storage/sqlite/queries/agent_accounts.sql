@@ -58,6 +58,18 @@ FROM sessions s
 WHERE s.harness = sqlc.arg(harness) AND s.is_terminated = 0 AND s.is_task_preparation = 0
   AND s.hibernated_at IS NULL AND s.activity_state <> 'exited';
 
+-- Unlike RunningAgentAccounts, a hibernated or exited session counts: it starts
+-- on its account again. A session with no binding starts on the default.
+-- name: OpenSessionAgentAccounts :many
+SELECT DISTINCT a.account_id
+FROM sessions s
+JOIN session_agent_accounts a ON a.session_id = s.id AND a.provider = sqlc.arg(provider)
+WHERE s.harness = sqlc.arg(harness) AND s.is_terminated = 0 AND s.is_task_preparation = 0
+  AND a.bound_at = (
+      SELECT MAX(latest.bound_at) FROM session_agent_accounts latest
+      WHERE latest.session_id = s.id AND latest.provider = a.provider
+  );
+
 -- Only a known source-time binding can prove that a turn used another account.
 -- harness and provider are one account provider and the harness it signs in;
 -- the store asks once per provider, so the mapping lives only in Go.

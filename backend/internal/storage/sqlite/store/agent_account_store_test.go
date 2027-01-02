@@ -291,3 +291,30 @@ func TestRunningAgentAccountsNamesEachSessionsAccount(t *testing.T) {
 	mustNoError(t, s.UpdateSession(ctx, session))
 	want()
 }
+
+func TestOpenSessionAgentAccountsCountsASessionWhoseAgentExited(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC)
+	want := func(ids ...string) {
+		t.Helper()
+		got, err := s.OpenSessionAgentAccounts(ctx)
+		mustNoError(t, err)
+		if len(got) != len(ids) || (len(ids) == 1 && !got[ids[0]]) {
+			t.Fatalf("open sessions' accounts = %v, want %v", got, ids)
+		}
+	}
+	session := seedUsageSession(t, s, domain.HarnessClaudeCode)
+	want()
+	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderCodex, "device-codex", at))
+	want()
+	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderClaude, "device-claude", at))
+	session.Activity.State = domain.ActivityExited
+	mustNoError(t, s.UpdateSession(ctx, session))
+	want("device-claude")
+	mustNoError(t, s.BindSessionAgentAccount(ctx, session.ID, domain.AgentAccountProviderClaude, "acct-b", at.Add(time.Hour)))
+	want("acct-b")
+	session.IsTerminated = true
+	mustNoError(t, s.UpdateSession(ctx, session))
+	want()
+}

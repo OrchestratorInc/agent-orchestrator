@@ -5,7 +5,7 @@ import type { components } from "../../../api/schema";
 import { getAgentUILogin, type AgentLoginSnapshot } from "../../hooks/useAgentAuth";
 import type { AgentAccountColor } from "../../hooks/useAgentAccounts";
 import { useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../hooks/useAgentEndpoint";
-import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderHarness as providerHarness, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type ManagedAgentAccountProvider } from "../../hooks/useAgentAccounts";
+import { agentAccountLabel, agentAccountPerToken as perToken, agentAccountProviderFor, agentAccountProviderHarness as providerHarness, agentAccountProviderNames, agentAccountUsable, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, listedAccounts, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountLoginRequest, type ManagedAgentAccountProvider } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { apiErrorCode, apiErrorDetails } from "../../lib/api-client";
 import { baseUrlForHost } from "../../lib/host-clients";
@@ -124,7 +124,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 	const letters = accountLetters(providerAccounts);
 	const takenBy = (self?: AgentAccount) => takenAccountColors(providerAccounts, { id: self?.id, provider }, (account) => `${letters.get(account.id) ?? ""} · ${agentAccountLabel(account, providerAccounts, t)}`);
 	// Only subscriptions take part in moving at a usage limit.
-	const hasMultipleAccounts = withoutSameLogins(providerAccounts).filter((account) => !perToken(account) && (!account.device || account.signedIn)).length > 1;
+	const hasMultipleAccounts = listedAccounts(providerAccounts).filter((account) => !perToken(account) && (!account.device || account.signedIn)).length > 1;
 	// The harness's methods that suit adding an account, or account's kind.
 	// A daemon from before account kinds sends none and takes no sign-in method:
 	// its accounts sign in only in a terminal.
@@ -139,8 +139,10 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 	const panelOnly = (account?: AgentAccount) => account?.kind === "api_key" || account?.kind === "setup_token" || account?.kind === "metered";
 	// Until its methods load, such an account has nothing to sign in with.
 	const signInReady = (account: AgentAccount) => !panelOnly(account) || methodsFor(account).length > 0;
-	const rows = withoutSameLogins(providerAccounts, providerAccounts.find((account) => account.default)?.id);
+	const rows = listedAccounts(providerAccounts, providerAccounts.find((account) => account.default)?.id);
 	const cliTwinOf = (account: AgentAccount) => account.device ? undefined : providerAccounts.find((other) => other.sameLoginAs === account.id && !rows.includes(other));
+	// Left out of the list, but still offered below it to sign in to again.
+	const unlistedCli = cliLogin ? providerAccounts.find((account) => account.unlisted && !rows.includes(account)) : undefined;
 	const login = logins[loginKey];
 
 	const run = useCallback(async (key: string, action: () => Promise<unknown>) => {
@@ -329,7 +331,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 	const requestedLogin = useUiStore((state) => state.accountLogin);
 	useEffect(() => {
 		if (hostId) return;
-		const account = rows.find((row) => row.id === requestedLogin);
+		const account = [...rows, ...(unlistedCli ? [unlistedCli] : [])].find((row) => row.id === requestedLogin);
 		if (!account || (account.device && (!cliLogin || cliLogin.disabled)) || (!account.device && !signInReady(account))) return;
 		useUiStore.setState({ accountLogin: null });
 		if (account.device) cliLogin?.onSignIn();
@@ -362,8 +364,8 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 	/> : null;
 	const loginTerminal = hasTerminal(login) ? <div className="px-3 py-2.5"><LoginTerminal login={login} hostId={hostId} note={loginNote} pending={busy === `verify:${provider}`} onCheck={checkLogin} onClose={closeLogin} /></div> : null;
 	// A sign-in again opens under the row it signs in, so it is plain which account it is for.
-	const onRow = (id?: string) => Boolean(id && rows.some((row) => row.id === id));
-	const cliRowId = (rows.find((row) => row.device) ?? rows.find((row) => cliTwinOf(row)?.device))?.id;
+	const onRow = (id?: string) => Boolean(id && (unlistedCli?.id === id || rows.some((row) => row.id === id)));
+	const cliRowId = (rows.find((row) => row.device) ?? rows.find((row) => cliTwinOf(row)?.device) ?? unlistedCli)?.id;
 	// Pinned and keyed among the rows, so a row changing mid sign-in moves the panel, never remounts it.
 	if (!cliLoginPanel) cliAnchor.current = undefined;
 	else if (cliAnchor.current === undefined && !accounts.isLoading) cliAnchor.current = cliRowId ?? null;
@@ -423,7 +425,10 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 				onEdit={() => setEditing(account)}
 				badged={rows.length > 1}
 				letters={letters.get(account.id)}
-			/>, ...under(account.id)]; })]}
+			/>, ...under(account.id)]; }), ...(unlistedCli ? [<div key={`sign-in:${unlistedCli.id}`} className="flex items-center justify-between gap-3 px-3 py-2.5" data-cli-sign-in="">
+				<p className="min-w-0 text-xs text-muted-foreground">{t("settings.agentAccounts.cliSignedOut", { provider: providerNames[provider] })}</p>
+				<Button type="button" size="sm" variant="ghost" data-terminal-focus-handoff="true" disabled={busy !== null || cliLogin?.disabled} onClick={cliLogin?.onSignIn}>{t("settings.agentAccounts.signInAgain")}</Button>
+			</div>, ...under(unlistedCli.id)] : [])]}
 			{!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
 		</HarnessDetailGroup>
 		{editing ? <AccountEditDialog

@@ -899,3 +899,34 @@ it("moves a sign-in opened while the accounts load under its row once they arriv
 	expect((await findCliLoginRow()).nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
 	expect(mounts.count).toBe(1);
 });
+
+const unlistedCli = { ...device, default: false, signedIn: false, loggedIn: false, email: undefined, unlisted: true };
+
+it("offers a sign-in to an unlisted CLI login without listing it as an account", async () => {
+	const user = userEvent.setup();
+	accountsAre([unlistedCli, savedA, saved]);
+	const cliLogin = { disabled: false, canLogout: true, onSignIn: vi.fn(), onLogout: vi.fn() };
+	renderPanel(cliLogin);
+	await findRow("acct-b");
+	expect([...document.querySelectorAll("[data-agent-account]")].map((row) => row.getAttribute("data-agent-account"))).toEqual(["acct-a", "acct-b"]);
+	expect(screen.queryByText("Claude Code CLI login")).not.toBeInTheDocument();
+	const signIn = screen.getByText("This computer's Claude Code login is signed out").parentElement as HTMLElement;
+	await user.click(within(signIn).getByRole("button", { name: "Sign in again" }));
+	expect(cliLogin.onSignIn).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the CLI's sign-in mounted as its login returns to the list", async () => {
+	const user = userEvent.setup();
+	const mounts = { count: 0 };
+	accountsAre([unlistedCli, savedA]);
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="claude" cliLogin={{ disabled: true, canLogout: true, onSignIn: vi.fn(), onLogout: vi.fn() }} cliLoginPanel={<MountCounter mounts={mounts} />} /></TooltipProvider></QueryClientProvider>);
+	await findRow("acct-a");
+	expect(document.querySelector("[data-cli-sign-in]")?.nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+
+	accountsAre([{ ...device, default: false, email: "c@example.com" }, savedA]);
+	await user.click(screen.getByRole("button", { name: "Refresh limits" }));
+	expect((await findCliLoginRow()).nextElementSibling).toHaveAttribute("data-testid", "cli-login-panel");
+	expect(document.querySelector("[data-cli-sign-in]")).not.toBeInTheDocument();
+	expect(mounts.count).toBe(1);
+});
