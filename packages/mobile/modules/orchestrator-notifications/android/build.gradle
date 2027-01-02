@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ao.mobile'
+version = '1.0.0'
+
+android {
+  namespace "ao.mobile.orchestratornotifications"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  sourceSets.main.res.srcDirs += file('../../../assets/notification-faces')
+}
+
+dependencies {
+  // Built from source (package.json, expo.autolinking.android.buildFromSource) so it is a project here.
+  implementation project(':expo-notifications')
+  implementation 'androidx.core:core-ktx:1.17.0'
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+}

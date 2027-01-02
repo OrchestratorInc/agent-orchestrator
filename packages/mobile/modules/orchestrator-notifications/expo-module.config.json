@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["OrchestratorNotificationsModule"]
+  },
+  "android": {
+    "modules": ["ao.mobile.orchestratornotifications.OrchestratorNotificationsModule"]
+  }
+}

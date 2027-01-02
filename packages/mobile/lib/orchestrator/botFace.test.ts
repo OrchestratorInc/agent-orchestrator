@@ -1,6 +1,7 @@
+import { readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { stillFigureFrame } from "../../../shared/orchestrator/bot-face";
-import { BOT_CHARACTERS, botColorHex, botShades, nextBotColor, parseBotLook } from "../../../shared/orchestrator/bot-look";
+import { BOT_CHARACTERS, BOT_COLORS, RETIRED_BOT_COLORS, botColorHex, botShades, nextBotColor, parseBotLook } from "../../../shared/orchestrator/bot-look";
 
 describe("still bot faces", () => {
 	it("draws every character with its pieces and both hands, eyes open", () => {
@@ -10,6 +11,11 @@ describe("still bot faces", () => {
 			expect(frame.eyes.length).toBeGreaterThan(0);
 			expect(frame.cap).toMatch(/^M/);
 		}
+	});
+
+	it("has a notification picture of every look (scripts/generate-notification-faces.mjs draws them)", () => {
+		const looks = [...BOT_COLORS, ...RETIRED_BOT_COLORS].flatMap((color) => BOT_CHARACTERS.map((character) => `orchestrator_face_${color}_${character}.png`));
+		expect(readdirSync(new URL("../../assets/notification-faces/drawable-nodpi", import.meta.url)).sort()).toEqual(looks.sort());
 	});
 
 	it("draws the plain body with only its hands", () => {

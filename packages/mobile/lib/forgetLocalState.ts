@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { requireOptionalNativeModule } from "expo";
 import { forgetShareRecords } from "./artifactShareLinks";
 import { forgetBoard } from "./boardSnapshot";
 import { forgetCloudBoard } from "./cloud/cloudBoard";
@@ -17,6 +18,9 @@ import { forgetSpawnDraftFor } from "./spawnDraft";
 // belongs to a machine or to the account signed in. It goes with them:
 // forgetting a machine, or an account signing out or giving way to another,
 // leaves nothing of theirs for whoever uses the phone next.
+
+/** `modules/orchestrator-notifications`: an orchestrator's name, face and messages, which the system keeps once a notification showed them. */
+const notifications = requireOptionalNativeModule<{ forgetMachine(hostId: string): Promise<void> }>("AOOrchestratorNotifications");
 
 /**
  * Runs every deletion, each tried a second time if it fails (storage that
@@ -39,6 +43,7 @@ export async function forgetMachineState(hostId: string): Promise<void> {
 		() => forgetBoard(hostMachineIdentity(hostId)),
 		() => forgetSpawnDraftFor({ hostId }),
 		() => forgetSentReviewComments(hostId),
+		async () => notifications?.forgetMachine(hostId),
 		() => AsyncStorage.removeItem(LAST_ROUTE_KEY),
 		// The merge method picked per repository: repository names can be private.
 		() => forgetMergeMethods(),

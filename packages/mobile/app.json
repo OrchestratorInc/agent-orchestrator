@@ -80,6 +80,7 @@
 			"./plugins/withAndroidKeepNewIntent",
 			"./plugins/withAndroidHttp2Ping",
 			"./plugins/withIosSoftScrollEdge",
+			"./plugins/withOrchestratorNotifications",
 			[
 				"./plugins/withShareIntoTask",
 				{
