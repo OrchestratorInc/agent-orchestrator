@@ -64,8 +64,9 @@ func livePR(pr map[string]any) ports.LivePR {
 }
 
 func stateCounts(raw any) string {
-	var counts []string
-	for _, n := range nodes(raw) {
+	states := nodes(raw)
+	counts := make([]string, 0, len(states))
+	for _, n := range states {
 		counts = append(counts, fmt.Sprintf("%s=%d", str(n["state"]), int(num(n["count"]))))
 	}
 	slices.Sort(counts)

@@ -2324,7 +2324,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 		terminal := s.known.Merged || s.known.Closed
 		// Candidates need the guard too: a stale ETag would refetch them next poll.
-		if s.known.HeadSHA != "" && !terminal && !(o.watched != nil && o.watched(s.known.URL)) {
+		if s.known.HeadSHA != "" && !terminal && (o.watched == nil || !o.watched(s.known.URL)) {
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]
 			started := time.Now()
