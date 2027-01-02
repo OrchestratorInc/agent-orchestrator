@@ -1,3 +1,13 @@
+// @vitest-environment node
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { compile } from "@mdx-js/mdx";
+import { remarkLLMs } from "fumadocs-core/mdx-plugins/remark-llms";
+import type { Nodes } from "mdast";
+import { toString } from "mdast-util-to-string";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { describe, expect, it, vi } from "vitest";
 import { DESKTOP_DOWNLOADS, downloadUrl } from "./downloads";
 import { expandComponents, installDownloadsMarkdown } from "./markdown-components";
@@ -277,9 +287,67 @@ describe("expandComponents", () => {
     );
   });
 
-  it("points site links at Markdown copies and leaves file links alone", () => {
-    expect(expandComponents("See [forks](/guides/session-forks#at-a-turn) and ![b](/docs/images/b.png).")).toBe(
-      "See [forks](https://docs.orchestrator.inc/guides/session-forks.md#at-a-turn) and ![b](/docs/images/b.png).",
+  it("makes article, section and file links absolute, but not inside code", () => {
+    const input = "See [forks](/guides/session-forks#at-a-turn), [`ao`](#setup), ![b](/docs/images/b.png) and ``[a](#a) ` &#x2A;``.\n\n```md\n[a](#a)\n```";
+    expect(expandComponents(input, "/guides/cloud.md")).toBe(
+      "See [forks](https://docs.orchestrator.inc/guides/session-forks.md#at-a-turn), [`ao`](https://docs.orchestrator.inc/guides/cloud.md#setup), ![b](https://docs.orchestrator.inc/docs/images/b.png) and ``[a](#a) ` &#x2A;``.\n\n```md\n[a](#a)\n```",
     );
   });
+
+  it("tells code spans from escaped backticks and follows them across lines", () => {
+    expect(expandComponents("Press \\` then [CLI](/cli) then \\`.")).toBe("Press \\` then [CLI](https://docs.orchestrator.inc/cli.md) then \\`.");
+    expect(expandComponents("See `one\n[a](#a) &#x2A;` and\n[b](/cli).")).toBe("See `one\n[a](#a) &#x2A;` and\n[b](https://docs.orchestrator.inc/cli.md).");
+  });
+
+  it("restores bold text the serializer escaped", () => {
+    expect(expandComponents("Open the &#x2A;*⋮** menu, then **Stop turn*&#x2A; now.")).toBe("Open the **⋮** menu, then **Stop turn** now.");
+  });
+});
+
+const contentDir = fileURLToPath(new URL("../../content/", import.meta.url));
+
+/** Every English article: its Markdown copy's path and its source without frontmatter. Translations are not exported. */
+const ARTICLES = readdirSync(contentDir, { recursive: true, encoding: "utf8" })
+  .map((file) => file.replaceAll("\\", "/"))
+  .filter((file) => /^[^.]+\.mdx$/.test(file))
+  .map((file) => ({
+    page: `/${file.replace(/(.)\/index\.mdx$/, "$1.mdx").replace(/\.mdx$/, ".md")}`,
+    source: readFileSync(`${contentDir}${file}`, "utf8").replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""),
+  }));
+
+function walk(node: Nodes, visit: (node: Nodes) => void) {
+  visit(node);
+  if ("children" in node) for (const child of node.children) walk(child as Nodes, visit);
+}
+
+/** The article's Markdown copy, made the way the build makes it, as a tree. */
+async function exported({ page, source }: (typeof ARTICLES)[number]) {
+  const { data } = await compile(source, { remarkPlugins: [remarkGfm, [remarkLLMs, { headingIds: false, _data: true }]] });
+  const markdown = (data as { markdown?: string }).markdown;
+  expect(markdown).toBeTruthy();
+  return unified().use(remarkParse).use(remarkGfm).parse(expandComponents(markdown!, page));
+}
+
+it("exports every English article without JSX, HTML, broken bold, relative links or links to missing sections", async () => {
+  const problems: string[] = [];
+  const headings = new Map<string, Set<string>>();
+  const sectionLinks: { page: string; target: string; id: string }[] = [];
+  for (const article of ARTICLES) {
+    const { page } = article;
+    const ids = new Set<string>();
+    headings.set(page, ids);
+    walk(await exported(article), (node) => {
+      if (node.type === "heading") ids.add(toString(node).toLowerCase().trim().replace(/[^\w\s-]/g, "").replace(/\s+/g, "-"));
+      if (node.type === "html" || (node.type === "text" && /<\/?[A-Z][A-Za-z]*[\s/>]|\*\*/.test(node.value))) problems.push(`${page}: ${node.value}`);
+      if (!("url" in node)) return;
+      if (/^[/#]/.test(node.url)) problems.push(`${page}: ${node.url}`);
+      const [, target, id] = /^https:\/\/docs\.orchestrator\.inc(\/[^#]+\.md)#(.+)$/.exec(node.url) ?? [];
+      if (target && id) sectionLinks.push({ page, target, id });
+    });
+  }
+  for (const { page, target, id } of sectionLinks) {
+    if (!headings.get(target)?.has(id)) problems.push(`${page}: ${target}#${id}`);
+  }
+  expect(sectionLinks.length).toBeGreaterThan(0);
+  expect(problems).toEqual([]);
 });

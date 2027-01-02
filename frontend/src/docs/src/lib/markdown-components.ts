@@ -52,10 +52,11 @@ const HTML_ALIAS_TO_HEADING = new Map([
 function docsHref(href: string, currentPage = ""): string {
   if (!href.startsWith("/") && !href.startsWith("#")) return href;
   const path = href.split("#", 1)[0]!;
+  if (/\.[a-z0-9]+$/i.test(path)) return `${COMPANY.DOCS_URL}${href}`;
   const target = path ? `${path.replace(/\/+$/, "") || "/index"}.md` : currentPage;
   const fragment = href.slice(path.length);
   const heading = HTML_ALIAS_TO_HEADING.get(target + fragment) ?? fragment;
-  return path ? `${COMPANY.DOCS_URL}${target}${heading}` : heading;
+  return target ? `${COMPANY.DOCS_URL}${target}${heading}` : heading;
 }
 
 function cardMarkdown(tag: string): string {
@@ -256,6 +257,7 @@ function convertTag(name: string, tag: string): string | null {
 export function expandComponents(markdown: string, currentPage = ""): string {
   const lines = markdown.split("\n");
   const out: string[] = [];
+  const paragraphs = new Set<number>();
   let fence: Fence | undefined;
   let inCards = false;
   let wrapperDepth = 0;
@@ -360,16 +362,25 @@ export function expandComponents(markdown: string, currentPage = ""): string {
     else if (trimmed === "</Cards>") inCards = false;
     // Blank lines between cards would split the list into separate paragraphs.
     else if (inCards && trimmed === "") continue;
-    else out.push(markdownLinks(line, currentPage));
+    // A code span can wrap, so the lines of a paragraph are kept together.
+    else if (trimmed && paragraphs.has(out.length - 1)) out[out.length - 1] += `\n${line}`;
+    else {
+      paragraphs.add(out.length);
+      out.push(line);
+    }
   }
-  return out.join("\n");
+  return out.map((text, index) => (paragraphs.has(index) ? markdownLinks(text, currentPage) : text)).join("\n");
 }
 
-/** Site-relative links to articles point at their Markdown copies; links to files stay as they are. */
+/**
+ * Makes site links absolute, `#section` links included, and undoes the
+ * serializer's `&#x2A;` escapes, which break bold text. Code spans stay as written.
+ */
 function markdownLinks(text: string, currentPage: string): string {
-  return text.replace(/\]\(([/#][^)\s]*)\)/g, (match, href: string) =>
-    /\.[a-z0-9]+$/i.test(href.split("#")[0]!) ? match : `](${docsHref(href, currentPage)})`,
-  );
+  return text.replace(/\\.|(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)|\]\(([/#][^)\s]*)\)|&#x2A;/g, (match, _ticks, href?: string) => {
+    if (match === "&#x2A;") return "*";
+    return href ? `](${docsHref(href, currentPage)})` : match;
+  });
 }
 
 /** Components and HTML blocks whose content the serializer indents; it is dedented so it doesn't read as code. */
