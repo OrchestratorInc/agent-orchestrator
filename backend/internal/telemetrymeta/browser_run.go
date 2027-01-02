@@ -43,6 +43,7 @@ var browserRunSteps = stepKeys(
 )
 
 var (
+	engineVersion  = regexp.MustCompile(`^\d{1,4}(\.\d{1,4}){2}(-[a-z0-9.]{1,20})?$`)
 	scriptCall     = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*\(`)
 	scriptHost     = regexp.MustCompile("(?i)\\bhttps?://(?:[^\\s\"'`/@]*@)?(\\[[^\\]]+\\]|[^\\s\"'`/:?#\\\\<>),]+)|\\b(localhost):\\d")
 	scriptKeywords = []string{"if", "for", "while", "switch", "catch", "function", "return", "typeof", "await", "async"}
@@ -58,7 +59,7 @@ func stepKeys(calls ...string) map[string]string {
 
 // BrowserRunKeys are the BrowserRunEvent properties.
 func BrowserRunKeys() []string {
-	keys := []string{"harness", "duration_ms", "user_wait_ms", "step_other"}
+	keys := []string{"harness", "engine_version", "duration_ms", "user_wait_ms", "step_other"}
 	return slices.AppendSeq(slices.AppendSeq(keys, maps.Keys(browserRunValues)), maps.Values(browserRunSteps))
 }
 
@@ -75,6 +76,9 @@ func ValidBrowserRunValue(key string, value any) bool {
 	text, isText := value.(string)
 	if key == "harness" {
 		return domain.AgentHarness(text).IsKnown()
+	}
+	if key == "engine_version" {
+		return engineVersion.MatchString(text)
 	}
 	if allowed, closed := browserRunValues[key]; closed {
 		return slices.Contains(allowed, text)

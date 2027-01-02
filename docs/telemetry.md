@@ -334,7 +334,7 @@ Orchestrator.inc sends structured events in a few broad categories:
 - Browser scripts: `ao.browser_runs.finished` is sent when a `browser_run` script
   in the desktop Browser panel ends. It never includes the script, its title or
   output, a prompt, a URL or host name, page content, or an error message. Every
-  text value comes from a fixed list:
+  text value comes from a fixed list, or is a version number or a hash:
   - `outcome`: `ok`, `script_error` (the script ran and threw), `user_control`
     (you had taken over the browser), `cancelled`, or `failed` (Orchestrator
     could not run it). `ok` means the script finished, not that the task was done
@@ -342,6 +342,8 @@ Orchestrator.inc sends structured events in a few broad categories:
     is not on the list
   - `duration_ms`, and `user_wait_ms` when the run waited for you to give the
     browser back. `duration_ms` includes that wait
+  - `engine_version`: the version of the browser engine that ran the script. It is
+    missing when the script never reached the engine, and from older desktop apps
   - `harness`, `kind`, `orchestrator_mode` (`v1`, `v2`, or `none` outside a
     project), and `started_by`, who started the session: `user`, `orchestrator`,
     `routine` (any schedule) or `other`

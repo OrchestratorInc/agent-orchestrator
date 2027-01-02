@@ -1,6 +1,6 @@
 import type { createAgentCommandExecutor } from "./agent-commands";
 import type { BrowserControl, Hold, HoldEnd } from "./browser-control";
-import { browserError, throwIfAborted } from "./utils";
+import { browserError, ENGINE_VERSION, throwIfAborted } from "./utils";
 
 type Execute = ReturnType<typeof createAgentCommandExecutor>;
 type GatedExecute = (...args: [...Parameters<Execute>, context?: { receivedAt?: number }]) => ReturnType<Execute>;
@@ -78,7 +78,7 @@ const AFTER_RETURN = "Take a fresh snapshot of every page the user worked in, no
 
 function runNotice(userControl: "interrupted" | "held", notice: string, output = "") {
   // `output` is page-derived (URLs) and stays inside the untrusted fence; `notice` is ours.
-  return { ok: true, output, logs: [], truncated: false, durationMs: 0, untrustedExternalContent: true, userControl, notice };
+  return { ok: true, output, logs: [], truncated: false, durationMs: 0, untrustedExternalContent: true, userControl, notice, engineVersion: ENGINE_VERSION };
 }
 
 function pages(from: string, to: string, touched: string[] = []): string {

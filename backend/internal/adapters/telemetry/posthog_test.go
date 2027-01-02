@@ -806,10 +806,10 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 
 func TestBrowserRunPayloadIsClosedVocabulary(t *testing.T) {
 	got := sanitizeRemotePayload("ao.browser_runs.finished", map[string]any{
-		"outcome": "script_error", "error_code": "ELEMENT_NOT_FOUND", "duration_ms": int64(12), "harness": "codex", "step_open_tab": 2,
+		"outcome": "script_error", "error_code": "ELEMENT_NOT_FOUND", "duration_ms": int64(12), "harness": "codex", "engine_version": "0.5.15", "step_open_tab": 2,
 		"code": "page.goto()", "title": "Checking Alice's bank", "message": "https://bank.example",
 	})
-	if len(got) != 5 || got["outcome"] != "script_error" || got["error_code"] != "ELEMENT_NOT_FOUND" || got["step_open_tab"] != int64(2) {
+	if len(got) != 6 || got["outcome"] != "script_error" || got["error_code"] != "ELEMENT_NOT_FOUND" || got["step_open_tab"] != int64(2) || got["engine_version"] != "0.5.15" {
 		t.Fatalf("payload = %#v", got)
 	}
 	for _, key := range telemetrymeta.BrowserRunKeys() {

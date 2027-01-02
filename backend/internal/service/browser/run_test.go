@@ -345,8 +345,8 @@ func TestBrowserRunTelemetryReportsHowEachRunEnded(t *testing.T) {
 			}
 		})
 	}
-	waited := runEvent(t, resultRuntime{value: map[string]interface{}{"ok": true, "userControl": "interrupted", "userWaitMs": 4200.0}}, domain.SessionCreatedByScheduled, "1").Payload
-	if waited["outcome"] != "user_control" || waited["user_wait_ms"] != int64(4200) || waited["started_by"] != "routine" {
+	waited := runEvent(t, resultRuntime{value: map[string]interface{}{"ok": true, "userControl": "interrupted", "userWaitMs": 4200.0, "engineVersion": "0.5.15"}}, domain.SessionCreatedByScheduled, "1").Payload
+	if waited["outcome"] != "user_control" || waited["user_wait_ms"] != int64(4200) || waited["engine_version"] != "0.5.15" || waited["started_by"] != "routine" {
 		t.Fatalf("taken over payload = %v", waited)
 	}
 }

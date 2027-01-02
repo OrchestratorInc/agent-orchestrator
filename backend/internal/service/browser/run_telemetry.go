@@ -45,6 +45,9 @@ func (t *RunTelemetry) finished(ctx context.Context, session domain.Session, arg
 	if wait, ok := value["userWaitMs"].(float64); ok {
 		payload["user_wait_ms"] = int64(wait)
 	}
+	if version, _ := value["engineVersion"].(string); version != "" {
+		payload["engine_version"] = version
+	}
 	script, _ := args["code"].(string)
 	telemetrymeta.DescribeBrowserScript(payload, script)
 	t.Sink.Emit(ctx, ports.TelemetryEvent{
