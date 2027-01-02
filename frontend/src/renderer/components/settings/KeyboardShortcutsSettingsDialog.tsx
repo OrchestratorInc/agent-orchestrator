@@ -27,6 +27,9 @@ export const KeyboardShortcutsSettingsDialog = memo(function KeyboardShortcutsSe
 				showCloseButton={false}
 				className={cn(settingsDialogContentClass, "h-[min(var(--size-settings-dialog-max-h),calc(100svh-var(--space-8)))] w-[min(960px,calc(100vw-32px))]")}
 				onCloseAutoFocus={restoreFocusOnClose}
+				onEscapeKeyDown={(event) => {
+					if (event.isComposing) event.preventDefault();
+				}}
 			>
 				<div className={cn(settingsDialogHeaderClass, "flex-row items-center justify-between gap-3 px-6 py-4")}>
 					<DialogTitle className="settings-dialog-title">{t("shortcut.dialogTitle")}</DialogTitle>
