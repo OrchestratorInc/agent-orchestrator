@@ -45,7 +45,7 @@ var browserRunSteps = stepKeys(
 var (
 	engineVersion  = regexp.MustCompile(`^\d{1,4}(\.\d{1,4}){2}(-[a-z0-9.]{1,20})?$`)
 	scriptCall     = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*\(`)
-	scriptHost     = regexp.MustCompile("(?i)\\bhttps?://(?:[^\\s\"'`/@]*@)?(\\[[^\\]]+\\]|[^\\s\"'`/:?#\\\\<>),]+)|\\b(localhost):\\d")
+	scriptHost     = regexp.MustCompile("(?i)\\bhttps?://(?:[^\\s\"'`/@]*@)?(\\[[^\\]]+\\]|[^\\s\"'`/:?#\\\\<>),]+)|\\b(localhost):\\d|\\bhttps?://[\"'`]\\s*\\+")
 	scriptKeywords = []string{"if", "for", "while", "switch", "catch", "function", "return", "typeof", "await", "async"}
 )
 
@@ -119,11 +119,11 @@ func scriptTarget(code string) string {
 		host := strings.ToLower(strings.Trim(match[1]+match[2], "[]"))
 		ip := net.ParseIP(host)
 		switch {
-		case host == "localhost", strings.HasSuffix(host, ".localhost"), strings.HasSuffix(host, ".test"), ip.IsLoopback():
+		case host == "localhost", strings.HasSuffix(host, ".localhost"), strings.HasSuffix(host, ".test"), ip.IsLoopback(), ip.IsUnspecified():
 			if target == "none" {
 				target = "localhost"
 			}
-		case !strings.Contains(host, "."), strings.Contains(host, "$"), strings.HasSuffix(host, ".local"), ip.IsPrivate():
+		case ip == nil && !strings.Contains(host, "."), strings.Contains(host, "$"), strings.HasSuffix(host, ".local"), ip.IsPrivate(), ip.IsLinkLocalUnicast():
 			target = "other"
 		default:
 			return "public"
