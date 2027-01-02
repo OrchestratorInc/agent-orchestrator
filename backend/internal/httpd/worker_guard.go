@@ -60,10 +60,11 @@ var projectAdminRoutes = map[string]string{
 
 // userSettingRoutes decide what agents may do on this machine: the app-wide
 // permission defaults, the orchestrator mode, machine access and agent tokens.
-// In Orchestrator V2 only the user changes them.
+// In Orchestrator V2 only the user changes them. The text tells the user where
+// a setting is when the app doesn't always show it.
 var userSettingRoutes = map[string]string{
-	"PATCH /api/v1/settings/background-ci":                "changing Background CI",
-	"PATCH /api/v1/settings/harness-defaults/{agent}":     "changing an agent's default permission mode",
+	"PATCH /api/v1/settings/background-ci":                "changing Background CI (in Settings > General, shown while Developer mode is on)",
+	"PATCH /api/v1/settings/harness-defaults/{agent}":     "changing an agent's defaults", // harnessDefaultChange names one
 	"PATCH /api/v1/settings/orchestrator-mode":            "changing the orchestrator mode",
 	"PATCH /api/v1/settings/computer-use":                 "changing computer use",
 	"PATCH /api/v1/settings/claude-in-chrome":             "changing browser access",
@@ -182,6 +183,9 @@ func userOnly(r *http.Request, route string) (code, message string) {
 		return "PROJECT_ADMIN_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to change projects and repos in the app."
 	}
 	if command, ok := userSettingRoutes[route]; ok {
+		if route == "PATCH /api/v1/settings/harness-defaults/{agent}" {
+			command = harnessDefaultChange(r, command)
+		}
 		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it in the app."
 	}
 	switch route {
@@ -196,6 +200,33 @@ func userOnly(r *http.Request, route string) (code, message string) {
 		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
 	}
 	return "", ""
+}
+
+// harnessDefaultChange names the one agent default a request changes, or
+// returns several when it changes more than one or cannot be read.
+func harnessDefaultChange(r *http.Request, several string) string {
+	body, err := peekBody(r)
+	var req controllers.UpdateHarnessDefaultRequest
+	if err != nil || json.Unmarshal(body, &req) != nil {
+		return several
+	}
+	var changes []string
+	if req.Permissions != nil {
+		changes = append(changes, "changing an agent's default permission mode")
+	}
+	if req.DefaultModel != nil {
+		changes = append(changes, "changing an agent's default model")
+	}
+	if req.DefaultEffort != nil {
+		changes = append(changes, "changing an agent's default effort")
+	}
+	if req.DisabledModels != nil {
+		changes = append(changes, "changing which models an agent offers")
+	}
+	if len(changes) != 1 {
+		return several
+	}
+	return changes[0]
 }
 
 // switchLoosens reports a session switch that asks for more than Auto, or that cannot be read.

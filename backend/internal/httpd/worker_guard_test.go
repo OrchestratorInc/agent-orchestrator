@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
 
@@ -231,6 +233,32 @@ func TestWorkerGuardKeepsAgentAccessSettingsForTheUserInV2(t *testing.T) {
 		}
 		if rec := guardedCall(t, v1, method, path, "ao-1", `{}`); rec.Code != http.StatusOK {
 			t.Fatalf("%s from a V1 agent = %d, want 200", key, rec.Code)
+		}
+	}
+}
+
+// The agent repeats a refusal to the user, so it names what was asked for and a setting the user can find.
+func TestWorkerGuardNamesTheSettingItRefuses(t *testing.T) {
+	v2 := guardedRouter(domain.OrchestratorModeV2, false)
+	const defaults, backgroundCI = "/api/v1/settings/harness-defaults/claude-code", "/api/v1/settings/background-ci"
+	for _, tc := range []struct{ path, body, want string }{
+		{defaults, `{"defaultModel":"haiku"}`, "changing an agent's default model is not"},
+		{defaults, `{"defaultModel":""}`, "changing an agent's default model is not"},
+		{defaults, `{"defaultEffort":"high"}`, "changing an agent's default effort is not"},
+		{defaults, `{"permissions":"auto"}`, "changing an agent's default permission mode is not"},
+		{defaults, `{"disabledModels":[]}`, "changing which models an agent offers is not"},
+		{defaults, `{"defaultModel":"haiku","permissions":"auto"}`, "changing an agent's defaults is not"},
+		{defaults, `{}`, "changing an agent's defaults is not"},
+		{defaults, `{"defaultModel":`, "changing an agent's defaults is not"},
+		{backgroundCI, `{"enabled":true}`, "Developer mode"},
+	} {
+		rec := guardedCall(t, v2, http.MethodPatch, tc.path, "ao-1", tc.body)
+		var refusal envelope.APIError
+		if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil {
+			t.Fatal(err)
+		}
+		if refusal.Code != "SETTINGS_USER_ONLY" || !strings.Contains(refusal.Message, tc.want) {
+			t.Errorf("%s %s = %s %q, want SETTINGS_USER_ONLY with %q", tc.path, tc.body, refusal.Code, refusal.Message, tc.want)
 		}
 	}
 }
