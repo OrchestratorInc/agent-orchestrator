@@ -64,7 +64,7 @@ describe("spawn composer", () => {
 		expect(spawn).toContain("<ComposerAttachmentTray");
 		const pill = composer.slice(composer.indexOf("<View style={styles.composer}"));
 		expect(pill.indexOf("{attachments}")).toBeGreaterThan(0);
-		expect(pill.indexOf("{attachments}")).toBeLessThan(pill.indexOf("<TextInput"));
+		expect(pill.indexOf("{attachments}")).toBeLessThan(pill.indexOf("<GrowingTextInput"));
 		for (const controls of platformControls) {
 			expect(controls).toContain("attachments={attachments}");
 			expect(controls).not.toContain("\t{attachments}\n");

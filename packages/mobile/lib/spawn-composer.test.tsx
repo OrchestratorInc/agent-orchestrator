@@ -47,6 +47,7 @@ vi.mock("./WindowOverlay", () => ({ WindowOverlay: ({ children }: { children?: u
 vi.mock("./haptics", () => ({ haptics: { tap: fixtures.tap } }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { isVisible: () => true, setFocusTo: () => {} } }));
 
+import { GrowingTextInput } from "./growing-text-input";
 import { SpawnComposer, SpawnSuggestionHost, type SpawnComposerProps, type SpawnSuggestionOverlay } from "./spawn-composer";
 
 let renderer: ReactTestRenderer | undefined;
@@ -99,6 +100,15 @@ const hostType = (node: ReactTestInstance): string => (typeof node.type === "str
 const primary = (root: ReactTestInstance) => root.findAll((node) => hostType(node) === "Pressable" && ["spawn-submit", "spawn-dictate"].includes(node.props.testID))[0];
 
 describe("SpawnComposer", () => {
+	it("has the field measured again once dictation puts its words in", async () => {
+		const voice = baseProps().voice;
+		const root = await render(baseProps({ prompt: "", voice: { ...voice, state: "recording" } }));
+		const field = () => root.findByType("TextInput" as never);
+		const before = field().props.nativeID;
+		await act(async () => renderer!.update(<SpawnComposer {...baseProps({ prompt: "A long dictated task ".repeat(20), voice })} />));
+		expect(field().props.nativeID).not.toBe(before);
+	});
+
 	it("edits the prompt, shows the settings and attaches from the chat's menu", async () => {
 		const props = baseProps();
 		const root = await render(props);
@@ -123,7 +133,7 @@ describe("SpawnComposer", () => {
 		// The field's place: on iOS its padding is the frame's around it.
 		const place = (root: ReactTestInstance) => {
 			const field = root.findByType("TextInput" as never);
-			const frame = flat(field.parent!.props.style);
+			const frame = flat(field.parent!.parent!.props.style);
 			return Number(flat(field.props.style).minHeight) + 2 * Number(frame.paddingVertical ?? 0);
 		};
 		const root = await render(baseProps());
@@ -141,9 +151,9 @@ describe("SpawnComposer", () => {
 		const field = root.findByType("TextInput" as never);
 		const style = flat(field.props.style);
 		expect(style).toMatchObject({ paddingTop: 0, paddingBottom: 0 });
-		expect(field.parent!.props.accessible).toBe(false);
+		expect(field.parent!.parent!.props.accessible).toBe(false);
 		// An 844pt window gives the field nine lines and its padding, past the six-line floor.
-		expect(Number(style.maxHeight) + 2 * Number(flat(field.parent!.props.style).paddingVertical)).toBeGreaterThan(150);
+		expect(Number(style.maxHeight) + 2 * Number(flat(field.parent!.parent!.props.style).paddingVertical)).toBeGreaterThan(150);
 	});
 
 	describe("full-screen editor", () => {
@@ -154,7 +164,7 @@ describe("SpawnComposer", () => {
 
 		it("is offered once the prompt runs to three lines, and not while dictating", async () => {
 			const root = await render(baseProps({ prompt: "" }));
-			const rowInset = () => Number(flat(root.findByType("TextInput" as never).parent!.parent!.props.style).paddingRight ?? flat(root.findByType("TextInput" as never).parent!.parent!.props.style).paddingHorizontal);
+			const rowInset = () => Number(flat(root.findByType(GrowingTextInput).parent!.parent!.props.style).paddingRight ?? flat(root.findByType(GrowingTextInput).parent!.parent!.props.style).paddingHorizontal);
 			const empty = rowInset();
 			// The column is clear from the first word, so the button showing moves no word.
 			await update(baseProps());
