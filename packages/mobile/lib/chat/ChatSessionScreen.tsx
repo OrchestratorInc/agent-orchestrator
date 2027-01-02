@@ -696,11 +696,12 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// A worker a V2 orchestrator started names it under the title, which goes back to its chat.
 	const workerOwner = workerSession ? ownerOf(workerSession) : undefined;
 	const ownerSessionId = workerOwner ? workerSession?.parentSessionId : undefined;
-	const headerOwner = useMemo(() => (workerOwner && ownerSessionId ? {
-		name: workerOwner.name,
-		look: workerOwner.look,
+	const { name: ownerName, look: ownerLook } = workerOwner ?? {};
+	const headerOwner = useMemo(() => (ownerName !== undefined && ownerLook !== undefined && ownerSessionId ? {
+		name: ownerName,
+		look: ownerLook,
 		onOpen: () => router.push({ pathname: "/session/[id]", params: { id: ownerSessionId, projectId: session.projectId, hostId: currentHostId ?? undefined } }),
-	} : undefined), [currentHostId, ownerSessionId, router, session.projectId, workerOwner]);
+	} : undefined), [currentHostId, ownerSessionId, router, session.projectId, ownerName, ownerLook]);
 	const hasPullRequests = Boolean(workerSession && (workerSession.prs?.length || workerSession.pr));
 	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
 	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
@@ -936,16 +937,18 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		ensureOrchestratorChat(config, markable).catch(() => { marked.current = ""; });
 	}, [config, markable, session.id]);
 	const waitsOnAgents = useWaitsOnAgents(orchestratorFace && orchestratorLink, conversation.snapshot);
+	const v2Chat = Boolean(orchestratorLink) && orchestratorV2;
+	const hadOrchestrator = orchestratorOn && !orchestratorV2 && Boolean(orchestratorLink?.identity);
 	const orchestratorChat = useMemo(() => ({
 		on: orchestratorOn,
-		v2: Boolean(orchestratorLink) && orchestratorV2,
+		v2: v2Chat,
 		tint: faceLook ? botBubbleHex(faceLook, scheme) : undefined,
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
-		hadOrchestrator: orchestratorOn && !orchestratorV2 && Boolean(orchestratorLink?.identity),
+		hadOrchestrator,
 		settingUp,
 		waitsOnAgents,
 		lookOf: (projectId: string) => bots?.find((bot) => bot.projectId === projectId)?.look,
-	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents, bots]);
+	}), [v2Chat, orchestratorOn, hadOrchestrator, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents, bots]);
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const sentTurnId = startupView?.openingTurnId ?? wakingTurnId(conversation.snapshot, wakingId);

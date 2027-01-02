@@ -333,6 +333,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const nameOf = useOrchestratorNames();
 	const projectName = project ? nameOf({ hostId: CLOUD_HOST_ID, name: project.displayName, identity: cloudOrchestratorIdentity(project) }) : undefined;
 	const orchestratorFace = presentation.kind === "orchestrator" ? presentation : undefined;
+	const hasFace = Boolean(orchestratorFace);
 	const { scheme } = useThemeState();
 	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
 	// A new orchestrator, until its hello: its face, not a workspace's checklist.
@@ -348,15 +349,15 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		settingUp,
 	}), [bots, faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
 	// This phone remembers what it showed, so its own count clears at once.
-	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
+	const shownReplyAt = useMemo(() => (hasFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [hasFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;
 	const visit = useReadingVisit(orchestratorFace && snapshot ? `cloud.${sessionId}` : undefined, onScreen && foreground && current === "chat", snapshot?.latestSequence);
 	useEffect(() => { if (readingId && shownReplyAt) void markCloudRepliesRead(readingId, shownReplyAt); }, [readingId, shownReplyAt]);
 	// Cloud keeps the mark for the person's other devices.
 	const newestReply = useMemo(() => {
-		const newest = orchestratorFace && snapshot ? Math.max(0, ...(latestShownMessage(snapshot, true)?.replies ?? [])) : 0;
+		const newest = hasFace && snapshot ? Math.max(0, ...(latestShownMessage(snapshot, true)?.replies ?? [])) : 0;
 		return newest ? new Date(newest).toISOString() : undefined;
-	}, [orchestratorFace, snapshot]);
+	}, [hasFace, snapshot]);
 	const reportRead = useCallback(async (id: string, upTo: string) => {
 		if (!ownOrgId) return;
 		// An older control plane has no read marks: nothing to try again.
@@ -612,7 +613,6 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		sendClosesKeyboard.current = closes;
 		beginLeaseSend();
 	}, [beginLeaseSend]);
-	const hasFace = Boolean(orchestratorFace);
 	const sendFromComposer = useCallback(async (...args: Parameters<typeof send>) => {
 		if (!hasFace || !snapshot) return send(...args);
 		const [text, images, resources, excerpts] = args;
@@ -773,15 +773,15 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					// and the dot its state (the sandbox's own steps are banners below).
 					// A shared session also says what this person may do in it, as the
 					// desktop's access tag does ("Can watch · via Platform").
-					subtitle={[standaloneAgent ? "Standalone" : orchestratorFace ? "Cloud" : projectName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
+					subtitle={[standaloneAgent ? "Standalone" : hasFace ? "Cloud" : projectName ?? "Cloud", accessLabel, freeHourLeft].filter(Boolean).join(" · ")}
 					harness={harness || undefined}
 					state={headerState}
-					face={orchestratorFace?.look}
+					face={faceLook}
 					working={faceWorking}
 				/>
 			),
 		});
-	}, [accessLabel, faceWorking, freeHourLeft, harness, headerState, navigation, orchestratorFace, projectName, standaloneAgent, title]);
+	}, [accessLabel, faceLook, faceWorking, freeHourLeft, harness, hasFace, headerState, navigation, projectName, standaloneAgent, title]);
 	// The conversation scrolls up under a clear bar, as a local chat's does.
 	useLayoutEffect(() => {
 		if (!CLEAR_HEADER) return;
