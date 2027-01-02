@@ -976,8 +976,9 @@ at once.
 
 The app keeps the switch in the daemon (`PATCH /api/v1/settings/test-suite`), turns
 it off with Developer mode, and sends it to the connected remote hosts and to
-Orchestrator Cloud, whose sessions follow at the next start of their worker. An
-older host or control plane ignores it. `AO_TEST_SUITE=1` stands for the switch
+Orchestrator Cloud, whose sessions follow at the next start of their worker. A host
+tests for another computer only while the switch is on there: otherwise that `ao verify`
+says so and ends with exit code 77. An older host or control plane ignores it. `AO_TEST_SUITE=1` stands for the switch
 where no app can be asked: in a Cloud session, and while `ao remote setup` sets up
 a machine.
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,11 +25,16 @@ func TestVerifyRunTakesOnlyThePersonsSignIn(t *testing.T) {
 		t.Errorf("a daemon that cannot test: HTTP %d", status)
 	}
 	ended := make(chan struct{})
+	var on atomic.Bool
 	m.UseVerifyHost(func(_ context.Context, conn io.ReadWriter) error {
 		defer close(ended)
 		_, err := io.Copy(conn, conn)
 		return err
-	})
+	}, func(context.Context) bool { return on.Load() })
+	if _, status := dial("secret12"); status != http.StatusForbidden {
+		t.Errorf("with Test suite off here: HTTP %d", status)
+	}
+	on.Store(true)
 	if _, status := dial("wrong"); status != http.StatusUnauthorized {
 		t.Errorf("a wrong password: HTTP %d", status)
 	}

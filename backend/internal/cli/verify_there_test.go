@@ -96,6 +96,11 @@ func aRemoteHost(t *testing.T, tests bool, opened func(address string)) (stop fu
 
 func aRemoteHostThat(t *testing.T, tests func(context.Context, io.ReadWriter) error, opened func(address string)) (stop func()) {
 	t.Helper()
+	return aRemoteHostWithSwitch(t, true, tests, opened)
+}
+
+func aRemoteHostWithSwitch(t *testing.T, testSuite bool, tests func(context.Context, io.ReadWriter) error, opened func(address string)) (stop func()) {
+	t.Helper()
 	tab.show("")
 	cfg := setConfigEnv(t)
 	account := httptest.NewServer(http.NotFoundHandler())
@@ -110,7 +115,7 @@ func aRemoteHostThat(t *testing.T, tests func(context.Context, io.ReadWriter) er
 	}), otherMachine, 0, slog.New(slog.DiscardHandler), nil)
 	lan.SetPasswordHash(mobilebridge.HashPassword(forwardPassword))
 	if tests != nil {
-		lan.UseVerifyHost(tests)
+		lan.UseVerifyHost(tests, func(context.Context) bool { return testSuite })
 	}
 	port, err := lan.Start(0)
 	if err != nil {
@@ -881,6 +886,15 @@ func TestVerifySaysWhenNothingCanBeTested(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	verify("Docker is not installed on this machine")
 	verify("New agents start on", "--on", "here")
+}
+
+func TestAMachineWithTestSuiteOffTestsNothing(t *testing.T) {
+	aRemoteHostWithSwitch(t, false, func(context.Context, io.ReadWriter) error { t.Error("it tests"); return nil }, nil)
+	shopCheckout(t, runningApp(t))
+	_, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", t.TempDir(), "--", "true")
+	if ExitCode(err) != exitNotTested || !strings.Contains(err.Error(), "not tested: Build Box: Test suite is off there") {
+		t.Errorf("err = %v", err)
+	}
 }
 
 // The test is of the change as it would land, here and on another machine.
