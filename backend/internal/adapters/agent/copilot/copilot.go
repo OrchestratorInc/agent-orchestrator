@@ -20,6 +20,7 @@
 package copilot
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -215,8 +216,11 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 			candidates = append(candidates, filepath.Join(home, ".copilot", "bin", "copilot.exe"))
 		}
 		candidates = append(candidates, binaryutil.WindowsPackageManagerBinCandidates("copilot")...)
+		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
+			candidates = append(candidates, filepath.Join(localAppData, "GitHubCopilotCLI", "copilot.exe"))
+		}
 		for _, candidate := range candidates {
-			if hookutil.IsExecutableFile(candidate) {
+			if hookutil.IsExecutableFile(candidate) && !isVSCodeCopilotLauncher(candidate) {
 				return candidate, nil
 			}
 			if err := ctx.Err(); err != nil {
@@ -248,6 +252,9 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 			return "", err
 		}
 		candidates = append(candidates, nodeManagerCandidates...)
+	}
+	if prefix := os.Getenv("PREFIX"); filepath.IsAbs(prefix) {
+		candidates = append(candidates, filepath.Join(prefix, "bin", "copilot"))
 	}
 
 	for _, candidate := range candidates {
@@ -288,19 +295,58 @@ func copilotManagedNativeBinary(launcher string) string {
 // Copilot Chat extension puts on its terminals' PATH.
 const vsCodeCopilotLauncherScript = "copilotCLIShim.js"
 
+// vsCodeCopilotShimDir holds the native launcher that VS Code 1.143 and later
+// puts on the system PATH on Windows and Linux.
+const vsCodeCopilotShimDir = "copilot-shim"
+
+// vsCodeCopilotShimMaxSize is the largest file VS Code itself searches for its
+// launcher's marker. The launcher is under 1 MB and the CLI over 100 MB.
+const vsCodeCopilotShimMaxSize = 16 << 20
+
+// vsCodeCopilotShimMarkers are the strings VS Code recognizes its own launchers
+// by: the native one, and the shell script WSL sees in the Windows install.
+var vsCodeCopilotShimMarkers = [][]byte{
+	[]byte("VSCODE_COPILOT_RUST_SHIM_V1"),
+	[]byte("vscode-copilot-launcher"),
+}
+
 // isVSCodeCopilotLauncher reports whether path is VS Code's launcher, which only
-// forwards to a `copilot` elsewhere on PATH and, with none, stops at "Install
-// GitHub Copilot CLI? [y/N]". It never shows that the CLI is installed.
+// forwards to a `copilot` elsewhere on PATH and, with none, asks to install the
+// CLI or, without a terminal, exits 127. It never shows that the CLI is installed.
 func isVSCodeCopilotLauncher(path string) bool {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
-	_, err := os.Stat(filepath.Join(filepath.Dir(path), vsCodeCopilotLauncherScript))
+	dir := filepath.Dir(path)
+	if strings.EqualFold(filepath.Base(dir), vsCodeCopilotShimDir) && hasVSCodeCopilotShimMarker(path) {
+		return true
+	}
+	_, err := os.Stat(filepath.Join(dir, vsCodeCopilotLauncherScript))
 	return err == nil
 }
 
+// hasVSCodeCopilotShimMarker also reports true for a file it cannot read: VS
+// Code skips such candidates, and nothing shows that one is the CLI.
+func hasVSCodeCopilotShimMarker(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > vsCodeCopilotShimMaxSize {
+		return false
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	for _, marker := range vsCodeCopilotShimMarkers {
+		if bytes.Contains(content, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // lookCopilotOnPath is exec.LookPath that passes over VS Code's launcher and
-// keeps searching the rest of PATH for the CLI itself.
+// keeps searching the rest of PATH for the CLI itself. Like exec.LookPath, it
+// never answers with a file found through a relative PATH entry.
 func lookCopilotOnPath(name string) string {
 	path, err := exec.LookPath(name)
 	if err != nil || path == "" {
@@ -310,7 +356,7 @@ func lookCopilotOnPath(name string) string {
 		return path
 	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if dir == "" {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
 		candidate, err := exec.LookPath(filepath.Join(dir, name))
