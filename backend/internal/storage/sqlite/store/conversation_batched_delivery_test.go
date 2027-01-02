@@ -39,6 +39,9 @@ func TestSnapshotCarriesBatchedDeliveries(t *testing.T) {
 	if err := s.CompleteQueuedBatch(ctx, conversation, []string{batch[1].TurnID}, "p-lead", "", histClock.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	if got := searchMessageIDs(t, s, "report"); len(got) != 1 || got[0] != "message-report-1" {
+		t.Fatalf("search for batched prompt = %v, want [message-report-1]", got)
+	}
 
 	// A follow-up whose wake waited in that queue belongs to the turn that took it.
 	rec, _, err := s.GetSession(ctx, session)
