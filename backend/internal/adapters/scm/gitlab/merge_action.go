@@ -60,6 +60,7 @@ func (p *Provider) MergePullRequest(ctx context.Context, request ports.SCMMergeR
 	q.Set("sha", expectedHead)
 	q.Set("squash", squash)
 
+	defer repoWrites.Add(1)
 	resp, err := client.doMERGE(ctx, path, q, nil)
 	if err != nil {
 		switch resp.StatusCode {

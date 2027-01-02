@@ -2,8 +2,10 @@ package gitlab
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,7 +30,18 @@ const (
 	// weeks in practice; a 5-min TTL serves repeat lookups across many cycles
 	// without holding stale data for long.
 	forkProjectCacheTTL = 5 * time.Minute
+
+	repoGuardBaseInterval   = 1 * time.Minute
+	repoGuardStepInterval   = 2 * time.Minute
+	repoGuardMaxInterval    = 5 * time.Minute
+	commitGuardBaseInterval = 1 * time.Minute
+	commitGuardStepInterval = 2 * time.Minute
+	commitGuardMaxInterval  = 5 * time.Minute
+	guardEntryTTL           = 15 * time.Minute
 )
+
+// repoWrites is package-wide because the daemon's write actions and its observer use separate Providers.
+var repoWrites atomic.Uint64
 
 // cacheEntry stores a cached value alongside the instant it was fetched.
 // Lookups compare fetchedAt against the domain's TTL to decide freshness;
@@ -73,6 +86,24 @@ type cache struct {
 	// Fork source-project paths are stable for days/weeks; the 5-min TTL
 	// serves repeat lookups across many cycles.
 	forkProject map[string]cacheEntry[string]
+
+	repoGuard   map[string]repoGuardEntry
+	commitGuard map[string]commitGuardEntry
+}
+
+type repoGuardEntry struct {
+	lastCheckedAt   time.Time
+	lastETag        string
+	unchangedStreak int
+	empty           bool
+	writes          uint64
+}
+
+type commitGuardEntry struct {
+	lastCheckedAt   time.Time
+	lastETag        string
+	unchangedStreak int
+	terminal        bool
 }
 
 // newCache returns an initialized empty cache ready for use.
@@ -82,6 +113,8 @@ func newCache() *cache {
 		mrDetail:    map[string]cacheEntry[*restMR]{},
 		approvals:   map[string]cacheEntry[*restApprovals]{},
 		forkProject: map[string]cacheEntry[string]{},
+		repoGuard:   map[string]repoGuardEntry{},
+		commitGuard: map[string]commitGuardEntry{},
 	}
 }
 
@@ -142,6 +175,161 @@ func (c *cache) setForkProject(host string, sourceProjectID int, path string) {
 	setCacheEntry(c.forkProject, forkProjectKey(host, sourceProjectID), path, c.now())
 }
 
+func (c *cache) shouldSkipRepoPRListGuard(host, repo, etag string) bool {
+	if etag == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.repoGuard[repoGuardKey(host, repo)]
+	if !ok || e.lastETag != etag || e.unchangedStreak <= 0 || e.writes != repoWrites.Load() {
+		return false
+	}
+	return c.now().Sub(e.lastCheckedAt) < repoGuardInterval(e.unchangedStreak, e.empty)
+}
+
+func (c *cache) recordRepoPRListGuard(host, repo, reqETag, respETag string, notModified, empty bool, writes uint64) {
+	key := repoGuardKey(host, repo)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	maps.DeleteFunc(c.repoGuard, func(_ string, e repoGuardEntry) bool { return now.Sub(e.lastCheckedAt) > guardEntryTTL })
+	if respETag == "" {
+		delete(c.repoGuard, key)
+		return
+	}
+	if c.repoGuard == nil {
+		c.repoGuard = map[string]repoGuardEntry{}
+	}
+	prev, existed := c.repoGuard[key]
+	var streak int
+	isEmpty := empty
+	switch {
+	case notModified:
+		streak = 1
+		isEmpty = false
+		if existed && prev.lastETag == respETag {
+			streak = prev.unchangedStreak + 1
+			isEmpty = prev.empty
+		}
+	case reqETag == "":
+		streak = 1
+	case reqETag == respETag:
+		streak = 1
+		if existed && prev.lastETag == respETag {
+			streak = prev.unchangedStreak + 1
+		}
+	default:
+		streak = 0
+	}
+	c.repoGuard[key] = repoGuardEntry{
+		lastCheckedAt:   now,
+		lastETag:        respETag,
+		unchangedStreak: streak,
+		empty:           isEmpty,
+		writes:          writes,
+	}
+}
+
+func (c *cache) resetRepoPRListGuard(host, repo string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.repoGuard, repoGuardKey(host, repo))
+}
+
+func (c *cache) shouldSkipCommitChecksGuard(host, repo, headSHA, etag string) bool {
+	if etag == "" || headSHA == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.commitGuard[commitGuardKey(host, repo, headSHA)]
+	if !ok || !e.terminal || e.lastETag != etag || e.unchangedStreak <= 0 {
+		return false
+	}
+	return c.now().Sub(e.lastCheckedAt) < commitGuardInterval(e.unchangedStreak)
+}
+
+func (c *cache) recordCommitChecksGuard(host, repo, headSHA, reqETag, respETag string, terminal, ok bool) {
+	key := commitGuardKey(host, repo, headSHA)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	maps.DeleteFunc(c.commitGuard, func(_ string, e commitGuardEntry) bool { return now.Sub(e.lastCheckedAt) > guardEntryTTL })
+	if !ok || respETag == "" {
+		delete(c.commitGuard, key)
+		return
+	}
+	if c.commitGuard == nil {
+		c.commitGuard = map[string]commitGuardEntry{}
+	}
+	if !terminal {
+		c.commitGuard[key] = commitGuardEntry{
+			lastCheckedAt:   now,
+			lastETag:        respETag,
+			unchangedStreak: 0,
+			terminal:        false,
+		}
+		return
+	}
+	prev, existed := c.commitGuard[key]
+	streak := 0
+	if (reqETag == "" || reqETag == respETag) && (!existed || prev.lastETag == respETag) {
+		streak = 1
+		if reqETag == respETag && prev.terminal {
+			streak = prev.unchangedStreak + 1
+		}
+	}
+	c.commitGuard[key] = commitGuardEntry{
+		lastCheckedAt:   now,
+		lastETag:        respETag,
+		unchangedStreak: streak,
+		terminal:        true,
+	}
+}
+
+func (c *cache) noteCommitChecksRefresh(host, repo, headSHA, etag string) {
+	key := commitGuardKey(host, repo, headSHA)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.commitGuard[key].lastETag != etag {
+		c.commitGuard[key] = commitGuardEntry{lastCheckedAt: c.now(), lastETag: etag}
+	}
+}
+
+func repoGuardInterval(unchangedStreak int, empty bool) time.Duration {
+	if unchangedStreak <= 0 {
+		return 0
+	}
+	if empty {
+		if unchangedStreak >= 2 {
+			return repoGuardMaxInterval
+		}
+		return repoGuardStepInterval
+	}
+	switch {
+	case unchangedStreak >= 3:
+		return repoGuardMaxInterval
+	case unchangedStreak >= 2:
+		return repoGuardStepInterval
+	default:
+		return repoGuardBaseInterval
+	}
+}
+
+func commitGuardInterval(unchangedStreak int) time.Duration {
+	switch {
+	case unchangedStreak >= 3:
+		return commitGuardMaxInterval
+	case unchangedStreak >= 2:
+		return commitGuardStepInterval
+	case unchangedStreak == 1:
+		return commitGuardBaseInterval
+	default:
+		return 0
+	}
+}
+
 // --- Key builders ---
 //
 // Keys include host (and repo or source-project ID) so that the same MR on
@@ -159,6 +347,14 @@ func mrKey(host, repo string, iid int) string {
 
 func forkProjectKey(host string, sourceProjectID int) string {
 	return strings.ToLower(host) + "|" + fmt.Sprint(sourceProjectID)
+}
+
+func repoGuardKey(host, repo string) string {
+	return strings.ToLower(host) + "|" + strings.ToLower(repo)
+}
+
+func commitGuardKey(host, repo, headSHA string) string {
+	return strings.ToLower(host) + "|" + strings.ToLower(repo) + "|" + headSHA
 }
 
 // --- Generic helpers (shared lazy-eviction logic across all three domains) ---
