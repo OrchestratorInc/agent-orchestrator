@@ -895,3 +895,75 @@ it("continues a stopped turn under one id until the chat no longer offers it, an
 	expect(posts("/messages")).toHaveLength(sent);
 	expect(refused).toBeInstanceOf(Error);
 });
+
+/** Photo uploads that never finish, ending only when the app aborts them, as on a stalled uplink. */
+function stallUploads(suffix: string) {
+	const answer = request.getMockImplementation()!;
+	request.mockImplementation((cfg, path: string, init?: RequestInit) => init?.method === "POST" && path.endsWith(suffix)
+		? new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("Request cancelled"), { name: "AbortError" }))))
+		: answer(cfg, path, init));
+}
+
+it.each(["/attachments", "/messages"])("lets a reviewer photo reply stalled in its %s upload be cancelled", async (suffix) => {
+	stallUploads(suffix);
+	await act(async () => { renderer = create(<ReviewerHarness />); });
+	const outcome = vi.fn();
+	await act(async () => { void conversation.send("Look at this", images).catch(outcome); });
+	expect(posts(suffix)).toHaveLength(1);
+	expect(outcome).not.toHaveBeenCalled();
+	await act(async () => { conversation.cancelReviewerSend(); });
+	expect(outcome).toHaveBeenCalledOnce();
+	expect(posts(suffix)[0][2].signal.aborted).toBe(true);
+	// Nothing went to the reviewer from the first upload; the second may have, so it keeps Retry and Discard.
+	expect(conversation.pendingSends).toMatchObject(suffix === "/messages" ? [{ state: "failed" }] : []);
+});
+
+it("cancels a reviewer photo reply that is waiting for the machine's connection", async () => {
+	let connected: (route: ServerConfig) => void = () => {};
+	const wait = () => new Promise<ServerConfig>((resolve) => { connected = resolve; });
+	function ReconnectingReviewer({ cfg }: { cfg: ServerConfig | null }) {
+		conversation = useMobileConversation(cfg, "qa-host", "qa-session", { reviewId: "review-1", waitForConnection: wait });
+		return null;
+	}
+	await act(async () => { renderer = create(<ReconnectingReviewer cfg={config} />); });
+	await act(async () => renderer!.update(<ReconnectingReviewer cfg={null} />));
+	const outcome = vi.fn();
+	await act(async () => { void conversation.send("Look at this", images).catch(outcome); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "waiting" }]);
+	await act(async () => { conversation.cancelReviewerSend(); });
+	expect(outcome).toHaveBeenCalledOnce();
+	expect(conversation.pendingSends).toEqual([]);
+	await act(async () => { connected(config); });
+	expect(posts("/attachments")).toHaveLength(0);
+});
+
+it("cancels a reviewer photo reply between its automatic retries", async () => {
+	await mountThenLoseMachine(new UnreachableError("offline"), ReviewerHarness);
+	const lost = request.getMockImplementation()!;
+	request.mockImplementation(async (cfg, path: string, init?: RequestInit) => path.endsWith("/attachments") ? { json: async () => ({ paths: [".ao/a.png"] }) } : lost(cfg, path, init));
+	vi.useFakeTimers();
+	const outcome = vi.fn();
+	await act(async () => { void conversation.send("Look at this", images).catch(outcome); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0] / 2); });
+	expect(posts("/messages")).toHaveLength(1);
+	await act(async () => { conversation.cancelReviewerSend(); });
+	expect(outcome).toHaveBeenCalledOnce();
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed" }]);
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[1]); });
+	expect(posts("/messages")).toHaveLength(1);
+});
+
+it.each([false, true])("stops the stalled upload when the reopened reviewer chat discards the reply (another reply refused first: %s)", async (another) => {
+	stallUploads("/messages");
+	await act(async () => { renderer = create(<ReviewerHarness />); });
+	await act(async () => { void conversation.send("Look at this", images).catch(() => {}); });
+	await act(async () => renderer!.unmount());
+	await act(async () => { renderer = create(<ReviewerHarness />); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", restored: true }]);
+	if (another) await act(async () => { await expect(conversation.send("Another reply", images)).rejects.toThrow("Resolve the previous message"); });
+	expect(posts("/messages")).toHaveLength(1);
+	expect(posts("/messages")[0][2].signal.aborted).toBe(false);
+	await act(async () => { await conversation.discardSend(conversation.pendingSends[0].id); });
+	expect(posts("/messages")[0][2].signal.aborted).toBe(true);
+	expect(conversation.pendingSends).toEqual([]);
+});

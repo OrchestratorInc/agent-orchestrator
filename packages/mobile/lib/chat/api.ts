@@ -231,11 +231,14 @@ export async function sendReviewerConversationMessage(
 	cfg: ServerConfig,
 	reviewId: string,
 	input: SendMessageInput,
+	signal?: AbortSignal,
 ): Promise<SendMessageResult> {
 	const res = await apiRequest(cfg, reviewConversationPath(reviewId, "/messages"), {
+		signal,
 		method: "POST",
+		headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify(input),
-	});
+	}, ...uploadOptions(input.attachments));
 	return (await res.json()) as SendMessageResult;
 }
 
@@ -517,8 +520,10 @@ export async function stageConversationAttachments(
 	cfg: ServerConfig,
 	sessionId: string,
 	attachments: ChatImage[],
+	signal?: AbortSignal,
 ): Promise<string[]> {
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/attachments`, {
+		signal,
 		method: "POST",
 		body: JSON.stringify({ attachments }),
 	}, ...uploadOptions(attachments));

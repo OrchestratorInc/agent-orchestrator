@@ -202,3 +202,20 @@ imageReceiptCases(true, (_host, key) => {
 		},
 	};
 });
+
+it("offers Cancel while a photo reply uploads, and gives the reply back without an error", async () => {
+	vi.mocked(launchImageLibraryAsync).mockResolvedValueOnce({ canceled: false, assets: [{ uri: "file:///c.jpg", fileName: "c.jpg", width: 1, height: 1, base64: "/9j/4AAQSkZJRgAB", mimeType: "image/jpeg" }] } as never);
+	let stop!: (cause: Error) => void;
+	const p = { ...props(), attachmentKey: "reviewer.host.cancel", onSend: vi.fn(() => new Promise<string>((_resolve, reject) => { stop = reject; })), onCancelSend: vi.fn(() => stop(Object.assign(new Error("Request cancelled"), { name: "AbortError" }))) };
+	await act(async () => { renderer = create(<ReviewerComposer {...p} />); });
+	await act(async () => renderer.root.findByType(ChatAttachmentMenu).props.onChoosePhoto());
+	const cancel = () => renderer.root.findAllByProps({ accessibilityLabel: "Cancel sending the photo" });
+	expect(cancel()).toHaveLength(0);
+	await act(async () => { renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props.onPress(); });
+	await act(async () => cancel()[0].props.onPress());
+	expect(p.onCancelSend).toHaveBeenCalledOnce();
+	expect(cancel()).toHaveLength(0);
+	expect(renderer.root.findByProps({ accessibilityLabel: "Send reply" }).props.disabled).toBe(false);
+	expect(renderer.root.findAllByProps({ accessibilityLabel: "Remove c.jpg" })).toHaveLength(1);
+	expect(renderer.root.findAll((node) => node.children.includes("Request cancelled"))).toHaveLength(0);
+});

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
+import { untilAborted } from "../request";
 import { sessionUpdateRefreshesChat } from "../../../shared/chat/conversation-refresh";
 import {
 	cancelQueuedConversationTurn,
@@ -203,6 +204,8 @@ export type MobileConversation = {
 	send(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, id?: string, typed?: string, botMentions?: BotMention[]): Promise<string>;
 	retrySend(id: string): Promise<void>;
 	discardSend(id: string): Promise<void>;
+	/** Stop a reviewer send that is still uploading. */
+	cancelReviewerSend(): void;
 	acknowledgeSend(id: string): Promise<void>;
 	/** A message that only reacts to another. It keeps no retry record: one that fails is taken back. */
 	react(emoji: string, excerpt: ChatExcerpt): Promise<void>;
@@ -229,6 +232,8 @@ export type MobileConversation = {
 };
 
 const resolvingFailedSends = new Map<string, string>();
+/** Reviewer sends under way in each chat. Outside the hook: Discard in a reopened chat must stop the closed one's upload. */
+const reviewerSends = new Map<string, Set<AbortController>>();
 const resolutionListeners = new Set<() => void>();
 
 function subscribeToResolutions(listener: () => void) {
@@ -380,6 +385,7 @@ export function useMobileConversation(
 	// in, restore into or be retried from the next one.
 	const pendingKeyRef = useRef(pendingKey);
 	pendingKeyRef.current = pendingKey;
+	const reviewerSend = useRef<AbortController | undefined>(undefined);
 	// Counts moves between conversations: leaving one and coming back gives the
 	// same key again, so a send that must not outlive its visit checks this too.
 	const pendingVisit = useRef(0);
@@ -906,12 +912,13 @@ export function useMobileConversation(
 	const deliver = useCallback(
 		async (pending: PendingSend, via?: ServerConfig) => {
 			let route = via ?? cfg;
+			const signal = reviewerSend.current?.signal;
 			if (!route) {
 				// A Retry while the connection is re-established: the record is
 				// already reserved, so it stays, waiting, and fails as before.
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "waiting", error: undefined }));
 				try {
-					route = await connection(pending.kind === "steer" ? "steer" : "send");
+					route = await untilAborted(connection(pending.kind === "steer" ? "steer" : "send"), signal);
 				} catch (cause) {
 					const message = conversationActionError(cause);
 					setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
@@ -958,7 +965,8 @@ export function useMobileConversation(
 						? pending.providerSwitch
 						: undefined;
 					if (providerSwitch) await switchProviderAndSend(route, sessionId, providerSwitch, message);
-					else await (options?.reviewId ? sendReviewerConversationMessage : sendConversationMessage)(route, options?.reviewId ?? sessionId, message);
+					else if (options?.reviewId) await sendReviewerConversationMessage(route, options.reviewId, message, signal);
+					else await sendConversationMessage(route, sessionId, message);
 				}
 			};
 			try {
@@ -995,10 +1003,10 @@ export function useMobileConversation(
 					for (;;) {
 						const delay = LOST_SEND_RESEND_DELAYS_MS[Math.min(tries++, LOST_SEND_RESEND_DELAYS_MS.length - 1)];
 						if (Date.now() + delay - firstTryAt > LOST_SEND_RESEND_WINDOW_MS) throw lost;
-						await new Promise((resolve) => setTimeout(resolve, delay));
+						await untilAborted(new Promise((resolve) => setTimeout(resolve, delay)), signal);
 						if (!here()) throw lost;
 						try {
-							route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
+							route = cfgRef.current ?? await untilAborted(connectionRef.current(pending.kind === "steer" ? "steer" : "send"), signal);
 						} catch (cause) {
 							// Only "no route answered" waits on; an answer (another version,
 							// another machine selected) ends the send.
@@ -1085,7 +1093,7 @@ export function useMobileConversation(
 		waitingForRoute.current = current;
 		let found: ServerConfig;
 		try {
-			found = await connection(waiting.kind === "steer" ? "steer" : "send");
+			found = await untilAborted(connection(waiting.kind === "steer" ? "steer" : "send"), reviewerSend.current?.signal);
 		} catch (cause) {
 			restore();
 			throw cause;
@@ -1179,7 +1187,7 @@ export function useMobileConversation(
 				if (attachments?.length) {
 					if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
 					if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
-					const paths = await stageConversationAttachments(cfg, sessionId, attachments);
+					const paths = await stageConversationAttachments(cfg, sessionId, attachments, options?.reviewId ? reviewerSend.current?.signal : undefined);
 					message = withAttachmentReferences(message, paths);
 					if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
 					stillHere();
@@ -1214,13 +1222,26 @@ export function useMobileConversation(
 		},
 		[connectionForSend, settleFailedSend, reserveReplacement, sameVisit, keepReserved, options?.reviewId, machine, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
+	const cancellable = useCallback(async <T,>(action: () => Promise<T>): Promise<T> => {
+		const controller = new AbortController();
+		const sends = reviewerSends.get(pendingKey) ?? new Set();
+		reviewerSends.set(pendingKey, sends.add(controller));
+		reviewerSend.current = controller;
+		try {
+			return await action();
+		} finally {
+			sends.delete(controller);
+			if (reviewerSend.current === controller) reviewerSend.current = undefined;
+		}
+	}, [pendingKey]);
+	const cancelReviewerSend = useCallback(() => reviewerSend.current?.abort(), []);
 	// Each message from the chat composer counts once, delivered or not
 	// (messagesSent.ts). A Retry and an edit count where they happen below. A
 	// message to a reviewer is not one into a session, here or in Cloud.
 	const send = useCallback(
 		(...args: Parameters<typeof sendUntracked>) => withFailedSendClaim(() =>
-			options?.reviewId ? sendUntracked(...args) : trackMessageSent("chat", () => sendUntracked(...args))),
-		[options?.reviewId, sendUntracked, withFailedSendClaim],
+			options?.reviewId ? cancellable(() => sendUntracked(...args)) : trackMessageSent("chat", () => sendUntracked(...args))),
+		[cancellable, options?.reviewId, sendUntracked, withFailedSendClaim],
 	);
 
 	const retrySend = useCallback(
@@ -1244,7 +1265,7 @@ export function useMobileConversation(
 					stillHere();
 				}
 				const retry = pastedIds?.length ? { ...pending, pastedIds } : pending;
-				await (options?.reviewId ? deliver(retry) : trackMessageSent("chat", () => deliver(retry)));
+				await (options?.reviewId ? cancellable(() => deliver(retry)) : trackMessageSent("chat", () => deliver(retry)));
 				try {
 					stillHere();
 				} catch {
@@ -1260,11 +1281,12 @@ export function useMobileConversation(
 				setCompletedRetry({ id, draftText: retriedDraft(pending), pastedIds, ...(pending.providerSwitch ? { switchUltracode: Boolean(pending.providerSwitch.ultracode) } : {}) });
 			}
 		}, id),
-		[deliver, keepReserved, machine, sessionId, options?.reviewId, pendingKey, sameVisit, setPendingSendsFor, withFailedSendClaim],
+		[cancellable, deliver, keepReserved, machine, sessionId, options?.reviewId, pendingKey, sameVisit, setPendingSendsFor, withFailedSendClaim],
 	);
 
 	const discardSend = useCallback((id: string) => withFailedSendClaim(async () => {
 		const discarded = pendingSendsRef.current.find((item) => item.id === id);
+		reviewerSends.get(pendingKey)?.forEach((sending) => sending.abort());
 		if (pendingKey) await clearPendingSend(pendingKey, id);
 		setPendingSends((old) => old.filter((item) => item.id !== id));
 		// Plain text only: one with files or quotes cannot come back whole.
@@ -1485,6 +1507,7 @@ export function useMobileConversation(
 		send,
 		retrySend,
 		discardSend,
+		cancelReviewerSend,
 		acknowledgeSend,
 		react,
 		steer,
