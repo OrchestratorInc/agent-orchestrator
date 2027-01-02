@@ -23,6 +23,7 @@ import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useChatLinkWorkspaces } from "./ChatMarkdown";
+import { COMPOSER_CHIP_LINK_CLASS } from "./ComposerChip";
 import { ActivityTransition, ChatHostId, ResponseSpinner } from "./ChatTimelineItems";
 import { STARTED_AGENT_MARK_CLASS, STARTED_AGENT_NAME_CLASS, StartedAgentsBubble } from "./StartedAgentsBubble";
 import { SubagentTranscript } from "./SubagentTranscript";
@@ -67,18 +68,18 @@ export function SubagentsBubble({ launches, harness, onOpen }: {
 }) {
 	const { t } = useTranslation();
 	const names = useMemo(
-		() => launches.map((launch) => (
-			<span key={launch.id}>
-				<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
-				{onOpen ? (
-					<Pressable className={cn("inline rounded-sm focus-visible:ring-2 focus-visible:ring-ring/60", STARTED_AGENT_NAME_CLASS)} onClick={() => onOpen(launch.id)}>
-						{readSubagent(launch, [], false).title}
-					</Pressable>
-				) : (
-					<span className="font-medium">{readSubagent(launch, [], false).title}</span>
-				)}
-			</span>
-		)),
+		() => launches.map((launch) => {
+			const { title } = readSubagent(launch, [], false);
+			const face = (
+				<>
+					<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
+					<span className="min-w-0 truncate">{title}</span>
+				</>
+			);
+			return onOpen ? (
+				<Pressable key={launch.id} title={title} className={cn(STARTED_AGENT_NAME_CLASS, COMPOSER_CHIP_LINK_CLASS)} onClick={() => onOpen(launch.id)}>{face}</Pressable>
+			) : <span key={launch.id} title={title} className={STARTED_AGENT_NAME_CLASS}>{face}</span>;
+		}),
 		[launches, harness, onOpen],
 	);
 	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;

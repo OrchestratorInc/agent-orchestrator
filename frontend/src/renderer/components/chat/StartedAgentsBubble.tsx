@@ -1,15 +1,19 @@
 import { Fragment, useMemo, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "../../lib/utils";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { COMPOSER_CHIP_CLASS } from "./ComposerChip";
 
 /** Stands for the names in a translated sentence, so each language places them itself. */
 const NAMES = "";
 
-/** A started worker's or subagent's name in the sentence: its mark, then its underlined name. */
-export const STARTED_AGENT_NAME_CLASS = "underline decoration-foreground/40 underline-offset-2 hover:decoration-foreground";
-export const STARTED_AGENT_MARK_CLASS = "mr-1 inline-block size-icon-sm align-text-bottom";
+/** A started worker's or subagent's name in the sentence: the chat's session chip, its mark then its name. */
+export const STARTED_AGENT_NAME_CLASS = cn(COMPOSER_CHIP_CLASS, "text-foreground");
+export const STARTED_AGENT_MARK_CLASS = "size-icon-sm! shrink-0 self-center";
+
+const LEADING_PUNCTUATION = /^\p{P}*/u;
 
 /**
  * In a bubbles chat (a bot's), what the turn started, said in a reply bubble:
@@ -26,11 +30,20 @@ export function StartedAgentsBubble({ sentence, names, createdAt, ...rest }: {
 	"data-testid"?: string;
 }) {
 	const { i18n } = useTranslation();
-	const list = useMemo(() => {
-		const parts = new Intl.ListFormat(i18n.language, { style: "long", type: "conjunction" }).formatToParts(names.map((_, index) => String(index)));
-		return parts.map((part, index) => <Fragment key={index}>{part.type === "element" ? names[Number(part.value)] : part.value}</Fragment>);
-	}, [i18n.language, names]);
 	const [before, after = ""] = sentence(NAMES).split(NAMES);
+	const list = useMemo(() => {
+		const parts = [
+			...new Intl.ListFormat(i18n.language, { style: "long", type: "conjunction" }).formatToParts(names.map((_, index) => String(index))),
+			{ type: "literal", value: after },
+		];
+		return parts.map((part, index) => part.type === "element" ? (
+			// A line can break after a chip, so the punctuation behind it shares its box.
+			<span key={index} className="inline-flex max-w-full items-baseline">
+				{names[Number(part.value)]}
+				{LEADING_PUNCTUATION.exec(parts[index + 1]!.value)![0]}
+			</span>
+		) : <Fragment key={index}>{part.value.replace(LEADING_PUNCTUATION, "")}</Fragment>);
+	}, [i18n.language, names, after]);
 	// Copy takes the sentence as it reads, names and all.
 	const words = useRef<HTMLParagraphElement>(null);
 	return (
@@ -38,7 +51,6 @@ export function StartedAgentsBubble({ sentence, names, createdAt, ...rest }: {
 			<p ref={words} className={REPLY_BUBBLE_CLASS} {...rest}>
 				{before}
 				{list}
-				{after}
 			</p>
 			<div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/started:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
 				<div className="size-7 shrink-0">
