@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { InspectorTab } from "@aoagents/product-ui";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
@@ -24,7 +25,7 @@ function useRemoteSideChatsOffered(session: WorkspaceSession | undefined, hostId
 		refetchInterval: (query) => query.state.data === undefined || query.state.status === "error" ? OFFER_RETRY_MS : OFFER_CHECK_MS,
 		queryFn: async () => {
 			const response = await fetch(`${baseUrl}/api/v1/sessions/${encodeURIComponent(session!.id)}/conversation/side-chats`);
-			if (response.status >= 500 || response.status === 401 || response.status === 429) throw new Error(`side chats check: ${response.status}`);
+			if (response.status >= 500 || response.status === 401 || response.status === 429) throw new AoError("SIDE_CHAT_CHECK_FAILED", `side chats check: ${response.status}`);
 			return response.status !== 404 && response.status !== 403;
 		},
 	});

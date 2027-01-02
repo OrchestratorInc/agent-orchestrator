@@ -11,8 +11,9 @@ const previewConnection = async (): Promise<SideCloseConnection> => {
 /**
  * Closes side chats over HTTP, for the browser preview and for another machine;
  * desktop IPC errors never enter this path. A new identity means a different daemon.
+ * `trustClosedCode` takes a "closed" refusal as proof, for a daemon known to be the same one.
  */
-export function createWebSideCloseBridge(connect: () => Promise<SideCloseConnection> = previewConnection) {
+export function createWebSideCloseBridge(connect: () => Promise<SideCloseConnection> = previewConnection, trustClosedCode = false) {
 	const entries = new Map<string, SideCloseEntry>();
 	const active = new Map<string, Promise<SideCloseState>>();
 	const requests = new Map<string, string>();
@@ -78,7 +79,7 @@ export function createWebSideCloseBridge(connect: () => Promise<SideCloseConnect
 					const { response, error } = await apiClient.DELETE("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}", { params: { path: { sessionId: input.sessionId, sideId: input.sideId } }, signal: controller.signal });
 					if (!same()) return;
 					const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
-					if ((!error && response.status === 204) || code === "CHAT_SIDE_CLOSED") {
+					if ((!error && response.status === 204) || (trustClosedCode && code === "CHAT_SIDE_CLOSED")) {
 						const latest = entries.get(id)!;
 						latest.status = "closed"; latest.version++; uncertain.delete(id); publish();
 						return;

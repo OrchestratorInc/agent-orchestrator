@@ -63,7 +63,7 @@ function createRemoteSideChatBackend(hostId: HostId): SideChatBackend {
 	const requests = daemonSideChatRequests(client);
 	const drafts = createRemoteSideChatDrafts(hostId, client);
 	// The host ID names one installation, so a new connection to it is the same daemon.
-	const closes = createWebSideCloseBridge(async () => ({ apiClient: client(), getIdentity: () => hostId }));
+	const closes = createWebSideCloseBridge(async () => ({ apiClient: client(), getIdentity: () => hostId }), true);
 	return {
 		...requests,
 		list: async (sessionId) => {
