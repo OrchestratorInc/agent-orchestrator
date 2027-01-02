@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
+import { useUiStore } from "../stores/ui-store";
+import { notificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
@@ -150,7 +152,9 @@ export function CloudMentionRuntime() {
 		if (alerted.current.has(key)) return;
 		remember(alerted.current, key, true);
 		// Already looking at it: no alert (and the session reads it at once, so no badge).
-		if (cloudSessionWatched(watchedRoute(routeRef.current, target), row.sessionId, { visible: document.visibilityState === "visible", focused: document.hasFocus() })) return;
+		const ui = useUiStore.getState();
+		const covered = notificationsRevampEnabled(ui) && ui.settingsModal !== null;
+		if (!covered && cloudSessionWatched(watchedRoute(routeRef.current, target), row.sessionId, { visible: document.visibilityState === "visible", focused: document.hasFocus() })) return;
 		const id = `${CLOUD_MENTION_ALERT_PREFIX}${row.id}`;
 		remember(shown.current, id, target);
 		void aoBridge.notifications.show({

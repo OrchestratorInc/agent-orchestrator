@@ -192,7 +192,7 @@ Use layered controls:
    unrecoverable, so do not use this for normal sampling of DAU events. If an
    allowlist is live, it must accept the current families (`ao.sessions.*`,
    `ao.projects.*`, `ao.tasks.*`, `ao.orchestrators.*`, `ao.reviews.*`,
-   `ao.harnesses.*`, `ao.requests.failed`, `ao.daemon.failed`, `ao.app.*`,
+   `ao.harnesses.*`, `ao.browser_runs.*`, `ao.requests.failed`, `ao.daemon.failed`, `ao.app.*`,
    `ao.cli.*`, `ao.routes.viewed`, `ao.usage.*`, `ao.setup.checked`,
    `ao.launches.timed`, `ao.surfaces.viewed`, `ao.features.first_used`,
    `ao.ui.*`, `mobile.app.*`, and the rest of the table in

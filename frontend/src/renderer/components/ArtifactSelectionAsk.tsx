@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "./WorkspaceDiffView";
-import { PICKED_ELEMENT_PREFIX } from "./artifact-comments/comment-place-label";
+import { PICKED_ELEMENT_PREFIX } from "../../shared/artifact-comments";
+import { findQuoteRange } from "./artifact-comments/LocalArtifactComments";
 import { placeBeside, useArtifactOverlay, windowArtifactOverlay } from "./artifact-comments/artifact-overlay";
 
 const HIGHLIGHT_NAME = "artifact-selection";
@@ -66,6 +67,7 @@ export function ArtifactSelectionAsk({
 	onStopPicking,
 	path,
 	picking = false,
+	writing = false,
 }: {
 	annotation: FileAnnotationModel;
 	containerRef: RefObject<HTMLElement | null>;
@@ -74,24 +76,57 @@ export function ArtifactSelectionAsk({
 	path: string;
 	/** Comment mode: hovering outlines a block of the page, and a click on it opens a comment on it. */
 	picking?: boolean;
+	/** The text is written in here, so selecting it opens a comment only in comment mode, or when that starts. */
+	writing?: boolean;
 }) {
 	const [ranges] = useState(() => new Map<string, Range>());
 	const popoverRef = useRef<HTMLDivElement>(null);
 	const annotationRef = useRef(annotation);
 	annotationRef.current = annotation;
 	const target = annotation.targets.findLast((open) => isPickedTarget(open) && open.path === path);
-	const range = target ? ranges.get(fileAnnotationKey(target)) : undefined;
+	const kept = target ? ranges.get(fileAnnotationKey(target)) : undefined;
+	// The page a returned box was on is drawn anew, which leaves its old range empty.
+	const range = target?.restored && kept && (kept.collapsed || !kept.startContainer.isConnected) ? undefined : kept;
 	const targetRef = useRef(target);
-	targetRef.current = target;
-
+	targetRef.current = range ? target : undefined;
+	// A box that came back with the file opens at its text once the page has drawn it.
+	const [, placed] = useReducer((count: number) => count + 1, 0);
+	const lostKey = target?.restored && target.quote && !range ? fileAnnotationKey(target) : null;
+	const lostQuote = lostKey === null ? undefined : target?.quote;
 	useEffect(() => {
 		const container = containerRef.current;
-		if (!container) return;
+		if (!container || lostKey === null || !lostQuote) return;
+		let frame = 0;
+		const find = () => {
+			frame = 0;
+			for (const body of container.querySelectorAll<HTMLElement>(".markdown-body, [data-selection-feedback]")) {
+				const found = findQuoteRange(body, lostQuote);
+				if (!found) continue;
+				ranges.set(lostKey, found);
+				placed();
+				return;
+			}
+		};
+		find();
+		const observer = new MutationObserver(() => {
+			if (frame === 0) frame = window.requestAnimationFrame(find);
+		});
+		observer.observe(container, { childList: true, subtree: true });
+		return () => {
+			observer.disconnect();
+			window.cancelAnimationFrame(frame);
+		};
+	}, [containerRef, lostKey, lostQuote, ranges]);
+
+	const selects = !writing || picking;
+	useEffect(() => {
+		const container = containerRef.current;
+		if (!container || !selects) return;
 		let timer: number | null = null;
 		// The selection is final once the pointer or the Shift+arrow key is
 		// released; a drag can end outside the artifact.
-		const capture = (event: Event) => {
-			if (popoverRef.current?.contains(event.target as Node)) return;
+		const capture = (event?: Event) => {
+			if (event && popoverRef.current?.contains(event.target as Node)) return;
 			if (timer !== null) window.clearTimeout(timer);
 			timer = window.setTimeout(() => {
 				timer = null;
@@ -101,7 +136,7 @@ export function ArtifactSelectionAsk({
 				const key = fileAnnotationKey(nextTarget);
 				ranges.set(key, next.range);
 				// Selecting the same text again keeps its open composer.
-				if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key)) annotationRef.current.begin(nextTarget);
+				if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key && !open.restored)) annotationRef.current.begin(nextTarget);
 			}, 0);
 		};
 		// Clicking away closes an empty composer; a written comment stays.
@@ -110,6 +145,7 @@ export function ArtifactSelectionAsk({
 			if (!open || popoverRef.current?.contains(event.target as Node)) return;
 			if (!annotationRef.current.draftFor(open).trim() && annotationRef.current.statusFor(open) === "idle") annotationRef.current.cancel(open);
 		};
+		if (writing) capture();
 		document.addEventListener("pointerup", capture);
 		container.addEventListener("keyup", capture);
 		document.addEventListener("pointerdown", onPointerDown, true);
@@ -119,7 +155,7 @@ export function ArtifactSelectionAsk({
 			container.removeEventListener("keyup", capture);
 			document.removeEventListener("pointerdown", onPointerDown, true);
 		};
-	}, [containerRef, path, ranges]);
+	}, [containerRef, path, ranges, selects, writing]);
 
 	// Comment mode: the block under the pointer is outlined, and a click opens a comment on all of it.
 	const [hovered, setHovered] = useState<HTMLElement | null>(null);
@@ -145,7 +181,8 @@ export function ArtifactSelectionAsk({
 			if (selection && !selection.isCollapsed && selection.rangeCount > 0 && container.contains(selection.getRangeAt(0).commonAncestorContainer)) return;
 			// Its text, as the page has it, so the comment's pin finds it again; a block with
 			// no text (an image) is told by what it is instead.
-			const quote = (block.textContent ?? "").replace(/\s+/g, " ").trim();
+			const parts = block instanceof HTMLTableRowElement ? [...block.cells] : [block];
+			const quote = parts.map((part) => (part.textContent ?? "").replace(/\s+/g, " ").trim()).join("\t").trim();
 			const element = quote ? undefined : describeElement(block);
 			const blockRange = document.createRange();
 			if (quote) blockRange.selectNodeContents(block);
@@ -156,7 +193,7 @@ export function ArtifactSelectionAsk({
 			const key = fileAnnotationKey(nextTarget);
 			ranges.set(key, blockRange);
 			window.getSelection()?.removeAllRanges();
-			if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key)) annotationRef.current.begin(nextTarget);
+			if (!annotationRef.current.targets.some((open) => fileAnnotationKey(open) === key && !open.restored)) annotationRef.current.begin(nextTarget);
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			// Esc closes an open comment first (its box handles that), then leaves comment mode.

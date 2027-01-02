@@ -1,15 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
 import { ProjectInstructionsSettings } from "./ProjectInstructionsSettings";
+import { useUiStore } from "../stores/ui-store";
 
-const { getMock, patchMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn() }));
+const { getMock, patchMock, hostGetMock, hostPatchMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn(), hostGetMock: vi.fn(), hostPatchMock: vi.fn() }));
 vi.mock("../lib/api-client", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/api-client")>(),
 	apiClient: { GET: getMock, PATCH: patchMock },
 }));
+vi.mock("../lib/host-clients", async (importOriginal) => {
+	const hosts = ["box-a", "box-b"];
+	return {
+		...await importOriginal<typeof import("../lib/host-clients")>(),
+		connectedHosts: () => hosts,
+		clientForHost: (hostId: string) => ({
+			GET: () => hostGetMock(hostId),
+			PATCH: (path: string, init: unknown) => hostPatchMock(hostId, path, init),
+		}),
+	};
+});
 
 function renderInstructions(projectId = "p", onSaveState?: (state: ProjectSettingsSaveState) => void) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -61,23 +73,21 @@ describe("ProjectInstructionsSettings", () => {
 
 		expect(workerRules).toHaveValue("Skip local full builds.");
 		expect(orchRules).toHaveValue("Keep PRs small.");
-		expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
 
 		await userEvent.clear(workerRules);
 		await userEvent.type(workerRules, "Do not run local CI checks.");
 		await userEvent.clear(orchRules);
+		await userEvent.tab();
 
-		const saveButton = screen.getByRole("button", { name: "Save changes" });
-		expect(saveButton).toBeEnabled();
-		await userEvent.click(saveButton);
-
-		await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
-		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
+		await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+		expect(patchMock).toHaveBeenNthCalledWith(1, "/api/v1/projects/{id}/instructions", {
 			params: { path: { id: "p" } },
-			body: {
-				agentRules: "Do not run local CI checks.",
-				orchestratorRules: "",
-			},
+			body: { agentRules: "Do not run local CI checks." },
+		});
+		expect(patchMock).toHaveBeenNthCalledWith(2, "/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "p" } },
+			body: { orchestratorRules: "" },
 		});
 		await waitFor(() => expect(workerRules).toHaveValue("Do not run local CI checks."));
 		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ phase: "saved", dirty: false }));
@@ -89,7 +99,7 @@ describe("ProjectInstructionsSettings", () => {
 
 		const workerRules = await screen.findByLabelText("Worker instructions");
 		await userEvent.type(workerRules, " Extra.");
-		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await userEvent.tab();
 
 		expect(await screen.findByRole("alert")).toHaveTextContent("invalid project instructions");
 	});
@@ -103,7 +113,8 @@ describe("ProjectInstructionsSettings", () => {
 
 		const workerRules = await screen.findByLabelText("Worker instructions");
 		await userEvent.type(workerRules, "   ");
-		expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+		await userEvent.tab();
+		expect(patchMock).not.toHaveBeenCalled();
 
 		await userEvent.type(workerRules, "Avoid local builds.");
 		expect(onSaveState).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: true }));
@@ -214,7 +225,7 @@ describe("ProjectInstructionsSettings", () => {
 
 		await userEvent.clear(workerRules);
 		await userEvent.type(workerRules, "Only worker changed.");
-		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await userEvent.tab();
 
 		await waitFor(() => expect(patchMock).toHaveBeenCalledOnce());
 		expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", {
@@ -223,5 +234,59 @@ describe("ProjectInstructionsSettings", () => {
 		});
 		await waitFor(() => expect(orchRules).toHaveValue("Updated via MCP."));
 		expect(workerRules).toHaveValue("Only worker changed.");
+	});
+
+	it("keeps saved instructions when an older refresh finishes after the save", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><ProjectInstructionsSettings projectId="p" /></QueryClientProvider>);
+		const worker = await screen.findByLabelText("Worker instructions");
+		await userEvent.clear(worker);
+		await userEvent.type(worker, "New worker.");
+		let finishRefresh!: (value: unknown) => void;
+		getMock.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+		const refresh = client.invalidateQueries({ queryKey: ["project", "p"] });
+		await waitFor(() => expect(finishRefresh).toBeDefined());
+		await userEvent.tab();
+		await waitFor(() => expect(client.getQueryData(["project", "p"])).toMatchObject({ config: { agentRules: "New worker." } }));
+		await act(async () => {
+			finishRefresh({ data: { status: "ok", project: { id: "p", name: "Example", config: { agentRules: "Stale worker." } } } });
+			await refresh;
+		});
+		expect(worker).toHaveValue("New worker.");
+		expect(client.getQueryData(["project", "p"])).toMatchObject({ config: { agentRules: "New worker." } });
+	});
+
+	it("never mixes instructions between hosts that hold the same project id", async () => {
+		useUiStore.setState({ remoteHosts: true });
+		const rules: Record<string, string> = { "box-a": "Alpha rules.", "box-b": "Beta rules." };
+		const projectOn = (hostId: string) => ({ id: "p", name: hostId, kind: "git", config: { agentRules: rules[hostId] } });
+		hostGetMock.mockReset().mockImplementation(async (hostId: string) => ({ data: { status: "ok", project: projectOn(hostId) } }));
+		hostPatchMock.mockReset().mockImplementation(async (hostId: string, _path: string, init: { body: { agentRules: string } }) => {
+			rules[hostId] = init.body.agentRules;
+			return { data: { project: projectOn(hostId) } };
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const view = (hostId?: string) => <QueryClientProvider client={client}><ProjectInstructionsSettings projectId="p" hostId={hostId} /></QueryClientProvider>;
+		const worker = () => screen.findByLabelText("Worker instructions");
+		const { rerender } = render(view());
+		expect(await worker()).toHaveValue("Skip local full builds.");
+
+		rerender(view("box-a"));
+		expect(await worker()).toHaveValue("Alpha rules.");
+		await userEvent.type(await worker(), " Saved.");
+		await userEvent.tab();
+		await waitFor(() => expect(hostPatchMock).toHaveBeenCalledWith("box-a", "/api/v1/projects/{id}/instructions", {
+			params: { path: { id: "p" } },
+			body: { agentRules: "Alpha rules. Saved." },
+		}));
+		await waitFor(async () => expect(await worker()).toHaveValue("Alpha rules. Saved."));
+		await userEvent.type(await worker(), " Draft.");
+
+		rerender(view("box-b"));
+		expect(await worker()).toHaveValue("Beta rules.");
+		rerender(view());
+		expect(await worker()).toHaveValue("Skip local full builds.");
+		expect(hostPatchMock).toHaveBeenCalledOnce();
+		expect(patchMock).not.toHaveBeenCalled();
 	});
 });

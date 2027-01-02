@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,7 @@ import (
 type reviewCapture struct {
 	method string
 	path   string
+	query  string
 	body   string
 }
 
@@ -32,6 +34,7 @@ func reviewServer(t *testing.T, status int, respBody string) (*httptest.Server, 
 		body, _ := io.ReadAll(r.Body)
 		capture.method = r.Method
 		capture.path = r.URL.Path
+		capture.query = r.URL.RawQuery
 		capture.body = string(body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -51,6 +54,7 @@ func setReviewEnv(t *testing.T) testConfig {
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")
 	t.Setenv("AO_REVIEW_SESSION_ID", "")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "")
 	return cfg
 }
 
@@ -176,11 +180,18 @@ func TestReviewSubmitAcceptsBodyJSONStringNull(t *testing.T) {
 }
 
 func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
+	batch, err := json.Marshal([]submitReviewItem{{RunID: "run-1", Verdict: "approved"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name  string
 		stdin string
 		args  []string
 	}{
+		{name: "empty path", args: []string{"--body-json", ""}},
+		{name: "whitespace path", args: []string{"--body-json", " \t "}},
+		{name: "empty path with batch", stdin: string(batch), args: []string{"--reviews", "-", "--body-json="}},
 		{name: "object instead of string", stdin: `{"body":"x"}`, args: []string{"--body-json", "-"}},
 		{name: "raw Markdown", stdin: "## Review", args: []string{"--body-json", "-"}},
 		{name: "bare null", stdin: "null", args: []string{"--body-json", "-"}},
@@ -207,9 +218,13 @@ func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
 
 			deps := aliveDeps()
 			deps.In = strings.NewReader(tc.stdin)
-			args := append([]string{"review", "submit", "mer-1", "--run", "run-1", "--verdict", "approved"}, tc.args...)
-			if _, _, err := executeCLI(t, deps, args...); err == nil {
-				t.Fatal("submit succeeded, want a usage error")
+			args := []string{"review", "submit", "mer-1"}
+			if !slices.Contains(tc.args, "--reviews") {
+				args = append(args, "--run", "run-1", "--verdict", "approved")
+			}
+			_, _, err := executeCLI(t, deps, append(args, tc.args...)...)
+			if got := ExitCode(err); got != 2 {
+				t.Errorf("exit code = %d, want 2 (usage error), err = %v", got, err)
 			}
 			if n := submits.Load(); n != 0 {
 				t.Fatalf("submit reached the daemon %d time(s)", n)
@@ -718,6 +733,34 @@ func TestReviewListShowsFailedRunDetails(t *testing.T) {
 	}
 }
 
+func TestReviewListUnsubmittedMessages(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[],"unsubmittedMessages":[
+		{"runId":"run-1","message":"one\r\ntwo\rthree \u001b[31mred"}
+	]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "ls", "mer-1", "--unsubmitted")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	if capture.query != "unsubmittedMessages=true" {
+		t.Fatalf("query = %q", capture.query)
+	}
+	if want := "not a submitted review"; !strings.Contains(out, want) {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+	if want := "\n    one\n    two\n    three [31mred\n"; !strings.Contains(out, want) || strings.ContainsAny(out, "\r\x1b") {
+		t.Fatalf("message not printed safely: %q", out)
+	}
+
+	older, _ := reviewServer(t, http.StatusOK, `{"reviews":[]}`)
+	writeRunFileFor(t, cfg, older)
+	if _, _, err := executeCLI(t, aliveDeps(), "review", "ls", "mer-1", "--unsubmitted"); err == nil || !strings.Contains(err.Error(), "older than the ao command") {
+		t.Fatalf("an older daemon read as no messages: %v", err)
+	}
+}
+
 func TestReviewListJSONPreservesResponse(t *testing.T) {
 	cfg := setReviewEnv(t)
 	srv, _ := reviewServer(t, http.StatusOK, `{
@@ -883,6 +926,126 @@ func TestReviewTriggerForwardsReviewerAndPolicyFlags(t *testing.T) {
 	}
 	if !strings.Contains(out, "left review auto-inject unchanged for mer-1") {
 		t.Fatalf("stdout = %q, want the unchanged-inject note", out)
+	}
+}
+
+// The receipt states what the pass runs on, and a daemon that ran something
+// else than was asked (an older one ignores new options) is never a success.
+func TestReviewTriggerReceiptConfirmsTheFocusedRequest(t *testing.T) {
+	const pr = "https://github.com/o/cloud/pull/7"
+	receipt := func(run string) string {
+		return `{"created":true,"reviews":[{"prUrl":"` + pr + `","prNumber":7,"status":"running","latestRun":{"id":"run-4","harness":"codex","prUrl":"` + pr + `","targetSha":"0123456789abcdef","status":"running"` + run + `}}]}`
+	}
+	for name, tc := range map[string]struct{ run, want, wantErr string }{
+		"confirmed":     {run: `,"reviewerModel":"gpt-6.3-astra","reviewerEffort":"high","instructions":"Recovery\nand permissions"`, want: "    model: gpt-6.3-astra, effort: high\n    focus: Recovery and permissions\n"},
+		"another model": {run: `,"reviewerModel":"gpt-6-sol","reviewerEffort":"high","instructions":"Recovery\nand permissions"`, wantErr: "model: asked for gpt-6.3-astra, got gpt-6-sol"},
+		"focus ignored": {run: ``, wantErr: "instructions: asked for a focus, got not confirmed"},
+		"default model": {run: `,"reviewerModel":"","reviewerEffort":"high","instructions":"Recovery\nand permissions"`, wantErr: "model: asked for gpt-6.3-astra, got not confirmed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := setReviewEnv(t)
+			srv, capture := reviewServer(t, http.StatusCreated, receipt(tc.run))
+			writeRunFileFor(t, cfg, srv)
+			deps := aliveDeps()
+			deps.In = strings.NewReader("Recovery\nand permissions\n")
+			out, _, err := executeCLI(t, deps, "review", "trigger", "mer-1", "--pr", pr, "--agent", "codex", "--model", "gpt-6.3-astra", "--effort", "high", "--instructions", "-")
+			if !strings.Contains(capture.body, `"instructions":"Recovery\nand permissions"`) {
+				t.Fatalf("body = %s, want the instructions", capture.body)
+			}
+			if tc.wantErr != "" {
+				if ExitCode(err) != 1 || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "ao review cancel mer-1") {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out, tc.want) {
+				t.Fatalf("stdout = %q, err = %v, want %q", out, err, tc.want)
+			}
+		})
+	}
+	t.Run("only this launch is checked", func(t *testing.T) {
+		cfg := setReviewEnv(t)
+		other := `{"id":"run-3","batchId":"b1","harness":"claude-code","prUrl":"https://github.com/o/app/pull/7","targetSha":"aaaa","status":"running","reviewerModel":""}`
+		srv, _ := reviewServer(t, http.StatusCreated, `{"created":true,"reviews":[{"prUrl":"https://github.com/o/app/pull/7","latestRun":`+other+`}],"runs":[
+			{"id":"run-4","batchId":"b2","harness":"codex","prUrl":"https://api.github.com/repos/o/cloud/pulls/7","targetSha":"0123456789abcdef","status":"completed","reviewerModel":"","instructions":"Recovery"},`+other+`]}`)
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--pr", pr, "--agent", "codex", "--instructions", "Recovery")
+		if err != nil || !strings.Contains(out, "run run-4") || !strings.Contains(out, "focus: Recovery") || strings.Contains(out, "run-3") {
+			t.Fatalf("stdout = %q, err = %v, want only run-4", out, err)
+		}
+	})
+	t.Run("an older daemon does not confirm the model", func(t *testing.T) {
+		cfg := setReviewEnv(t)
+		srv, _ := reviewServer(t, http.StatusCreated, receipt(""))
+		writeRunFileFor(t, cfg, srv)
+		out, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--model", "gpt-6.3-astra", "--effort", "high")
+		if err != nil || !strings.Contains(out, "asked for gpt-6.3-astra, high; not confirmed") {
+			t.Fatalf("stdout = %q, err = %v", out, err)
+		}
+	})
+	for _, text := range []string{" ", strings.Repeat("x", 4001)} {
+		cfg := setReviewEnv(t)
+		srv, capture := reviewServer(t, http.StatusCreated, `{}`)
+		writeRunFileFor(t, cfg, srv)
+		if _, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--instructions", text); ExitCode(err) != 2 || strings.Contains(capture.path, "/reviews/") {
+			t.Fatalf("err = %v, path = %q, want a usage error before any request", err, capture.path)
+		}
+	}
+}
+
+func TestSamePullRequestComparesWebAndAPIForms(t *testing.T) {
+	const web, api = "https://github.com/o/r/pull/7", "https://api.github.com/repos/o/r/pulls/7"
+	for _, tc := range []struct {
+		got, want string
+		same      bool
+	}{
+		{api, web, true},
+		{"https://GitHub.com/O/R/pull/7/", api, true},
+		{"https://ghe.test/o/r/pull/7", "https://ghe.test/api/v3/repos/o/r/pulls/7", true},
+		{"https://api.github.com/repos/o/r/pulls/8", api, false},
+		{"https://github.com/o/r/pull/8", api, false},
+		{"https://github.com/o/other/pull/7", api, false},
+		{"", api, false},
+		{"https://gitlab.test/o/r/-/merge_requests/8", "https://gitlab.test/o/r/-/merge_requests/7", false},
+	} {
+		if same := samePullRequest(tc.got, tc.want); same != tc.same {
+			t.Errorf("samePullRequest(%q, %q) = %v, want %v", tc.got, tc.want, same, tc.same)
+		}
+	}
+}
+
+func TestAgentModelsListsWhatThePickerOffers(t *testing.T) {
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_PROJECT_ID", "")
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.RequestURI())
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/settings") {
+			_, _ = io.WriteString(w, `{"harnessDefaults":{"codex":{"disabledModels":["gpt-5"]}},"standaloneDefault":{"agent":""}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"agentId":"codex","stale":true,"customModelEntry":"direct","configuredProviders":["openai"],"models":[{"id":"other-1","label":"Other","provider":"other"},{"id":"gpt-6.3-astra","label":"GPT-6.3 Astra","efforts":["low","high"],"isDefault":true},{"id":"gpt-5","label":"GPT-5"},{"id":"gpt-7","label":"GPT-7","unavailableReason":"Update Codex to use this model."}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, aliveDeps(), "agent", "models", "codex", "--project", "mer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(asked, "GET /api/v1/agents/codex/models?projectId=mer") {
+		t.Fatalf("requests = %v", asked)
+	}
+	for _, want := range []string{"gpt-6.3-astra  GPT-6.3 Astra  low,high  default", "unavailable: Update Codex to use this model.", "ao agent models codex --refresh"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout = %q, want %q", out, want)
+		}
+	}
+	for _, hidden := range []string{"gpt-5 ", "other-1"} {
+		if strings.Contains(out, hidden) {
+			t.Errorf("stdout = %q, want no %q: it is switched off or its provider is not set up", out, hidden)
+		}
 	}
 }
 
@@ -1057,5 +1220,184 @@ func TestCodexReviewPostGitHubChecksRunBeforeProviderCall(t *testing.T) {
 				t.Fatalf("expected one provider call: %q, %v", payload, err)
 			}
 		})
+	}
+}
+
+func TestAgyReviewPostGitHubEnforcesRunCheckByHarnessEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	setReviewEnv(t)
+	t.Setenv("AO_REVIEW_HARNESS", "agy")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "provider-calls")
+	t.Setenv("REVIEW_POST_MARKER", marker)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho called >> \"$REVIEW_POST_MARKER\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// An Agy reviewer that omits --session and runId must still hit the run
+	// guard rather than falling through to gh api unguarded.
+	input := `{"endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"sha1","body":"summary"}}`
+	_, _, err := executeCLI(t, Deps{In: strings.NewReader(input)}, "review", "post-github")
+	if err == nil || !strings.Contains(err.Error(), "runId and commit_id are required") {
+		t.Fatalf("err = %v, want run guard error", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("blocked Agy review reached GitHub: %v", statErr)
+	}
+}
+
+func TestReviewSubmitRejectsMismatchedReviewerWorker(t *testing.T) {
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+
+	var submits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/reviews/submit") {
+			submits.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"review":{"id":"run-1","verdict":"approved"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	for _, tc := range []struct {
+		name  string
+		stdin string
+		args  []string
+	}{
+		{
+			name: "positional overrides matching --session",
+			args: []string{"review", "submit", "--session", "mer-1", "other-worker", "--run", "run-1", "--verdict", "approved"},
+		},
+		{
+			name: "repeated --session overrides first value",
+			args: []string{"review", "submit", "--session", "mer-1", "--session", "other-worker", "--run", "run-1", "--verdict", "approved"},
+		},
+		{
+			name: "mismatched --session",
+			args: []string{"review", "submit", "--session", "other-worker", "--run", "run-1", "--verdict", "approved"},
+		},
+		{
+			name:  "batch --reviews with positional override",
+			stdin: `[{"runId":"run-1","verdict":"approved"}]`,
+			args:  []string{"review", "submit", "--session", "mer-1", "other-worker", "--reviews", "-"},
+		},
+		{
+			name:  "batch --reviews with repeated --session",
+			stdin: `[{"runId":"run-1","verdict":"approved"}]`,
+			args:  []string{"review", "submit", "--session", "mer-1", "--session", "other-worker", "--reviews", "-"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := aliveDeps()
+			if tc.stdin != "" {
+				deps.In = strings.NewReader(tc.stdin)
+			}
+			_, _, err := executeCLI(t, deps, tc.args...)
+			if err == nil || !strings.Contains(err.Error(), "target worker does not match the reviewer worker") {
+				t.Fatalf("err = %v, want worker mismatch error", err)
+			}
+		})
+	}
+	if submits.Load() != 0 {
+		t.Fatalf("mismatched submit reached daemon %d time(s)", submits.Load())
+	}
+
+	// Matching worker succeeds when AO_REVIEW_WORKER_SESSION_ID is set.
+	if _, errOut, err := executeCLI(t, aliveDeps(),
+		"review", "submit", "--session", "mer-1", "--run", "run-1", "--verdict", "approved"); err != nil {
+		t.Fatalf("matching worker submit failed: %v\nstderr=%s", err, errOut)
+	}
+	if submits.Load() != 1 {
+		t.Fatalf("submits = %d, want 1", submits.Load())
+	}
+}
+
+func TestReviewerCommandsRefuseHostWhenBoundToWorker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	setReviewEnv(t)
+	t.Setenv("AO_REVIEW_HARNESS", "agy")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "provider-calls")
+	t.Setenv("REVIEW_POST_MARKER", marker)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho called >> \"$REVIEW_POST_MARKER\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	for _, tc := range []struct {
+		name  string
+		stdin string
+		args  []string
+	}{
+		{
+			name:  "post-github",
+			stdin: `{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"sha1","body":"summary"}}`,
+			args:  []string{"review", "post-github", "--session", "mer-1", "--host", "other"},
+		},
+		{
+			name: "submit",
+			args: []string{"review", "submit", "--session", "mer-1", "--run", "run-1", "--verdict", "approved", "--host", "other"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := aliveDeps()
+			deps.In = strings.NewReader(tc.stdin)
+			_, _, err := executeCLI(t, deps, tc.args...)
+			if err == nil || !strings.Contains(err.Error(), "--host is refused") {
+				t.Fatalf("err = %v, want --host refusal", err)
+			}
+		})
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("refused review reached GitHub: %v", statErr)
+	}
+}
+
+func TestReviewPostGitHubRetriesTransientDaemonUnavailable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_REVIEW_HARNESS", "agy")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\necho 99\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	const active = `{"runs":[{"id":"run-1","sessionId":"mer-1","status":"running","prUrl":"https://github.com/o/r/pull/1","targetSha":"sha1"}]}`
+	srv, capture := reviewServer(t, http.StatusOK, active)
+	// Start with no run-file (daemon restarting), then restore it on the first retry sleep.
+	var sleeps int
+	deps := aliveDeps()
+	deps.Sleep = func(time.Duration) {
+		sleeps++
+		if sleeps == 1 {
+			writeRunFileFor(t, cfg, srv)
+		}
+	}
+	deps.In = strings.NewReader(`{"runId":"run-1","endpoint":"repos/o/r/pulls/1/reviews","review":{"event":"COMMENT","commit_id":"sha1","body":"summary"}}`)
+	out, errOut, err := executeCLI(t, deps, "review", "post-github", "--session", "mer-1")
+	if err != nil {
+		t.Fatalf("post-github failed after transient outage: %v\nstderr=%s", err, errOut)
+	}
+	if out != "99\n" {
+		t.Fatalf("out = %q, want 99\\n", out)
+	}
+	if sleeps != 1 {
+		t.Fatalf("sleeps = %d, want 1 retry", sleeps)
+	}
+	if capture.method != http.MethodGet || capture.path != "/api/v1/sessions/mer-1/reviews" {
+		t.Fatalf("run lookup = %s %s", capture.method, capture.path)
 	}
 }

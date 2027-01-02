@@ -439,6 +439,21 @@ func TestFetchReviewThreads(t *testing.T) {
 				},
 			},
 			{
+				"id":              "disc-deleted",
+				"individual_note": false,
+				"notes": []map[string]any{
+					{
+						"id":         102,
+						"body":       "Why remove this?",
+						"system":     false,
+						"resolvable": true,
+						"resolved":   false,
+						"author":     map[string]any{"username": "reviewer1"},
+						"position":   map[string]any{"old_path": "old.go", "old_line": 7, "new_path": "new.go", "new_line": nil},
+					},
+				},
+			},
+			{
 				"id":              "disc-2",
 				"individual_note": false,
 				"notes": []map[string]any{
@@ -473,18 +488,18 @@ func TestFetchReviewThreads(t *testing.T) {
 	if review.Decision != "review_required" {
 		t.Errorf("Decision = %q, want %q", review.Decision, "review_required")
 	}
-	if len(review.Threads) != 1 {
-		t.Fatalf("Threads = %d, want 1 (system note discussion should be filtered)", len(review.Threads))
+	if len(review.Threads) != 2 {
+		t.Fatalf("Threads = %d, want 2 (system note discussion should be filtered)", len(review.Threads))
 	}
 	th := review.Threads[0]
 	if th.Resolved {
 		t.Error("expected thread to be unresolved")
 	}
-	if th.Path != "main.go" {
-		t.Errorf("Path = %q, want %q", th.Path, "main.go")
+	if th.Path != "main.go" || th.Line != 42 || th.Side != "" {
+		t.Errorf("thread = %q:%d side %q, want main.go:42 side \"\"", th.Path, th.Line, th.Side)
 	}
-	if th.Line != 42 {
-		t.Errorf("Line = %d, want %d", th.Line, 42)
+	if del := review.Threads[1]; del.Path != "new.go" || del.Line != 7 || del.Side != "LEFT" {
+		t.Errorf("deleted-line thread = %q:%d side %q, want new.go:7 side LEFT", del.Path, del.Line, del.Side)
 	}
 	if len(review.Reviews) != 1 {
 		t.Fatalf("Reviews = %d, want 1", len(review.Reviews))
@@ -3346,5 +3361,84 @@ func TestListOpenPRsByBranchFiltersOnTheServer(t *testing.T) {
 	}
 	if len(prs) != 1 || prs[0].Number != 3 || prs[0].SourceBranch != "fix-bug" || prs[0].Author != "alice" || prs[0].HeadRepo != "myorg/myrepo" || prs[0].BaseRepo != "myorg/myrepo" {
 		t.Fatalf("prs = %+v", prs)
+	}
+}
+
+func TestFetchCIReportsNoPipelineAndThePipelineVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		pipelines    []map[string]any
+		jobs         []map[string]any
+		wantFinished domain.CIState
+		wantNoChecks bool
+	}{
+		{name: "no pipeline", pipelines: []map[string]any{}, wantNoChecks: true},
+		{
+			name:         "optional job failed",
+			pipelines:    []map[string]any{{"id": 100, "status": "success", "sha": "abc123"}},
+			jobs:         []map[string]any{{"id": 1, "name": "opt", "status": "failed", "allow_failure": true}},
+			wantFinished: domain.CIPassing,
+		},
+		{
+			name:         "required manual job has not run",
+			pipelines:    []map[string]any{{"id": 100, "status": "manual", "sha": "abc123"}},
+			jobs:         []map[string]any{{"id": 1, "name": "build", "status": "success"}, {"id": 2, "name": "gate", "status": "manual"}},
+			wantFinished: domain.CIPending,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/v4/projects/myorg%2Fmyrepo/pipelines", func(w http.ResponseWriter, _ *http.Request) {
+				json.NewEncoder(w).Encode(tc.pipelines)
+			})
+			mux.HandleFunc("/api/v4/projects/myorg%2Fmyrepo/pipelines/100/jobs", func(w http.ResponseWriter, _ *http.Request) {
+				json.NewEncoder(w).Encode(tc.jobs)
+			})
+			_, p := testServer(t, mux)
+			ci, err := p.fetchCI(context.Background(), ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "myorg", Name: "myrepo", Repo: "myorg/myrepo"}, "abc123")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ci.Finished != string(tc.wantFinished) || ci.NoChecks != tc.wantNoChecks {
+				t.Fatalf("finished=%q noChecks=%v, want %q/%v", ci.Finished, ci.NoChecks, tc.wantFinished, tc.wantNoChecks)
+			}
+		})
+	}
+}
+
+func TestForkWithoutTargetPipelineConfirmsNoChecksInTheFork(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"pipeline running in the fork", http.StatusOK, `[{"id":7,"status":"running","sha":"abc123"}]`, false},
+		{"no pipeline anywhere", http.StatusOK, `[]`, true},
+		{"unreadable fork", http.StatusForbidden, `{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			reply := func(path string, status int, body string) {
+				mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(body))
+				})
+			}
+			reply("/api/v4/projects/myorg%2Fmyrepo/merge_requests/1", http.StatusOK, `{"iid":1,"state":"opened","web_url":"https://gitlab.com/myorg/myrepo/-/merge_requests/1","source_branch":"fix","target_branch":"main","sha":"abc123","author":{"username":"alice"},"source_project_id":99,"target_project_id":10}`)
+			reply("/api/v4/projects/99", http.StatusOK, `{"id":99,"path_with_namespace":"contributor/myrepo-fork"}`)
+			reply("/api/v4/projects/myorg%2Fmyrepo/pipelines", http.StatusOK, `[]`)
+			reply("/api/v4/projects/99/pipelines", tc.status, tc.body)
+			reply("/api/v4/projects/myorg%2Fmyrepo/merge_requests/1/approvals", http.StatusOK, `{"approved":false,"approvals_required":0,"approved_by":[]}`)
+			_, p := testServer(t, mux)
+			repo := ports.SCMRepo{Provider: "gitlab", Host: "gitlab.com", Owner: "myorg", Name: "myrepo", Repo: "myorg/myrepo"}
+			obs, err := p.FetchPullRequests(context.Background(), []ports.SCMPRRef{{Repo: repo, Number: 1, URL: "https://gitlab.com/myorg/myrepo/-/merge_requests/1"}})
+			if err != nil || len(obs) != 1 {
+				t.Fatalf("observations = %+v (%v)", obs, err)
+			}
+			if obs[0].CI.NoChecks != tc.want {
+				t.Fatalf("NoChecks = %v, want %v", obs[0].CI.NoChecks, tc.want)
+			}
+		})
 	}
 }

@@ -209,7 +209,7 @@ export function savedPageView(page: ConversationPage): ConversationPage {
 		// What the agent is doing is not known until the machine answers; "ready" draws no banner or busy state.
 		controller: controllerLive ? { ...page.controller, state: "ready" } : page.controller,
 		// "recovered" is a turn whose outcome is not known: no timer, no working row.
-		turns: page.turns.map((turn) => (live(turn) ? { ...turn, state: "recovered" } : turn)),
+		turns: page.turns.map((turn) => (live(turn) ? { ...turn, state: "recovered", savedOpen: true } : turn)),
 		items: page.items.flatMap((item): ConversationItem[] => {
 			if (openRequest(item)) return [];
 			// A settled step draws no spinner, and claims no outcome ("failed", "stopped").

@@ -114,6 +114,10 @@ func (f *fakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID
 	return f.Models(ctx, agentID, projectID, true)
 }
 
+func (f *fakeAgentCatalog) ProbeModelEfforts(context.Context, string, string) (ports.AgentModelEfforts, error) {
+	return ports.AgentModelEfforts{Efforts: []string{}}, nil
+}
+
 func authorizedCodexInventory() agentsvc.Inventory {
 	info := agentsvc.Info{ID: "codex", Label: "Codex", AuthStatus: "authorized"}
 	return agentsvc.Inventory{
@@ -345,6 +349,10 @@ func TestE2E_SpawnAndProjectAddDTORoundTrip(t *testing.T) {
 
 func (f *fakeProjectManager) SetPermissions(_ context.Context, id domain.ProjectID, in projectsvc.SetPermissionsInput) (projectsvc.Project, error) {
 	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{AgentConfig: domain.AgentConfig{Permissions: in.Permissions}}}, nil
+}
+
+func (f *fakeProjectManager) SetReviews(_ context.Context, id domain.ProjectID, in projectsvc.SetReviewsInput) (projectsvc.Project, error) {
+	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{ReviewQuestionOff: !in.Ask}}, nil
 }
 
 func (f *fakeProjectManager) ForgetPermissions(_ context.Context, id domain.ProjectID) (projectsvc.Project, error) {

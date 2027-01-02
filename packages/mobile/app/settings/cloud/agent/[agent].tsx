@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../../lib/LoadingState";
 import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
@@ -31,6 +32,7 @@ import {
 	agentConnection,
 	agentConnectionState,
 	CLOUD_AGENT_LABELS,
+	cloudAgentOffered,
 	cloudCredentialMethods,
 	credentialTypeLabel,
 	isCloudAgent,
@@ -73,6 +75,7 @@ type Flow =
 	| { kind: "paste"; method: CloudCredentialMethod }
 	| { kind: "claude"; method: CloudCredentialMethod; login: ClaudeLogin; attempt: number }
 	| { kind: "codex"; method: CloudCredentialMethod; device: CodexDeviceCode; saving?: boolean };
+const CHOOSE: Flow = { kind: "choose" };
 
 /** What the field holding a pasted credential is called. */
 function fieldLabel(method: CloudCredentialMethod): string {
@@ -126,8 +129,11 @@ export default function CloudAgentScreen() {
 	const toast = useToast();
 	const { agent: raw } = useLocalSearchParams<{ agent: string }>();
 	const agent = String(raw ?? "");
-	const { status, error: cloudError, client, account, connections, connectionsLoaded, refresh, refreshConnections } = useCloud();
-	const [flow, setFlow] = useState<Flow>({ kind: "choose" });
+	const { status, error: cloudError, client, account, chatHarnesses, savedConnections, connectionsLoaded, refresh, refreshConnections } = useCloud();
+	// Cloud stopped offering the agent: its saved login can only be removed.
+	const withdrawn = !cloudAgentOffered(agent, chatHarnesses);
+	const [startedFlow, setFlow] = useState<Flow>(CHOOSE);
+	const flow = withdrawn ? CHOOSE : startedFlow;
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
 	// Which row's action is running, so that row alone shows the spinner.
@@ -165,7 +171,7 @@ export default function CloudAgentScreen() {
 		codexAbort.current?.abort();
 		browserCancel.current?.();
 		setBusy(false);
-		setFlow({ kind: "choose" });
+		setFlow(CHOOSE);
 	}, [accountId]);
 
 	const titleScreen = useMemo(() => <Stack.Screen options={{ title: label }} />, [label]);
@@ -212,7 +218,7 @@ export default function CloudAgentScreen() {
 
 	if (status === "signed-out") return page(<CloudSignIn />);
 	if (status === "loading" || status === "connecting") {
-		return page(<View style={[styles.fill, styles.center]}><Spinner size="large" accessibilityLabel="Loading Orchestrator Cloud" /></View>);
+		return page(<View style={[styles.fill, styles.center]}><LoadingState label="Loading Orchestrator Cloud" /></View>);
 	}
 	if (status === "error") {
 		return page(
@@ -230,9 +236,12 @@ export default function CloudAgentScreen() {
 		return page(<View style={[styles.fill, styles.center, { paddingTop: glassInset }]}><EmptyState icon="error" title="Unknown coding agent" /></View>);
 	}
 
-	const state = connectionsLoaded ? agentConnectionState(connections, agent) : null;
-	const how = credentialTypeLabel(agentConnection(connections, agent));
-	const methods = cloudCredentialMethods(agent);
+	const state = connectionsLoaded ? agentConnectionState(savedConnections, agent) : null;
+	if (withdrawn && state === "none") {
+		return page(<View style={[styles.fill, styles.center, { paddingTop: glassInset }]}><EmptyState icon="error" title={`Orchestrator Cloud doesn't run ${label}`} /></View>);
+	}
+	const how = credentialTypeLabel(agentConnection(savedConnections, agent));
+	const methods = withdrawn ? [] : cloudCredentialMethods(agent);
 	const signInPage = SIGN_IN_PAGE[agent] ?? { account: label, site: label };
 	const provider = signInPage.account;
 
@@ -264,7 +273,7 @@ export default function CloudAgentScreen() {
 
 	const backToChoose = () => {
 		endAttempt();
-		setFlow({ kind: "choose" });
+		setFlow(CHOOSE);
 		setSecret("");
 		setError(null);
 	};
@@ -387,7 +396,7 @@ export default function CloudAgentScreen() {
 		if (!hasCodeSignIn(agent)) {
 			// Reached from a browser sign-in whose listener couldn't start: that
 			// step's run() no longer owns the attempt, so busy is cleared here.
-			setFlow({ kind: "choose" });
+			setFlow(CHOOSE);
 			setBusy(false);
 			haptics.error();
 			setError(`${provider} sign-in couldn't start on this phone. Try again.`);
@@ -613,7 +622,9 @@ export default function CloudAgentScreen() {
 			</SettingsForm>
 		);
 	} else {
-		const described = describeState(state);
+		const described = withdrawn && state !== null
+			? { value: "Unavailable", tone: "default" as const, note: `Orchestrator Cloud doesn't run ${label}. You can remove the saved credential.` }
+			: describeState(state);
 		const connected = state !== null && state !== "none";
 		form = (
 			<SettingsForm testID="cloud-agent-form">

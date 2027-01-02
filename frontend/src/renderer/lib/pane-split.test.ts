@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	edgeAt,
+	evenOutAround,
 	expandGroupTabOrder,
 	groupTabKey,
 	halfOf,
@@ -13,8 +14,11 @@ import {
 	leafKeys,
 	reconcileGroups,
 	removeLeaf,
+	sessionPaneId,
+	sessionPaneKey,
 	splitBeside,
 	ungroupById,
+	withoutTab,
 	trimStoredGroups,
 	setRatioAt,
 	type SplitNode,
@@ -78,6 +82,40 @@ describe("reconcileGroups", () => {
 
 	it("dissolves a group left with one tab", () => {
 		expect(reconcileGroups([{ id: "g", root: twoColumns }], new Set(["chat"]))).toEqual([]);
+	});
+
+	it("keeps other sessions' panes beside this session's own tab", () => {
+		const root: SplitNode = insertBeside(
+			{ type: "split", dir: "row", ratio: 0.5, a: leaf("session"), b: leaf(sessionPaneKey("ao-2")) },
+			sessionPaneKey("ao-2"),
+			sessionPaneKey("ao-3"),
+			"bottom",
+		);
+		const groups = [{ id: "g", root }];
+		expect(reconcileGroups(groups, new Set(["session", sessionPaneKey("ao-2"), sessionPaneKey("ao-3")]))).toBe(groups);
+	});
+
+	it("dissolves a group left with only other sessions' panes", () => {
+		const root: SplitNode = insertBeside(
+			{ type: "split", dir: "row", ratio: 0.5, a: leaf("shell"), b: leaf(sessionPaneKey("ao-2")) },
+			sessionPaneKey("ao-2"),
+			sessionPaneKey("ao-3"),
+			"bottom",
+		);
+		expect(reconcileGroups([{ id: "g", root }], new Set([sessionPaneKey("ao-2"), sessionPaneKey("ao-3")]))).toEqual([]);
+	});
+});
+
+describe("session pane keys", () => {
+	it("names another session and reads it back", () => {
+		expect(sessionPaneKey("ao-2")).toBe("session:ao-2");
+		expect(sessionPaneId("session:ao-2")).toBe("ao-2");
+	});
+
+	it("leaves this session's own tab and other tabs alone", () => {
+		expect(sessionPaneId("session")).toBeUndefined();
+		expect(sessionPaneId("session:")).toBeUndefined();
+		expect(sessionPaneId("file:session:ao-2")).toBeUndefined();
 	});
 });
 
@@ -177,5 +215,68 @@ describe("splitBeside", () => {
 		const groups = splitBeside([], "session", "sh-1", "right");
 		expect(ungroupById(groups, groups[0]!.id)).toEqual([]);
 		expect(ungroupById(groups, "missing")).toBe(groups);
+	});
+
+	it("evens out only the row a new pane joined", () => {
+		const column: SplitNode = { type: "split", dir: "column", ratio: 0.3, a: { type: "leaf", key: "x" }, b: { type: "leaf", key: "y" } };
+		let root: SplitNode = { type: "split", dir: "row", ratio: 0.5, a: { type: "leaf", key: "session" }, b: column };
+		root = insertBeside(root, "y", "z", "bottom");
+		root = insertBeside(root, "session", "w", "right");
+		const even = evenOutAround(root, "w");
+		const boxes = layoutBoxes(even).leaves;
+		expect(boxes.get("session")!.w).toBeCloseTo(1 / 3);
+		expect(boxes.get("w")!.w).toBeCloseTo(1 / 3);
+		expect(boxes.get("x")!.w).toBeCloseTo(1 / 3);
+		// The column beside it keeps the heights it had.
+		expect(boxes.get("x")!.h).toBeCloseTo(0.3);
+		expect(evenOutAround(root, "missing")).toBe(root);
+	});
+
+	it("keeps session panes beside the chat when the split's own tabs close", () => {
+		const root: SplitNode = { type: "split", dir: "row", ratio: 0.5, a: { type: "leaf", key: "sh-1" }, b: { type: "leaf", key: "session:w1" } };
+		const groups: TabGroup[] = [{ id: "g", root, focus: "session:w1" }];
+		const [group] = reconcileGroups(groups, new Set(["session", "session:w1"]));
+		expect(group?.root).toEqual({ ...root, a: { type: "leaf", key: "session" } });
+		// The chat is already in another split: the panes go with the closed tab.
+		const taken: TabGroup[] = [...groups, { id: "h", root: { ...root, a: { type: "leaf", key: "session" }, b: { type: "leaf", key: "sh-2" } } }];
+		expect(reconcileGroups(taken, new Set(["session", "session:w1", "sh-2"])).map((candidate) => candidate.id)).toEqual(["h"]);
+	});
+
+	it("evens out the row a closed pane leaves", () => {
+		let root: SplitNode = { type: "leaf", key: "session" };
+		for (const key of ["session:a", "session:b", "session:c"]) root = evenOutAround(insertBeside(root, "session", key, "right"), key);
+		const [group] = withoutTab([{ id: "g", root }], "session:b", true);
+		const boxes = layoutBoxes(group!.root).leaves;
+		for (const key of ["session", "session:a", "session:c"]) expect(boxes.get(key)!.w).toBeCloseTo(1 / 3);
+		// A split showing other sessions evens out whatever pane closes.
+		const withShell = evenOutAround(insertBeside(root, "session:c", "sh-1", "right"), "sh-1");
+		const [shellClosed] = withoutTab([{ id: "g", root: withShell }], "sh-1");
+		for (const key of ["session", "session:a", "session:b", "session:c"]) expect(layoutBoxes(shellClosed!.root).leaves.get(key)!.w).toBeCloseTo(1 / 4);
+		// A worker that ended goes the same way.
+		const [ended] = reconcileGroups([{ id: "g", root }], new Set(["session", "session:a", "session:c"]));
+		for (const key of ["session", "session:a", "session:c"]) expect(layoutBoxes(ended!.root).leaves.get(key)!.w).toBeCloseTo(1 / 3);
+		// The last session pane ending evens out the row too.
+		const dragged: SplitNode = { type: "split", dir: "row", ratio: 0.25, a: leaf("session"), b: { type: "split", dir: "row", ratio: 0.5, a: leaf("sh-1"), b: leaf("session:w") } };
+		const [lastEnded] = reconcileGroups([{ id: "g", root: dragged }], new Set(["session", "sh-1"]));
+		for (const key of ["session", "sh-1"]) expect(layoutBoxes(lastEnded!.root).leaves.get(key)!.w).toBeCloseTo(1 / 2);
+	});
+
+	it("evens the row the closed pane was in, not a row nested past a column", () => {
+		const files: SplitNode = { type: "split", dir: "row", ratio: 0.7, a: leaf("file:1"), b: leaf("file:2") };
+		const column: SplitNode = { type: "split", dir: "column", ratio: 0.5, a: files, b: leaf("file:3") };
+		const root: SplitNode = { type: "split", dir: "row", ratio: 0.3, a: leaf("session"), b: { type: "split", dir: "row", ratio: 0.5, a: leaf("session:b"), b: column } };
+		const [group] = withoutTab([{ id: "g", root }], "session:b");
+		const boxes = layoutBoxes(group!.root).leaves;
+		expect(boxes.get("session")!.w).toBeCloseTo(0.5);
+		expect(boxes.get("file:1")!.w / (boxes.get("file:1")!.w + boxes.get("file:2")!.w)).toBeCloseTo(0.7);
+		// A pane alone in its row below a column leaves the outer row alone.
+		const [inner] = withoutTab([{ id: "g", root }], "file:1", true);
+		expect(layoutBoxes(inner!.root).leaves.get("session")!.w).toBeCloseTo(0.3);
+	});
+
+	it("leaves a split of this session's own tabs as it was when one closes", () => {
+		const root: SplitNode = { type: "split", dir: "row", ratio: 0.25, a: leaf("chat"), b: { ...twoColumns, a: leaf("shell"), b: leaf("sh-2") } };
+		const [group] = withoutTab([{ id: "g", root }], "sh-2");
+		expect(layoutBoxes(group!.root).leaves.get("shell")!.w).toBeCloseTo(0.75);
 	});
 });

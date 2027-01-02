@@ -31,7 +31,7 @@ ao automation create --project <id> --name <name> --prompt <text> (--rrule <rule
 | `--prompt string` | Session task prompt | Required |
 | `--rrule string` | RFC 5545 recurrence rule | One of `--rrule`, `--cron`, `--when-called` |
 | `--cron string` | Supported five-field cron expression | One of `--rrule`, `--cron`, `--when-called` |
-| `--when-called` | Run on each POST to `/hooks/<key>` at this machine's Remote access address | One of `--rrule`, `--cron`, `--when-called` |
+| `--when-called` | Run on each POST to `/hooks/<key>` at this machine's Remote access address, or in a Cloud session at the address the command prints | One of `--rrule`, `--cron`, `--when-called` |
 | `--timezone string` | IANA timezone; not with `--when-called` | Local zone when resolvable |
 | `--hook-secret string` | HMAC-SHA256 secret that signs each call's body; `-` reads it from stdin | - |
 | `--hook-signature-header string` | Header carrying the signature; required with `--hook-secret` | - |

@@ -14,6 +14,7 @@ jobs:
   leaderboard:
     name: Post trailing 7-day review stats
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Check out trusted leaderboard code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

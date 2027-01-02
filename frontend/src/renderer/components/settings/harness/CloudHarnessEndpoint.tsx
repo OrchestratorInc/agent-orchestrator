@@ -1,19 +1,17 @@
 import { RefreshCw } from "@/components/app-icons";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CUSTOM_MODEL_SESSIONS_FEATURE, cleanCustomModelId, customConnectionModels, customModelSuggestions, useCloudHarnessEndpoint } from "../../../hooks/useCloudCustomModels";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import type { CloudCpCustomModelConnection } from "../../../lib/cloud-cp";
-import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import type { AgentId } from "../../../lib/agent-options";
 import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
-import { Input } from "../../ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
-import { KEY_FIELD_CLASS } from "../providerKeyUi";
 import { EndpointRow } from "../AgentAccountsSection";
 import { CustomEndpointMethod, endpointHost, endpointSaved } from "./CustomEndpointMethod";
-import { HARNESS_CARD_CLASS, HARNESS_CARD_ROW_CLASS } from "./harness-ui";
+import { HARNESS_CARD_CLASS } from "./harness-ui";
+import { AddEndpointModelForm, HarnessModelRow } from "./HarnessModelList";
 
 const errorText = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback;
 
@@ -88,7 +86,6 @@ function EndpointModels({ agentId, connection, custom }: {
 	custom: ReturnType<typeof useCloudHarnessEndpoint>["custom"];
 }) {
 	const { t } = useTranslation();
-	const addModelFieldId = useId();
 	// One change at a time: "refresh", "<id>" (default), "remove:<id>" or "add:<id>".
 	const [pending, setPending] = useState<string | null>(null);
 	const [error, setError] = useState("");
@@ -163,40 +160,11 @@ function EndpointModels({ agentId, connection, custom }: {
 			: null}
 		{error ? <p role="alert" className="text-xs leading-4 text-error">{error}</p> : null}
 		{models.length ? <ul className={cn(HARNESS_CARD_CLASS, "shrink-0")} aria-label={t("settings.harness.endpoint.method")}>
-			{models.map((model) => {
-				const label = agentModelDisplayLabel(agentId, model.displayName || model.id);
-				const isDefault = connection.defaultModelId === model.id;
-				return <li key={model.id} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 gap-4")} data-endpoint-model={model.id}>
-					<span className="min-w-0 flex-1">
-						<span className="flex flex-wrap items-center gap-2 text-sm leading-5 text-settings-label">
-							{label}
-							{isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-muted">{t("settings.harness.models.default")}</span> : null}
-						</span>
-					</span>
-					{isDefault ? null : <Button loading={pending === model.id} loadingLabel={t("settings.agentAccounts.saving")} type="button" size="xs" variant="ghost" className="shrink-0"
-						aria-label={t("settings.harness.models.makeDefaultFor", { model: label })}
-						disabled={Boolean(pending)} onClick={() => void makeDefault(model.id)}>
-						{t("settings.harness.models.makeDefault")}
-					</Button>}
-					{isDefault ? null : <Button loading={pending === `remove:${model.id}`} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="xs" variant="destructive-ghost" className="shrink-0"
-						aria-label={t("settings.harness.models.removeModelFor", { model: label })}
-						disabled={Boolean(pending)} onClick={() => void removeModel(model.id)}>
-						{t("settings.harness.models.removeModel")}
-					</Button>}
-				</li>;
-			})}
+			{models.map((model) => <HarnessModelRow key={model.id} agentId={agentId}
+				model={{ id: model.id, label: model.displayName || model.id, isDefault: connection.defaultModelId === model.id }}
+				endpoint={{ pending, onMakeDefault: (id) => void makeDefault(id), onRemove: (id) => void removeModel(id) }} />)}
 		</ul> : null}
-		{blocked ? null : <form className="flex shrink-0 flex-col gap-1.5" data-endpoint-model-entry=""
-			onSubmit={(event) => { event.preventDefault(); void addModel(); }}>
-			<label htmlFor={addModelFieldId} className="block text-xs leading-4 text-settings-muted">{t("settings.harness.models.addModelLabel")}</label>
-			<div className="flex min-w-0 items-center gap-2">
-				<Input id={addModelFieldId} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} value={draft} disabled={Boolean(pending)}
-					autoComplete="off" spellCheck={false} maxLength={200}
-					onChange={(event) => setDraft(cleanCustomModelId(event.target.value))} />
-				<Button loading={pending?.startsWith("add:")} loadingLabel={t("issueArtifact.adding")} type="submit" variant="secondary" disabled={!canAdd}>
-					{t("settings.harness.models.addModel")}
-				</Button>
-			</div>
+		{blocked ? null : <AddEndpointModelForm value={draft} onChange={setDraft} pending={pending} canAdd={canAdd} maxLength={200} onAdd={() => void addModel()}>
 			{matches.length ? <ul className="flex flex-wrap gap-1.5" aria-label={t("settings.cloudCustomModels.suggestions")} data-endpoint-suggestion-list="">
 				{matches.map((model) => <li key={model.id}>
 					<Button type="button" size="xs" variant="ghost" disabled={Boolean(pending)} onClick={() => void addModel(model.id)}>
@@ -204,6 +172,6 @@ function EndpointModels({ agentId, connection, custom }: {
 					</Button>
 				</li>)}
 			</ul> : null}
-		</form>}
+		</AddEndpointModelForm>}
 	</div>;
 }

@@ -104,6 +104,9 @@ func (c *ConversationsController) saveRenderArtifact(w http.ResponseWriter, r *h
 		return
 	}
 	result, err := svc.SaveRenderAsArtifact(r.Context(), sessionID(r), chi.URLParam(r, "renderId"), req.Title)
+	if err == nil {
+		err = c.keepSavedArtifact(r.Context(), sessionID(r), result.Path)
+	}
 	switch {
 	case err == nil:
 		envelope.WriteJSON(w, http.StatusCreated, SaveRenderArtifactResponse{Path: result.Path, Name: result.Name})
@@ -116,6 +119,13 @@ func (c *ConversationsController) saveRenderArtifact(w http.ResponseWriter, r *h
 	default:
 		writeConversationError(w, r, err)
 	}
+}
+
+func (c *ConversationsController) keepSavedArtifact(ctx context.Context, id domain.SessionID, path string) error {
+	if c.Sessions == nil || c.Sessions.Svc == nil {
+		return nil
+	}
+	return c.Sessions.Svc.KeepSavedArtifact(ctx, id, path)
 }
 
 type renderChecker interface {

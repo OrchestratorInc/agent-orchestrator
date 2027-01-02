@@ -29,6 +29,24 @@ describe("fetchCloudArtifact", () => {
 		await expect(fetchCloudArtifact(session(huge), FILE_URL)).rejects.toThrow("too large");
 	});
 
+	it("stops reading a file once it passes the caller's limit, however it is sent", async () => {
+		const pull = vi.fn();
+		let sent = 0;
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				pull();
+				sent += 1;
+				if (sent > 100) controller.close();
+				else controller.enqueue(new Uint8Array(4));
+			},
+		});
+		await expect(fetchCloudArtifact(session(new Response(stream)), FILE_URL, 10)).rejects.toThrow("too large");
+		expect(pull.mock.calls.length).toBeLessThan(10);
+		const declared = new Response("x", { headers: { "content-length": "11" } });
+		await expect(fetchCloudArtifact(session(declared), FILE_URL, 10)).rejects.toThrow("too large");
+		await expect(fetchCloudArtifact(session(new Response(new Uint8Array(10))), FILE_URL, 10)).resolves.toHaveLength(10);
+	});
+
 	it("reads through the sender's session", async () => {
 		const registered = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 		registerCloudArtifactIpc({ ipcMain: { handle: vi.fn((channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) => registered.set(channel, handler)) } });

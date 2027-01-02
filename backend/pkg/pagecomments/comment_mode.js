@@ -9,7 +9,9 @@
 //
 // notify(method, params) posts to the host; zoomOf() is the page's own zoom
 // (the bootstrap scales the page; a page the host zooms from outside is at 1).
-// It returns { apply(comments), picking() }.
+// It returns { apply(comments), picking() }, and for a page others look at too
+// { selectedText(), quotedRange(quote, occurrence), boxOf(rect) }, and for text
+// editing { pathOf(element) }.
 function createCommentMode(notify, zoomOf) {
     // Comments on a local artifact page, for the artifact viewer only (it asks
     // through host-context-changed). In comment mode the element under the
@@ -132,6 +134,15 @@ function createCommentMode(notify, zoomOf) {
       if (alike.length > 100) return null;
       var found = [].filter.call(alike, function (el) { return signatureOf(el) === signature; });
       return found.length === 1 ? found[0] : null;
+    }
+    // An element by its path on a page known to be the one it was picked on, as `where` describes it; null for one with another name.
+    function elementByPath(path, where) {
+      var el = path.split(">").slice(1).reduce(function (box, step) {
+        var at = step.split(":"), position = 0;
+        return box && [].find.call(box.children, function (child) { return child.localName.toLowerCase() === at[0].toLowerCase() && ++position === Number(at[1]); });
+      }, document.body);
+      var name = where.split("\"")[1];
+      return el && (!name || nameOf(el).replace(/"/g, "'").indexOf(name) === 0) ? el : null;
     }
     function showPickBox(el) {
       hovered = el;
@@ -355,6 +366,13 @@ function createCommentMode(notify, zoomOf) {
       place.matches = starts.length;
       return range;
     }
+    function alikeOf(el) {
+      return Array.from(document.body.getElementsByTagName(el.localName));
+    }
+    // The element now at a mark's path, unless the mark's own was removed: then it was already there beside it, or one fewer of its kind is left.
+    function redrawn(place, el) {
+      return el && place.alike && (place.alike.indexOf(el) >= 0 || alikeOf(el).length !== place.alike.length) ? null : el;
+    }
     // Where a mark is now, or was last while its text or element is gone or not displayed; null until first displayed.
     function placeOf(mark, index) {
       var key = mark.path || mark.quote, place = places.get(mark.id);
@@ -367,10 +385,17 @@ function createCommentMode(notify, zoomOf) {
       }
       var range = mark.path ? null : findPlaced(place, mark.quote, index);
       if (mark.path && !(place.element && place.element.isConnected)) {
-        // By its signature alone: a path may lead to another element now, and a wrong pin is worse than none.
-        place.element = mark.signature ? elementBySignature(mark.path.split(">").pop().split(":")[0], mark.signature) : null;
+        // By its signature alone, unless the host says (with `where`) that the page has not changed: a path may lead to another element now, and a wrong pin is worse than none.
+        place.element = typeof mark.where === "string" ? redrawn(place, elementByPath(mark.path, mark.where)) : mark.signature ? elementBySignature(mark.path.split(">").pop().split(":")[0], mark.signature) : null;
       }
       var live = range || (place.element && place.element.isConnected ? place.element : null);
+      // On a slide of a deck that is not showing: it has no pin, and its thread asks for the slide once.
+      var slide = live && (range ? range.startContainer.parentElement : live).closest("[data-ao-slide-hidden]");
+      if (slide) {
+        if (scrollPending && mark.id === revealId) slide.dispatchEvent(new Event("ao-slide-wanted", { bubbles: true }));
+        return null;
+      }
+      if (mark.path && live) place.alike = alikeOf(live);
       var rect = live && live.getBoundingClientRect();
       if (rect && (rect.width || rect.height)) {
         place.box = inRoot(rect);
@@ -612,6 +637,8 @@ function createCommentMode(notify, zoomOf) {
       var pick = { text: text, name: text ? "" : nameOf(el), tag: el.localName, rect: boxOf(el.getBoundingClientRect()) };
       if (!text) {
         pick.path = pathOf(el);
+        // What a published link's page takes for its text (an SVG's own styles, say), one past the 200 it hashes: a space there is not the end.
+        pick.linkText = Array.from((el.innerText === undefined ? el.textContent : el.innerText).replace(/\s+/g, " ").trim()).slice(0, 201).join("");
         // Told afresh each time: the host gives an open box the new one.
         var signature = signatureOf(el);
         if (elementBySignature(el.localName, signature) === el) pick.signature = signature;
@@ -667,8 +694,32 @@ function createCommentMode(notify, zoomOf) {
         attributes: true, attributeFilter: ["class", "style", "hidden", "open"],
       });
     }
+    function eachMatch(quote, visit) {
+      var index = pageTextIndex(), wanted = withoutSpace(quote);
+      if (!wanted) return null;
+      for (var start = index.text.indexOf(wanted), turn = 0; start >= 0; start = index.text.indexOf(wanted, start + 1), turn++) {
+        if (visit(index.at[start], turn)) return { turn: turn, range: rangeAt(index, start, wanted.length) };
+      }
+      return null;
+    }
+    // The page's selected text and which match of it that is, or null.
+    function selectedText() {
+      var range = picking ? null : pageSelection();
+      if (!range) return null;
+      var cut = rangeText(range, 1200), quote = cut.text.replace(/\s+/g, " ").trim();
+      var match = quote && eachMatch(quote, function (at) { return at[0] === cut.first.node && at[1] === cut.first.offset; });
+      return match ? { quote: quote, occurrence: match.turn } : null;
+    }
+    function quotedRange(quote, occurrence) {
+      var match = eachMatch(quote, function (_, turn) { return turn === occurrence; });
+      return match && match.range;
+    }
   return {
     apply: applyComments,
     picking: function () { return picking; },
+    selectedText: selectedText,
+    quotedRange: quotedRange,
+    boxOf: boxOf,
+    pathOf: pathOf,
   };
 }

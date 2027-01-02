@@ -12,7 +12,7 @@ import { useKeyedBackend } from "../../lib/files/useChangeList";
 import { haptics } from "../../lib/haptics";
 import { NativePickerList } from "../../lib/NativePickerList";
 import { releaseSheetResult, takeSheetResult } from "../../lib/sheetResult";
-import { Spinner } from "../../lib/Spinner";
+import { LoadingState } from "../../lib/LoadingState";
 import { HostScope } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useThemedStyles } from "../../lib/ThemeProvider";
@@ -77,7 +77,7 @@ function FilesBranchSheet() {
 				{/* iOS titles the sheet in its native bar. */}
 				{Platform.OS === "ios" ? null : <SheetHeader title="Branch" />}
 				{error ? <Text accessibilityRole="alert" style={styles.notice}>{error}</Text> : null}
-				{!list && !error ? <Spinner size="large" accessibilityLabel="Loading branches" style={styles.loading} /> : null}
+				{!list && !error ? <LoadingState label="Loading branches" style={styles.loading} /> : null}
 				{branches.length > SEARCH_FROM ? <ComposerSearchField initialQuery="" placeholder="Find a branch" onQuery={setQuery} /> : null}
 				{list?.truncated ? <Text style={styles.more}>Only the newest branches are listed.</Text> : null}
 			</>}

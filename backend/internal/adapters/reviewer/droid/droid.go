@@ -60,7 +60,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 	if strings.TrimSpace(inv.TaskPromptRoot) == "" {
 		return ports.ReviewCommandSpec{Argv: []string{binary}}, nil
 	}
-	settingsPath, err := writeReviewerSettings(inv.TaskPromptRoot)
+	settingsPath, err := writeReviewerSettings(inv.TaskPromptRoot, inv.Config.Model)
 	if err != nil {
 		return ports.ReviewCommandSpec{}, err
 	}
@@ -100,7 +100,7 @@ func (*Reviewer) ReviewPromptReadinessHints(ctx context.Context) (ports.PromptRe
 	return ports.PromptReadinessHints{InitialDelay: 2 * time.Second}, nil
 }
 
-func writeReviewerSettings(promptRoot string) (string, error) {
+func writeReviewerSettings(promptRoot, model string) (string, error) {
 	if !filepath.IsAbs(promptRoot) {
 		return "", errors.New("droid reviewer: absolute task prompt root is required")
 	}
@@ -114,6 +114,9 @@ func writeReviewerSettings(promptRoot string) (string, error) {
 		"cloudSessionSync":         false,
 		"ideAutoConnect":           false,
 		"includeCoAuthoredByDroid": false,
+	}
+	if model = strings.TrimSpace(model); model != "" {
+		settings["model"] = model
 	}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {

@@ -25,6 +25,7 @@ type authState struct {
 	agents  *access.Registry
 	// passwordOff makes the listener refuse the pairing password.
 	passwordOff atomic.Bool
+	viewOnly    atomic.Bool
 }
 type authHashes struct {
 	current string
@@ -356,6 +357,13 @@ func authenticatedLANBearer(r *http.Request) bool {
 	return authenticated
 }
 
+func viewOnlyAllows(r *http.Request) bool {
+	if _, upgrade := r.Header["Upgrade"]; upgrade {
+		return r.URL.Path == lanTunnelPath || r.URL.Path == terminalMuxPath
+	}
+	return r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+}
+
 func authMiddleware(state *authState, lock *lockout, connected *mobileConnectReporter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -390,7 +398,26 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 					connected.report(remoteSrc)
 					maybeSetPreviewAuthCookie(w, r, tok)
 				}
+				accepted := credential
+				if state.viewOnly.Load() && credential.Kind != requestscope.CredentialAgent && credential.Kind != requestscope.CredentialPairingCode {
+					if !viewOnlyAllows(r) {
+						envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "VIEW_ONLY",
+							"this computer gives your devices view only access; change it in its Settings to send, start or stop anything", nil)
+						return
+					}
+					credential.ViewOnly = true
+				}
 				ctx := requestscope.WithCredential(r.Context(), credential)
+				// A stream outlives this check, and the connection it rides on can be
+				// recorded under a later request's credential, so it asks again by
+				// its own token whether a retired password, account token, device or
+				// agent token is still accepted. It compares what authenticate returned:
+				// the view only mark is added after, and changing it closes the connection.
+				pairing := isDevicePairing(r)
+				ctx = requestscope.WithCredentialCheck(ctx, func() bool {
+					again, ok, _ := state.authenticate(tok, pairing)
+					return ok && again == accepted
+				})
 				if bearerToken(r) != "" {
 					ctx = context.WithValue(ctx, lanBearerContextKey{}, true)
 				} else {

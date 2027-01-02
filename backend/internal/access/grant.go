@@ -122,3 +122,9 @@ func CallerFrom(ctx context.Context) Caller {
 	}
 	return Caller{Kind: CallerUser}
 }
+
+// SeesProject reports whether the caller's grant reaches a project, so what one session says cannot name another's.
+func SeesProject(ctx context.Context, project string) bool {
+	grant := CallerFrom(ctx).Grant
+	return grant == nil || len(grant.Projects) == 0 || slices.Contains(grant.Projects, project)
+}

@@ -12,6 +12,18 @@ import (
 // worktrees. An agent stopped mid-turn is recorded so the next launch resumes
 // it (see ResumeAfterQuit).
 func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
+	return m.stopAgentsForQuit(ctx, nil)
+}
+
+// StopOrchestratorsForQuit is StopAgentsForQuit restricted to orchestrator
+// sessions, used by forced daemon stop after workers have been torn down.
+func (m *Manager) StopOrchestratorsForQuit(ctx context.Context) error {
+	return m.stopAgentsForQuit(ctx, func(rec domain.SessionRecord) bool {
+		return rec.Kind == domain.KindOrchestrator
+	})
+}
+
+func (m *Manager) stopAgentsForQuit(ctx context.Context, keep func(domain.SessionRecord) bool) error {
 	records, err := m.store.ListAllSessions(ctx)
 	if err != nil {
 		return errors.Errorf("stop agents for quit: %w", err)
@@ -20,6 +32,9 @@ func (m *Manager) StopAgentsForQuit(ctx context.Context) error {
 	var workers sync.WaitGroup
 	for _, rec := range records {
 		if rec.IsTerminated || rec.IsTaskPreparation {
+			continue
+		}
+		if keep != nil && !keep(rec) {
 			continue
 		}
 		workers.Go(func() {

@@ -28,7 +28,7 @@ graph TD
 
 | Package | Owns | Keep out |
 | --- | --- | --- |
-| `pkg/*` | Go API imported by other modules: status contract, agent runtime mechanics, credentials, rendering | Anything that needs `internal/` |
+| `pkg/*` | Go API imported by other modules: status contract, agent runtime mechanics, credentials, rendering, provider drivers | Product workflows, storage implementations and host authorization |
 | `internal/domain` | IDs, enums, durable fact records, status vocabulary | HTTP DTOs, CLI output, sqlc rows, provider payloads |
 | `internal/ports` | Interfaces that core code consumes and adapters implement, with their config structs | Resource read models, one-off internal interfaces |
 | `internal/service/*` | One package per product resource: use cases, validation, user-facing errors, read models, derived display status | Routing and status codes, process control, raw sqlc rows |
@@ -58,6 +58,7 @@ the CLI, SQLite, every SCM provider and every agent.
 - Services reach external systems through `ports`, not through a concrete adapter.
 - Controllers call a service. They do not open stores or adapters.
 - Only `daemon` constructs production adapters and hands them out.
+- Shared provider packages may reuse internal adapters and port types behind public aliases; an external host must not need an `internal/` import.
 
 Existing code breaks some of these: several services import adapters directly or
 return `httpd/apierr` errors, a few controllers use `session_manager` or a SQLite
@@ -78,7 +79,8 @@ Do not copy those imports into new code.
 1. Put the behavior in a `service/*` package.
 2. Add the controller method in `internal/httpd/controllers/`, with its shapes in `dto.go`, and mount it in the controller's `Register` method. Wire a new controller into `internal/httpd/api.go`. `Register` runs under the REST request timeout, so mount a long-lived stream (SSE) from a separate method outside that group, as `NotificationsController.RegisterStream` does.
 3. Add the operation to `internal/httpd/apispec/specgen/build.go`.
-4. From the repo root, run `npm run api`, then `cd backend && go test ./internal/httpd/...`.
+4. If agent tokens should be able to call it, add it to the action catalog in `internal/access/catalog.go`, with its level and where its project comes from. The daemon refuses a token on any route that is not there ([cli/README.md](cli/README.md#adding-new-commands)).
+5. From the repo root, run `npm run api`, then `cd backend && go test ./internal/access/ ./internal/httpd/...`.
 
 **A product resource**
 

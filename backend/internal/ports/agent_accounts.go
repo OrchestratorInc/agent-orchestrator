@@ -17,6 +17,7 @@ var (
 	ErrAgentAccountLoginUnknown     = errors.New("agent account sign-in not found")
 	ErrAgentAccountDeviceFixed      = errors.New("the computer's own login cannot be removed here")
 	ErrAgentAccountUnchanged        = errors.New("the session already uses this account")
+	ErrAgentAccountAgentRunning     = errors.New("the session already runs this account's agent")
 	ErrAgentAccountChanged          = errors.New("the session's account changed since this turn")
 	ErrAgentAccountUnshared         = errors.New("the account's folder cannot link to this computer's history")
 	ErrAgentAccountInUse            = errors.New("an agent that uses the account could not be stopped")
@@ -24,6 +25,9 @@ var (
 	ErrAgentAccountColorInvalid     = errors.New("the account color is not in the palette")
 	ErrAgentAccountColorTaken       = errors.New("another account of the provider already uses that color")
 )
+
+// ErrAgentAccountLimitsUnverified marks a conflicting usage report for an unchanged login.
+var ErrAgentAccountLimitsUnverified = errors.Errorf("usage does not match the saved login: %w", ErrAgentAccountChanged)
 
 // ErrAgentAccountImportPinned refuses a move of an imported conversation whose
 // agent resumes in the import's own folder, which names the login it runs on.
@@ -47,6 +51,13 @@ var (
 // ErrAgentAccountNeedsDeveloperMode joins ErrAgentAccountUnshared when Windows
 // refused the link because its Developer Mode is off.
 var ErrAgentAccountNeedsDeveloperMode = errors.New("the account's links need Windows Developer Mode")
+
+// Errors a limits read reports by problem kind.
+var (
+	ErrAgentAccountSignInExpired = errors.New("the saved sign-in has expired")
+	ErrAgentAccountNoAccess      = errors.New("the account does not report plan limits")
+	ErrAgentAccountCLIOutdated   = errors.New("the installed CLI is too old to report plan limits")
+)
 
 // AgentAccountProviderCLI reads and prepares one provider's CLI config
 // folders. home is empty for the computer's own folder. Implementations ask the

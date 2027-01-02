@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -243,7 +244,7 @@ func detectWorkspaceChildren(ctx context.Context, parent string, projectID domai
 			out.records = append(out.records, needsInit)
 			continue
 		}
-		if err := validateWorkspaceChild(ctx, child); err != nil {
+		if err := validateWorkspaceChild(ctx, child, false); err != nil {
 			var apiErr *apierr.Error
 			if errors.As(err, &apiErr) && (apiErr.Code == "WORKSPACE_CHILD_ORIGIN_REQUIRED" || apiErr.Code == "WORKSPACE_CHILD_UNBORN" || apiErr.Code == "WORKSPACE_CHILD_IS_WORKTREE") {
 				out.records = append(out.records, needsInit)
@@ -268,7 +269,7 @@ func detectWorkspaceChildren(ctx context.Context, parent string, projectID domai
 	return out, nil
 }
 
-func validateWorkspaceChild(ctx context.Context, child string) error {
+func validateWorkspaceChild(ctx context.Context, child string, allowEmptyClone bool) error {
 	gitPath := filepath.Join(child, ".git")
 	info, err := os.Lstat(gitPath)
 	if err != nil {
@@ -285,11 +286,13 @@ func validateWorkspaceChild(ctx context.Context, child string) error {
 	} else if strings.TrimSpace(out) == "true" {
 		return apierr.Invalid("WORKSPACE_CHILD_BARE", "Workspace child repositories must not be bare repositories", map[string]any{"path": child})
 	}
-	if _, err := gitOutput(ctx, child, "rev-parse", "--verify", "HEAD"); err != nil {
-		return apierr.Invalid("WORKSPACE_CHILD_UNBORN", "Workspace child repositories must have at least one commit", map[string]any{
-			"path":         child,
-			"suggestedFix": "Run `git init -b main`, add the initial files, and create the first commit before registering the workspace.",
-		})
+	if !repoHasCommit(ctx, child) {
+		if !allowEmptyClone {
+			return apierr.Invalid("WORKSPACE_CHILD_UNBORN", "Workspace child repositories must have at least one commit", map[string]any{"path": child})
+		}
+		if err := gitdefault.New("git", nil).CheckUnbornClone(ctx, child); err != nil {
+			return apierr.Invalid("WORKSPACE_CHILD_UNBORN", err.Error(), map[string]any{"path": child})
+		}
 	}
 	if origin := resolveGitOriginURL(child); origin == "" {
 		return apierr.Invalid("WORKSPACE_CHILD_ORIGIN_REQUIRED", "Workspace child repositories must have an origin remote configured", map[string]any{
@@ -317,7 +320,7 @@ func adoptWorkspaceParent(ctx context.Context, parent string, ignores []string) 
 		if err := guardNoGitlinks(ctx, parent); err != nil {
 			return err
 		}
-		if _, err := gitOutput(ctx, parent, "commit", "-m", "chore: configure Orchestrator workspace ignores", "--", ".gitignore"); err != nil {
+		if _, err := gitOutput(ctx, parent, commitArgs(ctx, parent, gitOutput, "-m", workspaceIgnoresCommitMessage, "--", ".gitignore")...); err != nil {
 			return apierr.Invalid("WORKSPACE_PARENT_COMMIT_FAILED", "Failed to commit workspace parent .gitignore", map[string]any{"error": err.Error()})
 		}
 	}
@@ -344,6 +347,19 @@ func initWorkspaceParent(ctx context.Context, parent string, ignores []string) e
 }
 
 type workspaceGitRunner func(context.Context, string, ...string) (string, error)
+
+var fallbackCommitIdentity = []string{"-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com"}
+
+// commitArgs uses the fallback identity only when git has none of its own.
+func commitArgs(ctx context.Context, dir string, runGit workspaceGitRunner, args ...string) []string {
+	commit := append([]string{"commit"}, args...)
+	for _, ident := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+		if _, err := runGit(ctx, dir, "var", ident); err != nil {
+			return slices.Concat(fallbackCommitIdentity, commit)
+		}
+	}
+	return commit
+}
 
 func initWorkspaceParentWithGit(ctx context.Context, parent string, ignores []string, runGit workspaceGitRunner) (retErr error) {
 	// Snapshot the original .gitignore so we can restore it on failure.
@@ -383,7 +399,7 @@ func initWorkspaceParentWithGit(ctx context.Context, parent string, ignores []st
 	if err := guardNoGitlinks(ctx, parent); err != nil {
 		return err
 	}
-	if _, err := runGit(ctx, parent, "commit", "-m", "chore: initialize AO workspace root"); err != nil {
+	if _, err := runGit(ctx, parent, commitArgs(ctx, parent, runGit, "-m", "chore: initialize AO workspace root")...); err != nil {
 		return apierr.Invalid("WORKSPACE_PARENT_COMMIT_FAILED", "Failed to create workspace parent initial commit", map[string]any{"error": err.Error()})
 	}
 	return nil
@@ -434,7 +450,7 @@ func resolveWorkspaceChildDefaultBranch(ctx context.Context, child string) strin
 	if out, err := gitOutput(ctx, child, "config", "--local", "--get", gitdefault.ManagedDefaultConfigKey); err == nil {
 		return strings.TrimSpace(out)
 	}
-	return ""
+	return gitdefault.New("git", nil).UnbornCloneBranch(ctx, child)
 }
 
 func guardNoGitlinks(ctx context.Context, repo string) error {
@@ -481,7 +497,7 @@ func workspaceReposFromRecords(parent string, records []domain.WorkspaceRepoReco
 		repo := WorkspaceRepo{
 			Name:         rec.Name,
 			RelativePath: rec.RelativePath,
-			Repo:         rec.RepoOriginURL,
+			Repo:         domain.CloneURL(rec.RepoOriginURL),
 			GitStatus:    string(rec.GitStatus),
 			SourcePath:   rec.SourcePath,
 			Origin:       string(rec.Origin.WithDefault()),

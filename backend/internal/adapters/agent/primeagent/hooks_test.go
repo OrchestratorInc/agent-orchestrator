@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +46,8 @@ func TestGetAgentHooksInstallsManagedExtensionIdempotently(t *testing.T) {
 	if err := os.Chtimes(path, oldTime, oldTime); err != nil {
 		t.Fatal(err)
 	}
+	before := fileChangeTime(t, path)
+	time.Sleep(20 * time.Millisecond)
 	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +58,37 @@ func TestGetAgentHooksInstallsManagedExtensionIdempotently(t *testing.T) {
 	if !info.ModTime().Equal(oldTime) {
 		t.Fatalf("identical reinstall rewrote extension: modtime = %v, want %v", info.ModTime(), oldTime)
 	}
+	if after := fileChangeTime(t, path); after != before {
+		t.Fatalf("identical reinstall touched extension metadata: ctime = %s, want %s", after, before)
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if info, err = os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("widened extension mode was not repaired: %v, %v", info, err)
+	}
+}
+
+func fileChangeTime(t *testing.T, path string) string {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat := reflect.Indirect(reflect.ValueOf(info.Sys()))
+	for _, name := range []string{"Ctim", "Ctimespec"} {
+		if field := stat.FieldByName(name); field.IsValid() {
+			return fmt.Sprint(field.Interface())
+		}
+	}
+	return ""
 }
 
 func TestGetAgentHooksReplacesStaleManagedPath(t *testing.T) {

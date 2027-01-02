@@ -14,4 +14,6 @@ func ClearSession() {
 	for _, name := range sessionenv.SessionVars {
 		_ = os.Unsetenv(name)
 	}
+	// Set in Claude sessions; import tests would scan the developer's own history.
+	_ = os.Unsetenv("CLAUDE_CONFIG_DIR")
 }

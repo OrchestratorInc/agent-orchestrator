@@ -1,4 +1,5 @@
 import { isWebLink } from "../../lib/external-link-policy";
+import { isAoLink } from "../../lib/session-links";
 
 export type ComposerLinkSegment = {
 	text: string;
@@ -8,11 +9,11 @@ export type ComposerLinkSegment = {
 };
 
 /**
- * Candidate http(s) URLs in inline text. Delimiters and trailing sentence
+ * Candidate http(s) URLs and in-app `ao://` links in inline text. Delimiters and trailing sentence
  * punctuation are trimmed afterward so `(https://example.com).` yields
  * `https://example.com` while balanced parens like Wikipedia URLs stay intact.
  */
-const RAW_WEB_URL = /https?:\/\/[^\s<>"'`]+/gi;
+const RAW_URL = /(?:https?|ao):\/\/[^\s<>"'`]+/gi;
 
 /** Characters that may immediately precede a standalone URL. */
 const ALLOWED_BEFORE = /^[\s([{<"'“‘«‹]$/;
@@ -87,7 +88,7 @@ export function precedesComposerUrlInvalidly(text: string): boolean {
 
 /** Fast pre-check before running the full splitter. */
 export function mayContainComposerUrl(text: string): boolean {
-	return /https?:\/\//i.test(text);
+	return /(?:https?|ao):\/\//i.test(text);
 }
 
 /**
@@ -159,7 +160,7 @@ export function codeRangesInText(text: string): Array<readonly [number, number]>
 }
 
 /**
- * Splits single- or multi-line text into plain text and standalone web-link
+ * Splits single- or multi-line text into plain text and standalone link
  * segments, skipping fenced code blocks, inline backtick code spans (including
  * multi-line spans), and markdown `[label](url)` link targets.
  * Pass `precomputedCodeRanges` when splitting a substring of a larger document
@@ -176,14 +177,14 @@ export function splitComposerLinks(
 	const segments: ComposerLinkSegment[] = [];
 	let cursor = 0;
 
-	for (const match of text.matchAll(RAW_WEB_URL)) {
+	for (const match of text.matchAll(RAW_URL)) {
 		const start = match.index;
 		const before = start > 0 ? text.slice(0, start) : "";
 		if (before && precedesComposerUrlInvalidly(before)) continue;
 		if (codeRanges.some(([from, to]) => start >= from && start < to)) continue;
 
 		const trimmed = trimUrlCandidate(match[0]);
-		if (!trimmed || !isComposerWebUrl(trimmed)) continue;
+		if (!trimmed || !(isComposerWebUrl(trimmed) || isAoLink(trimmed))) continue;
 
 		const end = start + trimmed.length;
 		if (codeRanges.some(([from, to]) => start < to && end > from)) continue;

@@ -1103,6 +1103,59 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).getByRole("button", { name: "Login" })).toBeEnabled();
 	}, 10000);
 
+	it.each([true, false])("asks before connecting Perplexity and closes the terminal only once connected: %s", async (connects) => {
+		const perplexity = agentReadiness("perplexity", "Perplexity");
+		const withDevice = (code?: string, freshness = "fresh") => ({ ...perplexity, authentication: { ...perplexity.authentication, freshness, diagnostics: code ? [{ code, method: "perplexity device status", reason: "", checkedAt: "2026-12-26T00:00:00Z" }] : [] } });
+		const readiness = { agents: [...readyCatalog().agents, withDevice("perplexity_not_connected")] } as unknown as ReturnType<typeof readyCatalog>;
+		mockInstalledOperations(undefined, readiness);
+		const get = vi.mocked(apiClient.GET).getMockImplementation()!;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "perplexity", action: "login", launchMode: "terminal", available: true, connectCommand: "perplexity connect" }] } } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [{ agentId: "perplexity", available: true, automatic: true, method: "homebrew", documentationUrl: "", methods: [{ id: "homebrew", label: "Homebrew", available: true, recommended: true, updateAvailable: true }] }] } } as never;
+			if (path === "/api/v1/agents/{agent}/update-advisory") return { data: { agentId: "perplexity", status: "behind_latest", currentVersion: "1.2.3", latestVersion: "1.3.0", maintenanceMethod: "homebrew", checkedAt: "2026-12-26T00:00:00Z" } } as never;
+			return (get as (path: string, options: unknown) => Promise<never>)(path, options);
+		});
+		let checks = 0;
+		const post = vi.mocked(apiClient.POST).getMockImplementation()!;
+		vi.mocked(apiClient.POST).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/{agent}/connect") return { data: { agentId: "perplexity", action: "connect", terminal: { handleId: "connect-perplexity", title: "perplexity connect", createdAt: "2026-12-26T00:00:00Z", workingDir: "/tmp" } } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				checks += 1;
+				return { data: { agent: { id: "perplexity", authStatus: "authorized" } } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure" && checks > 0) {
+				return { data: { agents: [checks === 1 ? withDevice() : withDevice("perplexity_connected", connects && checks > 2 ? "fresh" : "stale")] } } as never;
+			}
+			return (post as (path: string, options: unknown) => Promise<never>)(path, options);
+		});
+		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: {} } as never);
+		renderSection();
+		const page = await findAgentRow("perplexity");
+		expect(within(page).queryByRole("button", { name: "Log in again" })).toBeNull();
+		await userEvent.click(within(page).getByRole("button", { name: "Connect" }));
+		const dialog = screen.getByRole("dialog", { name: "Connect this computer to Perplexity?" });
+		expect(dialog).toHaveTextContent("run commands and read or change files on this computer");
+		expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/connect", expect.anything());
+		await userEvent.click(within(dialog).getByRole("button", { name: "Connect" }));
+		await userEvent.click(await within(page).findByRole("button", { name: "Complete login terminal" }));
+		// A check without a device state, then a stale one, are no proof of a connection.
+		if (connects) {
+			await waitFor(() => expect(within(page).queryByTestId("harness-auth-terminal")).toBeNull(), { timeout: 8000 });
+			expect(checks).toBe(3);
+			expect(apiClient.DELETE).toHaveBeenCalledTimes(1);
+			expect(within(page).queryByRole("button", { name: "Connect" })).toBeNull();
+			return;
+		}
+		expect(await within(page).findByText("The connection could not be confirmed. Check the terminal output below.", {}, { timeout: 12000 })).toBeInTheDocument();
+		expect(within(page).getByTestId("harness-auth-terminal")).toBeInTheDocument();
+		expect(apiClient.DELETE).not.toHaveBeenCalled();
+		await userEvent.click(within(page).getByRole("button", { name: "Update" }));
+		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything()));
+		await userEvent.click(within(page).getByRole("button", { name: "Close settings" }));
+		await waitFor(() => expect(within(page).queryByTestId("harness-auth-terminal")).toBeNull());
+	}, 15000);
+
 	it("hides logout when the harness has no native logout command", async () => {
 		mockInstalledOperations("npm");
 		renderSection();
@@ -2523,36 +2576,39 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(within(row).queryByTestId("inline-terminal-body")).not.toBeInTheDocument());
 	});
 
-	it("completes MiMo Code login when the key is configured locally", async () => {
-		const initial = { agents: [agentReadiness("mimo-code", "MiMo Code", { authentication: "unauthorized" })] };
-		const configured = { agents: [agentReadiness("mimo-code", "MiMo Code", { authentication: "configured" })] };
+	it.each([
+		["mimo-code", "MiMo Code", "auth-mimo"],
+		["freebuff", "Freebuff", "auth-freebuff"],
+	])("completes %s login when credentials are configured locally", async (agentId, label, handleId) => {
+		const initial = { agents: [agentReadiness(agentId, label, { authentication: "unauthorized" })] };
+		const configured = { agents: [agentReadiness(agentId, label, { authentication: "configured" })] };
 		let probed = false;
 		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
 			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
-			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "mimo-code", action: "login", launchMode: "terminal", available: true }] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId, action: "login", launchMode: "terminal", available: true }] } } as never;
 			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
 			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
 			return { data: undefined } as never;
 		});
 		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
 			if (path === "/api/v1/agents/{agent}/auth") return { data: {
-				agentId: "mimo-code", action: "login", terminal: { handleId: "auth-mimo", projectId: null, sessionId: null, workingDir: "/tmp", title: "MiMo Code login", createdAt: "2026-09-29T00:00:00Z" },
+				agentId, action: "login", terminal: { handleId, projectId: null, sessionId: null, workingDir: "/tmp", title: `${label} login`, createdAt: "2026-09-29T00:00:00Z" },
 			} } as never;
 			if (path === "/api/v1/agents/{agent}/probe") {
 				probed = true;
-				return { data: { agent: { id: "mimo-code", authStatus: "configured" }, installed: true } } as never;
+				return { data: { agent: { id: agentId, authStatus: "configured" }, installed: true } } as never;
 			}
 			if (path === "/api/v1/agents/readiness/ensure") return { data: probed ? configured : initial } as never;
 			return { data: undefined } as never;
 		});
 		const close = vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined } as never);
 		renderSection();
-		const row = await findAgentRow("mimo-code");
+		const row = await findAgentRow(agentId);
 		await userEvent.click(await within(row).findByRole("button", { name: "Login" }));
 		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
 
 		await waitFor(() => expect(close).toHaveBeenCalledWith("/api/v1/shell-terminals/{handleId}", {
-			params: { path: { handleId: "auth-mimo" } },
+			params: { path: { handleId } },
 		}));
 		expect(await within(row).findByText("Installed")).toBeInTheDocument();
 		expect(within(row).queryByText("Configured")).toBeNull();
@@ -2603,6 +2659,266 @@ describe("HarnessSettingsSection", () => {
 			await waitFor(() => expect(within(row).queryByTestId("inline-terminal-body")).not.toBeInTheDocument());
 		}, 15_000);
 	}
+
+	it("surfaces an active COMMAND_CODE_API_KEY override after terminal login and verifies once cleared", async () => {
+		const initial = { agents: [agentReadiness("command-code", "Command Code", { authentication: "configured" })] };
+		initial.agents[0].authentication.account = { sourceKind: "environment", source: "COMMAND_CODE_API_KEY", method: "api_key" };
+		const authorized = { agents: [agentReadiness("command-code", "Command Code", { authentication: "authorized" })] };
+		let keyCleared = false;
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: keyCleared ? authorized : initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
+				{ agentId: "command-code", action: "login", launchMode: "terminal", available: true, methods: [
+					{ id: "env_COMMAND_CODE_API_KEY", label: "Command Code API key", secret: true },
+					{ id: "native", label: "Native sign-in", secret: false },
+				] },
+			] } } as never;
+			if (path === "/api/v1/agents/provider-keys") {
+				return {
+					data: {
+						keys: [{
+							name: "COMMAND_CODE_API_KEY",
+							label: "Command Code API key",
+							configured: !keyCleared,
+							revision: keyCleared ? undefined : "rev-cc-1",
+							device: false,
+							deviceAvailable: true,
+							checkable: false,
+							agents: ["command-code"],
+						}],
+					},
+				} as never;
+			}
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") return { data: {
+				agentId: "command-code", action: "login", terminal: { handleId: "auth-cc", projectId: null, sessionId: null, workingDir: "/tmp", title: "Command Code login", createdAt: "2026-10-11T00:00:00Z" },
+			} } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				return { data: { agent: { id: "command-code", authStatus: keyCleared ? "authorized" : "configured" }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure") return { data: keyCleared ? authorized : initial } as never;
+			return { data: undefined } as never;
+		});
+		const del = vi.spyOn(apiClient, "DELETE").mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/provider-keys/{name}") {
+				keyCleared = true;
+				return { data: {
+					name: "COMMAND_CODE_API_KEY", label: "Command Code API key", configured: false,
+					device: false, deviceAvailable: true, checkable: false, agents: ["command-code"],
+				} } as never;
+			}
+			return { data: undefined } as never;
+		});
+		renderSection();
+		const row = await findAgentRow("command-code");
+		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
+
+		expect(await within(row).findByText("COMMAND_CODE_API_KEY is still set and overrides the stored login. Clear it to verify the account login.", {}, { timeout: 8_000 })).toBeInTheDocument();
+		await userEvent.click(within(row).getByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" }));
+
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", {
+			params: { path: { name: "COMMAND_CODE_API_KEY" }, query: { revision: "rev-cc-1" } },
+		}));
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/shell-terminals/{handleId}", {
+			params: { path: { handleId: "auth-cc" } },
+		}));
+		await waitFor(() => expect(within(row).queryByTestId("harness-auth-terminal")).not.toBeInTheDocument());
+	}, 15_000);
+
+	const mockCommandCodeOverride = ({
+		agents,
+		withdrawFailed = false,
+		account = { sourceKind: "environment", source: "COMMAND_CODE_API_KEY", method: "api_key" },
+	}: {
+		agents: string[];
+		withdrawFailed?: boolean;
+		account?: AgentReadiness["agents"][number]["authentication"]["account"];
+	}) => {
+		const initial = { agents: [agentReadiness("command-code", "Command Code", { authentication: "configured" })] };
+		initial.agents[0].authentication.account = account;
+		const authorized = { agents: [agentReadiness("command-code", "Command Code", { authentication: "authorized" })] };
+		let keyCleared = false;
+		const key = () => ({
+			name: "COMMAND_CODE_API_KEY", label: "Command Code API key", configured: !keyCleared,
+			revision: keyCleared ? undefined : "rev-cc-1",
+			device: !keyCleared, deviceAvailable: true, checkable: false, agents,
+		});
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: keyCleared ? authorized : initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
+				{ agentId: "command-code", action: "login", launchMode: "terminal", available: true, methods: [
+					{ id: "env_COMMAND_CODE_API_KEY", label: "Command Code API key", secret: true },
+					{ id: "native", label: "Native sign-in", secret: false },
+				] },
+			] } } as never;
+			if (path === "/api/v1/agents/provider-keys") return { data: { keys: [key()] } } as never;
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") return { data: {
+				agentId: "command-code", action: "login", terminal: { handleId: "auth-cc", projectId: null, sessionId: null, workingDir: "/tmp", title: "Command Code login", createdAt: "2026-10-11T00:00:00Z" },
+			} } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				return { data: { agent: { id: "command-code", authStatus: keyCleared ? "authorized" : "configured" }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure") return { data: keyCleared ? authorized : initial } as never;
+			return { data: undefined } as never;
+		});
+		return vi.spyOn(apiClient, "DELETE").mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/provider-keys/{name}") {
+				keyCleared = true;
+				return { data: { ...key(), withdrawFailed } } as never;
+			}
+			return { data: undefined } as never;
+		});
+	};
+
+	const completeCommandCodeTerminalLogin = async () => {
+		renderSection();
+		const row = await findAgentRow("command-code");
+		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
+		return row;
+	};
+
+	it("never offers to clear a provider key other harnesses share", async () => {
+		const del = mockCommandCodeOverride({ agents: ["codex", "command-code"] });
+		const row = await completeCommandCodeTerminalLogin();
+
+		await waitFor(() => expect(within(within(row).getByTestId("harness-auth-terminal")).getByText("Login status unavailable")).toBeInTheDocument(), { timeout: 8_000 });
+		expect(within(row).queryByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" })).not.toBeInTheDocument();
+		expect(del).not.toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", expect.anything());
+	}, 15_000);
+
+	it("does not offer to clear an exclusive saved key when the probe lacks environment evidence", async () => {
+		const initial = { agents: [agentReadiness("stakpak", "Stakpak", { authentication: "configured" })] };
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
+				{ agentId: "stakpak", action: "login", launchMode: "terminal", available: true, methods: [
+					{ id: "env_STAKPAK_API_KEY", label: "Stakpak API key", secret: true },
+					{ id: "native", label: "Native sign-in", secret: false },
+				] },
+			] } } as never;
+			if (path === "/api/v1/agents/provider-keys") {
+				return { data: { keys: [{
+					name: "STAKPAK_API_KEY", label: "Stakpak API key", configured: true, revision: "rev-sp-1",
+					device: false, deviceAvailable: true, checkable: false, agents: ["stakpak"],
+				}] } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") return { data: {
+				agentId: "stakpak", action: "login", terminal: { handleId: "auth-sp", projectId: null, sessionId: null, workingDir: "/tmp", title: "Stakpak login", createdAt: "2026-10-11T00:00:00Z" },
+			} } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				return { data: { agent: { id: "stakpak", authStatus: "configured" }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure") return { data: initial } as never;
+			return { data: undefined } as never;
+		});
+		const del = vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined } as never);
+
+		renderSection();
+		const row = await findAgentRow("stakpak");
+		await userEvent.click(await within(row).findByRole("button", { name: "Log in again" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Open terminal login" }));
+		await userEvent.click(await within(row).findByRole("button", { name: "Complete login terminal" }));
+
+		await waitFor(() => expect(within(within(row).getByTestId("harness-auth-terminal")).getByText("Login status unavailable")).toBeInTheDocument(), { timeout: 8_000 });
+		expect(within(row).queryByRole("button", { name: "Clear STAKPAK_API_KEY and recheck" })).not.toBeInTheDocument();
+		expect(del).not.toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", expect.anything());
+	}, 15_000);
+
+	it("refreshes the override prompt when the saved key revision changes before clearing", async () => {
+		const initial = { agents: [agentReadiness("command-code", "Command Code", { authentication: "configured" })] };
+		initial.agents[0].authentication.account = { sourceKind: "environment", source: "COMMAND_CODE_API_KEY", method: "api_key" };
+		const authorized = { agents: [agentReadiness("command-code", "Command Code", { authentication: "authorized" })] };
+		let currentRevision: string | undefined = "rev-1";
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: currentRevision ? initial : authorized } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
+				{ agentId: "command-code", action: "login", launchMode: "terminal", available: true, methods: [
+					{ id: "env_COMMAND_CODE_API_KEY", label: "Command Code API key", secret: true },
+					{ id: "native", label: "Native sign-in", secret: false },
+				] },
+			] } } as never;
+			if (path === "/api/v1/agents/provider-keys") {
+				return { data: { keys: [{
+					name: "COMMAND_CODE_API_KEY", label: "Command Code API key", configured: Boolean(currentRevision),
+					revision: currentRevision, device: false, deviceAvailable: true, checkable: false, agents: ["command-code"],
+				}] } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") return { data: {
+				agentId: "command-code", action: "login", terminal: { handleId: "auth-cc", projectId: null, sessionId: null, workingDir: "/tmp", title: "Command Code login", createdAt: "2026-10-11T00:00:00Z" },
+			} } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				return { data: { agent: { id: "command-code", authStatus: currentRevision ? "configured" : "authorized" }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure") return { data: currentRevision ? initial : authorized } as never;
+			return { data: undefined } as never;
+		});
+		const del = vi.spyOn(apiClient, "DELETE").mockImplementation(async (path, init) => {
+			if (path === "/api/v1/agents/provider-keys/{name}") {
+				const revision = (init as { params?: { query?: { revision?: string } } } | undefined)?.params?.query?.revision;
+				if (revision !== currentRevision) {
+					return { error: { code: "PROVIDER_KEY_CHANGED", message: "This provider key changed before it could be removed. Review the updated key and try again." } } as never;
+				}
+				currentRevision = undefined;
+				return { data: {
+					name: "COMMAND_CODE_API_KEY", label: "Command Code API key", configured: false,
+					device: false, deviceAvailable: true, checkable: false, agents: ["command-code"],
+				} } as never;
+			}
+			return { data: undefined } as never;
+		});
+
+		const row = await completeCommandCodeTerminalLogin();
+		const clearButton = await within(row).findByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" }, { timeout: 8_000 });
+		currentRevision = "rev-2";
+		await userEvent.click(clearButton);
+
+		expect(await within(row).findByText("This provider key changed before it could be removed. Review the updated key and try again.", {}, { timeout: 8_000 })).toBeInTheDocument();
+		expect(del).toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", {
+			params: { path: { name: "COMMAND_CODE_API_KEY" }, query: { revision: "rev-1" } },
+		});
+		expect(within(row).getByTestId("harness-auth-terminal")).toBeInTheDocument();
+
+		await userEvent.click(within(row).getByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" }));
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", {
+			params: { path: { name: "COMMAND_CODE_API_KEY" }, query: { revision: "rev-2" } },
+		}));
+		await waitFor(() => expect(within(row).queryByTestId("harness-auth-terminal")).not.toBeInTheDocument());
+	}, 15_000);
+
+	it("keeps the withdraw warning after clearing an override key verifies the login", async () => {
+		const del = mockCommandCodeOverride({ agents: ["command-code"], withdrawFailed: true });
+		const row = await completeCommandCodeTerminalLogin();
+
+		await userEvent.click(await within(row).findByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" }, { timeout: 8_000 }));
+		await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/shell-terminals/{handleId}", {
+			params: { path: { handleId: "auth-cc" } },
+		}));
+		await waitFor(() => expect(within(row).queryByTestId("harness-auth-terminal")).not.toBeInTheDocument());
+		expect(within(row).getByText("Removed, but apps outside AO can still see this key until you log out.")).toBeInTheDocument();
+	}, 15_000);
 
 	it("refreshes authentication when the user closes the login terminal", async () => {
 		const authorized = catalogWithInstalled("claude-code");
@@ -2860,6 +3176,147 @@ describe("HarnessSettingsSection", () => {
 			params: { path: { agent: "codex" } },
 			body: { method: "npm", operation: "install" },
 		}));
+	});
+
+	it.each(["upgrade", "patch", "manual patch", "failed patch"])("keeps the OpenCode %s on the selected machine and major", async (action) => {
+		const readiness = { agents: [
+			agentReadiness("opencode", "OpenCode", { installation: "installed", authentication: "authorized" }),
+			agentReadiness("opencode-v2", "OpenCode", { installation: "not_installed", authentication: "unknown" }),
+		] };
+		const installers = readiness.agents.map(({ id }) => ({
+			agentId: id, documentationUrl: `https://example.test/${id}`,
+			methods: [{ id: "npm", label: "npm", available: true, recommended: true, updateAvailable: action !== "manual patch" }],
+		}));
+		const job = {
+			target: action === "upgrade" ? "opencode-v2" : "opencode", method: "npm", startedAt: "2026-10-07T00:00:00Z",
+			...(action === "failed patch" ? { status: "failed", error: "Patch failed", output: "1.x output" } : { status: "installing" }),
+		};
+		const previous = action === "failed patch" ? [{ target: "opencode-v2", status: "failed", startedAt: "2026-10-06T00:00:00Z", error: "Upgrade failed" }] : [];
+		let started = false;
+		hostMocks.connected = ["remote-1"];
+		hostMocks.remoteGET.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/readiness") return { data: readiness };
+			if (path === "/api/v1/agents/installers") return { data: { agents: installers } };
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: started ? [...previous, job] : previous } };
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [] } };
+			if (path === "/api/v1/agents/{agent}/update-advisory") return { data: {
+				agentId: "opencode", status: "behind_latest", currentVersion: "1.19.5", latestVersion: "1.19.6", maintenanceMethod: "npm",
+			} };
+			return { data: undefined };
+		});
+		const install = "/api/v1/agents/{agent}/install";
+		hostMocks.remotePOST.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/{agent}/verify") return { data: job };
+			if (path !== install) return { data: readiness };
+			started = true;
+			return { data: job };
+		});
+		const openRemote = async () => {
+			const view = renderSection();
+			await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+			await userEvent.click(screen.getByRole("menuitem", { name: "remote-1" }));
+			await within(await findListRow("opencode")).findByRole("img", { name: "v2 available" });
+			expect(document.querySelector('button[data-agent="opencode-v2"]')).toBeNull();
+			return { page: within(await findAgentRow("opencode")), unmount: view.unmount };
+		};
+		try {
+			const { page, unmount } = await openRemote();
+			if (action === "manual patch") {
+				const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+				await userEvent.click(await page.findByRole("button", { name: "Update manually" }));
+				await userEvent.click(screen.getByRole("menuitem", { name: "Update manually" }));
+				expect(openExternal).toHaveBeenCalledWith("https://example.test/opencode");
+				expect(page.getByRole("button", { name: "Upgrade" })).toBeEnabled();
+				expect(started).toBe(false);
+				return;
+			}
+			const patch = await page.findByRole("button", { name: "Update to v1.19.6" });
+			expect(started).toBe(false);
+			if (action === "upgrade") {
+				await userEvent.click(page.getByRole("button", { name: "Upgrade" }));
+			} else {
+				await userEvent.click(patch);
+				await userEvent.click(screen.getByRole("menuitem", { name: "Update to v1.19.6" }));
+			}
+			await waitFor(() => expect(hostMocks.remotePOST).toHaveBeenCalledWith(install, {
+				params: { path: { agent: job.target } },
+				body: action === "upgrade" ? { method: "npm", operation: "install" } : { method: "npm", operation: "update", expectedVersion: "1.19.6" },
+			}));
+			expect(apiClient.POST).not.toHaveBeenCalledWith(install, expect.anything());
+			if (action === "failed patch") {
+				await page.findByText("Patch failed");
+				await userEvent.click(page.getByRole("button", { name: "Show diagnostics" }));
+				expect(page.getByText("1.x output")).toBeInTheDocument();
+				unmount();
+				const { page: reopened } = await openRemote();
+				await reopened.findByText("Patch failed");
+				await userEvent.click(reopened.getByRole("button", { name: "Verify again" }));
+				expect(hostMocks.remotePOST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "opencode" } } });
+				return;
+			}
+			expect(page.queryByRole("button", { name: "Upgrade" })).toBeNull();
+		} finally {
+			hostMocks.connected = [];
+			hostMocks.remoteGET.mockReset();
+			hostMocks.remotePOST.mockReset();
+		}
+	});
+
+	it.each(["login", "notice", "verification"])("handles OpenCode %s after an upgrade failure", async (action) => {
+		let confirmUpgrade = false;
+		const readiness = { agents: [
+			agentReadiness("opencode", "OpenCode", { installation: "installed", authentication: "unauthorized" }),
+			agentReadiness("opencode-v2", "OpenCode", { installation: "not_installed", authentication: "unknown" }),
+		] };
+		const upgrade = { target: "opencode-v2", method: "npm", status: "failed", error: "Upgrade failed", output: "Upgrade log" };
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: readiness } as never;
+			if (path === "/api/v1/agents/installers") return { data: { agents: [{ agentId: upgrade.target, methods: [{ id: "npm", label: "npm", available: true, recommended: true }] }] } } as never;
+			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [upgrade] } } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "opencode", action: "login", launchMode: "terminal", available: true }] } } as never;
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth") throw new Error("Login terminal failed");
+			if (path === "/api/v1/agents/{agent}/probe") {
+				if (!confirmUpgrade) throw new Error("Probe failed");
+				return { data: { agent: { id: upgrade.target }, installed: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure" && confirmUpgrade) {
+				return { data: { agents: [agentReadiness("opencode-v2", "OpenCode", { installation: "installed", authentication: "unknown" })] } } as never;
+			}
+			if (path === "/api/v1/agents/{agent}/verify") return { data: { ...upgrade, status: "succeeded", error: "" } } as never;
+			return { data: readiness } as never;
+		});
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+			<TooltipProvider><HarnessSettingsSection focusAgentId="opencode" showDiagnostics={action === "notice" ? { error: "Patch denied" } : undefined} /></TooltipProvider>
+		</QueryClientProvider>);
+		if (action === "notice") {
+			await screen.findByText("Patch denied");
+			await userEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }));
+			await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Patch denied")));
+			return;
+		}
+		await screen.findByText("Upgrade failed");
+		if (action === "login") {
+			await userEvent.click(screen.getByRole("button", { name: "Login" }));
+			await screen.findByText("Login terminal failed");
+			await userEvent.click(screen.getByRole("button", { name: "Show diagnostics" }));
+			expect(screen.getByText("Upgrade log")).toBeInTheDocument();
+			return;
+		}
+		await userEvent.click(screen.getByRole("button", { name: "Verify again" }));
+		await screen.findByText("Could not complete the check. Try again or copy diagnostics.");
+		expect(document.querySelector('div[data-agent="opencode"]')).toBeInTheDocument();
+		confirmUpgrade = true;
+		vi.mocked(apiClient.POST).mockClear();
+		await userEvent.click(screen.getByRole("button", { name: "Verify again" }));
+		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "opencode-v2" } } });
+		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
+		await waitFor(() => expect(document.querySelector('div[data-agent="opencode-v2"]')).toBeInTheDocument());
+		backToList();
+		expect(await findListRow("opencode-v2")).toBeInTheDocument();
+		expect(document.querySelector('button[data-agent="opencode"]')).toBeNull();
 	});
 
 	it("treats a separate OpenCode major as ordinarily not installed", async () => {

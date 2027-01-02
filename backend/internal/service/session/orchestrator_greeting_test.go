@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ func TestOrchestratorGreetingPromptUsesNameObjectiveAndQuestionTool(t *testing.T
 	project := domain.ProjectRecord{DisplayName: "orchestrator-3"}
 	project.Config.Identity = &domain.OrchestratorIdentity{Name: "QA Engineer", Objective: "Test every PR I open end to end.", SetUp: true}
 	got := orchestratorGreetingPrompt(project)
-	for _, want := range []string{"follow-up list", "Your name: QA Engineer", "Your objective: Test every PR I open end to end.", "ask-the-user question tool", "Do not start any work"} {
+	for _, want := range []string{"follow-up list", "Your name: QA Engineer", "Your objective: Test every PR I open end to end.", "If you cannot tell what the user wants", "ask-the-user question tool", "start on it at once"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("greeting prompt is missing %q:\n%s", want, got)
 		}
@@ -33,11 +34,12 @@ func TestOrchestratorGreetingPromptWithoutObjectiveAsksWhatToWorkToward(t *testi
 type greetingCommander struct {
 	*fakeCommander
 	notes chan [2]string
+	err   error
 }
 
 func (c *greetingCommander) SendWithClientMessageID(_ context.Context, _ domain.SessionID, text, id string) error {
 	c.notes <- [2]string{text, id}
-	return nil
+	return c.err
 }
 
 func TestOrchestratorGreetingEachChatStart(t *testing.T) {
@@ -69,7 +71,7 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 					t.Fatalf("missing %s in %s", want, note[0])
 				}
 			}
-			if strings.Contains(note[0], "ask what to do first") != (i == 0) || seen[note[1]] || !strings.HasPrefix(note[1], OrchestratorGreetingMessagePrefix) {
+			if strings.Contains(note[0], "start on it at once") != (i == 0) || seen[note[1]] || !strings.HasPrefix(note[1], OrchestratorGreetingMessagePrefix) {
 				t.Fatalf("unexpected greeting: %v", note)
 			}
 			seen[note[1]] = true
@@ -83,6 +85,93 @@ func TestOrchestratorGreetingEachChatStart(t *testing.T) {
 	case <-c.notes:
 		t.Fatal("paused bot greeted")
 	case <-time.After(30 * time.Millisecond):
+	}
+}
+
+type reviewTellerStore struct {
+	*fakeStore
+	told chan string
+}
+
+func (s *reviewTellerStore) ObjectiveReviewTold(_ context.Context, _, objective string, _ time.Time) error {
+	s.told <- objective
+	return nil
+}
+
+func TestAGreetingCoversAChangedObjectiveAndAReturnLeavesItToTheNote(t *testing.T) {
+	st := &reviewTellerStore{fakeStore: newFakeStore(), told: make(chan string, 4)}
+	project := domain.ProjectRecord{ID: "qa"}
+	project.Config.Identity = &domain.OrchestratorIdentity{SetUp: true, Objective: "Test my PRs", ObjectiveReview: &domain.ObjectiveReview{At: time.Now()}}
+	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+	svc := &Service{store: st, manager: c}
+	svc.SetOrchestratorMode(func(context.Context) domain.OrchestratorMode { return domain.OrchestratorModeV2 })
+	ready := 0
+	svc.OnObjectiveReviewReady(func() { ready++ })
+	sess := domain.Session{SessionRecord: domain.SessionRecord{ID: "qa-1", ProjectID: "qa", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
+
+	svc.greetOrchestrator(t.Context(), project, sess, false)
+	select {
+	case note := <-c.notes:
+		t.Fatalf("a summary came besides the note about the objective: %v", note)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if ready != 1 || len(st.told) != 0 {
+		t.Fatalf("on a return: looked %d times, told %d; want the change left to the note", ready, len(st.told))
+	}
+
+	c.err = errors.New("the chat did not start")
+	svc.greetOrchestrator(t.Context(), project, sess, true)
+	<-c.notes
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		if _, greeting := svc.greeting.Load("qa"); !greeting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the failed greeting still counts as on its way")
+		}
+	}
+	if len(st.told) != 0 {
+		t.Fatal("a greeting that never arrived counts as told")
+	}
+
+	c.err = nil
+	svc.greetOrchestrator(t.Context(), project, sess, true)
+	select {
+	case note := <-c.notes:
+		if !strings.Contains(note[0], "Test my PRs") {
+			t.Fatalf("greeting = %s", note[0])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no greeting")
+	}
+	select {
+	case told := <-st.told:
+		if ready != 1 || told != "Test my PRs" {
+			t.Fatalf("on a first greeting: looked %d times, told %q", ready, told)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the greeting does not count as told")
+	}
+}
+
+func TestANoteAboutTheObjectiveIsSentAgainAfterItsTurnFailed(t *testing.T) {
+	const key = OrchestratorGreetingMessagePrefix + "mer:objective:1"
+	st := &movedWorkStore{firstFocusStore: &firstFocusStore{orchestratorV2MarkerStore: &orchestratorV2MarkerStore{fakeStore: newFakeStore(), conversation: &domain.ConversationRecord{ID: "c1"}}}, noteID: key}
+	c := &greetingCommander{fakeCommander: &fakeCommander{}, notes: make(chan [2]string, 4)}
+	svc := &Service{store: st, manager: c}
+	send := func() error { return svc.SendObjectiveReview(t.Context(), "mer", "mer-1", "look again", "1") }
+
+	st.note = domain.OpeningQuestion{MessageID: key + ":t1", Lost: true}
+	if err := send(); err != nil || len(c.notes) != 1 || (<-c.notes)[1] != key+":t1" {
+		t.Fatalf("after a failed turn: %v; want a new message", err)
+	}
+	st.note = domain.OpeningQuestion{MessageID: key, Sent: true}
+	if err := send(); err != nil || len(c.notes) != 0 {
+		t.Fatalf("after it arrived: %v, %d messages; want none", err, len(c.notes))
+	}
+	svc.greeting.Store("mer", true)
+	if err := send(); err == nil || len(c.notes) != 0 {
+		t.Fatal("the note overtook the first greeting")
 	}
 }
 
@@ -120,8 +209,9 @@ func TestOrchestratorGreetingForAReadyObjectiveSaysHiThenThePlan(t *testing.T) {
 		t.Fatalf("a ready objective should not offer options:\n%s", got)
 	}
 	project.Config.Identity.ObjectiveTemplate = ""
-	if got := orchestratorGreetingPrompt(project); !strings.Contains(got, "2 to 4 options") || !strings.Contains(got, `"Hi, I'm PR Reviewer."`) {
-		t.Fatalf("a written objective should say hi and still offer options:\n%s", got)
+	if got := orchestratorGreetingPrompt(project); strings.Contains(got, "2 to 4 options") || strings.Contains(got, "until the user answers") ||
+		!strings.Contains(got, "start on it at once") || !strings.Contains(got, `"Hi, I'm PR Reviewer."`) {
+		t.Fatalf("a written objective should say hi and start, without options:\n%s", got)
 	}
 }
 

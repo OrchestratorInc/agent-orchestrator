@@ -37,5 +37,3 @@ export function createReadMemo<T = true>(now: () => number = Date.now, maxAgeMs 
 		},
 	};
 }
-
-export type ReadMemo<T = true> = ReturnType<typeof createReadMemo<T>>;

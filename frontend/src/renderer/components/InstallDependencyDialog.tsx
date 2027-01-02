@@ -13,7 +13,7 @@ import type { OnboardingStep } from "../lib/onboarding-steps";
 import type { OnboardingAction } from "../lib/onboarding-telemetry-schema";
 import { apiErrorCode, finishOnboardingAction, installJobOutcome, startOnboardingAction } from "../lib/onboarding-telemetry";
 import { cn } from "../lib/utils";
-import type { SystemRequirement } from "./SystemRequirementsChecklist";
+import type { SystemRequirement } from "../hooks/useSystemRequirementsGate";
 import { Button } from "./ui/button";
 import {
 	Dialog,
@@ -31,8 +31,8 @@ type InstallJob = components["schemas"]["InstallJob"];
 // narrow compatibility extension while older generated clients are in use;
 // it becomes part of InstallJob when the accompanying API schema regenerates.
 type InstallJobWithNotice = InstallJob & { notice?: string };
-type InstallTarget = "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
-type AgentInstallTarget = Exclude<InstallTarget, "tmux" | "gh">;
+type InstallTarget = "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
+type AgentInstallTarget = Exclude<InstallTarget, "gh">;
 
 // Labels are the CLIs' own product names — not translated, same treatment as
 // "Agent Orchestrator" itself. Descriptions are ordinary UI copy and go
@@ -40,8 +40,7 @@ type AgentInstallTarget = Exclude<InstallTarget, "tmux" | "gh">;
 const AGENT_INSTALL_OPTIONS: Array<{ target: AgentInstallTarget; label: string }> = [
 	{ target: "claude", label: "Claude Code" },
 	{ target: "codex", label: "Codex" },
-	{ target: "opencode", label: "opencode" },
-	{ target: "opencode-v2", label: "OpenCode 2" },
+	{ target: "opencode-v2", label: "OpenCode" },
 	{ target: "copilot", label: "Copilot CLI" },
 ];
 
@@ -224,16 +223,10 @@ export function InstallDependencyDialog({
 
 	const byId = new Map(requirements.map((requirement) => [requirement.id, requirement]));
 	const git = byId.get("git");
-	const tmux = byId.get("tmux");
 	const harness = byId.get("harness");
 	const gitBlocking = Boolean(git && git.required && !git.satisfied);
-	const tmuxBlocking = Boolean(tmux && tmux.required && !tmux.satisfied);
 	const harnessBlocking = Boolean(harness && harness.required && !harness.satisfied);
 	const { inspect } = install;
-
-	useEffect(() => {
-		if (tmuxBlocking) void inspect("tmux");
-	}, [inspect, tmuxBlocking]);
 
 	useEffect(() => {
 		if (!harnessBlocking) return;
@@ -254,7 +247,7 @@ export function InstallDependencyDialog({
 		}
 	};
 
-	const title = harnessBlocking && !gitBlocking && !tmuxBlocking ? t("startup.blockedTitleAgent") : t("startup.blockedTitleDependency");
+	const title = harnessBlocking && !gitBlocking ? t("startup.blockedTitleAgent") : t("startup.blockedTitleDependency");
 	const installRow = (target: InstallTarget, label: string, purpose: string, notice?: string) => (
 		<InstallRow
 			key={target}
@@ -288,22 +281,19 @@ export function InstallDependencyDialog({
 				</div>
 
 				<div className={cn(settingsDialogBodyClass, "gap-4")}>
-					{gitBlocking || tmuxBlocking ? (
+					{gitBlocking ? (
 						<div className="settings-grouped-rows">
-							{gitBlocking ? (
-								<RequirementRow label="git" purpose={t("startup.gitPurpose")}>
-									<Button
-										type="button"
-										size="sm"
-										variant="ghost"
-										onClick={() => void aoBridge.app.openExternal(GIT_DOWNLOAD_URL)}
-									>
-										{t("startup.getGit")}
-										<ArrowUpRight className="size-icon-sm text-settings-muted" aria-hidden="true" />
-									</Button>
-								</RequirementRow>
-							) : null}
-							{tmuxBlocking ? installRow("tmux", "tmux", t("startup.tmuxPurpose")) : null}
+							<RequirementRow label="git" purpose={t("startup.gitPurpose")}>
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									onClick={() => void aoBridge.app.openExternal(GIT_DOWNLOAD_URL)}
+								>
+									{t("startup.getGit")}
+									<ArrowUpRight className="size-icon-sm text-settings-muted" aria-hidden="true" />
+								</Button>
+							</RequirementRow>
 						</div>
 					) : null}
 

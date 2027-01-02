@@ -73,7 +73,7 @@ const FOLLOW_AGENT = {
  * `approvalSettings`), so it is not the agent's own permissions there.
  */
 export function approvalLabel(mode: ApprovalMode, harness: string): string {
-	return approvalChoiceCopy(harness, mode)?.label ?? mode;
+	return approvalChoiceCopy(harness, mode).label;
 }
 
 /** A mode by AO's generic name, for a provider's own choice that maps to it. */
@@ -205,7 +205,9 @@ export function turnSettingsRows(snapshot: ConversationSnapshot, models: ChatMod
 	const grouped = partitionConfigOptions(shown, harness !== "agy");
 	// Claude Code's catalog lists "default" as a model; it is no model to pick.
 	const nativeModels = harness === "claude-code" ? catalog.filter((model) => model.id !== "default") : catalog;
-	const savedModel = sentValue(snapshot.settings.model);
+	// Grok lists its Auto under the id "default": there it is a model, picked like any other.
+	const picksAuto = harness === "grok" && snapshot.settings.model === "default" && nativeModels.some((model) => model.id === "default");
+	const savedModel = picksAuto ? snapshot.settings.model : sentValue(snapshot.settings.model);
 	const selectedModel = savedModel
 		? listedSavedModel(harness, nativeModels, savedModel, snapshot.settings.reasoningEffort)
 		: nativeModels.find((model) => model.default);

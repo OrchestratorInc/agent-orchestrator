@@ -1,24 +1,37 @@
 package controllers
 
 import (
+	"context"
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/sharepage"
 )
 
 const (
 	shareLinksPath       = "/api/v1/share-links"
+	sessionShareLinks    = "/api/v1/sessions/{sessionId}/share-links"
 	snapshotShareRecPath = artifactSnapshotPath + "/share-record"
 )
 
+type missingSharedFileFinder interface {
+	MissingSharedFiles(ctx context.Context, id domain.SessionID, keys []string) ([]string, error)
+}
+
+var _ missingSharedFileFinder = (*sessionsvc.Service)(nil)
+
 func (c *SessionsController) registerShareLinkRoutes(r chi.Router) {
 	r.Get("/share-links", c.listShareLinks)
+	r.Get("/sessions/{sessionId}/share-links", c.listSessionShareLinks)
 	r.Put("/share-links", c.setShareLink)
 	r.Post("/share-links/access", c.setShareLinkAccess)
 	r.Post("/share-links/adopt", c.adoptShareLink)
@@ -52,11 +65,27 @@ func (c *SessionsController) listShareLinks(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	records, generation, err := c.ShareLinks.Records()
+	writeShareLinks(w, r, records, nil, generation, err)
+}
+
+func (c *SessionsController) listSessionShareLinks(w http.ResponseWriter, r *http.Request) {
+	if !c.shareLinksReady(w, r, http.MethodGet, sessionShareLinks) {
+		return
+	}
+	records, generation, err := c.ShareLinks.SessionRecords(sessionID(r))
+	var missing []string
+	if finder, ok := c.Svc.(missingSharedFileFinder); ok && err == nil && len(records) > 0 {
+		missing, err = finder.MissingSharedFiles(r.Context(), sessionID(r), slices.Collect(maps.Keys(records)))
+	}
+	writeShareLinks(w, r, records, missing, generation, err)
+}
+
+func writeShareLinks(w http.ResponseWriter, r *http.Request, records map[string]sessionartifacts.ShareRecord, missing []string, generation uint64, err error) {
 	if err != nil {
 		writeShareLinkError(w, r, err)
 		return
 	}
-	out := ShareLinksResponse{Records: make(map[string]ShareLinkRecord, len(records)), Generation: generation}
+	out := ShareLinksResponse{Records: make(map[string]ShareLinkRecord, len(records)), MissingFiles: missing, Generation: generation}
 	for key, record := range records {
 		out.Records[key] = ShareLinkRecord(record)
 	}

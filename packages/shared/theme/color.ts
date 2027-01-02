@@ -52,6 +52,12 @@ export function mixColor(from: string, to: string, amount: number): string {
 	return toHex(oklabToRgb([0, 1, 2].map((i) => a[i] + (b[i] - a[i]) * amount) as Lab));
 }
 
+/** A CSS `oklch(l c h)` colour as sRGB hex, clipped to the gamut. */
+export function oklchToHex(l: number, c: number, hue: number): string {
+	const radians = (hue * Math.PI) / 180;
+	return toHex(oklabToRgb([l, c * Math.cos(radians), c * Math.sin(radians)]));
+}
+
 /** Append an alpha channel to a hex color as #rrggbbaa. */
 export function withAlpha(hex: string, alpha: number): string {
 	return `${toHex(parseHex(hex))}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
@@ -71,6 +77,30 @@ export function relativeLuminance(hex: string): number {
 export function contrastRatio(a: string, b: string): number {
 	const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
 	return (hi + 0.05) / (lo + 0.05);
+}
+
+/** A #rrggbbaa colour (see withAlpha) over an opaque `bg`, composited in sRGB as a browser or phone paints it. */
+export function overlay(color: string, bg: string): string {
+	const top = parseHex(color);
+	const alpha = Number.parseInt(color.slice(7, 9) || "ff", 16) / 255;
+	return toHex(parseHex(bg).map((c, i) => c + (top[i] - c) * alpha) as Rgb);
+}
+
+/**
+ * `color`, moved toward `toward` in small steps until it clears `min` against
+ * `bg`. Colours that already pass come back unchanged, so a theme's canonical
+ * values survive wherever they work. Pass a function for several surfaces, or
+ * for one tinted with the colour itself.
+ */
+export function ensureContrast(color: string, bg: string | ((color: string) => string[]), min: number, toward: string): string {
+	const passes = (candidate: string) =>
+		(typeof bg === "string" ? [bg] : bg(candidate)).every((surface) => contrastRatio(candidate, surface) >= min);
+	if (passes(color)) return color;
+	for (let amount = 0.05; amount < 1; amount += 0.05) {
+		const next = mixColor(color, toward, amount);
+		if (passes(next)) return next;
+	}
+	return toward;
 }
 
 /** Perceptual distance between two colors: Euclidean in OKLab (0 = identical). */

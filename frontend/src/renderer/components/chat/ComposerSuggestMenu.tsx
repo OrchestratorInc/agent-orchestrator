@@ -24,6 +24,8 @@ import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { artifactFileIcon } from "../artifact-file-icon";
+import { BotMascot } from "../bots/BotMascot";
+import { OrchestratorIcon } from "../icons";
 import { PersonAvatar, TeamTile } from "../teams/TeamVisuals";
 import { Pressable } from "../ui/pressable";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -189,16 +191,18 @@ function MenuRow({ id, item, kind, active, onPick }: { id: string; item: Suggest
 function rowIcon(item: Suggestion, kind: TriggerKind): ReactNode {
 	if (item.back) return <ChevronLeft className={ICON} />;
 	if (item.icon) return iconFor(item.icon);
+	if (item.mention?.kind === "bot") return <BotMascot color={item.mention.look ?? ""} size="xs" />;
 	if (item.mention) {
 		return item.mention.kind === "person"
 			? <PersonAvatar name={item.mention.name} size="xs" />
 			: <TeamTile name={item.mention.name} size="xs" />;
 	}
-	if (item.reference) {
-		return item.reference.kind === "session"
-			? <AgentAvatar className="size-icon-sm!" decorative provider={item.reference.provider} />
-			: <GitPullRequest className={ICON} />;
+	if (item.reference?.kind === "session") {
+		return item.reference.look
+			? <BotMascot color={item.reference.look} size="xs" />
+			: <AgentAvatar className="size-icon-sm!" decorative provider={item.reference.provider} />;
 	}
+	if (item.reference) return <GitPullRequest className={ICON} />;
 	if (kind === "file") {
 		return item.value.endsWith("/")
 			? <WorkspaceEntryIcon kind="dir" name={item.label.replace(/\/$/, "")} />
@@ -236,6 +240,8 @@ function iconFor(icon: SuggestionIcon): ReactNode {
 					return <Package className={ICON} />;
 				case "people":
 					return <Users className={ICON} />;
+				case "orchestrators":
+					return <OrchestratorIcon className={ICON} />;
 			}
 	}
 }

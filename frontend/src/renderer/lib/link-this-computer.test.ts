@@ -21,7 +21,7 @@ vi.mock("./bridge", () => ({ aoBridge: { remotes: { computerName: async () => "M
 
 import { saveAccountRemoteHost } from "./account-remote-hosts";
 import { apiClient } from "./api-client";
-import { linkThisComputer } from "./link-this-computer";
+import { linkThisComputer, signOutWithoutLinking } from "./link-this-computer";
 
 const link = (options?: { url?: string; ifListed?: boolean; signal?: AbortSignal }) => linkThisComputer("https://cp.example.test", "user_01", "h_this", "pw", options);
 
@@ -34,10 +34,10 @@ it("links at the fixed address when AO Cloud gives one", async () => {
 	expect(await link()).toEqual({ hostId: "h_this", added: true });
 	expect(fake.calls).toEqual(["directory", "token", "save"]);
 	// The listing carries the machine's host key, only where AO Cloud takes it.
-	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ hostKey: "k".repeat(43) }));
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", expect.objectContaining({ hostKey: "k".repeat(43) }));
 	fake.directory.hostKeys = false;
 	await link();
-	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ hostKey: undefined }));
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", expect.objectContaining({ hostKey: undefined }));
 	fake.directory.hostKeys = true;
 	// Linked again, it was already listed.
 	fake.directory.hosts = [{ hostId: "h_this" }];
@@ -81,10 +81,10 @@ it("preserves HTTP status when account-token issuance fails", async () => {
 
 it("keeps the name the account gave a listed computer, and names a new one after the computer", async () => {
 	await link();
-	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ label: "Mac" }));
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", expect.objectContaining({ label: "Mac" }));
 	fake.directory.hosts = [{ hostId: "h_this", label: "Studio Mac" }];
 	await link({ ifListed: true });
-	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", expect.objectContaining({ label: "Studio Mac" }));
+	expect(saveAccountRemoteHost).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", expect.objectContaining({ label: "Studio Mac" }));
 });
 
 it("an aborted link moves no token and saves no listing", async () => {
@@ -102,4 +102,41 @@ it("an aborted link moves no token and saves no listing", async () => {
 	});
 	await expect(link({ signal: late.signal })).rejects.toThrow();
 	expect(fake.calls).toEqual(["directory", "token"]);
+});
+
+it("stores no account token once its account signed out while it was linking", async () => {
+	let finish = (_error?: Error) => {};
+	const signOut = () => signOutWithoutLinking(() => new Promise<void>((resolve, reject) => { finish = (error) => (error ? reject(error) : resolve()); }));
+
+	const signedOut = signOut();
+	const late = link();
+	await vi.waitFor(() => expect(fake.calls).toEqual(["directory"]));
+	finish();
+	await signedOut;
+	await expect(late).rejects.toThrow("signed out");
+	expect(fake.calls).toEqual(["directory"]);
+
+	const failed = signOut();
+	const kept = link();
+	await vi.waitFor(() => expect(fake.calls).toEqual(["directory", "directory"]));
+	finish(new Error("offline"));
+	await expect(failed).rejects.toThrow("offline");
+	expect(await kept).toEqual({ hostId: "h_this", added: true });
+});
+
+it("a sign-out unlinks only after a token request already running has settled", async () => {
+	let answer = () => {};
+	vi.mocked(apiClient.POST).mockImplementationOnce((async () => {
+		await new Promise<void>((resolve) => { answer = resolve; });
+		fake.calls.push("token");
+		return { data: { hostId: "h_this", token: "0f".repeat(32) } };
+	}) as never);
+	const posts = vi.mocked(apiClient.POST).mock.calls.length;
+	const linking = link();
+	await vi.waitFor(() => expect(vi.mocked(apiClient.POST).mock.calls.length).toBe(posts + 1));
+	const signedOut = signOutWithoutLinking(async () => { fake.calls.push("unlink"); });
+	await new Promise((resolve) => setTimeout(resolve));
+	answer();
+	await Promise.all([linking, signedOut]);
+	expect(fake.calls.filter((call) => call !== "save")).toEqual(["directory", "token", "unlink"]);
 });

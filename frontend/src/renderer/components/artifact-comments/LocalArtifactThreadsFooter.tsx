@@ -5,29 +5,31 @@ import { Check, ChevronDown, ChevronUp, MessageSquare, RotateCcw, Send } from "@
 import { sendOutcomeKey, type ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { sendErrorMessage } from "./ArtifactChatDock";
 import { cn } from "../../lib/utils";
-import { useArtifactCommentsStore, type LocalArtifactThread } from "../../stores/artifact-comments-store";
+import { deliveredThreads, noteThreadId, threadNoteText, useArtifactCommentsStore, type LocalArtifactThread } from "../../stores/artifact-comments-store";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { useArtifactBar } from "./artifact-bar";
 import { registerOpenThreadList } from "./ArtifactNoteBox";
+import { useCarryingThreads } from "./carry-local-threads";
 import { useCommentPlaceLabel } from "./comment-place-label";
 
 const SENT_SHOWN_MS = 2500;
 const NO_IDS: readonly string[] = [];
 const PANEL = "rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover)";
 
-/** Send N in chat sends every open thread on this file to the session's agent now. */
+/** Send N in chat sends pending open threads on this file to the session's agent now. */
 export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQueue }) {
 	const { t } = useTranslation();
-	const { canSend, key, send, threads } = queue;
+	const { canSend, key, published, publishedWithoutComments, send, setResolved, threads } = queue;
 	const placeLabel = useCommentPlaceLabel();
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
 	const outdated = useArtifactCommentsStore((state) => state.outdated[key] ?? NO_IDS);
 	// The viewer's bar at the bottom (its zoom controls) takes the threads' controls; without one they draw their own.
 	const bar = useArtifactBar();
+	const keptHere = published?.keptHere ?? 0;
 	const shownInBar = threads.length > 0;
 	const setBarThreads = bar?.setThreads;
 	useEffect(() => {
@@ -90,6 +92,9 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		else if (markedId) rootRef.current?.querySelector("[data-marked-thread]")?.scrollIntoView?.({ block: "nearest" });
 	}, [markedId, open]);
 	const openThreads = useMemo(() => threads.filter((thread) => !thread.resolvedAt), [threads]);
+	const queued = useArtifactCommentsStore((state) => state.pending[key]?.comments);
+	const queuedIds = new Set(queued?.map(noteThreadId));
+	const pending = openThreads.filter((thread) => queuedIds.has(thread.id) || deliveredThreads.get(thread.id) !== threadNoteText(thread));
 	const resolved = useMemo(() => threads.filter((thread) => thread.resolvedAt), [threads]);
 	const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
 	useEffect(() => {
@@ -97,13 +102,26 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		const timer = setTimeout(() => setStatus("idle"), SENT_SHOWN_MS);
 		return () => clearTimeout(timer);
 	}, [status]);
-	if (threads.length === 0) return null;
+	const [moving, setMoving] = useState(false);
+	const carrying = useCarryingThreads(key);
+	if (!shownInBar) return null;
+	const moveHere = async () => {
+		if (!published || moving || carrying) return;
+		setMoving(true);
+		setError("");
+		const { failed, partial } = await published.moveHere().catch(() => ({ failed: keptHere, partial: 0 }));
+		setMoving(false);
+		setError([
+			...(failed > partial ? [t("artifacts.share.keepThreadsFailed", { count: failed - partial })] : []),
+			...(partial > 0 ? [t("artifacts.share.keepThreadsPartly", { count: partial })] : []),
+		].join(" "));
+	};
 	const sendAll = async () => {
-		if (status === "sending" || !canSend) return;
+		if (status === "sending" || !canSend || pending.length === 0) return;
 		setError("");
 		setStatus("sending");
 		try {
-			const outcome = await send();
+			const outcome = await send(pending.map((thread) => thread.id));
 			if (outcome === "sent") setStatus("sent");
 			else {
 				setError(t(sendOutcomeKey(outcome)));
@@ -119,16 +137,18 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		const where = thread.place.kind === "selection" ? `“${thread.place.quote}”` : placeLabel(thread.place);
 		const replies = thread.comments.length - 1;
 		const stale = number !== null && outdated.includes(thread.id);
+		const onlyHere = publishedWithoutComments || Boolean(published?.onlyHere.has(thread.id));
 		const body = (
 			<>
 				<span className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none text-caption font-medium tabular-nums", thread.id === shownId ? "bg-logo-accent text-logo-accent-foreground" : "bg-primary text-primary-foreground", (number === null || stale) && "bg-interactive-active text-muted-foreground")}>
 					{number ?? <Check aria-hidden="true" className="size-icon-xs" />}
 				</span>
 				<span className="flex min-w-0 flex-1 flex-col">
-					{where ? (
+					{where || onlyHere ? (
 						<span className="flex min-w-0 items-center gap-1.5">
-							<span className={cn("truncate text-xs text-muted-foreground", stale && "line-through")}>{where}</span>
+							{where ? <span className={cn("truncate text-xs text-muted-foreground", stale && "line-through")}>{where}</span> : null}
 							{stale ? <Badge className="shrink-0" title={t("artifactComments.local.outdatedHint")} variant="warning">{t("artifactComments.local.outdated")}</Badge> : null}
+							{onlyHere ? <Badge className="shrink-0">{t("artifactComments.local.onlyHere")}</Badge> : null}
 						</span>
 					) : null}
 					<span className={cn("truncate text-sm", number === null ? "text-muted-foreground" : "text-foreground")}>
@@ -144,7 +164,7 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 					{body}
 					<Tooltip>
 						<TooltipTrigger asChild>
-							<Button aria-label={t("artifactComments.reopen")} onClick={() => useArtifactCommentsStore.getState().setThreadResolved(key, thread.id, false)} size="icon-xs" type="button" variant="quiet">
+							<Button aria-label={t("artifactComments.reopen")} onClick={() => setResolved(thread.id, false)} size="icon-xs" type="button" variant="quiet">
 								<RotateCcw aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
@@ -184,6 +204,16 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 						{openThreads.map((thread, index) => row(thread, index + 1))}
 						{showResolved ? resolved.map((thread) => row(thread, null)) : null}
 					</div>
+					{/* Puts the open threads marked as only on this computer on the link. */}
+					{keptHere > 0 ? (
+						<div className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-1.5" data-testid="threads-kept-here">
+							<span className="flex min-w-0 flex-1 flex-col text-xs text-muted-foreground">
+								<span>{t("artifacts.share.moveThreadsHint", { count: keptHere })}</span>
+								<span>{t("artifacts.share.moveThreadsWarning")}</span>
+							</span>
+							<Button loading={moving || carrying} onClick={() => void moveHere()} size="xs" type="button" variant="secondary">{t("artifacts.share.moveThreads")}</Button>
+						</div>
+					) : null}
 					{error ? <p className="shrink-0 border-t border-border px-3 py-1.5 text-xs text-error" role="alert">{error}</p> : null}
 				</div>
 			) : null}
@@ -197,19 +227,19 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 	);
 	const sending = (
 		<span className="contents" data-artifact-comment-ui="" data-artifact-threads-footer="" ref={endRef}>
-			{openThreads.length > 0 || status === "sent" ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" /> : null}
+			{pending.length > 0 || status === "sent" ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" /> : null}
 			<span aria-live="polite" className="contents" role="status">
-				{status === "sent" ? (
+				{status === "sent" && pending.length === 0 ? (
 					<span className="flex items-center gap-1.5 px-2 text-xs text-muted-foreground">
 						<Check aria-hidden="true" className="size-icon-sm text-success" />
 						{t("browser.sent")}
 					</span>
 				) : null}
 			</span>
-			{openThreads.length > 0 && status !== "sent" ? (
+			{pending.length > 0 ? (
 				<Button disabled={!canSend} loading={status === "sending"} onClick={() => void sendAll()} size="xs" type="button" variant="secondary">
 					<Send aria-hidden="true" className="size-icon-sm" />
-					{t("artifactComments.local.sendAllInChat", { count: openThreads.length })}
+					{t("artifactComments.local.sendAllInChat", { count: pending.length })}
 				</Button>
 			) : null}
 		</span>

@@ -95,9 +95,9 @@ async function readEditorHandoffState(sessionId: string, awaitWorkspace: boolean
  */
 export function prefetchEditorHandoffState(
 	queryClient: QueryClient,
-	session: { id: string; createdAt?: string; isTerminated?: boolean },
+	session: { id: string; createdAt?: string; isTerminated?: boolean; hostId?: string; cloud?: unknown },
 ) {
-	if (!session.id) return;
+	if (!session.id || session.hostId || session.cloud) return;
 	const awaitWorkspace = shouldAwaitWorkspace({ sessionCreatedAt: session.createdAt, sessionTerminated: session.isTerminated });
 	const queryKey = editorHandoffQueryKey(session.id);
 	void queryClient

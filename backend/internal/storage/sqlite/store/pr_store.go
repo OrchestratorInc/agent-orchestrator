@@ -186,7 +186,7 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 		if err := q.ClaimPRForSession(ctx, gen.ClaimPRForSessionParams{
 			URL: pr.URL, SessionID: pr.SessionID, Number: int64(pr.Number), PRState: prState(pr),
 			ReviewDecision: reviewOrDefault(pr.Review), CIState: ciOrDefault(pr.CI), Mergeability: mergeabilityOrDefault(pr.Mergeability), UpdatedAt: pr.UpdatedAt,
-			StateChangedAt: nullTime(initialPRStateChangedAt(pr)), ID: pr.SessionID,
+			StateChangedAt: nullTime(initialPRStateChangedAt(pr)), ID: pr.SessionID, ID_2: pr.SessionID,
 		}); err != nil {
 			return err
 		}
@@ -475,6 +475,9 @@ func findPRIdentityCandidates(ctx context.Context, q *gen.Queries, pr domain.Pul
 }
 
 func movePRAliasRows(ctx context.Context, q *gen.Queries, previousURL, canonicalURL string) error {
+	if err := q.MovePRAliasSubscriptions(ctx, gen.MovePRAliasSubscriptionsParams{CanonicalURL: canonicalURL, PreviousURL: previousURL}); err != nil {
+		return err
+	}
 	if err := q.MovePRAliasChecks(ctx, gen.MovePRAliasChecksParams{CanonicalURL: canonicalURL, PreviousURL: previousURL}); err != nil {
 		return err
 	}
@@ -559,6 +562,16 @@ func (s *Store) UpdatePRLastNudgeSignature(ctx context.Context, url, payload str
 	return nil
 }
 
+// RecordSCMViewerLogin remembers a login AO's SCM credentials act as on scope.
+func (s *Store) RecordSCMViewerLogin(ctx context.Context, scope, login string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.RecordSCMViewerLogin(ctx, gen.RecordSCMViewerLoginParams{Scope: scope, Login: login}); err != nil {
+		return errors.Errorf("record scm viewer login for %s: %w", scope, err)
+	}
+	return nil
+}
+
 // RecordRepositoryRename stores the provider's current name for a renamed or
 // transferred repository.
 func (s *Store) RecordRepositoryRename(ctx context.Context, r domain.RepositoryRename) error {
@@ -593,6 +606,16 @@ func (s *Store) GetPR(ctx context.Context, url string) (domain.PullRequest, bool
 		return domain.PullRequest{}, false, errors.Errorf("get pr %s: %w", url, err)
 	}
 	return prRowFromGen(p), true, nil
+}
+
+// CountRecentPRReviewUse returns how many pull requests workers opened since then, except one, and how many of them the
+// user reviewed, by hand or with Auto review.
+func (s *Store) CountRecentPRReviewUse(ctx context.Context, since time.Time, except string) (prs, reviewed int, err error) {
+	row, err := s.qr.CountRecentPRReviewUse(ctx, gen.CountRecentPRReviewUseParams{Since: since.UTC(), ExceptURL: except})
+	if err != nil {
+		return 0, 0, errors.Errorf("count recent pr reviews: %w", err)
+	}
+	return int(row.Prs), int(row.Reviewed), nil
 }
 
 // FindPR returns the stored row for pr, matched by URL or, after a repository rename, by provider identity.
@@ -791,6 +814,7 @@ func genPRParams(r domain.PullRequest) gen.UpsertPRParams {
 		MergeQueueRequired:       r.MergeQueueRequired,
 		MergeQueueEntry:          encodeMergeQueueEntry(r.MergeQueue),
 		ID:                       r.SessionID,
+		ID_2:                     r.SessionID,
 	}
 }
 
@@ -835,6 +859,7 @@ func genLegacyPRParams(r domain.PullRequest) gen.UpsertLegacyPRParams {
 		ReviewObservedAt: nullTime(r.ReviewObservedAt),
 		ReviewPartial:    r.ReviewPartial,
 		ID:               r.SessionID,
+		ID_2:             r.SessionID,
 	}
 }
 
@@ -921,6 +946,7 @@ func prRowFromGen(p gen.PR) domain.PullRequest {
 		ReviewObservedAt:         timeFromNull(p.ReviewObservedAt),
 		ReviewPartial:            p.ReviewPartial,
 		AutoInjectCI:             p.AutoInjectCI,
+		AutoInjectConflicts:      p.AutoInjectConflicts,
 		MergeQueueRequired:       p.MergeQueueRequired,
 		MergeQueue:               decodeMergeQueueEntry(p.MergeQueueEntry),
 	}

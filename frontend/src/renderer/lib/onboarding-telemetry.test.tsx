@@ -652,9 +652,9 @@ describe("onboarding Sentry reports", () => {
 
 	it("still reports while analytics is opted out: Share error events governs Sentry", () => {
 		setAnalyticsOptedOut(true);
-		startOnboardingAction("dependency_install", { target: "tmux", step: "dependencies" });
-		finishOnboardingAction("dependency_install", "failed", { target: "tmux", reason: "start_failed" });
-		expect(sentry.failure.mock.calls).toEqual([["dependency_install", "start_failed", "tmux", undefined, undefined]]);
+		startOnboardingAction("dependency_install", { target: "gh", step: "dependencies" });
+		finishOnboardingAction("dependency_install", "failed", { target: "gh", reason: "start_failed" });
+		expect(sentry.failure.mock.calls).toEqual([["dependency_install", "start_failed", "gh", undefined, undefined]]);
 		expect(capture).not.toHaveBeenCalled();
 	});
 

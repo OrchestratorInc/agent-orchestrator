@@ -333,6 +333,17 @@ func TestInitFolderFailureLeavesFolderAsItWas(t *testing.T) {
 	}
 }
 
+func TestInitFolderCommitFailureKeepsTheUsersStaging(t *testing.T) {
+	isolateGit(t)
+	svc, _, _ := newTestService(t)
+	dir := unbornWithStaging(t)
+	writeFile(t, filepath.Join(dir, ".git", "refs", "heads", "trunk.lock"), "")
+	if _, err := svc.InitFolder(context.Background(), InitFolderInput{Path: dir, Confirm: true}); err == nil {
+		t.Fatal("InitFolder succeeded")
+	}
+	assertStagingUntouched(t, dir)
+}
+
 func TestSetRemote(t *testing.T) {
 	isolateGit(t)
 	ctx := context.Background()
@@ -480,4 +491,34 @@ func TestInspectFolderRefusesAnUnreadableFolderClearly(t *testing.T) {
 func newTestService(t *testing.T) (*Service, any, any) {
 	t.Helper()
 	return New(Deps{}), nil, nil
+}
+
+func TestInitFolderLeavesAnIndexItCouldNotInstallForTheNextCall(t *testing.T) {
+	isolateGit(t)
+	svc, _, _ := newTestService(t)
+	dir := unbornWithStaging(t)
+	lock := filepath.Join(dir, ".git", "index.lock")
+	writeFile(t, lock, "")
+	in := InitFolderInput{Path: dir, Confirm: true}
+	if _, err := svc.InitFolder(context.Background(), in); err == nil {
+		t.Fatal("InitFolder succeeded with the index locked")
+	}
+	if left := pendingIndexes(t, dir); len(left) != 1 {
+		t.Fatalf("pending indexes = %v, want the committed one", left)
+	}
+	if staged := runGit(t, dir, "show", ":README.md"); staged != "staged" {
+		t.Fatalf("staged README = %q", staged)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.InitFolder(context.Background(), in); err != nil {
+		t.Fatalf("InitFolder again: %v", err)
+	}
+	if status := runGit(t, dir, "status", "--porcelain"); status != "" {
+		t.Fatalf("status after the index was installed = %q", status)
+	}
+	if left := pendingIndexes(t, dir); len(left) != 0 {
+		t.Fatalf("pending index left behind: %v", left)
+	}
 }

@@ -19,7 +19,7 @@ vi.mock("../ThemeProvider", () => ({
 vi.mock("../divider", () => ({ rowDividerWidth: 1 }));
 vi.mock("../glass", () => ({ glassCircle: () => ({ glass: "circle" }) }));
 vi.mock("../pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: undefined, pressed: { opacity: 0.7 } }) }));
-vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
+vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("@expo/ui", async () => {
 	const React = await import("react");
 	return { Host: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("Host", props, children) };
@@ -36,16 +36,6 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => ({
 	frame: (size: object) => ({ frame: size }),
 	onTapGesture: (handler: () => void) => ({ onTap: handler }),
 }));
-vi.mock("@expo/ui/jetpack-compose", async () => {
-	const React = await import("react");
-	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return {
-		Host: host("ComposeHost"),
-		Icon: host("Icon"),
-		SmallFloatingActionButton: Object.assign(host("SmallFloatingActionButton"), { Icon: host("FabIconSlot") }),
-	};
-});
-vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({ paddingAll: (all: number) => ({ paddingAll: all }) }));
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -97,9 +87,9 @@ describe("the Android scroll-to-top button", () => {
 		const { ScrollTopButton } = await import("./ScrollTopButton.android");
 		const onPress = vi.fn();
 		await act(async () => { renderer = create(<ScrollTopButton onPress={onPress} />); });
-		const fab = renderer!.root.findByType("SmallFloatingActionButton" as never);
-		expect(fab.findByType("Icon" as never).props.contentDescription).toBe("Scroll to top");
-		act(() => fab.props.onClick());
+		const button = renderer!.root.findByType("Pressable" as never);
+		expect(button.props).toMatchObject({ accessibilityRole: "button", accessibilityLabel: "Scroll to top" });
+		act(() => button.props.onPress());
 		expect(onPress).toHaveBeenCalledOnce();
 	});
 });

@@ -5,6 +5,7 @@ import { parseArtifactCommentMessage } from "../../../shared/artifact-comment-ba
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { artifactCommentsKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { useUiStore } from "../../stores/ui-store";
+import { forgetCarriedByMessage, releaseCarriedArtifactComments, setCarriedByMessage, settleCarriedArtifactComments, takeSessionArtifactComments } from "../chat/ArtifactNotesCards";
 import { TooltipProvider } from "../ui/tooltip";
 import { ArtifactChatDock, MaybeSentError } from "./ArtifactChatDock";
 
@@ -29,25 +30,168 @@ describe("ArtifactChatDock", () => {
 	beforeEach(seed);
 	afterEach(() => useArtifactCommentsStore.setState({ pending: {}, sending: [] }));
 
-	it("puts the notes back after a send with no answer, saying they may have reached the agent", async () => {
-		const send = vi.fn(async (_message: string) => { throw new MaybeSentError("failed"); });
-		render(<Dock send={send} />);
-		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("They may have reached the agent already: check the session's chat before sending them again.");
-		expect(screen.getByTestId("artifact-notes-card")).toHaveTextContent("plan.md");
+	it.each(["Retry", "Send message"])("refreshes %s when chat discards and restores a retained message", async (action) => {
+		const send = vi.fn<(message: string) => Promise<void>>().mockResolvedValue(undefined);
+		const first = within(render(<Dock send={send} />).container);
+		const peer = within(render(<Dock send={send} />).container);
+		const retry = action === "Retry";
+		if (retry) {
+			send.mockRejectedValueOnce(new MaybeSentError("No answer"));
+			await userEvent.type(first.getByRole("textbox"), "Review this{Enter}");
+			await userEvent.clear(peer.getByRole("textbox"));
+			await userEvent.type(peer.getByRole("textbox"), "Next draft");
+		}
+		let carried: ReturnType<typeof takeSessionArtifactComments> = null;
+		act(() => {
+			carried = takeSessionArtifactComments("sess-dock", undefined, "Chat")!;
+			setCarriedByMessage("held", { carried, typed: "Chat", sessionId: "sess-dock" });
+			releaseCarriedArtifactComments(carried);
+		});
+		const button = (dock: typeof first) => dock.getByRole("button", { name: action });
+		expect(button(first)).toBeDisabled();
+		act(() => forgetCarriedByMessage(["held"]));
+		for (const dock of [first, peer]) expect(button(dock)).toBeEnabled();
+		act(() => setCarriedByMessage("held", { carried: carried!, typed: "Chat", sessionId: "sess-dock" }));
+		for (const dock of [first, peer]) expect(button(dock)).toBeDisabled();
+		await userEvent.type(peer.getByRole("textbox"), "{Enter}");
+		expect(send).toHaveBeenCalledTimes(retry ? 1 : 0);
+		act(() => forgetCarriedByMessage(["held"]));
+		await userEvent.click(button(peer));
+		expect(send).toHaveBeenCalledTimes(retry ? 2 : 1);
+		if (retry) expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+		expect(first.getByRole("textbox")).toHaveValue(retry ? "Next draft" : "");
+		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
+		await userEvent.clear(first.getByRole("textbox"));
 	});
 
-	it("warns that a Cloud send with no answer or a server error may have arrived, not one Cloud refused", async () => {
+	it.each(["release", "settle"])("keeps recovery while regular chat carries the note, then handles %s", async (outcome) => {
+		const send = vi.fn<(message: string) => Promise<void>>().mockRejectedValueOnce(new MaybeSentError("No answer")).mockResolvedValue(undefined);
+		const first = within(render(<Dock send={send} />).container);
+		const peer = within(render(<Dock send={send} />).container);
+		await userEvent.type(first.getByRole("textbox"), "Review this{Enter}");
+		let carried: ReturnType<typeof takeSessionArtifactComments> = null;
+		act(() => { carried = takeSessionArtifactComments("sess-dock", undefined, "Chat"); });
+		const input = peer.getByRole("textbox");
+		await userEvent.clear(input);
+		await userEvent.type(input, "Next draft{Enter}");
+		for (const dock of [first, peer]) {
+			expect(dock.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+			expect(dock.getByRole("button", { name: "Retry" })).toBeDisabled();
+		}
+		expect(send).toHaveBeenCalledOnce();
+		if (outcome === "release") {
+			act(() => releaseCarriedArtifactComments(carried!));
+			await userEvent.click(peer.getByRole("button", { name: "Retry" }));
+			expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+		} else {
+			act(() => settleCarriedArtifactComments(carried!));
+			expect(send).toHaveBeenCalledOnce();
+		}
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(input).toHaveValue("Next draft");
+		expect(peer.getByRole("button", { name: "Send message" })).toBeEnabled();
+		await userEvent.clear(input);
+	});
+
+	it("guards an uncertain text-only send in both docks and retries without later notes or edits", async () => {
+		useArtifactCommentsStore.setState({ pending: {} });
+		const send = vi.fn<(message: string) => Promise<void>>().mockRejectedValueOnce(new MaybeSentError("No answer")).mockResolvedValue(undefined);
+		const first = within(render(<Dock send={send} />).container);
+		const peer = within(render(<Dock send={send} />).container);
+		await userEvent.type(first.getByRole("textbox"), "Review the plan{Enter}");
+		for (const dock of [peer, first]) {
+			expect(dock.getByRole("textbox")).toHaveValue("Review the plan");
+			await userEvent.type(dock.getByRole("textbox"), "{Enter}");
+			expect(send).toHaveBeenCalledOnce();
+			expect(dock.getByRole("button", { name: "Send message" })).toBeDisabled();
+		}
+		await userEvent.clear(peer.getByRole("textbox"));
+		await userEvent.type(peer.getByRole("textbox"), "New draft");
+		act(seed);
+		await userEvent.click(peer.getByRole("button", { name: "Retry" }));
+		expect(send.mock.calls).toEqual([["Review the plan"], ["Review the plan"]]);
+		expect(first.getByRole("textbox")).toHaveValue("New draft");
+		expect(first.getByTestId("artifact-notes-card")).toHaveTextContent("plan.md");
+		await userEvent.clear(first.getByRole("textbox"));
+	});
+
+	it("dismisses uncertain Cloud text without resending and leaves a definite refusal editable", async () => {
 		const send = vi.fn<(message: string) => Promise<void>>()
 			.mockRejectedValueOnce(new CloudCpError("Network down", { status: 0 }))
-			.mockRejectedValueOnce(new CloudCpError("Bad gateway", { status: 502 }))
-			.mockRejectedValueOnce(new CloudCpError("Session is archived", { status: 409 }));
+			.mockRejectedValueOnce(new CloudCpError("Stopped", { status: 409 }))
+			.mockResolvedValue(undefined);
+		render(<Dock send={send} sessionId="text-only" />);
+		const input = screen.getByRole("textbox");
+		await userEvent.type(input, "Review this{Enter}{Enter}");
+		expect(send).toHaveBeenCalledOnce();
+		await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+		expect(input).toHaveValue("");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		await userEvent.type(input, "Another{Enter}");
+		expect(input).toHaveValue("Another");
+		await userEvent.type(input, " message{Enter}");
+		expect(send.mock.calls).toEqual([["Review this"], ["Another"], ["Another message"]]);
+	});
+
+	it("blocks ordinary sends of uncertain comments until retry or removal", async () => {
+		const send = vi.fn(async (_message: string) => { throw new MaybeSentError("failed"); });
 		render(<Dock send={send} />);
-		for (const said of ["They may have reached the agent already", "They may have reached the agent already", "Session is archived"]) {
-			await userEvent.click(screen.getByRole("button", { name: "Send message" }));
-			await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(said));
+		const input = screen.getByRole("textbox");
+		await userEvent.type(input, "Review this{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		expect(input).toHaveValue("Review this");
+		await userEvent.keyboard("{Enter}");
+		expect(send).toHaveBeenCalledOnce();
+		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Remove all annotations" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+		await userEvent.clear(input);
+	});
+
+	it("distinguishes a Cloud refusal from an uncertain send and requires explicit retries", async () => {
+		const send = vi.fn<(message: string) => Promise<void>>()
+			.mockRejectedValueOnce(new CloudCpError("Session is archived", { status: 409 }))
+			.mockRejectedValueOnce(new CloudCpError("Network down", { status: 0 }))
+			.mockRejectedValueOnce(new CloudCpError("Bad gateway", { status: 502 }))
+			.mockResolvedValue(undefined);
+		render(<Dock send={send} />);
+		const submit = screen.getByRole("button", { name: "Send message" });
+		await userEvent.click(submit);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Session is archived");
+		await userEvent.click(submit);
+		for (let attempt = 0; attempt < 2; attempt++) {
+			expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+			expect(submit).toBeDisabled();
+			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		}
-		expect(send).toHaveBeenCalledTimes(3);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("keeps the remaining uncertain note through a partial retry and one that makes no progress", async () => {
+		const first = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+		const store = useArtifactCommentsStore.getState();
+		store.add(KEY, { sessionId: "sess-dock", name: "plan.md", path: "plan.md" }, { place: { kind: "file" }, feedback: "Check title" });
+		const view = render(<Dock maxBytes={4096} send={send} />);
+		await userEvent.type(screen.getByRole("textbox"), "Review this{Enter}Follow up");
+		await act(async () => first.reject(new MaybeSentError("No answer")));
+		act(() => store.update(KEY, "n1", "x".repeat(5000)));
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.comments.map((note) => note.id)).toEqual(["n1"]);
+		expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		view.rerender(<Dock maxBytes={10} send={send} />);
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+		view.rerender(<Dock maxBytes={4096} send={send} />);
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("artifact-notes-card")).not.toBeInTheDocument();
+		expect(send.mock.calls.slice(2).every(([message]) => !/Review this|Check title|Follow up/.test(message))).toBe(true);
+		expect(screen.getByRole("textbox")).toHaveValue("Follow up");
+		await userEvent.clear(screen.getByRole("textbox"));
 	});
 
 	it("sends a note too long for one message as several", async () => {
@@ -66,7 +210,11 @@ describe("ArtifactChatDock", () => {
 		const onOpenSession = vi.fn();
 		render(<Dock onOpenSession={onOpenSession} send={send} />);
 		expect(screen.getByTestId("artifact-notes-card")).toHaveTextContent("plan.md");
-		await userEvent.type(screen.getByRole("textbox", { name: "Message the agent…" }), "Please fix these{Enter}");
+		await userEvent.type(screen.getByRole("textbox", { name: "Message the agent…" }), "Please fix these");
+		const other = render(<Dock send={send} />);
+		const otherInput = within(other.container).getByRole("textbox", { name: "Message the agent…" });
+		expect(otherInput).toHaveValue("Please fix these");
+		await userEvent.keyboard("{Enter}");
 
 		await waitFor(() => expect(send).toHaveBeenCalledOnce());
 		const parsed = parseArtifactCommentMessage(send.mock.calls[0]![0])!;
@@ -74,9 +222,95 @@ describe("ArtifactChatDock", () => {
 		expect(parsed.batch.comments.map((comment) => comment.feedback)).toEqual(["Say which Friday"]);
 		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
 		expect(screen.queryByTestId("artifact-notes-card")).not.toBeInTheDocument();
+		expect(otherInput).toHaveValue("");
+		expect(within(other.container).getByRole("status")).toBeEmptyDOMElement();
+		await userEvent.type(otherInput, "Follow up");
+		expect(screen.getByText("Please fix these")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Open in session" })).toBeInTheDocument();
+		expect(within(other.container).getByRole("status")).toBeEmptyDOMElement();
+		await userEvent.clear(otherInput);
+		other.unmount();
 		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("");
 		await userEvent.click(screen.getByRole("button", { name: "Open in session" }));
 		expect(onOpenSession).toHaveBeenCalledOnce();
+	});
+
+	it("clears the submitted draft with its notes and keeps the next draft through failure and retry", async () => {
+		const first = Promise.withResolvers<void>();
+		const retry = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
+		render(<Dock send={send} onOpenSession={vi.fn()} />);
+		const input = screen.getByRole("textbox", { name: "Message the agent…" });
+		await userEvent.type(input, "Update the plan{Enter}");
+		expect(input).toHaveValue("");
+		expect(screen.queryByTestId("artifact-notes-card")).not.toBeInTheDocument();
+		await userEvent.type(input, "Next draft{Enter}");
+		expect(send).toHaveBeenCalledOnce();
+		await act(async () => first.reject(new MaybeSentError("No answer")));
+		await userEvent.type(input, "!{Enter}");
+		expect(input).toHaveValue("Next draft!");
+		expect(send).toHaveBeenCalledOnce();
+		expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		expect(screen.getByRole("alert")).toHaveTextContent("Update the plan");
+		expect(screen.getByTestId("artifact-notes-card")).toHaveTextContent("plan.md");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		const parsed = parseArtifactCommentMessage(send.mock.calls[1]![0])!;
+		expect(parsed.message).toBe("Update the plan");
+		expect(parsed.batch.comments.map((comment) => comment.feedback)).toEqual(["Say which Friday"]);
+		await userEvent.type(input, " follow up{Enter}");
+		expect(screen.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+		expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
+		expect(send).toHaveBeenCalledTimes(2);
+		await act(async () => retry.resolve());
+		expect(input).toHaveValue("Next draft! follow up");
+		expect(screen.getByRole("button", { name: "Open in session" })).toBeInTheDocument();
+		expect(useArtifactCommentsStore.getState().pending[KEY]).toBeUndefined();
+		await userEvent.clear(input);
+	});
+
+	it("keeps a separate retry scoped after the newer draft is cleared and retry fails", async () => {
+		const first = Promise.withResolvers<void>();
+		const retry = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise).mockResolvedValue(undefined);
+		render(<Dock send={send} />);
+		const input = screen.getByRole("textbox");
+		await userEvent.type(input, "Review this{Enter}Next draft");
+		await act(async () => first.reject(new Error("Stopped")));
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await userEvent.clear(input);
+		act(() => {
+			useArtifactCommentsStore.getState().add(KEY, { sessionId: "sess-dock", name: "plan.md", path: "plan.md" }, { place: { kind: "file" }, feedback: "Keep the title" });
+		});
+		await act(async () => retry.reject(new Error("Stopped")));
+		expect(input).toHaveValue("");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(send.mock.calls[2]![0]).toBe(send.mock.calls[0]![0]);
+		expect(useArtifactCommentsStore.getState().pending[KEY]?.comments.map((note) => note.feedback)).toEqual(["Keep the title"]);
+	});
+
+	it("keeps uncertain notes separate in both docks after discarding failed text", async () => {
+		const first = Promise.withResolvers<void>();
+		const send = vi.fn<(message: string) => Promise<void>>().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+		const one = within(render(<Dock send={send} />).container);
+		const two = within(render(<Dock send={send} />).container);
+		await userEvent.type(one.getByRole("textbox"), "Review this{Enter}");
+		await userEvent.type(two.getByRole("textbox"), "Next draft");
+		await act(async () => first.reject(new CloudCpError("No answer", { status: 0 })));
+		await userEvent.click(one.getByRole("button", { name: "Discard" }));
+		await userEvent.type(two.getByRole("textbox"), "!{Enter}");
+		for (const dock of [one, two]) {
+			expect(dock.getByRole("alert")).toHaveTextContent("They may have reached the agent already");
+			expect(dock.getByRole("alert")).not.toHaveTextContent("Review this");
+			expect(dock.getByRole("button", { name: "Send message" })).toBeDisabled();
+		}
+		expect(send).toHaveBeenCalledOnce();
+		await userEvent.click(two.getByRole("button", { name: "Retry" }));
+		const parsed = parseArtifactCommentMessage(send.mock.calls[1]![0])!;
+		expect(parsed.message).toBe("");
+		expect(parsed.batch.comments.map((comment) => comment.feedback)).toEqual(["Say which Friday"]);
+		expect(one.getByRole("textbox")).toHaveValue("Next draft!");
+		await userEvent.clear(one.getByRole("textbox"));
 	});
 
 	it("sends notes alone, and typed text alone", async () => {
@@ -230,30 +464,28 @@ describe("ArtifactChatDock", () => {
 		const second = render(<Dock send={send} sessionId="sess-failed-newer" />);
 		await userEvent.type(screen.getByRole("textbox", { name: "Message the agent…" }), "And the footer");
 		await act(async () => fail(new Error("Session is stopped")));
-		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("Fix the header\n\nAnd the footer");
+		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("And the footer");
+		expect(screen.getByRole("alert")).toHaveTextContent("Fix the header");
 		second.unmount();
 		render(<Dock send={send} sessionId="sess-failed-newer" />);
-		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("Fix the header\n\nAnd the footer");
+		expect(screen.getByRole("textbox", { name: "Message the agent…" })).toHaveValue("And the footer");
+		expect(screen.getByRole("alert")).toHaveTextContent("Fix the header");
 	});
 
-	it("stays sending, Send held, when another dock's send fails meanwhile", async () => {
-		useArtifactCommentsStore.setState({ pending: {} });
-		const settle: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
-		const send = vi.fn((_message: string) => new Promise<void>((resolve, reject) => { settle.push({ resolve, reject }); }));
+	it("holds submission across views while still accepting a new draft", async () => {
+		const pending = Promise.withResolvers<void>();
+		const send = vi.fn((_message: string) => pending.promise);
 		const first = render(<Dock send={send} sessionId="sess-both" />);
-		await userEvent.type(within(first.container).getByRole("textbox", { name: "Message the agent…" }), "One{Enter}");
+		await userEvent.type(within(first.container).getByRole("textbox"), "One{Enter}");
 		const second = render(<Dock send={send} sessionId="sess-both" />);
-		const box = within(second.container).getByRole("textbox", { name: "Message the agent…" });
+		const box = within(second.container).getByRole("textbox");
 		await userEvent.type(box, "Two{Enter}");
-		expect(send).toHaveBeenCalledTimes(2);
-		await act(async () => settle[0]!.reject(new Error("Session is stopped")));
-		// The second dock's own send is still on its way: one Enter more sends nothing.
-		await userEvent.type(box, "{Enter}");
-		expect(send).toHaveBeenCalledTimes(2);
-		expect(within(second.container).queryByRole("alert")).not.toBeInTheDocument();
-		await act(async () => settle[1]!.resolve());
-		first.unmount();
-		second.unmount();
+		expect(within(second.container).getByRole("button", { name: "Send message" })).toBeDisabled();
+		expect(send).toHaveBeenCalledOnce();
+		await act(async () => pending.resolve());
+		expect(box).toHaveValue("Two");
+		expect(within(second.container).getByRole("button", { name: "Send message" })).toBeEnabled();
+		await userEvent.clear(box);
 	});
 
 	it("does not send text past the sender's limit, keeping it to shorten", async () => {

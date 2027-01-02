@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -63,7 +64,11 @@ func (s *Service) ReconcileBranchStates(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	recs, err := s.store.ListAllSessions(ctx)
+	// Serialized from the record read on, so a pass can never compare with, or
+	// persist over, what an overlapping pass on the same session just wrote.
+	s.branchStateMu.Lock()
+	defer s.branchStateMu.Unlock()
+	recs, err := s.store.ListLiveSessions(ctx)
 	if err != nil {
 		return err
 	}
@@ -77,6 +82,8 @@ func (s *Service) ReconcileSessionBranchState(ctx context.Context, id domain.Ses
 	if !ok {
 		return nil
 	}
+	s.branchStateMu.Lock()
+	defer s.branchStateMu.Unlock()
 	rec, found, err := s.store.GetSession(ctx, id)
 	if err != nil || !found {
 		return err
@@ -84,16 +91,16 @@ func (s *Service) ReconcileSessionBranchState(ctx context.Context, id domain.Ses
 	return s.reconcileBranchStates(ctx, writer, []domain.SessionRecord{rec}, false)
 }
 
+// reconcileBranchStates runs with branchStateMu held.
 func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateWriter, recs []domain.SessionRecord, full bool) error {
-	// Serialized so an older read can never persist over a newer one when the
-	// tick and a workspace change reconcile the same session at once.
-	s.branchStateMu.Lock()
-	defer s.branchStateMu.Unlock()
 	if s.branchTips == nil {
 		s.branchTips = map[domain.SessionID]string{}
 	}
 	if s.branchMissingBases == nil {
 		s.branchMissingBases = map[domain.SessionID]string{}
+	}
+	if s.branchUnknownMerges == nil {
+		s.branchUnknownMerges = map[domain.SessionID]time.Time{}
 	}
 
 	type projectLookup struct {
@@ -147,6 +154,11 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 			if !live[id] {
 				delete(s.branchTips, id)
 				delete(s.branchMissingBases, id)
+			}
+		}
+		for id := range s.branchUnknownMerges {
+			if !live[id] {
+				delete(s.branchUnknownMerges, id)
 			}
 		}
 	}
@@ -216,11 +228,15 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		// this pass reads moving, such as the PR files view fetching it into
 		// refs/ao/pr. Only that one object is rechecked; a snapshot already
 		// resolved keeps the idle pass free of git processes.
+		// A merge that could not decide is retried at most once per
+		// conflictMissRecheck, since a git without merge-tree never decides.
 		missing := s.branchMissingBases[rec.ID]
-		if missing == "" {
-			return nil
+		unknownAt, mergeUnknown := s.branchUnknownMerges[rec.ID]
+		recheck := mergeUnknown && s.now().Sub(unknownAt) >= conflictMissRecheck
+		if !recheck && missing != "" {
+			recheck, _ = gitPRBaseCommitExists(ctx, root, missing)
 		}
-		if exists, _ := gitPRBaseCommitExists(ctx, root, missing); !exists {
+		if !recheck {
 			return nil
 		}
 	}
@@ -242,6 +258,7 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		}
 	}
 	state := domain.SessionBranchState{Branch: target.branch, Head: local}
+	mergeUnknown := false
 	switch {
 	case base != "" && baseRef != "":
 		// One call counts both sides, so reading how far behind the base the
@@ -261,6 +278,10 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		if ahead > 0 && behind > 0 {
 			files, ok := gitMergeConflictFiles(ctx, root, base, local)
 			state.Conflicts = ok && len(files) > 0
+			mergeUnknown = !ok
+			if mergeUnknown {
+				s.branchUnknownMerges[rec.ID] = s.now()
+			}
 		}
 	case base != "":
 		// Only a recorded commit: there is no base branch to be behind.
@@ -300,6 +321,9 @@ func (s *Service) reconcileBranchTarget(ctx context.Context, writer branchStateW
 		s.branchMissingBases[rec.ID] = missingSnapshot
 	} else {
 		delete(s.branchMissingBases, rec.ID)
+	}
+	if !mergeUnknown {
+		delete(s.branchUnknownMerges, rec.ID)
 	}
 	return nil
 }
@@ -625,8 +649,7 @@ func prBranchBase(ctx context.Context, root string, pr domain.PullRequest, prRef
 // unexpected response leave the lookup unanswered.
 func gitPRBaseCommitExists(ctx context.Context, root, snapshot string) (exists, answered bool) {
 	revision := snapshot + "^{commit}"
-	cmd := workspaceGitCommand(ctx, root, "cat-file", "--batch-check=%(objecttype)")
-	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1")
+	cmd := offlineGitCommand(ctx, root, "cat-file", "--batch-check=%(objecttype)")
 	cmd.Stdin = strings.NewReader(revision + "\n")
 	out, err := cmd.Output()
 	if err != nil {

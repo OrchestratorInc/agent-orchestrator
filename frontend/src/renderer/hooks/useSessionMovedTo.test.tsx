@@ -21,8 +21,9 @@ const project = (id: string, hostId?: string) => ({ id, hostId, sessions: [{ id:
 const movedToB = { movedTo: { hostId: "h_b", transferId: "tr1", label: "MacBook B", projectId: "web", sessionId: "web-9" } };
 const pendingToB = { pending: { hostId: "h_b", transferId: "tr1", label: "MacBook B", projectId: "web-2", sessionId: "" } };
 
-function render<T>(hook: (session: WorkspaceSession) => T, machineId: string, transfer: unknown, session: Partial<WorkspaceSession>) {
+function render<T>(hook: (session: WorkspaceSession) => T, machineId: string, transfer: unknown, session: Partial<WorkspaceSession>, hostMove: unknown = null) {
 	const client = new QueryClient();
+	client.setQueryData(["host-move", session.hostId ?? "local", "web-3"], hostMove);
 	client.setQueryData(["machine-id"], machineId);
 	client.setQueryData(["session-moved-to", session.hostId ?? "local", "web-3", Boolean(session.isTerminated)], transfer);
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
@@ -44,6 +45,8 @@ it("leaves an unfinished move to the banner while the banner shows it", () => {
 
 	act(() => useMoveStore.setState({ moves: {} }));
 	expect(result.current?.label).toBe("MacBook B");
+
+	expect(render(usePendingMove, "h_a", pendingToB, {}, { state: "moving", destination: {} }).current).toBeUndefined();
 });
 
 it("opens a moved session on the computer it moved to, not a local session with the same id", () => {

@@ -18,7 +18,7 @@
  */
 
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
-import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, ShieldX, SlidersHorizontal, TriangleAlert, type AppIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
@@ -33,8 +33,8 @@ import {
 } from "../ui/option-menu";
 import { fallbackEffort, useApplyEffortDefault } from "../../lib/effort";
 import { cn } from "../../lib/utils";
-import { effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel } from "../settings/EffortPicker";
-import { agentModelDisplayLabel, splitClaudeModels } from "../../lib/agent-model-choices";
+import { allowsUnverifiedEffortFallback, effortDisplayLabel, EffortMenuItems, EffortPicker, formatEffortLabel, resolveEffortChoices } from "../settings/EffortPicker";
+import { agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../lib/agent-model-choices";
 import { Switch } from "../ui/switch";
 import { DropdownMenuSegment, DropdownMenuSegmentedRow } from "../ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -110,6 +110,14 @@ const HERMES_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: s
 	},
 };
 
+// Perplexity runs shell commands without asking in every tier.
+const PERPLEXITY_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
+	...APPROVAL_COPY,
+	default: { ...APPROVAL_COPY.default, description: "Edits files and runs commands without asking" },
+	"accept-edits": { ...APPROVAL_COPY["accept-edits"], description: "Edits files and runs commands without asking" },
+	auto: { ...APPROVAL_COPY.auto, description: "Edits files and runs commands without asking" },
+};
+
 // Codex has three distinct permission profiles. Its default is already full
 // access in AO's isolated worktree posture, so expose it as that rather than a
 // fourth, ambiguous "default" option.
@@ -163,6 +171,7 @@ export function TurnSettingsBar({
 	approvalModeLimits,
 	reroute,
 	onChange,
+	onClearEffort,
 	onRememberPermissions,
 	rememberPermissionsPending,
 	rememberPermissionsError,
@@ -174,7 +183,10 @@ export function TurnSettingsBar({
 	configPending,
 	error,
 	disabled,
+	lockedReason,
 	autoSelectEffortOnOpen = false,
+	catalogSource,
+	customEndpointCatalog,
 	agentSwitch,
 	beforePicker,
 	modelsLoading,
@@ -206,6 +218,8 @@ export function TurnSettingsBar({
 	reroute?: ModelReroute;
 	/** `picked` is set when the user chose that setting from its own menu. */
 	onChange?: (next: TurnSettings, picked?: keyof TurnSettings) => void;
+	/** Resets the saved effort to the agent's default. Unset where that is not offered. */
+	onClearEffort?: () => void;
 	/** `null` forgets the project's remembered mode. */
 	onRememberPermissions?: (mode: ApprovalMode | null) => Promise<unknown> | void;
 	rememberPermissionsPending?: boolean;
@@ -230,8 +244,13 @@ export function TurnSettingsBar({
 	 * always selects one regardless.
 	 */
 	autoSelectEffortOnOpen?: boolean;
+	/** Catalog provenance; configured gateways may omit model effort capabilities. */
+	catalogSource?: string;
+	/** True when the catalog came from a custom endpoint, even when it returned a model list. */
+	customEndpointCatalog?: boolean;
 	error?: string;
 	disabled?: boolean;
+	lockedReason?: string;
 	/** Turns the model control into one picker for agent, model and effort, laid out before the permissions. */
 	agentSwitch?: AgentSwitchProps;
 	/** Drawn just before that picker, such as the context meter. */
@@ -267,8 +286,40 @@ export function TurnSettingsBar({
 		? displayModels.find((model) => model.id === reroute.toModel)?.displayName ?? reroute.toModel
 		: undefined;
 	const modelLabel = rerouted ?? chosenLabel;
-	const availableEfforts = (selected ?? fallback)?.efforts ?? [];
-	const efforts = availableEfforts.filter((effort) => effort.toLowerCase() !== "default");
+	const settingsOwnerRef = useRef<{ harness: string | undefined; model: string | undefined }>({
+		harness,
+		model: settings.model,
+	});
+	const matchedListedModel = Boolean(selected ?? fallback);
+	if (
+		settingsOwnerRef.current.harness === harness ||
+		!settings.model ||
+		settings.model !== settingsOwnerRef.current.model ||
+		matchedListedModel
+	) {
+		settingsOwnerRef.current = { harness, model: settings.model };
+	}
+	const settingsBelongToOtherAgent = Boolean(
+		settings.model &&
+		settingsOwnerRef.current.harness !== undefined &&
+		settingsOwnerRef.current.harness !== harness &&
+		!matchedListedModel,
+	);
+	const switchingAgent = Boolean(agentSwitch?.pending);
+	const offerEffortFallback =
+		!switchingAgent &&
+		!settingsBelongToOtherAgent &&
+		allowsUnverifiedEffortFallback(
+			harness,
+			!modelsLoading,
+			Boolean(isConcreteModelID(settings.model ?? "") || matchedListedModel),
+			matchedListedModel,
+			Boolean(customEndpointCatalog || catalogSource === "configured"),
+		);
+	const { choices: efforts, unverified: unverifiedEfforts } = resolveEffortChoices(
+		(selected ?? fallback)?.efforts,
+		offerEffortFallback,
+	);
 	const selectedEffort =
 		settings.reasoningEffort && settings.reasoningEffort !== "default"
 			? settings.reasoningEffort
@@ -278,6 +329,7 @@ export function TurnSettingsBar({
 		harness === "codex" ? CODEX_APPROVAL_COPY
 		: harness === "agy" ? AGY_APPROVAL_COPY
 		: harness === "hermes" ? HERMES_APPROVAL_COPY
+		: harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY
 		: APPROVAL_COPY;
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : harness === "agy" ? AGY_APPROVAL_ORDER : APPROVAL_ORDER;
 	const activeApprovalMode = shownApprovalMode(harness, settings.approvalMode ?? "default");
@@ -312,22 +364,31 @@ export function TurnSettingsBar({
 	// selected effort. AO picks a level and sets it, so what the picker shows is
 	// what the next turn uses.
 	const acpEffortOption = grouped.effort.at(0);
+	// A cleared effort stays cleared until another model is picked.
+	const effortModel = `${harness}:${grouped.model[0]?.currentValue ?? settings.model}`;
+	const [effortClearedFor, setEffortClearedFor] = useState<string>();
+	const effortCleared = effortClearedFor === effortModel;
+	useEffect(() => setEffortClearedFor((cleared) => cleared === effortModel ? cleared : undefined), [effortModel]);
+	const clearEffort = onClearEffort && (() => {
+		setEffortClearedFor(effortModel);
+		onClearEffort();
+	});
 	useApplyEffortDefault(
 		`${harness}:${grouped.model.map((option) => option.currentValue).join(":")}`,
 		acpEffortOption ? acpFallbackEffort(acpEffortOption) : undefined,
 		(value) => {
 			if (acpEffortOption) applyOption(acpEffortOption.id, { value });
 		},
-		{ disabled: optionDisabled || !onChangeConfigOption, applyOnMount: autoSelectEffortOnOpen },
+		{ disabled: optionDisabled || !onChangeConfigOption || effortCleared, applyOnMount: autoSelectEffortOnOpen },
 	);
 	const nativeEffortUnset = !settings.reasoningEffort || settings.reasoningEffort === "default";
 	useApplyEffortDefault(
 		`${harness}:${settings.model ?? fallback?.id}`,
 		// Only for a model this agent lists: just after a switch the settings can still be
 		// the previous agent's, and saving an effort would carry its model onto the new one.
-		nativeModelMenu && nativeEffortUnset && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
+		nativeModelMenu && nativeEffortUnset && !unverifiedEfforts && (selected ?? fallback) ? fallbackEffort(efforts, (selected ?? fallback)?.defaultEffort) : undefined,
 		(value) => onChange?.({ ...settings, reasoningEffort: value }),
-		{ disabled: optionDisabled || !onChange, applyOnMount: autoSelectEffortOnOpen },
+		{ disabled: optionDisabled || !onChange || effortCleared, applyOnMount: autoSelectEffortOnOpen },
 	);
 	const modeOption = grouped.mode;
 	const inlineExecutionMode =
@@ -425,7 +486,7 @@ export function TurnSettingsBar({
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
 		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
-		: [APPROVAL_COPY, APPROVAL_ORDER] as const;
+		: [pending?.harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
 	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
@@ -467,7 +528,9 @@ export function TurnSettingsBar({
 			},
 			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
 			effort: effortLabel,
+			unverifiedEfforts,
 			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
+			onClearEffort: clearEffort,
 			...ultracodeControls,
 			...nativeFastControls,
 		}
@@ -494,6 +557,7 @@ export function TurnSettingsBar({
 			onPickEffort: acpEffortOption && onChangeConfigOption
 				? (value) => applyOption(acpEffortOption.id, { value })
 				: undefined,
+			onClearEffort: clearEffort,
 			// A mode beside Fast mode, not an effort level.
 			...ultracodeControls,
 			...fastControls,
@@ -501,6 +565,12 @@ export function TurnSettingsBar({
 				? { thinking: optionIsEnabled(thinkingOption), onToggleThinking: (on: boolean) => setConfigToggle(thinkingOption, on, applyOption) }
 				: {}),
 		};
+	const lastLive = useRef<{ key: string; source: PickerSource } | undefined>(undefined);
+	const pickerScope = JSON.stringify([agentSwitch?.cloudOrgId, agentSwitch?.hostId, agentSwitch?.projectId]);
+	const liveKey = `${pickerScope}:${harness}:${settings.model ?? ""}`;
+	if (!modelsLoading && !disabled) lastLive.current = { key: liveKey, source: current };
+	// A V2 orchestrator restarts by itself after an app update; its picker must not show that.
+	const keptSource = permissionsFixed && modelsLoading && lastLive.current?.key === liveKey ? lastLive.current.source : undefined;
 	// Plan and on/off settings live in the add menu; here is anything past the first model and effort.
 	const hasPickerExtras = unified && Boolean(onChangeConfigOption) && (grouped.extra.length > 0 ||
 		(!nativeModelMenu && (grouped.model.length > 1 || grouped.effort.length > 1)));
@@ -534,6 +604,17 @@ export function TurnSettingsBar({
 		);
 	} : undefined;
 
+	const resolvedActiveTurn = useMemo(() => {
+		const info = agentSwitch?.activeTurn;
+		if (!info) return undefined;
+		if (info.modelLabel) return info;
+		const fromCatalog = info.modelId
+			? displayModels.find((model) => model.id === info.modelId)?.displayName
+				?? current.models.find((model) => model.id === info.modelId)?.label
+			: undefined;
+		return fromCatalog ? { ...info, modelLabel: fromCatalog } : info;
+	}, [agentSwitch?.activeTurn, current.models, displayModels]);
+
 	return (
 		<div role="group" aria-label="Turn settings" className="flex min-w-0 flex-1 flex-col gap-0.5">
 			<div className="flex h-7 min-w-0 flex-1 items-center justify-between gap-2">
@@ -542,16 +623,20 @@ export function TurnSettingsBar({
 						<>
 							{beforePicker}
 							<AgentModelPicker
+								key={pickerScope}
 								currentHarness={harness}
-								current={current}
+								current={keptSource ?? current}
 								agentSwitch={agentSwitch}
+								activeTurn={resolvedActiveTurn}
 								// Stays usable while a pick is saved; overlapping saves are written in order.
 								disabled={disabled || rememberPermissionsPending}
 								// Only an agent that sends back its own settings has any to load; AO's would just flicker.
 								loading={configPending && !nativeModelMenu}
-								loadingModels={modelsLoading}
+								loadingModels={modelsLoading && !keptSource}
 								savedModel={settings.model || lastModel}
+								savedEffort={settings.reasoningEffort}
 								title={reroute ? `The provider answered with ${rerouted} instead of ${reroute.fromModel ?? chosenLabel}` : undefined}
+								lockedReason={lockedReason}
 								extras={pickerExtras}
 								autoCompact={pickerAutoCompact}
 								onCloseAutoFocus={restoreComposerFocus}
@@ -568,7 +653,9 @@ export function TurnSettingsBar({
 							groupLabel={modelGroupLabel}
 							efforts={efforts}
 							defaultEffort={(selected ?? fallback)?.defaultEffort}
-							availability={(selected ?? fallback)?.efforts === undefined ? "unknown" : efforts.length ? "supported" : "unsupported"}
+							availability={efforts.length ? "supported" : (selected ?? fallback)?.efforts !== undefined ? "unsupported" : "unknown"}
+							unverified={unverifiedEfforts}
+							agentId={harness}
 							reroute={reroute}
 							rerouted={rerouted}
 							chosenLabel={chosenLabel}
@@ -599,6 +686,7 @@ export function TurnSettingsBar({
 							option={standaloneExecutionMode}
 							planReturn={planReturn}
 							disabled={optionDisabled}
+							lockedReason={lockedReason}
 							onChange={applyOption}
 						/>
 					) : null}
@@ -665,6 +753,7 @@ export function TurnSettingsBar({
 							<Picker
 								label={approvalLabel}
 													title="Approval policy for the next turn"
+													lockedReason={lockedReason}
 													disabled={optionDisabled}
 								leadIcon={unified ? permissionIcon(permissionLook(harness, activeApprovalMode)) : undefined}
 								showCaret
@@ -720,8 +809,8 @@ export function TurnSettingsBar({
 								disabled={optionDisabled}
 								onClick={leavePlan}
 								aria-label="Plan mode is on. Turn it off"
-								title="Plan mode is on. Click to turn it off"
-								className="rounded-lg"
+								title={lockedReason ?? "Plan mode is on. Click to turn it off"}
+								className="rounded-lg disabled:pointer-events-auto"
 							>
 								<ListTodo aria-hidden="true" className="size-icon-sm shrink-0" />
 								<span>Plan</span>
@@ -755,6 +844,8 @@ function ModelEffortPicker({
 	efforts,
 	defaultEffort,
 	availability,
+	unverified = false,
+	agentId,
 	reroute,
 	rerouted,
 	chosenLabel,
@@ -773,6 +864,8 @@ function ModelEffortPicker({
 	efforts: string[];
 	defaultEffort?: string;
 	availability: "supported" | "unsupported" | "unknown";
+	unverified?: boolean;
+	agentId?: string;
 	reroute?: ModelReroute;
 	rerouted?: string;
 	chosenLabel: string;
@@ -849,6 +942,8 @@ function ModelEffortPicker({
 								value={savedEffort}
 								choices={effortChoices}
 								availability={availability}
+								unverified={unverified}
+								agentId={agentId}
 								defaultEffort={defaultEffort}
 								compact
 								onChange={(value) => change({ ...settings, reasoningEffort: value || undefined })}
@@ -1109,11 +1204,13 @@ function ExecutionModePicker({
 	option,
 	planReturn,
 	disabled,
+	lockedReason,
 	onChange,
 }: {
 	option: ChatConfigOption;
 	planReturn?: string;
 	disabled?: boolean;
+	lockedReason?: string;
 	onChange: (optionId: string, value: ChatConfigOptionValue) => void;
 }) {
 	return (
@@ -1124,6 +1221,7 @@ function ExecutionModePicker({
 				aria-label="Model mode for the next turn"
 				aria-description={executionModeLabel(option)}
 				title="Model mode for the next turn"
+				lockedReason={lockedReason}
 				className={TRIGGER_CLASS}
 			>
 				<span className="min-w-0 max-w-[16ch] truncate">{executionModeLabel(option)}</span>
@@ -1459,6 +1557,7 @@ export function ComposerMenuRow({
 	icon: Icon,
 	title,
 	description,
+	lockedReason,
 	checked,
 	disabled,
 	onSelect,
@@ -1466,12 +1565,13 @@ export function ComposerMenuRow({
 	icon: AppIcon;
 	title: string;
 	description?: string;
+	lockedReason?: string;
 	checked?: boolean;
 	disabled?: boolean;
 	onSelect: () => void;
 }) {
 	return (
-		<OptionMenuItem disabled={disabled} onSelect={onSelect} className="gap-2">
+		<OptionMenuItem disabled={disabled} onSelect={onSelect} title={lockedReason} className="gap-2">
 			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 text-foreground">{title}</span>
 			{description ? <span className="min-w-0 truncate text-muted-foreground">{description}</span> : null}
@@ -1496,6 +1596,7 @@ export function ComposerModeItems({
 	onChange,
 	onChangeConfigOption,
 	disabled,
+	lockedReason,
 }: {
 	configOptions: ChatConfigOption[];
 	settings: TurnSettings;
@@ -1504,6 +1605,7 @@ export function ComposerModeItems({
 	onChange?: (next: TurnSettings) => void;
 	onChangeConfigOption?: (optionId: string, value: ChatConfigOptionValue) => Promise<unknown> | void;
 	disabled?: boolean;
+	lockedReason?: string;
 }) {
 	const grouped = partitionConfigOptions(configOptions);
 	const apply = (optionId: string, value: ChatConfigOptionValue) => {
@@ -1535,7 +1637,8 @@ export function ComposerModeItems({
 			key={index}
 			icon={row.icon}
 			title={row.title}
-			description={`Turn ${row.title.toLowerCase()} ${row.on ? "off" : "on"}`}
+			description={lockedReason ?? `Turn ${row.title.toLowerCase()} ${row.on ? "off" : "on"}`}
+			lockedReason={lockedReason}
 			checked={row.on}
 			disabled={disabled}
 			onSelect={row.toggle}
@@ -1552,6 +1655,7 @@ export function ComposerModeItems({
 function Picker({
 	label,
 	title,
+	lockedReason,
 	disabled,
 	badge,
 	children,
@@ -1563,6 +1667,7 @@ function Picker({
 }: {
 	label: string;
 	title: string;
+	lockedReason?: string;
 	disabled?: boolean;
 	/** The current choice will not hold for the next message: marked red. */
 	alert?: boolean;
@@ -1577,12 +1682,17 @@ function Picker({
 	/** Which trigger edge the panel pins to: the one that stays put while the label changes width. */
 	align?: "start" | "end";
 }) {
+	// A narrow composer folds an iconed label away; the tooltip and the
+	// description still name the current choice.
+	const folds = Boolean(alert || LeadIcon);
 	return (
 		<OptionMenu>
 				<OptionMenuTrigger variant="ghost"
 					showCaret={showCaret}
 					aria-label={title}
-					title={title}
+					aria-description={folds ? label : undefined}
+					title={folds ? `${title}: ${label}` : title}
+					lockedReason={lockedReason}
 					disabled={disabled}
 					className={cn(TRIGGER_CLASS, LeadIcon ? (showCaret ? "pl-2 pr-1" : "px-2") : undefined, alert ? "text-destructive" : undefined)}
 				>
@@ -1590,7 +1700,7 @@ function Picker({
 					    never reads as one more muted label, while the text stays neutral. */}
 					{alert ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />
 						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
-					<span className="min-w-0 max-w-[16ch] truncate">{label}</span>
+					<span data-composer-label={folds ? "" : undefined} className="min-w-0 max-w-[16ch] truncate">{label}</span>
 					{badge}
 				</OptionMenuTrigger>
 			<OptionMenuContent

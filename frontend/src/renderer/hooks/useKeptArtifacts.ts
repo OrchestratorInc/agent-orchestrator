@@ -21,7 +21,8 @@ export type KeptArtifactSet = {
 };
 
 async function fetchKeptArtifacts(): Promise<KeptArtifactSet[]> {
-	const { data, error } = await apiClient.GET("/api/v1/kept-artifacts");
+	const { data, error, response } = await apiClient.GET("/api/v1/kept-artifacts");
+	if (response?.status === 404) return [];
 	if (error) throw error;
 	return (data?.sets ?? []).map((set) => ({
 		sessionId: set.sessionId,

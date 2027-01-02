@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
 	paired: [] as unknown[], others: {} as Record<string, unknown>,
 	stillAnswers: vi.fn(async (): Promise<boolean> => false),
 }));
+const dictation = vi.hoisted(() => ({ sync: vi.fn() }));
+vi.mock("./voice/dictationSettings", () => ({ syncSharedDictationLanguage: dictation.sync }));
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({ org: null, projects: [], sessions: [], connections: [], chatHarnesses: [], client: {}, upsertSession: () => {}, refreshSessions: async () => {}, refresh: async () => {} }) }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {} } }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
@@ -414,4 +416,15 @@ it("retries soon after the network report changes, even after a long stretch off
 	await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
 	expect(state.resolve.mock.calls.length).toBe(races + 1);
 	expect(current.connection).toBe("open");
+});
+
+// A language changed on the desktop has to reach a phone that stays connected:
+// the config does not change, so only the poll can notice it.
+it("refreshes the shared dictation language while polling without a config change", async () => {
+	await mount();
+	dictation.sync.mockClear();
+	await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+	expect(dictation.sync).toHaveBeenCalledTimes(1);
+	await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+	expect(dictation.sync).toHaveBeenCalledTimes(2);
 });

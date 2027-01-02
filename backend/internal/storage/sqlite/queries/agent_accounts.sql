@@ -82,7 +82,7 @@ SELECT EXISTS (
 -- Account changes invalidate only this session's active provider's pending work.
 -- name: CancelSessionTurnAutoResume :exec
 UPDATE conversation_turns
-SET usage_limit_auto_resume = 0, usage_limit_resume_error = ''
+SET usage_limit_auto_resume = 0, usage_limit_resume_error = '', usage_limit_requires_verification = 0
 WHERE handled_by_session_id = sqlc.arg(session_id) AND usage_limit_auto_resume = 1
   AND EXISTS (
       SELECT 1 FROM sessions s WHERE s.id = conversation_turns.handled_by_session_id

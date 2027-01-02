@@ -77,7 +77,10 @@ export function ModelSearchSheet({ visible, agents, chosenAgent, chosenModel, ru
 	const [query, setQuery] = useState("");
 	// Each search starts empty.
 	useEffect(() => { if (visible) setQuery(""); }, [visible]);
-	const sections = useMemo(() => matchModels(agents, query, chosenAgent, agentsLocked, runningAgent), [agents, query, chosenAgent, agentsLocked, runningAgent]);
+	const shown = useRef<ModelSearchSection[]>([]);
+	// Closed, it matches nothing, so no agent's whole list is built for it; closing, it keeps what it showed.
+	const sections = useMemo(() => (visible ? matchModels(agents, query, chosenAgent, agentsLocked, runningAgent) : shown.current), [visible, agents, query, chosenAgent, agentsLocked, runningAgent]);
+	shown.current = sections;
 	const browsable = onBrowse ? agents.filter((agent) => agent.catalogTotal !== undefined && !agentHeld(agent.id, agentsLocked, chosenAgent, runningAgent)) : [];
 	const pick = (agent: string, model: string) => { if (agents.find((item) => item.id === agent)?.models.find((item) => item.key === model)?.unavailableReason) return; haptics.select(); onPick(agent, model); };
 	// On Android the page is a dialog window of its own: autoFocus gives its

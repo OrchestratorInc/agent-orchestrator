@@ -159,6 +159,11 @@ type AgentAccountIdentity struct {
 	Name         string `json:"name,omitempty"`
 	Organization string `json:"organization,omitempty"`
 	Plan         string `json:"plan,omitempty"`
+	// Usage is the harness's own one-line summary of the account's balance.
+	Usage string `json:"usage,omitempty"`
+	// UsageDetails is the same balance as separate amounts. It is nil when the
+	// harness reported none, or something AO does not recognize.
+	UsageDetails *AgentAccountBalance `json:"usageDetails,omitempty"`
 	// Provider is the model provider an API key or login is for, when the
 	// harness supports several (e.g. "zai-coding-plan").
 	Provider string             `json:"provider,omitempty"`
@@ -167,6 +172,61 @@ type AgentAccountIdentity struct {
 	// name, a home-relative file path or a command. Never a credential value.
 	SourceKind AgentCredentialSourceKind `json:"sourceKind,omitempty" enum:"environment,file,command,keychain"`
 	Source     string                    `json:"source,omitempty"`
+}
+
+// AgentAccountBalance is what a credit-based harness reports about its account's
+// balance. A missing field was not reported: nothing here is filled in from a
+// published plan.
+type AgentAccountBalance struct {
+	// Included is usage the plan covers before any credits are spent.
+	Included []AgentIncludedUsage `json:"included,omitempty"`
+	// IncludedUnavailable means the harness could not read the included usage,
+	// which is not the same as the plan having none.
+	IncludedUnavailable bool `json:"includedUnavailable,omitempty"`
+	// Bonus is a separate allowance spent before everything else.
+	Bonus *AgentCreditAllowance `json:"bonus,omitempty"`
+	// Seat is an organization member's own allocation, and Pool what the member
+	// drew from the organization's shared credits.
+	Seat *AgentCreditAllowance `json:"seat,omitempty"`
+	Pool *AgentCreditPool      `json:"pool,omitempty"`
+	// Credits is a personal account's remaining balance. It can be negative.
+	Credits *float64 `json:"credits,omitempty"`
+}
+
+// AgentIncludedUsageKind is which included allowance a percentage is for.
+type AgentIncludedUsageKind string
+
+const (
+	// AgentIncludedUsageWeekly is the plan's weekly allowance.
+	AgentIncludedUsageWeekly AgentIncludedUsageKind = "weekly"
+	// AgentIncludedUsageInstant is the part for Instant mode, on accounts that have one.
+	AgentIncludedUsageInstant AgentIncludedUsageKind = "instant"
+	// AgentIncludedUsageHigherModes is the part for the modes above Instant.
+	AgentIncludedUsageHigherModes AgentIncludedUsageKind = "higher_modes"
+)
+
+// AgentIncludedUsage is one included allowance. Its size is not published, so
+// it is known only as a percentage.
+type AgentIncludedUsage struct {
+	Kind        AgentIncludedUsageKind `json:"kind" enum:"weekly,instant,higher_modes"`
+	UsedPercent float64                `json:"usedPercent" minimum:"0" maximum:"100"`
+	// ResetsAt is missing until the allowance is first used.
+	ResetsAt *time.Time `json:"resetsAt,omitempty" format:"date-time"`
+}
+
+// AgentCreditAllowance is a fixed number of credits and how many were used.
+type AgentCreditAllowance struct {
+	Used  float64 `json:"used"`
+	Total float64 `json:"total"`
+}
+
+// AgentCreditPool is what one member used of an organization's shared credits.
+// The pool's own size is not reported to members.
+type AgentCreditPool struct {
+	Used float64 `json:"used"`
+	// Cap is the member's limit; it is missing when there is none.
+	Cap      *float64 `json:"cap,omitempty"`
+	Depleted bool     `json:"depleted,omitempty"`
 }
 
 // EnvironmentSource names an environment variable as the credential source.
@@ -205,6 +265,12 @@ func (a AgentAccountIdentity) Merge(other AgentAccountIdentity) AgentAccountIden
 	if a.Plan == "" {
 		a.Plan = other.Plan
 	}
+	if a.Usage == "" {
+		a.Usage = other.Usage
+	}
+	if a.UsageDetails == nil {
+		a.UsageDetails = other.UsageDetails
+	}
 	if a.Provider == "" {
 		a.Provider = other.Provider
 	}
@@ -221,6 +287,8 @@ func (a AgentAccountIdentity) Merge(other AgentAccountIdentity) AgentAccountIden
 // deliverable email address.
 const maxAccountIdentityRunes = 254
 
+const maxAccountUsageRunes = 1000
+
 // Sanitized trims each field, drops values with control characters or past
 // the length bound, and returns nil when nothing displayable remains.
 func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
@@ -229,6 +297,8 @@ func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
 		Name:         displayAccountField(a.Name),
 		Organization: displayAccountField(a.Organization),
 		Plan:         displayAccountField(a.Plan),
+		Usage:        displayAccountText(a.Usage, maxAccountUsageRunes),
+		UsageDetails: a.UsageDetails,
 		Provider:     displayAccountField(a.Provider),
 	}
 	switch a.Method {
@@ -253,8 +323,12 @@ func (a AgentAccountIdentity) Sanitized() *AgentAccountIdentity {
 }
 
 func displayAccountField(value string) string {
+	return displayAccountText(value, maxAccountIdentityRunes)
+}
+
+func displayAccountText(value string, maxRunes int) string {
 	value = strings.TrimSpace(value)
-	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > maxAccountIdentityRunes {
+	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > maxRunes {
 		return ""
 	}
 	for _, r := range value {
@@ -265,12 +339,19 @@ func displayAccountField(value string) string {
 	return value
 }
 
+// HarnessSessionUsage summarizes retained sessions for ranking harnesses.
+type HarnessSessionUsage struct {
+	Count      int
+	LastUsedAt time.Time
+}
+
 // AgentReadinessSnapshot is the daemon-owned readiness view for one harness.
 // EffectiveReadiness is always derived when a snapshot is read.
 type AgentReadinessSnapshot struct {
 	ID                 string                         `json:"id"`
 	Label              string                         `json:"label"`
 	CanStopTurn        bool                           `json:"canStopTurn,omitempty"`
+	BuiltIn            bool                           `json:"builtIn,omitempty" description:"The agent is compiled into Orchestrator, so there is no separate CLI to install."`
 	Installation       AgentInstallationObservation   `json:"installation"`
 	Authentication     AgentAuthenticationObservation `json:"authentication"`
 	EffectiveReadiness AgentEffectiveReadiness        `json:"effectiveReadiness" enum:"ready,not_ready,unknown"`

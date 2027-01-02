@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { CloudUsage } from "../../hooks/useCloudTokenUsage";
 import type { UsageUnit } from "../../lib/usage-report";
+import { EmptyState } from "../EmptyState";
 import { UsageSpend } from "./UsageSpend";
 
 /**
@@ -8,7 +9,7 @@ import { UsageSpend } from "./UsageSpend";
  * Local view, for the sessions the user's Cloud coding-agent accounts ran,
  * priced with the same prices.
  */
-export function CloudTokenUsage({ usage, unit, onUnitChange }: { usage: CloudUsage; unit: UsageUnit; onUnitChange: (unit: UsageUnit) => void }) {
+export function CloudTokenUsage({ usage, unit, onUnitChange, illustration = true }: { usage: CloudUsage; unit: UsageUnit; onUnitChange: (unit: UsageUnit) => void; illustration?: boolean }) {
 	const { t, i18n } = useTranslation();
 	const notes = (
 		<div className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -21,11 +22,9 @@ export function CloudTokenUsage({ usage, unit, onUnitChange }: { usage: CloudUsa
 
 	if (usage.report.rows.length === 0) {
 		return (
-			<div className="flex flex-col items-center gap-1 py-16 text-center">
-				<p className="text-control font-medium text-foreground">{t("usage.cloud.empty.title")}</p>
-				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloud.empty.body")}</p>
+			<EmptyState className="flex-1 justify-center pb-empty-offset-y" scene={illustration ? "usage" : undefined} title={t("usage.cloud.empty.title")} description={t("usage.cloud.empty.body")}>
 				<div className="mt-3 max-w-sm">{notes}</div>
-			</div>
+			</EmptyState>
 		);
 	}
 	return (

@@ -18,6 +18,9 @@ const boundaries = new Map<
 >();
 const boundarySnapshots = new Map<string, readonly ChatDraftBoundaryKind[]>();
 const windowDraftRisks = new Set<ChatDraftBoundaryKind>();
+// Risks held by several owners at once, each until it lets go: the count per kind.
+const windowRiskHolds = new Map<ChatDraftBoundaryKind, number>();
+const holdsSettled = new Set<() => void>();
 const draftFlushers = new Set<() => void>();
 const retainedDraftFlushers = new Set<() => void>();
 const listeners = new Set<() => void>();
@@ -123,18 +126,67 @@ export function setWindowChatDraftRisk(kind: ChatDraftBoundaryKind, active: bool
 	else windowDraftRisks.delete(kind);
 }
 
+/**
+ * Counts the window as holding kind until the returned release runs. Unlike
+ * setWindowChatDraftRisk, holds from different owners add up, so one letting go
+ * never clears another's.
+ */
+export function holdWindowChatDraftRisk(kind: ChatDraftBoundaryKind): () => void {
+	windowRiskHolds.set(kind, (windowRiskHolds.get(kind) ?? 0) + 1);
+	let held = true;
+	return () => {
+		if (!held) return;
+		held = false;
+		const left = (windowRiskHolds.get(kind) ?? 1) - 1;
+		if (left > 0) windowRiskHolds.set(kind, left);
+		else windowRiskHolds.delete(kind);
+		if (windowRiskHolds.size > 0) return;
+		for (const settle of Array.from(holdsSettled)) settle();
+	};
+}
+
+export function hasWindowChatDraftHolds(): boolean {
+	return windowRiskHolds.size > 0;
+}
+
+/** Resolves once no hold is left, or after timeoutMs. */
+export function windowChatDraftHoldsSettled(timeoutMs: number): Promise<void> {
+	if (windowRiskHolds.size === 0) return Promise.resolve();
+	return new Promise((resolve) => {
+		const done = () => {
+			holdsSettled.delete(done);
+			window.clearTimeout(timer);
+			resolve();
+		};
+		const timer = window.setTimeout(done, timeoutMs);
+		holdsSettled.add(done);
+	});
+}
+
 export function getWindowChatDraftRisks(excludeSessionId?: string): readonly ChatDraftBoundaryKind[] {
-	if (boundarySnapshots.size === 0 && windowDraftRisks.size === 0) return EMPTY_BOUNDARIES;
+	if (boundarySnapshots.size === 0 && windowDraftRisks.size === 0 && windowRiskHolds.size === 0) return EMPTY_BOUNDARIES;
 	const active: ChatDraftBoundaryKind[] = [];
 	for (const [sessionId, kinds] of boundarySnapshots) {
 		if (sessionId !== excludeSessionId) active.push(...kinds);
 	}
-	active.push(...windowDraftRisks);
+	active.push(...windowDraftRisks, ...windowRiskHolds.keys());
 	return parseChatDraftBoundaryKinds(active) ?? EMPTY_BOUNDARIES;
 }
 
-export function flushAndGetWindowChatDraftRisks(): readonly ChatDraftBoundaryKind[] {
-	flushPendingChatDrafts();
+let flushingForUnload = false;
+
+/** True while the page flushes because it is unloading (beforeunload): a save must start before the flush returns. */
+export function isChatDraftFlushForUnload(): boolean {
+	return flushingForUnload;
+}
+
+export function flushAndGetWindowChatDraftRisks({ unload = false }: { unload?: boolean } = {}): readonly ChatDraftBoundaryKind[] {
+	flushingForUnload = unload;
+	try {
+		flushPendingChatDrafts();
+	} finally {
+		flushingForUnload = false;
+	}
 	return getWindowChatDraftRisks();
 }
 
@@ -163,13 +215,14 @@ export function confirmDiscardChatDrafts(
 
 export function chatDraftBoundaryCopy(kind: ChatDraftBoundaryKind): string {
 	if (kind === "unsaved-files") return appI18n.t("files.unsavedNativeDetail");
+	if (kind === "unsaved-artifact-edits") return appI18n.t("files.unsavedArtifactDetail");
 	return appI18n.t(kind === "persistence-failed" ? "chat.draftDiscard.persistenceFailed" : "chat.draftDiscard.pendingAttachments");
 }
 
 export function chatDraftDialogCopy(kinds: Iterable<ChatDraftBoundaryKind>): ChatDraftDialogCopy {
 	const unique = [...new Set(kinds)];
 	// Only edited files at risk: the dialog is about them, not about a chat draft.
-	const filesOnly = unique.length > 0 && unique.every((kind) => kind === "unsaved-files");
+	const filesOnly = unique.length > 0 && unique.every((kind) => kind === "unsaved-files" || kind === "unsaved-artifact-edits");
 	return {
 		title: appI18n.t(filesOnly ? "files.unsavedNativeTitle" : "chat.draftDiscard.nativeTitle"),
 		message: appI18n.t(filesOnly ? "files.unsavedNativeMessage" : "chat.draftDiscard.nativeMessage"),

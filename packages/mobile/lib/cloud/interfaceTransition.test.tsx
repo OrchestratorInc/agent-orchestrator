@@ -98,6 +98,23 @@ describe("the switch hook over Cloud", () => {
 		expect(switchNotice(hook.transition)).toBeUndefined();
 	});
 
+	it("follows a transition another request started, but not back from what a poll already saw", async () => {
+		const idle = { supported: true, targetMode: "tui" };
+		const done = { ...idle, transition: transition("completed") };
+		let answer = Promise.resolve<unknown>(idle);
+		const read = () => answer;
+		act(() => { renderer = create(<Probe client={{ getInterfaceTransition: read } as unknown as CloudClient} />); });
+		await settle();
+		answer = new Promise(() => {});
+		act(() => hook.adopt(transition("source_stopping")));
+		expect(hook.transition?.phase).toBe("source_stopping");
+		answer = Promise.resolve(done);
+		await act(async () => { await hook.refresh(); });
+		answer = new Promise(() => {});
+		act(() => hook.adopt(transition("source_stopping")));
+		expect(hook.transition?.phase).toBe("completed");
+	});
+
 	// Every agent switch counted as a handoff to Chat.
 	it("counts a switch of interface as a handoff, and an agent switch not", async () => {
 		const status = { supported: true, targetMode: "chat" };

@@ -41,6 +41,17 @@ export function SessionTopbarPortal({ children }: { children: ReactNode }) {
 	return createPortal(children, context.host);
 }
 
+const NO_TOPBAR: SessionTopbarContextValue = { host: null, setHost: () => undefined };
+
+/**
+ * For a view drawn inside a pane rather than as the session on screen, such as
+ * another session's chat in a split: what it would put in the session top bar
+ * is left out, since the bar belongs to the session on screen.
+ */
+export function SessionTopbarOmit({ children }: { children: ReactNode }) {
+	return <SessionTopbarContext.Provider value={NO_TOPBAR}>{children}</SessionTopbarContext.Provider>;
+}
+
 /**
  * Gives a view kept alive by KeepRecentAlive its own container in the session
  * top bar, attached only while the view is shown. A hidden Activity hides the

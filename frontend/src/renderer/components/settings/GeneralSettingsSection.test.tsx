@@ -14,6 +14,8 @@ const { settingsMock, updateRetentionMock, updateCommitAttributionMock, updateSk
 	updateCommitAttributionMock: vi.fn(),
 }));
 
+vi.mock("../../hooks/useHostConnection", () => ({ useConnectedHosts: () => ["remote-1", "cloud:org"] }));
+const backgroundCI = vi.fn();
 const idle = { update: vi.fn(), saving: false, error: undefined };
 vi.mock("../../hooks/useSettings", () => ({
 	useSettings: () => ({ settings: settingsMock(), isLoading: false, error: null }),
@@ -22,7 +24,8 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateSessionRetention: () => ({ update: updateRetentionMock, saving: false, error: undefined }),
 	useUpdateSkillSharing: () => ({ update: updateSkillSharingMock, saving: false, error: skillSharingError.current }),
 	useUpdateCommitAttribution: () => ({ update: updateCommitAttributionMock, saving: false, error: undefined }),
-	useUpdateCanvas: () => ({ update: vi.fn(), saving: false, error: undefined }),
+	useUpdateMoreArtifacts: () => ({ update: vi.fn(), saving: false, error: undefined }),
+	useUpdateBackgroundCI: (hostId?: string) => ({ ...idle, update: (enabled: boolean) => backgroundCI(hostId, enabled) }),
 	useUpdateArchiveOnMerge: () => ({ update: updateArchiveOnMergeMock, saving: false, error: undefined }),
 }));
 
@@ -33,10 +36,12 @@ vi.mock("../../hooks/useEditorHandoff", () => ({
 
 // The real rows read the cloud gate and the CLI link; this file covers retention.
 vi.mock("./DefaultCloudSandboxRow", () => ({ DefaultCloudSandboxSection: () => null }));
-vi.mock("./ProfileSettingsSection", () => ({ ProfileSettingsSection: () => null }));
+vi.mock("./DataRetentionSection", () => ({ DataRetentionSection: () => null }));
 vi.mock("./CliLinkSettingsRow", () => ({ CliLinkSettings: () => null }));
 
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
+import { apiClient } from "../../lib/api-client";
+import { aoBridge } from "../../lib/bridge";
 import { TooltipProvider } from "../ui/tooltip";
 
 function renderSection() {
@@ -88,12 +93,28 @@ describe("archived session retention", () => {
 		expect(screen.getByRole("button", { name: "Delete archived sessions" })).toHaveTextContent("After 14 days");
 	});
 
+	it("says kept artifacts stay on the Artifacts page, not editable, their comments not sent", () => {
+		settingsMock.mockReturnValue(settings({ sessionRetentionDays: 14 }));
+		renderSection();
+
+		expect(screen.getByText(/Their artifacts stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent\./)).toBeInTheDocument();
+	});
+
 	it("hides the control on a daemon that cannot apply it", () => {
 		settingsMock.mockReturnValue(settings({}));
 		renderSection();
 
 		expect(screen.queryByRole("button", { name: "Delete archived sessions" })).not.toBeInTheDocument();
 	});
+});
+
+it("offers Background CI only for local and connected self-hosted machines in Developer Mode", async () => {
+	settingsMock.mockReturnValue(settings({ backgroundCi: false }));
+	useUiStore.setState({ developerMode: true });
+	renderSection();
+	expect(screen.getAllByRole("switch", { name: /Background CI/ })).toHaveLength(2);
+	await userEvent.click(screen.getByRole("switch", { name: /Background CI.*remote-1/ }));
+	expect(backgroundCI).toHaveBeenCalledWith("remote-1", true);
 });
 
 describe("Orchestrator attribution beta switch", () => {
@@ -113,26 +134,6 @@ describe("Orchestrator attribution beta switch", () => {
 		expect(toggle).not.toBeChecked();
 		await userEvent.click(toggle);
 		expect(updateCommitAttributionMock).toHaveBeenCalledWith(true);
-	});
-});
-
-describe("Project instructions Developer Mode switch", () => {
-	it("only appears in Developer Mode", () => {
-		settingsMock.mockReturnValue(settings({}));
-		useUiStore.setState({ developerMode: false, projectInstructions: false });
-		renderSection();
-		expect(screen.queryByRole("switch", { name: "Project instructions" })).not.toBeInTheDocument();
-	});
-
-	it("toggles the ui-store flag in Developer Mode", async () => {
-		settingsMock.mockReturnValue(settings({}));
-		useUiStore.setState({ developerMode: true, projectInstructions: false });
-		renderSection();
-		const toggle = screen.getByRole("switch", { name: "Project instructions" });
-		expect(toggle).not.toBeChecked();
-		await userEvent.click(toggle);
-		expect(useUiStore.getState().projectInstructions).toBe(true);
-		useUiStore.setState({ developerMode: false, projectInstructions: false });
 	});
 });
 
@@ -183,5 +184,25 @@ describe("Archive on merge switch", () => {
 		expect(toggle).toBeChecked();
 		await userEvent.click(toggle);
 		expect(updateArchiveOnMergeMock).toHaveBeenCalledWith(false);
+	});
+});
+
+describe("Local only", () => {
+	it("restarts only after the choice is confirmed and saved", async () => {
+		settingsMock.mockReturnValue(settings({ localOnly: false, localOnlyForced: false }));
+		const relaunch = vi.spyOn(aoBridge.updates, "relaunch").mockResolvedValue(undefined);
+		const patch = vi.spyOn(apiClient, "PATCH").mockResolvedValueOnce({ error: { message: "disk full" }, response: new Response(null, { status: 500 }) } as never).mockResolvedValueOnce({ response: new Response(null, { status: 204 }) } as never);
+		const user = userEvent.setup();
+		renderSection();
+
+		await user.click(screen.getByRole("switch", { name: "Local only" }));
+		expect(patch).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Turn on and restart" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
+		expect(relaunch).not.toHaveBeenCalled();
+
+		await user.click(screen.getByRole("button", { name: "Turn on and restart" }));
+		await vi.waitFor(() => expect(relaunch).toHaveBeenCalledOnce());
+		expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/local-only", { body: { enabled: true } });
 	});
 });

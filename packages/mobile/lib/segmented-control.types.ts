@@ -7,5 +7,6 @@ export type SegmentedControlProps<T extends string> = {
 	label: string;
 	/** The control's id; each segment's is `${testID}-${value}`. */
 	testID: string;
-	width: number;
+	width: number | "100%";
+	disabled?: boolean;
 };

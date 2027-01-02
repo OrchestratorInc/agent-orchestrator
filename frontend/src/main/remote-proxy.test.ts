@@ -879,6 +879,28 @@ describe("startRemoteProxy", () => {
 		expect(everything).not.toContain(token);
 	});
 
+	it("drops a read from the middle of a file when the host is gone, so a video player tries it again", async () => {
+		proxy = await startRemoteProxy({ label: "workbox", url: "http://127.0.0.1:1", password: "pw" });
+		const read = (range: string) => fetch(`${proxy!.base}/api/v1/clip.mp4`, { headers: { range } }).then((res) => res.status, () => "dropped");
+		expect(await read("bytes=0-")).toBe(502);
+		expect(await read("bytes=4096-")).toBe("dropped");
+	});
+
+	it("sends no credential for a read from the middle of a file when the identity check finds no host", async () => {
+		const seen: { url?: string; auth?: string }[] = [];
+		upstream = createServer((request) => {
+			seen.push({ url: request.url, auth: request.headers.authorization });
+			request.socket.destroy();
+		});
+		await new Promise<void>((resolve) => upstream!.listen(0, "127.0.0.1", () => resolve()));
+		const { port } = upstream.address() as AddressInfo;
+		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw", hostId: "h_workbox" });
+		await expect(fetch(`${proxy.base}/api/v1/clip.mp4`, { headers: { range: "bytes=4096-" } })).rejects.toThrow();
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(seen.length).toBeGreaterThan(0);
+		expect(seen.filter((request) => request.url !== "/api/v1/identity" || request.auth !== undefined)).toEqual([]);
+	});
+
 	it("warns which upstream failed when it answers 502, naming no secret", async () => {
 		const { port } = await startUpstream(() => ({ status: 200, body: "{}" }));
 		await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
@@ -1208,6 +1230,10 @@ describe("startRemoteProxy over HTTP/2", () => {
 	let h2upstream: Http2Server | undefined;
 
 	afterEach(async () => {
+		// This nested hook runs before the outer proxy cleanup. Stop the proxy's
+		// persistent upstream session before waiting for the HTTP/2 server to close.
+		await proxy?.close();
+		proxy = undefined;
 		await new Promise<void>((resolve) => (h2upstream ? h2upstream.close(() => resolve()) : resolve()));
 		h2upstream = undefined;
 	});
@@ -1880,6 +1906,32 @@ describe("startRemoteProxy when the upstream fails", () => {
 		const retried = await within(fetch(`${proxy.base}/api/v1/projects`));
 		expect(retried === "hung" ? "hung" : retried.status).toBe(200);
 		expect(warned).toContainEqual(expect.stringContaining("on GET /api/v1/projects (upstream stopped answering pings); sending it again"));
+	});
+
+	it("reports a host as heard while its own daemon answers, but not over direct HTTPS", async () => {
+		const host = await startTunnelDaemon((_req, res) => res.end("{}"));
+		const relay = await startRelay(host.port);
+		const heard = vi.fn();
+		proxy = await startRemoteProxy(daemonEntry(`https://127.0.0.1:${relay.port}`), undefined, fast, heard);
+		expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(200);
+		await vi.waitFor(() => expect(heard.mock.calls.length).toBeGreaterThan(2), { timeout: 3_000 });
+		relay.silence();
+		heard.mockClear();
+		await new Promise((resolve) => setTimeout(resolve, 4 * fast.pingMs));
+		expect(heard.mock.calls.length).toBeLessThanOrEqual(1);
+		await proxy.close();
+		heard.mockClear();
+		const port = await startH2Daemon((_req, res) => res.end("{}"));
+		proxy = await startRemoteProxy(daemonEntry(`http://127.0.0.1:${port}`), undefined, fast, heard);
+		expect((await fetch(`${proxy.base}/api/v1/projects`)).status).toBe(200);
+		await vi.waitFor(() => expect(heard.mock.calls.length).toBeGreaterThan(2), { timeout: 3_000 });
+		await proxy.close();
+		heard.mockClear();
+		const untunneled = await startTunnelDaemon((_req, res) => res.end("{}"), { failUpgrades: Number.POSITIVE_INFINITY });
+		proxy = await startRemoteProxy(daemonEntry(`https://127.0.0.1:${untunneled.port}`), undefined, fast, heard);
+		expect(await (await fetch(`${proxy.base}/api/v1/projects`)).json()).toEqual({ direct: "2.0" });
+		await new Promise((resolve) => setTimeout(resolve, 3 * fast.pingMs));
+		expect(heard).not.toHaveBeenCalled();
 	});
 
 	it("keeps HTTP/2 for a LAN host whose restart refused a GET's retry", async () => {

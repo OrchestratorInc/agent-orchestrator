@@ -5,6 +5,10 @@ import { clientForSessionHost } from "./host-clients";
 
 export type RepoAddFailure = { repo: string; error: unknown };
 
+export function canAddRepoDirectly(check: RepoCheck): boolean {
+	return check.ready && !check.hasUncommittedFiles;
+}
+
 const MAX_NAME_ATTEMPTS = 50;
 /** The daemon's limit on a repo's name. */
 const MAX_REPO_NAME_LENGTH = 64;

@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../shared/dictation";
 import { dictationClient } from "./dictation-client";
+import type { DictationStatus } from "./dictation-install";
+import { dictationLanguagePreference, migrateDictationLanguage, resetDictationLanguageCache, setDictationLanguage } from "./dictation-preferences";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
+	post: vi.fn(),
 	nativeStart: vi.fn().mockResolvedValue(true),
 	nativeStop: vi.fn(),
 	nativeCancel: vi.fn(),
 	nativeListeners: new Set<(event: DictationEvent) => void>(),
 }));
-vi.mock("./api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:43123", apiClient: { GET: mocks.get } }));
+vi.mock("./api-client", () => ({ getApiBaseUrl: () => "http://127.0.0.1:43123", apiClient: { GET: mocks.get, POST: mocks.post } }));
 vi.mock("./bridge", () => ({
 	aoBridge: {
 		dictation: {
@@ -91,6 +94,7 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 	mocks.nativeListeners.clear();
 	localStorage.clear();
+	resetDictationLanguageCache();
 });
 
 it("carries a forced language to the local stream and to native dictation", async () => {
@@ -104,9 +108,75 @@ it("carries a forced language to the local stream and to native dictation", asyn
 	await dictationClient.cancel();
 });
 
-it("leaves the language out when recognition is automatic", async () => {
+it("migrates legacy localStorage language to the daemon once and honors languageControl", async () => {
+	localStorage.setItem("ao.dictation.language", "it-IT");
+	const unconfigured: DictationStatus = {
+		arch: "arm64",
+		compute: "CPU",
+		error: "",
+		installing: "",
+		language: "",
+		loaded: false,
+		models: [{
+			id: "handy-computer/whisper-small-gguf",
+			name: "Whisper Small",
+			available: true,
+			downloadBytes: 269751136,
+			installed: true,
+			languageControl: true,
+			languages: ["en", "it"],
+		}],
+		platform: "darwin",
+		platformReason: "",
+		preparing: false,
+		progressDone: 0,
+		progressTotal: 0,
+		recording: false,
+		selected: "handy-computer/whisper-small-gguf",
+		stage: "",
+		supported: true,
+	};
+	const confirmed = { ...unconfigured, language: "it-IT", languageConfigured: true };
+	mocks.get.mockResolvedValue({ data: unconfigured });
+	let resolvePost!: (response: { data: DictationStatus }) => void;
+	mocks.post.mockReturnValue(new Promise<{ data: DictationStatus }>((resolve) => {
+		resolvePost = resolve;
+	}));
+	const starting = dictationClient.start();
+	await vi.waitFor(() => {
+		expect(mocks.post).toHaveBeenCalledWith("/api/v1/dictation", { body: { action: "language", language: "it-IT", ifUnset: true } });
+	});
+	const save = vi.fn();
+	const joining = migrateDictationLanguage(unconfigured, save);
+	resolvePost({ data: confirmed });
+	await expect(joining).resolves.toEqual({ language: "it-IT", confirmed });
+	expect(save).not.toHaveBeenCalled();
+	await starting;
+	expect(Socket.instances[0].url).toContain("language=it-IT");
+	// Kept as a rollback copy for the pre-daemon renderer.
+	expect(localStorage.getItem("ao.dictation.language")).toBe("it-IT");
+	expect(localStorage.getItem("ao.dictation.language.migrated")).toBe("1");
+	await dictationClient.cancel();
+
+	mocks.post.mockClear();
+	mocks.get.mockResolvedValue({
+		data: {
+			selected: "phonon-2.5",
+			language: "it-IT",
+			models: [{ id: "phonon-2.5", installed: true, languageControl: false }],
+		},
+	});
 	await dictationClient.start();
-	expect(Socket.instances[0].url).not.toContain("language=");
+	expect(mocks.post).not.toHaveBeenCalled();
+	expect(new URL(Socket.instances[1].url).searchParams.get("language")).toBe("");
+	await dictationClient.cancel();
+});
+
+it("asks for automatic detection when the shared language is unset", async () => {
+	await dictationClient.start();
+	const url = new URL(Socket.instances[0].url);
+	expect(url.searchParams.has("language")).toBe(true);
+	expect(url.searchParams.get("language")).toBe("");
 	await dictationClient.cancel();
 });
 it("flushes audio before stop and releases microphone once after final text", async () => {
@@ -153,6 +223,30 @@ it("records immediately and drains cold-start audio before stop", async () => {
 	await socket.emit({ type: "listening" });
 	expect(socket.send.mock.calls.map((call) => call[0])).toEqual([audio.buffer, '{"type":"stop"}']);
 	expect(events.filter((event) => event.type === "listening")).toHaveLength(1);
+	expect(events.filter((event) => event.type === "engine")).toEqual([
+		{ type: "engine", ready: false },
+		{ type: "engine", ready: true },
+	]);
+	off();
+});
+it.each([
+	["off", 1],
+	["on", 0],
+])("with sounds %s, counts an early word towards stopping on silence %i times", async (sounds, stops) => {
+	localStorage.setItem("ao.dictation.sounds", sounds);
+	localStorage.setItem("ao.dictation.mode", "auto");
+	const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	await vi.waitFor(() => expect(events).toContainEqual({ type: "listening" }));
+	const socket = Socket.instances[0];
+	await socket.emit({ type: "listening" });
+	Worklet.instances[0].port.onmessage?.({ data: new Float32Array(800).fill(0.5) });
+	for (let i = 0; i < 45; i++) Worklet.instances[0].port.onmessage?.({ data: new Float32Array(800) });
+	await new Promise((resolve) => setTimeout(resolve));
+	clock.mockRestore();
+	expect(socket.send.mock.calls.filter(([data]) => data === '{"type":"stop"}')).toHaveLength(stops);
 	off();
 });
 it("discards queued audio and ignores engine readiness after cancellation", async () => {
@@ -187,6 +281,17 @@ it("reports permission failure and ignores native callbacks while using Phonon",
 	for (const listener of mocks.nativeListeners) listener({ type: "end", text: "stale" });
 	await Socket.instances[0].emit({ type: "listening" });
 	expect(events).toEqual([{ type: "error", message: "Microphone permission denied" }]);
+	off();
+});
+it("explains that the saved microphone is not connected, although the browser gives no message", async () => {
+	localStorage.setItem("ao.dictation.microphone", "unplugged-headset");
+	microphone.mockRejectedValue(Object.assign(new Error(""), { name: "OverconstrainedError" }));
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	await vi.waitFor(() => expect(events).toHaveLength(1));
+	expect(microphone).toHaveBeenCalledWith(expect.objectContaining({ audio: expect.objectContaining({ deviceId: { exact: "unplugged-headset" } }) }));
+	expect(events).toEqual([{ type: "error", message: "Your selected microphone isn’t connected. Connect it, or choose another in Settings → Dictation." }]);
 	off();
 });
 it("uses the native helper only when native macOS is selected", async () => {
@@ -262,4 +367,20 @@ it("reports a terminal error when an automatic stop's audio flush is never ackno
 		{ timeout: 3000 },
 	);
 	off();
+});
+
+it("ignores a late migration response after a newer language save", async () => {
+	localStorage.setItem("ao.dictation.language", "it-IT");
+	resetDictationLanguageCache();
+	const unconfigured = { language: "", models: [] } as unknown as DictationStatus;
+	let resolveSave!: (status: DictationStatus) => void;
+	const save = vi.fn(() => new Promise<DictationStatus>((resolve) => { resolveSave = resolve; }));
+	const migrating = migrateDictationLanguage(unconfigured, save);
+	await vi.waitFor(() => expect(save).toHaveBeenCalled());
+	setDictationLanguage("fr");
+	const confirmed = { ...unconfigured, language: "it-IT", languageConfigured: true };
+	resolveSave(confirmed);
+	await expect(migrating).resolves.toEqual({ language: "it-IT", confirmed });
+	expect(dictationLanguagePreference()).toBe("fr");
+	expect(localStorage.getItem("ao.dictation.language")).toBe("fr");
 });

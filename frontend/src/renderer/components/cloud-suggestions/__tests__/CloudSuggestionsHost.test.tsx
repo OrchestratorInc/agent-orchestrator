@@ -50,7 +50,6 @@ vi.mock("../../../lib/bridge", async (importOriginal) => {
 	const actual = await importOriginal<{ aoBridge: Record<string, unknown> }>();
 	return { aoBridge: { ...actual.aoBridge, systemLoad } };
 });
-vi.mock("../MoveSessionsDialog", () => ({ MoveSessionsDialog: () => null }));
 
 import { CloudSuggestionsHost } from "../CloudSuggestionsHost";
 import { resetCloudSuggestionsStore, useCloudSuggestionsStore } from "../../../lib/cloud-suggestions/store";

@@ -14,6 +14,7 @@ declare global {
 		readonly VITE_AO_GIT_DIRTY?: string;
 		/** "on", "off" or "" (unset); see src/shared/teams-flag.ts. */
 		readonly VITE_AO_TEAMS?: string;
+		readonly VITE_AO_SKIP_INTRO?: string;
 	}
 }
 

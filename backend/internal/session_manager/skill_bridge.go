@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/receivedskills"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/skillbridge"
 )
 
@@ -32,7 +33,8 @@ var (
 )
 
 // SetSkillSharingEnabled supplies the skill sharing setting. While it reports
-// true, sessions get the user's skills their agent misses.
+// true, sessions get the user's skills their agent misses. Skills another of
+// the user's computers shares with this one do not depend on it.
 func (m *Manager) SetSkillSharingEnabled(enabled func(context.Context) bool) {
 	m.skillSharingMu.Lock()
 	defer m.skillSharingMu.Unlock()
@@ -66,7 +68,8 @@ func skillSupport(ctx context.Context, agent ports.Agent, harness domain.AgentHa
 // `/` menu and agents without a folder use. Skills are an extra: a failure is
 // logged and the session starts without them.
 func (m *Manager) syncSkills(ctx context.Context, agent ports.Agent, id domain.SessionID, launchPath string, env map[string]string) {
-	if !m.skillSharingEnabled(ctx) {
+	sharing, received := m.skillSharingEnabled(ctx), receivedskills.Roots(m.dataDir)
+	if !sharing && len(received) == 0 {
 		m.removeSkills(id)
 		return
 	}
@@ -92,8 +95,14 @@ func (m *Manager) syncSkills(ctx context.Context, agent ports.Agent, id domain.S
 		WorkspacePath: launchPath, Env: env,
 		Chat: domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat,
 	})
-	sources := skillbridge.UserRoots(home)
 	native := append(slices.Clone(support.Native), project...)
+	installed, sources := skillbridge.UserRoots(home), received
+	if sharing {
+		sources = slices.Concat(installed, received)
+	} else {
+		// A received skill gives way to one installed here, whichever agent it is for.
+		native = append(native, installed...)
+	}
 	// One listing serves the index and the copies.
 	catalog := skillbridge.Scan(syncCtx, sources, native)
 	m.writeSkillIndex(id, catalog)
@@ -161,7 +170,8 @@ func (m *Manager) projectSkillRoots(ctx context.Context, rec domain.SessionRecor
 // launch writes the list, and the pointer says that a missing file means no
 // more skills.
 func (m *Manager) skillIndexPrompt(ctx context.Context, id domain.SessionID, chat bool) string {
-	if !m.skillSharingEnabled(ctx) {
+	received := len(receivedskills.Roots(m.dataDir)) > 0
+	if !received && !m.skillSharingEnabled(ctx) {
 		return ""
 	}
 	document := skillbridge.IndexDocument(m.dataDir, string(id))
@@ -178,7 +188,7 @@ func (m *Manager) skillIndexPrompt(ctx context.Context, id domain.SessionID, cha
 		return ""
 	}
 	support := skillSupport(ctx, agent, rec.Harness, home, ports.AgentSkillRequest{Chat: chat})
-	if support.Layout != "" || readsEveryUserFolder(support.Native, home) {
+	if support.Layout != "" || (!received && readsEveryUserFolder(support.Native, home)) {
 		return ""
 	}
 	return "## User skills\n\n" +

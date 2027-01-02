@@ -5,10 +5,10 @@
  * - What the user did through AO (file feedback, a diff selection, a git button,
  *   browser annotations) is the user's own message: their words under a chip
  *   naming what they pointed at.
- * - What GitHub reported on the session's PR (failing CI, review comments, a
- *   changes-requested review, merge conflicts) is one right-aligned line per
- *   PR, however many messages it came in, that opens onto the detail when there
- *   is any.
+ * - What GitHub reported on a PR (failing CI, review comments, a
+ *   changes-requested review, merge conflicts, or what a PR watch waited for)
+ *   is one right-aligned line per PR, however many messages it came in, that
+ *   opens onto the detail when there is any.
  * - AO's own notices are one quiet line.
  *
  * Each is read back from the fixed text AO writes for it, in that text's order,
@@ -30,6 +30,7 @@ import {
 	GitCommitHorizontal,
 	GitMerge,
 	GitPullRequest,
+	GitPullRequestClosed,
 	GitPullRequestDraft,
 	Image,
 	MessageSquare,
@@ -40,7 +41,8 @@ import {
 	CornerDownRight,
 	type AppIcon,
 } from "@/components/app-icons";
-import { createContext, useContext, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import type { TFunction } from "i18next";
 import { Trans, useTranslation } from "react-i18next";
 import { agentLabel } from "../../lib/agent-options";
 import { fileMediaKind } from "../../lib/file-media";
@@ -50,6 +52,7 @@ import { useCommentPlaceLabel } from "../artifact-comments/comment-place-label";
 import type { MessageKey } from "../../i18n/messages";
 import { GITHUB_HTML_REHYPE_NO_IMAGES } from "../../lib/github-html";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { readPullRequestLink } from "../../lib/pull-request-link";
 import { cn } from "../../lib/utils";
 import type { SessionGitActionKind } from "../../stores/session-git-action-store";
 import { AgentAvatar } from "../AgentAvatar";
@@ -57,10 +60,12 @@ import { PRAvatar } from "../PRComments";
 import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import { FileChip } from "./ChatFileIcon";
+import { CopyButton } from "./CopyButton";
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
-import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
+import { firstOwnComment, formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
-import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
+import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type PullRequestState, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
+import { firstLineTime, LOGIN, pullRequestLineFacts, pullRequestLineKey, pullRequestRef, readPullRequestMessage } from "../../../../../packages/shared/chat/pull-request-watch";
 
 export type { FailedCheck, PullRequestRef, ReviewComment };
 
@@ -117,33 +122,7 @@ export function ChatReviewerProvider({ onOpenReviewer, children }: { onOpenRevie
 /* reading                                                                     */
 /* -------------------------------------------------------------------------- */
 
-// `PR #12 "title" (source → target)`, as lifecycle's prIdentity writes it.
-const PR_IDENTITY = /PR #(\d+)(?: ("(?:[^"\\\n]|\\.)*"))?(?: \([^\n]*? → [^\n]*?\))?/;
 const PR_LINE = /\nPR: (\S+)\s*$/;
-// A GitHub or GitLab login, or the daemon's stand-in. Never markup: it is interpolated into a translation.
-const LOGIN = String.raw`[\w.-]+(?:\[bot\])?|unknown reviewer`;
-// The forge time lifecycle ends a nudge's first line with, in providerEventTime's
-// UTC RFC 3339. AO writes it after the PR identity, whose title is quoted and
-// whose branch names hold no spaces, so a title cannot end the line with one.
-const EVENT_TIME = String.raw`(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)\.$`;
-
-function firstLineTime(text: string, lead: string): string | undefined {
-	return new RegExp(String.raw` ${lead} ${EVENT_TIME}`).exec(text.split("\n", 1)[0]!)?.[1];
-}
-
-function pullRequest(text: string, url?: string): PullRequestRef | undefined {
-	const match = PR_IDENTITY.exec(text.split("\n", 1)[0]!);
-	if (!match) return undefined;
-	let title: string | undefined;
-	if (match[2]) {
-		try {
-			title = JSON.parse(match[2]) as string;
-		} catch {
-			title = match[2].slice(1, -1);
-		}
-	}
-	return { number: Number(match[1]), title, url };
-}
 
 // One check as lifecycle's formatCIFailureMessage writes it. The log tail's fence is
 // longer than any backtick run inside it, so a log line cannot end the section.
@@ -191,27 +170,27 @@ function changesRequested(text: string): { body: string; url?: string } | null {
 	return { body: bodyAt < 0 ? "" : rest.slice(bodyAt + "\n\nReview body:\n".length).trim(), url: url?.[1] };
 }
 
-function readPullRequestNudge(text: string): Automation | null {
+function readPullRequestUpdate(text: string): PullRequestAutomation | null {
 	const prURL = PR_LINE.exec(text)?.[1];
 	if (text.startsWith("There are merge conflicts on ")) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		return pr ? { kind: "mergeConflict", pr } : null;
 	}
 	if (text.startsWith("CI is failing on ")) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		const checks = pr ? failedChecks(text) : null;
 		return pr && checks ? { kind: "ciFailing", pr, checks } : null;
 	}
 	const announced = /^The following (\d+) unresolved review comment\(s\) are on /.exec(text);
 	if (announced) {
-		const pr = pullRequest(text, prURL);
+		const pr = pullRequestRef(text, prURL);
 		const comments = pr ? reviewComments(text, Number(announced[1])) : null;
 		return pr && comments ? { kind: "reviewComments", pr, comments, at: firstLineTime(text, "Newest comment posted at") } : null;
 	}
 	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on `).exec(text);
 	if (reviewer) {
 		const review = changesRequested(text.replace(PR_LINE, ""));
-		const pr = review ? pullRequest(text, review.url ?? prURL) : undefined;
+		const pr = review ? pullRequestRef(text, review.url ?? prURL) : undefined;
 		return pr && review ? { kind: "changesRequested", pr, author: reviewer[1], body: review.body, at: firstLineTime(text, "Submitted at") } : null;
 	}
 	// AO's own reviewer, before its findings became GitHub reviews; only old history carries these.
@@ -446,7 +425,7 @@ function readNotice(text: string): Automation | null {
 export function readAutomation(text: string): Automation | null {
 	const trimmed = text.trim();
 	// AO Cloud's own wording, for its feedback brought back by a session moved here.
-	return readUserAction(trimmed) ?? readReviewDone(trimmed) ?? readPullRequestNudge(trimmed) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
+	return readUserAction(trimmed) ?? readReviewDone(trimmed) ?? readPullRequestMessage(trimmed, readPullRequestUpdate) ?? readCloudFeedbackText(trimmed) ?? readNotice(trimmed);
 }
 
 // A message an agent sent is the agent's, whatever its text says. A pull request
@@ -456,9 +435,17 @@ export const automationOf = cachedBy((item) =>
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
+/** What an automation steer is, read as `automationOf` reads a message: null for a person's or an agent's steer. */
+export const steeredAutomationOf = cachedBy((item) => {
+	const detail = item.kind === "activity" ? item.detail : undefined;
+	if (detail?.origin !== "automation" || detail.senderSessionId) return null;
+	const text = detail.text ?? "";
+	return detail.pullRequestEvent ?? (/^\s*\[from /.test(text) ? null : readAutomation(text));
+});
+
 /**
- * What a PR asks the agent to fix (review comments, failing CI, changes
- * requested, merge conflicts). Only AO's own nudges count, so a human message
+ * What AO reports of a PR (review comments, failing CI, changes requested,
+ * merge conflicts, a watch's result). Only AO's own nudges count, so a human message
  * that reads like one stays a bubble and the feedback after it cannot hide
  * behind it.
  */
@@ -478,7 +465,7 @@ export function pullRequestFeedbackOf(item: ConversationItem): PullRequestRef | 
  * daemon sends each comment and review as its own message, so a review round
  * arrives as a burst; its first message maps to the whole burst and draws it
  * as one line, and every later one maps to null and draws nothing. A lone
- * message maps to itself. Merge conflicts stay on their own line, and a
+ * message maps to itself. Merge conflicts and a watch's result stay on their own line, and a
  * changes-requested review without inline comments stays separate from failing
  * CI so neither is hidden from the heading.
  */
@@ -486,6 +473,7 @@ export function pullRequestBursts(items: readonly (ConversationItem | undefined)
 	const bursts = new Map<string, readonly ConversationMessage[] | null>();
 	let run: ConversationMessage[] = [];
 	let kinds: PullRequestAutomation["kind"][] = [];
+	let line: string | undefined;
 	let pr: PullRequestRef | undefined;
 	const emit = (group: ConversationMessage[]) => {
 		if (group.length === 0) return;
@@ -520,8 +508,9 @@ export function pullRequestBursts(items: readonly (ConversationItem | undefined)
 	for (const item of items) {
 		const feedback = feedbackOf(item);
 		if (item?.kind === "message" && feedback) {
-			const mergeConflictBoundary = (feedback.kind === "mergeConflict") !== (kinds[0] === "mergeConflict");
-			if (pr && (!samePullRequest(pr, feedback.pr) || mergeConflictBoundary)) close();
+			const nextLine = pullRequestLineKey(feedback);
+			if (pr && (!samePullRequest(pr, feedback.pr) || nextLine !== line)) close();
+			line = nextLine;
 			run.push(item);
 			kinds.push(feedback.kind);
 			pr = {
@@ -554,46 +543,46 @@ export function AutomationMessage({ message, queued, fallback, burst }: { messag
 	if (burst === null) return null;
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
+	const entries = (burst ?? [message]).flatMap((entry) => {
+		const parsed = automationOf(entry);
+		if (!parsed || !("pr" in parsed) || parsed.kind === "reviewDone") return [];
+		return [{ feedback: parsed, at: ("at" in parsed && parsed.at) || entry.createdAt }];
+	});
+	return <AutomationBody automation={automation} createdAt={message.createdAt} queued={queued} entries={entries} />;
+}
+
+function AutomationBody({ automation, createdAt, queued, entries }: { automation: Automation; createdAt: string; queued?: boolean; entries?: readonly PullRequestFeedbackEntry[] }) {
 	if (automation.kind === "notice") return <NoticeLine notice={automation.notice} />;
-	if (automation.kind === "reviewDone") return <ReviewDoneEvent automation={automation} createdAt={message.createdAt} queued={queued} />;
-	if ("pr" in automation) {
-		const entries = (burst ?? [message]).flatMap((entry) => {
-			const parsed = automationOf(entry);
-			if (!parsed || !("pr" in parsed) || parsed.kind === "reviewDone") return [];
-			return [{ feedback: parsed, at: ("at" in parsed && parsed.at) || entry.createdAt }];
-		});
-		return <PullRequestFeedbackLine entries={entries} queued={queued} />;
-	}
+	if (automation.kind === "reviewDone") return <ReviewDoneEvent automation={automation} createdAt={createdAt} queued={queued} />;
+	if ("pr" in automation) return <PullRequestFeedbackLine entries={entries ?? [{ feedback: automation, at: ("at" in automation && automation.at) || createdAt }]} queued={queued} />;
 	if (automation.kind === "artifactComments") {
-		if (!automation.more?.length) return <ArtifactCommentsLine batch={automation.batch} createdAt={message.createdAt} queued={queued} />;
+		if (!automation.more?.length) return <ArtifactCommentsLine batch={automation.batch} createdAt={createdAt} queued={queued} />;
 		return (
 			<div className="flex min-w-0 flex-col">
-				{[automation.batch, ...automation.more].map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />)}
+				{[automation.batch, ...automation.more].map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={createdAt} key={`${index}:${batch.path}`} queued={queued} />)}
 			</div>
 		);
 	}
 	return (
-		<YourAction queued={queued} createdAt={message.createdAt}>
+		<YourAction queued={queued} createdAt={createdAt}>
 			<UserActionBody action={automation} />
 		</YourAction>
 	);
 }
 
 /**
- * AO Cloud's pull request feedback, queued and then steered into the running
- * turn: its line, as it read while queued, marked as steered. Null for any
- * other steer.
+ * AO's own message (a PR nudge, a notice, the user's action) steered into the
+ * running turn: drawn as it reads between turns, marked as steered.
  */
-export function SteeredPullRequestEvent({ activity }: { activity: ConversationActivity }) {
+export function SteeredAutomation({ activity, automation }: { activity: ConversationActivity; automation: Automation }) {
 	const { t } = useTranslation();
-	const automation = activity.detail?.origin === "automation" && !activity.detail.senderSessionId ? activity.detail.pullRequestEvent : undefined;
-	if (!automation) return null;
+	const pending = Boolean(activity.detail?.pending);
 	return (
-		<div className="flex min-w-0 flex-col gap-1" data-testid="steered-pull-request-event">
-			<PullRequestFeedbackLine entries={[{ feedback: automation, at: ("at" in automation && automation.at) || activity.createdAt }]} />
+		<div className="flex min-w-0 flex-col gap-1" data-chat-focus-id={activity.id} data-testid="steered-automation">
+			<AutomationBody automation={automation} createdAt={activity.createdAt} queued={pending} />
 			<span className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
-				{t("chat.automation.steered")}
+				{t(pending ? "chat.steer.pending" : "chat.automation.steered")}
 			</span>
 		</div>
 	);
@@ -637,6 +626,28 @@ function YourAction({ queued, createdAt, children }: { queued?: boolean; created
 			{queued ? <QueuedNote /> : null}
 		</div>
 	);
+}
+
+/** What the user did or asked through AO, as the one line UserActionBody leads with; undefined for what AO itself reports. */
+export function userActionText(action: Automation, t: TFunction): string | undefined {
+	switch (action.kind) {
+		case "fileFeedback":
+			return action.comments.find((comment) => comment.feedback)?.feedback ?? action.comments[0]?.path;
+		case "diffSelection":
+			return action.instruction || action.path;
+		case "gitAction":
+			return t(GIT_ACTIONS[action.action].label, { base: action.base ?? "main" });
+		case "browserFeedback": {
+			const [first] = action.annotations.items;
+			return first && (first.comment || t("chat.automation.visualChanges", { count: first.changes.length }));
+		}
+		case "artifactComments": {
+			const batches = [action.batch, ...(action.more ?? [])];
+			return firstOwnComment(batches) ?? t("artifactComments.local.count", { count: batches.flatMap((batch) => batch.comments).length });
+		}
+		default:
+			return undefined;
+	}
 }
 
 function UserActionBody({ action }: { action: UserAction }) {
@@ -907,14 +918,136 @@ function Reviewers({ authors }: { authors: readonly string[] }) {
 	);
 }
 
+const HEADLINE_LABEL = String.raw`(?:\*\*[^*\n]+\*\*|_[^_\n]+_)`;
+const HEADLINE_LABELS = new RegExp(`^${HEADLINE_LABEL}(?:\\s*[·|]\\s*${HEADLINE_LABEL})+$`);
+const HEADLINE_LABEL_TEXT = /\*\*([^*\n]+)\*\*|_([^_\n]+)_/g;
+const NOT_A_TITLE = /^(?:```|~~~|[<>#|!]|[-*+]\s|\d+[.)]\s)/;
+const HEADLINE_LIMIT = 200;
+const REFERENCE_DEFINITION = /^ {0,3}\[[^\]]+\]:/;
+const FENCE_LINE = /^ {0,3}(?:```|~~~)/;
+
+function hasReferenceDefinition(text: string): boolean {
+	let fenced = false;
+	for (const line of text.split("\n")) {
+		if (FENCE_LINE.test(line)) fenced = !fenced;
+		else if (!fenced && REFERENCE_DEFINITION.test(line)) return true;
+	}
+	return false;
+}
+
+function firstBlock(text: string): [string, string] {
+	const end = text.search(/\n[ \t\r]*\n/);
+	return end < 0 ? [text.trim(), ""] : [text.slice(0, end).trim(), text.slice(end).replace(/^\s*\n/, "")];
+}
+
+const ONLY_A_FENCE = /^```[^\n]*\n([\s\S]*?)\n```$/;
+
+/** Where `text` starts once the HTML comments and space it opens with are passed. */
+function afterComments(text: string): number {
+	let at = 0;
+	for (;;) {
+		while (at < text.length && text[at]!.trim() === "") at += 1;
+		const end = text.startsWith("<!--", at) ? text.indexOf("-->", at + 4) : -1;
+		if (end < 0) return at;
+		at = end + 3;
+	}
+}
+
+function withoutTags(text: string): string {
+	let plain = "";
+	let at = 0;
+	let close = -1;
+	while (at < text.length) {
+		const open = text.indexOf("<", at);
+		if (open < 0) break;
+		if (close < open) close = text.indexOf(">", open);
+		if (close < 0) break;
+		if (/[A-Za-z/!]/.test(text[open + 1]!)) {
+			plain += text.slice(at, open);
+			at = close + 1;
+		} else {
+			plain += text.slice(at, open + 1);
+			at = open + 1;
+		}
+	}
+	return plain + text.slice(at);
+}
+
+type CommentPrompt = { summary: string; text: string };
+type CommentHeadline = { title: string; labels?: string; rest: string; prompt?: CommentPrompt };
+
+/** A closing details block that holds one code fence and nothing else: a reviewer's prompt for the fix. */
+function trailingPrompt(rest: string): { rest: string; prompt?: CommentPrompt } {
+	const start = rest.lastIndexOf("<details>");
+	const end = start < 0 ? -1 : rest.indexOf("</details>", start);
+	if (end < 0) return { rest };
+	const after = rest.slice(end + "</details>".length);
+	const inner = rest.slice(start + "<details>".length, end).trim();
+	const close = inner.indexOf("</summary>");
+	if (afterComments(after) < after.length || !inner.startsWith("<summary>") || close < 0) return { rest };
+	const summary = withoutTags(inner.slice("<summary>".length, close)).trim();
+	let wrapped = inner.slice(close + "</summary>".length).trim();
+	for (const [open, shut] of [["<dl>", "</dl>"], ["<dd>", "</dd>"]] as const) {
+		if (wrapped.startsWith(open) && wrapped.endsWith(shut)) wrapped = wrapped.slice(open.length, -shut.length).trim();
+	}
+	const fence = ONLY_A_FENCE.exec(wrapped);
+	if (!summary || !fence) return { rest };
+	return { rest: rest.slice(0, start).trimEnd(), prompt: { summary, text: fence[1]! } };
+}
+
+/** A comment's one-line opening paragraph as its title, after a reviewer's line of labels ("**Minor** · **Quick win**"). */
+function commentHeadline(body: string): CommentHeadline | null {
+	if (hasReferenceDefinition(body)) return null;
+	let [block, rest] = firstBlock(body.slice(afterComments(body)));
+	let labels: string | undefined;
+	const bare = withoutTags(block).trim();
+	if (bare.length <= HEADLINE_LIMIT && HEADLINE_LABELS.test(bare)) {
+		labels = [...bare.matchAll(HEADLINE_LABEL_TEXT)].map((match) => (match[1] ?? match[2] ?? "").trim()).join(" · ");
+		[block, rest] = firstBlock(rest);
+	}
+	if (!block || block.includes("\n") || block.length > HEADLINE_LIMIT || NOT_A_TITLE.test(block)) return null;
+	return { title: block.replace(/^\*\*([^*]+)\*\*$/, "$1"), labels, ...trailingPrompt(afterComments(rest) < rest.length ? rest : "") };
+}
+
+function FeedbackPrompt({ prompt }: { prompt: CommentPrompt }) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const boxId = useId();
+	return (
+		<>
+			<Pressable
+				aria-expanded={open}
+				aria-controls={open ? boxId : undefined}
+				onClick={() => setOpen((current) => !current)}
+				className="mt-2 flex items-center gap-1 rounded text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+			>
+				<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform duration-normal motion-reduce:transition-none", open && "rotate-90")} />
+				{prompt.summary}
+			</Pressable>
+			{open ? (
+				<div id={boxId} className="relative mt-1.5 rounded-md border border-border bg-background py-2 pr-9 pl-3">
+					<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">{prompt.text}</pre>
+					<div className="absolute top-1 right-1">
+						<CopyButton compact size="icon-xs" text={prompt.text} label={t("files.copyCode")} />
+					</div>
+				</div>
+			) : null}
+		</>
+	);
+}
+
 /**
- * One comment under the feedback line. The whole row opens where it points: the
- * file at its line when this chat can open it, else the PR's changed files on the
- * forge. The file label is the same control, as a plain button, so keyboard and
- * screen readers reach it; links, buttons and a text selection inside the
+ * One comment under the feedback line: who said it and where, then its title.
+ * The row opens the rest of the comment in place. The file label opens where the
+ * comment points: the file at its line when this chat can open it, else the PR's
+ * changed files on the forge. Links, buttons and a text selection inside the
  * comment keep their own behaviour.
  */
-function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: string }) {
+function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: ReviewComment; prUrl?: string; open: boolean; onToggle: (row: HTMLElement) => void }) {
+	const rowRef = useRef<HTMLDivElement>(null);
+	const titleId = useId();
+	const bodyId = useId();
+	const headline = useMemo(() => commentHeadline(comment.body), [comment.body]);
 	const file = useWorkspaceFile(comment.path);
 	const browserOpen = useChatBrowserOpen();
 	const pr = forgeURL(prUrl);
@@ -926,12 +1059,19 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 		: changes
 			? () => (browserOpen ? browserOpen(changes) : void openLinkInSystemBrowser(changes))
 			: undefined;
-	const openFromRow = (event: MouseEvent<HTMLDivElement>) => {
+	const expands = Boolean(headline?.rest || headline?.prompt);
+	const toggleFromRow = (event: MouseEvent<HTMLDivElement>) => {
 		if ((event.target as HTMLElement).closest("a, button, [role='button'], summary, input, textarea") || window.getSelection()?.toString()) return;
-		open?.();
+		onToggle(event.currentTarget);
 	};
 	return (
-		<div data-pointer-control={open ? "" : undefined} onClick={open ? openFromRow : undefined} className={cn("min-w-0 p-2", open && "hover:bg-interactive-hover")}>
+		<div
+			ref={rowRef}
+			data-disclosure={expands ? "" : undefined}
+			data-pointer-control={expands ? "" : undefined}
+			onClick={expands ? toggleFromRow : undefined}
+			className={cn("min-w-0 p-2", expands && "hover:bg-interactive-hover", expands && shown && "bg-interactive-hover")}
+		>
 			<div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
 				<PRAvatar name={comment.author} bot={isBot(comment.author)} size="sm" />
 				<span className="shrink-0 font-medium text-foreground">{loginName(comment.author)}</span>
@@ -945,12 +1085,38 @@ function FeedbackComment({ comment, prUrl }: { comment: ReviewComment; prUrl?: s
 						)}
 					</>
 				) : null}
+				{expands ? (
+					<Pressable
+						aria-expanded={shown}
+						aria-controls={shown ? bodyId : undefined}
+						aria-labelledby={titleId}
+						onClick={() => rowRef.current && onToggle(rowRef.current)}
+						className="ml-auto shrink-0 rounded hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+					>
+						<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform duration-normal motion-reduce:transition-none", shown && "rotate-90")} />
+					</Pressable>
+				) : null}
 			</div>
-			<div className="mt-0.5 min-w-0 pl-[22px]">
-				<Folded watch={comment.body}>
-					<ChatMarkdown text={comment.body} className="text-control leading-snug" safeOrigin rehypePlugins={GITHUB_HTML} />
-				</Folded>
-			</div>
+			{headline ? (
+				<div className="mt-0.5 min-w-0 px-5.5">
+					<div id={titleId} className="break-words text-sm font-medium text-foreground">
+						<ChatMarkdown text={headline.title} safeOrigin rehypePlugins={GITHUB_HTML} />
+					</div>
+					{headline.labels ? <div className="break-words text-xs text-passive">{headline.labels}</div> : null}
+					{expands && shown ? (
+						<div id={bodyId} className="mt-2 min-w-0 break-words">
+							{headline.rest ? <ChatMarkdown text={headline.rest} className="text-control leading-snug" safeOrigin rehypePlugins={GITHUB_HTML} /> : null}
+							{headline.prompt ? <FeedbackPrompt prompt={headline.prompt} /> : null}
+						</div>
+					) : null}
+				</div>
+			) : (
+				<div className="mt-0.5 min-w-0 pl-[22px]">
+					<Folded watch={comment.body}>
+						<ChatMarkdown text={comment.body} className="text-control leading-snug" safeOrigin rehypePlugins={GITHUB_HTML} />
+					</Folded>
+				</div>
+			)}
 		</div>
 	);
 }
@@ -988,14 +1154,30 @@ function followReveal(root: HTMLElement, scroller: HTMLElement): () => void {
 
 type PullRequestFeedbackEntry = { feedback: PullRequestAutomation; at: string };
 
+const PULL_REQUEST_STATE_STYLE = {
+	ciPassed: { icon: CircleCheck, tone: "text-status-ready", label: "chat.automation.ciPassed" },
+	noChecks: { icon: Ban, tone: "text-muted-foreground", label: "chat.automation.noChecks" },
+	approved: { icon: CircleCheck, tone: "text-status-ready", label: "chat.automation.reviewDoneApproved" },
+	readyToMerge: { icon: GitPullRequest, tone: "text-success", label: "chat.automation.readyToMerge" },
+	newCommits: { icon: GitCommitHorizontal, tone: "text-muted-foreground", label: "chat.automation.newCommits" },
+	merged: { icon: GitMerge, tone: "text-status-merged", label: "chat.automation.merged" },
+	closed: { icon: GitPullRequestClosed, tone: "text-error", label: "chat.automation.closed" },
+	superseded: { icon: RefreshCw, tone: "text-muted-foreground", label: "chat.automation.commitSuperseded" },
+} satisfies Record<PullRequestState, { icon: AppIcon; tone: string; label: MessageKey }>;
+
+// Trans gives its component the sentence's words as children, which would take the chip's place.
+function FeedbackPullRequest({ number, url }: { number: number; url: string }) {
+	return <span className="relative"><SessionLabelLink href={url} labelText={`#${number}`}>#{number}</SessionLabelLink></span>;
+}
+
 /**
  * A PR's feedback (review comments, failing CI, changes requested, merge
- * conflicts) as one right-aligned line: "3 comments from coderabbitai on #9120".
+ * conflicts, a watch's result) as one right-aligned line: "3 comments from coderabbitai on #9120".
  * While the agent is busy, AO holds them until its turn ends, and the line says
  * so; once sent, the same line stays where it was with the time the feedback
  * came in, so nothing moves when the agent picks it up. When there is detail,
- * the line opens onto review summaries, every comment file by file, and every
- * failing check.
+ * the line opens onto review summaries, every comment file by file, every
+ * failing check, and the agent's notes on the watches it answers.
  */
 function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRequestFeedbackEntry[]; queued?: boolean }) {
 	const { t, i18n } = useTranslation();
@@ -1006,6 +1188,15 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	const headingId = useId();
 	const stateId = useId();
 	const rootRef = useRef<HTMLDivElement>(null);
+	const [openComment, setOpenComment] = useState<string>();
+	const heldRow = useRef<{ row: HTMLElement; top: number } | null>(null);
+	// Closing the comment above the clicked one must not move the clicked row.
+	useLayoutEffect(() => {
+		const held = heldRow.current;
+		heldRow.current = null;
+		const scroller = held?.row.closest<HTMLElement>(".chat-scroll-viewport");
+		if (held && scroller) scroller.scrollTop += held.row.getBoundingClientRect().top - held.top;
+	}, [openComment]);
 	// Opening grows the line downward; scroll the chat along with it so the comments come into view.
 	useEffect(() => {
 		const root = rootRef.current;
@@ -1021,6 +1212,8 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	// The newest instant: a forge time and a delivery time differ in their fractional seconds, so strings do not sort.
 	const at = entries.reduce((newest, entry) => (Date.parse(entry.at) > Date.parse(newest) ? entry.at : newest), last.at);
 	const comments = entries.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.comments : []));
+	// By the message a comment came in and its place there, so a later comment sorting in above keeps the open one open.
+	const commentKeys = new Map(entries.flatMap(({ feedback }, entry) => (feedback.kind === "reviewComments" ? feedback.comments.map((comment, index) => [comment, `${entry}:${index}`] as const) : [])));
 	const reviews = entries.flatMap(({ feedback }) => (feedback.kind === "changesRequested" ? [feedback] : []));
 	const reviewBodies = reviews
 		.filter((review) => review.body.trim() !== "")
@@ -1028,11 +1221,11 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	// Each CI report lists every check failing when it was sent, so the newest one is the PR's state: an older report's check may pass since.
 	const report = entries.findLast(({ feedback }) => feedback.kind === "ciFailing")?.feedback;
 	const checks = report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [];
-	const authors = reviewersOf([
-		...comments,
-		...reviews.flatMap((review) => (review.author ? [{ author: review.author, body: "" }] : [])),
-	]);
-	const hasDetails = reviewBodies.length > 0 || comments.length > 0 || checks.length > 0;
+	const { unread, unlistedChecks, reviewers, approvers, notes } = pullRequestLineFacts(entries.map(({ feedback }) => feedback));
+	const commentCount = comments.length || (unread?.count ?? 0);
+	const checkCount = checks.length + unlistedChecks;
+	const authors = reviewersOf([...comments, ...[...(unread?.authors ?? []), ...reviewers].map((author) => ({ author, body: "" }))]);
+	const hasDetails = reviewBodies.length > 0 || comments.length > 0 || checks.length > 0 || notes.length > 0;
 	const toggle = () => {
 		if (!hasDetails) return;
 		setOpened(true);
@@ -1040,19 +1233,29 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	};
 	// Hover lightens the line's text, never a fill behind it.
 	const hoverText = hasDetails ? "group-hover/pr-feedback:text-foreground" : undefined;
-	const prLink = <ForgeLink url={prUrl} className="relative z-[1] font-medium text-foreground" />;
-	const failIcon = <CircleX aria-hidden="true" className="mr-1 inline size-icon-sm align-[calc(0.35em-7px)] text-status-exited" />;
+	const prLink = prUrl && readPullRequestLink(prUrl)?.number === pr.number
+		? <FeedbackPullRequest number={pr.number} url={prUrl} />
+		: <ForgeLink url={prUrl} className="relative z-[1] font-medium text-foreground" />;
+	const iconClass = "mr-1 inline size-icon-sm align-[calc(0.35em-7px)]";
+	const failIcon = <CircleX aria-hidden="true" className={cn(iconClass, "text-status-exited")} />;
+	const headingParts = { strong: <span className="font-medium text-foreground" />, pr: prLink };
+	const update = last.feedback.kind === "pullRequestUpdate" ? PULL_REQUEST_STATE_STYLE[last.feedback.state] : undefined;
+	const UpdateIcon = update?.icon;
+	// A review names who left it; one a watch reports without a name keeps the plain wording.
+	const named = approvers.length > 0 ? approvers : reviews.length > 0 ? [...new Set(reviews.flatMap((review) => review.authors ?? [review.author ?? ""]))] : [];
 	let heading: ReactNode;
-	if (comments.length > 0 || checks.length > 0) {
-		const key = comments.length > 0 && checks.length > 0 ? "feedbackBoth" : comments.length > 0 ? "feedbackComments" : "feedbackChecks";
+	if (commentCount > 0 && authors.length === 0) {
+		heading = <Trans t={t} i18nKey="chat.automation.newComments" values={{ number: pr.number, comments: t("chat.automation.commentCount", { count: commentCount }) }} components={headingParts} />;
+	} else if (commentCount > 0 || checkCount > 0) {
+		const key = commentCount > 0 && checkCount > 0 ? "feedbackBoth" : commentCount > 0 ? "feedbackComments" : "feedbackChecks";
 		heading = (
 			<Trans
 				t={t}
 				i18nKey={`chat.automation.${key}`}
 				values={{
 					number: pr.number,
-					comments: t("chat.automation.commentCount", { count: comments.length }),
-					checks: t("chat.automation.failingCheckCount", { count: checks.length }),
+					comments: t("chat.automation.commentCount", { count: commentCount }),
+					checks: t("chat.automation.failingCheckCount", { count: checkCount }),
 				}}
 				components={{
 					strong: <span className="font-medium text-foreground" />,
@@ -1062,9 +1265,9 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 				}}
 			/>
 		);
-	} else if (reviews.length > 0) {
-		const reviewAuthors = [...new Set(reviews.map((review) => (review.author ? loginName(review.author) : t("chat.automation.aoReviewer"))))];
-		const avatarAuthors = [...new Set(reviews.flatMap((review) => (review.author ? [review.author] : [])))].sort((a, b) => Number(isBot(a)) - Number(isBot(b)));
+	} else if (named.length > 0) {
+		const reviewAuthors = named.map((author) => (author ? loginName(author) : t("chat.automation.aoReviewer")));
+		const avatarAuthors = named.filter(Boolean).sort((a, b) => Number(isBot(a)) - Number(isBot(b)));
 		const more = avatarAuthors.length - SHOWN_AVATARS;
 		heading = (
 			<>
@@ -1080,7 +1283,7 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 				) : null}
 				<Trans
 					t={t}
-					i18nKey="chat.automation.changesRequested"
+					i18nKey={approvers.length > 0 ? "chat.automation.approvedBy" : "chat.automation.changesRequested"}
 					values={{
 						number: pr.number,
 						author: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(reviewAuthors),
@@ -1093,18 +1296,15 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 			</>
 		);
 	} else {
+		const label = update?.label ?? (reviews.length > 0 ? "chat.automation.reviewDoneChangesRequested" : report ? "chat.automation.ciFailing" : "chat.automation.mergeConflict");
 		heading = (
 			<>
-				{failIcon}
-				<Trans
-					t={t}
-					i18nKey="chat.automation.mergeConflict"
-					values={{ number: pr.number }}
-					components={{
-						strong: <span className="font-medium text-foreground" />,
-						pr: prLink,
-					}}
-				/>
+				{update && UpdateIcon ? (
+					<UpdateIcon aria-hidden="true" className={cn(iconClass, update.tone)} />
+				) : reviews.length > 0 ? (
+					<GitPullRequest aria-hidden="true" className={cn(iconClass, "text-status-in-review")} />
+				) : failIcon}
+				<Trans t={t} i18nKey={label} values={{ number: pr.number }} components={headingParts} />
 			</>
 		);
 	}
@@ -1149,14 +1349,33 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 				>
 					<div className="min-h-0 min-w-0 overflow-hidden">
 						{opened ? (
-							// One shared surface under the line, right-aligned with it: review summaries, then each comment, then failing checks.
+							// One shared surface under the line, right-aligned with it: review summaries, then each comment, then failing checks, then the agent's notes.
 							<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
-								{reviewBodies.map((review, index) => <FeedbackComment key={`review-${index}`} comment={review} prUrl={prUrl} />)}
-								{byFile(comments).map((comment, index) => <FeedbackComment key={index} comment={comment} prUrl={prUrl} />)}
+								{[
+									...reviewBodies.map((comment, index) => ({ key: `review:${index}`, comment })),
+									...byFile(comments).map((comment) => ({ key: commentKeys.get(comment) ?? "", comment })),
+								].map(({ key, comment }) => (
+									<FeedbackComment
+										key={key}
+										comment={comment}
+										prUrl={prUrl}
+										open={openComment === key}
+										onToggle={(row) => {
+											heldRow.current = { row, top: row.getBoundingClientRect().top };
+											setOpenComment((current) => (current === key ? undefined : key));
+										}}
+									/>
+								))}
 								{checks.length > 0 ? (
 									<ul className="flex flex-col gap-0.5 p-2">
 										{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
 									</ul>
+								) : null}
+								{notes.length > 0 ? (
+									<div className="p-2 text-xs">
+										<span className="text-muted-foreground">{t("chat.automation.watchNote")}</span>
+										{notes.map((note) => <p key={note} className="mt-0.5 whitespace-pre-wrap break-words text-foreground">{note}</p>)}
+									</div>
 								) : null}
 							</div>
 						) : null}

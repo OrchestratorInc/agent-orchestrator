@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { cn } from "../lib/utils";
-import { releaseVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
+import { isDistantVideo, releaseVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 
 /** The drawn track's inset from either end: half the range input's thumb, so the drawn spot is where the pointer grabs. */
 const TRACK_INSET = 6;
@@ -36,7 +36,8 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	label: string;
 	/** Drawn over the track, above the input, such as comment badges placed by `left` percentages. */
 	markers?: ReactNode;
-	onSeek: (to: number) => void;
+	/** `hold`: still dragging over a video on another computer, which loads only the moment it is released at. */
+	onSeek: (to: number, hold?: boolean) => void;
 	src: string;
 	/**
 	 * The drawn track, whose --slider-value sets the fill and thumb. A caller may
@@ -55,6 +56,9 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	// The track's place on screen, read once per hover rather than per move.
 	const geometry = useRef<{ left: number; width: number } | null>(null);
 	const dragging = useRef(false);
+	const held = useRef<number | null>(null);
+	const seekRef = useRef(onSeek);
+	seekRef.current = onSeek;
 	// Where the pointer last was over the bar, to place the bubble again once the preview knows its size.
 	const lastX = useRef<number | null>(null);
 	// Lets a drag's window listeners go if the bar unmounts before the pointer is released.
@@ -182,6 +186,8 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 		};
 		const end = (endEvent: PointerEvent) => {
 			detach();
+			if (held.current !== null) seekRef.current(held.current);
+			held.current = null;
 			const root = rootRef.current;
 			const rect = root?.getBoundingClientRect();
 			if (!rect || endEvent.clientX < rect.left || endEvent.clientX > rect.right || endEvent.clientY < rect.top || endEvent.clientY > rect.bottom) hide();
@@ -196,7 +202,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	return (
 		<div
 			className={cn(
-				"group/seek relative flex h-5 items-center rounded-sm hover:[--slider-thumb:1] data-[scrubbing]:[--slider-thumb:1] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-focus-visible:[--slider-thumb:1]",
+				"group/seek relative flex h-6 items-center rounded-sm hover:[--slider-thumb:1] data-[scrubbing]:[--slider-thumb:1] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring has-focus-visible:[--slider-thumb:1]",
 				!usable && "opacity-50",
 				className,
 			)}
@@ -215,7 +221,7 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 			style={{ "--seek-hover": "0%" } as CSSProperties}
 		>
 			<div
-				className="pointer-events-none absolute inset-x-1.5 h-1 rounded-full bg-interactive-active transition-[height] duration-(--duration-fast) group-hover/seek:h-1.5 group-data-[scrubbing]/seek:h-1.5 motion-reduce:transition-none"
+				className="pointer-events-none absolute inset-x-1.5 h-1 rounded-full bg-interactive-active transition-[height] duration-(--duration-fast) group-hover/seek:h-2 group-data-[scrubbing]/seek:h-2 group-data-[focus-visible-within]/seek:h-2 motion-reduce:transition-none"
 				ref={trackRef}
 				style={{ "--slider-value": trackPercent(value, duration) } as CSSProperties}
 			>
@@ -225,8 +231,8 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				{/* Up to the pointer: lighter than what has played, so both read at once. */}
 				<div className="absolute inset-y-0 left-0 w-(--seek-hover) rounded-full bg-foreground/25 opacity-0 group-data-[hovering]/seek:opacity-100" />
 				<div className="absolute inset-y-0 left-0 w-(--slider-value) rounded-full bg-foreground" />
-				<div className="absolute top-1/2 left-(--seek-hover) h-3 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-0 group-data-[hovering]/seek:opacity-100" />
-				<div className="absolute top-1/2 left-(--slider-value) size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-[var(--slider-thumb,0)] shadow-sm transition-opacity duration-(--duration-fast) motion-reduce:transition-none" />
+				<div className="absolute top-1/2 left-(--seek-hover) h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-0 group-data-[hovering]/seek:opacity-100" />
+				<div className="absolute top-1/2 left-(--slider-value) size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-[var(--slider-thumb,0)] shadow-sm transition-opacity duration-(--duration-fast) motion-reduce:transition-none" />
 			</div>
 			<input
 				aria-label={label}
@@ -235,7 +241,12 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				disabled={!usable}
 				max={usable ? duration : 0}
 				min={0}
-				onChange={(event) => onSeek(Number(event.currentTarget.value))}
+				onChange={(event) => {
+					const to = Number(event.currentTarget.value);
+					const hold = dragging.current && isDistantVideo(src);
+					if (hold) held.current = to;
+					onSeek(to, hold);
+				}}
 				step="any"
 				type="range"
 				value={usable ? Math.min(value, duration) : 0}

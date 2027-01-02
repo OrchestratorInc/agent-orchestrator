@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/orchestratorevent"
 )
 
 // reportActivityObserver is the report coordinator's session-stop hook.
@@ -26,6 +27,16 @@ func startReportCoordinator(ctx context.Context, broadcaster *cdc.Broadcaster, c
 // the CDC feed to the report coordinator so a pending done batch can flush as
 // soon as the project's last working worker stops.
 func forwardReportActivity(observer reportActivityObserver) func(cdc.Event) {
+	return forwardSessionActivity(func(_ domain.SessionID, state domain.ActivityState, terminated bool) {
+		observer.SessionActivityChanged(state, terminated)
+	})
+}
+
+func forwardWorkerQuestions(questions *orchestratorevent.WorkerQuestions) func(cdc.Event) {
+	return forwardSessionActivity(func(id domain.SessionID, state domain.ActivityState, _ bool) { questions.Changed(id, state) })
+}
+
+func forwardSessionActivity(changed func(id domain.SessionID, state domain.ActivityState, terminated bool)) func(cdc.Event) {
 	return func(e cdc.Event) {
 		if e.Type != cdc.EventSessionUpdated {
 			return
@@ -33,10 +44,11 @@ func forwardReportActivity(observer reportActivityObserver) func(cdc.Event) {
 		var payload struct {
 			Activity     domain.ActivityState `json:"activity"`
 			IsTerminated bool                 `json:"isTerminated"`
+			ChatDelta    bool                 `json:"chatDelta"`
 		}
-		if err := json.Unmarshal(e.Payload, &payload); err != nil {
+		if err := json.Unmarshal(e.Payload, &payload); err != nil || payload.ChatDelta {
 			return
 		}
-		observer.SessionActivityChanged(payload.Activity, payload.IsTerminated)
+		changed(domain.SessionID(e.SessionID), payload.Activity, payload.IsTerminated)
 	}
 }

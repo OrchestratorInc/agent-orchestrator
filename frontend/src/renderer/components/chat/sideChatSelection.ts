@@ -1,15 +1,40 @@
-import { useEffect, useMemo, useRef } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
+import { useLatestCallback } from "../../hooks/useStable";
 import { apiErrorCode } from "../../lib/api-client";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
+import type { SideChatTabs, SideChatsState } from "../../lib/side-chats";
+import { useUiStore } from "../../stores/ui-store";
+import { HideLiveStartup } from "./ChatTimelineItems";
 import type { useIndependentSideChats } from "./IndependentSideChats";
 
-/** Text selected in the main chat, added to the open side chat or opening a new one with it. */
-export function useAttachSelectionToSide(
+export function useSideChatSurface(
 	uiSessionId: string,
 	conversationId: string | undefined,
 	sideChats: ReturnType<typeof useIndependentSideChats>,
-	openSideInspector: () => void,
+	{ container, onTabsChange, onStateChange, unavailable = false }: {
+		container?: HTMLDivElement | null;
+		onTabsChange?: (tabs: SideChatTabs) => void;
+		onStateChange?: (state: SideChatsState) => void;
+		unavailable?: boolean;
+	},
 ) {
+	const openSideInspector = useCallback(() => {
+		const ui = useUiStore.getState();
+		ui.setInspectorView(uiSessionId, "sideChat");
+		ui.setInspectorOpen(uiSessionId, true);
+	}, [uiSessionId]);
+	const show = useLatestCallback(sideChats.show);
+	useEffect(() => { if (container) show(); }, [container, show]);
+	const present = sideChats.loaded ? sideChats.sides.length > 0 : undefined;
+	const creating = sideChats.pending;
+	const reported = useRef<SideChatsState | undefined>(undefined);
+	useEffect(() => {
+		if (unavailable) reported.current = { present: false, creating: false, unavailable: true };
+		else if (present !== undefined || reported.current?.unavailable) reported.current = { present, creating };
+		else return;
+		onStateChange?.(reported.current);
+	}, [onStateChange, creating, present, unavailable]);
 	// A pending action owns its destination; an unanswered creation owns only its
 	// request identity. Reselecting text must not turn a lost reply into a new fork.
 	const selectionSideScope = useMemo(() => ({ active: true,
@@ -71,5 +96,10 @@ export function useAttachSelectionToSide(
 			selectionSideScope.processing.delete(identity);
 		}
 	};
-	return attachToSide;
+	return {
+		attachToSide,
+		working: sideChats.sides.some((side) => side.hasWork),
+		openSideInspector,
+		panel: container && !unavailable ? createPortal(createElement(HideLiveStartup.Provider, { value: false }, sideChats.panel), container) : onTabsChange ? sideChats.closeDialog : null,
+	};
 }
