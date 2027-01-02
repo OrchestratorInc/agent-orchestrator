@@ -143,7 +143,7 @@ func (s *Service) GetPRFile(ctx context.Context, id domain.SessionID, number int
 			}
 		}
 	}
-	diffArgs := []string{"diff", "--no-ext-diff", "--find-renames", "--unified=3", pr.BaseSHA + "..." + pr.HeadSHA, "--"}
+	diffArgs := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--find-renames", "--unified=3", pr.BaseSHA + "..." + pr.HeadSHA, "--"}
 	if detail.PreviousPath != "" {
 		diffArgs = append(diffArgs, detail.PreviousPath)
 	}

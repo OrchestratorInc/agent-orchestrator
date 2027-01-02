@@ -30,7 +30,7 @@ type GitPatch struct {
 
 // GitPatchArgs builds the patch command for a resolved comparison.
 func GitPatchArgs(input GitPatchOptions) []string {
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--find-renames", fmt.Sprintf("--unified=%d", input.ContextLines)}
+	args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--find-renames", fmt.Sprintf("--unified=%d", input.ContextLines)}
 	if input.IgnoreWhitespace {
 		args = append(args, "--ignore-all-space")
 	}

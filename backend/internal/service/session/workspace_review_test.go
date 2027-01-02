@@ -220,6 +220,38 @@ func TestGetWorkspaceDiffsBatchesPathsAndHonorsWhitespace(t *testing.T) {
 	}
 }
 
+func TestWorkspaceDiffsMatchLiteralPaths(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	const selected = "notes[1].txt"
+	writeWorkspaceFile(t, repo, selected, "original\n")
+	writeWorkspaceFile(t, repo, "notes1.txt", "sibling\n")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-m", "track both notes")
+	writeWorkspaceFile(t, repo, selected, "selected\n")
+	writeWorkspaceFile(t, repo, "notes1.txt", "other\n")
+
+	svc := workspaceReviewService(t, repo)
+	ctx := context.Background()
+	detail, err := svc.GetWorkspaceFile(ctx, "ao-1", selected, WorkspaceFileSectionUncommitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diffs, err := svc.GetWorkspaceDiffs(ctx, "ao-1", WorkspaceDiffInput{
+		Scope: WorkspaceDiffUncommitted, Paths: []string{selected},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diffs.Groups) != 1 {
+		t.Fatalf("groups = %#v", diffs.Groups)
+	}
+	for name, patch := range map[string]string{"individual": detail.Diff, "batched": diffs.Groups[0].Patch} {
+		if !strings.Contains(patch, "+selected") || strings.Contains(patch, "notes1.txt") {
+			t.Errorf("%s patch should contain only %s:\n%s", name, selected, patch)
+		}
+	}
+}
+
 func TestCommitReviewUsesOnlyTheSelectedCommit(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))

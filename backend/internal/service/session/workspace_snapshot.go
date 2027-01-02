@@ -161,7 +161,7 @@ func (s *Service) GetWorkspaceSnapshotFile(ctx context.Context, id domain.Sessio
 		detail.Content = string(data)
 	}
 	if selection.before != "" && detail.Status != WorkspaceFileUnmodified {
-		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3", selection.before, selection.after, "--", rel}
+		args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3", selection.before, selection.after, "--", rel}
 		if detail.PreviousPath != "" {
 			args = append(args, detail.PreviousPath)
 		}

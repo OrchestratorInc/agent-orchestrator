@@ -1380,7 +1380,7 @@ func workspaceCommitFileDetail(ctx context.Context, id domain.SessionID, root, p
 		}
 	}
 	detail.ImageMediaType = workspaceImageDetailMediaType(rel, detail.Binary, detail.Deleted)
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3", commitSHA + "^", commitSHA, "--"}
+	args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3", commitSHA + "^", commitSHA, "--"}
 	if summary.Status == WorkspaceFileRenamed && summary.PreviousPath != "" {
 		args = append(args, summary.PreviousPath)
 	}
@@ -2381,7 +2381,7 @@ func workspaceDiffNameStatus(ctx context.Context, root string, revArgs ...string
 }
 
 func workspaceDiffNameStatusPaths(ctx context.Context, root string, revArgs, paths []string) (map[string]WorkspaceFileStatus, map[string]string, error) {
-	args := append([]string{"diff", "--name-status", "--find-renames", "-z"}, revArgs...)
+	args := append([]string{"--literal-pathspecs", "diff", "--name-status", "--find-renames", "-z"}, revArgs...)
 	args = append(args, "--")
 	args = append(args, paths...)
 	out, err := gitWorkspaceOutput(ctx, root, args...)
@@ -2403,7 +2403,7 @@ func workspaceDiffNumstat(ctx context.Context, root string, revArgs ...string) (
 }
 
 func workspaceDiffNumstatPaths(ctx context.Context, root string, revArgs, paths []string) (map[string][2]int, error) {
-	args := append([]string{"diff", "--numstat", "--find-renames", "-z"}, revArgs...)
+	args := append([]string{"--literal-pathspecs", "diff", "--numstat", "--find-renames", "-z"}, revArgs...)
 	args = append(args, "--")
 	args = append(args, paths...)
 	out, err := gitWorkspaceOutput(ctx, root, args...)
@@ -2447,7 +2447,7 @@ func workspaceFileDiff(ctx context.Context, root, base, rel string, status Works
 	// (worktree vs index); uncommitted mirrors sections.Uncommitted (worktree
 	// vs HEAD). Anything else falls back to base..worktree, the combined
 	// change shown before per-section diffs existed.
-	args := []string{"diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3"}
+	args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--unified=3"}
 	switch section {
 	case WorkspaceFileSectionUncommitted:
 		args = append(args, headRevOrEmptyTree(ctx, root))
