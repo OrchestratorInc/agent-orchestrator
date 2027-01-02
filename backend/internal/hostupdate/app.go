@@ -50,7 +50,7 @@ func (u *Updater) loadAppResult() {
 
 // Check asks the desktop app which version it installs next.
 func (u *Updater) Check(ctx context.Context) (string, error) {
-	if u.kind != kindApp {
+	if u.app == nil {
 		return "", ErrNoCheck
 	}
 	u.mu.Lock()
