@@ -34,6 +34,8 @@ export interface ActiveTrigger {
 }
 
 const TRIGGER_BOUNDARY = /\s/;
+const TRIGGER_OR_BOUNDARY = /[/@\s]/;
+const TRIGGER_SCAN_BLOCK = 1024;
 
 /** The longest `@` query with a space in it, so an unmatched `@` early in a long line is not searched for on every keystroke. */
 const MAX_MENTION_QUERY = 75;
@@ -52,7 +54,12 @@ const MAX_MENTION_QUERY = 75;
  */
 export function findActiveTrigger(text: string, caret: number): ActiveTrigger | undefined {
 	let spaced = false;
-	for (let i = caret - 1; i >= 0 && !(spaced && caret - i > MAX_MENTION_QUERY + 1); i -= 1) {
+	for (let i = caret; i > 0 && !(spaced && caret - i > MAX_MENTION_QUERY);) {
+		if (i % TRIGGER_SCAN_BLOCK === 0 && !TRIGGER_OR_BOUNDARY.test(text.slice(i - TRIGGER_SCAN_BLOCK, i))) {
+			i -= TRIGGER_SCAN_BLOCK;
+			continue;
+		}
+		i -= 1;
 		const char = text[i]!;
 		if (TRIGGER_BOUNDARY.test(char)) {
 			if (char === "\n" || TRIGGER_BOUNDARY.test(text[i - 1] ?? " ") || text[i - 1] === "@") return undefined;
