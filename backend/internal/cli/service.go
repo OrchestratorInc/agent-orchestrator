@@ -84,8 +84,9 @@ type serviceStatus struct {
 	// this data dir. The service then watches it and starts its own if it
 	// stops with the app or crashes.
 	ExistingDaemon bool `json:"existingDaemon,omitempty"`
-	// Enabled is whether a systemd unit is enabled; Loaded is whether it is
-	// running (is-active).
+	// Enabled is whether the service starts at login: a systemd unit that is
+	// enabled, or a launchd job without a disabled override (left out when
+	// launchd does not say). Loaded is the state now.
 	Enabled *bool `json:"enabled,omitempty"`
 	// Linger is whether systemd keeps this user's services running while the
 	// user is logged out (systemd only, when loginctl answers). Without it the
@@ -1358,6 +1359,37 @@ func (c *commandContext) launchdJob(ctx context.Context, spec serviceSpec) (load
 	return false, "", fmt.Errorf("launchctl print: %w", err)
 }
 
+// launchdJobEnabled returns nil when launchd's answer is missing or unfamiliar.
+func (c *commandContext) launchdJobEnabled(ctx context.Context, spec serviceSpec) *bool {
+	out, err := c.deps.CommandOutput(ctx, "launchctl", "print-disabled", launchdDomain())
+	if err != nil {
+		return nil
+	}
+	_, list, ok := strings.Cut(string(out), "disabled services = {")
+	if !ok {
+		return nil
+	}
+	list, _, ok = strings.Cut(list, "}")
+	if !ok {
+		return nil
+	}
+	enabled := true // a job without an override is enabled
+	for _, line := range strings.Split(list, "\n") {
+		label, value, _ := strings.Cut(strings.TrimSpace(line), " => ")
+		if label != strconv.Quote(spec.Name) {
+			continue
+		}
+		switch value {
+		case "disabled", "true": // older macOS prints whether it is disabled
+			enabled = false
+		case "enabled", "false":
+		default:
+			return nil
+		}
+	}
+	return &enabled
+}
+
 // restorePreviousService puts back the definition a failed reinstall
 // replaced, and starts it again if it was running before.
 func (c *commandContext) restorePreviousService(ctx context.Context, spec serviceSpec, previous, previousWrapper []byte, wasRunning, wasEnabled, restarted bool) error {
@@ -1497,6 +1529,9 @@ func (c *commandContext) serviceStatus(ctx context.Context) (serviceStatus, erro
 			st.Loaded = running
 			if spec.Manager == serviceManagerSystemd {
 				st.Enabled = &enabled
+			}
+			if spec.Manager == serviceManagerLaunchd {
+				st.Enabled = c.launchdJobEnabled(ctx, spec)
 			}
 		}
 	}
