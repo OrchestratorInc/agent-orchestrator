@@ -558,7 +558,7 @@ async function sideImagePayloads(baseUrl: string | undefined, sessionId: string,
 	const images = await Promise.all(staged.filter(file => /^image\/(png|jpeg|gif|webp)$/i.test(file.mimeType) && file.bytes <= INLINE_ATTACHMENT_BYTES).map(async saved => {
 		const live = files.find(file => file.path === saved.path)?.file;
 		if (live) return live.size <= INLINE_ATTACHMENT_BYTES ? sideFilePayload(live) : undefined;
-		if (!baseUrl) throw new Error(`Could not load attached image: ${saved.name}`);
+		if (baseUrl === undefined) throw new Error(`Could not load attached image: ${saved.name}`);
 		const response = await fetch(attachmentURL(baseUrl, sessionId, saved.path));
 		if (!response.ok) throw new Error(`Could not load attached image: ${saved.name}`);
 		const blob = await response.blob();
