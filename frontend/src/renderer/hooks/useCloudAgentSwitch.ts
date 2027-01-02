@@ -107,8 +107,8 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 			}
 			return transitions.start({ ...target, policy: "interrupt" });
 		},
-		/** Waits, also once this chat is left, until the session runs `harness`. Throws why when the switch did not get there. */
-		finished: async (harness: string) => {
+		/** Waits, also once this chat is left, until switch `id` has the session running `harness`. Throws why when the switch did not get there. */
+		finished: async (harness: string, id: string | undefined) => {
 			if (!orgId || !session) return;
 			for (let failures = 0; ; await new Promise((resolve) => setTimeout(resolve, SWITCH_POLL_MS))) {
 				let reason: string | undefined;
@@ -117,7 +117,8 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 					const status = current as Parameters<typeof interfaceTransitionIsActive>[0];
 					const active = interfaceTransitionIsActive(status) && !interfaceTransitionNeedsRestart(status);
 					// The control plane leaves a finished switch out: the agent says how it ended.
-					if (!active && !current && (await client.getSession(orgId, session.id)).session.harness === harness) return;
+					const latest = !active && !current ? (await client.getSession(orgId, session.id)).session : undefined;
+					if (latest?.harness === harness && (!id || !latest.agentSwitchId || latest.agentSwitchId === id)) return;
 					failures = 0;
 					if (active) continue;
 					reason = current?.errorDetail || appI18n.t("agentSwitch.switchFailed");

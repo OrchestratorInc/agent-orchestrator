@@ -753,6 +753,8 @@ export interface SystemEventDetail {
 	/** account.switched: the account a stopped turn's conversation continues on. */
 	accountId?: string;
 	retry?: "sent" | "skipped";
+	/** A Cloud account.limit_handoff or provider_switch its creator did not make by hand: why it was made. */
+	moveReason?: "usage_limit" | "orchestrator";
 	/** workspace.setup: how the project's Setup commands ended (exitCode, durationMs and output carry the rest). */
 	setupStatus?: "succeeded" | "failed" | "timed_out";
 	/** workspace.setup: the 1-based Setup step that failed or timed out. */

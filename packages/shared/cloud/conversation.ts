@@ -368,9 +368,11 @@ function agentSwitchedActivity(event: CloudClientEvent): ConversationActivity | 
 	const sourceHarness = text("sourceHarness");
 	const targetHarness = text("targetHarness");
 	if (!sourceHarness || !targetHarness) return undefined;
+	const turnId = turnIdOf(event);
 	return {
 		kind: "activity",
 		id: `cloud-agent-switched-${event.sequence}`,
+		...(turnId ? { turnId } : {}),
 		sequence: event.sequence,
 		revision: 1,
 		activityKind: "system",
@@ -383,7 +385,27 @@ function agentSwitchedActivity(event: CloudClientEvent): ConversationActivity | 
 			sourceModel: text("sourceModel"),
 			targetModel: text("targetModel"),
 			targetEffort: text("targetReasoningEffort"),
+			moveReason: moveReason(payload.reason),
 		},
+		createdAt: event.createdAt,
+	};
+}
+const moveReason = (value: unknown) => (value === "usage_limit" || value === "orchestrator" ? value : undefined);
+function accountMovedActivity(event: CloudClientEvent): ConversationActivity | undefined {
+	const payload = eventPayload(event);
+	const reason = moveReason(payload.reason);
+	if (!reason || typeof payload.accountId !== "string") return undefined;
+	const turnId = turnIdOf(event);
+	return {
+		kind: "activity",
+		id: `cloud-account-moved-${event.sequence}`,
+		...(turnId ? { turnId } : {}),
+		sequence: event.sequence,
+		revision: 1,
+		activityKind: "system",
+		status: "completed",
+		summary: "Switched account",
+		detail: { event: "account.limit_handoff", accountId: payload.accountId, moveReason: reason, ...(turnId ? { retry: "sent" } : {}) },
 		createdAt: event.createdAt,
 	};
 }
@@ -1313,6 +1335,11 @@ export function cloudConversationSnapshot(
 		if (event.type === "chat.agent_switched") {
 			const activity = agentSwitchedActivity(event);
 			if (!activity) continue;
+			// It runs a refused message again: under that message, above its answer.
+			if (activity.turnId) {
+				items.push(activity);
+				continue;
+			}
 			// A message sent while the switch ran was held for the new agent, which
 			// answers it: the line goes above it, where a local switch (done before
 			// the message is sent) draws it.
@@ -1323,6 +1350,11 @@ export function cloudConversationSnapshot(
 			} else {
 				items.push(activity);
 			}
+			continue;
+		}
+		if (event.type === "chat.agent_account_switched") {
+			const activity = accountMovedActivity(event);
+			if (activity) items.push(activity);
 			continue;
 		}
 		if (event.type === "workspace.setup") {

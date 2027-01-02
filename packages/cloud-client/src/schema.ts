@@ -305,6 +305,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/usage-limit-handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the caller's Cloud Chat sessions do when their agent's account reaches its usage limit (agentUsageLimit). The setting is the signed-in user's own and covers every Cloud Chat session they started, an orchestrator's workers included. Present only on a control plane whose CurrentAccount reports usageLimitHandoff. */
+        get: operations["getUsageLimitHandoff"];
+        /** @description Changes what the caller's Cloud Chat sessions do at a usage limit. A field left out keeps its value; fallbackAgents is replaced whole. Turning something on also takes a request refused in the last ten minutes; one refused earlier goes on waiting for its reset. 400 invalid_request when fallbackAgents names an agent twice or one that agents does not list. */
+        put: operations["putUsageLimitHandoff"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/artifact-shares": {
         parameters: {
             query?: never;
@@ -7464,6 +7482,8 @@ export interface components {
             agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
+            /** @description The control plane can move a Chat session on at its agent's usage limit, as the caller set it (getUsageLimitHandoff). Absent or false otherwise. */
+            usageLimitHandoff?: boolean;
             /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
             serviceKey?: {
                 /** Format: uuid */
@@ -10080,10 +10100,15 @@ export interface components {
              */
             currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             /**
-             * @description Approval mode a Chat turn sent without one runs with: the session owner's Chat pick, else the one its project's settings chose for its role when it started. Omitted when the project chose none; the session's mode then decides. An orchestrator in Orchestrator V2 always runs without approvals, whatever this says.
+             * @description Approval mode a Chat turn sent without one runs with: the session owner's Chat pick, else the one an agent switch kept from the agent before, else the one its project's settings chose for its role when it started. Omitted when none of them says; the session's mode then decides. An orchestrator in Orchestrator V2 always runs without approvals, whatever this says.
              * @enum {string}
              */
             currentApprovalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            /**
+             * Format: uuid
+             * @description The agent switch (its SessionInterfaceTransition) that put the session on the agent it runs now. Absent while it runs the agent it started with, and from an older control plane. An approval mode a client saved before this switch was not picked for this agent: the client sends none until the person picks one again, and currentApprovalMode says what the chat runs in.
+             */
+            agentSwitchId?: string;
             /** @description The custom model connection the session's agent runs on now; null or absent when it runs on the harness's own login, and from a control plane without custom-model-sessions. */
             customModel?: components["schemas"]["SessionCustomModel"] | null;
             deniedCommands: string[];
@@ -12480,10 +12505,47 @@ export interface components {
                 targetReasoningEffort?: string;
                 /** @description The new agent resumed its own earlier conversation in this session instead of starting a new one. */
                 resumed?: boolean;
+                reason?: components["schemas"]["AgentMoveReason"];
+                /**
+                 * Format: uuid
+                 * @description The turn that had stopped at the usage limit and runs again after this move, where a client shows the move. Absent when none had.
+                 */
+                turnId?: string;
             };
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description The session moved to another of its creator's accounts of the same agent without its creator switching it by hand (reason says why). It carries no name or email: only the creator can look accountId up (listAgentAccounts). */
+        AgentAccountSwitchedEvent: {
+            sessionId: string;
+            /** Format: int64 */
+            sequence: number;
+            /** @constant */
+            type: "chat.agent_account_switched";
+            payload: {
+                /** Format: uuid */
+                transitionId: string;
+                agent: components["schemas"]["CloudAgentHarness"];
+                /**
+                 * Format: uuid
+                 * @description The account the session runs on now.
+                 */
+                accountId: string;
+                reason: components["schemas"]["AgentMoveReason"];
+                /**
+                 * Format: uuid
+                 * @description The turn that had stopped at the usage limit and runs again after this move, where a client shows the move. Absent when none had.
+                 */
+                turnId?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /**
+         * @description Why a session's agent or account changed when its creator did not change it by hand: usage_limit, its account had reached its usage limit (getUsageLimitHandoff); orchestrator, the project's orchestrator did it for its owner.
+         * @enum {string}
+         */
+        AgentMoveReason: "usage_limit" | "orchestrator";
         /** @description A reply in an aside (replyToSessionAside). Everyone who can open the session receives it on the session's events, so an open aside updates live. It is hidden from the agent: no worker ever receives it, and it never enters a prompt, a prompt suggestion or the agent's context. */
         AsideReplyEvent: {
             sessionId: string;
@@ -12746,7 +12808,7 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        ClientEvent: components["schemas"]["PaneSplitEvent"] | components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
+        ClientEvent: components["schemas"]["PaneSplitEvent"] | components["schemas"]["UserMessageEvent"] | components["schemas"]["UserMessageEditedEvent"] | components["schemas"]["ChatBranchActivatedEvent"] | components["schemas"]["ChatCompactedEvent"] | components["schemas"]["AssistantDeltaEvent"] | components["schemas"]["TurnStartedEvent"] | components["schemas"]["TurnCompletedEvent"] | components["schemas"]["TurnInterruptedEvent"] | components["schemas"]["TurnAbortedEvent"] | components["schemas"]["InterruptRequestedEvent"] | components["schemas"]["TurnSteeredEvent"] | components["schemas"]["TurnSteerRequestedEvent"] | components["schemas"]["TurnSteerFailedEvent"] | components["schemas"]["ScriptStepEvent"] | components["schemas"]["AgentSwitchedEvent"] | components["schemas"]["AgentAccountSwitchedEvent"] | components["schemas"]["AsideReplyEvent"] | components["schemas"]["AsideCreatedEvent"] | components["schemas"]["AsideResolvedEvent"] | components["schemas"]["AsideReopenedEvent"] | components["schemas"]["AsideReplyEditedEvent"] | components["schemas"]["AsideReplyDeletedEvent"] | components["schemas"]["AsideDeletedEvent"] | components["schemas"]["ChatInputRequestedEvent"] | components["schemas"]["ChatInputResolvedEvent"];
         ClientEventPage: {
             events: components["schemas"]["ClientEvent"][];
             hasMore: boolean;
@@ -12985,6 +13047,27 @@ export interface components {
             /** Format: uuid */
             accountId: string;
             policy?: components["schemas"]["SessionInterfaceTransitionPolicy"];
+        };
+        /** @description What the caller's Cloud Chat sessions do when their agent's account reaches its usage limit. A move runs the refused request again, once per account or agent, and never uses an API key or another person's login. With nothing left to move to, the request waits for the reset (agentUsageLimit). */
+        UsageLimitHandoff: {
+            /** @description Move the session to another of the caller's signed-in accounts of the same agent that has room. */
+            accountHandoff: boolean;
+            /** @description The agents to switch the session to when no account of its own agent has room, in the order to try them. Empty switches to no other agent. */
+            fallbackAgents: components["schemas"]["CloudAgentHarness"][];
+            /** @description Every agent fallbackAgents can hold. Empty on a control plane that switches no session to another agent by itself. */
+            agents: components["schemas"]["UsageLimitFallbackAgent"][];
+        };
+        UsageLimitFallbackAgent: {
+            agent: components["schemas"]["CloudAgentHarness"];
+            /**
+             * @description Why a switch would pass over the agent now: the caller has no working login for it, or only API keys. Absent when it can take over.
+             * @enum {string}
+             */
+            unavailable?: "signed_out" | "api_key_only";
+        };
+        PutUsageLimitHandoffInput: {
+            accountHandoff?: boolean;
+            fallbackAgents?: components["schemas"]["CloudAgentHarness"][];
         };
         /**
          * @description The API the endpoint speaks: anthropic for the Messages API (/v1/messages), openai for Chat Completions (/v1/chat/completions) and, where it serves one, the Responses API (/v1/responses).
@@ -14051,6 +14134,52 @@ export interface operations {
                     "application/json": {
                         agentAccountLimits: components["schemas"]["CloudAgentAccountLimits"][];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getUsageLimitHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageLimitHandoff"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putUsageLimitHandoff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutUsageLimitHandoffInput"];
+            };
+        };
+        responses: {
+            /** @description The caller's setting after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageLimitHandoff"];
                 };
             };
             default: components["responses"]["Error"];

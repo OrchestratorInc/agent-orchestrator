@@ -9,7 +9,7 @@ import { useBreathing } from "../ui";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { font, iconSize, space, type } from "../tokens";
-import { providerSwitchLabel, readProviderSwitch, switchSideExtras, switchSideName, type ProviderSwitch, type ProviderSwitchSide } from "./providerSwitchModel";
+import { providerSwitchLabel, providerSwitchReason, readProviderSwitch, switchSideExtras, switchSideName, type ProviderSwitch, type ProviderSwitchSide } from "./providerSwitchModel";
 import type { ConversationActivity } from "./types";
 
 /**
@@ -19,7 +19,7 @@ import type { ConversationActivity } from "./types";
  */
 export function ProviderSwitchMarker({ activity }: { activity: ConversationActivity }) {
 	// A Cloud switch still running reads "Switching" (cloud/agentSwitch's withRunningAgentSwitch).
-	return <ProviderSwitchLine change={readProviderSwitch(activity.detail)} switching={activity.detail?.switching === true} />;
+	return <ProviderSwitchLine change={readProviderSwitch(activity.detail)} switching={activity.detail?.switching === true} reason={providerSwitchReason(activity.detail)} />;
 }
 
 /**
@@ -27,12 +27,13 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
  * breathing as desktop's shimmers, with the agents left out until the
  * daemon's marker names them.
  */
-export function ProviderSwitchLine({ change, switching }: { change?: ProviderSwitch; switching?: boolean }) {
+export function ProviderSwitchLine({ change, switching, reason }: { change?: ProviderSwitch; switching?: boolean; reason?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const breath = useBreathing(Boolean(switching));
-	return (
-		<View accessible accessibilityLabel={switching ? "Switching" : providerSwitchLabel(change)} accessibilityState={{ busy: Boolean(switching) }} style={styles.row}>
+	const label = switching ? "Switching" : providerSwitchLabel(change);
+	const line = (
+		<View accessible accessibilityLabel={reason ? `${label}. ${reason}` : label} accessibilityState={{ busy: Boolean(switching) }} style={styles.row}>
 			<View style={styles.rule} />
 			<View style={styles.center}>
 				{switching
@@ -49,6 +50,7 @@ export function ProviderSwitchLine({ change, switching }: { change?: ProviderSwi
 			<View style={styles.rule} />
 		</View>
 	);
+	return reason ? <View>{line}<Text accessible={false} style={[styles.text, styles.reason]}>{reason}</Text></View> : line;
 }
 
 /** Where the person continued a stopped turn, in place of the message that did it. */
@@ -123,5 +125,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	side: { flexShrink: 1, flexDirection: "row", alignItems: "center", gap: space.xs },
 	text: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 	name: { flexShrink: 1 },
+	reason: { textAlign: "center", paddingBottom: space.sm },
 	bright: { color: t.textPrimary },
 });

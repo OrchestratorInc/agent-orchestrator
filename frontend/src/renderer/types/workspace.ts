@@ -351,8 +351,10 @@ export type WorkspaceSession = {
 		agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
-		/** The approval mode a turn sent without one runs with, from its project's settings; absent when permissionMode decides it. */
+		/** The approval mode a turn sent without one runs with, kept by an agent switch or from its project's settings; absent when permissionMode decides it. */
 		currentApprovalMode?: string;
+		/** The agent switch that put the session on the agent it runs; absent while it runs the one it started with. */
+		agentSwitchId?: string;
 		sandboxProvider?: string;
 		desiredState?: string;
 		observedState?: string;

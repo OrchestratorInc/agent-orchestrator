@@ -46,9 +46,20 @@ export type CloudMe = {
 	 * transition with `targetHarness`). Absent on a control plane that can't.
 	 */
 	agentSwitchHarnesses?: string[];
+	/** Whether a Chat session can move on at a usage limit, as CloudUsageLimitHandoff says. Absent on a control plane that can't. */
+	usageLimitHandoff?: boolean;
 	/** The organization the sign-in token maps to. Absent on an older control plane. */
 	activeOrganizationId?: string;
 	offering?: CloudOffering;
+};
+
+export type CloudUsageLimitHandoff = {
+	/** Move to another of their signed-in accounts of the same agent that has room. */
+	accountHandoff: boolean;
+	/** The agents to switch to when no account has room, in the order to try them. */
+	fallbackAgents: string[];
+	/** Every agent the list can hold, and why a switch would pass over it now. */
+	agents: { agent: string; unavailable?: "signed_out" | "api_key_only" }[];
 };
 
 // ---- Projects ---------------------------------------------------------------
@@ -171,6 +182,8 @@ export type CloudSession = {
 	currentReasoningEffort?: string;
 	/** The approval mode a turn sent without one runs with, from its project's settings; absent when the session's mode decides it. */
 	currentApprovalMode?: CloudApprovalMode;
+	/** The agent switch that put the session on the agent it runs; absent while it runs the one it started with. */
+	agentSwitchId?: string;
 	interfaceMode: CloudInterfaceMode;
 	activityState: string;
 	status: string;

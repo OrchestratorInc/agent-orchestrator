@@ -63,17 +63,28 @@ export function resetTimeCopy(at: number, now: number): string {
 	return `${day} at ${time}`;
 }
 
-export type AccountHandoffNote = { accountId?: string; retry?: "sent" | "skipped" };
+/** Why a Cloud session moved to another account or agent when nobody did it by hand. */
+export type MoveReason = "usage_limit" | "orchestrator";
 
-/** The daemon's note that it moved a usage-limited session to another account. */
+export function moveReason(value: unknown): MoveReason | undefined {
+	return value === "usage_limit" || value === "orchestrator" ? value : undefined;
+}
+
+export const REQUESTED_BY_ORCHESTRATOR = "Requested by the orchestrator";
+
+export type AccountHandoffNote = { accountId?: string; retry?: "sent" | "skipped"; reason?: MoveReason };
+
+/** The daemon's note that it moved a usage-limited session to another account, or Cloud's that it moved one. */
 export function accountHandoffNote(detail: Record<string, unknown> | undefined): AccountHandoffNote | undefined {
 	if (detail?.event !== "account.limit_handoff") return undefined;
 	const accountId = typeof detail.accountId === "string" && detail.accountId ? detail.accountId : undefined;
 	const retry = detail.retry === "sent" || detail.retry === "skipped" ? detail.retry : undefined;
-	return { accountId, retry };
+	const reason = moveReason(detail.moveReason);
+	return { accountId, retry, ...(reason ? { reason } : {}) };
 }
 
 export function accountHandoffCopy(note: AccountHandoffNote, accountLabel: string | undefined): { title: string; detail?: string } {
+	if (note.reason === "orchestrator") return { title: `Switched to ${accountLabel ?? "another account"}`, detail: REQUESTED_BY_ORCHESTRATOR };
 	const title = `Usage limit reached. Moved to ${accountLabel ?? "another account"}`;
 	if (note.retry === "sent") return { title, detail: "Prompt sent again." };
 	if (note.retry === "skipped") return { title, detail: "Prompt not sent again. Resend it if needed." };

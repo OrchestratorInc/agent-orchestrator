@@ -96,6 +96,8 @@ export interface CloudCpMeResponse {
 	 * plane: one login per agent (/me/providers).
 	 */
 	agentAccounts?: boolean;
+	/** True when Chat sessions can move on at a usage limit (/me/usage-limit-handoff). Absent on an older control plane. */
+	usageLimitHandoff?: boolean;
 	/**
 	 * The organization the app works in: the one the sign-in token's WorkOS
 	 * organization maps to, else organizations[0]. Absent on an older control
@@ -413,7 +415,7 @@ export interface CloudCpProjectListQuery extends CloudCpListQuery {
 // ---------------------------------------------------------------------------
 
 import type { ChatFileReference, FileAnnotationResolution } from "../../../shared/chat-file-reference";
-import type { AddAgentAccountInput, BillingNudgeSignals, RenameAgentAccountInput, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, SessionAgentAccount } from "../../../../../packages/cloud-client/src/types";
+import type { AddAgentAccountInput, BillingNudgeSignals, RenameAgentAccountInput, CloudAgentAccount, CloudAgentAccountLimits, CloudAgentAccountLimitWindow, CloudTokenUsageHour, OfferingCloudSuggestions, OfferingNudges, PutUsageLimitHandoffInput, SessionAgentAccount, UsageLimitHandoff } from "../../../../../packages/cloud-client/src/types";
 import type { SessionForkOptions } from "../../../../../packages/cloud-client/src/types";
 import type { components } from "../../../../../packages/cloud-client/src/schema";
 import type { CreateCustomModelConnectionInput, CustomModelConnection, CustomModelConnectionList, CustomModelProtocol, UpdateCustomModelConnectionInput } from "../../../../../packages/cloud-client/src/types";
@@ -980,6 +982,8 @@ export interface CloudCpSession {
 	currentReasoningEffort?: string;
 	/** The approval mode a turn sent without one runs with; absent when the session's mode decides it. */
 	currentApprovalMode?: string;
+	/** The agent switch that put the session on the agent it runs; absent while it runs the one it started with. */
+	agentSwitchId?: string;
 	interfaceMode: CloudCpInterfaceMode;
 	deniedCommands: string[];
 	activityState: string;
@@ -1993,6 +1997,10 @@ export type CloudCpAgentAccountLimitWindow = CloudAgentAccountLimitWindow;
 export interface CloudCpAgentAccountLimitsResponse {
 	agentAccountLimits: CloudCpAgentAccountLimits[];
 }
+
+/** GET and PUT /me/usage-limit-handoff: what the caller's Chat sessions do at a usage limit. */
+export type CloudCpUsageLimitHandoff = UsageLimitHandoff;
+export type CloudCpUsageLimitHandoffChange = PutUsageLimitHandoffInput;
 
 /** POST /me/agent-accounts and the account's own routes. */
 export interface CloudCpAgentAccountResponse {

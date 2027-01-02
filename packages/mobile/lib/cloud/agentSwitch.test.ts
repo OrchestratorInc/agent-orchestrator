@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionInterfaceTransition } from "../chat/api";
+import { groupConversationByTurn } from "../chat/timelineModel";
 import type { ConversationSnapshot } from "../chat/types";
 import { agentSwitchNotice, agentSwitchSettled, agentSwitchTargetOf, cloudAgentSwitchAllowed, cloudAgentSwitchTargets, runningAgentSwitch, withRunningAgentSwitch } from "./agentSwitch";
 import { cloudConversationSnapshot } from "./conversation";
@@ -123,6 +124,25 @@ describe("Cloud's Switched line", () => {
 			"Hi", "Switched from Claude Code to Codex", "Now in Codex",
 		]);
 		expect(projected.items[1]).toMatchObject({ detail: { event: "provider_switch", targetModel: "gpt-5.5" } });
+	});
+
+	it.each([
+		["chat.agent_account_switched", { agent: "codex", accountId: "a-2" }, "account.limit_handoff"],
+		["chat.agent_switched", { sourceHarness: "claude-code", targetHarness: "codex" }, "provider_switch"],
+	])("draws a move at a usage limit (%s) between the refused message and the answer it then got", (type, payload, drawn) => {
+		const projected = cloudConversationSnapshot(session, [
+			event(1, "chat.user_message", { turnId: "t1", text: "Go" }),
+			event(2, "chat.turn_started", { turnId: "t1" }),
+			event(3, "chat.user_message", { turnId: "t2", text: "Queued" }),
+			event(4, "chat.assistant_delta", { turnId: "t1", itemId: "i1", text: "Half" }),
+			event(5, "chat.turn_aborted", { turnId: "t1", reason: "usage_limit", error: "You've hit your limit" }),
+			event(6, type, { transitionId: "s", reason: "usage_limit", turnId: "t1", ...payload }),
+			event(7, "chat.turn_started", { turnId: "t1", attempt: 2 }),
+			event(8, "chat.assistant_delta", { turnId: "t1", itemId: "i2", text: "Done" }),
+		]);
+		const refused = groupConversationByTurn(projected).find((group) => group.turnId === "t1")!;
+		expect(refused.items.map((item) => item.kind === "message" ? item.text : item.detail?.event)).toEqual(["Go", "Half", drawn, "Done"]);
+		expect(projected.items.find((item) => item.kind === "activity")).toMatchObject({ detail: { moveReason: "usage_limit" } });
 	});
 
 	it("ends the transcript when no message waits, and is skipped without both agents", () => {

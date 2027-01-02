@@ -6,14 +6,16 @@
  * /me/providers connection, so every change here refreshes that list too.
  */
 
-import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
-import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest, type CloudCpUsageLimitHandoffChange } from "../lib/cloud-cp";
 import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { useCloudCp } from "./useCloudCp";
+import { useCloudOffering } from "./useCloudOffering";
 import { providerConnectionsKey } from "./useProviderConnections";
 
 export const cloudAgentAccountsQueryKey = ["cloud-agent-accounts"] as const;
@@ -68,6 +70,31 @@ export function useCloudAgentAccountLimits(enabled = true) {
 	});
 }
 
+// Under the accounts' key: signing in or out of an agent changes which ones can take over.
+export function useCloudUsageLimitHandoff() {
+	const { usageLimitHandoff } = useCloudOffering();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
+	const queryClient = useQueryClient();
+	const queryKey = [...cloudAgentAccountsQueryKey, "usage-limit-handoff", baseUrl, userId];
+	const setting = useQuery({
+		queryKey,
+		enabled: ready && usageLimitHandoff,
+		staleTime: 30_000,
+		queryFn: ({ signal }) => client.getUsageLimitHandoff({ signal }),
+	});
+	const change = useMutation({
+		onMutate: () => queryClient.cancelQueries({ queryKey, exact: true }),
+		mutationFn: (input: CloudCpUsageLimitHandoffChange) => client.putUsageLimitHandoff(input),
+		onSuccess: (saved) => queryClient.setQueryData(queryKey, saved),
+	});
+	return {
+		setting: ready && usageLimitHandoff ? setting.data : undefined,
+		change: change.mutate,
+		saving: change.isPending,
+		error: change.error?.message,
+	};
+}
+
 /** The account a Cloud session's agent runs on. */
 export function useCloudSessionAgentAccount(orgId: string | undefined, sessionId: string | undefined, agent?: string) {
 	const { client, ready, baseUrl, userId } = useCloudCp(Boolean(orgId && sessionId), { bindAccount: true });
@@ -91,6 +118,16 @@ export function cloudAgentAccountName(account: Pick<CloudCpAgentAccount, "agent"
 	return isCloudSubscriptionAccount(account)
 		? t("settings.agentAccounts.cloudLoginOf", { provider })
 		: t("cloudCredential.method.apiKey", { provider });
+}
+
+// Only its owner lists an account, so anyone else reads "another account".
+export function useCloudAgentAccountLabel() {
+	const { t } = useTranslation();
+	const accounts = useCloudAgentAccounts().data;
+	return (id: string | undefined) => {
+		const account = accounts?.find((candidate) => candidate.id === id);
+		return account ? cloudAgentAccountName(account, t) : t("chat.anotherAccount");
+	};
 }
 
 /** A subscription login, as opposed to an API key: the plan's limits apply. agy's Google sign-in (google_oauth) is one. */

@@ -3,6 +3,7 @@ import { uiUsage } from "../../lib/ui-usage-telemetry";
 import { AppLink } from "../AppLink";
 import { TurnForkButton } from "../SessionForkControls";
 import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
+import { useCloudAgentAccountLabel } from "../../hooks/useCloudAgentAccounts";
 /**
  * Timeline entries for the Chat surface.
  *
@@ -772,7 +773,8 @@ export function ProviderSwitchMarker({ activity, response }: {
 	if (activity.detail?.event === "context_reset") {
 		return <div role="separator" className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="h-px flex-1 bg-border" /><span>New session</span><span className="h-px flex-1 bg-border" /></div>;
 	}
-	const status = response === "resuming" ? t("agentSwitch.resumingResponse") : response === "resumed" ? t("agentSwitch.responseResumed") : undefined;
+	const status = response === "resuming" ? t("agentSwitch.resumingResponse") : response === "resumed" ? t("agentSwitch.responseResumed")
+		: detail?.moveReason === "usage_limit" ? t("chat.usageLimit.title") : detail?.moveReason === "orchestrator" ? t("chat.requestedByOrchestrator") : undefined;
 	const label = switching
 		? t("agentSwitch.switching")
 		: named
@@ -3134,7 +3136,9 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.script.run" && activity.detail.scriptRun) content = <ScriptRunPanel collapsible run={activity.detail.scriptRun} />;
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
-	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
+	else if (activity.detail?.event === "account.limit_handoff") content = activity.detail.moveReason
+		? <CloudAccountMovedRow accountId={activity.detail.accountId} reason={activity.detail.moveReason} retry={activity.detail.retry} />
+		: <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
 	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
 		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
 	);
@@ -5684,6 +5688,14 @@ function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "
 	const label = useAgentAccountLabel();
 	const detail = retry === "sent" ? t("chat.accountHandoffRetried") : retry === "skipped" ? t("chat.accountHandoffNotRetried") : undefined;
 	return <TwoRowTimelineMarker message={t("chat.accountHandoff", { email: label(accountId) })} detail={detail} wrapDetail />;
+}
+
+function CloudAccountMovedRow({ accountId, reason, retry }: { accountId?: string; reason: "usage_limit" | "orchestrator"; retry?: "sent" | "skipped" }) {
+	const { t } = useTranslation();
+	const email = useCloudAgentAccountLabel()(accountId);
+	return reason === "usage_limit"
+		? <TwoRowTimelineMarker message={t("chat.accountHandoff", { email })} detail={retry ? t("chat.accountHandoffRetried") : undefined} wrapDetail />
+		: <TwoRowTimelineMarker message={t("chat.accountSwitched", { email })} detail={t("chat.requestedByOrchestrator")} wrapDetail />;
 }
 
 function ReauthRow({ activity }: { activity: ConversationActivity }) {

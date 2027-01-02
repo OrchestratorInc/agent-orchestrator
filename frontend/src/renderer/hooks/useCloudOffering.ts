@@ -41,6 +41,8 @@ export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "sou
 	agentSwitchHarnesses: string[];
 	/** Each agent can hold several accounts and a session can move between them (`/me` agentAccounts). */
 	agentAccounts: boolean;
+	/** Chat sessions can move on at a usage limit, as the person set it (`/me` usageLimitHandoff). */
+	usageLimitHandoff: boolean;
 	/** The org may run sessions on its own compute accounts (offering feature byo_compute). */
 	byoCompute: boolean;
 	/** The compute provider types the org may connect; empty without byoCompute. */
@@ -108,6 +110,7 @@ export function useCloudOffering(enabled = true, forOrgId?: string): UseCloudOff
 		chatHarnesses: me.data?.chatHarnesses ?? [],
 		agentSwitchHarnesses: me.data?.agentSwitchHarnesses ?? [],
 		agentAccounts: me.data?.agentAccounts === true,
+		usageLimitHandoff: me.data?.usageLimitHandoff === true,
 		byoCompute: resolved.features.includes(BYO_COMPUTE_FEATURE),
 		computeProviders: resolved.features.includes(BYO_COMPUTE_FEATURE) ? resolved.computeProviders ?? [] : [],
 		org,

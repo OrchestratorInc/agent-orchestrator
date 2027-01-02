@@ -27,6 +27,8 @@ Open the session to use Chat, inspect activity, and follow its terminal when ava
 
 When your Cloud deployment supports it, a running session can switch to another agent you are signed in to, in the same workspace. In Chat, pick the agent in the composer; your next message switches the session and goes to the new agent. In the terminal, pick it from the session tab's menu and choose **Switch** once the agent is idle; the terminal stays open and shows the new agent. In Chat, the switch waits for the running turn to finish. The new agent starts a new conversation with a summary of every turn so far in its instructions, plus a file with the full conversation it can read, as a local switch does. A switch that cannot start the new agent leaves the session on its previous agent and says why.
 
+A Chat session can also go on when its agent's account reaches its usage limit, where your Cloud deployment supports it. Set it in **Settings → Agents**, on **Cloud**, with an agent's accounts. **Move to another account at a usage limit** moves the session to another of your signed-in accounts of that agent with room. **Switch agent at a usage limit** lists the agents to go on with, in order, when no account has room. The prompt that was refused is sent again, and the chat says where the session went and why. API keys are never used, and when nothing has room the session waits for the reset.
+
 Cloud stores project, session, conversation, and event records in its hosted control plane. Workspace persistence belongs to the selected remote sandbox provider.
 
 - Choose **Archive session** to stop the Cloud session and request removal of its provider sandbox. Cloud retains the session and event history.

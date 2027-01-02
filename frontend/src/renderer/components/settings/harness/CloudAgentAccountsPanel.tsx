@@ -1,7 +1,7 @@
 import { Plus, RefreshCw, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { cloudAgentAccountName, hasCloudPlanLimits, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
+import { CLOUD_ACCOUNT_SWITCH_HARNESSES, cloudAgentAccountName, hasCloudPlanLimits, isCloudSubscriptionAccount, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../../hooks/useCloudAgentAccounts";
 import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../../lib/cloud-cp";
 import { CloudReadingStatusLine, isCloudLimitAgent } from "../../usage/CloudUsageLimits";
 import { ConfirmDialog } from "../../ConfirmDialog";
@@ -17,6 +17,7 @@ import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginP
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { useNow } from "../../../hooks/useNow";
 import { CloudEndpointSavedRow } from "./CloudHarnessEndpoint";
+import { CloudUsageLimitRows } from "./CloudUsageLimitRows";
 import { HarnessDetailGroup } from "./harness-ui";
 
 /** One harness's Cloud accounts, as the local Account tab lists a CLI's: each
@@ -113,6 +114,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 				/>
 				{loginPanel(account.id)}
 			</div>)}
+			{rows.length > 0 ? <CloudUsageLimitRows movesAccounts={CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(agent) && rows.filter(isCloudSubscriptionAccount).length > 1} /> : null}
 		</HarnessDetailGroup>
 		{editing ? <AccountEditDialog
 			account={{ name: editing.name, email: editing.email, color: accountColor(editing) }}

@@ -62,7 +62,15 @@ function listsModels(harness: string | undefined): harness is "claude-code" | "c
 	return harness === "claude-code" || harness === "codex" || harness === "agy";
 }
 
-export type CloudTurnSettings = { model?: string; reasoningEffort?: string; fastMode?: boolean; approvalMode?: CloudApprovalMode; plan?: boolean };
+export type CloudTurnSettings = {
+	model?: string;
+	reasoningEffort?: string;
+	fastMode?: boolean;
+	approvalMode?: CloudApprovalMode;
+	plan?: boolean;
+	/** The session's agent switch when this was saved: an approval mode from before the latest one was not picked for this agent. */
+	agentSwitchId?: string;
+};
 
 /**
  * A shared session's owner-set settings, as the composer's turn settings (the
@@ -329,7 +337,10 @@ export function useCloudConversation(input: {
 	const cloudSettings = taken && taken.live === live ? taken.settings : live?.chatSettings;
 	const cloudApproval = cloudSettings?.approvalMode;
 	const sentApproval = useMemo(() => lastSentApproval(events, viewerUserId), [events, viewerUserId]);
-	const settingsOwner = `${orgId}/${sessionId}/${harness}`;
+	const agentSwitchNow = session?.agentSwitchId;
+	// Per spell on an agent: switched back to it, its old approval mode is no longer picked.
+	const spell = harness && (agentSwitchNow ? `${harness}/${agentSwitchNow}` : harness);
+	const settingsOwner = `${orgId}/${sessionId}/${spell}`;
 	const ownerRef = useRef(settingsOwner);
 	ownerRef.current = settingsOwner;
 	// The owner's mode follows them between devices: Cloud's, unless this phone's pick is still on its way there.
@@ -340,10 +351,10 @@ export function useCloudConversation(input: {
 	// History that loads just after a pick is older than it.
 	if (pickedHere.current && pickedJustNow()) pickedHere.current.sent = sentApproval;
 	// Settings held from before an agent switch may still be the old agent's, so they are read again.
-	const agentRef = useRef<{ key: string; harness?: string; before?: CloudSessionLive }>({ key: "" });
-	if (agentRef.current.key !== `${orgId}/${sessionId}`) agentRef.current = { key: `${orgId}/${sessionId}`, harness };
-	else if (harness && agentRef.current.harness !== harness) {
-		agentRef.current = { ...agentRef.current, harness, before: agentRef.current.harness && canConfigure && Object.keys(live?.chatSettings ?? {}).length ? live : undefined };
+	const agentRef = useRef<{ key: string; spell?: string; before?: CloudSessionLive }>({ key: "" });
+	if (agentRef.current.key !== `${orgId}/${sessionId}`) agentRef.current = { key: `${orgId}/${sessionId}`, spell };
+	else if (spell && agentRef.current.spell !== spell) {
+		agentRef.current = { ...agentRef.current, spell, before: agentRef.current.spell && canConfigure && Object.keys(cloudSettings ?? {}).length ? live : undefined };
 	}
 	const oldAgentLive = live !== undefined && agentRef.current.before === live;
 	useEffect(() => {
@@ -441,9 +452,10 @@ export function useCloudConversation(input: {
 	const harnessNow = session?.harness;
 	// The agent whose choice `ownSettings` holds: another one (a switch) drops it at once.
 	const settingsHarness = useRef<string | undefined>(undefined);
+	const settingsSwitch = useRef<string | undefined>(undefined);
 	useEffect(() => {
 		if (!orgId || !harnessNow) return;
-		if (settingsHarness.current !== undefined && settingsHarness.current !== harnessNow) {
+		if (settingsHarness.current !== undefined && (settingsHarness.current !== harnessNow || settingsSwitch.current !== agentSwitchNow)) {
 			choices.current++;
 			setSettings({});
 			// The old agent's choice still waiting to be shared would put its model on the switched session.
@@ -451,15 +463,16 @@ export function useCloudConversation(input: {
 			setSettingsShareError(undefined);
 		}
 		settingsHarness.current = harnessNow;
+		settingsSwitch.current = agentSwitchNow;
 		let cancelled = false;
 		const choicesAtRead = choices.current;
 		void readSettings(orgId, sessionId, harnessNow).then((value) => {
 			if (cancelled) return;
-			if (choices.current === choicesAtRead) setSettings(value);
-			setSettingsRead(`${orgId}/${sessionId}/${harnessNow}`);
+			if (choices.current === choicesAtRead) setSettings(agentSwitchNow && value.agentSwitchId !== agentSwitchNow ? { ...withApproval(value, {}), agentSwitchId: agentSwitchNow } : value);
+			setSettingsRead(settingsOwner);
 		});
 		return () => { cancelled = true; };
-	}, [harnessNow, orgId, sessionId]);
+	}, [agentSwitchNow, harnessNow, orgId, sessionId, settingsOwner]);
 	useEffect(() => {
 		if (kept === keptSettings || !orgId || !harnessNow) return;
 		setSettings(kept);
@@ -1036,13 +1049,13 @@ export function useCloudConversation(input: {
 		const currentModel = ownSettings.model ?? (session && cloudSessionModel(session));
 		const unavailable = next.model !== currentModel && models.find((model) => model.id === next.model)?.unavailableReason;
 		if (unavailable) throw new Error(unavailable);
-		const merged = { ...ownSettings, ...next };
+		const merged = { ...ownSettings, ...next, agentSwitchId: session?.agentSwitchId };
 		// The composer hands back the approval mode it shows; the session's is not a pick.
 		if (!ownSettings.approvalMode && merged.approvalMode === session?.currentApprovalMode) merged.approvalMode = undefined;
 		if (next.model !== undefined && next.model !== ownSettings.model && !models.find((model) => model.id === next.model)?.supportsFast) merged.fastMode = undefined;
 		choices.current++;
 		const picked = merged.approvalMode !== undefined && merged.approvalMode !== ownSettings.approvalMode;
-		const approvalOnly = picked && (Object.keys(merged) as (keyof CloudTurnSettings)[]).every((key) => key === "approvalMode" || merged[key] === ownSettings[key]);
+		const approvalOnly = picked && (Object.keys(merged) as (keyof CloudTurnSettings)[]).every((key) => key === "approvalMode" || key === "agentSwitchId" || merged[key] === ownSettings[key]);
 		const own = withApproval({ ...merged, approvalMode: kept.approvalMode, unsavedApproval: kept.unsavedApproval }, picked
 			// With the stream down, the kept mode is the one Cloud held when last read.
 			? pickCloudApproval(approvalPick(kept), merged.approvalMode!, canConfigure || seeded.current === settingsOwner, canConfigure ? cloudApproval : kept.approvalMode)
@@ -1054,7 +1067,7 @@ export function useCloudConversation(input: {
 		if (harness) await writeSettings(settingsKey(orgId, sessionId, harness), own).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it;
 		// not once the session moved to another agent while it was saved.
-		if (canConfigure && settingsHarness.current === harness) setUnshared((current) => ({
+		if (canConfigure && settingsHarness.current === harness && settingsSwitch.current === merged.agentSwitchId) setUnshared((current) => ({
 			key: `${orgId}/${sessionId}`, settings: merged,
 			approvalOnly: approvalOnly && (current?.key !== `${orgId}/${sessionId}` || current.approvalOnly),
 		}));

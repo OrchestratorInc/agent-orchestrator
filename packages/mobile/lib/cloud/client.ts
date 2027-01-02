@@ -69,6 +69,7 @@ import type {
 	CloudShareLink,
 	CloudShareModeCap,
 	CloudShareRole,
+	CloudUsageLimitHandoff,
 } from "./types";
 
 /** A list value repeats its key once per item (`sessionId=a&sessionId=b`). */
@@ -312,6 +313,10 @@ export function createCloudClient(options: CloudClientOptions) {
 
 		// ---- Account
 		getMe: (signal?: AbortSignal) => json<CloudMe>("GET", "/me", { signal }),
+		getUsageLimitHandoff: () => json<CloudUsageLimitHandoff>("GET", "/me/usage-limit-handoff"),
+		/** Changes the named fields only; `fallbackAgents` is replaced whole. */
+		setUsageLimitHandoff: (change: Partial<Pick<CloudUsageLimitHandoff, "accountHandoff" | "fallbackAgents">>) =>
+			json<CloudUsageLimitHandoff>("PUT", "/me/usage-limit-handoff", { body: change }),
 		createOrganization: (displayName: string) =>
 			json<{ organization: CloudOrganization }>("POST", "/orgs", { body: { displayName } }),
 

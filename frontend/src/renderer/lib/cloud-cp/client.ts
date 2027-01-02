@@ -33,6 +33,8 @@ import type {
 	CloudCpAgentAccountsResponse,
 	CloudCpTokenUsageHoursResponse,
 	CloudCpAgentAccountLimitsResponse,
+	CloudCpUsageLimitHandoff,
+	CloudCpUsageLimitHandoffChange,
 	CloudCpSessionAgentAccount,
 	CloudCpSwitchSessionAgentAccountRequest,
 	CloudCpCancelTurnResponse,
@@ -965,6 +967,10 @@ export interface CloudCpClient {
 	listTokenUsageHours(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpTokenUsageHoursResponse>;
 	/** Each account's latest plan-usage reading; refresh asks the vendor first where it can (Codex). */
 	listAgentAccountLimits(query?: { refresh?: boolean }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountLimitsResponse>;
+	/** What the caller's Chat sessions do at a usage limit (when /me reports usageLimitHandoff). */
+	getUsageLimitHandoff(options?: CloudCpRequestOptions): Promise<CloudCpUsageLimitHandoff>;
+	/** Changes it: a field left out keeps its value. Answers the whole setting. */
+	putUsageLimitHandoff(change: CloudCpUsageLimitHandoffChange, options?: CloudCpRequestOptions): Promise<CloudCpUsageLimitHandoff>;
 	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
 	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	/** Sends color only when given: a control plane from before account colors refuses it. 409 AGENT_ACCOUNT_COLOR_TAKEN: another account of the agent uses it. */
@@ -1929,6 +1935,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", "/me/token-usage/hours", { query: { since: query.since, until: query.until }, signal: o?.signal }),
 		listAgentAccountLimits: (query, o) =>
 			requestJson("GET", "/me/agent-accounts/limits", { query: query?.refresh ? { refresh: "true" } : undefined, signal: o?.signal }),
+		getUsageLimitHandoff: (o) => requestJson("GET", "/me/usage-limit-handoff", { signal: o?.signal }),
+		putUsageLimitHandoff: (change, o) => requestJson("PUT", "/me/usage-limit-handoff", { body: change, signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
 		updateAgentAccount: (accountId, change, o) =>
 			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: change, signal: o?.signal }),

@@ -787,6 +787,51 @@ paths:
                       $ref: "#/components/schemas/CloudAgentAccountLimits"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/usage-limit-handoff:
+    get:
+      operationId: getUsageLimitHandoff
+      x-ao-key-level: read
+      tags: [Providers]
+      description: >-
+        What the caller's Cloud Chat sessions do when their agent's account
+        reaches its usage limit (agentUsageLimit). The setting is the signed-in
+        user's own and covers every Cloud Chat session they started, an
+        orchestrator's workers included. Present only on a control plane whose
+        CurrentAccount reports usageLimitHandoff.
+      responses:
+        "200":
+          description: The caller's setting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageLimitHandoff"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putUsageLimitHandoff
+      tags: [Providers]
+      description: >-
+        Changes what the caller's Cloud Chat sessions do at a usage limit. A
+        field left out keeps its value; fallbackAgents is replaced whole.
+        Turning something on also takes a request refused in the last ten
+        minutes; one refused earlier goes on waiting for its reset. 400
+        invalid_request when fallbackAgents names an agent twice or one that
+        agents does not list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutUsageLimitHandoffInput"
+      responses:
+        "200":
+          description: The caller's setting after the change.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UsageLimitHandoff"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/artifact-shares:
     get:
       operationId: listArtifactShares
@@ -15226,6 +15271,12 @@ components:
             The control plane keeps several accounts per coding agent
             (listAgentAccounts) and moves a session between them
             (switchSessionAgentAccount). Absent or false otherwise.
+        usageLimitHandoff:
+          type: boolean
+          description: >-
+            The control plane can move a Chat session on at its agent's usage
+            limit, as the caller set it (getUsageLimitHandoff). Absent or false
+            otherwise.
         serviceKey:
           type: [object, "null"]
           additionalProperties: false
@@ -20903,10 +20954,21 @@ components:
           enum: [default, accept-edits, auto, bypass-permissions]
           description: >-
             Approval mode a Chat turn sent without one runs with: the session
-            owner's Chat pick, else the one its project's settings chose for its
-            role when it started. Omitted when the project chose none; the
-            session's mode then decides. An orchestrator in Orchestrator V2
-            always runs without approvals, whatever this says.
+            owner's Chat pick, else the one an agent switch kept from the agent
+            before, else the one its project's settings chose for its role when
+            it started. Omitted when none of them says; the session's mode then
+            decides. An orchestrator in Orchestrator V2 always runs without
+            approvals, whatever this says.
+        agentSwitchId:
+          type: string
+          format: uuid
+          description: >-
+            The agent switch (its SessionInterfaceTransition) that put the
+            session on the agent it runs now. Absent while it runs the agent it
+            started with, and from an older control plane. An approval mode a
+            client saved before this switch was not picked for this agent: the
+            client sends none until the person picks one again, and
+            currentApprovalMode says what the chat runs in.
         customModel:
           description: >-
             The custom model connection the session's agent runs on now; null
@@ -26030,9 +26092,68 @@ components:
               description: >-
                 The new agent resumed its own earlier conversation in this
                 session instead of starting a new one.
+            reason:
+              $ref: "#/components/schemas/AgentMoveReason"
+            turnId:
+              type: string
+              format: uuid
+              description: >-
+                The turn that had stopped at the usage limit and runs again after
+                this move, where a client shows the move. Absent when none had.
         createdAt:
           type: string
           format: date-time
+    AgentAccountSwitchedEvent:
+      type: object
+      additionalProperties: false
+      required: [sessionId, sequence, type, payload, createdAt]
+      description: >-
+        The session moved to another of its creator's accounts of the same
+        agent without its creator switching it by hand (reason says why). It
+        carries no name or email: only the creator can look accountId up
+        (listAgentAccounts).
+      properties:
+        sessionId:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+          maximum: 9007199254740991
+        type:
+          const: chat.agent_account_switched
+        payload:
+          type: object
+          additionalProperties: false
+          required: [transitionId, agent, accountId, reason]
+          properties:
+            transitionId:
+              type: string
+              format: uuid
+            agent:
+              $ref: "#/components/schemas/CloudAgentHarness"
+            accountId:
+              type: string
+              format: uuid
+              description: The account the session runs on now.
+            reason:
+              $ref: "#/components/schemas/AgentMoveReason"
+            turnId:
+              type: string
+              format: uuid
+              description: >-
+                The turn that had stopped at the usage limit and runs again after
+                this move, where a client shows the move. Absent when none had.
+        createdAt:
+          type: string
+          format: date-time
+    AgentMoveReason:
+      type: string
+      enum: [usage_limit, orchestrator]
+      description: >-
+        Why a session's agent or account changed when its creator did not
+        change it by hand: usage_limit, its account had reached its usage limit
+        (getUsageLimitHandoff); orchestrator, the project's orchestrator did it
+        for its owner.
     AsideReplyEvent:
       type: object
       additionalProperties: false
@@ -26498,6 +26619,7 @@ components:
         - $ref: "#/components/schemas/TurnSteerFailedEvent"
         - $ref: "#/components/schemas/ScriptStepEvent"
         - $ref: "#/components/schemas/AgentSwitchedEvent"
+        - $ref: "#/components/schemas/AgentAccountSwitchedEvent"
         - $ref: "#/components/schemas/AsideReplyEvent"
         - $ref: "#/components/schemas/AsideCreatedEvent"
         - $ref: "#/components/schemas/AsideResolvedEvent"
@@ -26953,6 +27075,59 @@ components:
           format: uuid
         policy:
           $ref: "#/components/schemas/SessionInterfaceTransitionPolicy"
+    UsageLimitHandoff:
+      type: object
+      additionalProperties: false
+      required: [accountHandoff, fallbackAgents, agents]
+      description: >-
+        What the caller's Cloud Chat sessions do when their agent's account
+        reaches its usage limit. A move runs the refused request again, once
+        per account or agent, and never uses an API key or another person's
+        login. With nothing left to move to, the request waits for the reset
+        (agentUsageLimit).
+      properties:
+        accountHandoff:
+          type: boolean
+          description: Move the session to another of the caller's signed-in accounts of the same agent that has room.
+        fallbackAgents:
+          type: array
+          description: >-
+            The agents to switch the session to when no account of its own agent
+            has room, in the order to try them. Empty switches to no other agent.
+          items:
+            $ref: "#/components/schemas/CloudAgentHarness"
+        agents:
+          type: array
+          description: >-
+            Every agent fallbackAgents can hold. Empty on a control plane that
+            switches no session to another agent by itself.
+          items:
+            $ref: "#/components/schemas/UsageLimitFallbackAgent"
+    UsageLimitFallbackAgent:
+      type: object
+      additionalProperties: false
+      required: [agent]
+      properties:
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        unavailable:
+          type: string
+          enum: [signed_out, api_key_only]
+          description: >-
+            Why a switch would pass over the agent now: the caller has no
+            working login for it, or only API keys. Absent when it can take over.
+    PutUsageLimitHandoffInput:
+      type: object
+      additionalProperties: false
+      properties:
+        accountHandoff:
+          type: boolean
+        fallbackAgents:
+          type: array
+          maxItems: 8
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/CloudAgentHarness"
     CustomModelProtocol:
       type: string
       enum: [anthropic, openai]

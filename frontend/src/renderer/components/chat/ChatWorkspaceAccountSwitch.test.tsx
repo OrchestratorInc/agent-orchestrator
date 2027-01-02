@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { agentAccountsQueryKey } from "../../hooks/useAgentAccounts";
+import { cloudAgentAccountsListKey } from "../../hooks/useCloudAgentAccounts";
 import { chatFixture } from "../../lib/chat-fixture";
 import type { ConversationSnapshot } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
@@ -76,8 +77,9 @@ function handoffSnapshot(retried: boolean, retry?: "sent" | "skipped"): Conversa
 	};
 }
 
-function renderWithAccounts(snapshot: ConversationSnapshot) {
+function renderWithAccounts(snapshot: ConversationSnapshot, cloudAccounts: object[] = []) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+	queryClient.setQueryData(cloudAgentAccountsListKey("", ""), cloudAccounts);
 	queryClient.setQueryData(agentAccountsQueryKey, [
 		{ id: "acct-b", provider: "claude", device: false, default: false, signedIn: true, email: "b@example.com" },
 	]);
@@ -105,6 +107,17 @@ describe("ChatWorkspace usage-limit account handoff", () => {
 		expect(screen.queryByRole("button", { name: "Auto-resume at reset" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Retry this turn" })).toBeNull();
+	});
+
+	it("names a Cloud session's new account only to the person whose account it is", () => {
+		const moved = handoffSnapshot(false);
+		moved.items = moved.items.map((item) => item.id === "handoff-1" && item.kind === "activity"
+			? { ...item, detail: { ...item.detail, moveReason: "usage_limit" as const } } : item);
+		renderWithAccounts(moved, [{ id: "acct-c", agent: "codex", name: "", email: "teammate@example.com", credentialType: "auth_json" }]);
+		expect(screen.getByText("Usage limit reached. Moved to another account")).toBeInTheDocument();
+		cleanup();
+		renderWithAccounts(moved, [{ id: "acct-b", agent: "codex", name: "Work", email: "b@example.com", credentialType: "auth_json" }]);
+		expect(screen.getByText("Usage limit reached. Moved to Work")).toBeInTheDocument();
 	});
 
 	it("says when the prompt was not sent again", () => {
