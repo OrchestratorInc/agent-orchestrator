@@ -1,9 +1,12 @@
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { AoError } from "../../../shared/telemetry/ao-error";
 import type { DashboardSession } from "../../lib/api";
+import { backOr } from "../../lib/backNavigation";
 import { userFacingError } from "../../lib/connectionError";
+import { CupertinoChevron } from "../../lib/cupertinoChevron";
+import { HeaderPillButton, PillHeaderFrame, pillHeaderOptions } from "../../lib/headerPill";
 import { waitForOrchestratorChat } from "../../lib/orchestrator/ensureChat";
 import { alertOpenFailure } from "../../lib/orchestrator/openFailure";
 import { OrchestratorDetails } from "../../lib/orchestrator/OrchestratorDetails";
@@ -11,12 +14,17 @@ import { orchestratorTextRoute } from "../../lib/orchestrator/textHandoff";
 import { useOrchestratorTarget } from "../../lib/orchestrator/useOrchestratorTarget";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
+import { iconSize } from "../../lib/tokens";
 import { EmptyState } from "../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
 /** A V2 orchestrator's details: its look, name, objective, routines, workers and repos. */
 export default function OrchestratorDetailsScreen() {
+	return <PillHeaderFrame><OrchestratorDetailsPage /></PillHeaderFrame>;
+}
+
+function OrchestratorDetailsPage() {
 	const t = useTheme();
 	const router = useRouter();
 	const navigation = useNavigation();
@@ -55,9 +63,18 @@ export default function OrchestratorDetailsScreen() {
 		router.push({ pathname: "/session/[id]", params: { id: session.id, projectId: session.projectId, hostId: host.hostId } });
 	}, [host, router]);
 
+	const [nameHidden, setNameHidden] = useState(false);
+	const name = presentation?.name ?? "Orchestrator";
+	const titled = nameHidden || !presentation;
+	const headerTitle = useMemo(() => {
+		if (Platform.OS !== "android") return titled ? name : "";
+		if (titled) return pillHeaderOptions().headerTitle;
+		return () => <HeaderPillButton label="Back" testID="header-back" onPress={() => backOr(router)}><CupertinoChevron color={t.textPrimary} size={iconSize.lg} /></HeaderPillButton>;
+	}, [name, router, t, titled]);
+
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
-			<Stack.Screen options={{ title: presentation?.name ?? "Orchestrator", headerTitle: presentation ? "" : "Orchestrator" }} />
+			<Stack.Screen options={{ title: name, headerTitle }} />
 			{host && backend && projectId && presentation ? (
 				<OrchestratorDetails
 					key={`${host.hostId}/${projectId}`}
@@ -71,6 +88,7 @@ export default function OrchestratorDetailsScreen() {
 					readOnly={readOnly}
 					onOpenChat={() => void openChat()}
 					onOpenWorker={openWorker}
+					onNameHidden={setNameHidden}
 					onEditLook={() => router.push({ pathname: "/sheets/orchestrator-look", params: { projectId, hostId: host.hostId } })}
 					onOpenText={(field, text, onSaved) => router.push(orchestratorTextRoute({ projectId, hostId: host.hostId, field }, { text, onSaved }))}
 				/>

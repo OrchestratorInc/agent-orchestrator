@@ -18,6 +18,7 @@ vi.mock("../chat/elicitation-native-controls", () => ({ switchModifiers: [] }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("../useReducedMotion", () => ({ useReducedMotion: () => true }));
+vi.mock("../useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./OrchestratorTextEditor", () => ({ ORCHESTRATOR_TEXT: { objective: { title: "Objective", placeholder: "What should it work toward?" }, instructions: { title: "Your instructions", placeholder: "Add anything it should always do or avoid." } } }));
 vi.mock("react-native", () => ({ Alert: { alert }, Pressable: "Pressable", Text: "Text", View: "View", TextInput: "TextInput", ScrollView: "ScrollView", ActivityIndicator: "ActivityIndicator", StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, flatten: (style: unknown) => style }, Platform: { OS: "ios", select: (o: Record<string, unknown>) => o.ios } }));
@@ -47,7 +48,7 @@ async function render(element: React.ReactElement): Promise<ReactTestRenderer> {
 const presentation = { kind: "orchestrator" as const, name: "Release Captain", look: "orange.drummer", character: "drummer" as const, objective: "Ship it." };
 const props = (extra = {}) => ({
 	backend, config: {} as never, projectId: "release", presentation, machineName: "Mac", projects: [{ id: "site", name: "site", path: "/repos/site" }] as never, workers: [{ id: "w-1", displayName: "Fix flaky test", status: "working" }] as never,
-	onOpenChat: vi.fn(), onOpenWorker: vi.fn(), onEditLook: vi.fn(), onOpenText: vi.fn(), ...extra,
+	onOpenChat: vi.fn(), onOpenWorker: vi.fn(), onEditLook: vi.fn(), onOpenText: vi.fn(), onNameHidden: vi.fn(), ...extra,
 });
 const texts = (tree: ReactTestRenderer) => tree.root.findAll((node) => node.type === ("Text" as never)).flatMap((node) => node.children).filter((child) => typeof child === "string");
 

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { AoError } from "../../../../shared/telemetry/ao-error";
 import { userFacingError } from "../../../lib/connectionError";
+import { PillHeaderFrame } from "../../../lib/headerPill";
 import { LoadingState } from "../../../lib/LoadingState";
 import { ORCHESTRATOR_TEXT, OrchestratorTextEditor } from "../../../lib/orchestrator/OrchestratorTextEditor";
 import { dropTextHandoff, textHandoff, type OrchestratorTextField } from "../../../lib/orchestrator/textHandoff";
@@ -13,6 +14,10 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoun
 
 /** An orchestrator's objective or the user's instructions, full screen. */
 export default function OrchestratorTextScreen() {
+	return <PillHeaderFrame><OrchestratorTextPage /></PillHeaderFrame>;
+}
+
+function OrchestratorTextPage() {
 	const { projectId, hostId, field: named, handoffKey } = useLocalSearchParams<{ projectId: string; hostId: string; field?: string; handoffKey?: string }>();
 	const field: OrchestratorTextField = named === "instructions" ? "instructions" : "objective";
 	const { backend, presentation, readOnly, refresh } = useOrchestratorTarget(projectId, hostId);

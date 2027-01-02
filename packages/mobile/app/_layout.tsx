@@ -328,10 +328,13 @@ function Shell() {
 				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
 				{/* The page renames itself to the project once it loads. */}
 				<Stack.Screen name="project/[id]" options={{ title: "Project", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="orchestrator/[projectId]" options={{ title: "Orchestrator", ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} />
 				<Stack.Screen
 					name="orchestrator/text/[projectId]"
 					options={({ route }) => ({
 						title: (route.params as { field?: string } | undefined)?.field === "instructions" ? "Your instructions" : "Objective",
+						...GLASS_HEADER_OPTIONS,
+						...pillHeaderOptions(),
 						...(Platform.OS === "ios" ? { presentation: "modal" as const } : null),
 					})}
 				/>

@@ -9,6 +9,7 @@ import { statusVisual, type Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { gutter, iconSize, radius, space, touchTarget, type } from "../tokens";
 import { Button } from "../ui";
+import { useGlassBarInset } from "../useHeaderOverlap";
 import type { OrchestratorBackend } from "./backend";
 import { DetailsSection } from "./DetailsSection";
 import type { OrchestratorPresentation } from "./identity";
@@ -29,7 +30,7 @@ const RUNNING = new Set(["working", "spawning", "detecting"]);
 const workerRank = (worker: DashboardSession) => (agentBlocked(worker) ? 0 : RUNNING.has(worker.status ?? "") ? 1 : 2);
 
 /** A V2 orchestrator's details: who it is, what it works toward, and what it has. */
-export function OrchestratorDetails({ backend, config, projectId, presentation, machineName, projects, workers, readOnly = false, onOpenChat, onOpenWorker, onEditLook, onOpenText }: {
+export function OrchestratorDetails({ backend, config, projectId, presentation, machineName, projects, workers, readOnly = false, onOpenChat, onOpenWorker, onEditLook, onOpenText, onNameHidden }: {
 	backend: OrchestratorBackend;
 	/** Its machine, whose folders can be added; none for Cloud. */
 	config?: ServerConfig;
@@ -46,9 +47,14 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	onOpenWorker(session: DashboardSession): void;
 	onEditLook(): void;
 	onOpenText(field: OrchestratorTextField, text: string, onSaved: (text: string) => void): void;
+	/** Whether its name has scrolled up under the bar. */
+	onNameHidden(hidden: boolean): void;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	const barInset = useGlassBarInset();
+	const ios = Platform.OS === "ios";
+	const headerHeight = useRef(0);
 	const header = usePressFeedback("button");
 	const row = usePressFeedback("row");
 	const [objective, setObjective] = useSavedText(presentation.objective ?? "");
@@ -62,15 +68,21 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	const activity = blocked ? `${blocked} ${blocked === 1 ? "needs" : "need"} you` : running ? `${running} working` : undefined;
 
 	return (
-		<ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.page}>
+		<ScrollView
+			contentInsetAdjustmentBehavior="automatic"
+			contentContainerStyle={[styles.page, { paddingTop: (ios ? 0 : barInset) + space.xs }]}
+			onScroll={({ nativeEvent }) => onNameHidden(nativeEvent.contentOffset.y + (ios ? barInset : 0) > headerHeight.current)}
+			scrollEventThrottle={16}
+		>
 			<Pressable
+				onLayout={({ nativeEvent }) => { headerHeight.current = nativeEvent.layout.height; }}
 				testID="details-face"
 				accessibilityRole={readOnly ? "header" : "button"}
 				disabled={readOnly}
 				accessibilityLabel={`${presentation.name}. ${CHARACTER_NAMES[presentation.character]}. ${machineName}${activity ? `. ${activity}` : ""}`}
 				accessibilityHint={readOnly ? undefined : "Changes its look and name"}
 				onPress={onEditLook}
-				style={({ pressed }) => [styles.header, pressed && Platform.OS === "ios" && header.pressed]}
+				style={({ pressed }) => [styles.header, pressed && ios && header.pressed]}
 			>
 				<View>
 					<LiveOrchestratorFace look={presentation.look} size={72} />
@@ -182,7 +194,7 @@ function useInstructions(backend: OrchestratorBackend, projectId: string) {
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
-		page: { paddingHorizontal: gutter, paddingTop: space.xs, paddingBottom: space.xxl, gap: space.md },
+		page: { paddingHorizontal: gutter, paddingBottom: space.xxl, gap: space.md },
 		header: { flexDirection: "row", alignItems: "center", gap: space.md, paddingBottom: space.xs },
 		pencil: { position: "absolute", right: -space.hair, bottom: space.hair, width: iconSize.xl, height: iconSize.xl, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: t.bgElevated, borderWidth: 2, borderColor: t.bgBase },
 		who: { flex: 1, minWidth: 0, gap: space.hair },

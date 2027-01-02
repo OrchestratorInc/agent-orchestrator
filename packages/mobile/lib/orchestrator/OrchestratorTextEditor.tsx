@@ -1,20 +1,22 @@
 import { Stack, useNavigation, useRouter } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, Text, TextInput, View } from "react-native";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { KeyboardAwareScrollView, useFocusedInputHandler, type KeyboardAwareScrollViewRef } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 import { backOr } from "../backNavigation";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
+import { HeaderPillButton, PillHeaderRight } from "../headerPill";
 import { leaveThroughHold } from "../navigationHold";
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { toolbarIcon } from "../toolbarIcon";
 import { gutter, space, type } from "../tokens";
 import { Button } from "../ui";
+import { useGlassBarInset } from "../useHeaderOverlap";
 import { instructionsTooLong, objectiveTooLong } from "./objectives";
 import type { OrchestratorTextField } from "./textHandoff";
 
@@ -35,6 +37,7 @@ export function OrchestratorTextEditor({ field, initial, readOnly, save }: {
 	const router = useRouter();
 	const navigation = useNavigation();
 	const insets = useSafeAreaInsets();
+	const barInset = useGlassBarInset();
 	const copy = ORCHESTRATOR_TEXT[field];
 	const [text, setText] = useState(initial);
 	const [saving, setSaving] = useState(false);
@@ -93,40 +96,65 @@ export function OrchestratorTextEditor({ field, initial, readOnly, save }: {
 	});
 	useEffect(() => { if (saved) backOr(router); }, [router, saved]);
 
-	const ios = Platform.OS === "ios";
+	const scroller = useRef<KeyboardAwareScrollViewRef>(null);
+	const scrolled = useRef(0);
+	const keepBelowBar = useCallback((cursor: number) => {
+		if (Number.isFinite(cursor) && cursor < scrolled.current) scroller.current?.scrollTo({ y: Math.max(cursor, 0), animated: true });
+	}, []);
+	useFocusedInputHandler({
+		onSelectionChange: ({ selection }) => {
+			"worklet";
+			if (selection.start.position === selection.end.position) scheduleOnRN(keepBelowBar, selection.start.y);
+		},
+	}, [keepBelowBar]);
+
 	const canSave = dirty && !saving;
-	const headerItems = useMemo(() => (
-		<>
-			{ios ? (
+	const headerItems = useMemo(() => {
+		if (Platform.OS === "android") {
+			return (
+				<PillHeaderRight>
+					{readOnly ? null : (
+						<HeaderPillButton label="Save" icon="checkmark" disabled={!canSave} onPress={() => submitRef.current()}>
+							{saving ? <Spinner accessibilityLabel="Saving" /> : undefined}
+						</HeaderPillButton>
+					)}
+				</PillHeaderRight>
+			);
+		}
+		return (
+			<>
 				<Stack.Toolbar placement="left">
 					<Stack.Toolbar.Button onPress={() => backOr(router)}>{readOnly ? "Close" : "Cancel"}</Stack.Toolbar.Button>
 				</Stack.Toolbar>
-			) : null}
-			{readOnly ? null : (
-				<Stack.Toolbar placement="right">
-					{saving ? (
-						<Stack.Toolbar.View hidesSharedBackground>
-							<Spinner accessibilityLabel="Saving" />
-						</Stack.Toolbar.View>
-					) : ios ? (
-						<Stack.Toolbar.Button disabled={!canSave} style={{ fontWeight: "600" }} onPress={() => submitRef.current()}>Save</Stack.Toolbar.Button>
-					) : (
-						<Stack.Toolbar.Button icon={toolbarIcon("checkmark")} accessibilityLabel="Save" disabled={!canSave} tintColor={canSave ? undefined : t.textTertiary} onPress={() => submitRef.current()} />
-					)}
-				</Stack.Toolbar>
-			)}
-		</>
-	), [canSave, ios, readOnly, router, saving, t]);
+				{readOnly ? null : (
+					<Stack.Toolbar placement="right">
+						{saving ? (
+							<Stack.Toolbar.View hidesSharedBackground>
+								<Spinner accessibilityLabel="Saving" />
+							</Stack.Toolbar.View>
+						) : (
+							<Stack.Toolbar.Button disabled={!canSave} style={{ fontWeight: "600" }} onPress={() => submitRef.current()}>Save</Stack.Toolbar.Button>
+						)}
+					</Stack.Toolbar>
+				)}
+			</>
+		);
+	}, [canSave, readOnly, router, saving]);
 
 	return (
 		<>
 			{headerItems}
 			<KeyboardAwareScrollView
+				ref={scroller}
 				testID="orchestrator-text"
+				onScroll={(event) => { scrolled.current = event.nativeEvent.contentOffset.y; }}
+				scrollEventThrottle={16}
 				bottomOffset={space.xxl}
 				keyboardShouldPersistTaps="handled"
 				keyboardDismissMode="interactive"
-				contentContainerStyle={[styles.page, { paddingBottom: insets.bottom + space.lg }]}
+				contentInsetAdjustmentBehavior="never"
+				scrollIndicatorInsets={{ top: barInset }}
+				contentContainerStyle={[styles.page, { paddingTop: barInset + space.md, paddingBottom: insets.bottom + space.lg }]}
 			>
 				{readOnly ? <Text selectable style={styles.text}>{text}</Text> : (
 					<TextInput
@@ -155,7 +183,7 @@ export function OrchestratorTextEditor({ field, initial, readOnly, save }: {
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
-	page: { flexGrow: 1, paddingHorizontal: gutter, paddingTop: space.md },
+	page: { flexGrow: 1, paddingHorizontal: gutter },
 	text: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
 	input: { flexGrow: 1, padding: 0, textAlignVertical: "top" },
 	clear: { paddingTop: space.xxl },
