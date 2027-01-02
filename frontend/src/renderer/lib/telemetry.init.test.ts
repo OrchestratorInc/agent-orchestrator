@@ -528,6 +528,17 @@ describe("PostHog identity and opt-out", () => {
 		);
 	});
 
+	it("reports the last read orchestrator_mode on ao.app.active when the daemon has not answered", async () => {
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const telemetry = await import("./telemetry");
+		(await import("./orchestrator-mode-snapshot")).setOrchestratorModeSnapshot("v2");
+		expect(await telemetry.initTelemetry()).toBe(true);
+		await vi.waitFor(() =>
+			expect(posthogStub.capture).toHaveBeenCalledWith("ao.app.active", expect.objectContaining({ channel: "renderer", orchestrator_mode: "v2" })),
+		);
+	});
+
 	it("refreshes install age on captures from a long-lived renderer", async () => {
 		localStorage.clear();
 		vi.useFakeTimers();

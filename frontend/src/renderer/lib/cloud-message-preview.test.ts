@@ -20,7 +20,7 @@ describe("cloudPreviewMessages", () => {
 			prompt(1, "a"), reply(2, "a", "Started a worker."),
 			prompt(3, "w", { origin: "automation" }), reply(4, "w", "internal notes"),
 		];
-		const told = event(5, "chat.activity", { turnId: "w", activity: { detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready." } } } });
+		const told = event(5, "chat.activity", { turnId: "w", activity: { id: "t", kind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready." } } } });
 		expect(latestBotMessagePreview(cloudPreviewMessages(wake, true))?.text).toBe("Started a worker.");
 		expect(latestBotMessagePreview(cloudPreviewMessages([...wake, told], true))?.text).toBe("Preview is ready.");
 		expect(latestBotMessagePreview(cloudPreviewMessages(wake, false))?.text).toBe("internal notes");
@@ -47,12 +47,24 @@ describe("cloudPreviewMessages", () => {
 
 	it("drops a queued message its sender deleted, and keeps one steered into the running turn", () => {
 		const ended = (reason: string) => [prompt(1, "a"), reply(2, "a", "On it."), prompt(3, "q", { text: "also this" }), event(4, "chat.turn_interrupted", { turnId: "q", reason })];
+		const steered = event(5, "chat.turn_steered", { turnId: "a", queuedTurnId: "q", text: "also this" });
 		expect(latestBotMessagePreview(cloudPreviewMessages(ended("deleted"), true))?.text).toBe("On it.");
-		expect(latestBotMessagePreview(cloudPreviewMessages(ended("steered"), true))?.text).toBe("also this");
+		expect(latestBotMessagePreview(cloudPreviewMessages([...ended("steered"), steered], true))?.text).toBe("also this");
 	});
 
 	it("shows the reply to pull request feedback AO Cloud sends without its event", () => {
 		const passed = prompt(1, "p", { origin: "automation", senderLabel: "GitHub", displayText: "CI passed on o/r#7" });
 		expect(latestBotMessagePreview(cloudPreviewMessages([passed, reply(2, "p", "Merging it.")], true))?.text).toBe("Merging it.");
+	});
+
+	it("in V2 leaves out a reply or tell of only an ellipsis, except where the user wrote the turn", () => {
+		const said = (events: CloudCpClientEvent[]) => cloudPreviewMessages(events, true).filter((message) => message.role === "assistant").map((message) => message.text);
+		const tell = (text: string, detail?: string) => event(4, "chat.activity", { turnId: "w", activity: { id: "t", kind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } } } });
+		const told = tell("…");
+		expect(said([prompt(1, "p", { origin: "automation", senderLabel: "GitHub" }), reply(2, "p", ".."), reply(3, "p", "."), told])).toEqual([]);
+		expect(said([prompt(1, "a"), reply(2, "a", "…"), event(3, "chat.turn_completed", { turnId: "a" })])).toEqual(["…"]);
+		expect(said([prompt(1, "a"), event(2, "chat.assistant_delta", { turnId: "a", itemId: "1", text: "…" }), event(3, "chat.assistant_delta", { turnId: "a", itemId: "2", text: "Use Postgres." })])).toEqual(["Use Postgres."]);
+		expect(said([tell("…", "Nightly is green.")])).toEqual(["Nightly is green."]);
+		expect(said([tell("…", "[silent] Nothing new.")])).toEqual([]);
 	});
 });

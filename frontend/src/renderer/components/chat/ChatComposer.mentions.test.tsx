@@ -325,6 +325,15 @@ describe("mention chips", () => {
 		expect(lexicalEditorText(second.field)).toBe("@Chen Wei hi");
 	});
 
+	it("keeps where a saved orchestrator chip lives, so a restored draft still reaches Cloud or the other machine", () => {
+		const bots = [
+			{ kind: "bot" as const, id: "p1", name: "Nova", host: "Cloud", cloudOrgId: "org" },
+			{ kind: "bot" as const, id: "p2", name: "Max", hostId: "h1", host: "Mac mini" },
+		];
+		writeDraftMentions("draft-bots", bots);
+		expect(readDraftMentions("draft-bots")).toEqual(bots);
+	});
+
 	it("clears the saved chips once the draft is sent, so a later draft never revives them", async () => {
 		const scope = chatDraftScopeKey({ sessionId: "session-chips", incarnation: "session-chips" });
 		const first = renderComposer({ mentions: mentions(), draftSessionId: "session-chips" });
@@ -469,10 +478,22 @@ describe("a refused send with chips", () => {
 describe("mentioning another orchestrator", () => {
 	const BOTS = [{ id: "web", name: "Bo", look: "blue" }, { id: "docs", name: "Dee", look: "green" }];
 
-	it("lists the other orchestrators on a bare @ and narrows them as the name is typed", async () => {
+	it("lists the other orchestrators under Orchestrators on a bare @, and picks one as its bot chip", async () => {
+		const { field, onSend } = renderComposer({ bots: BOTS });
+		await typeInLexicalEditor(field, "ask @");
+		expect(menuOutline().slice(0, 2)).toEqual(["Orchestrators", "Files"]);
+		await userEvent.keyboard("{ArrowRight}");
+		await waitFor(() => expect(menuOutline()).toEqual(["Orchestrators", "Bo", "Dee"]));
+		await userEvent.keyboard("{ArrowDown}{Enter}");
+		await waitFor(() => expect(field.querySelector('[data-composer-token="bot"]')).not.toBeNull());
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(onSend).toHaveBeenCalled());
+		expect(onSend.mock.calls[0]![7]).toEqual([{ kind: "bot", id: "docs", name: "Dee", look: "green", at: 0 }]);
+	});
+
+	it("narrows the other orchestrators as the name is typed", async () => {
 		const { field } = renderComposer({ bots: BOTS });
 		await typeInLexicalEditor(field, "ask @");
-		expect(menuOutline().slice(0, 2)).toEqual(["Bo", "Dee"]);
 		await typeInLexicalEditor(field, "de");
 		expect(menuOutline().join("\n")).toContain("Dee");
 		expect(menuOutline().join("\n")).not.toContain("Bo");

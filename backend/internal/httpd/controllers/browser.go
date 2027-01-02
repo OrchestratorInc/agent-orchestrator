@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -29,7 +30,7 @@ var browserTelemetryActions = map[string]struct{}{
 	"tab-select": {}, "tab-close": {}, "scroll": {}, "select": {}, "check": {}, "uncheck": {}, "get": {}, "wait": {},
 	"screenshot": {}, "network-start": {}, "network-status": {}, "network-list": {}, "network-stop": {}, "network-clear": {},
 	"console": {}, "errors": {}, "frame": {}, "dialog": {}, "devtools-open": {}, "devtools-close": {},
-	"target": {}, "profile": {}, "fill-secret": {}, "login": {},
+	"target": {}, "profile": {}, "fill-secret": {}, "login": {}, "run": {},
 }
 
 // BrowserService authorizes and executes session-scoped browser operations.
@@ -51,6 +52,8 @@ type BrowserChromeService interface {
 type BrowserController struct {
 	Svc    BrowserService
 	Chrome BrowserChromeService
+	// ActionBudget bounds every command but "run", which keeps the route's longer one.
+	ActionBudget time.Duration
 }
 
 // Register adds browser status, command, and Chrome-mode routes to the API router.
@@ -142,6 +145,11 @@ func (c *BrowserController) execute(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "SESSION_ID_REQUIRED", "sessionId is required", nil)
 		return
 	}
+	if !strings.EqualFold(strings.TrimSpace(in.Action), "run") {
+		ctx, cancel := context.WithTimeout(r.Context(), c.ActionBudget)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	envelope.SetTelemetryField(r, "browser_command", browserTelemetryAction(in.Action))
 	if status, statusErr := c.Svc.Status(r.Context(), in.SessionID, r.Header.Get(browserCapabilityHeader)); statusErr == nil {
 		if status.Connected {
@@ -215,6 +223,10 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "BROWSER_RUNTIME_UNAVAILABLE", "Desktop browser runtime is not connected", nil)
 		return
 	}
+	if errors.Is(err, context.Canceled) {
+		envelope.WriteAPIError(w, r, http.StatusRequestTimeout, "cancelled", "BROWSER_COMMAND_CANCELLED", "Browser command was cancelled", nil)
+		return
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		envelope.WriteAPIError(w, r, http.StatusGatewayTimeout, "timeout", "BROWSER_COMMAND_TIMEOUT", "Browser command timed out waiting for the desktop browser runtime", nil)
 		return
@@ -228,7 +240,8 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 			"AGENT_BROWSER_COMMAND_BLOCKED":
 			status = http.StatusBadRequest
 			typeName = "bad_request"
-		case "STALE_REFERENCE", "TAB_NOT_FOUND", "BROWSER_TARGET_MISMATCH":
+		case "STALE_REFERENCE", "TAB_NOT_FOUND", "BROWSER_TARGET_MISMATCH",
+			"BROWSER_USER_TOOK_OVER", "BROWSER_USER_HAS_CONTROL":
 			status = http.StatusConflict
 			typeName = "conflict"
 		case "AGENT_BROWSER_TIMEOUT":
@@ -236,7 +249,7 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 			typeName = "timeout"
 		case "BROWSER_TARGET_UNAVAILABLE", "BROWSER_AUTOMATION_UNAVAILABLE", "AGENT_BROWSER_NOT_INSTALLED",
 			"AGENT_BROWSER_START_FAILED", "BROWSER_DEVTOOLS_UNAVAILABLE", "BROWSER_RUNTIME_PROTOCOL_ERROR",
-			"LEND_NOT_CONNECTED", "LEND_STOPPED", "LEND_ACTION_REFUSED":
+			"BROWSER_REPL_UNAVAILABLE", "LEND_NOT_CONNECTED", "LEND_STOPPED", "LEND_ACTION_REFUSED":
 			status = http.StatusServiceUnavailable
 			typeName = "unavailable"
 		}

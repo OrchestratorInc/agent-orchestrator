@@ -330,7 +330,9 @@ func TestManager_CloneSeveralRepositoriesIntoOneWorkspace(t *testing.T) {
 	parent := t.TempDir()
 	in := project.CloneInput{RemoteURL: remote("api"), WorkspaceRemoteURLs: []string{remote("web")}, DestinationParent: parent, Name: ptr("shop")}
 
-	if _, err := m.Clone(ctx, in); err == nil || !strings.Contains(err.Error(), "web: ") {
+	unreachable := in
+	unreachable.RemoteURL, unreachable.WorkspaceRemoteURLs = remote("web"), []string{remote("docs")}
+	if _, err := m.Clone(ctx, unreachable); err == nil || !strings.Contains(err.Error(), "web: ") {
 		t.Fatalf("clone without web = %v, want an error naming it", err)
 	}
 	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
@@ -339,7 +341,7 @@ func TestManager_CloneSeveralRepositoriesIntoOneWorkspace(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(parent, "shop"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Clone(ctx, in); err == nil {
+	if _, err := m.Clone(ctx, unreachable); err == nil {
 		t.Fatal("cloned without web")
 	}
 	if _, err := os.Stat(filepath.Join(parent, "shop")); err != nil {

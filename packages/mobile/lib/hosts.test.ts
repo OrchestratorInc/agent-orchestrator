@@ -96,9 +96,9 @@ describe("host store", () => {
 	});
 
 	it("renames a machine without changing its endpoint or credential", async () => {
-		const { saveHost, renameHost, loadHosts } = await mod();
+		const { saveHost, renameHeldHost, loadHosts } = await mod();
 		await saveHost({ id: "h_one", name: "old", platform: "linux", endpoints: [lan("host")], token: "secret", lastConnected: 1 });
-		await renameHost("h_one", " AzureLinux ");
+		await renameHeldHost({ id: "h_one" }, " AzureLinux ");
 		expect((await loadHosts())[0]).toEqual(expect.objectContaining({ name: "AzureLinux", endpoints: [lan("host")], token: "secret" }));
 	});
 
@@ -429,6 +429,25 @@ describe("adopting an identity", () => {
 		expect(secure.has("ao.hostToken.")).toBe(false);
 	});
 
+	it("keeps a name the account changed while an address edit was checked, and marks a typed one in the same write", async () => {
+		const { saveHost, loadHosts, saveHeldHost, renameHeldHost, updateHost } = await mod();
+		await saveHost({ id: "h_a", name: "Studio", platform: "", endpoints: [lan("192.168.1.42")], token: "pw", lastConnected: 1, nameUnsentTo: "user-a" });
+		const [held] = await loadHosts();
+		await updateHost("h_a", () => ({ name: "Office", accountLabel: "Office", nameUnsentTo: undefined }));
+		await saveHeldHost(held, { ...held, endpoints: [lan("192.168.1.43")] }, "user-a");
+		let [saved] = await loadHosts();
+		expect(saved).toMatchObject({ name: "Office", accountLabel: "Office", token: "pw", endpoints: [lan("192.168.1.43")] });
+		expect(saved.nameUnsentTo).toBeUndefined();
+
+		await saveHeldHost(held, { ...held, name: "Travel" }, "user-a");
+		[saved] = await loadHosts();
+		expect(saved).toMatchObject({ name: "Travel", accountLabel: "Office", nameUnsentTo: "user-a" });
+
+		await updateHost("h_a", () => ({ nameUnsentTo: undefined }));
+		await renameHeldHost(held, "Desk", "user-a");
+		expect((await loadHosts())[0]).toMatchObject({ name: "Desk", nameUnsentTo: "user-a" });
+	});
+
 	// The machine adopts its id while an edit of it saves: the token the edit
 	// saved must end up under the adopted id, not be moved over or deleted.
 	it("keeps an edit's token when the machine adopts its id during the save", async () => {
@@ -610,6 +629,28 @@ describe("the active host", () => {
 		await saveHost(host("b"));
 
 		expect((await activeHost())?.id).toBe("b");
+	});
+
+	it("keeps the fallback machine when a secondary board reconnects on resume", async () => {
+		const { saveHost, activeHost } = await mod();
+		const { startOtherHost } = await import("./otherHosts");
+		const secondary = { ...host("a"), token: "aod_secondary" };
+		await saveHost(secondary);
+		await saveHost({ ...host("b"), lastConnected: 2 });
+		expect((await activeHost())?.id).toBe("b");
+
+		vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/identity")
+			? { hostId: secondary.id, apiVersion: 1 }
+			: { endpoints: secondary.endpoints, projects: [], sessions: [], notifications: [] }));
+		const runner = startOtherHost(secondary, undefined, () => {});
+		try {
+			await runner.refresh();
+			expect(runner.config?.hostId).toBe("a");
+			expect((await activeHost())?.id).toBe("b");
+		} finally {
+			runner.stop();
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("honours an explicit selection over recency", async () => {

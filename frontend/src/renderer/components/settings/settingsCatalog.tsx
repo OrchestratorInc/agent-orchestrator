@@ -1,5 +1,5 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Database, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Slack, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -8,6 +8,7 @@ import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
+import { BrowserScriptsSection } from "./BrowserScriptsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
 import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
@@ -26,6 +27,8 @@ import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { PersonalSecretsSection } from "./PersonalSecretsSection";
 import { SettingsSection } from "./SettingsSection";
+import { SlackSettings } from "./SlackSection";
+import { StorageSection } from "./StorageSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
 
@@ -65,7 +68,7 @@ type CatalogContext = {
 	developerMode?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
-	/** The org holds the coder capability: gates the bring-your-own-Coder page. */
+	/** The org may connect its own Coder, or could on a paid plan: gates the bring-your-own-Coder page. */
 	customCoder: boolean;
 	/**
 	 * The offering lists byo_compute and the person administers the org: gates
@@ -88,6 +91,8 @@ type CatalogContext = {
 	apiKeys?: boolean;
 	/** The control plane keeps write-only secrets for Cloud sessions (offering feature secrets). */
 	secrets?: boolean;
+	/** The control plane can add orchestrators to Slack (offering feature slack). */
+	slack?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -164,6 +169,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => <PersonalSecretsSection titleHidden={titleHidden} />,
 	},
 	{
+		id: "slack",
+		icon: Slack,
+		label: (t) => t("settings.slack.title"),
+		visible: ({ cloudEnabled, slack }) => cloudEnabled && slack === true,
+		render: (_t, titleHidden) => <SlackSettings titleHidden={titleHidden} />,
+	},
+	{
 		id: "billing",
 		icon: CreditCard,
 		label: (t) => t("settings.billing.navLabel"),
@@ -177,6 +189,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => (
 			<>
 				<BrowserProfilesSection titleHidden={titleHidden} />
+				<BrowserScriptsSection />
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />
@@ -250,6 +263,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<MemoryDiagnostics />
 			</SettingsSection>
 		),
+	},
+	{
+		id: "storage",
+		icon: Database,
+		label: (t) => t("settings.storage.title"),
+		pageOnly: true,
+		render: () => <StorageSection />,
 	},
 	{
 		id: "updates",

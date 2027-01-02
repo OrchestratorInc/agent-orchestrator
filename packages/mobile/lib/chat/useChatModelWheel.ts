@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { priorityOf } from "../agentPicker";
 import { AUTOMATIC_MODEL, repickedSwitch } from "../agentSwitch";
 import { cloudAgentLabel } from "../cloud/agents";
@@ -20,7 +20,7 @@ export function agentName(id: string | undefined, label?: string): string {
 }
 
 function modelsOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string) {
-	return otherAgents?.allModels?.[agentId] ?? otherAgents?.models[agentId];
+	return otherAgents?.allModels?.[agentId]?.() ?? otherAgents?.models[agentId];
 }
 
 function defaultModelOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string): string | undefined {
@@ -30,12 +30,28 @@ function defaultModelOf(otherAgents: ChatTurnSettingsControlProps["otherAgents"]
 	return list?.defaultLabel ? listed.find((model) => model.label === list.defaultLabel)?.id : undefined;
 }
 
+function otherAgentItems(otherAgents: ChatTurnSettingsControlProps["otherAgents"], agentId: string): WheelItem[] {
+	const list = modelsOf(otherAgents, agentId);
+	const listed = [...(list?.models ?? []), ...(list?.older ?? [])];
+	const starredId = defaultModelOf(otherAgents, agentId);
+	return [
+		...(starredId ? [] : [{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default", starred: true, modelId: list?.defaultId }]),
+		...listed.map((model) => ({ key: model.id, label: model.label, unavailableReason: model.unavailableReason, starred: model.id === starredId })),
+	];
+}
+
 export type WheelAgent = {
 	id: string;
 	label: string;
-	models: WheelItem[];
+	/** Built when first read: only the agent on show, and the search page, need theirs. */
+	readonly models: WheelItem[];
 	catalogTotal?: number;
+	defaultAlias?: string;
 };
+
+export function wheelChoice(agent: WheelAgent | undefined, key: string): WheelItem | undefined {
+	return agent?.models.find((model) => model.key === key || (model.starred && key === agent.defaultAlias));
+}
 
 export function agentHeld(agentId: string, locked: boolean, chosenAgent: string, runningAgent?: string): boolean {
 	return locked && agentId !== chosenAgent && agentId !== runningAgent;
@@ -43,7 +59,7 @@ export function agentHeld(agentId: string, locked: boolean, chosenAgent: string,
 
 export type WheelSetting = { id: string; label: string; kind: "boolean"; on: boolean } | { id: string; label: string; kind: "select"; value: string };
 
-export function useChatModelWheel({ snapshot, models, options, disabled, onSettings, onOption, otherAgents, fastOnEffort = false }: ChatTurnSettingsControlProps & { fastOnEffort?: boolean }) {
+export function useChatModelWheel({ snapshot, models, options, disabled, onSettings, onOption, otherAgents, fastOnEffort = false, expanded = false }: ChatTurnSettingsControlProps & { fastOnEffort?: boolean; expanded?: boolean }) {
 	const rows = useMemo(() => turnSettingsRows(snapshot, models, options), [snapshot, models, options]);
 	const modelRow = rows.find((row) => row.kind === "select" && turnSettingTopic(row) === "model");
 	const pending = otherAgents?.pending;
@@ -58,17 +74,13 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 			label: agentName(current),
 			models: choices.map((choice) => ({ key: choice.value, label: choice.label, unavailableReason: choice.unavailableReason, starred: catalogDefault ? choice.value === catalogDefault : choice.value === "default" })),
 		};
-		const others = (otherAgents?.agents ?? []).map((agent) => {
-			const list = modelsOf(otherAgents, agent.id);
-			const listed = [...(list?.models ?? []), ...(list?.older ?? [])];
-			const starredId = defaultModelOf(otherAgents, agent.id);
+		const others = (otherAgents?.agents ?? []).map((agent): WheelAgent => {
+			let built: WheelItem[] | undefined;
 			return {
 				id: agent.id,
 				label: agentName(agent.id, agent.label),
-				models: [
-					...(starredId ? [] : [{ key: AUTOMATIC_MODEL, label: list?.defaultLabel ?? "Default", starred: true, modelId: list?.defaultId }]),
-					...listed.map((model) => ({ key: model.id, label: model.label, unavailableReason: model.unavailableReason, starred: model.id === starredId })),
-				],
+				defaultAlias: AUTOMATIC_MODEL,
+				get models() { return built ??= otherAgentItems(otherAgents, agent.id); },
 			};
 		});
 		const all = current && own.models.length ? [own, ...others] : others;
@@ -98,15 +110,15 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 
 	const choose = useCallback((agentId: string, modelKey: string) => {
 		const { snapshot: snap, modelRow: row, pending: held, otherAgents: switching, agents: list } = latest.current;
-		if (list.find((agent) => agent.id === agentId)?.models.find((item) => item.key === modelKey)?.unavailableReason) return;
+		const model = wheelChoice(list.find((agent) => agent.id === agentId), modelKey);
+		if (model?.unavailableReason) return;
 		if (agentId === snap.harness) {
 			if (held) switching?.onPick(undefined);
 			if (row && !row.choices.find((choice) => choice.value === modelKey)?.selected) write(row, modelKey);
 			return;
 		}
-		const model = list.find((agent) => agent.id === agentId)?.models.find((item) => item.key === modelKey);
 		// A switch to the agent's default stands on its starred model; that is not a pick of that model.
-		if (!model || model.unavailableReason || (held?.harness === agentId && (held.model ?? defaultModelOf(switching, agentId) ?? AUTOMATIC_MODEL) === modelKey)) return;
+		if (!model || (held?.harness === agentId && (held.model ?? defaultModelOf(switching, agentId) ?? AUTOMATIC_MODEL) === model.key)) return;
 		const defaultLabel = switching?.models[agentId]?.defaultLabel;
 		switching?.onPick(repickedSwitch({
 			harness: agentId,
@@ -125,12 +137,24 @@ export function useChatModelWheel({ snapshot, models, options, disabled, onSetti
 	}, []);
 
 	const slider = useEffortSliderSwitch();
+	const listsRunning = agents.some((agent) => agent.id === current);
+	const requestModels = otherAgents?.requestModels;
+	useEffect(() => {
+		if (!requestModels) return;
+		if (!listsRunning) {
+			if (expanded) requestModels();
+			return;
+		}
+		const onOpen = () => { if (slider.isOpen()) requestModels(); };
+		onOpen();
+		return slider.subscribe(onOpen);
+	}, [slider, requestModels, listsRunning, expanded]);
 	return {
 		agents,
 		chosenAgent,
 		chosenModel,
 		runningAgent: current,
-		listsRunning: agents.some((agent) => agent.id === current),
+		listsRunning,
 		runningModel: modelRow?.choices.find((choice) => choice.selected)?.value,
 		settings,
 		agentsLocked: Boolean(otherAgents?.disabled),

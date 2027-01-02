@@ -156,9 +156,7 @@ func TestCaptureSparseCheckout(t *testing.T) {
 	if len(c.Changes) != 1 || c.Changes[0].Path != "src/b.go" || c.Changes[0].Status != 'M' {
 		t.Fatalf("changes = %+v, want only src/b.go", c.Changes)
 	}
-	if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err != nil {
-		t.Fatal(err)
-	}
+	pushAndSettle(t, f.src, c)
 	if got := g(t, f.src, "status", "--porcelain"); got != "" {
 		t.Fatalf("status after push:\n%s", got)
 	}
@@ -284,5 +282,24 @@ func TestCaptureIsRepeatable(t *testing.T) {
 	}
 	if commits[0] == "" || commits[0] != commits[1] {
 		t.Fatalf("captures = %v, want one commit twice", commits)
+	}
+}
+
+func TestRefuseOperationAllowsNewlineInGitDir(t *testing.T) {
+	isolateGit(t)
+	parent := t.TempDir()
+	gitDir := parent + "\nmeta"
+	work := filepath.Join(parent, "work")
+	g(t, parent, "init", "-q", "--separate-git-dir", gitDir, work)
+	writeFile(t, filepath.Join(work, "README.md"), "hello\n", 0o644)
+	g(t, work, "add", "README.md")
+	g(t, work, "commit", "-q", "-m", "seed")
+
+	if err := refuseOperation(t.Context(), work); err != nil {
+		t.Fatalf("clean worktree: %v", err)
+	}
+	writeFile(t, filepath.Join(gitDir, "MERGE_HEAD"), g(t, work, "rev-parse", "HEAD")+"\n", 0o644)
+	if err := refuseOperation(t.Context(), work); !errors.Is(err, ErrOperationInProgress) {
+		t.Fatalf("merge marker: %v", err)
 	}
 }

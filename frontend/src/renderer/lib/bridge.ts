@@ -15,6 +15,10 @@ async function desktopIssueArtifactRequired(): Promise<never> {
 export const aoBridge: AoBridge =
 	window.ao ??
 	({
+		wrapped: {
+			stats: async () => null,
+			prefetch: () => undefined,
+		},
 		triage: {
 			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
 		},
@@ -31,6 +35,7 @@ export const aoBridge: AoBridge =
 		},
 		app: {
 			getVersion: async () => "0.0.0-preview",
+			flushStorage: () => undefined,
 			chooseDirectory: async () => null,
 			chooseDirectories: async () => [],
 			chooseZipFile: async () => null,
@@ -157,6 +162,8 @@ export const aoBridge: AoBridge =
 				return true;
 			},
 		},
+		artifactMedia: { save: async () => null },
+		slides: { exportPdf: async () => false },
 		// Outside the desktop app a made link is remembered for this page only.
 		sessionShareUrls: (() => {
 			const urls = new Map<string, string>();
@@ -182,6 +189,7 @@ export const aoBridge: AoBridge =
 			downloadArtifacts: async () => {
 				throw new AoError("ARTIFACT_COPY_DESKTOP_REQUIRED", "Copying artifact files requires the desktop app.");
 			},
+			cancelArtifacts: () => undefined,
 			onArtifactsProgress: () => () => undefined,
 		},
 		cloudShare: {
@@ -229,6 +237,7 @@ export const aoBridge: AoBridge =
 			onFrameNavigated: () => () => undefined,
 		},
 		artifactSnapshot: {
+			paint: async () => null,
 			request: async () => false,
 		},
 		daemon: {
@@ -309,6 +318,8 @@ export const aoBridge: AoBridge =
 		browser: {
 			nativeCompositionEnabled: false,
 			reconnectRuntime: async () => undefined,
+			giveBack: async () => undefined,
+			setAgentTurns: async () => undefined,
 			getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 			ensure: async (sessionId: string) => ({
 				viewId: `preview:${sessionId}`,
@@ -492,11 +503,12 @@ export const aoBridge: AoBridge =
 		},
 		tray: {
 			setAttentionState: () => undefined,
-			onOpenSession: () => () => undefined,
+			onOpenOrchestrator: () => () => undefined,
 		},
 		appState: {
 			firstRunLaunch: () => false,
 			sideBySide: () => false,
+			localOnly: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -557,10 +569,13 @@ export const aoBridge: AoBridge =
 		remotes: {
 			list: async () => [],
 			syncAccountHosts: async () => undefined,
+			rename: async () => { throw new Error("remote hosts need the desktop app"); },
 			linkAccountHost: async () => { throw new Error("remote hosts need the desktop app"); },
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
+			takePendingAddLink: async () => null,
+			onAddLink: () => () => undefined,
 			connect: async () => { throw new Error("remote hosts need the desktop app"); },
 			disconnect: async () => undefined,
 			hostUpdate: async () => null,
@@ -581,7 +596,7 @@ export const aoBridge: AoBridge =
 		cloud: {
 			getSession: async () => null,
 			signIn: async () => undefined,
-			signOut: async () => true,
+			signOut: async () => undefined,
 			finishPaneSplit: async () => undefined,
 			claimPaneSplit: async () => false,
 			providerAuthAvailable: async () => false,
@@ -604,6 +619,8 @@ export const aoBridge: AoBridge =
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,
 			takePendingSharedArtifact: async () => null,
+			onSlackReturn: () => () => undefined,
+			takePendingSlackReturn: async () => null,
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
 			previewFolderUpload: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),

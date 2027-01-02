@@ -275,9 +275,10 @@ export function activityToolStep(activity: StepActivity): CommandStep | undefine
 			return step.target && folder ? { ...step, ...fileTarget(folder) } : step;
 		}
 		case "WebSearch":
-			return webSearchStep(input("query"));
+		case "web_search":
+			return webSearchStep(webSearchDetailQuery(detail, input));
 		case "WebFetch":
-			return urlStep(input("url"));
+			return urlStep(input("url") ?? webSearchPageURL(detail));
 		case "ToolSearch":
 			return toolSearchStep(input("query"));
 		case "Write": {
@@ -299,7 +300,7 @@ export function activityToolStep(activity: StepActivity): CommandStep | undefine
 	}
 	const label = activity.summary.trim();
 	// A call with a tool name this does not know keeps its own title.
-	const untitled = detail.providerToolName ? undefined : untitledToolStep(label, detail.toolKind, detail.input, input);
+	const untitled = detail.providerToolName ? undefined : untitledToolStep(label, detail.toolKind, detail.input, input, detail);
 	if (untitled) return untitled;
 	if (/^https?:\/\/\S+$/i.test(label)) return urlStep(label);
 	const icon = detail.toolKind ? TOOL_KIND_ICONS[detail.toolKind] : undefined;
@@ -318,6 +319,7 @@ function untitledToolStep(
 	toolKind: string | undefined,
 	rawInput: unknown,
 	input: (key: string) => string | undefined,
+	detail?: StepActivity["detail"],
 ): CommandStep | undefined {
 	const web = /^"([\s\S]*)" on Web$/i.exec(title);
 	if (web) return webSearchStep(input("query") ?? web[1]!.replace(/\\(["\\])/g, "$1"));
@@ -326,8 +328,17 @@ function untitledToolStep(
 		if (file) return readStep([file]);
 	}
 	if (toolKind === "fetch") {
-		const url = input("url") ?? input("Url") ?? (/^https?:\/\/\S+$/i.test(title) ? title : undefined);
+		const url =
+			input("url") ??
+			input("Url") ??
+			webSearchPageURL(detail) ??
+			(/^https?:\/\/\S+$/i.test(title) ? title : undefined);
 		if (url) return urlStep(url);
+		const query = webSearchDetailQuery(detail);
+		if (query) return webSearchStep(query);
+	}
+	if (input("variant") === "WebSearch" || /^Web search:?$/i.test(title)) {
+		return webSearchStep(webSearchDetailQuery(detail, input));
 	}
 	if (toolKind === "execute") {
 		const summary = input("toolSummary");
@@ -358,6 +369,121 @@ export function isExploratoryTool(activity: StepActivity): boolean {
 }
 
 const TOOL_KIND_ICONS: Partial<Record<string, StepIcon>> = { read: "read", search: "search", fetch: "web" };
+
+function webSearchDetailQuery(
+	detail: StepActivity["detail"] | undefined,
+	input?: (key: string) => string | undefined,
+): string | undefined {
+	return (
+		input?.("query") ??
+		(typeof detail?.query === "string" && detail.query.trim() ? detail.query.trim() : undefined) ??
+		(detail?.outputTruncated ? undefined : webSearchActionFromOutput(detail?.output)?.query)
+	);
+}
+
+const MAX_WEB_SEARCH_URLS = 20;
+const MAX_WEB_SEARCH_QUERY_LENGTH = 1024;
+const MAX_WEB_SEARCH_URL_LENGTH = 2048;
+const MAX_WEB_SEARCH_OUTPUT_LENGTH = 64 * 1024;
+const WEB_SEARCH_OUTPUT_CACHE_SIZE = 32;
+const WEB_SEARCH_ACTION_TYPES = new Set([
+	"search",
+	"web_search",
+	"websearch",
+	"open_page",
+	"openpage",
+	"find_in_page",
+	"findinpage",
+]);
+const WEB_SEARCH_QUERY_ACTION_TYPES = new Set(["search", "web_search", "websearch"]);
+const WEB_SEARCH_PAGE_ACTION_TYPES = new Set(["open_page", "openpage", "find_in_page", "findinpage"]);
+type WebSearchActionOutput = { type: string; query?: string; url?: string; urls: string[] };
+const webSearchOutputCache = new Map<string, WebSearchActionOutput | null>();
+
+export function webSearchActionFromOutput(output: unknown): WebSearchActionOutput | undefined {
+	if (typeof output !== "string" || output.length > MAX_WEB_SEARCH_OUTPUT_LENGTH) return undefined;
+	if (webSearchOutputCache.has(output)) {
+		const cached = webSearchOutputCache.get(output) ?? undefined;
+		webSearchOutputCache.delete(output);
+		webSearchOutputCache.set(output, cached ?? null);
+		return cached;
+	}
+	const remember = (action: WebSearchActionOutput | undefined) => {
+		if (webSearchOutputCache.size >= WEB_SEARCH_OUTPUT_CACHE_SIZE) {
+			const oldest = webSearchOutputCache.keys().next().value;
+			if (oldest !== undefined) webSearchOutputCache.delete(oldest);
+		}
+		webSearchOutputCache.set(output, action ?? null);
+		return action;
+	};
+	const trimmed = output.trimStart();
+	if (!trimmed.startsWith("{")) return remember(undefined);
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(trimmed);
+	} catch {
+		return remember(undefined);
+	}
+	if (!isRecord(parsed) || !isRecord(parsed.action)) return remember(undefined);
+	const action = parsed.action;
+	const type = typeof action.type === "string" ? action.type.trim().toLowerCase() : "";
+	if (!WEB_SEARCH_ACTION_TYPES.has(type)) return remember(undefined);
+	const url =
+		typeof action.url === "string" && action.url.trim().length <= MAX_WEB_SEARCH_URL_LENGTH
+			? action.url.trim()
+			: undefined;
+	let query: string | undefined;
+	if (WEB_SEARCH_QUERY_ACTION_TYPES.has(type)) {
+		query = typeof action.query === "string" && action.query.trim() ? action.query.trim() : undefined;
+		if (!query && Array.isArray(action.queries)) {
+			for (const item of action.queries) {
+				if (typeof item === "string" && item.trim()) {
+					query = item.trim();
+					break;
+				}
+			}
+		}
+	}
+	if (query && query.length > MAX_WEB_SEARCH_QUERY_LENGTH) {
+		query = `${Array.from(query).slice(0, MAX_WEB_SEARCH_QUERY_LENGTH - 3).join("")}...`;
+	}
+	const seen = new Set<string>();
+	const urls: string[] = [];
+	const addUrl = (raw: unknown) => {
+		if (
+			!WEB_SEARCH_QUERY_ACTION_TYPES.has(type) ||
+			typeof raw !== "string" ||
+			urls.length >= MAX_WEB_SEARCH_URLS
+		) {
+			return;
+		}
+		const url = raw.trim();
+		if (url.length > MAX_WEB_SEARCH_URL_LENGTH) return;
+		const scheme = /^(https?:\/\/)/i.exec(url)?.[1];
+		if (!scheme) return;
+		const dedupeKey = scheme.toLowerCase() + url.slice(scheme.length);
+		if (seen.has(dedupeKey)) return;
+		seen.add(dedupeKey);
+		urls.push(url);
+	};
+	for (const key of ["sources", "results", "urls"] as const) {
+		const list = action[key];
+		if (!Array.isArray(list)) continue;
+		for (const item of list) {
+			if (typeof item === "string") addUrl(item);
+			else if (isRecord(item)) addUrl(item.url);
+		}
+	}
+	addUrl(action.url);
+	if (!query && !url && urls.length === 0) return remember(undefined);
+	return remember({ type, query, url, urls });
+}
+
+function webSearchPageURL(detail: StepActivity["detail"] | undefined): string | undefined {
+	if (detail?.outputTruncated) return undefined;
+	const action = webSearchActionFromOutput(detail?.output);
+	return action && WEB_SEARCH_PAGE_ACTION_TYPES.has(action.type) ? action.url : undefined;
+}
 
 /**
  * Parse a web search query into a clean domain chip (when `site:` is used) and
@@ -543,10 +669,11 @@ function namedCommandStep(command: string): CommandStep {
 	if (lookup) return { done: "Looked for", live: "Looking for", target: lookup, icon: "search" };
 	const waitLoop = sessionWaitLoop(command);
 	if (waitLoop) return waitLoop;
-	const step = describeKnownCommand(command);
+	const segments = commandSegments(command);
+	const segment = workSegment(segments);
+	const step = segment && describeKnownCommand(command, segments, segment);
 	if (step) return step;
-	const binary = mainSegment(command)?.binary;
-	if (binary) return { done: "Ran", live: "Running", target: binary, icon: "run" };
+	if (segment?.binary) return fallbackStep(segment.binary);
 	return shellSetupStep(command) ?? GENERIC_STEP;
 }
 
@@ -579,6 +706,42 @@ export function aoKillShownBy(activity: StepActivity): string | undefined {
 	const step = activityCommandStep(activity);
 	if (step.done !== "Terminated" || !step.target) return undefined;
 	return aoKilledSessions(ranCommand(activity.detail) ?? activity.summary).includes(step.target) ? step.target : undefined;
+}
+
+const CLAIMED_PR = "Claimed PR";
+
+/** `session` is the session the call claims for, when it names one outright rather than by a variable. */
+export type ClaimedPullRequest = { number: string; repo?: string; session?: string };
+
+/**
+ * The pull request a claim call's row names ("Claimed PR #12"), when that claim is the only
+ * one the call makes. With several, the call's outcome does not say how each one ended.
+ */
+export function aoClaimShownBy(activity: StepActivity): ClaimedPullRequest | undefined {
+	const step = activityCommandStep(activity);
+	if (step.done !== CLAIMED_PR || !step.target) return undefined;
+	const claims = everyStage(ranCommand(activity.detail) ?? activity.summary).flatMap((segment) => claimedBy(segment, 0));
+	return claims.length === 1 && `#${claims[0]!.number}` === step.target ? claims[0] : undefined;
+}
+
+/** The host and repository of a pull request URL, to tell `o/app#12` from `o/lib#12`. */
+export function pullRequestRepo(url: string | undefined): string | undefined {
+	return /^[a-z]+:\/\/([^?#\s]+?)(?:\/-)?\/(?:pull|merge_requests)\/\d+/i.exec(url ?? "")?.[1]?.toLowerCase();
+}
+
+function claimedBy(segment: Segment, depth: number): ClaimedPullRequest[] {
+	if (segment.binary === "ao") {
+		// `--help` only asks how the command works, and `--dry-run` only asks whether it may run.
+		const dryRun = segment.args.find((arg) => arg === "--dry-run" || arg.startsWith("--dry-run="));
+		if (segment.args.includes("--help") || segment.args.includes("-h") || (dryRun && dryRun !== "--dry-run=false")) return [];
+		const values = positionals(segment.args, AO_VALUE_FLAGS);
+		const number = values[0] === "session" && values[1] === "claim-pr" ? issueNumber(values.at(-1)) : undefined;
+		const session = values.length > 3 && /^[\w.-]+$/.test(values[2]!) ? values[2] : undefined;
+		return number ? [{ number, repo: pullRequestRepo(values.at(-1)), session }] : [];
+	}
+	if (depth > 1 || !SHELLS.has(segment.binary)) return [];
+	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
+	return inline === undefined ? [] : everyStage(inline).flatMap((inner) => claimedBy(inner, depth + 1));
 }
 
 function killedBy(segment: Segment, depth: number): string[] {
@@ -697,10 +860,7 @@ function shellSetupStep(command: string): CommandStep | undefined {
 
 type Segment = { binary: string; binaryPath: string; args: string[]; writeTarget?: string; append?: boolean };
 
-function describeKnownCommand(command: string): CommandStep | undefined {
-	const segments = commandSegments(command);
-	const segment = workSegment(segments);
-	if (!segment) return undefined;
+function describeKnownCommand(command: string, segments: Segment[], segment: Segment): CommandStep | undefined {
 	// `sed -n 1,80p a.ts && sed -n 1,80p b.ts` reads two files, not one.
 	if (segments.length > 1 && segments.every(isPlainRead)) {
 		return readStep(segments.flatMap((each) => (each.binary === "sed" ? sedFiles(each.args) : readerFiles(each.binary, each.args))));
@@ -1398,12 +1558,14 @@ export function isOrchestratorPlumbing(activity: StepActivity): boolean {
 	if (activity.activityKind !== "command" || !detail?.command) return false;
 	const cached = guideCommandChecks.get(activity);
 	if (cached?.command === detail.command) return cached.hidden;
-	const hidden = isPlumbingCommand(detail.command);
+	const hidden = isPlumbingCommand(unwrapShellCommand(detail.command));
 	guideCommandChecks.set(activity, { command: detail.command, hidden });
 	return hidden;
 }
 
 function isPlumbingCommand(command: string): boolean {
+	// Nearly every command names no guide and asks for no help, even unquoted, so most are never parsed.
+	if (!/using-ao|help|-h/.test(command.replace(/["'\\\r\n]/g, ""))) return false;
 	// Every stage counts, piped ones too: `cat SKILL.md | cat > copy.md` writes a file.
 	let stages = 0;
 	for (const line of logicalLines(command)) {
@@ -1495,8 +1657,8 @@ function aoStep(args: string[]): CommandStep {
 			return { done: "Checked code reviews", live: "Checking code reviews", icon: "pr" };
 		case "session":
 			if (action === "claim-pr") {
-				const number = issueNumber(values[2]);
-				return { done: "Took over PR", live: "Taking over PR", target: number ? `#${number}` : undefined, icon: "pr" };
+				const number = issueNumber(values.at(-1));
+				return { done: CLAIMED_PR, live: "Claiming PR", target: number ? `#${number}` : undefined, icon: "pr" };
 			}
 			if (action === "ls" || action === "list") return { done: "Listed sessions", live: "Listing sessions", icon: "list" };
 			if (action === "kill") return { done: "Terminated", live: "Terminating", target: values[2], icon: "tool" };
@@ -1747,7 +1909,7 @@ function fallbackStep(binary: string): CommandStep {
  */
 export function commandIntent(command: string): { program?: string; writes: boolean } {
 	if (conditionalFileLookup(command)) return { program: "find", writes: false };
-	const segment = mainSegment(command);
+	const segment = mainSegment(unwrapShellCommand(command));
 	if (!segment) return { writes: false };
 	const writes = segment.writeTarget ? WRITERS.has(segment.binary) : segment.binary === "sed" && sedInPlace(segment.args);
 	return { program: segment.binary, writes };
@@ -1771,6 +1933,7 @@ function conditionalFileLookup(command: string): string | undefined {
 
 /** A `while`/`until` polling loop that only checks an Orchestrator session and sleeps. */
 function sessionWaitLoop(command: string): CommandStep | undefined {
+	if (!/while|until/.test(command)) return undefined;
 	const { hasLoop, segments } = inspectPollLoop(command);
 	if (!hasLoop) return undefined;
 
@@ -2222,7 +2385,7 @@ function stripGitGlobals(args: string[]): string[] {
 
 function issueNumber(value: string | undefined): string | undefined {
 	if (!value) return undefined;
-	return /^#?(\d+)$/.exec(value)?.[1] ?? /\/(?:pull|issues)\/(\d+)/.exec(value)?.[1];
+	return /^#?(\d+)$/.exec(value)?.[1] ?? /\/(?:pull|issues|merge_requests)\/(\d+)/.exec(value)?.[1];
 }
 
 function looksLikeFile(value: string): boolean {
@@ -2358,7 +2521,7 @@ const SEARCH_VALUE_FLAGS = new Set([
 	"-M", "--max-columns", "-j", "--threads", "--max-depth", "-d", "--include", "--exclude",
 	"--exclude-dir", "--type-add", "--sort", "--sortr",
 ]);
-const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
+const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "-p", "--orchestrator", "--host", "--org", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const POLL_FILTER_PROGRAMS = new Set(["echo", "printf", "date", "grep", "egrep", "fgrep", "rg", "jq", "awk", "cut", "tr", "head", "tail", "wc"]);
 const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli", "mongosh"]);

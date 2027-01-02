@@ -233,6 +233,7 @@ func (h *host) run(ctx context.Context) error {
 	// runAcceptLoop accepts connections until the listener closes. A listener
 	// close is normal (shutdown or external) and is treated as success.
 	h.runAcceptLoop()
+	h.shutdown()
 	return nil
 }
 
@@ -716,7 +717,10 @@ func (h *host) handleClientMsg(conn net.Conn, msgType byte, payload []byte) {
 		if exited {
 			codePtr = &code
 		}
-		h.sendTo(conn, statusFrame(alive, pid, codePtr))
+		h.mu.Lock()
+		cols, rows := h.curCols, h.curRows
+		h.mu.Unlock()
+		h.sendTo(conn, sizedStatusFrame(alive, pid, codePtr, cols, rows))
 
 	case MsgWatchForegroundReq:
 		// The watcher gets the current state at once, then each change.
@@ -754,9 +758,13 @@ var replayEndFrame, _ = EncodeMessage(MsgReplayEnd, nil)
 
 // statusFrame builds a MsgStatusRes frame.
 func statusFrame(alive bool, pid int, exitCode *int) []byte {
+	return sizedStatusFrame(alive, pid, exitCode, 0, 0)
+}
+
+func sizedStatusFrame(alive bool, pid int, exitCode *int, cols, rows int) []byte {
 	sp := StatusPayload{
 		Alive: alive, PID: pid, ExitCode: exitCode,
-		ProtocolVersion: conPTYHostProtocolVersion,
+		ProtocolVersion: conPTYHostProtocolVersion, Cols: cols, Rows: rows,
 	}
 	b, _ := json.Marshal(sp)
 	frame, _ := EncodeMessage(MsgStatusRes, b) // b is small JSON, never overflows uint32

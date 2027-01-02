@@ -203,13 +203,22 @@ func TestClaudeLimitsReportsUnavailableUsageAsError(t *testing.T) {
 		t.Skip("shell stub")
 	}
 	bin := filepath.Join(t.TempDir(), "claude")
-	reply := `{"type":"control_response","response":{"subtype":"success","request_id":"ao-usage","response":{"rate_limits_available":true,"rate_limits":null}}}`
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nread -r _\necho '"+reply+"'\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	c := &Claude{Binary: func(context.Context) (string, error) { return bin, nil }}
-	if _, err := c.Limits(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "could not fetch") {
-		t.Fatalf("Limits error = %v, want could not fetch", err)
+	for _, tc := range []struct {
+		body      string
+		wantError bool
+	}{
+		{`{"rate_limits_available":true,"rate_limits":null}`, true},
+		{`{"error":"unavailable"}`, true},
+		{`{"rate_limits_available":false}`, false},
+	} {
+		reply := `{"type":"control_response","response":{"subtype":"success","request_id":"ao-usage","response":` + tc.body + `}}`
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\nread -r _\necho '"+reply+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Limits(t.Context(), ""); (err != nil) != tc.wantError || (err != nil && !strings.Contains(err.Error(), "could not fetch")) {
+			t.Errorf("%s: Limits error = %v, want error %v", tc.body, err, tc.wantError)
+		}
 	}
 }
 

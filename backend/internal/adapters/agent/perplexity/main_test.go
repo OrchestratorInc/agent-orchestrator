@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const fakeDirEnv = "AO_FAKE_PERPLEXITY_DIR"
@@ -39,6 +40,25 @@ func runFakePerplexity(dir string, args []string) int {
 			return 3
 		}
 		fmt.Println(`{"signed_in":true,"email":"dev@example.test","capabilities":{"plan":{"tier":"pro"}}}`)
+	case strings.HasPrefix(call, "computer usage "):
+		if _, err := os.Stat(filepath.Join(dir, "usage-fails")); err == nil {
+			return 1
+		}
+		if hung, err := os.ReadFile(filepath.Join(dir, "usage-hangs")); err == nil && strings.HasPrefix(call, string(hung)) { //nolint:gosec // test-only path
+			time.Sleep(time.Minute)
+		}
+		if call == "computer usage --json" {
+			fmt.Println(`{"balance":{"kind":"seat","seat_used":1.0,"seat_total":5.0,"pool_used":0.0,"pool_depleted":false,"pool_cap":null},"included":null}`)
+			return 0
+		}
+		if os.Getenv("LC_ALL") != "en_US.UTF-8" {
+			fmt.Println("Dieser Platz: 1,00 Credit von insgesamt 5,00 Credits verbraucht")
+			return 0
+		}
+		fmt.Println("This seat: 1.00 credit used of 5.00 credits\n- Organization pool: 0.00 credits used\n- Usage and billing: https://www.perplexity.ai/account/usage")
+	case call == "device status --json":
+		state, _ := os.ReadFile(filepath.Join(dir, "device-state")) //nolint:gosec // test-only path
+		fmt.Print(string(state))
 	case len(args) > 3 && args[1] == "session":
 		if args[3] != string(known) {
 			fmt.Printf(`{"error":"session %s: this account has no such session","code":"invalid_arguments"}`+"\n", args[3])

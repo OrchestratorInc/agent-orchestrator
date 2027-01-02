@@ -73,23 +73,23 @@ describe("Side chat tab", () => {
 		expect(result.current.showTab).toBe(true);
 	});
 
-	it("returns to Summary when a creation fails and no side chat exists", () => {
+	it("drops the tab, not the choice, when a creation fails and no side chat exists", () => {
 		const { result } = renderHook(() => useSideChatTab(key, true));
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
 		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
 		act(() => result.current.onSideChatsChange({ present: false, creating: true }));
 		expect(view()).toBe("sideChat");
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
-		expect(view()).toBe("summary");
+		expect(view()).toBe("sideChat");
 		expect(result.current.showTab).toBe(false);
 	});
 
-	it("returns to Summary when the last side chat closes", () => {
+	it("drops the tab, not the choice, when the last side chat closes", () => {
 		const { result } = renderHook(() => useSideChatTab(key, true));
 		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
 		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
-		expect(view()).toBe("summary");
+		expect(view()).toBe("sideChat");
 		expect(result.current.showTab).toBe(false);
 	});
 
@@ -100,7 +100,7 @@ describe("Side chat tab", () => {
 		// A shared session's role turns to viewer.
 		act(() => result.current.onSideChatsChange({ present: false, creating: false, unavailable: true }));
 		expect(result.current.showTab).toBe(false);
-		expect(view()).toBe("summary");
+		expect(view()).toBe("sideChat");
 		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
 		expect(result.current.showTab).toBe(true);
 	});

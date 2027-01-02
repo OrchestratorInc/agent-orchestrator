@@ -132,3 +132,11 @@ describe("how a step ended", () => {
 		expect(stepOutcome(step("command", "failed", { command: "grep x", exitCode: 1 }), true)).toEqual({ tone: "exit", text: "exit 1" });
 	});
 });
+
+it("keeps an unknown Cloud outcome distinct from success, failure and a stop", () => {
+	for (const kind of ["command", "file_change", "mcp_tool"] as const) {
+		const activity = step(kind, "recovered", { command: "rm build", files: [{ path: "build", status: "deleted", additions: 0, deletions: 1 }] });
+		expect(stepOutcome(activity, false)).toEqual({ tone: "stopped", text: "outcome unknown" });
+		expect(stepTense(activity)).toBe("live");
+	}
+});

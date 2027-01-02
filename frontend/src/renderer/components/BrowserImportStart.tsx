@@ -11,6 +11,7 @@ import firefoxLogo from "../assets/browsers/firefox.svg";
 import safariLogo from "../assets/browsers/safari.svg";
 import vivaldiLogo from "../assets/browsers/vivaldi.svg";
 import zenLogo from "../assets/browsers/zen.svg";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { BrowserImportDialog } from "./settings/BrowserImportDialog";
 import { Button } from "./ui/button";
 
@@ -86,7 +87,7 @@ export function BrowserImportStart({
 	fallback: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const [dismissed, setDismissed] = useState(readDismissed);
+	const [dismissed, setDismissed] = useState(() => skipIntroScreens || readDismissed());
 	const [status, setStatus] = useState<Status>(() => initialStatus(profileId, dismissed));
 	const [dialogSourceId, setDialogSourceId] = useState<string | null>(null);
 	const [recheck, setRecheck] = useState(0);

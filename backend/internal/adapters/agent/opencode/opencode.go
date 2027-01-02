@@ -89,7 +89,7 @@ var _ ports.SemanticMessageAcceptanceSignaler = (*Plugin)(nil)
 func (p *Plugin) Manifest() adapters.Manifest {
 	return adapters.Manifest{
 		ID:          adapterID,
-		Name:        "opencode",
+		Name:        "OpenCode",
 		Description: "Run opencode worker sessions.",
 		Version:     "0.0.1",
 		Capabilities: []adapters.Capability{

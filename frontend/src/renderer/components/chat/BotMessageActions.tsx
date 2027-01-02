@@ -1,3 +1,4 @@
+import { REACTION_PREFIX } from "../../../../../packages/shared/chat/reaction";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Smile, Undo2, X } from "@/components/app-icons";
@@ -68,6 +69,9 @@ export const BotReactions = createContext<{
 	remove: (id: string) => void;
 } | undefined>(undefined);
 
+/** The reactions that joined running work, which the transcript leaves out but what a wake shows depends on. */
+export const JoinedReactions = createContext<readonly ConversationItem[]>([]);
+
 export function readRemovedReactions(storageKey: string): Set<string> {
 	try {
 		const ids: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
@@ -78,7 +82,7 @@ export function readRemovedReactions(storageKey: string): Set<string> {
 	return new Set();
 }
 
-export const REACTION_PREFIX = "bot-reaction:";
+export { REACTION_PREFIX };
 
 export function reactionKey(messageId: string, revision: number, start: number) {
 	return JSON.stringify([messageId, revision, start]);
@@ -89,9 +93,11 @@ export function botReactionOf(item: ConversationItem) {
 		const ref = item.detail.content?.find(block => block.excerpt?.reference?.id?.startsWith(REACTION_PREFIX))?.excerpt?.reference;
 		if (ref?.id) return { id: ref.id, text: item.detail.text ?? item.summary, messageId: ref.messageId, revision: ref.revision, start: ref.snapshot?.sourceRange?.start };
 	}
-	if (item.kind !== "message" || item.role !== "user") return undefined;
-	const ref = item.content?.find(block => block.type === "excerpt" && block.annotationId?.startsWith(REACTION_PREFIX));
-	if (ref?.annotationId) return { id: ref.annotationId, text: item.text, messageId: ref.sourceMessageId, revision: ref.sourceRevision, start: ref.snapshot?.sourceRange?.start };
+	const sent = item.kind === "message"
+		? item.role === "user" ? item : undefined
+		: item.detail?.event === "steer" ? { content: item.detail.content, text: item.detail.text ?? item.summary } : undefined;
+	const ref = sent?.content?.find(block => block.type === "excerpt" && block.annotationId?.startsWith(REACTION_PREFIX));
+	if (sent && ref?.annotationId) return { id: ref.annotationId, text: sent.text, messageId: ref.sourceMessageId, revision: ref.sourceRevision, start: ref.snapshot?.sourceRange?.start };
 	return undefined;
 }
 
@@ -105,9 +111,11 @@ export function botTranscript(source: ConversationSnapshot, echoes: Conversation
 		}
 	}
 
+	const joinedReactions: ConversationItem[] = [];
 	const items = source.items.filter(item => {
 		const reaction = botReactionOf(item);
 		if (!reaction) return true;
+		if (item.kind === "activity") joinedReactions.push(item);
 		recordReaction(reaction.id, reaction.text, reaction.messageId, reaction.revision, reaction.start);
 		return carriesReports(item);
 	});
@@ -121,6 +129,7 @@ export function botTranscript(source: ConversationSnapshot, echoes: Conversation
 		snapshot: items.length === source.items.length ? source : { ...source, items },
 		localEchos: localEchos?.length === echoes?.length ? echoes : localEchos,
 		reactionEntries: Array.from(reactions),
+		joinedReactions,
 	};
 }
 
@@ -132,17 +141,20 @@ export function BotReactionMarker({ message, start }: Pick<BotMessageTarget, "me
 	const label = t("chat.removeReaction", { emoji: reaction.emoji });
 	return (
 		<span className="chat-bot-reaction" data-bot-reaction="" contentEditable={false}>
-			<Button
-				key={reaction.id}
-				type="button"
-				variant="quiet"
-				size="icon-sm"
-				aria-label={label}
-				title={label}
-				onClick={() => reactions.remove(reaction.id)}
-			>
-				{reaction.emoji}
-			</Button>
+			<Tooltip key={reaction.id}>
+				<TooltipTrigger asChild>
+					<Button
+						type="button"
+						variant="quiet"
+						size="icon-sm"
+						aria-label={label}
+						onClick={() => reactions.remove(reaction.id)}
+					>
+						{reaction.emoji}
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{label}</TooltipContent>
+			</Tooltip>
 		</span>
 	);
 }
@@ -175,7 +187,7 @@ export function BotMessageActions(target: BotMessageTarget) {
 			) : null}
 			<Tooltip>
 				<TooltipTrigger asChild>
-					<Button type="button" variant="quiet" size="icon-sm" aria-label={t("chat.botReply")} onClick={() => action(target)}>
+					<Button type="button" variant="quiet" size="icon-sm" aria-label={t("chat.botReply")} onClick={() => action(target)} data-swipe-reply-action="">
 						<Undo2 aria-hidden="true" className="size-icon-md" />
 					</Button>
 				</TooltipTrigger>

@@ -9,6 +9,9 @@ import type { ExternalLinkComponent } from "./external-link";
 import {
 	CircleDotIcon,
 	GitBranchIcon,
+	GitMergeIcon,
+	GitPullRequestClosedIcon,
+	GitPullRequestDraftIcon,
 	GitPullRequestIcon,
 	LoaderCircleIcon,
 	MessageSquareIcon,
@@ -300,7 +303,7 @@ export function SessionCardView({
 	const statusClassName =
 		session.displayStatus === "Closed without merge"
 			? "text-status-exited"
-			: session.displayStatus === "Merged"
+			: (session.displayStatus ? session.displayStatus === "Merged" : !statusPresentation && session.status === "merged")
 				? "text-status-merged"
 				// The daemon's phrase decides; `status` only speaks for a daemon too old
 				// to send one (a PR stacked on another session's PR can still read
@@ -462,7 +465,7 @@ export function SessionCardView({
 			{interactive && onOpen ? (
 				<button
 					aria-label={session.title}
-					className="pointer-events-none absolute inset-0 outline-none"
+					className="pointer-events-none absolute inset-0 rounded-[inherit] outline-none"
 					type="button"
 				/>
 			) : null}
@@ -654,9 +657,16 @@ function BoardPullRequestGroup({
 	);
 }
 
+const lifecycleIcon = {
+	open: GitPullRequestIcon,
+	draft: GitPullRequestDraftIcon,
+	merged: GitMergeIcon,
+	closed: GitPullRequestClosedIcon,
+} satisfies Record<BoardPullRequestState, typeof GitPullRequestIcon>;
+
 function PullRequestLifecycleIcon({ state }: { state: BoardPullRequestState }) {
-	const className = cn("size-icon-sm shrink-0", lifecycleClassName(state));
-	return <GitPullRequestIcon aria-hidden="true" className={className} />;
+	const Icon = lifecycleIcon[state];
+	return <Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", lifecycleClassName(state))} />;
 }
 
 export const BOARD_MERGED_PR_LIMIT = 3;

@@ -21,7 +21,7 @@
 //  - Text and state colours are pushed until they clear contrast on the base
 //    they render on. The palettes are only checked against their own canvas,
 //    and the darker grouped-list base can take a muted grey below the floor.
-import { colorDistance, contrastRatio, mixColor, withAlpha } from "../../shared/theme/color";
+import { colorDistance, contrastRatio, ensureContrast, mixColor, overlay, withAlpha } from "../../shared/theme/color";
 import type { ThemePalette } from "../../shared/theme/palettes";
 import type { ColorScheme, TerminalTheme, Theme } from "./theme";
 
@@ -51,20 +51,6 @@ export function chooseHighlight(accent: string, attentionStates: string[], text:
 	return attentionStates.some((state) => colorDistance(accent, state) < HIGHLIGHT_STATE_DISTANCE) ? text : accent;
 }
 
-/**
- * `color`, moved toward `toward` in small steps until it clears `min` against
- * `bg`. Colours that already pass come back unchanged, so a theme's canonical
- * values survive wherever they work.
- */
-export function ensureContrast(color: string, bg: string, min: number, toward: string): string {
-	if (contrastRatio(color, bg) >= min) return color;
-	for (let amount = 0.05; amount < 1; amount += 0.05) {
-		const next = mixColor(color, toward, amount);
-		if (contrastRatio(next, bg) >= min) return next;
-	}
-	return toward;
-}
-
 export function deriveMobileTheme(p: ThemePalette, scheme: ColorScheme, fontMono: string): Theme {
 	const dark = scheme === "dark";
 	// The extreme a colour moves toward when it needs more contrast: lighter on
@@ -83,7 +69,8 @@ export function deriveMobileTheme(p: ThemePalette, scheme: ColorScheme, fontMono
 	const amber = readable(p.yellow);
 	const red = readable(p.red);
 	const green = readable(p.green);
-	const purple = readable(p.purple);
+	// Merged is also a label on cards and on its own tinted pill.
+	const purple = ensureContrast(p.purple, (color) => [bgBase, bgElevated, overlay(tint(color), bgBase)], TEXT_CONTRAST, extreme);
 	const highlight = chooseHighlight(readable(p.accent), [orange, amber, red, green], p.text);
 
 	return {

@@ -8,6 +8,8 @@ export type ConnectedHostView = {
 	label: string;
 	url: string;
 	base: string;
+	/** The last check went unanswered, though the live connection still carried traffic. */
+	missedCheck?: true;
 };
 
 type StartProxy = (entry: RemoteEntry, onHeard: () => void) => Promise<ActiveProxy>;
@@ -44,7 +46,7 @@ export class RemoteRegistry {
 			const existing = this.connected(entry);
 			if (existing) {
 				this.live.get(entry.url)!.heard.at = Date.now();
-				return existing;
+				return Object.assign(existing, { label: entry.label });
 			}
 			for (const [url, connected] of this.live) {
 				if (url !== entry.url && connected.view.hostId !== entry.hostId) continue;
@@ -62,6 +64,11 @@ export class RemoteRegistry {
 	/** The connected host's API base on its loopback proxy, or undefined while it is not connected. */
 	apiBase(hostId: string): string | undefined {
 		return [...this.live.values()].find(({ view }) => view.hostId === hostId)?.view.base;
+	}
+
+	/** Every connected host's API base on its loopback proxy. */
+	apiBases(): string[] {
+		return [...this.live.values()].map(({ view }) => view.base);
 	}
 
 	previewUrl(hostId: string, sessionId: string, sourceUrl: string): string {

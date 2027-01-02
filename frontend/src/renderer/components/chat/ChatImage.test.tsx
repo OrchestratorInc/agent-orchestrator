@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { aoBridge } from "../../lib/bridge";
 import { useUiStore } from "../../stores/ui-store";
@@ -8,8 +8,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChatImage } from "./ChatImage";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
-const cloudCp = vi.hoisted(() => ({ getWorkspaceReviewRevision: vi.fn() }));
-vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudCp, ready: true, baseUrl: "https://cloud.test" }) }));
+const readRevision = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ ready: true, baseUrl: "https://cloud.test" }) }));
+vi.mock("../../lib/host-clients", async (original) => ({ ...await original<typeof import("../../lib/host-clients")>(), clientForSessionHost: (hostId?: string) => ({ GET: (route: string, init: { params: unknown }) => readRevision(hostId, route, init.params) }) }));
 import { chatImageSaveName } from "./chat-image-actions";
 import { MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
 
@@ -39,6 +40,22 @@ describe("ChatImage copy and save", () => {
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy image", "Save image"]);
 	});
 
+	it("copies the opened remote image through the proxy from the menu and keyboard", async () => {
+		const remote = "http://host.localhost:4000/shot.png";
+		const fetchImage = vi.spyOn(globalThis, "fetch").mockImplementation(async () => pngResponse());
+		const write = vi.spyOn(aoBridge.clipboard, "writeImage").mockResolvedValue(undefined);
+		render(<ChatImage src={remote} alt="Shot" />);
+		fireEvent.click(screen.getByRole("button", { name: "Open image: Shot" }));
+		const dialog = screen.getByRole("dialog");
+		fireEvent.contextMenu(within(dialog).getByRole("img", { name: "Shot" }));
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy image", "Save image"]);
+		await userEvent.click(screen.getByRole("menuitem", { name: "Copy image" }));
+		await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(png));
+		expect(String(fetchImage.mock.calls[0]?.[0])).toBe(remote);
+		fireEvent.keyDown(dialog, { key: "c", metaKey: true });
+		await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+	});
+
 	it("copies a loopback image fetched by the renderer, not the main process", async () => {
 		const user = userEvent.setup();
 		const fetchImage = vi.spyOn(globalThis, "fetch").mockResolvedValue(pngResponse());
@@ -52,7 +69,7 @@ describe("ChatImage copy and save", () => {
 		await waitFor(() => expect(writeImage).toHaveBeenCalledExactlyOnceWith(png));
 		expect(String(fetchImage.mock.calls[0]?.[0])).toBe(url);
 		expect(mainFetch).not.toHaveBeenCalled();
-		expect(toast).not.toHaveBeenCalled();
+		expect(toast).toHaveBeenCalledWith("Copied to clipboard");
 	});
 
 	it.each([
@@ -166,7 +183,7 @@ describe("ChatImage source fallback", () => {
 
 describe("ChatImage in a Cloud chat", () => {
 	it("draws an image the agent named by its workspace path, read through the control plane", async () => {
-		cloudCp.getWorkspaceReviewRevision.mockResolvedValue({ exists: true, encoding: "base64", mediaType: "image/png", content: "iVBORw==" });
+		readRevision.mockResolvedValue({ data: { exists: true, encoding: "base64", mediaType: "image/png", content: "iVBORw==" } });
 		render(
 			<QueryClientProvider client={new QueryClient()}>
 				<ChatImageSourceProvider sessionId="cloud-1" cloud={{ orgId: "org-1" } as never}>
@@ -175,7 +192,7 @@ describe("ChatImage in a Cloud chat", () => {
 			</QueryClientProvider>,
 		);
 		await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", "data:image/png;base64,iVBORw=="));
-		expect(cloudCp.getWorkspaceReviewRevision).toHaveBeenCalledWith("org-1", "cloud-1", { path: "docs/shot.png", scope: "combined", side: "after" });
+		expect(readRevision).toHaveBeenCalledWith("cloud:org-1", "/api/v1/sessions/{sessionId}/workspace/file/revision", { path: { sessionId: "cloud-1" }, query: expect.objectContaining({ path: "docs/shot.png", scope: "combined", side: "after" }) });
 	});
 
 	it("leaves a web image in a Cloud chat as it is", () => {

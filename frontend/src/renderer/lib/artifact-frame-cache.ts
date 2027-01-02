@@ -1,3 +1,4 @@
+import { invalidatePaints } from "./chat-artifact-paints";
 import { aoBridge } from "./bridge";
 
 type AtomicMoveElement = Element & {
@@ -233,7 +234,8 @@ export function invalidateArtifactFrameByName(name: string): void {
 	}
 }
 
-function invalidateMatching(predicate: (entry: FrameEntry) => boolean): void {
+function invalidateMatching(predicate: (entry: Pick<FrameEntry, "owner">) => boolean): void {
+	invalidatePaints((owner) => predicate({ owner }));
 	for (const entry of [...entries.values()]) {
 		if (predicate(entry)) invalidateArtifactFrame(entry.key);
 	}
@@ -338,6 +340,7 @@ export function acquireArtifactFrame(slot: Element, spec: ArtifactFrameSpec): Ac
 }
 
 export function clearArtifactFrameCache(): void {
+	invalidatePaints(() => true);
 	pendingMoves.clear();
 	for (const entry of [...entries.values()]) {
 		dropEntry(entry);

@@ -1,8 +1,9 @@
-import { render as rtlRender, screen, within } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isMacPlatform } from "../../lib/platform";
 import { ActivityRow, TurnChangedFiles, TurnResults } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ActivityRun } from "./ActivityRun";
@@ -765,13 +766,29 @@ describe("TurnResults", () => {
 	it("shows a created artifact as a card instead of a changed file", async () => {
 		const { onOpenArtifact, onOpenFile } = renderResults();
 		expect(screen.getByText("1 Artifact")).toBeInTheDocument();
-		expect(screen.getByText("Created")).toBeInTheDocument();
+		expect(screen.getByText("Document · Created")).toBeInTheDocument();
 		expect(screen.getByText("1 File Changed")).toBeInTheDocument();
 		expectCardPath("src/a.ts");
-		await userEvent.click(screen.getByRole("button", { name: "Open guide.md, created in this turn" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open Guide, created in this turn" }));
 		// By artifact path, never through the workspace-file opener.
 		expect(onOpenArtifact).toHaveBeenCalledWith({ path: "guide.md" });
 		expect(onOpenFile).not.toHaveBeenCalled();
+	});
+
+	it("asks for full screen on the platform's modifier with a click or Enter, and never on the other one", () => {
+		const { onOpenArtifact } = renderResults();
+		const card = screen.getByRole("button", { name: "Open Guide, created in this turn" });
+		const [primary, other] = isMacPlatform() ? [{ metaKey: true }, { ctrlKey: true }] : [{ ctrlKey: true }, { metaKey: true }];
+		fireEvent.click(card, primary);
+		expect(onOpenArtifact).toHaveBeenLastCalledWith({ fullscreen: true, path: "guide.md" });
+		fireEvent.click(card, other);
+		expect(onOpenArtifact).toHaveBeenLastCalledWith({ path: "guide.md" });
+		onOpenArtifact.mockClear();
+		expect(fireEvent.keyDown(card, { key: "Enter", ...primary })).toBe(false);
+		expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith({ fullscreen: true, path: "guide.md" });
+		fireEvent.keyDown(card, { key: "Enter", ...other });
+		fireEvent.keyDown(card, { key: "Enter" });
+		expect(onOpenArtifact).toHaveBeenCalledOnce();
 	});
 
 	it("shows cards for artifacts a shell command wrote, with no turn diff", () => {
@@ -783,8 +800,8 @@ describe("TurnResults", () => {
 			</QueryClientProvider>,
 		);
 		expect(screen.getByText("1 Artifact")).toBeInTheDocument();
-		expect(screen.getByText("guide.md")).toBeInTheDocument();
-		expect(screen.getByText("Created")).toBeInTheDocument();
+		expect(screen.getByText("Guide")).toBeInTheDocument();
+		expect(screen.getByText("Document · Created")).toBeInTheDocument();
 		expect(screen.queryByText(/Files? Changed/)).not.toBeInTheDocument();
 	});
 
@@ -796,7 +813,7 @@ describe("TurnResults", () => {
 				</ChatImageSourceProvider>
 			</QueryClientProvider>,
 		);
-		expect(screen.getByText("guide.md")).toBeInTheDocument();
+		expect(screen.getByText("Guide")).toBeInTheDocument();
 		expect(screen.queryByText(/Files? Changed/)).not.toBeInTheDocument();
 	});
 });

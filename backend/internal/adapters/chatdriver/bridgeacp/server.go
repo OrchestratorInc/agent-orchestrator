@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,10 +18,12 @@ import (
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/bridgestate"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // ServeConfig starts one bridge process.
@@ -105,16 +108,21 @@ type sessionState struct {
 	ID       string `json:"id"`
 	Cwd      string `json:"cwd"`
 	NativeID string `json:"nativeId,omitempty"`
+	StateDir string `json:"-"`
 	// NativeModel is the model the provider session was started with.
 	NativeModel string `json:"nativeModel,omitempty"`
 	// NativeEffort is the reasoning effort the provider session was started with.
-	NativeEffort string          `json:"nativeEffort,omitempty"`
+	NativeEffort string `json:"nativeEffort,omitempty"`
+	// NativeDevice is this computer's device id when the provider session was last seen on a working device.
+	NativeDevice string          `json:"nativeDevice,omitempty"`
 	Transcript   []transcriptRow `json:"transcript,omitempty"`
 }
 
 type transcriptRow struct {
 	Role string `json:"role"` // "user" or "agent"
 	Text string `json:"text"`
+	// ID is the provider's row identity; rows the bridge wrote have none.
+	ID string `json:"id,omitempty"`
 }
 
 func newAgent(cfg ServeConfig) *agent {
@@ -236,7 +244,11 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 	s := a.sessions[params.SessionId]
 	if s == nil {
 		// A reload of a session this process already serves keeps its object, so a running turn's save is not overwritten.
-		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode, model: firstNonEmpty(a.cfg.Model, state.NativeModel), effort: state.NativeEffort, models: models}
+		model := firstNonEmpty(a.cfg.Model, state.NativeModel)
+		if a.cfg.Recipe.Harness == domain.HarnessPerplexity && state.NativeID != "" {
+			model = state.NativeModel
+		}
+		s = &session{state: state, cwd: cwd, mode: a.cfg.Mode, model: model, effort: state.NativeEffort, models: models}
 		a.sessions[params.SessionId] = s
 	}
 	a.mu.Unlock()
@@ -245,10 +257,13 @@ func (a *agent) LoadSession(ctx context.Context, params acpsdk.LoadSessionReques
 	mode := s.mode
 	options := s.configOptions()
 	s.mu.Unlock()
-	for _, row := range state.Transcript {
+	for i, row := range state.Transcript {
 		update := acpsdk.UpdateAgentMessageText(row.Text)
 		if row.Role == "user" {
 			update = acpsdk.UpdateUserMessageText(row.Text)
+		} else if i > 0 && state.Transcript[i-1].Role != "user" {
+			// The history reader joins replies without an ID. A turn's first reply stays unnamed, so replies already in Chat keep their ID.
+			update.AgentMessageChunk.MessageId = ptr("reply-" + strconv.Itoa(i))
 		}
 		if err := a.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: update}); err != nil {
 			return acpsdk.LoadSessionResponse{}, err
@@ -391,7 +406,23 @@ func (s *session) turnEffort() string {
 	case len(info.Efforts) == 0:
 		return ""
 	}
+	return defaultEffort(info)
+}
+
+func defaultEffort(info ports.AgentModelInfo) string {
+	if len(info.Efforts) == 0 {
+		return ""
+	}
 	return firstNonEmpty(info.DefaultEffort, info.Efforts[0])
+}
+
+// nativeEffort treats a provider session started without an effort as running on its model's default.
+func (s *session) nativeEffort() string {
+	if s.state.NativeEffort != "" {
+		return s.state.NativeEffort
+	}
+	info, _ := s.modelInfo(s.state.NativeModel)
+	return defaultEffort(info)
 }
 
 func (s *session) configOptions() []acpsdk.SessionConfigOption {
@@ -467,12 +498,7 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	settled := make(chan struct{})
 	s.settled = settled
 	s.cancel = cancel
-	turn := Turn{
-		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, NativeEffort: s.state.NativeEffort,
-		Model: s.model, Effort: s.turnEffort(), Mode: s.mode,
-		Cwd: s.cwd, StateDir: a.sessionDir(s.state.ID), Env: environMap(),
-	}
-	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
+	turn := a.newTurn(s, text)
 	s.mu.Unlock()
 	// Serve sets closing before it cancels running turns, so a turn admitted just before shutdown either has its
 	// cancel registered in time for cancelAll or sees closing here.
@@ -491,6 +517,9 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		close(settled)
 	}()
 
+	if a.cfg.Recipe.Device != nil {
+		turn.Device = a.cfg.Recipe.Device(turnCtx, a.cfg.Provider, turn)
+	}
 	sink := &notifySink{ctx: turnCtx, conn: a.conn, sessionID: params.SessionId}
 	var runErr error
 	if a.cfg.Recipe.Live {
@@ -517,6 +546,9 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 	if s.state.NativeID != turn.NativeID {
 		s.state.NativeModel, s.state.NativeEffort = turn.Model, turn.Effort
 	}
+	if turn.Device != "" && (sink.deviceReached || (succeeded && turn.NativeID == "")) {
+		s.state.NativeDevice = turn.Device
+	}
 	saveErr := a.save(s)
 	s.mu.Unlock()
 
@@ -536,6 +568,17 @@ func (a *agent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk
 		return acpsdk.PromptResponse{}, acpsdk.NewInternalError(map[string]any{"error": saveErr.Error()})
 	}
 	return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+}
+
+func (a *agent) newTurn(s *session, text string) Turn {
+	turn := Turn{
+		Prompt: text, NativeID: s.state.NativeID, NativeModel: s.state.NativeModel, NativeEffort: s.nativeEffort(),
+		NativeDevice: s.state.NativeDevice,
+		Model:        s.model, Effort: s.turnEffort(), Mode: s.mode,
+		Cwd: s.cwd, StateDir: a.sessionStateDir(s.state), Env: environMap(),
+	}
+	turn.PromptFile = filepath.Join(turn.StateDir, "prompt.md")
+	return turn
 }
 
 // run executes one provider process and streams its output to sink.
@@ -705,7 +748,18 @@ func (s *session) stop() {
 }
 
 func (a *agent) sessionDir(id string) string {
-	return filepath.Join(a.cfg.StateDir, "sessions", id)
+	dir, ok := bridgestate.SessionDir(a.cfg.StateDir, id)
+	if !ok {
+		return filepath.Join(a.cfg.StateDir, "sessions", "invalid")
+	}
+	return dir
+}
+
+func (a *agent) sessionStateDir(state sessionState) string {
+	if state.StateDir != "" {
+		return state.StateDir
+	}
+	return a.sessionDir(state.ID)
 }
 
 func (a *agent) statePath(id string) string {
@@ -713,7 +767,7 @@ func (a *agent) statePath(id string) string {
 }
 
 func (a *agent) save(s *session) error {
-	dir := a.sessionDir(s.state.ID)
+	dir := a.sessionStateDir(s.state)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return errors.Errorf("create bridge session directory: %w", err)
 	}
@@ -721,11 +775,12 @@ func (a *agent) save(s *session) error {
 	if err != nil {
 		return err
 	}
-	temp := a.statePath(s.state.ID) + ".tmp"
+	path := filepath.Join(dir, "session.json")
+	temp := path + ".tmp"
 	if err := os.WriteFile(temp, data, 0o600); err != nil {
 		return errors.Errorf("write bridge session: %w", err)
 	}
-	return os.Rename(temp, a.statePath(s.state.ID))
+	return os.Rename(temp, path)
 }
 
 func (a *agent) load(id string) (sessionState, error) {
@@ -733,6 +788,10 @@ func (a *agent) load(id string) (sessionState, error) {
 		return sessionState{}, resourceNotFound(id)
 	}
 	data, err := os.ReadFile(a.statePath(id))
+	stateDir := a.sessionDir(id)
+	if os.IsNotExist(err) {
+		data, stateDir, err = a.loadLegacyState(id)
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return sessionState{}, resourceNotFound(id)
@@ -746,7 +805,24 @@ func (a *agent) load(id string) (sessionState, error) {
 	if state.ID != id {
 		return sessionState{}, resourceNotFound(id)
 	}
+	state.StateDir = stateDir
 	return state, nil
+}
+
+func (a *agent) loadLegacyState(id string) ([]byte, string, error) {
+	sessionsDir := filepath.Join(a.cfg.StateDir, "sessions")
+	entries, err := os.ReadDir(sessionsDir)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, entry := range entries {
+		if entry.Name() == id && entry.IsDir() {
+			dir := filepath.Join(sessionsDir, entry.Name())
+			data, err := os.ReadFile(filepath.Join(dir, "session.json"))
+			return data, dir, err
+		}
+	}
+	return nil, "", os.ErrNotExist
 }
 
 // promptText flattens an ACP prompt into the text a headless CLI accepts.
@@ -775,6 +851,9 @@ type notifySink struct {
 	nativeID  string
 	mintedID  string
 	failure   string
+	commands  map[string]bool
+
+	deviceReached bool
 }
 
 func (n *notifySink) send(update acpsdk.SessionUpdate) {
@@ -797,11 +876,25 @@ func (n *notifySink) Thought(text string) {
 }
 
 func (n *notifySink) ToolStarted(id, title string, input any) {
-	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(toolKind(title))}
+	kind := toolKind(title)
+	if args, ok := input.(map[string]any); ok && stringField(args, "command") != "" {
+		kind = acpsdk.ToolKindExecute
+	}
+	if kind == acpsdk.ToolKindExecute {
+		if n.commands == nil {
+			n.commands = map[string]bool{}
+		}
+		n.commands[id] = true
+	}
+	opts := []acpsdk.ToolCallStartOpt{acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress), acpsdk.WithStartKind(kind)}
 	if input != nil {
 		opts = append(opts, acpsdk.WithStartRawInput(input))
 	}
 	n.send(acpsdk.StartToolCall(acpsdk.ToolCallId(id), title, opts...))
+}
+
+func (n *notifySink) ToolRetitled(id, title string) {
+	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateTitle(title)))
 }
 
 func (n *notifySink) ToolFinished(id, output string, failed bool) {
@@ -810,7 +903,10 @@ func (n *notifySink) ToolFinished(id, output string, failed bool) {
 		status = acpsdk.ToolCallStatusFailed
 	}
 	opts := []acpsdk.ToolCallUpdateOpt{acpsdk.WithUpdateStatus(status)}
-	if output != "" {
+	if output != "" && n.commands[id] {
+		// Chat shows a command's output only from rawOutput.
+		opts = append(opts, acpsdk.WithUpdateRawOutput(output))
+	} else if output != "" {
 		opts = append(opts, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))}))
 	}
 	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), opts...))
@@ -821,6 +917,8 @@ func (n *notifySink) NativeSession(id string) {
 		n.nativeID = id
 	}
 }
+
+func (n *notifySink) DeviceReached() { n.deviceReached = true }
 
 func (n *notifySink) Failed(message string) {
 	if n.failure == "" {

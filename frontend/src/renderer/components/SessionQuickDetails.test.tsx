@@ -3,12 +3,13 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
-import { settingsQueryKey } from "../hooks/useSettings";
+import type { NeedsYouItem } from "../hooks/useNeedsYou";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { markCloudTried, resetCloudTried, useCloudTriedStore } from "../lib/cloud-tried";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useUiStore } from "../stores/ui-store";
+import type { SubagentEntry } from "./chat/subagent-team";
 import { resetPRMergeMethods } from "./PRActions";
 import type { WorkspaceSession } from "../types/workspace";
 import {
@@ -78,6 +79,12 @@ const moves = vi.hoisted(() => ({
 }));
 vi.mock("./cloud-suggestions/ContinueInCloudButton", () => ({ useContinueInCloud: () => moves.toCloud }));
 vi.mock("./cloud-suggestions/ContinueHereButton", () => ({ useContinueHere: () => moves.toHere }));
+// Computer moves: each test lists the computers with a project for the session's repository.
+const computerMoves = vi.hoisted(() => ({ targets: [] as { hostId: string; projectId: string; label: string; projectName: string; orchestrator: boolean }[], choose: vi.fn() }));
+vi.mock("../hooks/useMoveSession", () => ({
+	useMoveTargets: (session: unknown) => ({ targets: session ? computerMoves.targets : [] }),
+	useMoveSession: (session: unknown) => (session ? { choose: computerMoves.choose } : undefined),
+}));
 
 function makeSession(overrides: Partial<WorkspaceSession> = {}): WorkspaceSession {
 	return {
@@ -174,6 +181,8 @@ beforeEach(() => {
 	openExternalMock.mockClear();
 	moves.toCloud = { available: false, signingIn: false, busy: false, start: vi.fn() };
 	moves.toHere = { available: false, busy: false, start: vi.fn() };
+	computerMoves.targets = [];
+	computerMoves.choose = vi.fn();
 	writeTextMock.mockClear();
 	postMock.mockReset();
 	getMock.mockReset();
@@ -254,22 +263,56 @@ describe("SessionQuickDetailsPanel", () => {
 			expect(useCloudTriedStore.getState().tried["proj-1"]).toBeUndefined();
 		});
 
-		it("shows no move menu when no move is offered, for an orchestrator, or on a remote host", () => {
+		it("shows no move menu when no move is offered or for an orchestrator", () => {
 			const { unmount } = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
 			unmount();
 
-			moves.toCloud.available = true;
-			const orchestrator = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
+			const remote = renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
-			orchestrator.unmount();
+			remote.unmount();
 
-			renderWithProviders(<SessionQuickDetailsPanel hostId="remote-host-1" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+			computerMoves.targets = [{ hostId: "ao-akl-10", projectId: "proj-9", label: "ao-akl-10", projectName: "agent-orchestrator", orchestrator: false }];
+			// An orchestrator moves only with its whole project.
+			const project = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
 			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+			project.unmount();
+
+			moves.toCloud.available = true;
+			renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator session={makeSession({ kind: "orchestrator" })} subagentsAvailable />);
+			expect(screen.queryByTestId("quick-details-move-row")).not.toBeInTheDocument();
+		});
+
+		it("lists the other computers with the project and moves the session there, from this computer or a remote one", () => {
+			computerMoves.targets = [
+				{ hostId: "ao-akl-10", projectId: "proj-9", label: "ao-akl-10", projectName: "agent-orchestrator", orchestrator: false },
+				{ hostId: "ao-akl-10", projectId: "proj-10", label: "ao-akl-10", projectName: "agent-orchestrator copy", orchestrator: false },
+			];
+			const local = renderWithProviders(<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+			const row = screen.getByTestId("quick-details-move-row");
+			expect(within(row).getByText("This computer")).toBeInTheDocument();
+			expect(row.querySelector("[data-cloud-invite-badge]")).toBeNull();
+			fireEvent.pointerDown(row, { button: 0, ctrlKey: false });
+			expect(screen.queryByTestId("quick-details-move-cloud")).not.toBeInTheDocument();
+			expect(screen.getAllByTestId("quick-details-move-host-ao-akl-10")).toHaveLength(1);
+			fireEvent.click(screen.getByTestId("quick-details-move-host-ao-akl-10"));
+			expect(computerMoves.choose).toHaveBeenCalledWith(expect.objectContaining({ hostId: "ao-akl-10", projectId: "proj-9" }));
+			expect(useUiStore.getState().moveSessionTarget).toBeNull();
+			local.unmount();
+
+			computerMoves.choose = vi.fn();
+			computerMoves.targets = [{ hostId: "local", projectId: "proj-1", label: "This computer", projectName: "agent-orchestrator", orchestrator: false }];
+			renderWithProviders(<SessionQuickDetailsPanel hostId="ao-akl-10" onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable />);
+			const remoteRow = screen.getByTestId("quick-details-move-row");
+			expect(within(remoteRow).getByText("ao-akl-10")).toBeInTheDocument();
+			fireEvent.pointerDown(remoteRow, { button: 0, ctrlKey: false });
+			expect(screen.getByTestId("quick-details-move-host-ao-akl-10")).toHaveAttribute("aria-checked", "true");
+			fireEvent.click(screen.getByTestId("quick-details-move-local"));
+			expect(computerMoves.choose).toHaveBeenCalledWith(expect.objectContaining({ hostId: "local", projectId: "proj-1" }));
 		});
 	});
 
-	it("shows a Design row with the canvas's frame count that opens the Canvas tab, only while the canvas is on", () => {
+	it("shows a Design row with the canvas's frame count that opens the Canvas tab", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();
 		const frame = { title: "Home", x: 0, y: 0, width: 390, height: 844, revision: 1 };
@@ -281,13 +324,6 @@ describe("SessionQuickDetailsPanel", () => {
 		const onOpenInspectorView = vi.fn();
 		const panel = <SessionQuickDetailsPanel onOpenInspectorView={onOpenInspectorView} orchestrator={false} session={session} subagentsAvailable />;
 
-		// Off by default: no row even though the session has frames.
-		const { unmount } = renderWithProviders(panel, queryClient);
-		expect(screen.queryByTestId("quick-details-design-row")).not.toBeInTheDocument();
-		unmount();
-
-		useUiStore.setState({ developerMode: true });
-		queryClient.setQueryData(settingsQueryKey, { canvas: true });
 		renderWithProviders(panel, queryClient);
 		const row = screen.getByTestId("quick-details-design-row");
 		expect(within(row).getByText("Design")).toBeInTheDocument();
@@ -526,15 +562,12 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(onOpenInspectorView).toHaveBeenCalledWith("artifacts");
 	});
 
-	it("heads a bot's card with its face and name and lists its sessions under a row that opens Summary", () => {
-		const onOpenInspectorView = vi.fn();
-		const onOpenSession = vi.fn();
+	it("heads a bot's card with its face and name, and has no Workers list, View all or empty Needs you section", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
-				botSessions={[makeSession({ id: "w1", title: "Review the page" }), makeSession({ id: "w2", title: "Scaffold the page" })]}
 				heading={{ icon: <span data-testid="bot-face" />, label: "Juno" }}
-				onOpenInspectorView={onOpenInspectorView}
-				onOpenSession={onOpenSession}
+				needsYou={[]}
+				onOpenInspectorView={vi.fn()}
 				orchestrator
 				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
 				subagentsAvailable={false}
@@ -546,24 +579,80 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.queryByText("agent-orchestrator")).not.toBeInTheDocument();
 		// No "..." menu: its items act on the bot's home session.
 		expect(screen.queryByTestId("quick-details-actions-trigger")).not.toBeInTheDocument();
-		// The Sessions row opens Summary, so the card has no View all.
 		expect(screen.queryByTestId("quick-details-link-summary")).not.toBeInTheDocument();
-		const row = screen.getByTestId("quick-details-link-sessions");
-		expect(row).toHaveTextContent("Workers");
-		expect(row).not.toHaveTextContent("2");
-		fireEvent.click(row);
-		expect(onOpenInspectorView).toHaveBeenLastCalledWith("summary");
-		const sessions = screen.getAllByTestId("quick-details-bot-session");
-		expect(sessions.map((entry) => entry.textContent)).toEqual(["Review the page", "Scaffold the page"]);
-		fireEvent.click(sessions[1]!);
-		expect(onOpenSession).toHaveBeenLastCalledWith("w2");
+		expect(screen.queryByText("Workers")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("quick-details-needs-you")).not.toBeInTheDocument();
+	});
+
+	it("lists what needs the user, never hiding a permission request, and only opens what a row names", () => {
+		const onOpenNeedsYou = vi.fn();
+		const item = (id: string, kind: NeedsYouItem["kind"], more: Partial<NeedsYouItem> = {}): NeedsYouItem => ({ id, kind, title: id, text: `${id} in full`, sessionId: `s-${id}`, sessionName: `Worker ${id}`, ...more });
+		const needsYou = [
+			...["p1", "p2", "p3", "p4"].map((id) => item(id, "permission")),
+			item("ask", "question", { since: new Date(Date.now() - 2 * 3_600_000).toISOString() }),
+			item("ready", "merge", { prUrl: "https://github.com/o/r/pull/7" }),
+			item("broken", "failed", { title: undefined }),
+			item("late", "stuck"),
+		];
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				heading={{ icon: <span />, label: "Juno" }}
+				needsYou={needsYou}
+				onOpenInspectorView={vi.fn()}
+				onOpenNeedsYou={onOpenNeedsYou}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		const section = screen.getByTestId("quick-details-needs-you");
+		expect(section).toHaveTextContent("Needs you8");
+		const rows = () => within(section).getAllByTestId("quick-details-needs-you-row");
+		expect(rows()).toHaveLength(7);
+		expect(rows()[4]).toHaveTextContent("askWorker ask · 2h agoAnswer");
+		expect(rows()[5]).toHaveTextContent("ready#7 · Worker readyMerge");
+		expect(rows()[6]).toHaveTextContent("Worker failedWorker brokenLook");
+		expect(section).not.toHaveTextContent("in full");
+		fireEvent.click(within(section).getByTestId("quick-details-needs-you-overflow-toggle"));
+		expect(rows()).toHaveLength(8);
+
+		fireEvent.click(within(rows()[5]!).getByText("ready"));
+		expect(onOpenNeedsYou).toHaveBeenLastCalledWith(needsYou[5]);
+		fireEvent.click(within(rows()[0]!).getByText("p1"), { metaKey: true, ctrlKey: true });
+		expect(onOpenNeedsYou).toHaveBeenLastCalledWith(needsYou[0], { mainView: true });
+		fireEvent.click(within(rows()[5]!).getByRole("button", { name: "Merge: open the pull request ready" }));
+		expect(onOpenNeedsYou).toHaveBeenCalledTimes(2);
+		expect(postMock).not.toHaveBeenCalled();
+	});
+
+	it("lists only a bot's subagents still at work, and no group when none is", () => {
+		const agent = (id: string, state: SubagentEntry["state"]) => ({ id, title: id, state, startedAt: 1 }) as SubagentEntry;
+		const card = (botSubagents: SubagentEntry[]) => (
+			<SessionQuickDetailsPanel
+				botSubagents={botSubagents}
+				heading={{ icon: <span />, label: "Juno" }}
+				needsYou={[]}
+				onOpenInspectorView={vi.fn()}
+				orchestrator
+				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
+				subagentsAvailable={false}
+			/>
+		);
+		const settled = [agent("done", "done"), agent("failed", "failed")];
+		const { unmount } = renderWithProviders(card([agent("running", "working"), ...settled]));
+		expect(screen.getAllByTestId("quick-details-bot-subagent").map((row) => row.textContent)).toEqual(["running"]);
+		unmount();
+		renderWithProviders(card(settled));
+		expect(screen.queryByTestId("quick-details-bot-subagent")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("quick-details-link-bot-subagents")).not.toBeInTheDocument();
 	});
 
 	it("holds no room for a connectors row the chat has not filled on a bot's card", () => {
 		let slot: HTMLDivElement | null = null;
 		renderWithProviders(
 			<SessionQuickDetailsPanel
-				botSessions={[{ id: "w1", title: "Fix login", provider: "claude-code" } as never]}
+				needsYou={[]}
 				connectorsRef={(node) => { slot = node; }}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
@@ -573,13 +662,13 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 		expect(slot).not.toBeNull();
-		expect(slot!.className).not.toContain("h-7");
+		expect(slot!.parentElement!.querySelector('[data-testid="quick-details-row-skeleton"]')).toBeNull();
 	});
 
-	it("folds a bot's extra artifacts under the same Show more row as its sessions", () => {
+	it("folds a bot's extra artifacts under the same Show more row as its other lists", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
-				botSessions={[]}
+				needsYou={[]}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
 				orchestrator
@@ -628,10 +717,10 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(screen.queryByRole("switch")).toBeNull();
 	});
 
-	it("lists three of a bot's sessions and three of its routines until Show more is pressed", () => {
+	it("lists three of a bot's routines until Show more is pressed", () => {
 		renderWithProviders(
 			<SessionQuickDetailsPanel
-				botSessions={Array.from({ length: 7 }, (_, index) => makeSession({ id: `w${index}`, title: `Session ${index}` }))}
+				needsYou={[]}
 				botRoutines={Array.from({ length: 5 }, (_, index) => ({ id: `r${index}`, name: `Routine ${index}`, scheduleText: "Every day at 9:00 am" }))}
 				heading={{ icon: <span />, label: "Juno" }}
 				onOpenInspectorView={vi.fn()}
@@ -641,30 +730,9 @@ describe("SessionQuickDetailsPanel", () => {
 			/>,
 		);
 
-		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(3);
-		fireEvent.click(screen.getByTestId("quick-details-session-overflow-toggle"));
-		expect(screen.getAllByTestId("quick-details-bot-session")).toHaveLength(7);
-
 		expect(screen.getAllByTestId("quick-details-bot-routine")).toHaveLength(3);
 		fireEvent.click(screen.getByTestId("quick-details-routine-overflow-toggle"));
 		expect(screen.getAllByTestId("quick-details-bot-routine")).toHaveLength(5);
-	});
-
-	it("leaves the sessions out while a bot has started none", () => {
-		renderWithProviders(
-			<SessionQuickDetailsPanel
-				botSessions={[]}
-				heading={{ icon: <span />, label: "Juno" }}
-				onOpenInspectorView={vi.fn()}
-				orchestrator
-				session={makeSession({ kind: "orchestrator", prs: [], artifactFiles: [] })}
-				subagentsAvailable
-			/>,
-		);
-
-		expect(screen.queryByTestId("quick-details-link-sessions")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("quick-details-link-summary")).not.toBeInTheDocument();
-		expect(screen.getByTestId("quick-details-link-subagents")).toBeInTheDocument();
 	});
 
 	it("jumps to the target inspector tab or opens clicked artifact preview without dismissing quick details state", () => {
@@ -860,6 +928,78 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(row).toHaveTextContent("Keep row status current");
 		expect(row).toHaveTextContent("Ready to merge");
 		expect(row).not.toHaveTextContent("Open");
+	});
+
+	it.each([
+		["shows a closed row as merged when its own summary saw the merge", "org/lib", "Merged"],
+		["keeps a closed row closed when the merged summary is another repository's PR with the same number", "org/app", "Closed"],
+	])("%s", (_name, repo, expected) => {
+		const queryClient = makeQueryClient();
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [{
+				url: `https://github.com/${repo}/pull/12`,
+				number: 12,
+				repo,
+				title: "Shared number",
+				state: "merged",
+				ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] },
+				mergeability: { state: "unknown" },
+				review: { decision: "none", hasUnresolvedHumanComments: false, reviews: [] },
+			}] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({
+					prs: [{
+						url: "https://github.com/org/lib/pull/12",
+						number: 12,
+						state: "closed",
+						ci: "unknown",
+						review: "none",
+						mergeability: "unknown",
+						reviewComments: false,
+						updatedAt: "2026-11-23T08:15:00Z",
+					}],
+				})}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		expect(screen.getByTestId("quick-details-pr-row")).toHaveTextContent(expected);
+	});
+
+	it("draws a PR's title, checks and diff from the session list before anything else has loaded", () => {
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({
+					prs: [{
+						url: "https://github.com/org/repo/pull/170",
+						number: 170,
+						state: "open",
+						ci: "pending",
+						review: "none",
+						mergeability: "unknown",
+						reviewComments: false,
+						updatedAt: "2026-11-23T08:15:00Z",
+						title: "fix(pr): name the row at once",
+						additions: 12,
+						deletions: 3,
+						changedFiles: 2,
+						checks: { passed: 2, failed: 0, running: 1, skipped: 1, cancelled: 0 },
+					}],
+				})}
+				subagentsAvailable={false}
+			/>,
+		);
+		const row = screen.getByTestId("quick-details-pr-row");
+		expect(row).toHaveTextContent("Name the row at once");
+		expect(row).toHaveTextContent("2/3 checks passed");
+		expect(screen.getByTestId("quick-details-diff-stats")).toHaveTextContent("+12");
 	});
 
 	it("says how far a PR's checks have got once the session's PR summary lists them", () => {
@@ -1095,7 +1235,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(menuRows(menu)).toEqual([
 			["Open", "O"], ["Open on GitHub", "G"],
 			["Merge", "M"],
-			["Copy link", "C"], ["Copy branch name", "B"],
+			["Copy link", "C"], ["Copy number", "N"], ["Copy branch name", "B"],
 			["Close pull request", null],
 		]);
 		// The row stays lit while its menu is open.
@@ -1142,7 +1282,7 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
 		// Bypass and merge takes Merge's place, with no letter, and says what blocks the PR.
-		expect(menuRows(menu).map(([label]) => label)).toEqual(["Open", "Open on GitHub", "Bypass and merge", "Copy link", "Copy branch name", "Close pull request"]);
+		expect(menuRows(menu).map(([label]) => label)).toEqual(["Open", "Open on GitHub", "Bypass and merge", "Copy link", "Copy number", "Copy branch name", "Close pull request"]);
 		const anyway = within(menu).getByRole("menuitem", { name: "Bypass and merge" });
 		expect(anyway).not.toHaveAttribute("aria-keyshortcuts");
 		expect(anyway).toHaveAttribute("title", "Merging opens once the failing checks pass.");
@@ -1199,7 +1339,8 @@ describe("SessionQuickDetailsPanel", () => {
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
-		// Asked when the row shows, not when the menu opens.
+		// Asked when the row is pointed at or focused, not when the menu opens.
+		fireEvent.focus(screen.getByTestId("quick-details-pr-row"));
 		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", { params: { path: { id: "42" }, query: { prUrl: "https://github.com/org/repo/pull/42" } } }));
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
@@ -1224,6 +1365,7 @@ describe("SessionQuickDetailsPanel", () => {
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
+		fireEvent.focus(screen.getByTestId("quick-details-pr-row"));
 		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", expect.anything()));
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		expect(screen.queryByRole("menu")).toBeNull();
@@ -1297,10 +1439,10 @@ describe("SessionQuickDetailsPanel", () => {
 			view.unmount();
 			return labels;
 		};
-		expect(await actionRows({ state: "draft" })).toEqual(["Open", "Open on GitHub", "Ready for review", "Copy link", "Copy branch name", "Close pull request"]);
-		expect(await actionRows({ state: "closed" })).toEqual(["Open", "Open on GitHub", "Reopen pull request", "Copy link", "Copy branch name"]);
-		expect(await actionRows({ state: "merged" })).toEqual(["Open", "Open on GitHub", "Copy link", "Copy branch name"]);
-		expect(await actionRows({ mergeQueue: { state: "queued", position: 2 } } as Partial<SessionPRSummary>)).toEqual(["Open", "Open on GitHub", "Copy link", "Copy branch name", "Close pull request"]);
+		expect(await actionRows({ state: "draft" })).toEqual(["Open", "Open on GitHub", "Ready for review", "Copy link", "Copy number", "Copy branch name", "Close pull request"]);
+		expect(await actionRows({ state: "closed" })).toEqual(["Open", "Open on GitHub", "Reopen pull request", "Copy link", "Copy number", "Copy branch name"]);
+		expect(await actionRows({ state: "merged" })).toEqual(["Open", "Open on GitHub", "Copy link", "Copy number", "Copy branch name"]);
+		expect(await actionRows({ mergeQueue: { state: "queued", position: 2 } } as Partial<SessionPRSummary>)).toEqual(["Open", "Open on GitHub", "Copy link", "Copy number", "Copy branch name", "Close pull request"]);
 	});
 
 	it("a Cloud PR row's menu opens its PR view as well as the provider", async () => {
@@ -1315,7 +1457,7 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
 		// Without the PR summary there is no branch to copy.
-		expect(menuRows(menu)).toEqual([["Open", "O"], ["Open on GitHub", "G"], ["Copy link", "C"]]);
+		expect(menuRows(menu)).toEqual([["Open", "O"], ["Open on GitHub", "G"], ["Copy link", "C"], ["Copy number", "N"]]);
 		fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy link" }));
 		expect(writeTextMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/42");
 	});
