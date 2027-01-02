@@ -101,8 +101,18 @@ describe("render activity", () => {
 
 	it("follows the daemon to a new port, so a frame never points at a dead one", () => {
 		render(<ActivityRow activity={renderActivity()} />);
+		const previous = frame().contentWindow;
+		const size = { jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 610 } };
+		post(size, previous);
+		expect(frame().classList.contains("invisible")).toBe(false);
 		act(() => setApiBaseUrl("http://127.0.0.1:3555"));
+		post(size, previous);
+		expect(frame().classList.contains("invisible")).toBe(true);
 		expect(frame().getAttribute("src")).toMatch(/^http:\/\/127\.0\.0\.1:3555\/api\/v1\/sessions\/proj-1\/renders\/r1#ao-theme=/);
+		act(() => setApiBaseUrl("http://127.0.0.1:3001"));
+		expect(frame().classList.contains("invisible")).toBe(true);
+		fireEvent.load(frame());
+		expect(frame().classList.contains("invisible")).toBe(false);
 	});
 
 	it("opens an image the reader clicks in the page at full size, only from the frame in use", async () => {

@@ -122,6 +122,7 @@ function RenderDocument({
 	);
 	const [loadedSrc, setLoadedSrc] = useState<string>();
 	const shownSrc = keepLoadedSrc && loadedSrc !== undefined ? loadedSrc : src;
+	if (loadedSrc !== undefined && loadedSrc !== shownSrc) setLoadedSrc(undefined);
 	const cache = useChatAttachmentSource()?.renderHeights;
 	const placeholder = useRef<HTMLDivElement>(null);
 	const [contentHeight, setContentHeight] = useState<number>();
@@ -157,6 +158,7 @@ function RenderDocument({
 					cache.set(key, height);
 					if (cache.size > 128) cache.delete(cache.keys().next().value!);
 				}
+				setLoadedSrc(shownSrc);
 				setContentHeight(height);
 				return;
 			}
@@ -171,7 +173,7 @@ function RenderDocument({
 		};
 		window.addEventListener("message", onMessage);
 		return () => window.removeEventListener("message", onMessage);
-	}, [cache, key, width, displayMode]);
+	}, [cache, key, width, displayMode, shownSrc]);
 	const height = clampRenderHeight(contentHeight ?? cache?.get(key) ?? (heights && width ? measuredRenderHeight(heights, width) : page.height));
 	const loading = displayMode === "inline" && (pending || loadedSrc !== shownSrc);
 	return (
@@ -182,6 +184,7 @@ function RenderDocument({
 				</div>
 			)}
 			{!pending && <iframe
+				key={shownSrc}
 				ref={frameRef}
 				src={shownSrc}
 				title={page.title}
