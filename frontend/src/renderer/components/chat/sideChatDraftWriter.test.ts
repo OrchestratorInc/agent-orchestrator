@@ -1,8 +1,9 @@
 // @vitest-environment node
 import { beforeEach, expect, it, vi } from "vitest";
-import { readSideChatDraft, saveSideChatDraft } from "./sideChatDraftWriter";
+import type { apiClient } from "../../lib/api-client";
+import { createRemoteSideChatDrafts, readSideChatDraft, saveSideChatDraft } from "./sideChatDraftWriter";
 const { put, get } = vi.hoisted(() => ({ put: vi.fn(), get: vi.fn() }));
-vi.mock("../../lib/api-client", () => ({ apiClient: { PUT: put, GET: get } }));
+vi.mock("../../lib/api-client", () => ({ apiClient: { PUT: put, GET: get }, apiErrorCode: (error: { code?: string }) => error?.code }));
 beforeEach(() => {
 	vi.clearAllMocks();
 	get.mockResolvedValue({ data: { contentJson: "receipt" } });
@@ -58,4 +59,21 @@ it("skips an autosave queued before its side started closing", async () => {
 	open = false; finish({});
 	await Promise.all([first, queued]);
 	expect(put).toHaveBeenCalledOnce();
+});
+
+it("keeps a draft while the other machine is away, and refuses a send receipt that did not reach it", async () => {
+	const drafts = createRemoteSideChatDrafts("host", () => ({ PUT: put, GET: get }) as unknown as typeof apiClient);
+	const away = { error: { code: "UPSTREAM_UNAVAILABLE" }, response: { status: 502 } };
+	put.mockResolvedValue(away);
+	expect((await drafts.save("session", "side", "typed while away")).error).toBeUndefined();
+	expect((await drafts.save("session", "side", "receipt", undefined, true)).error).toEqual(away.error);
+	expect((await drafts.read("session", "side")).data?.contentJson).toBe("typed while away");
+	put.mockClear();
+	put.mockResolvedValue({ response: { status: 204 } });
+	drafts.sync("session");
+	await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+	expect(put.mock.calls[0][1].body.contentJson).toBe("typed while away");
+	drafts.sync("session");
+	await drafts.read("session", "side");
+	expect(put).toHaveBeenCalledTimes(1);
 });
