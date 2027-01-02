@@ -123,6 +123,7 @@ import {
   isAgentBrowserCommandFailure,
   isAllowedBrowserURL,
   isBlankBrowserEntry,
+  isBlankView,
   isBrowserTargetMismatch,
   isHardReloadShortcut,
   isTabOnScreen,
@@ -1149,7 +1150,7 @@ export function createBrowserViewHost(
       () => isCurrentEntry() && session.activeTabId === entry.tabId,
       () => {
         if (!isCurrentEntry()) return;
-        if (!isBlankBrowserEntry(entry)) session.livePreviewPending = false;
+        if (!isBlankView(entry)) session.livePreviewPending = false;
         if (session.devtools && isBlankBrowserEntry(entry))
           destroyDevTools(session);
         applySessionBounds(session, entry);
@@ -1192,6 +1193,9 @@ export function createBrowserViewHost(
         });
         if (kind) shellWebContents.send("browser:usage", kind);
       }
+      const front = session.tabs.get(session.activeTabId);
+      const isFrontBlank = () => front?.view.webContents !== undefined && isBlankBrowserEntry(front);
+      const wasBlank = isFrontBlank();
       entry.remote = report;
       entry.agentTab ||= report.tabId;
       if (entry.pendingRemoteURL && report.tabs.some(({ id }) => id === report.tabId)) {
@@ -1212,6 +1216,7 @@ export function createBrowserViewHost(
         if (page) tab.listed = page;
       }
       pushTabsState(options, session);
+      if (front && isFrontBlank() !== wasBlank) applySessionBounds(session, front);
       if (session.activeTabId === entry.tabId) pushNavState(options, entry);
       // Off this tab's own event: the sync may close it.
       setTimeout(() => {
@@ -3205,8 +3210,7 @@ export function createBrowserViewHost(
     // renderer show AO's empty-page UI instead of Chromium's white about:blank.
     // A destroyed WebContents (page called window.close()) leaves the view's
     // `webContents` undefined until the "destroyed" handler drops the tab.
-    const currentURL = entry.view.webContents?.getURL();
-    if (!currentURL || (currentURL === "about:blank" && !entry.blankPopup)) {
+    if (!entry.view.webContents || isBlankBrowserEntry(entry)) {
       reconcileTabZoom(session, entry);
       hideEmptyPage(session, entry);
       applyBrowserViewBounds(entry.view, session.bounds);
@@ -4703,13 +4707,13 @@ export function createBrowserViewHost(
 		if (!session?.live || !session.livePreviewPending || !target) return;
 		if (session.agentBrowserCommands > 0 || session.profileSwitching) return;
 		const current = activeEntry(session);
-		if (!isBlankBrowserEntry(current) || current.pendingNavigation) {
+		if (!isBlankView(current) || current.pendingNavigation) {
 			session.livePreviewPending = false;
 			return;
 		}
 		await withBrowserOperation(session, async () => {
 			const entry = activeEntry(session);
-			if (!session.live || !session.livePreviewPending || !isBlankBrowserEntry(entry) || entry.pendingNavigation) return;
+			if (!session.live || !session.livePreviewPending || !isBlankView(entry) || entry.pendingNavigation) return;
 			session.livePreviewPending = false;
 			await navigateEntry(entry, normalizeAgentBrowserURL(target));
 			emitLiveState(session);

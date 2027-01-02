@@ -398,9 +398,16 @@ export function agentCommandOnTab(session: BrowserSessionEntry, entry: BrowserEn
   return session.agentTargetTabId === entry.tabId;
 }
 
-export function isBlankBrowserEntry(entry: BrowserEntry): boolean {
+export function isBlankView(entry: BrowserEntry): boolean {
   const url = entry.view.webContents.getURL();
   return !url || (url === "about:blank" && entry.blankPopup !== true);
+}
+
+// Viewers report only web addresses: a titled agent page without one is a file or the like.
+export function isBlankBrowserEntry(entry: BrowserEntry): boolean {
+  const { listed, remote } = entry;
+  return isBlankView(entry) ||
+    (listed !== undefined && !listed.url && !remote?.url && (!listed.title || listed.title === "about:blank"));
 }
 
 // agent-browser-runtime.ts's parseAgentBrowserJSON throws this exact code for
