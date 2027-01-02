@@ -613,10 +613,10 @@ export function AgentModelPicker({
 		else if (id !== pending?.harness) onPendingChange(rememberedSwitch(id));
 	};
 	// Seen on the rail but not pickable from it now: a terminal's one-shot agent, or any other while switching is refused.
-	const blockedReason = (id: string): string | undefined => {
+	const blockedReason = (id: string) => {
 		if (id === currentHarness) return undefined;
-		if (oneShot(id)) return t("agentSwitch.terminalOneShot", { agent: agentLabel(id) });
-		return agentSwitch.disabled ? t("agentSwitch.busy") : undefined;
+		if (oneShot(id)) return { reason: t("agentSwitch.terminalOneShot", { agent: agentLabel(id) }), temporary: false };
+		return agentSwitch.disabled ? { reason: t("agentSwitch.busy"), temporary: true } : undefined;
 	};
 	// Left/Right while focused on the model list steps across selectable agents on the rail,
 	// skipping unavailable/blocked agents and the Manage agents gear, wrapping at the ends.
@@ -1062,7 +1062,7 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 	agents: RailAgent[];
 	selected: string;
 	/** Why an agent cannot be chosen right now, or undefined when it can. */
-	blockedReason: (id: string) => string | undefined;
+	blockedReason: (id: string) => { reason: string; temporary: boolean } | undefined;
 	onPick: (id: string) => void;
 	onSetup: (id: string) => void;
 	onManage: () => void;
@@ -1122,7 +1122,11 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 					{agents.map((agent, index) => {
 						const checked = agent.id === selected;
 						const blocked = blockedReason(agent.id);
-						const reason = agent.unavailable ?? blocked;
+						const reason = agent.unavailable ?? blocked?.reason;
+						const keepReason = (event: MouseEvent) =>
+							blocked?.temporary && !agent.unavailable &&
+							event instanceof PointerEvent && event.pointerType === "mouse" && event.button === 0 &&
+							event.target instanceof Element && event.target.closest<HTMLElement>("[data-agent]")?.dataset.agent === agent.id;
 						const name = reason ? t("agentSwitch.agentWithReason", { agent: agent.label, reason }) : agent.label;
 						return (
 							<Tooltip key={agent.id}>
@@ -1137,8 +1141,12 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 										aria-describedby={undefined}
 										tabIndex={checked || (chosenIndex < 0 && index === 0) ? 0 : -1}
 										data-agent={agent.id}
-										onClick={() => {
+										onPointerDown={(event) => {
+											if (keepReason(event.nativeEvent)) event.preventDefault();
+										}}
+										onClick={(event) => {
 											if (agent.unavailable) onSetup(agent.id);
+											else if (keepReason(event.nativeEvent)) event.preventDefault();
 											else if (blocked === undefined && !checked) onPick(agent.id);
 										}}
 										className={cn(RAIL_ITEM_CLASS, (agent.unavailable || blocked !== undefined) && "opacity-40")}
@@ -1146,7 +1154,14 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 										<ProviderMark provider={agent.id} className="size-5" />
 									</Pressable>
 								</TooltipTrigger>
-								<TooltipContent side="bottom" sideOffset={4} hideArrow>{name}</TooltipContent>
+								<TooltipContent
+									side="bottom" sideOffset={4} hideArrow
+									onPointerDownOutside={(event) => {
+										if (keepReason(event.detail.originalEvent)) event.preventDefault();
+									}}
+								>
+									{name}
+								</TooltipContent>
 							</Tooltip>
 						);
 					})}
