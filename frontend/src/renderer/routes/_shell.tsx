@@ -348,12 +348,12 @@ function LocalSessionHost() {
 	const historyPending = useSwitchHistoryRead(liveScope === "cloud" ? undefined : liveSessionId);
 	const { sessionId, projectId, linkScope } = useHeldSession(liveSessionId, liveProjectId, historyPending, liveScope);
 	useSessionOpenTiming(liveSessionId, sessionId);
-	const leaving = useOrchestratorPage({ projectId: liveProjectId, sessionId: liveSessionId });
+	const { hidden, heldFileRequest } = useOrchestratorPage({ projectId: liveProjectId, sessionId: liveSessionId });
 	const view = useMemo(
-		() => (sessionId ? <SessionView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} linkScope={linkScope} /> : null),
-		[cloudOrgId, projectId, sessionId, linkScope],
+		() => (sessionId ? <SessionView cloudOrgId={cloudOrgId} projectId={projectId} sessionId={sessionId} linkScope={linkScope} heldFileRequest={heldFileRequest} /> : null),
+		[cloudOrgId, projectId, sessionId, linkScope, heldFileRequest],
 	);
-	if (!sessionId || leaving) return null;
+	if (!sessionId || hidden) return null;
 	return (
 		<CatchBoundary errorComponent={LazyChunkErrorPanel} getResetKey={() => sessionId} onCatch={captureSessionViewCrash}>
 			<Suspense fallback={null}>{view}</Suspense>

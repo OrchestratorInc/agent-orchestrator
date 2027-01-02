@@ -7604,6 +7604,15 @@ describe("SessionView", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
 	});
 
+	it("leaves a file request held for the orchestrator's V2 page alone, and takes the next one", () => {
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "out/report.md", undefined, "artifact"));
+		const held = useUiStore.getState().workspaceFileOpenRequest;
+		render(<SessionView sessionId="sess-1" heldFileRequest={held} />);
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBe(held);
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "out/other.md", undefined, "artifact"));
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+	});
+
 	it("opens a requested markdown artifact in the Artifacts view", () => {
 		const worker = workspaces[0].sessions[0];
 		worker.artifactFiles = [{ kind: "markdown", name: "report.md", path: "out/report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z" }];

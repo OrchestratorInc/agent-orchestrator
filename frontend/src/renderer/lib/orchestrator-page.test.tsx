@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRouteWithContext, createRoute, createRouter, isRedirect, Outlet, RouterProvider, useBlocker } from "@tanstack/react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 
@@ -41,6 +41,7 @@ import { Route as hostProjectRoute } from "../routes/_shell.host.$hostId.project
 import { Route as hostRoute } from "../routes/_shell.host.$hostId.session.$sessionId";
 import { Route as projectRoute } from "../routes/_shell.projects.$projectId_.sessions.$sessionId";
 import { Route as sessionRoute } from "../routes/_shell.sessions.$sessionId";
+import { useUiStore, type WorkspaceFileOpenRequest } from "../stores/ui-store";
 import { orchestratorPageOf, redirectToOrchestratorPage } from "./orchestrator-page";
 
 const identity = { name: "Ops", color: "blue", objective: "", setUp: true, nameSet: false };
@@ -135,8 +136,14 @@ describe("moving between pages", () => {
 	let edits: (() => Promise<boolean>) | undefined;
 
 	/** Like SessionView, the page itself holds the prompt about its unsaved edits. */
-	function SessionStandIn({ sessionId }: { sessionId: string }) {
+	function SessionStandIn({ sessionId, heldFileRequest }: { sessionId: string; heldFileRequest?: WorkspaceFileOpenRequest | null }) {
 		useBlocker({ disabled: !edits, enableBeforeUnload: false, shouldBlockFn: async () => !(await edits?.()) });
+		const request = useUiStore((state) => state.workspaceFileOpenRequest);
+		// Like SessionView, it takes a file request once its session is listed.
+		const listed = (useLive().local as WorkspaceSummary[]).length > 0;
+		useEffect(() => {
+			if (request && listed && request !== heldFileRequest) useUiStore.getState().clearWorkspaceFileOpenRequest(request.nonce);
+		}, [heldFileRequest, listed, request]);
 		return <p>session page {sessionId}</p>;
 	}
 
@@ -152,7 +159,8 @@ describe("moving between pages", () => {
 				beforeLoad: ({ params, location }) => redirectToOrchestratorPage(queryClient, params, location.state),
 				component: function SessionPage() {
 					const { projectId, sessionId } = routes[2].useParams() as { projectId: string; sessionId: string };
-					return useOrchestratorPage({ projectId, sessionId }) ? null : <SessionStandIn sessionId={sessionId} />;
+					const { hidden, heldFileRequest } = useOrchestratorPage({ projectId, sessionId });
+					return hidden ? null : <SessionStandIn sessionId={sessionId} heldFileRequest={heldFileRequest} />;
 				},
 			}),
 		];
@@ -163,6 +171,7 @@ describe("moving between pages", () => {
 
 	beforeEach(() => {
 		edits = undefined;
+		useUiStore.setState({ workspaceFileOpenRequest: null });
 		queryClient = new QueryClient();
 		queryClient.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
 		queryClient.setQueryData(workspaceQueryKey, [project([orch, worker])]);
@@ -194,6 +203,31 @@ describe("moving between pages", () => {
 		change({ local: [project([orch], { kind: "cloud", cloudOrchestratorMode: "v2" })] });
 		await screen.findByText("v2 page");
 		expect(router.history.length).toBe(1);
+	});
+
+	it("leaves a linked artifact for the V2 page when the session page was drawn first", async () => {
+		queryClient.setQueryData(workspaceQueryKey, []);
+		live.local = [];
+		useUiStore.getState().requestWorkspaceFileOpen("ao-1", "demo.webm", undefined, "artifact");
+		start("/projects/ao/sessions/ao-1");
+		await screen.findByText("session page ao-1");
+		change({ local: [project([orch])] });
+		await screen.findByText("v2 page");
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ path: "demo.webm" });
+	});
+
+	it("opens files on a session page its user chose to stay on", async () => {
+		queryClient.setQueryData(workspaceQueryKey, []);
+		live.local = [];
+		let asked = 0;
+		edits = async () => { asked += 1; return false; };
+		start("/projects/ao/sessions/ao-1");
+		await screen.findByText("session page ao-1");
+		change({ local: [project([orch])] });
+		await waitFor(() => expect(asked).toBe(1));
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("ao-1", "demo.webm", undefined, "artifact"));
+		expect(screen.getByText("session page ao-1")).toBeInTheDocument();
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 	});
 
 	it("holds a restored link back until the settings are read", async () => {

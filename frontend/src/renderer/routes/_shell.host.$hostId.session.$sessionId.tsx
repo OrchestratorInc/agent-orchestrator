@@ -11,6 +11,7 @@ export const Route = createFileRoute("/_shell/host/$hostId/session/$sessionId")(
 
 function HostSessionRoute() {
 	const { hostId, sessionId } = Route.useParams();
-	if (useOrchestratorPage({ hostId, sessionId })) return null;
-	return <SessionView key={refKey({ host: hostId, id: sessionId })} hostId={hostId} sessionId={sessionId} />;
+	const { hidden, heldFileRequest } = useOrchestratorPage({ hostId, sessionId });
+	if (hidden) return null;
+	return <SessionView key={refKey({ host: hostId, id: sessionId })} hostId={hostId} sessionId={sessionId} heldFileRequest={heldFileRequest} />;
 }

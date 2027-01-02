@@ -264,7 +264,7 @@ import { tabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
-import { inspectorIsOpen, isBrowserInspectorView, shownInspectorView, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
+import { inspectorIsOpen, isBrowserInspectorView, shownInspectorView, useResolvedTheme, useUiStore, type InspectorView, type WorkspaceFileOpenRequest } from "../stores/ui-store";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useReportSessionRead } from "../hooks/useReportSessionRead";
@@ -563,6 +563,8 @@ type SessionViewProps = {
 	cloudOrgId?: string;
 	projectId?: string;
 	hostId?: string;
+	/** A file request this page leaves alone: it is for the orchestrator's V2 page it is moving to. */
+	heldFileRequest?: WorkspaceFileOpenRequest | null;
 };
 
 // The session detail screen: terminal + git rail, with shared tab-strip chrome
@@ -808,7 +810,7 @@ function splitSessionPaneBeside(groups: TabGroup[], anchor: string, key: string,
 	);
 }
 
-export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScope }: SessionViewProps) {
+export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScope, heldFileRequest }: SessionViewProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiSessionId = sessionUiKey(sessionId, hostId);
@@ -3927,7 +3929,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		});
 	}, [uiSessionId]);
 	useEffect(() => {
-		if (!workspaceFileOpenRequest || !session) return;
+		if (!workspaceFileOpenRequest || !session || workspaceFileOpenRequest === heldFileRequest) return;
 		if (sessionUiKey(workspaceFileOpenRequest.sessionId, workspaceFileOpenRequest.hostId) !== uiSessionId) return;
 		const { line, nonce, path, source } = workspaceFileOpenRequest;
 		if (source === "artifact") {
@@ -3943,6 +3945,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		clearWorkspaceFileOpenRequest,
 		handleOpenArtifact,
 		handleOpenFile,
+		heldFileRequest,
 		openCenterFile,
 		prepareFilesInspector,
 		session,
