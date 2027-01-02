@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 
+	acpsdk "github.com/coder/acp-go-sdk"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -186,6 +188,33 @@ func (p *fakePlugin) ResolveBinary(context.Context) (string, error) {
 func (p *fakePlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, error) {
 	p.authCalls++
 	return p.status, nil
+}
+
+func TestPromptErrorFailureKeepsOnlyUsageLimitSentence(t *testing.T) {
+	const limit = "You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min."
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"limit", &acpsdk.RequestError{Code: -32603, Message: "Internal error: Provider request failed: " + limit, Data: map[string]any{"provider": "openai-codex", "httpStatus": 429}}, limit},
+		{"throttling", &acpsdk.RequestError{Code: -32603, Message: "Internal error: Provider request failed: ChatGPT rate limit exceeded. Try again in ~1 min."}, ""},
+		{"billing", &acpsdk.RequestError{Code: -32603, Message: "Internal error: Provider request failed: Insufficient credits on this account"}, ""},
+		{"no provider message", &acpsdk.RequestError{Code: -32603, Message: "Internal error: Provider request failed"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := promptErrorFailure(tc.err, false)
+			if tc.want == "" {
+				if got != nil {
+					t.Fatalf("promptErrorFailure = %v, want nil", got)
+				}
+				return
+			}
+			if got == nil || got.Error() != tc.want || !errors.Is(got, tc.err) {
+				t.Fatalf("promptErrorFailure = %v, want %q wrapping the request error", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestFailureOriginStack(t *testing.T) {

@@ -115,6 +115,9 @@ func NewAgentAuthDiagnostic(method, code string) AgentAuthDiagnostic {
 		d.Reason = "The computer its sessions run on is connected to Perplexity."
 	case "token_renewal_pending":
 		d.Reason = "Signed in. The stored access token has expired; the harness renews it with its refresh token the next time it runs, so no action is needed."
+	case "login_expired":
+		d.Reason = "The stored login has expired or the harness reports it signed out, and it cannot be renewed."
+		d.NextStep = "Log in again."
 	case "provider_accepted":
 		d.Reason = "The provider accepted the selected credential."
 	case "provider_rejected":

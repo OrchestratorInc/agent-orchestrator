@@ -129,10 +129,41 @@ func validateWorkspaceView(v WorkspaceView) error {
 		return apierr.Invalid("INVALID_WORKSPACE_VIEW", "prNumber must be a positive integer", nil)
 	case v.SourceURL != "" && v.PRNumber == 0:
 		return apierr.Invalid("INVALID_WORKSPACE_VIEW", "sourceUrl requires prNumber", nil)
-	case v.Branch != "" && !validWorkspaceBranchName(v.Branch):
+	case v.Branch != "" && !validWorkspaceBranchSelector(v.Branch):
 		return apierr.Invalid("INVALID_WORKSPACE_BRANCH", "Branch name is not valid", nil)
 	}
 	return nil
+}
+
+func validWorkspaceBranchSelector(raw string) bool {
+	_, _, valid := resolveWorkspaceBranchRef(raw)
+	return valid
+}
+
+func isEncodedLocalBranchRef(raw string) bool {
+	rest, ok := strings.CutPrefix(raw, "refs/heads/")
+	if !ok {
+		return false
+	}
+	for {
+		next, cut := strings.CutPrefix(rest, "refs/heads/")
+		if !cut {
+			break
+		}
+		rest = next
+	}
+	return strings.HasPrefix(rest, "refs/remotes/")
+}
+
+func resolveWorkspaceBranchRef(raw string) (ref, displayName string, valid bool) {
+	if isEncodedLocalBranchRef(raw) {
+		localName := strings.TrimPrefix(raw, "refs/heads/")
+		return raw, localName, validWorkspaceBranchName(localName)
+	}
+	if remoteName, ok := strings.CutPrefix(raw, "refs/remotes/"); ok {
+		return raw, raw, validWorkspaceBranchName(remoteName)
+	}
+	return "refs/heads/" + raw, raw, validWorkspaceBranchName(raw)
 }
 
 func fenceWorkspaceView(view resolvedWorkspaceView, v WorkspaceView) error {
@@ -207,22 +238,27 @@ func (s *Service) resolveCheckedOutView(ctx context.Context, rec domain.SessionR
 // no default to measure from, lists its newest first-parent commits instead.
 // Every Git argument after the tip lookup is a SHA.
 func resolveBranchView(ctx context.Context, root, name string, project domain.ProjectRecord, projectOK bool) (resolvedWorkspaceView, error) {
-	// The argument starts with refs/, so Git can never read it as an option.
-	ref := "refs/heads/" + name
-	if strings.HasPrefix(name, "refs/remotes/") {
-		ref = name
-	}
-	out, err := gitWorkspaceOutput(ctx, root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	if err != nil && (errors.Is(err, ports.ErrWorkspaceRepoUnavailable) || ctx.Err() != nil) {
-		return resolvedWorkspaceView{}, err
-	}
-	tip := strings.TrimSpace(out)
-	if err != nil || tip == "" {
+	ref, displayName, _ := resolveWorkspaceBranchRef(name)
+	out, err := gitWorkspaceOutput(ctx, root, "show-ref", "--verify", "--hash", ref)
+	if err != nil {
+		if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) || ctx.Err() != nil {
+			return resolvedWorkspaceView{}, err
+		}
 		return resolvedWorkspaceView{}, apierr.NotFound("WORKSPACE_BRANCH_NOT_FOUND", "Branch not found")
 	}
-	view := resolvedWorkspaceView{WorkspaceViewInfo: WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: name, TipSHA: tip}, root: root}
+	tip := strings.TrimSpace(out)
+	if tip == "" {
+		return resolvedWorkspaceView{}, apierr.NotFound("WORKSPACE_BRANCH_NOT_FOUND", "Branch not found")
+	}
+	view := resolvedWorkspaceView{WorkspaceViewInfo: WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: displayName, TipSHA: tip}, root: root}
 	defaultName, defaultRef, defaultSHA := viewDefaultBranch(ctx, root, project, projectOK)
-	if name != defaultName && defaultSHA != "" {
+	isDefault := displayName == defaultName
+	if isDefault && strings.HasPrefix(ref, "refs/heads/") && strings.HasPrefix(defaultName, "refs/remotes/") {
+		if _, err := gitWorkspaceOutput(ctx, root, "show-ref", "--verify", "--quiet", defaultName); err == nil {
+			isDefault = false
+		}
+	}
+	if !isDefault && defaultSHA != "" {
 		if base, ok := gitMergeBaseOf(ctx, root, defaultSHA, tip); ok {
 			view.BaseSHA, view.BaseRef, view.RangeMode = base, defaultRef, WorkspaceRangeSinceBase
 			view.rangeBefore = base

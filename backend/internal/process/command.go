@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/box"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // Command creates a non-interactive child process. On Windows it suppresses
@@ -24,6 +25,27 @@ func CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd 
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // Callers intentionally select argv; project hooks execute user-authored shell commands.
 	configureHidden(cmd)
 	return cmd
+}
+
+// outputTreeWait is how long a finished command may spend draining inherited
+// pipes before they are closed. A helper that keeps one open must not hold
+// the caller's result longer than this.
+const outputTreeWait = 250 * time.Millisecond
+
+// OutputTree runs name in its own process group and returns its standard
+// output. After the command exits, remaining group members are killed on
+// success, failure, cancellation, and timeout. outputTreeWait bounds pipes
+// those members still hold.
+func OutputTree(ctx context.Context, name string, args ...string) ([]byte, error) {
+	cmd := CommandContext(ctx, name, args...)
+	ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = outputTreeWait
+	out, err := cmd.Output()
+	CleanupTree(cmd)
+	if errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil && cmd.ProcessState != nil && cmd.ProcessState.Success() {
+		err = nil
+	}
+	return out, err
 }
 
 // ConfigureTreeCancellation makes a context cancellation stop the command's

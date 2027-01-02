@@ -10,7 +10,7 @@ import (
 )
 
 type composerDraftService interface {
-	SetComposerDraft(domain.SessionID, bool)
+	SetComposerDraft(domain.SessionID, string, bool)
 }
 
 // putComposerDraft records whether the chat composer holds unsent text. While
@@ -30,6 +30,6 @@ func (c *ConversationsController) putComposerDraft(w http.ResponseWriter, r *htt
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_BODY", "hasDraft must be true or false", nil)
 		return
 	}
-	svc.SetComposerDraft(domain.SessionID(chi.URLParam(r, "sessionId")), *req.HasDraft)
+	svc.SetComposerDraft(domain.SessionID(chi.URLParam(r, "sessionId")), req.ComposerID, *req.HasDraft)
 	w.WriteHeader(http.StatusNoContent)
 }

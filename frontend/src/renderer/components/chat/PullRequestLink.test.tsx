@@ -137,14 +137,11 @@ describe("pull request links in chat", () => {
 		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, merged" }));
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
-		expect(within(card).getByText("acme/api")).toBeInTheDocument();
-		expect(within(card).getByText("Fix the share menu")).toBeInTheDocument();
-		expect(within(card).getByText("Merged")).toBeInTheDocument();
-		expect(within(card).getByText("2 days ago")).toBeInTheDocument();
-		expect(within(card).getByText("fix/share → main")).toBeInTheDocument();
-		expect(within(card).getByText("Checks passing")).toBeInTheDocument();
-		expect(within(card).getByText("+42")).toBeInTheDocument();
-		expect(within(card).getByText(/3 files/)).toBeInTheDocument();
+		expect(within(card).getByRole("link", { name: "Fix the share menu #12" })).toBeInTheDocument();
+		expect(card).toHaveTextContent("api · Merged · 2 days ago");
+		expect(card).not.toHaveTextContent("Checks passing");
+		expect(card).not.toHaveTextContent("fix/share");
+		expect(card).not.toHaveTextContent("+42");
 	});
 
 	it("reads the owning Cloud session on first hover and follows its sidebar through close, reopen and merge", async () => {
@@ -160,12 +157,11 @@ describe("pull request links in chat", () => {
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
 		expect(card).toHaveTextContent("Share menu");
 		expect(card).toHaveTextContent("Checks passing");
-		for (const state of ["closed", "open", "merged"]) {
+		for (const [state, status] of [["closed", "Closed"], ["open", "Checks failing"], ["merged", "Merged"]]) {
 			act(() => {
 				queryClient.setQueryData(key, { prs: [{ ...summary, state, ci: { state: "failing" } }] });
 			});
-			expect(await within(card).findByText(new RegExp(`^${state}$`, "i"))).toBeInTheDocument();
-			expect(card).toHaveTextContent("Checks failing");
+			expect(await within(card).findByText(status)).toBeInTheDocument();
 			expect(screen.getByRole("link", { name: `#12, ${state}` })).toBeInTheDocument();
 		}
 		expect(screen.getByRole("link", { name: /other#12, open/ })).toBeInTheDocument();
@@ -186,7 +182,7 @@ describe("pull request links in chat", () => {
 		expect(within(card).queryByRole("link", { name: "Agent task" })).toBeNull();
 		expect(within(card).getByRole("button", { name: "Open Agent task" })).toBeInTheDocument();
 		pending.resolve({ data: { prs: [summary] } });
-		expect(await within(card).findByText("Share menu")).toBeInTheDocument();
+		expect(await within(card).findByRole("link", { name: "Share menu #12" })).toBeInTheDocument();
 		expect(card).toHaveTextContent("Merged");
 		await user.unhover(link);
 		await user.hover(screen.getByRole("link", { name: "#12, merged" }));
@@ -221,10 +217,9 @@ describe("pull request links in chat", () => {
 		expect(getMock).not.toHaveBeenCalled();
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, merged" }));
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
-		expect(await within(card).findByText("Share menu", undefined, { timeout: 3_000 })).toBeInTheDocument();
+		expect(await within(card).findByRole("link", { name: "Share menu #12" }, { timeout: 3_000 })).toBeInTheDocument();
 		expect(card).toHaveTextContent("Merged");
-		expect(card).toHaveTextContent("fix/share → main");
-		expect(card).toHaveTextContent("Checks passing");
+		expect(card).not.toHaveTextContent("Checks failing");
 		expect(getMock.mock.calls.filter(([path]) => path === "/api/v1/pr-preview")).toHaveLength(1);
 	});
 
@@ -243,7 +238,7 @@ describe("pull request links in chat", () => {
 		expect(card).toHaveTextContent("Merged");
 		expect(card).not.toHaveTextContent("Share menu");
 		pending.resolve({ data: { ...summary, title: "Standalone" } });
-		expect(await within(card).findByText("Standalone")).toBeInTheDocument();
+		expect(await within(card).findByRole("link", { name: "Standalone #12" })).toBeInTheDocument();
 		expect(card).toHaveTextContent("Merged");
 		expect(screen.getByRole("link", { name: "#12, merged" })).toBeInTheDocument();
 		rerender(<Chat current={{ ...current, cloud: { orgId: "other" } }} sessions={[]} />);
@@ -259,7 +254,7 @@ describe("pull request links in chat", () => {
 	it("lists the sessions on the PR from other projects, machines and Cloud, once each", async () => {
 		seed(PR, {});
 		queryClient.setQueryData(["workspaces"], [
-			{ id: "project", name: "api", path: "/api", sessions: [worker, { ...worker, id: "archived", title: "Archived task", isTerminated: true, status: "terminated" }] },
+			{ id: "project", name: "api", path: "/api", repo: "https://github.com/acme/api.git", sessions: [worker, { ...worker, id: "archived", title: "Archived task", isTerminated: true, status: "terminated" }] },
 			{ id: "elsewhere", name: "web", path: "/web", sessions: [
 				{ ...worker, id: "cloud-worker", workspaceId: "elsewhere", title: "Cloud task", cloud: { orgId: "org" } },
 				{ ...worker, id: "unrelated", title: "Unrelated task", prs: [{ ...fact, url: "https://github.com/acme/api/pull/13", number: 13 }] },
@@ -274,6 +269,8 @@ describe("pull request links in chat", () => {
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
 		const rows = within(card).getAllByRole("button").map((row) => row.getAttribute("aria-label"));
 		expect(rows).toEqual([expect.stringContaining("Agent task"), expect.stringContaining("Cloud task"), expect.stringContaining("Studio task")]);
+		expect(card).toHaveTextContent("Checks passing");
+		expect(card).not.toHaveTextContent(/\bapi\b/);
 	});
 
 	it("ignores a late standalone preload once the workspace supplies a merge", async () => {

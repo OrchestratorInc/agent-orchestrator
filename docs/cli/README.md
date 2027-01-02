@@ -809,14 +809,15 @@ remains supported for backward compatibility and cross-session coordination.
 To review someone else's PR, claim it as a review:
 `ao session claim-pr <pr-ref> --no-takeover --review`, or
 `ao spawn --claim-pr <pr-ref> --no-takeover --review`. Before the claim, the CLI
-turns off the session's automatic CI and review-comment fixing
-(`PATCH /api/v1/sessions/{id}/auto-inject-ci` and `.../auto-inject-review`) and
+turns off the session's automatic CI, merge-conflict and review-comment fixing
+(`PATCH /api/v1/sessions/{id}/auto-inject-ci`, which covers merge conflicts too,
+and `.../auto-inject-review`) and
 its native auto-review (`PUT /api/v1/sessions/{id}/auto-review`), so the session
 gets none of the PR's CI failures, merge conflicts, or review comments. These
 switches cover every PR the session owns; if the claim is refused, the CLI puts
 them back. `--review` implies `--no-takeover`, so it never takes the PR from a
 session that is working on it. To take the PR over, run `ao session claim-pr <pr-ref> --review=false`,
-which turns CI and review-comment fixing back on.
+which turns CI, merge-conflict and review-comment fixing back on.
 
 Both `ao session claim-pr` and `ao spawn --claim-pr` claim ownership metadata
 only. The claim step does not check out a branch or change HEAD, so
@@ -950,7 +951,9 @@ queue. The head check and provider enforcement still apply.
 PR actions are available through `ao pr merge` and
 `ao pr resolve-comments`. Review actions are available through `ao review ls`,
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
-`stop`), and `ao review submit`.
+`stop`), and `ao review submit`. `ao review ls --unsubmitted` adds the full last
+message of each Chat review that ended without submitting; it is not a review
+result.
 
 ## Configuration
 

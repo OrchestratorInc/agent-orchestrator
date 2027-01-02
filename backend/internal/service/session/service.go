@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
+	"github.com/aoagents/agent-orchestrator/backend/internal/playbackcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
@@ -56,6 +57,7 @@ type Store interface {
 	SetSessionOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
+	SetSessionAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches, updatedAt time.Time) (bool, error)
 	SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error)
 	SetSessionReviewerConfig(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, updatedAt time.Time) (bool, error)
 	SetSessionAutoReview(ctx context.Context, id domain.SessionID, enabled bool, updatedAt time.Time) (bool, error)
@@ -302,7 +304,7 @@ type Service struct {
 	runBackground       func(func())
 	ownerLocks          sync.Map
 	orchestratorLocksMu sync.Mutex
-	orchestratorLocks   map[domain.ProjectID]*sync.Mutex
+	orchestratorLocks   map[domain.ProjectID]chan struct{}
 	workspaceCache      *workspaceCache
 	workspaceManifests  *workspaceManifestIndex
 	// commitSelections caches resolved commit selections. Their keys are
@@ -366,6 +368,7 @@ type Service struct {
 	// artifactTracker lists artifact files with their identity. Nil lists them
 	// by path alone.
 	artifactTracker artifactTracker
+	playbackCopies  *playbackcopy.Maker
 	shareLinks      *sessionartifacts.ShareLinks
 	// runsOnComputerLogin reports whether a new session would launch on the
 	// computer's own CLI login rather than a saved account. Nil means always.
@@ -624,6 +627,7 @@ type Deps struct {
 	// ArtifactTracker follows renamed artifact files; daemon wiring passes the
 	// same Capturer. Left nil, files are listed by path with no identity.
 	ArtifactTracker artifactTracker
+	PlaybackCopies  *playbackcopy.Maker
 	ShareLinks      *sessionartifacts.ShareLinks
 }
 
@@ -633,7 +637,7 @@ func NewWithDeps(d Deps) *Service {
 	if backgroundContext == nil {
 		backgroundContext = context.Background()
 	}
-	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementDelay: defaultDelegatedTaskTitleDelay, titleRefinementQuietWindow: defaultDelegatedTaskTitleQuietWindow, titleRefinementMaxQuietWait: defaultDelegatedTaskTitleMaxQuietWait, titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, shareLinks: d.ShareLinks}
+	s := &Service{manager: d.Manager, store: d.Store, prClaimer: d.PRClaimer, scm: d.SCM, tracker: d.Tracker, clock: d.Clock, dataDir: d.DataDir, signalCapable: d.SignalCapable, telemetry: d.Telemetry, milestones: d.Milestones, delivery: d.Delivery, logger: d.Logger, backgroundContext: backgroundContext, agentReadiness: d.AgentReadiness, githubIdentity: d.GithubIdentity, titleRefinementSlots: make(chan struct{}, delegatedTaskTitleConcurrency), titleRefinementDelay: defaultDelegatedTaskTitleDelay, titleRefinementQuietWindow: defaultDelegatedTaskTitleQuietWindow, titleRefinementMaxQuietWait: defaultDelegatedTaskTitleMaxQuietWait, titleRefinementCancels: map[domain.SessionID]context.CancelFunc{}, outputTypeReconciler: d.OutputTypeReconciler, artifactDeleter: d.ArtifactDeleter, artifactTracker: d.ArtifactTracker, playbackCopies: d.PlaybackCopies, shareLinks: d.ShareLinks}
 	s.terminalTitles, _ = d.Store.(terminalTitleSource)
 	if folders, ok := d.Store.(sessionfolder.Store); ok {
 		s.folders = sessionfolder.New(folders)
@@ -700,8 +704,13 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	}
 	if cfg.Kind == domain.KindOrchestrator {
 		cfg.Async = true
-		unlock := s.lockOrchestratorProject(cfg.ProjectID)
-		defer unlock()
+		lock := s.orchestratorLock(cfg.ProjectID)
+		select {
+		case lock <- struct{}{}:
+			defer func() { <-lock }()
+		case <-ctx.Done():
+			return domain.Session{}, 0, 0, toSpawnAPIError(ctx.Err())
+		}
 
 		existing, err := s.activeOrchestrators(ctx, cfg.ProjectID)
 		if err != nil {
@@ -721,6 +730,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 				)
 			}
 			return newestSession(existing), 0, 0, nil
+		}
+	}
+	if cfg.Admit != nil {
+		if err := cfg.Admit(ctx); err != nil {
+			return domain.Session{}, 0, 0, err
 		}
 	}
 	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
@@ -1510,19 +1524,25 @@ func sessionNewer(a, b domain.SessionRecord) bool {
 }
 
 func (s *Service) lockOrchestratorProject(projectID domain.ProjectID) func() {
-	s.orchestratorLocksMu.Lock()
-	if s.orchestratorLocks == nil {
-		s.orchestratorLocks = make(map[domain.ProjectID]*sync.Mutex)
-	}
-	mu := s.orchestratorLocks[projectID]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		s.orchestratorLocks[projectID] = mu
-	}
-	s.orchestratorLocksMu.Unlock()
+	lock := s.orchestratorLock(projectID)
+	lock <- struct{}{}
+	return func() { <-lock }
+}
 
-	mu.Lock()
-	return mu.Unlock
+// orchestratorLock is held by sending to it and released by receiving, so a
+// wait for it can end with a context.
+func (s *Service) orchestratorLock(projectID domain.ProjectID) chan struct{} {
+	s.orchestratorLocksMu.Lock()
+	defer s.orchestratorLocksMu.Unlock()
+	if s.orchestratorLocks == nil {
+		s.orchestratorLocks = make(map[domain.ProjectID]chan struct{})
+	}
+	lock := s.orchestratorLocks[projectID]
+	if lock == nil {
+		lock = make(chan struct{}, 1)
+		s.orchestratorLocks[projectID] = lock
+	}
+	return lock
 }
 
 // RestoreSettings are the model and effort a restore relaunches on.
@@ -1838,7 +1858,12 @@ func (s *Service) DeleteArtifacts(ctx context.Context, id domain.SessionID, ids 
 	if stored := rec.Metadata.ArtifactDir; stored != "" && filepath.Clean(stored) != sessionartifacts.Dir(s.dataDir, id) {
 		return nil, errors.Errorf("delete artifacts %s: artifact dir %q is outside the data dir", id, stored)
 	}
+	dir := sessionartifacts.Dir(s.dataDir, id)
+	s.playbackCopies.Stop(dir)
 	if len(ids) > 0 {
+		for path := range ids {
+			s.playbackCopies.Delete(dir, path)
+		}
 		kept, err = s.artifactDeleter.DeleteFiles(ctx, rec, ids)
 	} else {
 		err = s.artifactDeleter.DeleteSession(ctx, id)
@@ -1872,6 +1897,7 @@ func (s *Service) Delete(ctx context.Context, id domain.SessionID, cleanup bool)
 		return toAPIError(err)
 	}
 	s.cancelTitleRefinement(id)
+	s.playbackCopies.Stop(sessionartifacts.Dir(s.dataDir, id))
 	s.deleteArtifactDir(ctx, id)
 	// A kept record left by an earlier keeping delete that failed.
 	s.forgetKeptArtifacts(ctx, id)
@@ -2094,6 +2120,14 @@ func (s *Service) lockAutomationOwner(ctx context.Context, id domain.SessionID, 
 
 // ResumeAutomationAgent resumes a scheduled session under its current owner's claim.
 func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID, ownerID string) error {
+	return s.WithAutomationOwner(ctx, id, ownerID, func() error {
+		_, err := s.ResumeAgentQuietly(ctx, id)
+		return err
+	})
+}
+
+// WithAutomationOwner runs change only while the session still belongs to the schedule's bot.
+func (s *Service) WithAutomationOwner(ctx context.Context, id domain.SessionID, ownerID string, change func() error) error {
 	if ownerID != "" {
 		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
 		if err != nil {
@@ -2104,8 +2138,7 @@ func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID
 		}
 		defer unlock()
 	}
-	_, err := s.ResumeAgentQuietly(ctx, id)
-	return err
+	return change()
 }
 
 // RequestAutomationKill closes a session only while it still belongs to the schedule's bot.
@@ -2163,12 +2196,25 @@ func (s *Service) SetAutoInjectReview(ctx context.Context, id domain.SessionID, 
 	return s.Get(ctx, id)
 }
 
-// SetAutoInjectCI persists the default automatic CI-failure injection policy
-// for PRs created after this update. Existing PRs keep their captured policy.
+// SetAutoInjectCI persists the CI-failure and merge-conflict policies together
+// for the session and its PRs, for clients that predate SetAutoFix.
 func (s *Service) SetAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error) {
 	updated, err := s.store.SetSessionAutoInjectCI(ctx, id, autoInject, time.Now().UTC())
 	if err != nil {
 		return domain.Session{}, errors.Errorf("set auto-inject CI %s: %w", id, err)
+	}
+	if !updated {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s.Get(ctx, id)
+}
+
+// SetAutoFix persists the named automatic fixing switches for the session and
+// its PRs together.
+func (s *Service) SetAutoFix(ctx context.Context, id domain.SessionID, switches domain.AutoFixSwitches) (domain.Session, error) {
+	updated, err := s.store.SetSessionAutoFix(ctx, id, switches, time.Now().UTC())
+	if err != nil {
+		return domain.Session{}, errors.Errorf("set automatic fixing %s: %w", id, err)
 	}
 	if !updated {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")

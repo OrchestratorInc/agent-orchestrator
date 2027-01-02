@@ -68,6 +68,7 @@ type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | 
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
 type ProxyRequest = Readable & { headers: IncomingHttpHeaders; url?: string; method?: string };
 type ProxyResponse = Writable & {
+	req: ProxyRequest;
 	headersSent: boolean;
 	writableFinished: boolean;
 	socket?: object | null;
@@ -544,7 +545,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 
 	const answerUpstreamFailure = (res: ProxyResponse, error: Error, method: string | undefined, path: string, kind?: PreviewTarget["kind"]): void => {
 		warn(`upstream ${upstream.host} failed on ${method} ${safeLogPath(path, kind)} (${failureText(error)}); answering 502`);
-		if (res.headersSent) {
+		// Chromium reads a video on after a dropped connection, but gives up on an error answer.
+		if (res.headersSent || /^bytes=[1-9]/.test(res.req.headers.range ?? "")) {
 			// With an error, as in relayResponse.
 			res.destroy(error);
 			return;
@@ -836,6 +838,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			} catch (error) {
 				if (closing || unreachable(error)) answerUpstreamFailure(res, error as Error, req.method, path, preview?.kind);
 				else answerIdentityFailure(res, error, req.method, path, preview?.kind);
+				releaseStream();
+				return;
 			}
 			// Only a request sent over the session keeps its slot.
 			if (!session || left || res.writableEnded) releaseStream();
