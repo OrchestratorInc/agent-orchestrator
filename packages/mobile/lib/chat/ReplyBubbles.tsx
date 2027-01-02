@@ -27,16 +27,17 @@ export function ReplyBubbles({ text, streaming, selectionSource, turnId, above, 
 	const width = useReplyBubbleWidth();
 	const parts = useMemo(() => replyBubbleParts(text, streaming), [text, streaming]);
 	if (!text.trim()) return null;
+	const wholeText = !streaming && parts.length > 1 ? text : undefined;
 	const inBubble = (index: number) => index < 0 ? above === "bubble" : index >= parts.length ? below === "bubble" : parts[index].kind === "text" || parts[index].kind === "table";
 	return (
 		<View style={styles.parts}>
 			{parts.map((part, index) => {
 				const markdown = <ChatMarkdown text={part.text} streaming={streaming && index === parts.length - 1} continuousSelection fitsText />;
 				const target = selectionSource && { ...selectionSource, role: "assistant" as const, turnId, text: part.text, start: part.start };
-				if (!inBubble(index)) return <MessageBubble key={part.start} target={target} copyText={part.text} swipes={false} size={{ width }}>{markdown}</MessageBubble>;
+				if (!inBubble(index)) return <MessageBubble key={part.start} target={target} copyText={part.text} wholeText={wholeText} swipes={false} size={{ width }}>{markdown}</MessageBubble>;
 				const fills = part.kind === "table" || HAS_IMAGE.test(part.text);
 				return (
-					<MessageBubble key={part.start} testID="reply-bubble" target={target} copyText={part.text} swipes={part.kind !== "table"} size={fills ? { width, maxWidth: "100%" } : { maxWidth: width }} bubble={[styles.surface, inBubble(index - 1) && styles.joinAbove, inBubble(index + 1) && styles.joinBelow]}>
+					<MessageBubble key={part.start} testID="reply-bubble" target={target} copyText={part.text} wholeText={wholeText} swipes={part.kind !== "table"} size={fills ? { width, maxWidth: "100%" } : { maxWidth: width }} bubble={[styles.surface, inBubble(index - 1) && styles.joinAbove, inBubble(index + 1) && styles.joinBelow]}>
 						{markdown}
 					</MessageBubble>
 				);
