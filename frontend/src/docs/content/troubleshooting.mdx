@@ -23,9 +23,11 @@ ao doctor --json
 
 ## Failed to create workspace parent initial commit
 
-**New orchestrator** commits to a separate Git repository (the workspace parent), even with **Add later**. You can see `WORKSPACE_PARENT_COMMIT_FAILED` after a successful clone. An empty child repo is a different issue. Don’t commit or push to the clone to fix this.
+**New orchestrator** commits to its own Git repository (the workspace parent), even with **Add later**. This can fail after a successful clone. An empty child repo is a different issue. Don’t commit or push to the clone to fix this.
 
-**Check Git identity** outside any repository, on the same machine and OS account as Orchestrator. These Bash commands show only the exit status for each role.
+`WORKSPACE_PARENT_COMMIT_FAILED` alone doesn’t tell you why Git refused the commit. Check Git’s error privately. If a hook or signing failed, keep those protections enabled. If the cause is unclear, [get help](#still-stuck) with your app version and a redacted error.
+
+On **v0.16.3** and other builds without a fallback, **check Git identity** only if Git reports `Author identity unknown`, `Committer identity unknown` or `unable to auto-detect email address`. Use Bash outside any repository, on the same machine and OS account as Orchestrator. These commands print only exit codes.
 
 ```text title="Bash"
 git var GIT_AUTHOR_IDENT \
@@ -36,10 +38,7 @@ git var GIT_COMMITTER_IDENT \
 echo "Committer status: $?"
 ```
 
-Zero means Git found that identity in this shell. A nonzero code alone doesn’t identify the cause. The app’s environment can differ. Check Git’s error privately if available.
-
-- **Missing identity** (`Author identity unknown` or `unable to auto-detect email address`). Follow your team’s approved `user.name` and `user.email` setup for that OS account. Settings in the clone alone won’t apply. Avoid changing global defaults just for this.
-- **Hook or signing error**. Keep the checks enabled. If unsure, [get help](#still-stuck) with only the status codes and a redacted error.
+Zero means Git found that identity in this shell. A failed check alone doesn’t prove the app lacks it. If Git confirms a missing identity, follow your team’s approved `user.name` and `user.email` setup for that account. Settings in the clone alone won’t apply. Leave global defaults unchanged.
 
 After resolving the cause, retry **New orchestrator**. Use **Add a local folder** to reuse any clone already on disk.
 
