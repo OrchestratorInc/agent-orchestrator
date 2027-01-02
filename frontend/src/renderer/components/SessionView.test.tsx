@@ -33,6 +33,7 @@ import { chatDraftScopeKey } from "../lib/chat-drafts";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { noteCloudWorkerStarting, resetCloudWorkerStartingForTests } from "../lib/cloud-worker-starting";
 import { CloudCpError } from "../lib/cloud-cp/errors";
+import { subscribeCloudSessionEvents } from "../lib/cloud-cp/session-events-hub";
 import { useFileAttachments, type FileAttachment } from "../hooks/useFileAttachments";
 import { forgetSharedSessions, rememberSharedSessions } from "../lib/shared-session-memory";
 import { useMainViewVisible } from "../lib/main-view-visibility";
@@ -2955,14 +2956,82 @@ describe("SessionView", () => {
 		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
 	});
 
-	it("keeps the startup screen for a new Coder Chat session", () => {
+	it.each([false, true])("follows only startup events for a Chat session's startup screen until its chat has loaded (loaded: %s)", async (loaded) => {
 		const session = workerSession("sess-2");
 		session.mode = "chat";
 		session.runtimeConnected = false;
 		session.cloud = { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "provisioning" };
 
-		render(<SessionView sessionId="sess-2" />);
+		const view = render(<SessionView sessionId="sess-2" />);
 		expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
+		if (loaded) act(() => view.client.setQueryData(["cloud-chat-events", "cloud-org", "sess-2"], []));
+		await waitFor(() => expect(cloudGetSessionMock).toHaveBeenCalled());
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		const fromStart = (subscribeSessionEventsMock.mock.calls as unknown as [{ after?: number; types?: string[] }][]).filter(([options]) => options.after === 0);
+		if (loaded) expect(fromStart).toEqual([]);
+		else expect(fromStart[0][0].types).toContain("workspace.script.step");
+		for (const [options] of fromStart) expect(options.types ?? ["chat.assistant_delta"]).not.toContain("chat.assistant_delta");
+	});
+
+	it.each([
+		["failed", "this start's", 5, true],
+		["failed", "an earlier start's", 3 * 60, false],
+		["running", "this start's, quiet for over an hour", 70, true],
+		["running", "an earlier start's", 3 * 60, false],
+	])("reads a %s Setup run from before the chat's window for the startup screen: %s", async (status, _, minutesAgo, shown) => {
+		const session = workerSession("sess-2");
+		session.mode = "chat";
+		session.runtimeConnected = false;
+		session.cloud = { orgId: "cloud-org", sandboxProvider: "coder", desiredState: "running", observedState: "provisioning" };
+		const setupStep = {
+			type: "workspace.script.step", sequence: 4, sessionId: "sess-2", createdAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+			payload: { phase: "setup", runId: "setup-1", step: 1, total: 1, status, ...(status === "failed" ? { exitCode: 3 } : {}), command: "make deps", repository: "" },
+		};
+		listSessionEventsMock.mockImplementation(async (_org: string, _session: string, query: { types?: readonly string[] }) =>
+			({ events: query.types?.includes("workspace.script.step") ? [setupStep] : [], hasMore: false, nextAfter: 4 }));
+		const view = render(<SessionView sessionId="sess-2" />);
+		act(() => {
+			view.client.setQueryData(["cloud-chat-history", "cloud-org", "sess-2"], { hasOlder: true, nextBefore: 900, recentPending: false, loadingOlder: false, generation: 1 });
+			view.client.setQueryData(["cloud-chat-events", "cloud-org", "sess-2"], [{ type: "scm.updated", sequence: 900, sessionId: "sess-2", createdAt: new Date().toISOString(), payload: {} }]);
+		});
+		await waitFor(() => expect(view.client.getQueryData(["cloud-script-steps", "cloud-org", "sess-2"])).toEqual([setupStep]));
+		const loader = within(screen.getByTestId("cloud-session-loader-screen"));
+		if (shown) expect(await loader.findByTestId("script-run-panel")).toHaveTextContent("make deps");
+		else expect(loader.queryByTestId("script-run-panel")).not.toBeInTheDocument();
+	});
+
+	it.each([["in", true], ["below", false]])("opens a pane split the shared stream passed over as the chat's history landed, %s its newest page", async (_, inPage) => {
+		const session = workerSession("sess-2");
+		session.mode = "chat";
+		session.cloud = { orgId: "cloud-org", createdByUserId: "guest-user", sandboxProvider: "docker", desiredState: "running", observedState: "running" };
+		const claim = vi.spyOn(aoBridge.cloud, "claimPaneSplit").mockResolvedValue(false);
+		const hang = vi.fn(async (options: unknown) => {
+			await new Promise((resolve) => (options as { signal: AbortSignal }).signal.addEventListener("abort", resolve, { once: true }));
+			return undefined;
+		});
+		subscribeSessionEventsMock.mockImplementation(hang);
+		const requestId = inPage ? "5b0b2f0e-6a53-4c1c-9d3b-1f1f0a4f7c11" : "5b0b2f0e-6a53-4c1c-9d3b-1f1f0a4f7c12";
+		useUiStore.setState({ developerMode: true, splitPanes: true });
+		const view = render(<SessionView sessionId="sess-2" />);
+		act(() => view.client.setQueryData(["cloud-me", "https://cloud.example.test", "guest-user"], { user: { id: "guest-user" } }));
+		await waitFor(() => expect((hang.mock.lastCall?.[0] as { types?: string[] })?.types).toContain("pane.split"));
+		const split = { type: "pane.split", sequence: 899, sessionId: "sess-2", createdAt: new Date().toISOString(), payload: { requestId, side: "right" } };
+		listSessionEventsMock.mockImplementation(async (_org: string, _session: string, query: { types?: readonly string[] }) =>
+			({ events: query.types?.includes("pane.split") ? [split] : [], hasMore: false, nextAfter: 899 }));
+		act(() => view.client.setQueryData(["cloud-chat-events", "cloud-org", "sess-2"], [
+			...(inPage ? [split] : []),
+			{ type: "chat.assistant_message", sequence: 900, sessionId: "sess-2", createdAt: new Date().toISOString(), payload: {} },
+		]));
+		const unsubscribe = subscribeCloudSessionEvents({ baseUrl: "https://cloud.example.test", orgId: "cloud-org", sessionId: "sess-2" }, { onEvent: () => undefined, resumeAfter: () => 900 });
+		try {
+			await waitFor(() => expect(hang.mock.lastCall?.[0]).toMatchObject({ after: 900 }));
+			await waitFor(() => expect(claim.mock.calls).toEqual([["sess-2", requestId]]));
+		} finally {
+			unsubscribe();
+			claim.mockRestore();
+			useUiStore.setState({ developerMode: false, splitPanes: false });
+			subscribeSessionEventsMock.mockImplementation(async () => undefined);
+		}
 	});
 
 	describe("the first message of a session starting behind the startup screen", () => {

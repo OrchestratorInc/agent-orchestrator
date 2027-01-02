@@ -203,12 +203,13 @@ import { withOptimisticSessionTitle } from "../hooks/optimistic-session-titles";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
 import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
-import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
+import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent, WORKSPACE_STARTUP_EVENT_TYPES } from "../lib/cloud-worker-starting";
 import { CLOUD_DESKTOP_FEATURE, SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
 import { takeCloudPaneSplit } from "../lib/cloud-pane";
 import { useCloudSessionEventListener, useCloudSessionEventStream } from "../hooks/useCloudSessionEvents";
-import { latestScriptRun } from "../lib/cloud-script-runs";
-import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
+import { latestScriptRun, SCRIPT_RUN_END_EVENTS, SCRIPT_STEP_EVENT } from "../lib/cloud-script-runs";
+import { CLOUD_CHAT_NEWEST, cloudChatHistoryKey, type CloudChatHistory } from "../lib/cloud-chat-history";
+import { cloudChatEventsQueryKey, cloudScriptStepsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { sessionReadKey, useSessionReadStore } from "../stores/session-read-store";
@@ -609,7 +610,12 @@ function startupEventProgress(events: readonly CloudCpClientEvent[], cutoff: num
 	return latest;
 }
 
-function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, eventsFromChat = false, queuedMessage, onArchive }: {
+const STARTUP_EVENT_TYPES: readonly string[] = [...new Set([...WORKSPACE_STARTUP_EVENT_TYPES, SCRIPT_STEP_EVENT, ...SCRIPT_RUN_END_EVENTS])];
+/** The longest a running Setup step can go without an event: its 120 minute limit, with room to report. */
+const SETUP_STEP_QUIET_MAX_MS = 150 * 60_000;
+const PANE_SPLIT_EVENT_TYPES: readonly string[] = ["pane.split"];
+
+function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, eventsFromChat = false, resolving = false, queuedMessage, onArchive }: {
 	sessionId: string; orgId: string; createdAt?: string; observedState?: string; workerConnected: boolean; terminalOnly: boolean; completed?: boolean; startupNote?: string; coderWorkspaceUrl?: string; queuedMessage?: string;
 	/** Archives the session: the way out of a start that does not finish. */
 	onArchive?: () => void;
@@ -620,19 +626,37 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 	 * be one. The steps then follow the chat's list rather than a poll here.
 	 */
 	eventsFromChat?: boolean;
+	/** The session has not resolved, so no chat is mounted to read its events yet. */
+	resolving?: boolean;
 }) {
 	const { baseUrl, client } = useCloudCp();
 	const queryClient = useQueryClient();
+	// Under a Chat session the steps follow the chat's own list of the events.
+	const chatEventsKey = cloudChatEventsQueryKey(orgId, sessionId);
+	const followsChat = Boolean(orgId) && !terminalOnly && eventsFromChat;
+	const chatEvents = useCachedQueryData<CloudCpClientEvent[]>(chatEventsKey, followsChat);
+	const chatHistory = useCachedQueryData<CloudChatHistory>(cloudChatHistoryKey(orgId, sessionId), followsChat);
+	// A chat holding only its newest events can lack this start's Setup run: read the step log itself.
+	const setupBeforeChat = Boolean(chatEvents && chatHistory?.hasOlder);
+	const chatGeneration = chatHistory?.generation;
+	useEffect(() => {
+		if (setupBeforeChat) void queryClient.invalidateQueries({ queryKey: cloudScriptStepsQueryKey(orgId, sessionId), exact: true });
+	}, [chatGeneration, orgId, queryClient, sessionId, setupBeforeChat]);
+	const replayCutoff = useRef(Date.now() - 60 * 60 * 1_000);
+	const runningSetupCutoff = useRef(Date.now() - SETUP_STEP_QUIET_MAX_MS);
 	// The project's Setup log, fed by this loader's own stream and poll below,
 	// or read from the chat's own list under a Chat session.
-	const scriptRuns = useCloudScriptRuns(orgId || undefined, sessionId, { fetch: false });
-	const latestSetup = terminalOnly ? undefined : latestScriptRun(scriptRuns, "setup");
+	const scriptRuns = useCloudScriptRuns(orgId || undefined, sessionId, { fetch: setupBeforeChat });
+	const newestSetup = terminalOnly ? undefined : latestScriptRun(scriptRuns, "setup");
+	// One from before both the chat's window and the cutoff is an earlier start's.
+	const earlierSetup = setupBeforeChat && newestSetup && newestSetup.lastSequence < (chatEvents?.[0]?.sequence ?? 0)
+		&& Date.parse(newestSetup.lastEventAt ?? "") < (newestSetup.status === "running" ? runningSetupCutoff : replayCutoff).current;
+	const latestSetup = earlierSetup ? undefined : newestSetup;
 	const setupRun = latestSetup?.status === "running" || latestSetup?.status === "failed" ? latestSetup : undefined;
 	const factIndex = cloudStartupStage(observedState, workerConnected, terminalOnly);
 	const [factProgress, setFactProgress] = useState({ index: factIndex, since: createdAt ?? new Date().toISOString() });
 	const [remoteProgress, setRemoteProgress] = useState({ index: factIndex, since: createdAt ?? new Date().toISOString() });
 	const [progress, setProgress] = useState({ index: terminalOnly ? 3 : 0, since: createdAt ?? new Date().toISOString() });
-	const replayCutoff = useRef(Date.now() - 60 * 60 * 1_000);
 	// The loader comes down once the sessions list says the worker connected.
 	// Its own stream and poll learn that first, and refresh the list then
 	// instead of leaving the loader up until the list's next poll.
@@ -643,13 +667,15 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 	// exists, ahead of the session list's slower refresh.
 	const [polledWorkspaceUrl, setPolledWorkspaceUrl] = useState<string>();
 	// The session's shared event stream, from its start: the Setup log and the
-	// stages need every event.
+	// stages need every one of their events. Once a mounted chat has its list they
+	// follow that, and asking from the start would replay the conversation to it.
 	const streamOpen = useCloudSessionEventStream({
 		baseUrl,
 		orgId,
 		sessionId,
-		enabled: !terminalOnly,
-		resumeAfter: () => 0,
+		enabled: !terminalOnly && (!eventsFromChat || resolving || !chatEvents),
+		types: STARTUP_EVENT_TYPES,
+		resumeAfter: () => (eventsFromChat ? queryClient.getQueryData<CloudCpClientEvent[]>(chatEventsKey)?.at(-1)?.sequence : undefined) ?? 0,
 		onEvent: (event) => {
 			if (event.sessionId === sessionId) recordCloudScriptStepEvents(queryClient, orgId, sessionId, [event]);
 			if (orgId) recordCloudWorkspaceStartupEvent(orgId, sessionId, event);
@@ -694,8 +720,6 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 			if (timer !== undefined) window.clearTimeout(timer);
 		};
 	}, [baseUrl, client, orgId, queryClient, sessionId, terminalOnly]);
-	// Under a Chat session the steps follow the chat's own list of the events.
-	const chatEvents = useCachedQueryData<CloudCpClientEvent[]>(cloudChatEventsQueryKey(orgId, sessionId), Boolean(orgId) && !terminalOnly && eventsFromChat);
 	useEffect(() => {
 		const latest = chatEvents && startupEventProgress(chatEvents, replayCutoff.current);
 		if (latest) setProgress((current) => latest.index > current.index ? latest : current);
@@ -3274,25 +3298,36 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		return () => { cloudSplitTarget.current = null; };
 	}, [cloudSplitEnabled, cloudSplitVisible, uiSessionId]);
 
+	const openCloudPaneSplit = (event: CloudCpClientEvent) => {
+		const split = takeCloudPaneSplit(event, sessionId, cloudSplitVisible && !document.hidden);
+		if (!split) return;
+		void aoBridge.cloud.claimPaneSplit(sessionId, split.requestId).then(async (claimed) => {
+			if (!claimed) return;
+			let opened = false;
+			try {
+				if (document.hidden || cloudSplitTarget.current !== uiSessionId) return;
+				if (Math.abs(Date.now() - Date.parse(event.createdAt)) >= 30_000) return;
+				opened = Boolean(splitNewTerminalRef.current(split.side, undefined, split.requestId));
+			} finally {
+				await aoBridge.cloud.finishPaneSplit(sessionId, split.requestId, opened);
+			}
+		}).catch((error: unknown) => console.warn("Cloud pane split failed", error));
+	};
+	const openCloudPaneSplitRef = useRef(openCloudPaneSplit);
+	openCloudPaneSplitRef.current = openCloudPaneSplit;
 	useCloudSessionEventListener({
 		baseUrl: cloudCpBaseUrl,
 		orgId: session?.cloud?.orgId,
 		sessionId,
 		enabled: cloudSplitEnabled,
-		onEvent: (event) => {
-			const split = takeCloudPaneSplit(event, sessionId, cloudSplitVisible && !document.hidden);
-			if (!split) return;
-			void aoBridge.cloud.claimPaneSplit(sessionId, split.requestId).then(async (claimed) => {
-				if (!claimed) return;
-				let opened = false;
-				try {
-					if (document.hidden || cloudSplitTarget.current !== uiSessionId) return;
-					if (Math.abs(Date.now() - Date.parse(event.createdAt)) >= 30_000) return;
-					opened = Boolean(splitNewTerminalRef.current(split.side, undefined, split.requestId));
-				} finally {
-					await aoBridge.cloud.finishPaneSplit(sessionId, split.requestId, opened);
-				}
-			}).catch((error: unknown) => console.warn("Cloud pane split failed", error));
+		types: PANE_SPLIT_EVENT_TYPES,
+		onEvent: openCloudPaneSplit,
+		// What the stream skipped is in the chat's list, or below its newest page; a request already taken is not taken again.
+		onSkip: () => {
+			const orgId = session?.cloud?.orgId ?? "";
+			for (const event of queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsQueryKey(orgId, sessionId)) ?? []) openCloudPaneSplit(event);
+			void cloudCpClient.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: 20, types: PANE_SPLIT_EVENT_TYPES })
+				.then((page) => page.events.forEach((event) => openCloudPaneSplitRef.current(event)), () => undefined);
 		},
 	});
 
@@ -5076,6 +5111,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 						completed={showCompletedLoader}
 						startupNote={waitingOnProvider ? t("cloud.startupError.providerWaiting") : startupProblem?.phase === "retrying" ? startupProblem.message : undefined}
 						coderWorkspaceUrl={session?.cloud?.coderWorkspaceUrl}
+						resolving={!session}
 						eventsFromChat={!session || Boolean(showChatSurface && session.cloud)}
 						queuedMessage={startupQueuedMessage}
 						onArchive={session && !browserOnly && canArchiveWorkerSession(session) ? () => setQuickDetailsArchiveOpen(true) : undefined}
