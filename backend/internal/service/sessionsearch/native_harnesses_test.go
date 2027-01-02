@@ -129,6 +129,9 @@ func TestOpenCodeStoreIsIndexedReadOnly(t *testing.T) {
 	if got := search(t, f.svc, "row-level lock"); len(got.Results) != 1 {
 		t.Fatalf("opencode assistant reply missing: %+v", got.Results)
 	}
+	if got := search(t, f.svc, "legacyshellneedle"); len(got.Results) != 1 || got.Results[0].Kind != domain.SessionSearchKindCommand {
+		t.Fatalf("opencode shell command missing: %+v", got.Results)
+	}
 
 	after, err := os.Stat(databasePath)
 	if err != nil {
@@ -175,6 +178,10 @@ func seedOpenCodeDatabase(t *testing.T, path string) {
 		VALUES ('m3', 'sess-opencode', 'idle', 3, 3, 3, '{"outcome":"ok"}')`); err != nil {
 		t.Fatalf("seed opencode idle message: %v", err)
 	}
+	if _, err := db.Exec(`INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data)
+		VALUES ('m4', 'sess-opencode', 'shell', 4, 4, 4, '{"command":"printf legacyshellneedle"}')`); err != nil {
+		t.Fatalf("seed opencode shell message: %v", err)
+	}
 }
 
 // The older OpenCode schema stores one row per message with no type column.
@@ -206,6 +213,11 @@ func TestOpenCodeLegacySchemaIsIndexed(t *testing.T) {
 		'{"role":"user","content":[{"type":"text","text":"legacy schema probe"}]}')`); err != nil {
 		t.Fatalf("seed legacy message: %v", err)
 	}
+	if _, err := db.Exec(`CREATE TABLE part (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, message_id TEXT NOT NULL, data TEXT NOT NULL);
+		INSERT INTO message VALUES ('m2', 'sess-opencode', 2, 2, '{"role":"assistant"}');
+		INSERT INTO part VALUES ('p1', 'sess-opencode', 'm2', '{"type":"text","text":"standalonelegacypart"}')`); err != nil {
+		t.Fatalf("seed legacy part: %v", err)
+	}
 	_ = db.Close()
 
 	f := newFixture(t, sessionsearch.TranscriptRoots{OpenCodeData: dataHome})
@@ -216,6 +228,9 @@ func TestOpenCodeLegacySchemaIsIndexed(t *testing.T) {
 	}
 	if got := search(t, f.svc, "legacy schema probe"); len(got.Results) != 1 {
 		t.Fatalf("legacy opencode message missing: %+v", got.Results)
+	}
+	if got := search(t, f.svc, "standalonelegacypart"); len(got.Results) != 1 {
+		t.Fatalf("legacy opencode stored part missing: %+v", got.Results)
 	}
 }
 

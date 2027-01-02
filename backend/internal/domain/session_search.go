@@ -158,8 +158,9 @@ type SessionSearchSource struct {
 	// hashes its visible message ids and activity revisions, which is what makes
 	// a rollback or an edit re-index even though the sequence head did not move.
 	Fingerprint string
-	// Stamp is the cheap aggregate a Chat sweep compared before deciding to read
-	// this conversation. Native sources leave it empty and use the byte offset.
+	// Stamp is a source-specific aggregate: Chat uses its conversation stamp;
+	// OpenCode v2 stores the provider row count at CursorValue to detect rewinds.
+	// Other native sources leave it empty.
 	Stamp         string
 	DocCount      int64
 	State         SessionSearchSourceState
