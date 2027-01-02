@@ -1594,7 +1594,7 @@ export type CloudCpHarnessInspectResponse = Schemas["HarnessInspectResponse"];
 // ---------------------------------------------------------------------------
 
 /** The harnesses whose CLI release AO Cloud manages for an organization. */
-export type CloudCpManagedHarness = "claude-code" | "codex" | "cursor";
+export type CloudCpManagedHarness = "claude-code" | "codex" | "cursor" | "opencode";
 
 /**
  * One harness as an organization's new Cloud sessions run it. `plan`,
@@ -1816,9 +1816,10 @@ export interface CloudCpChatModelsResponse {
 		supportsFast?: boolean;
 	}>;
 	/**
-	 * Where a new task's catalog came from: a Cloud worker running this CLI
-	 * version with the user's current credential, or the models the control
-	 * plane's pinned CLI version supports. Absent from a session's own list,
+	 * Where a new task's catalog came from: the account's own list for this
+	 * CLI version under the user's current credential (saved at sign-in or
+	 * reported by a Cloud worker), or the models the control plane's pinned
+	 * CLI version supports. Absent from a session's own list,
 	 * which that session's worker reported.
 	 */
 	source?: "worker" | "release";

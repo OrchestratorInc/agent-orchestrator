@@ -1,12 +1,10 @@
 import { CloudCpError, type CloudCpChatModelsResponse } from "./cloud-cp";
 
 /**
- * Cloud's model list for an agent: the models a Cloud worker running the
- * pinned CLI listed for the signed-in account (source "worker", verified), or,
- * before any worker has, the ones that CLI release supports for every account
- * (source "release"). The control plane learns the account's list from every
- * session's worker on its own, for every agent with a lister, so "release" is
- * only the brief state before the account's first one.
+ * Cloud's model list for an agent: the signed-in account's own list for the
+ * pinned CLI, saved at sign-in or reported by a Cloud worker (source "worker"),
+ * or, before there is one, the models that CLI release supports for every
+ * account (source "release").
  */
 export type CloudModelCatalog = CloudCpChatModelsResponse;
 

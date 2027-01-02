@@ -6332,7 +6332,7 @@
 	"newTask.cloudModelsFailed": "Orchestrator Cloud の {{agent}} のモデルを読み込めませんでした。既定を使うか、モデル ID を入力してください。",
 	"newTask.cloudModelsRelease": "{{agent}} {{version}} のモデル",
 	"newTask.cloudModelsUnavailable": "Orchestrator Cloud には {{agent}} のモデル一覧がありません。既定を使うか、モデル ID を入力してください。",
-	"newTask.cloudModelsVerified": "あなたのクラウドワーカーで確認済み",
+	"newTask.cloudModelsVerified": "あなたのアカウントで使えるモデル",
 	"newTask.cloudModelUnavailable": "{{model}} はクラウドのあなたの {{agent}} アカウントでは利用できないため、実行されません。別のモデルを選んでください。",
 	"newTask.cloudProjectModelUnavailable": "このプロジェクトのモデル {{model}} はクラウドのあなたの {{agent}} アカウントでは利用できないため、タスクは既定のモデルを使います。プロジェクト設定で変更してください。",
 	"chat.cloudModelUnavailableNotice": "{{model}} はクラウドのあなたの {{agent}} アカウントでは利用できないため、このセッションは既定のモデルを使います。",

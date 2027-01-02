@@ -37,7 +37,7 @@ for (const variant of Object.keys(notices)) {
 		if (variant === "legacy") expect(desktopCatalogReads).toBeGreaterThan(0);
 		else expect(desktopCatalogReads).toBe(0);
 		if (variant === "release" || variant === "worker") {
-			await expect(page.getByText(variant === "worker" ? "Verified on your Cloud workers" : "Models for Codex 0.130.0")).toBeVisible();
+			await expect(page.getByText(variant === "worker" ? "Models for your account" : "Models for Codex 0.130.0")).toBeVisible();
 			await page.screenshot({ path: testInfo.outputPath(`cloud-catalog-${variant}-menu.png`) });
 			await page.getByRole("menuitem", { name: "Cloud model" }).click();
 			await page.getByRole("button", { name: "Effort", exact: true }).click();
