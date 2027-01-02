@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { afterEach, expect, it, vi } from "vitest";
 import { captureApiErrorToSentry, captureExceptionToSentry, captureOnboardingFailureToSentry } from "./sentry";
