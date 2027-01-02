@@ -78,7 +78,11 @@ func (Adapter) RunInstall(ctx context.Context, command ports.InstallCommand, std
 	if err != nil {
 		return err
 	}
-	aoprocess.ConfigureTreeCancellation(cmd)
+	if command.StopGrace > 0 {
+		aoprocess.ConfigureTreeTermination(cmd, command.StopGrace)
+	} else {
+		aoprocess.ConfigureTreeCancellation(cmd)
+	}
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = strings.NewReader("")
 	cmd.Stdout = stdout

@@ -2,6 +2,10 @@ package systeminstall
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -88,14 +92,55 @@ func (v *Verifier) Verify(ctx context.Context, target Target) (VerifyResult, err
 		}
 		return result, errors.Errorf("run %s version probe: %w", target, err)
 	}
-	return VerifyResult{ResolvedPath: path, Output: out.String()}, nil
+	result := VerifyResult{ResolvedPath: path, Output: out.String()}
+	if target == TargetMastraCode {
+		if version := installedPackageVersion(path, "mastracode"); version != "" {
+			result.Output = "mastracode " + version + "\n"
+		}
+	}
+	return result, nil
 }
 
 // versionArgs is the native version command; most CLIs take --version, but
-// Docker Agent only has a `version` subcommand and rejects the flag.
+// Docker Agent only has a `version` subcommand and rejects the flag. Mastra
+// Code has neither: --help still loads the whole CLI without starting a run.
 func versionArgs(target Target) []string {
-	if target == TargetDockerAgent {
+	switch target {
+	case TargetDockerAgent:
 		return []string{"version"}
+	case TargetMastraCode:
+		return []string{"--help"}
+	default:
+		return []string{"--version"}
 	}
-	return []string{"--version"}
+}
+
+// installedPackageVersion reads the version of the npm package that holds
+// binaryPath, or returns "" when that package is not pkg.
+func installedPackageVersion(binaryPath, pkg string) string {
+	resolved, err := filepath.EvalSymlinks(binaryPath)
+	if err != nil {
+		return ""
+	}
+	if shimTarget := nodeShimTarget(resolved); shimTarget != "" {
+		resolved = shimTarget
+	}
+	marker := "/node_modules/" + pkg + "/"
+	slashed := filepath.ToSlash(resolved)
+	index := strings.LastIndex(slashed, marker)
+	if index < 0 {
+		return ""
+	}
+	body, err := os.ReadFile(filepath.Join(filepath.FromSlash(slashed[:index+len(marker)]), "package.json"))
+	if err != nil {
+		return ""
+	}
+	var manifest struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(body, &manifest) != nil || manifest.Name != pkg {
+		return ""
+	}
+	return manifest.Version
 }

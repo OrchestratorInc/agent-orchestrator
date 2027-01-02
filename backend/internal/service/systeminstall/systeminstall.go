@@ -352,6 +352,12 @@ const defaultPersistenceTimeout = 2 * time.Second
 
 var devinInstalledLine = regexp.MustCompile(`Installed devin v\S+ to [^\r\n]+/devin\.`)
 
+// Killed outright, Prime Agent's installer leaves a lock that blocks the next one.
+const primeAgentStopGrace = 5 * time.Second
+
+// primeAgentInstalledLine precedes only optional setup, which the first session retries.
+var primeAgentInstalledLine = regexp.MustCompile(`✓ Installed\r?\n`)
+
 // homebrewFormulaBuiltLine is Homebrew's warning after only its post-install
 // relinking failed.
 var homebrewFormulaBuiltLine = regexp.MustCompile(`The formula built, but you may encounter issues using it`)
@@ -1484,10 +1490,16 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	job.Command = displayCommand(plan)
 	s.mu.Unlock()
 	outputWriter := io.Writer(out)
-	var devinOutput, homebrewOutput *markedOutput
+	var stopGrace time.Duration
+	var devinOutput, primeAgentOutput, homebrewOutput *markedOutput
 	if plan.Target == TargetDevin && plan.Method == "official-installer" && plan.Script != nil {
 		devinOutput = &markedOutput{dst: out, marker: devinInstalledLine, maxPending: maxOutputBytes}
 		outputWriter = devinOutput
+	}
+	if plan.Target == TargetPrimeAgent && plan.Method == "official-installer" {
+		primeAgentOutput = &markedOutput{dst: out, marker: primeAgentInstalledLine, maxPending: maxOutputBytes}
+		outputWriter = primeAgentOutput
+		stopGrace = primeAgentStopGrace
 	}
 	if operation == AgentOperationUpdate && plan.Method == "homebrew" {
 		homebrewOutput = &markedOutput{dst: out, marker: homebrewFormulaBuiltLine, maxPending: maxOutputBytes}
@@ -1525,6 +1537,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		} else {
 			command := *plan.Script
 			command.Env = append(append([]string(nil), env...), command.Env...)
+			command.StopGrace = stopGrace
 			var result ports.InstallScriptResult
 			result, runErr = s.installScripts.RunInstallScript(ctx, command, progress, progress)
 			if result.SHA256 != "" {
@@ -1539,7 +1552,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		commandOutput := io.Writer(progress)
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
-				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env}, commandOutput, commandOutput)
+				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env, StopGrace: stopGrace}, commandOutput, commandOutput)
 			}
 			return s.commands.Run(ctx, argv, commandOutput, commandOutput)
 		}
@@ -1577,7 +1590,14 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 	}
 	stopProgress()
-	if interrupted() {
+	primeAgentInstalled := ctx.Err() == context.DeadlineExceeded && primeAgentOutput != nil && primeAgentOutput.Confirmed() &&
+		s.runsBinaryWrittenSince(parent, plan.Target, *job.StartedAt)
+	if primeAgentInstalled {
+		if baseline != nil {
+			baseline.commandFailed = true
+		}
+		_, _ = fmt.Fprintf(out, "\nPrime Agent's optional Python setup did not finish within %s; the installed CLI will be verified. The first session finishes the setup.\n", s.installTimeout)
+	} else if interrupted() {
 		return
 	}
 	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()
@@ -1605,7 +1625,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	if perplexityMayBeUpdated {
 		baseline.commandFailed = true
 	}
-	if runErr != nil && !installConfirmed && !autohandCLIInstalled && !homebrewBuilt && !perplexityMayBeUpdated {
+	if runErr != nil && !installConfirmed && !autohandCLIInstalled && !homebrewBuilt && !perplexityMayBeUpdated && !primeAgentInstalled {
 		message := failureSummary(runErr, out)
 		if plan.Target == TargetAutohand && plan.Method == "official-installer" &&
 			strings.Contains(out.String(), "Downloaded Autohand CLI failed to start") &&
@@ -1640,6 +1660,29 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		}
 	}
 	s.runAgentVerification(s.backgroundContext, job, baseline, updaterReport)
+}
+
+// runsBinaryWrittenSince rejects another copy that was installed before since.
+func (s *Service) runsBinaryWrittenSince(ctx context.Context, target Target, since time.Time) bool {
+	if s.verifier == nil {
+		return false
+	}
+	s.mu.Lock()
+	invalidate := s.invalidateBinary
+	s.mu.Unlock()
+	if invalidate != nil {
+		invalidate(target)
+	}
+	verified, err := s.verifier.Verify(ctx, target)
+	if err != nil {
+		return false
+	}
+	installed, ok := installedCLI(verified.ResolvedPath)
+	if !ok {
+		return false
+	}
+	info, err := os.Stat(installed)
+	return err == nil && !info.ModTime().Before(since)
 }
 
 // Cursor's update service accepts anonymous requests but rejects a stale or
@@ -2130,8 +2173,8 @@ func (p requestPlanner) planNPM(target Target, pkg string) Plan {
 		runtimeReason := ""
 		if !nodeOK || !npmOK {
 			runtimeReason = "npm and Node.js versions could not be validated."
-		} else if minimumNode := minimumNodeVersionForTarget(target); !versionAtLeast(nodeVersion, minimumNode) {
-			runtimeReason = fmt.Sprintf("Node.js %s+ is required for %s's npm recipe; found %s.", formatToolVersion(minimumNode), target, npm.NodeVersion)
+		} else if !nodeVersionSupported(target, nodeVersion) {
+			runtimeReason = fmt.Sprintf("%s is required for %s's npm recipe; found %s.", nodeRequirementForTarget(target), target, npm.NodeVersion)
 		}
 		if runtimeReason != "" && privatePrefix != "" {
 			plan.Unsupported = true
@@ -2197,9 +2240,29 @@ func minimumNodeVersionForTarget(target Target) [3]int {
 		return [3]int{22, 0, 0}
 	case TargetPi, TargetMiniMaxCode:
 		return [3]int{22, 19, 0}
+	case TargetDeepSeek:
+		return [3]int{24, 22, 3}
 	default:
 		return [3]int{16, 0, 0}
 	}
+}
+
+// dsh's engines are ^24.22.3 || >=26.13.1; npm fails with ETARGET outside them.
+var deepSeekMinimumNode26 = [3]int{26, 13, 1}
+
+func nodeVersionSupported(target Target, version [3]int) bool {
+	if target == TargetDeepSeek && version[0] > 24 {
+		return versionAtLeast(version, deepSeekMinimumNode26)
+	}
+	return versionAtLeast(version, minimumNodeVersionForTarget(target))
+}
+
+func nodeRequirementForTarget(target Target) string {
+	minimum := formatToolVersion(minimumNodeVersionForTarget(target))
+	if target == TargetDeepSeek {
+		return fmt.Sprintf("Node.js %s+ (24.x) or %s+", minimum, formatToolVersion(deepSeekMinimumNode26))
+	}
+	return fmt.Sprintf("Node.js %s+", minimum)
 }
 
 func formatToolVersion(version [3]int) string {

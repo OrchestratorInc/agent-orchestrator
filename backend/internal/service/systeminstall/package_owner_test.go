@@ -169,6 +169,24 @@ func TestUpdateAdvisoryFollowsReceiptTapOverListedFormulaOfTheSameName(t *testin
 	t.Fatal("OpenCode plan missing")
 }
 
+func TestMastraCodeAdvisoryShowsVersionWithoutOfferingNPMUpdate(t *testing.T) {
+	entry := writeNPMPackage(t, filepath.Join(t.TempDir(), "node_modules"), "mastracode")
+	s := newTestService("linux", "npm")
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
+		return VerifyResult{ResolvedPath: entry, Output: "mastracode 0.45.0\n"}, nil
+	})
+	s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return true, nil }
+	s.managedVersion = func(context.Context, Plan) (string, error) { return "0.52.3", nil }
+	s.officialVersion = func(context.Context, Target) (string, error) { return "", errNoOfficialSource }
+	advisory, err := s.UpdateAdvisory(context.Background(), TargetMastraCode, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if advisory.CurrentVersion != "0.45.0" || advisory.Status != UpdateStatusUnknown || advisory.MaintenanceMethod != "" {
+		t.Fatalf("advisory = %+v, want 0.45.0 with no update", advisory)
+	}
+}
+
 func TestNPMInstallerHarnessUpdatesThroughVendorCommand(t *testing.T) {
 	prefix := filepath.Join(t.TempDir(), ".nvm", "versions", "node", "v24.18.1")
 	entry := writeNPMPackage(t, filepath.Join(prefix, "lib", "node_modules"), "prime-agent")

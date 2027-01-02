@@ -35,6 +35,8 @@ type InstallCommand struct {
 	Isolated bool
 	// DropEnvPrefix, when set, removes inherited variables whose name starts with it.
 	DropEnvPrefix string
+	// StopGrace is how long a canceled installer may clean up before it is killed.
+	StopGrace time.Duration
 }
 
 // InstallCommandRunner executes an installer with closed stdin and controlled
@@ -55,6 +57,8 @@ type InstallScriptCommand struct {
 	Isolated bool
 	// DropEnvPrefix runs the script with InstallCommand.DropEnvPrefix.
 	DropEnvPrefix string
+	// StopGrace runs the script with InstallCommand.StopGrace.
+	StopGrace time.Duration
 }
 
 // InstallScriptResult records display-safe evidence about a downloaded script.

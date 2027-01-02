@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -199,5 +201,44 @@ func TestDockerAgentVersionUsesSubcommand(t *testing.T) {
 	}
 	if got := strings.Join(versionArgs(TargetCodex), " "); got != "--version" {
 		t.Fatalf("default version args = %q", got)
+	}
+}
+
+func TestVerifierReadsMastraCodeVersionFromItsPackage(t *testing.T) {
+	root := t.TempDir()
+	packageRoot := filepath.Join(root, "node_modules", "mastracode")
+	cli := filepath.Join(packageRoot, "dist", "cli.js")
+	shim := filepath.Join(root, "node_modules", ".bin", "mastracode.cmd")
+	for path, body := range map[string]string{
+		filepath.Join(packageRoot, "package.json"): `{"name":"mastracode","version":"0.45.0"}`,
+		cli:  "",
+		shim: "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\..\\mastracode\\dist\\cli.js\" %*\r\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{cli, shim} {
+		runner := &recordingCommandRunner{run: func(_ context.Context, argv []string, stdout, _ io.Writer) error {
+			if !reflect.DeepEqual(argv[1:], []string{"--help"}) {
+				return errors.New("Error: --prompt is required")
+			}
+			_, _ = io.WriteString(stdout, "Usage: mastracode --prompt <text> [options]\n")
+			return nil
+		}}
+		verifier := NewVerifier(verifierResolver{
+			domain.HarnessMastraCode: verifierAgent{path: path, authCalls: &atomic.Int32{}},
+		}, runner)
+		result, err := verifier.Verify(t.Context(), TargetMastraCode)
+		if err != nil || result.Output != "mastracode 0.45.0\n" {
+			t.Fatalf("%s: result = %+v, err = %v", path, result, err)
+		}
+		runner.run = func(context.Context, []string, io.Writer, io.Writer) error { return errors.New("exit status 1") }
+		if _, err := verifier.Verify(t.Context(), TargetMastraCode); err == nil {
+			t.Fatalf("%s: a CLI that cannot start was verified", path)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -36,6 +37,31 @@ func TestRunInstallCancellationKillsProcessGroup(t *testing.T) {
 		t.Fatal("RunInstall error = nil, want cancellation")
 	}
 	assertProcessExited(t, childPID, "installer descendant")
+}
+
+func TestRunInstallStopGraceLetsInstallerReleaseItsLock(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lock := filepath.Join(t.TempDir(), "install.lock")
+	var output lockedBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- (Adapter{}).RunInstall(ctx, ports.InstallCommand{
+			Argv:      []string{"sh", "-c", `trap 'rm -f "$1"; exit 143' TERM; : > "$1"; echo $$; out="$(sleep 30)"`, "sh", lock},
+			StopGrace: 5 * time.Second,
+		}, &output, &output)
+	}()
+
+	installerPID := waitForChildPID(t, &output)
+	t.Cleanup(func() { _ = syscall.Kill(-installerPID, syscall.SIGKILL) })
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("RunInstall error = nil, want cancellation")
+	}
+	if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("canceled installer left its lock: %v", err)
+	}
+	assertProcessExited(t, installerPID, "installer")
 }
 
 func TestRunCancellationKillsProcessGroup(t *testing.T) {
