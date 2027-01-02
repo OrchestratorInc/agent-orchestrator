@@ -60,6 +60,7 @@ const SHEET_ROUTES: readonly { name: string; detents: readonly number[] | "fitTo
 	{ name: "sheets/conversation-usage", detents: "fitToContents" },
 	{ name: "sheets/cloud-plan", detents: "fitToContents" },
 	{ name: "sheets/orchestrator-intro", detents: "fitToContents" },
+	{ name: "sheets/orchestrator-look", detents: "fitToContents" },
 	{ name: "sheets/artifact-history", detents: [0.6, 0.95] },
 	{ name: "sheets/review-actions", detents: [0.6, 0.95], androidDetents: [0.6] },
 	{ name: "files/[sessionId]/review", detents: [0.5, 1] },
@@ -327,6 +328,16 @@ function Shell() {
 				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />
 				{/* The page renames itself to the project once it loads. */}
 				<Stack.Screen name="project/[id]" options={{ title: "Project", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="orchestrator/[projectId]" options={{ title: "Orchestrator", ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} />
+				<Stack.Screen
+					name="orchestrator/text/[projectId]"
+					options={({ route }) => ({
+						title: (route.params as { field?: string } | undefined)?.field === "instructions" ? "Your instructions" : "Objective",
+						...GLASS_HEADER_OPTIONS,
+						...pillHeaderOptions(),
+						...(Platform.OS === "ios" ? { presentation: "modal" as const } : null),
+					})}
+				/>
 				{/* Pull Requests opens from the board's header on iOS (a tab on
 				    Android), a page pushed over the board like Settings. */}
 				<Stack.Screen name="prs" options={{ headerShown: false, title: "Pull Requests", contentStyle: { backgroundColor: t.bgBase }, ...navigatorHostOptions() }} />

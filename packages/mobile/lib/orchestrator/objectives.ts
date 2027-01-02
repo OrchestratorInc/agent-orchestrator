@@ -34,11 +34,11 @@ export function objectiveTooLong(text: string): boolean {
 	return new TextEncoder().encode(text.trim()).length > ORCHESTRATOR_OBJECTIVE_MAX_BYTES;
 }
 
-/** The daemon's cap on an objective's rules, in UTF-8 bytes. */
-export const ORCHESTRATOR_OBJECTIVE_RULES_MAX_BYTES = 8 * 1024;
+/** Cloud's cap on instructions, in UTF-8 bytes. */
+const ORCHESTRATOR_INSTRUCTIONS_MAX_BYTES = 16 * 1024;
 
-export function objectiveRulesTooLong(text: string): boolean {
-	return new TextEncoder().encode(text.trim()).length > ORCHESTRATOR_OBJECTIVE_RULES_MAX_BYTES;
+export function instructionsTooLong(text: string): boolean {
+	return new TextEncoder().encode(text).length > ORCHESTRATOR_INSTRUCTIONS_MAX_BYTES;
 }
 
 /** The order the daemon hands default colours out in, so new orchestrators continue it. */

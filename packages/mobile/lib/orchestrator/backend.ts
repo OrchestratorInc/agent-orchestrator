@@ -3,7 +3,7 @@
 // screens, and only this file knows the difference.
 import * as Crypto from "expo-crypto";
 import { useMemo } from "react";
-import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorAgent, setOrchestratorIdentity, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
+import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getOrchestratorInstructions, getProjects, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorAgent, setOrchestratorIdentity, setOrchestratorInstructions, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
 import { defaultCloudAgent } from "../cloud/agents";
 import { useCloud, type CloudScopedWrites } from "../cloud/CloudProvider";
 import { collectPages, type CloudClient } from "../cloud/client";
@@ -24,14 +24,15 @@ export type OrchestratorRepo = { name: string; source?: string; detail?: string;
 export type OrchestratorBackend = {
 	/** Its repos are GitHub repositories, not a machine's folders. */
 	cloud: boolean;
-	/** Takes how it works toward its objective. */
-	objectiveRules: boolean;
 	create(input: NewOrchestratorInput): Promise<string>;
 	/** Whether a failed create surely made nothing; otherwise its answer was lost. */
 	refused(cause: unknown): boolean;
 	listProjects(): Promise<ProjectInfo[]>;
 	/** Resolves to what was stored, when the answer says. */
-	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string; objectiveRules?: string }): Promise<OrchestratorIdentity | undefined>;
+	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string }): Promise<OrchestratorIdentity | undefined>;
+	readInstructions(projectId: string): Promise<string>;
+	/** Resolves to the instructions as stored. */
+	saveInstructions(projectId: string, instructions: string): Promise<string>;
 	/** Sets the agent it runs, or its machine's default when none; not offered for Cloud. */
 	setAgent?(projectId: string, agent: NewOrchestratorInput["agent"]): Promise<void>;
 	ensureChat(projectId: string): Promise<EnsureChatAnswer>;
@@ -44,16 +45,19 @@ export type OrchestratorBackend = {
 	setRoutinePaused(projectId: string, routineId: string, paused: boolean): Promise<void>;
 };
 
+const instructionsOf = (project: CloudProject) => (typeof project.config?.orchestratorRules === "string" ? project.config.orchestratorRules : "");
+
 const wasRefused = (status: number) => status >= 400 && status < 500 && status !== 408;
 
 export function machineOrchestrators(config: ServerConfig): OrchestratorBackend {
 	return {
 		cloud: false,
-		objectiveRules: true,
 		create: (input) => createOrchestratorProject(config, input),
 		refused: (cause) => cause instanceof ApiError && cause.status !== undefined && wasRefused(cause.status),
 		listProjects: () => getProjects(config),
 		saveIdentity: (projectId, body) => setOrchestratorIdentity(config, projectId, body),
+		readInstructions: (projectId) => getOrchestratorInstructions(config, projectId),
+		saveInstructions: (projectId, instructions) => setOrchestratorInstructions(config, projectId, instructions),
 		setAgent: (projectId, agent) => setOrchestratorAgent(config, projectId, agent),
 		ensureChat: (projectId) => ensureOrchestratorChat(config, projectId),
 		listRepos: async (projectId) => (await listProjectRepos(config, projectId)).map(({ name, path, fixed }) => ({ name, fixed, ...(path ? { source: path } : {}) })),
@@ -91,7 +95,6 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 	};
 	return {
 		cloud: true,
-		objectiveRules: features.includes(CLOUD_OBJECTIVES_FEATURE),
 		create: async ({ name, color, objective, objectiveTemplate }) => {
 			const { upsertProject } = scoped();
 			const goal = objective?.trim();
@@ -113,6 +116,13 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 			const { project } = await client.setOrchestratorIdentity(orgId, projectId, body);
 			upsertProject(project);
 			return parseOrchestratorIdentity(project.identity);
+		},
+		readInstructions: async (projectId) => instructionsOf((await client.getProject(orgId, projectId)).project),
+		saveInstructions: async (projectId, instructions) => {
+			const { upsertProject } = scoped();
+			const { project } = await client.setOrchestratorInstructions(orgId, projectId, instructions);
+			upsertProject(project);
+			return instructionsOf(project);
 		},
 		ensureChat: async (projectId) => {
 			// Only a fallback: the control plane starts the agent the project names when it names one.

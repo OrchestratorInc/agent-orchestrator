@@ -334,6 +334,8 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<{ project: CloudProject }>("POST", `${org(orgId)}/orchestrators`, { body: input, idempotencyKey }),
 		setOrchestratorIdentity: (orgId: string, projectId: string, input: { name?: string; color?: string; objective?: string; objectiveRules?: string }) =>
 			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/identity`, { body: input }),
+		setOrchestratorInstructions: (orgId: string, projectId: string, orchestratorRules: string) =>
+			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/settings`, { body: { config: { orchestratorRules } } }),
 		/** Which orchestrator the project runs, for everyone in it. Its creator's to choose, or an organization owner's or admin's. */
 		setOrchestratorMode: (orgId: string, projectId: string, mode: "v1" | "v2") =>
 			json<{ project: CloudProject }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/orchestrator-mode`, { body: { mode }, resourceForbidden: true }),

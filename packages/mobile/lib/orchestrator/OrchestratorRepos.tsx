@@ -9,9 +9,10 @@ import { LoadingState } from "../LoadingState";
 import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, radius, space, type } from "../tokens";
+import { iconSize, space, type } from "../tokens";
 import type { OrchestratorBackend, OrchestratorRepo } from "./backend";
 import { cloneOntoMachine } from "./cloneRepo";
+import { DetailsSection } from "./DetailsSection";
 import { folderHints, type GitHubPick } from "./repoChoices";
 import { GitHubRepos, LONG_REPO_LIST, RepoAction, RepoRow, RepoSearchField } from "./RepoPicker";
 import { useGitHubRepoSource } from "./useGitHubRepoSource";
@@ -78,7 +79,7 @@ export function OrchestratorRepos({ backend, config, projectId, projects, readOn
 	const cloudRepos = backend.cloud ? repos?.flatMap((repo) => (repo.detail ? [repo.detail.toLowerCase()] : [])) ?? [] : [];
 	return (
 		<>
-			<Text style={styles.section}>Repos</Text>
+			<DetailsSection title="Repos">
 			{repos?.map((repo) => (
 				<View key={repo.name} style={styles.row}>
 					<View style={styles.text}>
@@ -92,8 +93,9 @@ export function OrchestratorRepos({ backend, config, projectId, projects, readOn
 					)}
 				</View>
 			))}
-			{repos && readOnly && !repos.length ? <Text style={styles.empty}>None yet</Text> : null}
+			{repos && readOnly && !repos.length ? <View style={styles.row}><Text style={styles.empty}>None yet</Text></View> : null}
 			{repos && !readOnly ? <RepoAction testID="details-repo-add" icon={adding ? "x" : "plus"} label="Add repo" expanded={adding} onPress={() => setAdding((open) => !open)} /> : null}
+			</DetailsSection>
 			{adding ? (
 				<View style={styles.adding}>
 					{backend.cloud ? null : <RepoAction testID="details-repo-github" icon="git-branch" label="Add from GitHub" expanded={fromGitHub} onPress={() => setFromGitHub((open) => !open)} />}
@@ -123,8 +125,7 @@ export function OrchestratorRepos({ backend, config, projectId, projects, readOn
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
-		section: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
-		row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.md, backgroundColor: t.bgSurface },
+		row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, paddingHorizontal: space.md, paddingVertical: space.xs },
 		text: { flex: 1, minWidth: 0 },
 		name: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		detail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },

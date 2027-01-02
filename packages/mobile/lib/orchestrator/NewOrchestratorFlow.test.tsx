@@ -59,7 +59,7 @@ import type { CloudReadiness } from "./CloudGate";
 import { NewOrchestratorFlow, type OrchestratorPlace } from "./NewOrchestratorFlow";
 
 const fakeBackend = (cloud: boolean) => ({
-	cloud, objectiveRules: true, create: vi.fn(async () => "p1"), refused: vi.fn(() => false), listProjects: vi.fn(async () => [] as never[]), saveIdentity: vi.fn(), listRepos: vi.fn(),
+	cloud, create: vi.fn(async () => "p1"), refused: vi.fn(() => false), listProjects: vi.fn(async () => [] as never[]), saveIdentity: vi.fn(), readInstructions: vi.fn(), saveInstructions: vi.fn(), listRepos: vi.fn(),
 	addRepo: vi.fn(async (_projectId: string, _source: string) => {}), removeRepo: vi.fn(), listRoutines: vi.fn(), setRoutinePaused: vi.fn(),
 	ensureChat: vi.fn(async () => ({ state: "ready", sessionId: "s1" }) as never),
 });
