@@ -2557,27 +2557,27 @@ func TestNeedsReviewRefresh_UpdatedAtProviderTriggersRefresh(t *testing.T) {
 	}
 
 	// updated_at newer than ReviewObservedAt → refresh
-	if !obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), true, time.Unix(200, 0).UTC(), time.Unix(500, 0).UTC()) {
+	if !obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), true, false, time.Unix(200, 0).UTC(), time.Unix(500, 0).UTC()) {
 		t.Fatal("expected refresh when updatedAtProvider is newer than ReviewObservedAt")
 	}
 
 	// updated_at older than ReviewObservedAt → no refresh
-	if obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), true, time.Unix(50, 0).UTC(), time.Unix(500, 0).UTC()) {
+	if obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), true, false, time.Unix(50, 0).UTC(), time.Unix(500, 0).UTC()) {
 		t.Fatal("expected no refresh when updatedAtProvider is older than ReviewObservedAt")
 	}
 
 	// updated_at equal to ReviewObservedAt → no refresh
-	if obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), true, time.Unix(100, 0).UTC(), time.Unix(500, 0).UTC()) {
+	if obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), true, false, time.Unix(100, 0).UTC(), time.Unix(500, 0).UTC()) {
 		t.Fatal("expected no refresh when updatedAtProvider equals ReviewObservedAt")
 	}
 
 	// updated_at is zero → no refresh (falls back to existing conditions)
-	if obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), true, time.Time{}, time.Unix(500, 0).UTC()) {
+	if obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), true, false, time.Time{}, time.Unix(500, 0).UTC()) {
 		t.Fatal("expected no refresh when updatedAtProvider is zero")
 	}
 
 	// hasObs is false → updated_at check skipped, no refresh
-	if obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), false, time.Unix(200, 0).UTC(), time.Unix(500, 0).UTC()) {
+	if obs.needsReviewRefresh(key, base, string(domain.ReviewApproved), false, false, time.Unix(200, 0).UTC(), time.Unix(500, 0).UTC()) {
 		t.Fatal("expected no refresh when hasObs is false even with newer updatedAtProvider")
 	}
 }
@@ -3506,6 +3506,95 @@ func TestPoll_CommitCheckETagChange_PromotesIndependentOfListing(t *testing.T) {
 	// The commit-check ETag must advance after successful persistence.
 	if got := obs.Cache.CommitChecksETag[commitKey(testRepo, "sha1")]; got != "ci2" {
 		t.Fatalf("commit ETag not advanced after successful persist: got %q want ci2", got)
+	}
+}
+
+type markingProvider struct {
+	*fakeProvider
+	mark  ports.SCMPRMark
+	err   error
+	calls int
+}
+
+func (p *markingProvider) PullRequestMarks(_ context.Context, refs []ports.SCMPRRef) ([]ports.SCMPRMark, error) {
+	p.calls++
+	if p.err != nil {
+		return nil, p.err
+	}
+	marks := make([]ports.SCMPRMark, len(refs))
+	for i := range marks {
+		marks[i] = p.mark
+	}
+	return marks, nil
+}
+
+func TestPoll_PRMarksDecideWhatIsRefetched(t *testing.T) {
+	store := testStoreWithSession()
+	local := knownPR(1)
+	local.MetadataHash, local.CIHash, local.ReviewHash = "meta", "ci", "review"
+	local.Review = domain.ReviewChangesRequest
+	now := time.Unix(1_800_000_000, 0).UTC()
+	local.ReviewObservedAt = now
+	store.prs["p-1"] = []domain.PullRequest{local}
+	remote := testObs(1)
+	remote.Review.Decision = string(domain.ReviewChangesRequest)
+	fake := &fakeProvider{
+		repoGuards:   map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo1", NotModified: true}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): remote},
+		reviews:      map[string]ports.SCMReviewObservation{prKey(testRepo, 1): remote.Review},
+	}
+	obs := newTestObserver(store, fake, &fakeLifecycle{}, now)
+	obs.clock = func() time.Time { return now }
+	provider := &markingProvider{fakeProvider: fake}
+	obs.provider = provider
+	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo1"
+	obs.Cache.LastSyncCursor[prKey(testRepo, 0)] = now
+
+	mark := ports.SCMPRMark{State: "pending", Merge: "clean", Threads: "open"}
+	merging, passed, resolved := mark, mark, mark
+	merging.Merge = ""
+	passed.State = "passed"
+	resolved.State, resolved.Threads = "passed", "resolved"
+	fetchErr := errors.New("graphql down")
+	for _, step := range []struct {
+		name             string
+		after            time.Duration
+		mark             ports.SCMPRMark
+		markErr          error
+		fetchErr         error
+		fetches, reviews int
+	}{
+		{name: "first poll", mark: mark, fetches: 1, reviews: 1},
+		{name: "unchanged", after: 30 * time.Second, mark: mark},
+		{name: "mergeability recomputing", after: 30 * time.Second, mark: merging},
+		{name: "unchanged past the review interval", after: 90 * time.Second, mark: mark},
+		{name: "marks unreadable, back to the review interval", after: 10 * time.Second, mark: passed, markErr: errors.New("bad gateway"), reviews: 1},
+		{name: "changed but the fetch fails", after: 10 * time.Second, mark: passed, fetchErr: fetchErr, fetches: 1},
+		{name: "retried because the mark was not stored", after: 10 * time.Second, mark: passed, fetches: 1},
+		{name: "stored after the fetch", after: 10 * time.Second, mark: passed},
+		{name: "thread resolved", after: 10 * time.Second, mark: resolved, fetches: 1, reviews: 1},
+		{name: "marks rate-limited", after: 10 * time.Second, mark: resolved, markErr: &testRateLimitError{retryAfter: time.Minute}},
+	} {
+		now = now.Add(step.after)
+		provider.mark, provider.err, fake.fetchErr = step.mark, step.markErr, step.fetchErr
+		fetches, reviews := len(fake.fetchBatches), fake.reviewCalls
+		if err := obs.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if gotFetches, gotReviews := len(fake.fetchBatches)-fetches, fake.reviewCalls-reviews; gotFetches != step.fetches || gotReviews != step.reviews {
+			t.Fatalf("%s: fetches = %d, thread reads = %d; want %d, %d", step.name, gotFetches, gotReviews, step.fetches, step.reviews)
+		}
+	}
+	if fake.checkGuardCalls != 2 {
+		t.Fatalf("commit checks guard calls = %d, want one for each poll without marks", fake.checkGuardCalls)
+	}
+	calls := provider.calls
+	now = now.Add(30 * time.Second)
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if provider.calls != calls {
+		t.Fatal("marks were read during the rate-limit cooldown")
 	}
 }
 

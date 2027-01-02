@@ -118,7 +118,7 @@ flowchart TD
     A[discoverSubjects<br/>live sessions → tracked PR rows → subjects] --> B[checkCredentials]
     B --> C[guardRepos<br/>conditional repo-list ETag probes]
     C --> D[discoverNewPRs<br/>list open PRs, attribute, persist baselines]
-    D --> E[selectRefreshCandidates<br/>listed? stale? commit-check ETag changed?]
+    D --> E[selectRefreshCandidates<br/>listed? stale? PR mark or commit-check ETag changed?]
     E --> F[reconcileTerminalGitHubPRs<br/>tracked-open PRs missing from listing]
     F --> G[FetchPullRequests<br/>batched GraphQL detail fetch]
     G --> H[refreshReviews<br/>per-ref review threads, own cadence]
@@ -141,8 +141,12 @@ Stage notes:
   their other bases retain separate sets. Discovery still checks the authenticated
   author and session branch ownership. Unknown or deleted heads are excluded.
 - **Candidate selection** is incremental: once a repo has a sync cursor, only
-  PRs in the updated listing, PRs with a changed commit-check ETag, or PRs
-  older than `DefaultPRMaxAge` are re-fetched.
+  PRs in the updated listing, PRs that changed since their last fetch, or PRs
+  older than `DefaultPRMaxAge` are re-fetched. For GitHub, one light GraphQL
+  request per 25 open PRs (`PullRequestMarks`) reports changes to checks, commit
+  statuses, reviews, mergeability, merge queue place and thread resolution. The
+  new mark is stored only after the full fetch is persisted. GitLab still checks
+  the head pipeline of each PR (`CommitChecksGuard`).
 - **Terminal reconciliation** exists because GitHub's `state=open` listing
   drops merged/closed PRs before their terminal transition can be observed;
   GitLab lists `state=all` and does not need it.

@@ -58,6 +58,30 @@ type SCMGuardResult struct {
 	NotModified bool
 }
 
+// SCMPRMark summarizes a pull request's provider state in opaque parts. A part
+// that differs from an earlier mark's has changed; an empty part is unknown.
+type SCMPRMark struct {
+	// State covers lifecycle state, head, checks, commit statuses, review
+	// decision and merge queue place.
+	State string
+	// Merge covers mergeability.
+	Merge string
+	// Threads covers which review threads exist and are resolved.
+	Threads string
+}
+
+// SCMPRMarker is optional: it reads the marks of several pull requests in one
+// request, aligned with refs. A PR it cannot find gets a zero mark.
+type SCMPRMarker interface {
+	PullRequestMarks(ctx context.Context, refs []SCMPRRef) ([]SCMPRMark, error)
+}
+
+// SCMCommitChecksGuard is optional: it checks one PR's head commit, for
+// providers without SCMPRMarker.
+type SCMCommitChecksGuard interface {
+	CommitChecksGuard(ctx context.Context, repo SCMRepo, headSHA, etag string) (SCMGuardResult, error)
+}
+
 // SCMObservation is the provider-neutral pull-request observation emitted by
 // the SCM observer and consumed by lifecycle. Provider adapters normalize their
 // SCM-specific payloads into this DTO before the observer persists/notifies.

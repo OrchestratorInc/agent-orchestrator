@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -37,19 +39,20 @@ const (
 	// DefaultUnresolvedThreadRecheckInterval bounds how long an open PR whose
 	// stored review threads include an unresolved one goes without re-reading
 	// them. Resolving a thread on GitHub does not move the PR's updated_at, so
-	// no other refresh signal notices it.
+	// only a PR mark notices it, and only for a PR of up to 100 threads.
 	DefaultUnresolvedThreadRecheckInterval = 5 * time.Minute
 	// DefaultCacheMax bounds each in-memory ETag/review cache map.
 	DefaultCacheMax = 512
 	// DefaultPRMaxAge bounds how long a locally-open tracked PR may go without a
 	// forced re-fetch. It is a bounded-staleness backstop, not a distrust of the
-	// ETag: the refresh signals the observer consults (the repo PR-list guard and
-	// the per-commit checks guard) do not track a PR's own state, so a merged or
-	// closed PR whose head SHA is unchanged can otherwise read stale. This caps
-	// how long that inference can persist.
+	// ETag: the refresh signals the observer consults (the repo PR-list guard, PR
+	// marks and the per-commit checks guard) can each miss a change or fail. This
+	// caps how long a stale PR can persist.
 	DefaultPRMaxAge = 5 * time.Minute
 	// BatchSize is the maximum number of PRs in one provider batch fetch.
 	BatchSize = 25
+
+	prMarkConcurrency = 4
 	// DefaultLifecycleTimeout bounds a poll's open-PR lifecycle reactions.
 	// Reactions write into agent panes and chat hosts. Poll runs each session's
 	// reactions on its own goroutine and gives them all this one budget, so
@@ -79,7 +82,6 @@ type Provider interface {
 	ParseRepository(remote string) (ports.SCMRepo, bool)
 	RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag string) (ports.SCMGuardResult, error)
 	ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, updatedAfter time.Time) ([]ports.SCMPRObservation, error)
-	CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, headSHA, etag string) (ports.SCMGuardResult, error)
 	// FetchPullRequests returns observations positionally aligned with refs:
 	// result[i] answers refs[i], with a Fetched=false placeholder (optionally
 	// carrying a per-observation Error) when refs[i] could not be fetched.
@@ -246,6 +248,8 @@ type ObserverCache struct {
 	RepoPRListETag map[string]string
 	// CommitChecksETag maps repo+commit keys to the last check-runs ETag.
 	CommitChecksETag map[string]string
+	// PRMarks maps PR keys to the mark read before the last full fetch.
+	PRMarks map[string]ports.SCMPRMark
 	// LastReviewPollAt maps PR keys to the last review-thread fetch timestamp.
 	LastReviewPollAt map[string]time.Time
 	// ReviewRefreshFailed marks PRs whose review-thread refresh failed; the
@@ -264,6 +268,8 @@ type ObserverCache struct {
 	repoOrder []string
 	// commitOrder tracks FIFO eviction order for CommitChecksETag.
 	commitOrder []string
+	// prMarksOrder tracks FIFO eviction order for PRMarks.
+	prMarksOrder []string
 	// lastReviewPollOrder tracks FIFO eviction order for LastReviewPollAt.
 	lastReviewPollOrder []string
 	// reviewFailedOrder tracks FIFO eviction order for ReviewRefreshFailed.
@@ -279,6 +285,7 @@ func newCache(maxEntries int) ObserverCache {
 	return ObserverCache{
 		RepoPRListETag:      map[string]string{},
 		CommitChecksETag:    map[string]string{},
+		PRMarks:             map[string]ports.SCMPRMark{},
 		LastReviewPollAt:    map[string]time.Time{},
 		ReviewRefreshFailed: map[string]bool{},
 		LastPRFetchAt:       map[string]time.Time{},
@@ -488,6 +495,10 @@ type refreshSelection struct {
 	subjectsByPR  map[string]*subject
 	commitETags   map[string]pendingCacheString
 	candidateKeys map[string]bool
+	// marks holds the changed marks to store once their PRs are fetched.
+	marks map[string]ports.SCMPRMark
+	// threadsChanged has a key only when the provider reported on the PR's threads.
+	threadsChanged map[string]bool
 }
 
 type persistenceOptions struct {
@@ -1319,7 +1330,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	reviewModes := map[string]ports.ReviewWriteMode{}
 	localOnlyObservations := map[string]bool{}
 	reviewStale := map[string]bool{}
-	o.refreshReviews(ctx, subjects, observations, selection.subjectsByPR, forced, reviewModes, localOnlyObservations, reviewStale, now)
+	o.refreshReviews(ctx, subjects, observations, selection, forced, reviewModes, localOnlyObservations, reviewStale, now)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1379,6 +1390,9 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 		// metadata fetch restarts the max-age clock, which queued PRs rely on.
 		if !localOnlyObservations[key] {
 			o.cacheSetTime(o.Cache.LastPRFetchAt, &o.Cache.lastPRFetchOrder, key, now)
+			if mark, found := selection.marks[key]; found {
+				observe.CacheSet(o.Cache.PRMarks, &o.Cache.prMarksOrder, o.Cache.max, key, mark)
+			}
 		}
 	}
 	// Per-ref monotonicity (finding #1): build a map of repoKey → candidate
@@ -2288,12 +2302,78 @@ func (o *Observer) trackedPRRef(ctx context.Context, s *subject) ports.SCMPRRef 
 	return ref
 }
 
+// readPRMarks reads the marks of every open tracked PR. A PR is missing from
+// the result when its provider has no marks or could not read them this poll.
+func (o *Observer) readPRMarks(ctx context.Context, subjects map[string]*subject, now time.Time) map[string]ports.SCMPRMark {
+	marker, ok := o.provider.(ports.SCMPRMarker)
+	if !ok {
+		return nil
+	}
+	byProvider := map[string][]*subject{}
+	for _, s := range subjects {
+		provider := s.repo.Provider
+		if s.hasPR && s.known.Number > 0 && !s.known.Merged && !s.known.Closed {
+			byProvider[provider] = append(byProvider[provider], s)
+		}
+	}
+	out := map[string]ports.SCMPRMark{}
+	var mu sync.Mutex
+	var group errgroup.Group
+	group.SetLimit(prMarkConcurrency)
+	for provider, tracked := range byProvider {
+		for batch := range slices.Chunk(tracked, BatchSize) {
+			group.Go(func() error {
+				if o.inRateLimitCooldown(now, provider) {
+					return nil
+				}
+				refs := make([]ports.SCMPRRef, len(batch))
+				for i, s := range batch {
+					refs[i] = ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL}
+				}
+				started := time.Now()
+				marks, err := marker.PullRequestMarks(ctx, refs)
+				if errors.Is(err, ports.ErrSCMUnsupported) {
+					return nil
+				}
+				o.logProviderRequest("read_pull_request_marks", repoNames(refs), started, err)
+				if err != nil {
+					if cooldown, limited := rateLimitCooldown(now, err); limited {
+						o.setRateLimitCooldown(now, provider, cooldown)
+					}
+					o.logger.Error("scm observer: read PR marks failed", "provider", provider, "prs", len(refs), "err", err)
+					return nil
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				for i, mark := range marks {
+					if mark != (ports.SCMPRMark{}) {
+						out[keyForTrackedPR(batch[i].known, batch[i].repo)] = mark
+					}
+				}
+				return nil
+			})
+		}
+	}
+	_ = group.Wait()
+	return out
+}
+
+func prMarkChanged(prev, mark ports.SCMPRMark) bool {
+	return mark.State != prev.State ||
+		(mark.Merge != "" && mark.Merge != prev.Merge) ||
+		(mark.Threads != "" && mark.Threads != prev.Threads)
+}
+
 func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[string]*subject, guards map[string]repoGuardState, listedPRs, forced map[string]bool, markRepoFailed func(ports.SCMRepo), now time.Time) refreshSelection {
 	selection := refreshSelection{
-		subjectsByPR:  map[string]*subject{},
-		commitETags:   map[string]pendingCacheString{},
-		candidateKeys: map[string]bool{},
+		subjectsByPR:   map[string]*subject{},
+		commitETags:    map[string]pendingCacheString{},
+		candidateKeys:  map[string]bool{},
+		marks:          map[string]ports.SCMPRMark{},
+		threadsChanged: map[string]bool{},
 	}
+	marks := o.readPRMarks(ctx, subjects, now)
+	commitGuard, hasCommitGuard := o.provider.(ports.SCMCommitChecksGuard)
 	for _, s := range subjects {
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
@@ -2318,14 +2398,28 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			}
 		}
 		terminal := s.known.Merged || s.known.Closed
+		mark, marked := marks[key]
+		if marked {
+			prev, seen := o.Cache.PRMarks[key]
+			if !seen || prMarkChanged(prev, mark) {
+				candidate = true
+				selection.marks[key] = mark
+			}
+			if seen && mark.Threads != "" {
+				selection.threadsChanged[key] = mark.Threads != prev.Threads
+			}
+		}
 		// Candidates need the guard too: a stale ETag would refetch them next poll.
-		if s.known.HeadSHA != "" && !terminal {
+		if !marked && hasCommitGuard && s.known.HeadSHA != "" && !terminal {
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]
 			started := time.Now()
-			res, err := o.provider.CommitChecksGuard(ctx, s.repo, s.known.HeadSHA, prev)
-			o.logProviderRequest("commit_checks_guard", repoFullName(s.repo), started, err)
-			if err != nil {
+			res, err := commitGuard.CommitChecksGuard(ctx, s.repo, s.known.HeadSHA, prev)
+			unsupported := errors.Is(err, ports.ErrSCMUnsupported)
+			if !unsupported {
+				o.logProviderRequest("commit_checks_guard", repoFullName(s.repo), started, err)
+			}
+			if err != nil && !unsupported {
 				o.logger.Error("scm observer: commit check-runs guard failed", "pr", s.known.URL, "sha", s.known.HeadSHA, "err", err)
 				if markRepoFailed != nil {
 					markRepoFailed(s.repo)
@@ -2360,9 +2454,8 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// number of tracked PRs. It also fires for every stale PR in the same
 			// tick, so watch secondary-rate-limit burstiness as fleets grow.
 			//
-			// Nothing that only changes a PR's commit statuses, review threads or
-			// merge queue place moves either guard, so without this read such a
-			// PR would never refresh.
+			// A change that no mark or guard reports, such as two checks swapping
+			// results between polls, is found only by this read.
 			last := o.Cache.LastPRFetchAt[key]
 			if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
 				candidate = true
@@ -2428,7 +2521,7 @@ func checkProviderKey(ch ports.SCMCheckObservation) string {
 	return ch.Name + "\x00" + ch.ProviderID
 }
 
-func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subject, observations map[string]ports.SCMObservation, subjectsByPR map[string]*subject, forced map[string]bool, reviewModes map[string]ports.ReviewWriteMode, localOnlyObservations, reviewStale map[string]bool, now time.Time) {
+func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subject, observations map[string]ports.SCMObservation, selection refreshSelection, forced map[string]bool, reviewModes map[string]ports.ReviewWriteMode, localOnlyObservations, reviewStale map[string]bool, now time.Time) {
 	for _, s := range subjects {
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
@@ -2443,12 +2536,14 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			decision = obs.Review.Decision
 		}
 		updatedAtProvider := obs.PR.UpdatedAtProvider
-		if !forcedFor(forced, s.known) && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, updatedAtProvider, now) && !o.unresolvedThreadsDue(ctx, pkey, s.known, now) {
+		threadsChanged, threadsKnown := selection.threadsChanged[pkey]
+		if !forcedFor(forced, s.known) && !threadsChanged && !o.needsReviewRefresh(pkey, s.known, decision, hasObs, threadsKnown, updatedAtProvider, now) && !o.unresolvedThreadsDue(ctx, pkey, s.known, now) {
 			continue
 		}
 		// A rate-limited provider gets no calls until its cooldown ends, a forced
-		// refresh included; the regular poll fetches the threads afterwards.
+		// refresh included; the first poll afterwards fetches the threads.
 		if o.inRateLimitCooldown(now, s.repo.Provider) {
+			o.markReviewRefreshFailed(pkey)
 			continue
 		}
 		started := time.Now()
@@ -2461,7 +2556,7 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 				obs.Review.Decision = string(s.known.Review)
 				obs.Review.Threads = nil
 				observations[pkey] = obs
-				subjectsByPR[pkey] = s
+				selection.subjectsByPR[pkey] = s
 				reviewStale[pkey] = true
 			}
 			continue
@@ -2486,7 +2581,7 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		obs.Review.Partial = review.Partial
 		obs.ObservedAt = now
 		observations[pkey] = obs
-		subjectsByPR[pkey] = s
+		selection.subjectsByPR[pkey] = s
 		if review.Partial {
 			reviewModes[pkey] = ports.ReviewWriteMerge
 		} else {
@@ -2516,7 +2611,7 @@ func reviewDecisionPriority(d domain.ReviewDecision) int {
 	}
 }
 
-func (o *Observer) needsReviewRefresh(key string, local domain.PullRequest, decision string, hasObs bool, updatedAtProvider, now time.Time) bool {
+func (o *Observer) needsReviewRefresh(key string, local domain.PullRequest, decision string, hasObs, threadsKnown bool, updatedAtProvider, now time.Time) bool {
 	if o.Cache.ReviewRefreshFailed[key] {
 		return true
 	}
@@ -2526,7 +2621,7 @@ func (o *Observer) needsReviewRefresh(key string, local domain.PullRequest, deci
 	if local.ReviewObservedAt.IsZero() {
 		return true
 	}
-	if decision == string(domain.ReviewChangesRequest) {
+	if decision == string(domain.ReviewChangesRequest) && !threadsKnown {
 		last := o.Cache.LastReviewPollAt[key]
 		return last.IsZero() || now.Sub(last) >= o.reviewInterval
 	}
@@ -2548,9 +2643,9 @@ func (o *Observer) needsReviewRefresh(key string, local domain.PullRequest, deci
 //
 // Resolving a thread on GitHub changes neither the review decision nor the
 // PR's updated_at, which are the only signals needsReviewRefresh consults, so
-// without this a resolved thread stayed "unresolved" in AO indefinitely
-// (#9570). The last read is the later of this process's in-memory poll time
-// and the persisted ReviewObservedAt, so a restart re-reads each such PR at
+// a resolved thread that no mark reports would stay "unresolved" in AO
+// indefinitely (#9570). The last read is the later of this process's in-memory
+// poll time and the persisted ReviewObservedAt, so a restart re-reads each such PR at
 // most once before the in-memory clock takes over. The store is consulted only
 // once the interval has elapsed, and the caller still applies the provider's
 // rate-limit cooldown before fetching.

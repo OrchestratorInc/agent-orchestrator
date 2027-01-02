@@ -92,13 +92,35 @@ func (m *Provider) ListOpenPRsByBranch(ctx context.Context, repo ports.SCMRepo, 
 	return lister.ListOpenPRsByBranch(ctx, repo, branch)
 }
 
-// CommitChecksGuard delegates to the sub-provider matching repo.Provider.
+// CommitChecksGuard delegates to the sub-provider matching repo.Provider when
+// it guards checks per commit.
 func (m *Provider) CommitChecksGuard(ctx context.Context, repo ports.SCMRepo, headSHA, etag string) (ports.SCMGuardResult, error) {
 	p, err := m.resolve(repo.Provider)
 	if err != nil {
 		return ports.SCMGuardResult{}, err
 	}
-	return p.CommitChecksGuard(ctx, repo, headSHA, etag)
+	guard, ok := p.(ports.SCMCommitChecksGuard)
+	if !ok {
+		return ports.SCMGuardResult{}, errors.Errorf("%w: commit checks guard for provider %q", ports.ErrSCMUnsupported, repo.Provider)
+	}
+	return guard.CommitChecksGuard(ctx, repo, headSHA, etag)
+}
+
+// PullRequestMarks delegates refs, which must share one provider, to the
+// sub-provider matching it when it reads marks.
+func (m *Provider) PullRequestMarks(ctx context.Context, refs []ports.SCMPRRef) ([]ports.SCMPRMark, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	p, err := m.resolve(refs[0].Repo.Provider)
+	if err != nil {
+		return nil, err
+	}
+	marker, ok := p.(ports.SCMPRMarker)
+	if !ok {
+		return nil, errors.Errorf("%w: pull request marks for provider %q", ports.ErrSCMUnsupported, refs[0].Repo.Provider)
+	}
+	return marker.PullRequestMarks(ctx, refs)
 }
 
 // FetchPullRequests partitions refs by provider key, batches each group to
@@ -448,6 +470,11 @@ func (m *Provider) DiscardAttachments(ctx context.Context, pr ports.SCMPRRef, ha
 	}
 	return store.DiscardAttachments(ctx, pr, handle)
 }
+
+var (
+	_ ports.SCMPRMarker          = (*Provider)(nil)
+	_ ports.SCMCommitChecksGuard = (*Provider)(nil)
+)
 
 type branchPRLister interface {
 	ListOpenPRsByBranch(ctx context.Context, repo ports.SCMRepo, branch string) ([]ports.SCMPRObservation, error)
