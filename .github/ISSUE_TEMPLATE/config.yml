@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Private security reporting
+    url: https://github.com/OrchestratorInc/agent-orchestrator/blob/main/SECURITY.md
+    about: Find out how to report a vulnerability privately. Keep details out of public issues.
   - name: Discord community
     url: https://discord.com/invite/UZv7JjxbwG
     about: Questions, mentoring, and the weekly contributor call.

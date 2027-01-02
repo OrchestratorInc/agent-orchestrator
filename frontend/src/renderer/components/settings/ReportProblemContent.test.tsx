@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { newChatDraftScope, readChatSessionDraft } from "../../lib/chat-drafts";
@@ -57,6 +57,20 @@ describe("Report a problem", () => {
 		expect(useUiStore.getState().newTaskRequest).toBeNull();
 		expect(captureRendererEvent).toHaveBeenCalledWith("ao.renderer.support_submitted", { destination: "terminal", outcome: "failed" });
 	});
+	it("preserves terminal recovery instructions when retrying the policy link", async () => {
+		h.daemonState = "stopped";
+		vi.spyOn(aoBridge.triage, "launch").mockResolvedValue({ ok: false, error: "report.terminalFailed", command: "ao triage" });
+		vi.spyOn(aoBridge.app, "openExternal").mockRejectedValueOnce(new Error("blocked")).mockResolvedValue(undefined);
+		renderReport();
+		fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
+		const recovery = await screen.findByText(/ao triage/);
+		const policy = screen.getByRole("link", { name: "Report a vulnerability privately" });
+		fireEvent.click(policy);
+		const failure = await screen.findByText("Could not open the link. Try again.");
+		fireEvent.click(policy);
+		await waitFor(() => expect(failure).not.toBeInTheDocument());
+		expect(recovery).toBeVisible();
+	});
 	it("reports a successful terminal fallback when the daemon is down", async () => {
 		h.daemonState = "stopped";
 		vi.spyOn(aoBridge.triage, "launch").mockResolvedValue({ ok: true });
@@ -87,6 +101,34 @@ describe("Report a problem", () => {
 		expect(screen.getAllByRole("button")).toHaveLength(1);
 		for (const name of ["GitHub", "Discord", "Email"]) expect(screen.getByRole("link", { name })).toHaveAttribute("href");
 		expect(screen.getByText("Starts an agent that gathers logs, asks what went wrong and can file the issue for you.")).toBeInTheDocument();
+	});
+	it("opens the security policy without including diagnostics or submitting a report", async () => {
+		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		renderReport();
+		await waitFor(() => expect(screen.getByRole("link", { name: "GitHub" }).getAttribute("href")).toContain("body="));
+		const policy = screen.getByRole("link", { name: "Report a vulnerability privately" });
+		const url = "https://github.com/OrchestratorInc/agent-orchestrator/blob/main/SECURITY.md";
+		expect(policy).toHaveAttribute("href", url);
+		open.mockRejectedValueOnce(new Error("blocked"));
+		fireEvent.click(policy);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not open the link. Try again.");
+		fireEvent.click(policy);
+		await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+		expect(open.mock.calls).toEqual([[url], [url]]);
+		expect(useUiStore.getState().newTaskRequest).toBeNull();
+		expect(captureRendererEvent).toHaveBeenCalledExactlyOnceWith("ao.support.opened");
+	});
+	it.each([true, false])("keeps the most recent policy link result when the earlier attempt finishes last (retry succeeded: %s)", async (succeeded) => {
+		const first = Promise.withResolvers<void>();
+		const retry = Promise.withResolvers<void>();
+		vi.spyOn(aoBridge.app, "openExternal").mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
+		renderReport();
+		const policy = screen.getByRole("link", { name: "Report a vulnerability privately" });
+		fireEvent.click(policy);
+		fireEvent.click(policy);
+		await act(async () => { if (succeeded) retry.resolve(); else retry.reject(new Error("blocked")); });
+		await act(async () => { if (succeeded) first.reject(new Error("blocked")); else first.resolve(); });
+		expect(Boolean(screen.queryByRole("alert"))).toBe(!succeeded);
 	});
 	it("prefills GitHub diagnostics and keeps Discord and email as plain links", async () => {
 		vi.spyOn(aoBridge.app, "getVersion").mockResolvedValue("1.2.3");

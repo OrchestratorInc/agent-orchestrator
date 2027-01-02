@@ -3,6 +3,11 @@ description: Something is broken or behaving unexpectedly.
 title: "[Bug]: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** For a suspected vulnerability, follow the [private security reporting instructions](https://github.com/OrchestratorInc/agent-orchestrator/blob/main/SECURITY.md) before sharing details.
+
   - type: textarea
     id: summary
     attributes:
