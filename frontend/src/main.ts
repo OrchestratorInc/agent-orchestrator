@@ -1757,6 +1757,7 @@ async function createWindowInternal(): Promise<void> {
 		isAgentBrowserUrl: (url) => remoteRegistry.isAgentBrowserUrl(url) || cloudAgentProxy.isAgentBrowserUrl(url),
 		mainWindow,
 		shellWebContents,
+		...(process.platform === "win32" ? { getShellBounds: () => composition.shellView.getBounds() } : {}),
 		emptyPageColor: () => (nativeTheme.shouldUseDarkColors ? NATIVE_WINDOW_BACKGROUND_DARK : NATIVE_WINDOW_BACKGROUND_LIGHT),
 		ipcMain,
 		shell,

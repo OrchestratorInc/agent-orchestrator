@@ -3325,7 +3325,7 @@ export function createBrowserViewHost(
     session.rendererBounds = { ...rect };
     session.bounds = clampBoundsToWindow(
       scaleBoundsForZoom(rect, effectiveZoomFactor),
-      options.mainWindow.getContentBounds(),
+      options.getShellBounds?.() ?? options.mainWindow.getContentBounds(),
     );
     const front = session.tabs.get(session.activeTabId);
     const neverLeft = Boolean(session.leaving && front && lingeringHolds.delete(front));

@@ -1,6 +1,6 @@
 import type { BaseWindow, WebContents, WebContentsView } from "electron";
 
-type MainWindowHost = Pick<BaseWindow, "contentView" | "isDestroyed">;
+type MainWindowHost = Pick<BaseWindow, "contentView" | "isDestroyed" | "isFullScreen">;
 
 export type WebContentsViewConstructor = new (options: {
 	webPreferences: Electron.WebPreferences;
@@ -58,6 +58,9 @@ export function createWindowComposition(options: {
 		if (options.mainWindow.isDestroyed?.()) return;
 		const bounds = options.mainWindow.contentView.getBounds();
 		if (bounds.width === lastWidth && bounds.height === lastHeight && shown) return;
+		// Chromium trims a deactivated full-screen window by 1px; following it drops the hidden shell's saved frame.
+		const trimmed = bounds.width === lastWidth && bounds.height === lastHeight - 1;
+		if (shown && trimmed && options.platform === "win32" && options.mainWindow.isFullScreen()) return;
 		lastWidth = bounds.width;
 		lastHeight = bounds.height;
 		shellView.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
