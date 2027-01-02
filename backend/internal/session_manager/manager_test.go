@@ -15368,8 +15368,8 @@ func TestTerminalKeysReachCommandAndRuntimeOnly(t *testing.T) {
 				}
 				command = agent.lastLaunch.Env
 			}
-			if command[key] == "" || command[key] == "vault-value" || rt.lastCfg.Env[key] != "vault-value" {
-				t.Fatal("command needs key presence and runtime needs its value")
+			if command[key] != "" || rt.lastCfg.Env[key] != "vault-value" {
+				t.Fatal("command must not receive secret and runtime needs its value")
 			}
 			if agent.preLaunch.Env[key] != "" || project.Config.Env[key] != "" || strings.Contains(strings.Join(rt.lastCfg.Argv, " "), "vault-value") {
 				t.Fatal("linked key escaped into hooks, project settings or arguments")

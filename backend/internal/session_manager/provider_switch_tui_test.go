@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
 // childProbeRuntime adds the child-process probe the production runtime has.
@@ -197,11 +198,16 @@ func (a runtimeAuthSwitchTarget) AuthStatusForRuntime(_ context.Context, dataDir
 }
 
 func TestPreflightTUISwitchTargetAcceptsAOSavedLogin(t *testing.T) {
-	target := runtimeAuthSwitchTarget{dataDir: "/daemon/data"}
-	if err := preflightTUISwitchTarget(context.Background(), domain.HarnessClaudeCode, target, "/daemon/data", nil); err != nil {
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Harness = domain.HarnessClaudeCode
+	target := runtimeAuthSwitchTarget{dataDir: m.dataDir}
+	if err := m.preflightTUISwitchTarget(t.Context(), rec, target, nil); err != nil {
 		t.Fatalf("preflight refused a target signed in through an AO-saved login: %v", err)
 	}
-	if err := preflightTUISwitchTarget(context.Background(), domain.HarnessClaudeCode, target, "", nil); !errors.Is(err, ports.ErrAgentAuthRequired) {
+	m.dataDir = ""
+	if err := m.preflightTUISwitchTarget(t.Context(), rec, target, nil); !errors.Is(err, ports.ErrAgentAuthRequired) {
 		t.Fatalf("preflight without a data directory = %v, want the native sign-in refusal", err)
 	}
 }
@@ -298,9 +304,13 @@ func TestTUISwitchToTheRunningAgentWithNewSettingsResumesItsOwnThread(t *testing
 	}
 }
 
-type linkedSwitchTarget struct{ runtimeAuthSwitchTarget }
+type linkedSwitchTarget struct {
+	runtimeAuthSwitchTarget
+	probes int
+}
 
-func (linkedSwitchTarget) AuthStatusForRuntime(ctx context.Context, _ string) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
+func (a *linkedSwitchTarget) AuthStatusForRuntime(ctx context.Context, _ string) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
+	a.probes++
 	status := ports.AgentAuthStatusUnauthorized
 	if value, ok := ports.AuthEnvironmentOverride(ctx, "ANTHROPIC_API_KEY"); ok && value == "linked" {
 		status = ports.AgentAuthStatusAuthorized
@@ -309,15 +319,76 @@ func (linkedSwitchTarget) AuthStatusForRuntime(ctx context.Context, _ string) (p
 }
 
 func TestPreflightTUISwitchTargetUsesLinkedKeys(t *testing.T) {
-	dir := t.TempDir()
-	target := linkedSwitchTarget{}
-	keys := linkedTerminalKeys{"ANTHROPIC_API_KEY": "linked"}
-	for _, dataDir := range []string{dir, ""} {
-		if err := preflightTUISwitchTarget(t.Context(), domain.HarnessClaudeCode, target, dataDir, keys); err != nil {
-			t.Fatalf("linked target refused: %v", err)
+	m, _, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Harness = domain.HarnessClaudeCode
+	target := &linkedSwitchTarget{}
+	value := "linked"
+	m.terminalKeys = func(context.Context, string, string) (map[string]string, error) {
+		return map[string]string{"ANTHROPIC_API_KEY": value}, nil
+	}
+	if err := m.preflightTUISwitchTarget(t.Context(), rec, target, nil); err != nil || target.probes != 1 {
+		t.Fatalf("linked target validation: %v, probes %d", err, target.probes)
+	}
+	value = "invalid"
+	if err := m.preflightTUISwitchTarget(t.Context(), rec, target, nil); !errors.Is(err, ports.ErrAgentAuthRequired) || target.probes != 2 {
+		t.Fatalf("invalid key validation: %v, probes %d", err, target.probes)
+	}
+}
+
+func TestPreflightTUISwitchWithoutRuntimeCheckerDefersLinkedAuth(t *testing.T) {
+	m, _, _, _ := newManager()
+	rec := mkLive("mer-1")
+	rec.Harness = domain.HarnessClaudeCode
+	target := &linkedSwitchTarget{}
+	m.terminalKeys = func(context.Context, string, string) (map[string]string, error) {
+		return map[string]string{"ANTHROPIC_API_KEY": "linked"}, nil
+	}
+	if err := m.preflightTUISwitchTarget(t.Context(), rec, target, nil); err != nil || target.probes != 0 {
+		t.Fatalf("unexpected runtime check without data directory: %v, probes %d", err, target.probes)
+	}
+}
+
+func TestTUISwitchValidatesLinkedKeyWithTargetGatewayBeforeStop(t *testing.T) {
+	m, st, rt, _ := newManager()
+	rec := mkLive("mer-1")
+	rec.Harness, rec.Mode, rec.Kind = domain.HarnessMuse, domain.SessionModeTUI, domain.KindWorker
+	st.sessions[rec.ID] = rec
+	project := st.projects[string(rec.ProjectID)]
+	project.Config.Env = map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example"}
+	st.projects[string(rec.ProjectID)] = project
+	target := &launchAuthAgent{recordingAgent: &recordingAgent{}, status: ports.AgentAuthStatusUnauthorized}
+	m.agents = singleAgent{agent: target}
+	m.terminalKeys = func(_ context.Context, project, harness string) (map[string]string, error) {
+		if project != "mer" || harness != "claude-code" {
+			return nil, errors.New("incorrect target")
 		}
-		if err := preflightTUISwitchTarget(t.Context(), domain.HarnessClaudeCode, target, dataDir, nil); !errors.Is(err, ports.ErrAgentAuthRequired) {
-			t.Fatal("unlinked target bypassed sign-in")
-		}
+		return map[string]string{"ANTHROPIC_API_KEY": "linked"}, nil
+	}
+	err := m.SwitchTUIProvider(t.Context(), rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, Force: true})
+	if !errors.Is(err, ports.ErrAgentAuthRequired) || target.workingDir != rec.Metadata.WorkspacePath || target.env["ANTHROPIC_BASE_URL"] != project.Config.Env["ANTHROPIC_BASE_URL"] || target.env["ANTHROPIC_API_KEY"] != "linked" {
+		t.Fatalf("wrong launch authentication context: %v", err)
+	}
+	if len(rt.interrupts) != 0 || rt.destroyed != 0 || st.sessions[rec.ID].Harness != rec.Harness || len(project.Config.Env) != 1 {
+		t.Fatal("failed validation changed the source or the project")
+	}
+}
+
+func TestTUISwitchRejectsSavedKeyConflictBeforeStop(t *testing.T) {
+	m, st, rt, _ := newManager()
+	m.dataDir = t.TempDir()
+	rec := mkLive("mer-1")
+	rec.Harness, rec.Mode, rec.Kind = domain.HarnessMuse, domain.SessionModeTUI, domain.KindWorker
+	st.sessions[rec.ID] = rec
+	if err := providerkeys.Save(t.Context(), m.dataDir, "LLM_API_KEY", "saved"); err != nil {
+		t.Fatal(err)
+	}
+	m.terminalKeys = func(context.Context, string, string) (map[string]string, error) {
+		return map[string]string{"LLM_API_KEY": "linked"}, nil
+	}
+	err := m.SwitchTUIProvider(t.Context(), rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenHands, Force: true})
+	if err == nil || !strings.Contains(err.Error(), "conflicts") || len(rt.interrupts) != 0 || rt.destroyed != 0 || st.sessions[rec.ID].Harness != rec.Harness {
+		t.Fatalf("expected conflict before source shutdown, got %v", err)
 	}
 }

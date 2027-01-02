@@ -195,7 +195,7 @@ func (m *Manager) preflightAccountTarget(
 		}
 		return m.chat.PreflightChat(ctx, rec.Harness, config.Permissions)
 	}
-	return m.preflightTerminalLaunch(ctx, agent, rec, project, transition.NativeConversationID, linkedKeys.commandEnv(env))
+	return m.preflightTerminalLaunch(linkedKeys.commandContext(ctx), agent, rec, project, transition.NativeConversationID, env)
 }
 
 // refuseImportPinnedMove refuses moving an imported agy session to a saved
