@@ -155,7 +155,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			{isSuccess && <Check aria-hidden="true" className="size-icon-md shrink-0 text-success" />}
 			<div className="min-w-0 flex-1">
 				<p className={`wrap-break-word font-medium ${isError ? "text-destructive" : "text-(--color-text-import-title)"}`}>{toast.title}</p>
-				{toast.body ? <p className="mt-0.5 wrap-break-word text-pretty text-(--color-text-toast-description)">{toast.body}</p> : null}
+				{toast.body ? <p className={`mt-0.5 wrap-break-word text-pretty ${isError ? "text-foreground" : "text-(--color-text-toast-description)"}`}>{toast.body}</p> : null}
 			</div>
 			{toast.action ? (
 				<Button
