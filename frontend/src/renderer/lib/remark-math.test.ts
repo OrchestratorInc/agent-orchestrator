@@ -74,8 +74,11 @@ function wordsFormulas(markdown: string): string[] {
 describe("remarkMath single-dollar rule", () => {
 	const reported = "LIVE on server (12:00, cap $20) at https://example.com. Tester gate running → W1 sets MAX_PODS=8 + CREATE_WAIT_MIN=30 → tell USER (clips at /tmp/user_test_clips/). Budget $15 (2.42 spent)";
 
+	const plans = "- Starter $20/mo or $200/yr, **Pro $40 or $400/yr**, [Scale $100 or $1,000/yr](https://example.com) and $x^2$";
+
 	const cases: [string, string[]][] = [
 		[reported, []],
+		[plans, ["x^2"]],
 		["$5 and $10", []],
 		["costs $3.50", []],
 		["between $5-$10, $5/$10 or $5,$10", []],
@@ -107,6 +110,14 @@ describe("remarkMath single-dollar rule", () => {
 
 	it.each(cases)("agrees with the streaming renderer on %j", (markdown) => {
 		expect(formulas(markdown).map((tex) => tex.trimEnd())).toEqual(wordsFormulas(createDollarDelimiters()(markdown)).map((tex) => tex.trimEnd()));
+	});
+
+	it("never shows a price as a formula while its reply streams in", () => {
+		const prices = `${plans}, $5-$10, US$20/US$30 or **$20**/**$200**`;
+		const convert = createDollarDelimiters();
+		const seen = new Set<string>();
+		for (let end = 1; end <= prices.length; end++) for (const tex of wordsFormulas(convert(prices.slice(0, end)))) seen.add(tex.trimEnd());
+		expect([...seen]).toEqual(["x^2"]);
 	});
 
 	it("keeps the reported plan item's underscores as text", () => {

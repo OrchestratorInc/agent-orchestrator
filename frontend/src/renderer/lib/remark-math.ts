@@ -56,7 +56,11 @@ function backslashFormulas(node: Nodes, source: string, edits: Edit[], openDolla
 			edits.push({ start, end, text: `\`\`\`math\n${indent}${node.value.replaceAll("\n", `\n${indent}`)}${closed ? `\n${indent}\`\`\`` : ""}` });
 			return;
 		}
-		if (raw[0] !== "\\") return;
+		if (raw[0] !== "\\") {
+			// "$5-$" at the end of a stream is a price range whose next digit has not arrived.
+			if (end === source.length && /^\$\d[\s\S]*[^\da-z)}\]]\$$/.test(raw)) edits.push({ start: end - 1, end, text: "\\$" });
+			return;
+		}
 		const closed = raw.endsWith(raw[1] === "(" ? "\\)" : "\\]");
 		const fence = raw[1] === "[" || /\d/.test(source[end] ?? "") ? "$$" : "$";
 		const text = node.type !== "math"
