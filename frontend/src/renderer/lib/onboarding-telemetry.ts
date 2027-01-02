@@ -62,7 +62,7 @@ const PROJECT_NOTE_TTL_MS = 60_000;
 const LAUNCH_ID = Math.random().toString(36).slice(2);
 const memory = new Set<string>();
 /** The pages whose position the run reports; sub-steps such as github_auth show inside one. */
-const RUN_PAGES: ReadonlySet<OnboardingStep> = new Set(["welcome", "sign_in", "tools"]);
+const RUN_PAGES: ReadonlySet<OnboardingStep> = new Set(["welcome", "sign_in", "tools", "showcase"]);
 
 type RunRecord = {
 	kind: OnboardingRunKind;
