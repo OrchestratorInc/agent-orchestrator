@@ -5232,7 +5232,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted && !fullscreenArtifact}>
 			<WorkerLabelContext.Provider value={workerLabels}>
 				<AppBrowserLinkContext.Provider value={browserLink}>
-					<SessionOrchestratorProvider session={session}>{view}</SessionOrchestratorProvider>
+					<SessionOrchestratorProvider route={sessionTopbarRoute} session={session}>{view}</SessionOrchestratorProvider>
 				</AppBrowserLinkContext.Provider>
 			</WorkerLabelContext.Provider>
 		</MainViewVisibleContext.Provider>

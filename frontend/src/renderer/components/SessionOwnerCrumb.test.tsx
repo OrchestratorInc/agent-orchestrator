@@ -34,7 +34,7 @@ const orchestrator = { id: "web-1", workspaceId: "web", hostId: "box-a", kind: "
 const renderCrumb = (session: WorkspaceSession = worker) => render(
 	<QueryClientProvider client={new QueryClient()}>
 		<TooltipProvider>
-			<SessionOrchestratorProvider session={session}><SessionOwnerCrumb session={session} /></SessionOrchestratorProvider>
+			<SessionOrchestratorProvider route={{ hostId: session.hostId, sessionId: session.id }} session={session}><SessionOwnerCrumb session={session} /></SessionOrchestratorProvider>
 		</TooltipProvider>
 	</QueryClientProvider>,
 );

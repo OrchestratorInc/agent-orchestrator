@@ -15,8 +15,8 @@ import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 /** Finds the open session's orchestrator once, for the crumb of whichever pane draws its tabs. */
-export function SessionOrchestratorProvider({ session, children }: { session?: WorkspaceSession; children: ReactNode }) {
-	const scope = useWorkspaceScope(session?.workspaceId, session?.id, session?.hostId, session).data;
+export function SessionOrchestratorProvider({ route, session, children }: { route: { hostId?: string; projectId?: string; sessionId?: string }; session?: WorkspaceSession; children: ReactNode }) {
+	const scope = useWorkspaceScope(route.projectId ?? session?.workspaceId, route.sessionId, route.hostId, session).data;
 	const mode = useOrchestratorMode();
 	const value = useMemo(() => sessionOrchestrator(scope, mode, session), [mode, scope, session]);
 	return <SessionOrchestratorContext.Provider value={value}>{children}</SessionOrchestratorContext.Provider>;
