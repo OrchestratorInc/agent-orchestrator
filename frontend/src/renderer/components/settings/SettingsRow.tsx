@@ -226,6 +226,7 @@ export function SettingsInlineInput({
 
 	const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
 		if (event.key === "Enter") {
+			if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 			event.preventDefault();
 			finishEditing();
 			return;

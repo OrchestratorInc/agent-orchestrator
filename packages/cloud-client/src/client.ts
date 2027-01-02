@@ -9,6 +9,7 @@ import type {
   SlackBotResponse,
   SlackChannelList,
   SlackConnectionResponse,
+  ReinstallSlackBotInput,
   UpdateSlackBotInput,
   SetServiceKeyComputersInput,
   AgentProfile,
@@ -528,16 +529,18 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, "/slack"), options);
   }
 
-  authorizeSlack(orgId: string, options: RequestOptions = {}): Promise<SlackAuthorization> {
-    return this.request(this.orgPath(orgId, "/slack/authorize"), { method: "POST", signal: options.signal });
+  /** teamId is the workspace Slack's page should open for. */
+  authorizeSlack(orgId: string, options: RequestOptions & { teamId?: string } = {}): Promise<SlackAuthorization> {
+    return this.request(this.withQuery(this.orgPath(orgId, "/slack/authorize"), { teamId: options.teamId }), { method: "POST", signal: options.signal });
   }
 
   connectSlack(orgId: string, input: ConnectSlackInput, options: RequestOptions = {}): Promise<SlackConnectionResponse> {
     return this.request(this.orgPath(orgId, "/slack/connection"), { method: "POST", body: input, signal: options.signal });
   }
 
-  async disconnectSlack(orgId: string, options: RequestOptions = {}): Promise<void> {
-    await this.request<unknown>(this.orgPath(orgId, "/slack"), { method: "DELETE", signal: options.signal });
+  /** teamId is the workspace, the first connection without one. */
+  async disconnectSlack(orgId: string, options: RequestOptions & { teamId?: string } = {}): Promise<void> {
+    await this.request<unknown>(this.withQuery(this.orgPath(orgId, "/slack"), { teamId: options.teamId }), { method: "DELETE", signal: options.signal });
   }
 
   listSlackBots(orgId: string, options: RequestOptions = {}): Promise<SlackBotList> {
@@ -548,16 +551,17 @@ export class CloudClient {
     return this.request(this.slackBotPath(orgId, place), options);
   }
 
-  createSlackBot(orgId: string, place: SlackBotPlace, options: RequestOptions = {}): Promise<SlackBotResponse> {
-    return this.request(this.slackBotPath(orgId, place), { method: "POST", signal: options.signal });
+  /** teamId is the workspace, needed once the caller connected several. */
+  createSlackBot(orgId: string, place: SlackBotPlace, options: RequestOptions & { teamId?: string } = {}): Promise<SlackBotResponse> {
+    return this.request(this.withQuery(this.slackBotPath(orgId, place), { teamId: options.teamId }), { method: "POST", signal: options.signal });
   }
 
   updateSlackBot(orgId: string, place: SlackBotPlace, input: UpdateSlackBotInput, options: RequestOptions = {}): Promise<SlackBotResponse> {
     return this.request(this.slackBotPath(orgId, place), { method: "PATCH", body: input, signal: options.signal });
   }
 
-  reinstallSlackBot(orgId: string, place: SlackBotPlace, options: RequestOptions = {}): Promise<SlackBotResponse> {
-    return this.request(`${this.slackBotPath(orgId, place)}/reinstall`, { method: "POST", signal: options.signal });
+  reinstallSlackBot(orgId: string, place: SlackBotPlace, input: ReinstallSlackBotInput = {}, options: RequestOptions = {}): Promise<SlackBotResponse> {
+    return this.request(`${this.slackBotPath(orgId, place)}/reinstall`, { method: "POST", body: input, signal: options.signal });
   }
 
   listSlackBotChannels(orgId: string, place: SlackBotPlace, options: RequestOptions = {}): Promise<SlackChannelList> {

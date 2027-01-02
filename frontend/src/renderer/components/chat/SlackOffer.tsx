@@ -9,6 +9,7 @@ import { aoBridge } from "../../lib/bridge";
 import { SLACK_FEATURE } from "../../lib/cloud-offering";
 import { dismissSlackInvite, slackBotPage, slackInviteDismissed } from "../../lib/slack-connect";
 import { useUiStore } from "../../stores/ui-store";
+import { SlackAddButton } from "../SlackAddButton";
 import { Button } from "../ui/button";
 
 type OrchestratorPlace = { projectId: string; hostId?: string };
@@ -32,7 +33,7 @@ function useSlackHere({ projectId, hostId }: OrchestratorPlace) {
 		/** Read again after it failed. */
 		retrying: [slack.connectionQuery, slack.botsQuery].some((query) => !query.data && !query.error && query.errorUpdateCount > 0),
 		read: slack.connectionQuery.data !== undefined && slack.botsQuery.data !== undefined,
-		connection: slack.connectionQuery.data?.connection ?? undefined,
+		connections: slack.connections,
 		bot: place && slack.botsQuery.data?.bots.find((one) => samePlace(one, place)),
 		retry: () => Promise.all([slack.connectionQuery.refetch(), slack.botsQuery.refetch()]),
 	};
@@ -58,12 +59,13 @@ function SlackFrame({ title, note, children }: { title: string; note?: ReactNode
 /** One step at a time: link the computer, connect a workspace, add the bot. */
 function SlackOfferCard({ here, title, body, onAdd, onDismiss }: { here: SlackHere; title: string; body: string; onAdd?: () => void; onDismiss?: () => void }) {
 	const { t } = useTranslation();
-	const { orgId, orchestrator, connection, bot, errorOf } = here;
+	const { orgId, orchestrator, connections, bot, errorOf } = here;
 	const { computer, place } = orchestrator;
-	const connect = useConnectSlack(orgId);
+	const connect = useConnectSlack(orgId, connections[0]?.teamId);
 	const add = useAddSlackBot(orgId);
 	const linkFirst = computer && slackLinkFirst(t, computer);
-	const needsConnection = !connection || connection.reconnect;
+	const usable = connections.filter((one) => !one.reconnect);
+	const needsConnection = usable.length === 0;
 	// A failed answer may have made the bot anyway.
 	const failure = here.error ?? (bot ? undefined : errorOf(needsConnection ? connect.error : add.error));
 	const status = here.error ? undefined
@@ -76,9 +78,9 @@ function SlackOfferCard({ here, title, body, onAdd, onDismiss }: { here: SlackHe
 	const action = () => {
 		if (here.error || here.retrying) return <Button loading={here.retrying} onClick={() => void here.retry()} size="sm" type="button" variant="secondary">{t("settings.compute.retry")}</Button>;
 		if (linkFirst) return computer?.here ? <Button onClick={() => useUiStore.getState().openGlobalSettings("remoteHosts")} size="sm" type="button" variant="secondary">{t("settings.title")}</Button> : null;
-		if (needsConnection) return <Button loading={connect.isPending} onClick={() => connect.mutate()} size="sm" type="button" variant="primary">{t(connection ? "settings.slack.reconnect" : "settings.slack.connect")}</Button>;
+		if (needsConnection) return <Button loading={connect.isPending} onClick={() => connect.mutate()} size="sm" type="button" variant="primary">{t(connections.length > 0 ? "settings.slack.reconnect" : "settings.slack.connect")}</Button>;
 		if (bot || !place) return null;
-		return <Button loading={add.isPending} onClick={() => { onAdd?.(); add.mutate(place); }} size="sm" type="button" variant="primary">{t("settings.slack.add")}</Button>;
+		return <SlackAddButton connections={usable} loading={add.isPending} onAdd={(teamId) => { onAdd?.(); add.mutate({ at: place, teamId }); }} variant="primary" />;
 	};
 	return (
 		<SlackFrame title={title} note={failure ? <p className="text-xs leading-snug text-destructive" role="alert">{failure}</p> : <p className="text-xs leading-snug text-muted-foreground" role={status ? "status" : undefined}>{status ?? linkFirst ?? body}</p>}>
@@ -94,7 +96,8 @@ export function SlackNeeded(place: OrchestratorPlace) {
 	const here = useSlackHere(place);
 	if (!here || (!here.read && !here.error && !here.retrying)) return null;
 	const { name } = here.orchestrator;
-	if (here.connection && here.bot?.state === "active" && here.orchestrator.computer?.linked !== false) {
+	const connected = here.connections.length > 0;
+	if (connected && here.bot?.state === "active" && here.orchestrator.computer?.linked !== false) {
 		return (
 			<p className="flex min-w-0 items-center gap-1.5 py-1 text-xs text-muted-foreground" data-slack-offer="done">
 				<Slack aria-hidden="true" className="size-icon-sm shrink-0" />
@@ -102,7 +105,7 @@ export function SlackNeeded(place: OrchestratorPlace) {
 			</p>
 		);
 	}
-	return <SlackOfferCard key={here.orgId} here={here} title={here.connection ? t("chat.slack.addTitle", { name }) : t("chat.slack.connectTitle")} body={t("chat.slack.neededBody", { name })} />;
+	return <SlackOfferCard key={here.orgId} here={here} title={connected ? t("chat.slack.addTitle", { name }) : t("chat.slack.connectTitle")} body={t("chat.slack.neededBody", { name })} />;
 }
 
 /** Tells the owner of a new orchestrator that it can be in Slack too, until it is or they say not now. */
@@ -112,13 +115,14 @@ export function SlackInvite(place: OrchestratorPlace) {
 	const [added, setAdded] = useState(false);
 	const { t } = useTranslation();
 	if (!here?.read || !here.orchestrator.place) return null;
-	const { connection, bot, scope } = here;
+	const { connections, bot, scope } = here;
 	const { name, place: at } = here.orchestrator;
 	if (slackInviteDismissed(scope, at) || (bot && !added)) return null;
 	if (bot?.state === "active") {
+		const teamId = bot.teamId ?? connections[0]?.teamId;
 		return (
 			<SlackFrame title={t("chat.slack.added", { name })}>
-				{bot.appId && connection ? <Button onClick={() => void aoBridge.app.openExternal(slackBotPage(bot.appId!, connection.teamId))} size="sm" type="button" variant="secondary">{t("settings.slack.openInSlack")}</Button> : null}
+				{bot.appId && teamId ? <Button onClick={() => void aoBridge.app.openExternal(slackBotPage(bot.appId!, teamId))} size="sm" type="button" variant="secondary">{t("settings.slack.openInSlack")}</Button> : null}
 			</SlackFrame>
 		);
 	}

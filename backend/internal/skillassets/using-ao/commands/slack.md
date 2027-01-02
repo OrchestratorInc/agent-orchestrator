@@ -44,6 +44,7 @@ don't send to another place instead, unless the table says so.
 | `SLACK_UNAVAILABLE`, `SLACK_SEND_UNAVAILABLE` | AO Cloud has no Slack bots for them. Use another Slack connection the user gave you, if you have one |
 | `SLACK_NOT_IN_CHANNEL` | They have to invite the bot to that channel in Slack |
 | `SLACK_CHANNEL_NOT_ALLOWED` | The bot's settings leave that channel out |
+| `SLACK_BOT_PAUSED` | The bot is paused in Slack. Its owner can turn it on again in its Slack settings or by writing `resume` to it there |
 | `SLACK_NOT_ALLOWED` | Someone who asked may not use this bot |
 | `SLACK_NOBODY_ASKED` | It is not known who asked for this work. Have the user ask for the message in this chat |
 | `SLACK_OWN_ORCHESTRATOR_ONLY` | Another session ran it. Only the orchestrator can, from its own session |

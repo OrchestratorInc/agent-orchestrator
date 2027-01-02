@@ -3658,9 +3658,9 @@ paths:
       operationId: getSlackConnection
       tags: [Slack]
       description: >-
-        The caller's own Slack connection in this organization, null when they
-        have none. The Slack operations answer only while features lists
-        slack; without it they answer 404.
+        The caller's own Slack connections in this organization, one per
+        workspace; connection is null when they have none. The Slack operations
+        answer only while features lists slack; without it they answer 404.
       responses:
         "200":
           description: The caller's Slack connection.
@@ -3674,8 +3674,11 @@ paths:
       operationId: disconnectSlack
       tags: [Slack]
       description: >-
-        Forgets the caller's Slack connection and revokes it at Slack. 409
-        SLACK_HAS_BOTS while they still have Slack bots in this organization.
+        Forgets the caller's connection to a Slack workspace and revokes it at
+        Slack. 409 SLACK_HAS_BOTS while they still have Slack bots in that
+        workspace.
+      parameters:
+        - $ref: "#/components/parameters/SlackTeamId"
       responses:
         "204":
           description: Slack is disconnected.
@@ -3693,6 +3696,8 @@ paths:
         answer then returns to the desktop app as
         ao-app://slack?code=...&state=... (or error=...&state=...), and
         connectSlack finishes it.
+      parameters:
+        - $ref: "#/components/parameters/SlackTeamId"
       responses:
         "201":
           description: The Slack page to open.
@@ -3713,8 +3718,8 @@ paths:
         the person who started it can, in the same organization, once. 400
         SLACK_LINK_EXPIRED for any other state or code, 409
         SLACK_GRANT_INCOMPLETE when they did not allow everything asked for in
-        one workspace, 409 SLACK_HAS_BOTS when they pick another workspace or
-        Slack account while they still have bots, 403 SLACK_OTHER_WORKSPACE
+        one workspace, 409 SLACK_HAS_BOTS when they pick another Slack account of
+        a workspace they still have bots in, 403 SLACK_OTHER_WORKSPACE
         for a workspace the deployment does not allow.
       requestBody:
         required: true
@@ -3779,9 +3784,12 @@ paths:
         NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409
         SLACK_NEEDS_V2). 403 SLACK_OTHER_WORKSPACE when the deployment no
         longer allows their workspace. 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT,
+        SLACK_CHOOSE_WORKSPACE (several are connected and teamId is missing),
         SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL, SLACK_APP_LIMIT,
         SLACK_NAME_REFUSED and SLACK_BUSY say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app
         and SLACK_REFUSED for any other refusal; both carry a message to show.
+      parameters:
+        - $ref: "#/components/parameters/SlackTeamId"
       responses:
         "201":
           description: The new bot.
@@ -3795,8 +3803,8 @@ paths:
       operationId: updateSlackBot
       tags: [Slack]
       description: >-
-        Changes who the caller's bot answers and where. What is left out stays
-        as it is. 404 not_found when the caller has no bot here.
+        Changes who the caller's bot answers and where, and whether it is
+        paused. What is left out stays as it is. 404 not_found when the caller has no bot here.
       requestBody:
         required: true
         content:
@@ -3841,9 +3849,16 @@ paths:
       tags: [Slack]
       description: >-
         Installs the bot's Slack app again, with the permissions this version
-        asks for. Its messages and channels stay. Refusals are those of
-        createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed,
+        asks for and, when given, a new name. Its messages and channels stay.
+        Refusals are those of createSlackBot; 400 SLACK_NAME_INVALID for a name
+        Slack cannot take; 409 SLACK_BOT_BUSY while it is being made or removed,
         SLACK_APP_GONE when Slack no longer has its app.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReinstallSlackBotInput"
       responses:
         "200":
           description: The reinstalled bot.
@@ -3905,6 +3920,8 @@ paths:
         409 COMPUTER_OFFLINE when the computer does not answer, 404 when it is
         not linked to the caller's account or has no such project. Messages
         sent to the bot while the computer is off wait up to a day.
+      parameters:
+        - $ref: "#/components/parameters/SlackTeamId"
       responses:
         "201":
           description: The new bot.
@@ -3968,9 +3985,16 @@ paths:
       tags: [Slack]
       description: >-
         Installs the bot's Slack app again, with the permissions this version
-        asks for. Its messages and channels stay. Refusals are those of
-        createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed,
+        asks for and, when given, a new name. Its messages and channels stay.
+        Refusals are those of createSlackBot; 400 SLACK_NAME_INVALID for a name
+        Slack cannot take; 409 SLACK_BOT_BUSY while it is being made or removed,
         SLACK_APP_GONE when Slack no longer has its app.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReinstallSlackBotInput"
       responses:
         "200":
           description: The reinstalled bot.
@@ -12138,7 +12162,7 @@ paths:
           description: "`unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired."
           $ref: "#/components/responses/Error"
         "409":
-          description: "Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED`, `SLACK_OTHER_WORKSPACE` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it."
+          description: "Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED`, `SLACK_BOT_PAUSED`, `SLACK_OTHER_WORKSPACE` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it."
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -12249,6 +12273,15 @@ components:
         `worker:transport` for workspace and terminal transport, and
         `worker:notification` for durable agent notification intake.
   parameters:
+    SlackTeamId:
+      name: teamId
+      in: query
+      description: >-
+        The Slack workspace meant. Needed to add a bot once the caller connected
+        several; a disconnect without it is about the first connection, and an
+        authorization without it lets them pick one on Slack's page.
+      schema:
+        type: string
     SkillFolder:
       name: folder
       in: path
@@ -15000,9 +15033,21 @@ components:
       required: [connection]
       properties:
         connection:
+          description: The first of connections.
           oneOf:
             - $ref: "#/components/schemas/SlackConnection"
             - type: "null"
+        connections:
+          type: array
+          description: >-
+            Every workspace the caller connected, those Slack still accepts
+            first. Absent on a deployment that knows only one, and when a
+            connection was just made.
+          items:
+            $ref: "#/components/schemas/SlackConnection"
+        canConnectMore:
+          type: boolean
+          description: There is a workspace the caller can still connect. Absent means false.
     SlackAuthorization:
       type: object
       additionalProperties: false
@@ -15067,6 +15112,29 @@ components:
             true. Null or absent means all of them.
           items:
             type: string
+        teamId:
+          type: string
+          description: The workspace the bot is in. Absent on a deployment that knows only one.
+        paused:
+          type: boolean
+          description: >-
+            The bot passes nothing on and posts nothing. Absent on a deployment
+            that cannot pause.
+        pausedThreads:
+          type: integer
+          description: How many Slack threads the bot is paused in.
+        appMessages:
+          type: boolean
+          description: >-
+            What the owner writes to the orchestrator in the app is shown in
+            their direct messages with the bot, and answered there too. Absent
+            on a deployment that cannot.
+        reinstall:
+          type: boolean
+          description: >-
+            The bot lacks permissions this version asks for, such as reading
+            replies in its threads that do not mention it. reinstallSlackBot
+            adds them. Absent on a deployment that does not tell.
         createdAt:
           type: string
           format: date-time
@@ -15090,6 +15158,20 @@ components:
           maxItems: 500
           items:
             type: string
+        paused:
+          type: boolean
+          description: False also resumes the threads the bot is paused in.
+        appMessages:
+          type: boolean
+    ReinstallSlackBotInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 35
+          description: The bot's new name in Slack. Absent keeps the one it has.
     SlackChannel:
       type: object
       additionalProperties: false
