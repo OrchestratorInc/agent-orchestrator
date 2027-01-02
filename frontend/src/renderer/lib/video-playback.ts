@@ -50,9 +50,10 @@ const reloadedAt = new WeakMap<HTMLVideoElement, number>();
  * the same moment. Answers false when that moment has failed before.
  */
 export async function reloadVideo(video: HTMLVideoElement, getAddress: () => Promise<string | undefined>): Promise<boolean> {
-	const at = seekTarget(video);
-	const playing = !video.paused;
 	const last = reloadedAt.get(video);
+	// A reload that failed too is still at 0, not at the moment it was for.
+	const at = last !== undefined && video.readyState === 0 ? last : seekTarget(video);
+	const playing = !video.paused;
 	if (last !== undefined && Math.abs(last - at) < 1) return false;
 	reloadedAt.set(video, at);
 	const address = await getAddress().catch(() => undefined);
