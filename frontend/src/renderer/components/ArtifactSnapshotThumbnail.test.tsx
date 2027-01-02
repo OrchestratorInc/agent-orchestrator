@@ -393,7 +393,8 @@ it("skips passing chat cards and keeps the delayed live fallback mounted across 
 	expect.soft(mocks.paint).not.toHaveBeenCalled();
 	expect.soft(screen.queryByTestId("live-thumbnail")).toBeNull();
 	scrollIntoView();
-	await act(() => vi.advanceTimersByTimeAsync(12 + 149));
+	await act(() => vi.advanceTimersByTimeAsync(12));
+	await act(() => vi.advanceTimersByTimeAsync(149));
 	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
 	await act(() => vi.advanceTimersByTimeAsync(1));
 	const live = screen.getByTestId("live-thumbnail");
@@ -406,6 +407,26 @@ it("skips passing chat cards and keeps the delayed live fallback mounted across 
 	expect(screen.getByTestId("live-thumbnail")).toBe(live);
 	view.rerender(tile("second"));
 	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	view.unmount();
+	client.clear();
+});
+
+it.each(["visible", "hidden", "expired grant"])("restores an expired Cloud thumbnail only with visibility and access (%s)", async (state) => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	client.setQueryData(["cloud-artifact-access", "https://example.test", "org", "s1"], { root: "https://example.test/files/", expiresAt: Date.now() + (state === "expired grant" ? 300_100 : 600_000) });
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+	vi.stubGlobal("createImageBitmap", async () => ({ width: 640, height: 512, close: vi.fn() }));
+	mocks.paint.mockResolvedValue(new Uint8Array([1]));
+	const view = render(<QueryClientProvider client={client}><ArtifactTileThumbnail chat row={file} /></QueryClientProvider>);
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(12));
+	expect(view.container.querySelector("canvas")).toBeTruthy();
+	if (state === "hidden") scrollIntoView(false);
+	await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+	expect(view.container.querySelector("canvas")).toBeNull();
+	await act(() => vi.advanceTimersByTimeAsync(150));
+	expect(Boolean(screen.queryByTestId("live-thumbnail"))).toBe(state === "visible");
 	view.unmount();
 	client.clear();
 });

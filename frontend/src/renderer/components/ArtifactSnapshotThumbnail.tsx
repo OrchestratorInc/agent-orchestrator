@@ -236,8 +236,19 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 	const paint = useSyncExternalStore(subscribe, () => enabled ? readPaint(key) : undefined);
 	const image = paint === "denied" ? undefined : paint;
 	const localPage = !bound && row.kind === "html";
-	const [fallback, setFallback] = useState<string>();
 	const cloud = Boolean(row.cloud);
+	const [attemptKey, setAttemptKey] = useState<string>();
+	const [fallback, setFallback] = useState<string>();
+	useEffect(() => {
+		if (!enabled || attemptKey !== key || paint) return;
+		const timer = setTimeout(() => {
+			if (expiresAt > Date.now()) setFallback(key);
+		}, 150);
+		return () => {
+			clearTimeout(timer);
+			setFallback(undefined);
+		};
+	}, [attemptKey, key, enabled, expiresAt, paint]);
 	const live = useLiveLease(liveKey(job), localPage && !paint);
 	const container = useRef<HTMLSpanElement>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
@@ -270,26 +281,19 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 		const element = container.current;
 		if (!element || !enabled) return;
 		let timer: ReturnType<typeof setTimeout>;
-		let fallbackTimer: ReturnType<typeof setTimeout>;
 		let generation = 0;
 		const observer = new IntersectionObserver(([entry]) => {
 			clearTimeout(timer);
-			clearTimeout(fallbackTimer);
-			setFallback(undefined);
+			setAttemptKey(undefined);
 			const current = ++generation;
 			if (!entry?.isIntersecting) return;
 			let attempts = 0;
 			const attempt = async () => {
 				if (current !== generation || element.querySelector('[data-preview-state="unavailable"]')) return;
-				if (attempts === 0 && cloud && !readPaint(key)) {
-					fallbackTimer = setTimeout(() => setFallback(key), 150);
-				}
+				if (cloud && attempts === 0) setAttemptKey(key);
 				const result = await refresh();
 				if (current !== generation) return;
-				if (result === "done") {
-					clearTimeout(fallbackTimer);
-					setFallback(undefined);
-				} else if (++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
+				if (result === "retry" && ++attempts < MAX_REQUESTS) timer = setTimeout(attempt, 2_000 * attempts);
 			};
 			if (readPaint(key)) void attempt();
 			else timer = setTimeout(attempt, 12);
@@ -298,8 +302,7 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 		return () => {
 			generation++;
 			clearTimeout(timer);
-			clearTimeout(fallbackTimer);
-			setFallback(undefined);
+			setAttemptKey(undefined);
 			observer.disconnect();
 		};
 	}, [key, enabled, expiresAt, denied, row.sessionId, cloud]);
@@ -307,7 +310,7 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 	return (
 		<span ref={container} className="pointer-events-none absolute inset-0 block" aria-hidden="true">
 			{image ? <canvas ref={canvas} width={tileSize.width} height={tileSize.height} className="size-full" />
-				: (cloud && fallback !== key) || signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
+				: (cloud && (!enabled || fallback !== key)) || signedOut || denied || paint === "denied" || (localPage && !live) ? <ArtifactIconPlaceholder row={row} />
 				: <ArtifactThumbnail key={key} row={row} pageHeight={tileSize.pageHeight} view={view} />}
 		</span>
 	);
