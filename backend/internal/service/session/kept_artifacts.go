@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/playbackcopy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
@@ -80,6 +81,7 @@ func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionI
 		return toAPIError(err)
 	}
 	s.cancelTitleRefinement(id)
+	s.playbackCopies.Stop(dir)
 	// Version history is a session's, and its rows went with it.
 	if err := os.RemoveAll(filepath.Join(dir, sessionartifacts.VersionsDir)); err != nil && s.logger != nil {
 		s.logger.Warn("delete version history of kept artifacts", "session", id, "err", err)
@@ -253,3 +255,6 @@ func isNotFound(err error) bool {
 
 // ShareLinks is the record of published artifact links this service reads.
 func (s *Service) ShareLinks() *sessionartifacts.ShareLinks { return s.shareLinks }
+
+// PlaybackCopies is what makes the copies videos play from.
+func (s *Service) PlaybackCopies() *playbackcopy.Maker { return s.playbackCopies }

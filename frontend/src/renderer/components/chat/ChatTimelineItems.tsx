@@ -21,6 +21,8 @@ import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { createContext, Fragment, lazy, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, Suspense, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
+import type { MessageKey } from "../../i18n";
+import { chatFailureReason } from "../../lib/chat-failure-reason";
 import type { TFunction } from "i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
@@ -34,6 +36,7 @@ import { artifactTypeLabel } from "../artifact-file-icon";
 import { useChatEntrance } from "./chat-entrance";
 import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
+import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
 	AlertTriangle,
@@ -1086,6 +1089,84 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
 	return { kind: "failed", summary: raw };
 }
 
+export type TurnErrorKind = "network" | "rate_limit" | "auth" | "overloaded" | "other";
+
+const TURN_ERROR_PATTERNS: ReadonlyArray<readonly [Exclude<TurnErrorKind, "other">, RegExp]> = [
+	["overloaded", /overloaded|\b529\b|\b503\b|service unavailable/i],
+	["rate_limit", /rate[ _-]?limit|too many requests|\b429\b/i],
+	["auth", /\b401\b|unauthori[sz]ed|authentication[ _](?:error|failed)|invalid (?:x-)?api[ _-]?key|api key (?:is )?(?:invalid|missing)|not logged in|\/login\b|token (?:has )?expired|invalid[_ ]grant/i],
+	["network", /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b|can(?:'|’)?t reach|cannot reach|could not resolve host|getaddrinfo|fetch failed|socket hang up|network (?:error|is unreachable)|stream disconnected|error sending request|connection (?:refused|reset|error)|\boffline\b/i],
+];
+
+/** Which common failure a turn's error is, from its provider's text, for a plain-language title. */
+export function classifyTurnError(error: string | undefined, failureCode?: ConversationTurn["failureCode"]): TurnErrorKind {
+	if (failureCode === "auth_required") return "auth";
+	const raw = error?.trim();
+	// An exhausted quota is reported as a 429, but waiting won't fix it: the provider's reason says what will.
+	if (!raw || chatFailureReason(raw) === "quota_exceeded") return "other";
+	return TURN_ERROR_PATTERNS.find(([, pattern]) => pattern.test(raw))?.[0] ?? "other";
+}
+
+const TURN_ERROR_COPY = {
+	network: { title: "chat.turnError.network.title", hint: "chat.turnError.network.hint" },
+	rate_limit: { title: "chat.turnError.rateLimit.title", hint: "chat.turnError.rateLimit.hint" },
+	auth: { title: "chat.turnError.auth.title", hint: "chat.turnError.auth.hint" },
+	overloaded: { title: "chat.turnError.overloaded.title", hint: "chat.turnError.overloaded.hint" },
+	other: { title: "chat.turnError.other.title", hint: undefined },
+} as const satisfies Record<TurnErrorKind, { title: MessageKey; hint: MessageKey | undefined }>;
+
+/**
+ * A failed turn, the same for every agent and in every chat style: what went wrong
+ * in plain words, Retry, and the provider's own text kept under Technical details.
+ */
+export function TurnErrorNotice({ error, failureCode, retry }: {
+	error?: string;
+	failureCode?: ConversationTurn["failureCode"];
+	retry?: TurnOutcomeRetryControl;
+}) {
+	const { t } = useTranslation();
+	const kind = classifyTurnError(error, failureCode);
+	const copy = TURN_ERROR_COPY[kind];
+	const formatted = formatTurnFailure(error);
+	const summary = formatted.kind === "failed" ? formatted.summary : undefined;
+	const technicalDetails = formatted.kind === "failed" ? formatted.technicalDetails : undefined;
+	// A classified error says it in its own words, so the provider's text is only a detail.
+	const reason = copy.hint ? t(copy.hint) : summary;
+	const details = copy.hint ? technicalDetails ?? summary : technicalDetails;
+	return (
+		<div data-testid="turn-error" data-turn-error={kind} className="flex min-w-0 flex-col gap-1.5">
+			<div className="flex min-w-0 items-start gap-2">
+				<CircleAlert aria-hidden="true" className="mt-0.75 size-icon-sm shrink-0 text-destructive" />
+				<span className="min-w-0 text-sm font-medium leading-5 text-destructive">{t(copy.title)}</span>
+			</div>
+			{reason ? (
+				<div className="whitespace-pre-wrap wrap-anywhere pl-5.5 text-sm leading-relaxed text-muted-foreground">
+					{copy.hint ? reason : linkifiedProviderErrorText(reason)}
+				</div>
+			) : null}
+			{retry ? (
+				<div className="flex min-w-0 flex-col gap-1 pl-5.5">
+					<RetryTurnButton retry={retry} labelled />
+					{retry.error ? (
+						<p role="alert" className="text-pretty text-xs leading-snug text-destructive">{retry.error}</p>
+					) : null}
+				</div>
+			) : null}
+			{details ? (
+				<details className="group/details pl-5.5 text-xs text-passive">
+					<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
+						<span>{t("chat.turnError.details")}</span>
+					</summary>
+					<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+						{linkifiedProviderErrorText(details)}
+					</div>
+				</details>
+			) : null}
+		</div>
+	);
+}
+
 /**
  * How a turn ended when it did not end with an answer: in the answer's place, and
  * closing on the same action row a finished answer gets.
@@ -1095,11 +1176,6 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
  * like a short reply (mark, what happened, the provider's reason) so a stopped or
  * failed turn keeps the outline of every other turn.
  */
-/** How a turn ended, as the bot says it in a bubbles chat. A state not listed keeps the row's own words. */
-const BUBBLE_OUTCOME_COPY: Partial<Record<keyof typeof TURN_OUTCOME_COPY, string>> = {
-	failed: "I ran into a problem and could not finish.",
-};
-
 export function TurnOutcome({
 	state,
 	sessionEnded,
@@ -1211,30 +1287,29 @@ export function TurnOutcome({
 		: stoppedByPerson ? turnStoppedLabel(stoppedByPerson)
 		: copy.label;
 	const Icon = copy.icon;
-	const visibleError = formattedFailure?.kind === "failed" ? formattedFailure.summary
-		: stoppedGracefully ? undefined
-		: error;
-	const technicalDetails = formattedFailure?.kind === "failed" ? formattedFailure.technicalDetails : undefined;
-	const hasBody = Boolean(needsDeepSeekKey || visibleError || technicalDetails);
+	// A failed turn is an error, not something the bot said: one notice in every chat
+	// style, whose Retry is its own, so the closing row keeps only copy and undo.
+	if (formattedFailure?.kind === "failed") {
+		return (
+			<div
+				className={cn("group/message flex min-w-0 flex-col gap-1.5", !bubble && "-mt-1.5")}
+				data-turn-outcome={state}
+				data-outcome-bubble={bubble ? "" : undefined}
+			>
+				<TurnErrorNotice error={error} failureCode={failureCode} retry={retry} />
+				<TurnActions copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
+			</div>
+		);
+	}
+	const visibleError = stoppedGracefully ? undefined : error;
+	const hasBody = Boolean(needsDeepSeekKey || visibleError);
 	// A bubbles chat has no rows: the bot says how the turn ended, in a bubble like its replies.
 	if (bubble && !needsDeepSeekKey) {
-		const said = visibleError ?? (stoppedGracefully || endedWithSession || stoppedByPerson ? label : BUBBLE_OUTCOME_COPY[state] ?? label);
 		return (
 			<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
 				<div className="flex min-w-0 flex-1 flex-col gap-1.5">
 					<div className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere", state !== "failed" && "text-muted-foreground")}>
-						{linkifiedProviderErrorText(said)}
-						{technicalDetails ? (
-							<details className="group/details mt-1.5 text-xs text-passive">
-								<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
-									<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
-									<span>Technical details</span>
-								</summary>
-								<div className="mt-1.5 max-h-40 overflow-auto font-mono text-caption leading-relaxed text-muted-foreground">
-									{linkifiedProviderErrorText(technicalDetails)}
-								</div>
-							</details>
-						) : null}
+						{linkifiedProviderErrorText(visibleError ?? label)}
 					</div>
 					<TurnActions retry={retry} copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
 				</div>
@@ -1268,17 +1343,6 @@ export function TurnOutcome({
 						<div className="whitespace-pre-wrap wrap-anywhere pl-[22px] text-sm leading-relaxed text-muted-foreground">
 							{linkifiedProviderErrorText(visibleError)}
 						</div>
-					) : null}
-					{technicalDetails ? (
-						<details className="group/details pl-[22px] text-xs text-passive">
-							<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
-								<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
-								<span>Technical details</span>
-							</summary>
-							<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
-								{linkifiedProviderErrorText(technicalDetails)}
-							</div>
-						</details>
 					) : null}
 				</>
 			)}
@@ -1372,35 +1436,39 @@ export function useFreshFailureReport(state: string | undefined, failedAt: strin
 	}, [failedAt, failureCode, failureKey, state]);
 }
 
-function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
-	// Icon-only like copy and roll back beside it; the tooltip names it the same way.
+/** Icon-only beside copy and roll back; `labelled`, the failed-turn notice's own Retry. */
+function RetryTurnButton({ retry, labelled = false }: { retry: TurnOutcomeRetryControl; labelled?: boolean }) {
+	const { t } = useTranslation();
 	const tip = retry.pending ? "Retrying…" : retry.disabled ? "Wait for the current turn to finish" : "Retry this turn";
 	const blocked = Boolean(retry.pending || retry.disabled);
+	const button = (
+		// aria-disabled, not disabled: a disabled button takes no focus or pointer, so
+		// its tooltip (why it can't retry now) could never be reached.
+		<Button
+			type="button"
+			variant={labelled ? "secondary" : "quiet"}
+			size={labelled ? "sm" : "icon-sm"}
+			onClick={blocked ? undefined : retry.onRetry}
+			aria-disabled={blocked || undefined}
+			aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
+			aria-busy={retry.pending || undefined}
+			// A blocked click sends nothing, so it is not counted as a retry.
+			data-telemetry-id={blocked ? undefined : "chat.retry"}
+			data-testid="retry-turn"
+			className={cn("aria-disabled:cursor-default aria-disabled:opacity-50", labelled && "w-fit")}
+		>
+			<RotateCw
+				aria-hidden="true"
+				className={cn("size-icon-sm", retry.pending && "animate-spin motion-reduce:animate-none")}
+			/>
+			{labelled ? t(retry.pending ? "chat.turnError.retrying" : "chat.turnError.retry") : null}
+		</Button>
+	);
 	return (
 		<Tooltip>
-			<TooltipTrigger asChild>
-				{/* aria-disabled, not disabled: a disabled button takes no focus or pointer, so
-				    its tooltip (why it can't retry now) could never be reached. */}
-				<Button
-					type="button"
-					variant="quiet"
-					size="icon-sm"
-					onClick={blocked ? undefined : retry.onRetry}
-					aria-disabled={blocked || undefined}
-					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
-					aria-busy={retry.pending || undefined}
-					// A blocked click sends nothing, so it is not counted as a retry.
-					data-telemetry-id={blocked ? undefined : "chat.retry"}
-					data-testid="retry-turn"
-					className="aria-disabled:cursor-default aria-disabled:opacity-50"
-				>
-					<RotateCw
-						aria-hidden="true"
-						className={cn("size-icon-sm", retry.pending && "animate-spin motion-reduce:animate-none")}
-					/>
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{tip}</TooltipContent>
+			<TooltipTrigger asChild>{button}</TooltipTrigger>
+			{/* A labelled button says what it does; its tooltip is only for why it can't now. */}
+			{labelled && !blocked ? null : <TooltipContent side="bottom">{tip}</TooltipContent>}
 		</Tooltip>
 	);
 }
@@ -3120,6 +3188,8 @@ export const ActivityRow = memo(function ActivityRow({
 	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail, renderSource) : undefined;
 	const mediaRef = activity.activityKind === "system" ? readMediaRef(activity.detail) : undefined;
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
+	const bubble = useContext(BubbleReplies);
+	const timeStamped = useTimeStamped(activity.id) && bubble;
 
 	let content: ReactNode;
 	if (activity.activityKind === "mcp_tool") content = <McpToolRow activity={activity} />;
@@ -3143,6 +3213,7 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
+			{timeStamped ? <MessageTimeStamp createdAt={activity.createdAt} /> : null}
 			{renderRef ? <RenderFrame render={renderRef} /> : mediaRef ? <InlineMedia media={mediaRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
 		</div>
 	);
@@ -6026,9 +6097,11 @@ export function ApprovalCard({
 			: approvalDecisionLabel(decision, subjectKind);
 	const subject = detail?.rawCommand ?? command;
 	const question = approvalQuestion(activity);
+	const reason = approvalReason(activity);
 	const questionId = useId();
 	const subjectId = useId();
 	const lockedReasonId = useId();
+	const reasonId = useId();
 	const requestId = activity.requestId ?? "";
 	const cardRef = useRef<HTMLDivElement>(null);
 
@@ -6143,11 +6216,11 @@ export function ApprovalCard({
 			tabIndex={-1}
 			title={lockedReason}
 			aria-labelledby={questionId}
-			aria-describedby={lockedReason ? `${subjectId} ${lockedReasonId}` : subjectId}
+			aria-describedby={[reason && reasonId, subjectId, lockedReason && lockedReasonId].filter(Boolean).join(" ")}
 			className={
 				embedded
-					? "flex flex-col gap-1.5 outline-none"
-					: "cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
+					? "flex select-text flex-col gap-1.5 outline-none"
+					: "cursor-chat-activity-panel select-text rounded-lg border border-border px-3 py-2.5"
 			}
 			onKeyDownCapture={(event) => {
 				if (event.key === "Enter" && event.repeat) {
@@ -6178,7 +6251,7 @@ export function ApprovalCard({
 					{/* Laid out like the composer it stands in for: what is asked about sits where
 					    a draft sits, and the question and its answers sit in the toolbar row. */}
 					<div className="relative" data-approval-subject="">
-						<div id={subjectId} className="scrollbar-none max-h-40 min-h-[4.5rem] overflow-y-auto py-1 pr-8 pl-[7px]">
+						<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-40" className="min-h-[4.5rem] py-1 pr-8 pl-[7px]">
 							{plan !== undefined ? (
 								<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
 							) : (
@@ -6186,7 +6259,7 @@ export function ApprovalCard({
 									{subject}
 								</pre>
 							)}
-						</div>
+						</ApprovalSubject>
 						<CopyButton
 							compact
 							size="icon-xs"
@@ -6195,6 +6268,7 @@ export function ApprovalCard({
 							className="absolute top-0.5 right-0 [&_svg]:size-icon-sm"
 						/>
 					</div>
+					{reason ? <p id={reasonId} className="pl-1.75 text-xs leading-relaxed break-words text-foreground">{reason}</p> : null}
 					<div className="flex min-h-7 flex-wrap items-center justify-end gap-1.5">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
 						<div id={questionId} className="mr-auto min-w-0">
@@ -6209,21 +6283,24 @@ export function ApprovalCard({
 					<div id={questionId}>
 						<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
 					</div>
+					{reason ? <p id={reasonId} className="mt-1 break-words text-xs leading-relaxed text-foreground">{reason}</p> : null}
 
 					<div className={cn(CHAT_BOX_CLASS, "mt-2 mb-0")}>
 						{plan !== undefined ? (
 							<>
 								<ChatBoxHeader label="Plan" copyText={plan} copyLabel="Copy plan" />
-								<div id={subjectId} className="scrollbar-none max-h-64 overflow-auto px-3 pt-1 pb-3">
+								<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-64" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
 									<ChatMarkdown text={plan} inertImages linkPreviews={false} className="text-sm leading-relaxed text-foreground" />
-								</div>
+								</ApprovalSubject>
 							</>
 						) : (
 							<>
 								<ChatBoxHeader label="Command" copyText={subject} copyLabel="Copy command" />
-								<pre id={subjectId} className="scrollbar-none m-0 max-h-32 overflow-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
-									{subject}
-								</pre>
+								<ApprovalSubject key={activity.id} id={subjectId} foldedClassName="max-h-32" className="px-3 pt-1 pb-3" toggleClassName="mx-1 mb-1">
+									<pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-normal text-muted-foreground">
+										{subject}
+									</pre>
+								</ApprovalSubject>
 							</>
 						)}
 					</div>
@@ -6232,6 +6309,66 @@ export function ApprovalCard({
 				</div>
 			)}
 		</div>
+	);
+}
+
+function ApprovalSubject({
+	id,
+	foldedClassName,
+	className,
+	toggleClassName,
+	children,
+}: {
+	id: string;
+	foldedClassName: string;
+	className: string;
+	toggleClassName?: string;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const viewportRef = useRef<HTMLDivElement>(null);
+	const contentRef = useRef<HTMLDivElement>(null);
+	const [open, setOpen] = useState(false);
+	const [folds, setFolds] = useState(false);
+	useEdgeFade(viewportRef);
+	useLayoutEffect(() => {
+		const viewport = viewportRef.current;
+		const content = contentRef.current;
+		if (!viewport || !content || open) return;
+		const measure = () => setFolds(viewport.scrollHeight > viewport.clientHeight + 1);
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(viewport);
+		observer.observe(content);
+		return () => observer.disconnect();
+	}, [open]);
+	return (
+		<>
+			<div
+				ref={viewportRef}
+				id={id}
+				className={cn("edge-fade scrollbar-none overflow-y-auto", className, open ? "max-h-96" : foldedClassName)}
+			>
+				<div ref={contentRef}>{children}</div>
+			</div>
+			{folds ? (
+				<Button
+					type="button"
+					variant="quiet"
+					size="xs"
+					aria-expanded={open}
+					aria-controls={id}
+					onClick={() => setOpen(!open)}
+					className={cn("mt-1 flex w-fit", toggleClassName)}
+				>
+					{t(open ? "shell.showLess" : "shell.showMore")}
+					<ChevronDown
+						aria-hidden="true"
+						className={cn("size-icon-sm transition-transform duration-normal ease-out motion-reduce:transition-none", open && "rotate-180")}
+					/>
+				</Button>
+			) : null}
+		</>
 	);
 }
 
@@ -6250,16 +6387,23 @@ function approvalSubjectKind(activity: ConversationActivity): ActivityKind | und
 	return undefined;
 }
 
+/** Untrusted plain text beside the question; Codex words its reason as the question itself. */
+function approvalReason(activity: ConversationActivity): string | undefined {
+	return activity.detail?.protocol === "acp" ? activity.detail.reason?.trim() || undefined : undefined;
+}
+
 function approvalQuestion(activity: ConversationActivity): string {
-	return activity.detail?.reason ?? (approvalPlanText(activity) !== undefined ? activity.detail?.command ?? activity.summary : approvalPrompt(approvalSubjectKind(activity)));
+	const asked = activity.detail?.protocol === "acp" ? undefined : activity.detail?.reason;
+	return asked ?? (approvalPlanText(activity) !== undefined ? activity.detail?.command ?? activity.summary : approvalPrompt(approvalSubjectKind(activity)));
 }
 
 /** What a pending approval asks, as one line to read aloud. */
 export function approvalAnnouncement(activity: ConversationActivity): string {
 	if (approvalPlanText(activity) !== undefined) return approvalQuestion(activity);
 	const subject = activity.detail?.rawCommand ?? activity.detail?.command ?? activity.summary;
-	const question = approvalQuestion(activity).trim();
-	return `${question}${/[.?!:]$/.test(question) ? "" : "."} ${subject.length > 200 ? `${subject.slice(0, 200)}…` : subject}`;
+	const sentence = (text: string) => `${text}${/[.?!:]$/.test(text) ? "" : "."}`;
+	const reason = approvalReason(activity);
+	return `${sentence(approvalQuestion(activity).trim())}${reason ? ` ${sentence(reason)}` : ""} ${subject.length > 200 ? `${subject.slice(0, 200)}…` : subject}`;
 }
 
 function approvalPrompt(subjectKind?: ActivityKind): string {

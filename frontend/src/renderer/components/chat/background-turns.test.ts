@@ -48,6 +48,9 @@ describe("replies marked for the digest", () => {
 		for (const text of ["See [digest] below.", "Digest: passed.", "[PR #12](https://github.com/o/r/pull/12) passed.", ""]) expect(opensWithHiddenTag(text)).toBe(false);
 		expect(opensWithHiddenTag("[dig", true)).toBe(true);
 		expect(opensWithHiddenTag("[dig")).toBe(false);
+		for (const text of ["[silit]", "[silit] placeholder", "**[digst]** Passed."]) expect(opensWithHiddenTag(text)).toBe(true);
+		for (const text of ["[silit](https://x.dev)", "[silence] means no alarm.", "[digit] is 4.", "[draft] Hi."]) expect(opensWithHiddenTag(text)).toBe(false);
+		expect(opensWithHiddenTag("[sili", true)).toBe(true);
 		expect(opensWithHiddenTag("[PR", true)).toBe(false);
 		expect(opensWithHiddenTag("", true)).toBe(false);
 	});
@@ -176,6 +179,7 @@ describe("a reply of only an ellipsis", () => {
 		expect(drawnText(told("…", "Nightly is green."))).toBe("Nightly is green.");
 		expect(drawnText(told("...", "[ask] Merge it?"))).toBe("Merge it?");
 		expect(shown([lead("wake"), told("…", "[silent] Nothing new.")])).toEqual([]);
+		expect(shown([lead("wake"), told("[silit] placeholder")])).toEqual([]);
 		expect(shown([lead("wake"), told("…", "[silent](https://x.dev) is live.")])).toEqual(["told"]);
 		const digest = (...items: string[]): ConversationActivity => ({ ...steer, id: "digest", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items } } });
 		expect(shown([lead("wake"), digest("…", "...")])).toEqual([]);
@@ -232,6 +236,30 @@ describe("a wake's reply tags", () => {
 		const needed = act("needed", 6, { summary: "Not in Slack yet", detail: { event: "slack_needed" } });
 		expect(shown([lead("wake"), say("r", 4, "Posted it."), sent, needed])).toEqual(["sent", "needed"]);
 		expect(saidAfter([lead("wake"), sent, needed], 0)).toBe(false);
+	});
+
+	it("leave what it posted for the user above its message, in order, even when it ends silent", () => {
+		const photo = act("photo", 2, { detail: { event: "media" } });
+		const page = act("page", 3, { detail: { event: "render" } });
+		const step = act("step", 2.5, { activityKind: "command" });
+		expect(shown([lead("wake"), photo, step, page, say("r", 4, "[now] Two looks."), told("Two looks.")])).toEqual(["photo", "page", "told"]);
+		expect(shown([lead("wake"), photo, step, say("r", 4, "[silent] Nothing to add.")])).toEqual(["photo"]);
+	});
+
+	it("leave a told reply reading as it was written, however the daemon split it", () => {
+		const recorded = (text: string, detail?: string) => act("told", 9, { summary: text, detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text, detail } } });
+		const drawn = (reply: string, text: string, detail?: string) =>
+			shownWakeItems([lead("wake"), say("r", 4, reply), recorded(text, detail)], { state: "completed" }, new Set(["wake"])).map(drawnText);
+		const long = `The biggest items are ${"the app's database, ".repeat(11)}and downloaded Go packages`;
+		expect(drawn(`[now] ${long} (4.5 GB).\n\nI've started the copy.`, `${long}…`, "(4.5 GB).\n\nI've started the copy.")).toEqual([`${long} (4.5 GB).\n\nI've started the copy.`]);
+		expect(drawn("One. Two. Three.", "One. Two.", "Three.")).toEqual(["One. Two. Three."]);
+		expect(drawn("## Status\n\nAll green.", "All green.", "## Status")).toEqual(["## Status\n\nAll green."]);
+		expect(drawn("- One\n- Two", "One", "- Two\n\nNightly passed.")).toEqual(["- One\n- Two\n\nNightly passed."]);
+		expect(drawn("Still looking…\n\nMore soon.", "Still looking…", "More soon.")).toEqual(["Still looking…\n\nMore soon."]);
+		expect(drawn("Something else.", "One. Two.", "Three.")).toEqual(["One. Two.\n\nThree."]);
+		const later = say("r2", 6, "Four.");
+		const split = shownWakeItems([later, recorded("One. Two.", "Three.\n\nFour.\n\nNightly done.")], { state: "completed" }, new Set(["wake"]), false, undefined, [say("r1", 4, "One. Two. Three."), later]);
+		expect(split.map(drawnText)).toEqual(["One. Two. Three.\n\nFour.\n\nNightly done."]);
 	});
 
 	it("leave a question left open to its card, even once it is answered, and still show what the daemon told", () => {

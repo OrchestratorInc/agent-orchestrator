@@ -202,7 +202,7 @@ export type CommandItem = {
 
 export type CommandPaletteContext = {
 	workspaces: WorkspaceSummary[];
-	/** The other machines' projects; only their orchestrators are listed. */
+	/** The other machines' projects; only their orchestrators and pull requests are listed. */
 	remoteWorkspaces?: readonly WorkspaceSummary[];
 	hostLabels?: ReadonlyMap<string, string>;
 	currentProjectId?: string;
@@ -974,7 +974,8 @@ export function unpolledPullRequestUrls(workspaces: readonly WorkspaceSummary[],
 const MAX_PULL_REQUEST_READS = 5;
 
 function pullRequestCommands(ctx: CommandPaletteContext, currentProject: WorkspaceSummary | undefined, t: TFunction): CommandItem[] {
-	const entries = pullRequestEntries(ctx.workspaces);
+	const workspaces = [...ctx.workspaces, ...(ctx.remoteWorkspaces ?? [])];
+	const entries = pullRequestEntries(workspaces);
 	const unfinished = (entry: PullRequestEntry) => entry.pr.state === "open" || entry.pr.state === "draft";
 	const inCurrentProject = (entry: PullRequestEntry) => entry.owners.some(({ workspace }) => workspace === currentProject);
 	entries.sort((a, b) =>
@@ -993,14 +994,14 @@ function pullRequestCommands(ctx: CommandPaletteContext, currentProject: Workspa
 		merged: t("pr.tab.state.merged"),
 		closed: t("pr.tab.state.closed"),
 	} satisfies Record<PRState, string>;
-	const places = new Map(ctx.workspaces.map((workspace) => [workspace, workspacePlace(workspace, t)]));
+	const places = new Map(workspaces.map((workspace) => [workspace, workspacePlace(workspace, t)]));
 
 	return entries.flatMap((entry): CommandItem[] => {
 		const { pr, number, url, owners } = entry;
 		const state = ctx.pullRequestStates?.get(url) ?? (entry.unpolled ? undefined : pr.state);
 		const sameNumber = byNumber.get(number) ?? [];
 		const repository = sameNumber.length > 1 && entry.repository ? prRepositoryLabels(sameNumber.map((same) => same.pr)).get(entry.repository) ?? entry.repository : undefined;
-		const idFor = (kind: string, session: WorkspaceSession) => [kind, session.id, number, ...(repository ? [entry.repository] : [])].join(":");
+		const idFor = (kind: string, session: WorkspaceSession) => [kind, ...(session.hostId ? [session.hostId] : []), session.id, number, ...(repository ? [entry.repository] : [])].join(":");
 		const subtitleFor = ({ workspace, session }: WorkspaceSessionContext) =>
 			[repository?.toLowerCase() === workspace.name.toLowerCase() ? undefined : repository, session.title, places.get(workspace)].filter(Boolean).join(" · ");
 		const pullRequest = { number, url, repository: entry.repository, ...(state ? { state } : {}) };
@@ -1055,7 +1056,7 @@ function pullRequestCommands(ctx: CommandPaletteContext, currentProject: Workspa
 			const { session } = reviewed;
 			// Review state still loading: no mutating row until it is known to be safe.
 			const loaded = ctx.reviewStatesBySessionId?.[session.id];
-			if (isOrchestratorSession(session) || !sessionIsActive(session) || (ctx.reviewStatesBySessionId && !loaded)) continue;
+			if (session.hostId || isOrchestratorSession(session) || !sessionIsActive(session) || (ctx.reviewStatesBySessionId && !loaded)) continue;
 			const openReviewStates = loaded && openReviewStatesFor(session, loaded);
 			items.push({
 				...prReviewCommand(session, pr, openReviewStates, openReviewStates ? reviewIsRunning(openReviewStates) : false, subtitleFor(reviewed), keywordsFor(reviewed), t),

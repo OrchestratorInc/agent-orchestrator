@@ -1057,7 +1057,7 @@ describe("useBrowserView", () => {
 		}));
 		let fail!: (error: Error) => void;
 		bridge.openTab.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
-		let opening!: Promise<void>;
+		let opening!: Promise<boolean>;
 		act(() => { opening = result.current.reopenClosedTab(tab.id); });
 		rerender("sess-2");
 		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
@@ -1069,6 +1069,42 @@ describe("useBrowserView", () => {
 		expect(result.current.tabNotice).toBe("");
 		rerender("sess-1");
 		expect(result.current.closedTabs.map((entry) => entry.url)).toEqual([tab.url]);
+	});
+
+	it("does not restore recently closed history when reopen completes after a session switch", async () => {
+		const bridge = setupBridge();
+		const { result, rerender } = renderHook(
+			(sessionId) => useBrowserView({ sessionId, active: true, poppedOut: false }),
+			{ initialProps: "sess-1" },
+		);
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
+		const tab = { id: "t2", url: "http://localhost:4173/", title: "Closed", active: false };
+		act(() => bridge.emitTabs({
+			viewId: "42:sess-1", activeTabId: "t1", tabs: [{ id: "t1", url: "http://localhost:3000/", title: "Home", active: true }], change: { kind: "closed", tabId: tab.id, tab },
+		}));
+		let finish!: (state: { viewId: string; activeTabId: string; tabs: Array<{ id: string; url: string; title: string; active: boolean }> }) => void;
+		bridge.openTab.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+		let opening!: Promise<boolean>;
+		act(() => { opening = result.current.reopenClosedTab(tab.id); });
+		rerender("sess-2");
+		await waitFor(() => expect(result.current.viewId).toBe("42:sess-2"));
+		let reopened = false;
+		await act(async () => {
+			finish({
+				viewId: "42:sess-1",
+				activeTabId: "t3",
+				tabs: [
+					{ id: "t1", url: "http://localhost:3000/", title: "Home", active: false },
+					{ id: "t3", url: tab.url, title: tab.title, active: true },
+				],
+			});
+			reopened = await opening;
+		});
+		expect(reopened).toBe(true);
+		expect(result.current.tabs.map((entry) => entry.id)).toEqual(["t1"]);
+		expect(result.current.tabNotice).toBe("");
+		rerender("sess-1");
+		expect(result.current.closedTabs).toEqual([]);
 	});
 
 	// Closing from the tab strip is fire-and-forget, so a rejected close

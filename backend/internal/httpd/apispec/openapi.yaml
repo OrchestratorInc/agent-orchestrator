@@ -13520,6 +13520,57 @@ paths:
       summary: Release or renew files staged for an unsent chat draft
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/auto-fix:
+    patch:
+      operationId: setSessionAutoFix
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetSessionAutoFixRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetSessionAutoFixResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Set any of a session's automatic fixing switches together
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/auto-inject-ci:
     patch:
       operationId: setSessionAutoInjectCI
@@ -13568,7 +13619,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Set automatic CI-failure injection for a session and its PRs
+      summary: Set automatic CI-failure and merge-conflict injection for a session
+        and its PRs
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/auto-inject-review:
@@ -21674,6 +21726,14 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Include what reviewers last wrote in Chat passes that ended without
+          a submit.
+        in: query
+        name: unsubmittedMessages
+        schema:
+          description: Include what reviewers last wrote in Chat passes that ended
+            without a submit.
+          type: boolean
       responses:
         "200":
           content:
@@ -24793,8 +24853,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Switch the More Artifacts preview, which edits slides in the artifact
-        viewer
+      summary: Switch the Artifacts v2 preview, which edits slides in the artifact
+        viewer and makes lighter copies of heavy videos
       tags:
       - settings
   /api/v1/settings/new-agents-host:
@@ -31705,6 +31765,10 @@ components:
       type: object
     ControllersComposerDraftRequest:
       properties:
+        composerId:
+          description: Names the reporting composer. Reports without it share one
+            hold.
+          type: string
         hasDraft:
           type: boolean
       required:
@@ -32564,6 +32628,8 @@ components:
           type: array
         autoInjectCI:
           type: boolean
+        autoInjectConflicts:
+          type: boolean
         autoInjectReview:
           type: boolean
         autoReviewEnabled:
@@ -32844,6 +32910,7 @@ components:
       - terminateOnPrMerge
       - autoInjectReview
       - autoInjectCI
+      - autoInjectConflicts
       - outputType
       - createdAt
       - updatedAt
@@ -36706,6 +36773,15 @@ components:
           items:
             $ref: '#/components/schemas/ReviewRun'
           type: array
+        unsubmittedMessages:
+          description: What reviewers last wrote in Chat passes that ended without
+            a submit. These are not review results. Present only when the request
+            asks for them.
+          items:
+            $ref: '#/components/schemas/UnsubmittedReviewMessage'
+          type:
+          - "null"
+          - array
       required:
       - reviewerHandleId
       - reviews
@@ -37488,6 +37564,10 @@ components:
       properties:
         autoInjectCI:
           type: boolean
+        autoInjectConflicts:
+          type:
+          - "null"
+          - boolean
         autoInjectReview:
           type: boolean
         autoReview:
@@ -38510,6 +38590,10 @@ components:
         attribution:
           $ref: '#/components/schemas/AttributionConfig'
         autoInjectCI:
+          type:
+          - "null"
+          - boolean
+        autoInjectConflicts:
           type:
           - "null"
           - boolean
@@ -40525,6 +40609,8 @@ components:
           $ref: '#/components/schemas/DomainActivity'
         autoInjectCI:
           type: boolean
+        autoInjectConflicts:
+          type: boolean
         autoInjectReview:
           type: boolean
         autoReviewEnabled:
@@ -40748,6 +40834,7 @@ components:
       - terminateOnPrMerge
       - autoInjectReview
       - autoInjectCI
+      - autoInjectConflicts
       - outputType
       - createdAt
       - updatedAt
@@ -42575,6 +42662,28 @@ components:
       - ok
       - reviewSessionId
       type: object
+    SetSessionAutoFixRequest:
+      properties:
+        autoInjectCI:
+          type: boolean
+        autoInjectConflicts:
+          type: boolean
+        autoInjectReview:
+          type: boolean
+      type: object
+    SetSessionAutoFixResponse:
+      properties:
+        ok:
+          type: boolean
+        session:
+          $ref: '#/components/schemas/ControllersSessionView'
+        sessionId:
+          type: string
+      required:
+      - ok
+      - sessionId
+      - session
+      type: object
     SetSessionAutoInjectCIRequest:
       properties:
         autoInjectCI:
@@ -42842,8 +42951,9 @@ components:
             turn it off.
           type: boolean
         moreArtifacts:
-          description: 'Preview: slides are edited in the artifact viewer, and new
-            sessions are told how to write them (Settings, General, in Developer mode).'
+          description: 'Artifacts v2 preview: slides are edited in the artifact viewer,
+            new sessions are told how to write them, and heavy videos get a lighter
+            copy when ffmpeg is installed (Settings, General, in Developer mode).'
           type: boolean
         newAgentsHost:
           description: ID of the remote host that new chats and ao verify on this
@@ -44637,6 +44747,29 @@ components:
       required:
       - token
       - deleted
+      type: object
+    UnsubmittedReviewMessage:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        harness:
+          type: string
+        message:
+          type: string
+        prUrl:
+          type: string
+        runId:
+          type: string
+        targetSha:
+          type: string
+      required:
+      - runId
+      - prUrl
+      - targetSha
+      - harness
+      - createdAt
+      - message
       type: object
     UpdateAccountHandoffRequest:
       properties:

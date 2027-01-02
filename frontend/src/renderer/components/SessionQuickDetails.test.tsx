@@ -1235,7 +1235,7 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(menuRows(menu)).toEqual([
 			["Open", "O"], ["Open on GitHub", "G"],
 			["Merge", "M"],
-			["Copy link", "C"], ["Copy branch name", "B"],
+			["Copy link", "C"], ["Copy number", "N"], ["Copy branch name", "B"],
 			["Close pull request", null],
 		]);
 		// The row stays lit while its menu is open.
@@ -1282,7 +1282,7 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
 		// Bypass and merge takes Merge's place, with no letter, and says what blocks the PR.
-		expect(menuRows(menu).map(([label]) => label)).toEqual(["Open", "Open on GitHub", "Bypass and merge", "Copy link", "Copy branch name", "Close pull request"]);
+		expect(menuRows(menu).map(([label]) => label)).toEqual(["Open", "Open on GitHub", "Bypass and merge", "Copy link", "Copy number", "Copy branch name", "Close pull request"]);
 		const anyway = within(menu).getByRole("menuitem", { name: "Bypass and merge" });
 		expect(anyway).not.toHaveAttribute("aria-keyshortcuts");
 		expect(anyway).toHaveAttribute("title", "Merging opens once the failing checks pass.");
@@ -1339,7 +1339,8 @@ describe("SessionQuickDetailsPanel", () => {
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
-		// Asked when the row shows, not when the menu opens.
+		// Asked when the row is pointed at or focused, not when the menu opens.
+		fireEvent.focus(screen.getByTestId("quick-details-pr-row"));
 		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", { params: { path: { id: "42" }, query: { prUrl: "https://github.com/org/repo/pull/42" } } }));
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
@@ -1364,6 +1365,7 @@ describe("SessionQuickDetailsPanel", () => {
 			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={makeSession()} subagentsAvailable={false} />,
 			queryClient,
 		);
+		fireEvent.focus(screen.getByTestId("quick-details-pr-row"));
 		await waitFor(() => expect(getMock).toHaveBeenCalledWith("/api/v1/prs/{id}/merge-access", expect.anything()));
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		expect(screen.queryByRole("menu")).toBeNull();
@@ -1437,10 +1439,10 @@ describe("SessionQuickDetailsPanel", () => {
 			view.unmount();
 			return labels;
 		};
-		expect(await actionRows({ state: "draft" })).toEqual(["Open", "Open on GitHub", "Ready for review", "Copy link", "Copy branch name", "Close pull request"]);
-		expect(await actionRows({ state: "closed" })).toEqual(["Open", "Open on GitHub", "Reopen pull request", "Copy link", "Copy branch name"]);
-		expect(await actionRows({ state: "merged" })).toEqual(["Open", "Open on GitHub", "Copy link", "Copy branch name"]);
-		expect(await actionRows({ mergeQueue: { state: "queued", position: 2 } } as Partial<SessionPRSummary>)).toEqual(["Open", "Open on GitHub", "Copy link", "Copy branch name", "Close pull request"]);
+		expect(await actionRows({ state: "draft" })).toEqual(["Open", "Open on GitHub", "Ready for review", "Copy link", "Copy number", "Copy branch name", "Close pull request"]);
+		expect(await actionRows({ state: "closed" })).toEqual(["Open", "Open on GitHub", "Reopen pull request", "Copy link", "Copy number", "Copy branch name"]);
+		expect(await actionRows({ state: "merged" })).toEqual(["Open", "Open on GitHub", "Copy link", "Copy number", "Copy branch name"]);
+		expect(await actionRows({ mergeQueue: { state: "queued", position: 2 } } as Partial<SessionPRSummary>)).toEqual(["Open", "Open on GitHub", "Copy link", "Copy number", "Copy branch name", "Close pull request"]);
 	});
 
 	it("a Cloud PR row's menu opens its PR view as well as the provider", async () => {
@@ -1455,7 +1457,7 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.contextMenu(screen.getByTestId("quick-details-pr-row"));
 		const menu = await screen.findByRole("menu");
 		// Without the PR summary there is no branch to copy.
-		expect(menuRows(menu)).toEqual([["Open", "O"], ["Open on GitHub", "G"], ["Copy link", "C"]]);
+		expect(menuRows(menu)).toEqual([["Open", "O"], ["Open on GitHub", "G"], ["Copy link", "C"], ["Copy number", "N"]]);
 		fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy link" }));
 		expect(writeTextMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/42");
 	});

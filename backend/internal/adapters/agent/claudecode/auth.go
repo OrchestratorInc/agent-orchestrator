@@ -32,11 +32,14 @@ import (
 //	rung 0  binary        ResolveBinary        → unknown when not installed
 //	rung 1  provider gate apiProvider          → stop unless we can validate it
 //	rung 2  network probe GET model list       → authorized or unauthorized
+//	        plan login    Claude Code's word   → authorized or unauthorized
 //	rung 3  cli probe     claude auth status   → unauthorized, or configured
 //	rung 4  local         ~/.claude.json + env → configured, or unauthorized
 //
-// Rung 2 is the only rung that can prove a credential works, and so the only
-// one permitted to return Authorized. Everything below it reports what is
+// A Claude plan login (KindOAuthToken) is never sent to the provider: only
+// Claude Code itself may use it, so its own answer stands in for the probe. For
+// every other credential, rung 2 is the only rung that can prove it works, and
+// so the only one permitted to return Authorized. Everything below it reports what is
 // configured, which is a different question: presence of a credential was once
 // reported as proof of authentication, so a revoked ANTHROPIC_API_KEY in a
 // shell profile rendered as "ready" while every turn returned 401. Validity is
@@ -213,6 +216,7 @@ func (p *Plugin) authStatusAndDiagnostics(ctx context.Context, workingDir string
 }
 
 type claudeProviderContext struct {
+	binary     string
 	opts       agentcreds.ResolveOptions
 	report     claudeAuthReport
 	cliOK      bool
@@ -220,6 +224,37 @@ type claudeProviderContext struct {
 	providerOK bool
 	credential agentcreds.Credential
 	found      bool
+}
+
+func (c claudeProviderContext) planLogin() bool {
+	return c.found && c.credential.Kind == agentcreds.KindOAuthToken
+}
+
+func (c claudeProviderContext) renewalDue() bool {
+	return c.planLogin() && c.credential.Renewable && !c.credential.ExpiresAt.IsZero() &&
+		!claudeNow().Add(currentLoginMargin).Before(c.credential.ExpiresAt)
+}
+
+func (c claudeProviderContext) modelsCacheKey() string {
+	key := c.credential.Fingerprint()
+	if key != "" && c.planLogin() {
+		key += "\x00" + authReportCacheKey(c.binary, "", c.opts.CommandEnv)
+	}
+	return key
+}
+
+func (c claudeProviderContext) planLoginStatus() ports.AgentAuthStatus {
+	expiresAt := c.credential.ExpiresAt
+	if !expiresAt.IsZero() && !claudeNow().Before(expiresAt) {
+		return ports.AgentAuthStatusUnauthorized
+	}
+	if !c.cliOK {
+		return ports.AgentAuthStatusUnknown
+	}
+	if c.report.status() == ports.AgentAuthStatusConfigured {
+		return ports.AgentAuthStatusAuthorized
+	}
+	return c.report.status()
 }
 
 func claudeResolveOptions(ctx context.Context, workingDir string, env map[string]string) agentcreds.ResolveOptions {
@@ -269,7 +304,7 @@ func (p *Plugin) resolveProviderContext(
 		credential, found = agentcreds.ResolveLocal(ctx, provider, opts)
 	}
 	return claudeProviderContext{
-		opts: opts, report: report, cliOK: cliOK, provider: provider,
+		binary: binary, opts: opts, report: report, cliOK: cliOK, provider: provider,
 		providerOK: providerOK, credential: credential, found: found,
 	}
 }
@@ -302,6 +337,17 @@ func (p *Plugin) probeResolvedAuthDiagnostics(ctx context.Context, resolved clau
 	}
 	if !resolved.found {
 		return ports.AgentAuthStatusUnknown, false, diagnostic("credential_missing")
+	}
+	if resolved.planLogin() {
+		status := resolved.planLoginStatus()
+		code := map[ports.AgentAuthStatus]string{
+			ports.AgentAuthStatusAuthorized:   "cli_signed_in",
+			ports.AgentAuthStatusUnauthorized: "login_expired",
+		}[status]
+		if code == "" {
+			code = "check_inconclusive"
+		}
+		return status, status != ports.AgentAuthStatusUnknown, diagnostic(code)
 	}
 	var result agentcreds.Result
 	cached := false
@@ -454,7 +500,7 @@ func (p *Plugin) claudeCLIAuthReportDiagnostic(ctx context.Context, binary, work
 	if probeCtx.Err() != nil {
 		report, ok = claudeAuthReport{}, false
 	}
-	if ok {
+	if ok && *report.LoggedIn {
 		claudeAuthReports.put(key, report)
 	}
 	return report, ok, authprobe.CommandStep(binary, []string{"auth", "status"}, report.status(), err, probeCtx.Err(), started)
@@ -610,6 +656,8 @@ var claudeModelAuthReport = func(ctx context.Context, binary, workingDir string,
 // own timeouts.
 var claudeModelProbeTimeout = agentcreds.DefaultTimeout
 
+const claudePlanModelsTimeout = 10 * time.Second
+
 // ProviderCatalogFingerprint returns the local identity inputs that scope a
 // Claude provider catalog. It includes the provider and the resolved
 // credential identity without exposing the credential itself. A token keeps its
@@ -657,9 +705,10 @@ func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]s
 }
 
 // ProviderModels returns the Claude model IDs the configured provider actually
-// serves, in that provider's own ID format.
+// serves, in that provider's own ID format. For a Claude plan login, Claude
+// Code itself is asked.
 //
-// It reuses the credential probe rather than adding a second network call: the
+// Otherwise it reuses the credential probe rather than adding a second network call: the
 // response that proves a credential works is the same response that lists what
 // that credential may use. Those two facts are inseparable — an account's model
 // list is scoped to its entitlement — so discovering them together is both
@@ -676,7 +725,11 @@ func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]s
 // could be resolved" (#7672).
 func ProviderModels(ctx context.Context, binary, workingDir string, env map[string]string) ([]ports.AgentModelInfo, error) {
 	resolved := (&Plugin{}).resolveProviderContext(ctx, binary, workingDir, env, claudeModelAuthReport)
-	probeCtx, cancel := context.WithTimeout(ctx, claudeModelProbeTimeout)
+	timeout := claudeModelProbeTimeout
+	if resolved.planLogin() {
+		timeout = claudePlanModelsTimeout
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return providerModelsFor(probeCtx, resolved)
 }
@@ -703,14 +756,37 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 			message: "the saved Claude Code login token expired; Claude Code renews it the next time it runs",
 		}
 	}
+	if resolved.planLogin() && resolved.planLoginStatus() == ports.AgentAuthStatusUnauthorized {
+		return nil, modelDiscoveryAuthError{
+			kind:    ports.ErrAgentModelDiscoveryCredentialRejected,
+			message: "the saved Claude Code login is no longer valid; log in again",
+		}
+	}
 	result := agentcreds.Result{}
 	if resolved.found {
-		if cached, hit := claudeAuthCache.get(resolved.credential.Fingerprint(), resolved.provider); hit &&
+		if cached, hit := claudeAuthCache.get(resolved.modelsCacheKey(), resolved.provider); hit &&
 			(cached.State != agentcreds.StateValid || len(cached.Models) > 0) {
 			result = cached
 		}
 	}
-	if result.State == "" {
+	switch {
+	case result.State != "":
+	case resolved.renewalDue():
+		return nil, modelDiscoveryAuthError{
+			kind:    ports.ErrAgentModelDiscoveryCredentialExpired,
+			message: "the saved Claude Code login token is about to expire; Claude Code renews it the next time it runs",
+		}
+	case resolved.planLogin():
+		models, err := claudePlanModels(probeCtx, resolved.binary, resolved.opts.CommandEnv)
+		if err != nil {
+			return nil, err
+		}
+		result = agentcreds.Result{
+			State: agentcreds.StateValid, Provider: resolved.provider,
+			Fingerprint: resolved.modelsCacheKey(), Models: models,
+		}
+		claudeAuthCache.put(result)
+	default:
 		result = claudeValidator().ValidateResolvedLocal(
 			probeCtx, resolved.provider, resolved.credential, resolved.found, resolved.opts,
 		)

@@ -366,6 +366,11 @@ export function useSessionMove(session: WorkspaceSession) {
 					sessionId: session.id,
 					moveId,
 					target: { ...target, projectId },
+					autoFix: {
+						autoInjectCI: session.autoInjectCI ?? true,
+						autoInjectReview: session.autoInjectReview ?? true,
+						...(session.autoInjectConflicts === undefined ? {} : { autoInjectConflicts: session.autoInjectConflicts }),
+					},
 					...(artifacts ? { artifacts } : {}),
 					...(several ? { repositories: true } : {}),
 					...(projectId || !newProject ? {} : { createProject: newProject }),

@@ -56,7 +56,7 @@ export type {
 	PRSummaryPartKey,
 } from "@aoagents/product-ui";
 
-function detectProviderFromUrl(url: string): "github" | "gitlab" {
+export function detectProviderFromUrl(url: string): "github" | "gitlab" {
 	if (url.includes("/-/merge_requests/")) return "gitlab";
 	return "github";
 }
@@ -208,7 +208,18 @@ export function sessionPRLookup(current?: WorkspaceSession, sessions: readonly W
 		const { session, pr } = owner;
 		return { session, pr: "headSha" in pr ? pr : sessionPRFactToSummary(session, pr) };
 	}
-	return { prs, findPR };
+	/** The address of the pull request `#number` names here: in `repo`, or else the chat's own before its project's. */
+	function findMention(number: number, repo?: string): string | undefined {
+		if (repo) {
+			const url = `https://github.com/${repo}/pull/${number}`;
+			return findPR(url) && url;
+		}
+		const named = [...byUrl].filter(([key]) => key.startsWith("https://github.com/") && key.endsWith(`/pull/${number}`));
+		const own = named.filter(([, owners]) => owners.some(({ session }) => session === current));
+		const [only, ...others] = own.length > 0 ? own : named;
+		return others.length === 0 ? only?.[0] : undefined;
+	}
+	return { prs, findPR, findMention };
 }
 
 /** The live sessions that have claimed the PR, on any machine or Cloud org, in the order given after the chat's own. */

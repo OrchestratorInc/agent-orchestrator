@@ -4,6 +4,8 @@ import type { FilesBranchTarget, WorkspaceBranch, WorkspaceCommitSummary, Worksp
 import {
 	ALL_COMMITS,
 	CHECKED_OUT_BRANCH,
+	annotationSource,
+	branchKey,
 	branchRowId,
 	branchTargetOf,
 	buildReviewTarget,
@@ -344,6 +346,35 @@ describe("branch rows", () => {
 		expect(findBranchRow([checkedOut, local], PR)).toBe(local);
 		expect(findBranchRow([checkedOut, local], { ...PR, url: "https://github.com/acme/app/pull/43" })).toBe(checkedOut);
 		expect(findBranchRow([row({ name: "fix/crash" })], PR)).toBeUndefined();
+	});
+
+	it("keeps a local branch starting with refs/remotes/ distinct from the matching remote row", () => {
+		const local = row({ kind: "local", name: "refs/remotes/origin/reports", tipSha: SHA_A });
+		const nestedLocal = row({ kind: "local", name: "refs/heads/refs/remotes/origin/reports", tipSha: SHA_C });
+		const remote = row({ kind: "remote", name: "origin/reports", tipSha: SHA_B });
+		const localOrigin = row({ kind: "local", name: "origin/reports", tipSha: SHA_C });
+		const literalHeads = row({ kind: "local", name: "refs/heads/x", tipSha: SHA_C });
+		const localTarget = branchTargetOf(local);
+		const nestedLocalTarget = branchTargetOf(nestedLocal);
+		const remoteTarget = branchTargetOf(remote);
+		const literalHeadsTarget = branchTargetOf(literalHeads);
+		expect(localTarget).toEqual({ kind: "branch", name: "refs/heads/refs/remotes/origin/reports", tipSha: SHA_A });
+		expect(nestedLocalTarget).toEqual({ kind: "branch", name: "refs/heads/refs/heads/refs/remotes/origin/reports", tipSha: SHA_C });
+		expect(remoteTarget).toEqual({ kind: "branch", name: "refs/remotes/origin/reports", tipSha: SHA_B });
+		expect(literalHeadsTarget).toEqual({ kind: "branch", name: "refs/heads/x", tipSha: SHA_C });
+		expect(branchKey(localTarget)).not.toBe(branchKey(remoteTarget));
+		expect(branchKey(localTarget)).not.toBe(branchKey(nestedLocalTarget));
+		const rows = [local, nestedLocal, remote, literalHeads];
+		expect(findBranchRow(rows, localTarget)).toBe(local);
+		expect(findBranchRow(rows, nestedLocalTarget)).toBe(nestedLocal);
+		expect(findBranchRow(rows, remoteTarget)).toBe(remote);
+		expect(findBranchRow(rows, literalHeadsTarget)).toBe(literalHeads);
+		expect(workspaceViewParams(localTarget)).toEqual({ branch: "refs/heads/refs/remotes/origin/reports", expectedTipSha: undefined, expectedBaseSha: undefined });
+		expect(annotationSource(localTarget)).toBe("Branch refs/remotes/origin/reports");
+		expect(annotationSource(nestedLocalTarget)).toBe("Branch refs/heads/refs/remotes/origin/reports");
+		expect(annotationSource(remoteTarget)).toBe("Remote branch origin/reports");
+		expect(annotationSource(branchTargetOf(localOrigin))).toBe("Branch origin/reports");
+		expect(annotationSource(literalHeadsTarget)).toBe("Branch refs/heads/x");
 	});
 });
 

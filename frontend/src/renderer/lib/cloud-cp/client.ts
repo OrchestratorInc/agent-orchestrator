@@ -512,8 +512,6 @@ export interface CloudCpClient {
 		transitionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpAcknowledgeInterfaceTransitionNoticeResponse>;
-	setSessionAutoInjectCI(orgId: string, sessionId: string, autoInjectCI: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
-	setSessionAutoInjectReview(orgId: string, sessionId: string, autoInjectReview: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	setSessionMergePolicy(orgId: string, sessionId: string, terminateOnPrMerge: boolean, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
 	/** Lists the Coder templates the picker offers (empty when coder is unavailable/unentitled). */
 	listCoderTemplates(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCoderTemplatesResponse>;
@@ -1484,10 +1482,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				`/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/interface-transition/${seg(transitionId)}/notice-acknowledgement`,
 				{ signal: o?.signal },
 			),
-		setSessionAutoInjectCI: (orgId, sessionId, autoInjectCI, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/auto-inject-ci`, { body: { autoInjectCI }, signal: o?.signal }),
-		setSessionAutoInjectReview: (orgId, sessionId, autoInjectReview, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/auto-inject-review`, { body: { autoInjectReview }, signal: o?.signal }),
 		setSessionMergePolicy: (orgId, sessionId, terminateOnPrMerge, o) =>
 			requestJson("PATCH", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/merge-policy`, { body: { terminateOnPrMerge }, signal: o?.signal }),
 		updateSessionPreferences: (orgId, sessionId, body, o) =>

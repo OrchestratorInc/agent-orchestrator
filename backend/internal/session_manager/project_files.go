@@ -181,7 +181,8 @@ func (m *Manager) sessionProjectView(ctx context.Context, project domain.Project
 
 // singleSessionSourceRepo is the repo a single-repo session on a converted
 // project came from: the one at its recorded path or, for a session too old to
-// have recorded one, the only top-level repo the project had when it was made.
+// have recorded one, the repo its checkout is a worktree of, else the only
+// top-level repo the project had when it was made.
 func singleSessionSourceRepo(project domain.ProjectRecord, repos []domain.WorkspaceRepoRecord, rec domain.SessionRecord) (domain.WorkspaceRepoRecord, bool) {
 	if rec.Metadata.WorkspaceRepoPath != "" {
 		source := filepath.Clean(rec.Metadata.WorkspaceRepoPath)
@@ -191,6 +192,13 @@ func singleSessionSourceRepo(project domain.ProjectRecord, repos []domain.Worksp
 			}
 		}
 		return domain.WorkspaceRepoRecord{}, false
+	}
+	if rec.Metadata.WorkspacePath != "" {
+		for _, repo := range repos {
+			if worktreeOf(rec.Metadata.WorkspacePath, repo.SourcePathUnder(project.Path)) {
+				return repo, true
+			}
+		}
 	}
 	var found []domain.WorkspaceRepoRecord
 	for _, repo := range repos {

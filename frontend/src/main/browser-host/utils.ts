@@ -37,6 +37,8 @@ import {
   type SnapshotDelta,
 } from "./types";
 
+export const ENGINE_VERSION = process.env.AO_BROWSER_ENGINE_VERSION || undefined;
+
 export function browserShortcutAction(
   input: BrowserShortcutInput,
   isMac: boolean,

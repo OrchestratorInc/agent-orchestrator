@@ -56,6 +56,7 @@ export type MoveWarning =
 			/** Why, for transcript and sidecar; for interface, the agent that runs in the terminal instead of Chat. */
 			reason: string;
 	  }
+	| { kind: "autoFix" }
 	/** With no files, they could not be counted. */
 	| ({ kind: "artifacts" } & MoveArtifacts);
 
@@ -278,9 +279,12 @@ export type MoveNewProject = (
 /** AO Cloud's answer when the organization already has a live project for the repository. */
 export const PROJECT_REPOSITORY_EXISTS = "project_repository_exists";
 
+/** autoInjectConflicts is unset from a daemon without that switch: conflicts then follow CI. */
+export type MoveAutoFix = { autoInjectCI: boolean; autoInjectReview: boolean; autoInjectConflicts?: boolean };
+
 export interface MoveDeps {
 	source: DaemonClient;
-	cloud: Pick<CloudCpClient, "createSession" | "createProject" | "createGitHubProject" | "listProjects" | "getSessionStart" | "deleteSession">;
+	cloud: Pick<CloudCpClient, "createSession" | "createProject" | "createGitHubProject" | "listProjects" | "getSessionStart" | "deleteSession" | "updateSessionPreferences">;
 	onStep?: (step: MoveStep) => void;
 	wait?: (ms: number) => Promise<void>;
 	now?: () => number;
@@ -340,6 +344,8 @@ export async function moveSession(
 		/** The artifact files as the preview counted them, for a retry that does not export again. */
 		artifacts?: MoveArtifacts;
 		repositories?: boolean;
+		/** The session's automatic PR fixing; a new Cloud session has all of it on. */
+		autoFix?: MoveAutoFix;
 	},
 	deps: MoveDeps,
 ): Promise<MoveResult> {
@@ -498,6 +504,16 @@ export async function moveSession(
 				state.artifactImportId = crypto.randomUUID();
 				return rollback("import", failed, "Orchestrator Cloud could not put every repository in place", pushed);
 			}
+		}
+
+		const { autoFix } = input;
+		if (autoFix && Object.values(autoFix).includes(false)) {
+			const movedSessionId = cloudSessionId;
+			const save = () => askCloud(signal, moveCancelled("import", pushed), (options) =>
+				deps.cloud.updateSessionPreferences(target.orgId, movedSessionId, autoFix, options));
+			await save().catch(save).catch(() => {
+				warnings = [...warnings, { kind: "autoFix" }];
+			});
 		}
 
 		stopIfCancelled(signal, "import", pushed);
@@ -750,7 +766,7 @@ export interface MoveHereClone {
 }
 
 /** The Cloud session's settings the session keeps here; Cloud's export does not carry them. */
-export type MoveHereSettings = { autoReview: boolean; terminateOnPrMerge: boolean; autoInjectReview: boolean; autoInjectCI: boolean };
+export type MoveHereSettings = { autoReview: boolean; terminateOnPrMerge: boolean; autoInjectReview: boolean; autoInjectCI: boolean; autoInjectConflicts?: boolean };
 
 export interface MoveHereResult {
 	projectId: string;

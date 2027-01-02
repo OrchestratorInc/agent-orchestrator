@@ -5,6 +5,7 @@ import { appI18n } from "../i18n";
 export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18n.t): string {
 	if (status.exitReason === "schema_newer") return t("daemon.message.schemaNewer");
 	if (status.exitReason === "update_copy_failed") return t("daemon.message.updateCopyFailed");
+	if (status.dataDirHeld) return t("daemon.message.dataDirHeld");
 	// Prefer the daemon-provided English diagnostic when present.
 	if (status.message) return status.message;
 	if (status.state === "starting") return t("daemon.message.starting");
@@ -14,6 +15,7 @@ export function daemonFailureMessage(status: DaemonStatus, t: TFunction = appI18
 export function daemonFailureTitle(status: DaemonStatus, t: TFunction = appI18n.t): string {
 	if (status.exitReason === "schema_newer") return t("daemon.title.schemaNewer");
 	if (status.exitReason === "update_copy_failed") return t("daemon.title.updateCopyFailed");
+	if (status.dataDirHeld) return t("daemon.title.dataDirHeld");
 	switch (status.code) {
 		case "not_ready":
 		case "port_unconfirmed":

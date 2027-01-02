@@ -1075,6 +1075,8 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
 	sessMgr.SetMoreArtifactsEnabled(settingsSvc.MoreArtifactsEnabled)
 	sessMgr.SetTestSuiteEnabled(settingsSvc.TestSuiteEnabled)
+	sessionSvc.PlaybackCopies().Start(settingsSvc.MoreArtifactsEnabled)
+	settingsSvc.SetMoreArtifactsObserver(sessionSvc.PlaybackCopies().Cancel)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	scriptsAvailable := func() bool {
 		status := browserBroker.Status()
@@ -1432,6 +1434,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
 	browserService.UseLender(lender)
 	browserService.UseScriptsSetting(settingsSvc.BrowserScriptsEnabled)
+	browserService.UseTelemetry(browsersvc.RunTelemetry{Sink: telemetrySink, Mode: settingsSvc.LoadOrchestratorMode, Facts: store.GetSessionTelemetry})
 	computerUse.UseLender(lender)
 	computerUse.SetHostID(hostIdentity.HostID)
 	go computerUse.RefreshRemoteTarget(ctx)
@@ -1666,7 +1669,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 	}()
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, chatSvc, telemetrySink, log)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
@@ -1824,6 +1827,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Awake:              awakeSvc,
 		Projects:           projectSvc,
 		ArtifactVersions:   lcStack.ArtifactVersions,
+		PlaybackCopies:     sessionSvc.PlaybackCopies(),
 		ShareLinks:         sessionSvc.ShareLinks(),
 		HostID:             hostIdentity.HostID,
 		CloudAccess:        store,
@@ -2780,7 +2784,7 @@ func lockDataDir(ctx context.Context, dataDir string, wait time.Duration, log *s
 	if err != nil {
 		return nil, err
 	}
-	log.Info("data dir lock acquired", "waited", time.Since(start).Round(time.Millisecond))
+	log.Warn("data dir lock acquired", "waited", time.Since(start).Round(time.Millisecond))
 	return lock, nil
 }
 
@@ -2962,7 +2966,7 @@ func aoMCPServerConfig(endpoint string, headers map[string]string, ok bool) (por
 
 // The composer draft route reaches the Chat service through this wrapper.
 var _ interface {
-	SetComposerDraft(domain.SessionID, bool)
+	SetComposerDraft(domain.SessionID, string, bool)
 } = sessionConversationService{}
 
 // The routines controller finds the pause route's service by its interface.

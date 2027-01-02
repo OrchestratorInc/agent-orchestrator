@@ -4648,7 +4648,7 @@ func TestACPToolDetailCapsInputAndDropsImageData(t *testing.T) {
 		},
 	}
 	event := (&conversation{}).toolEvent("turn-1", tool, true)
-	approval := approvalToolDetail(acpsdk.ToolCallUpdate{RawInput: page}, domain.ActivityKindMCPTool)
+	approval := approvalToolDetail(acpsdk.ToolCallUpdate{RawInput: page}, domain.ActivityKindMCPTool, "")
 
 	for name, raw := range map[string][]byte{"tool": event.Detail, "approval": approval} {
 		if strings.Contains(string(raw), `\u003cp\u003ex\u003c/p\u003e`) || strings.Contains(string(raw), shot) {

@@ -90,9 +90,11 @@ import { isMarkdownFilePath } from "../../lib/markdown-frontmatter";
 import type { MarkdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { MarkdownFrontmatterPreview } from "./MarkdownFrontmatterPreview";
 import { LinkFavicon } from "../LinkPreviewCard";
-import { GitHubMark, PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink, pullRequestChipLabel } from "./PullRequestLink";
+import { GitHubMark, PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, pullRequestChipLabel } from "./PullRequestLink";
 import { useCachedLinkFavicons } from "../../hooks/useLinkPreview";
-import { canLoadLinkFavicon, isPullRequestLink, preloadLinkFavicon, warmArtifactLink } from "../../lib/link-preload";
+import { canLoadLinkFavicon, preloadLinkFavicon, warmArtifactLink } from "../../lib/link-preload";
+import { ChatPROwners } from "../../hooks/usePullRequestPreview";
+import { readPullRequestLink, remarkPullRequestMentions } from "../../lib/pull-request-link";
 import { ChatPathMenu, ChatPathMenuContext } from "../ChatPathMenu";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, type SessionLinkPreview } from "../SessionLinkPreviewCard";
 import {
@@ -116,7 +118,7 @@ import { commandToRun } from "./replyBubbleParts";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
 import { githubLinkLabel, LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon, linkSiteLabel } from "./LinkSiteChip";
 import { BubbleReplies } from "./BubbleReplies";
-import { LinkedSession } from "./LinkedSession";
+import { LinkedSession, LinkedSessionUrl } from "./LinkedSession";
 import { PlaceChipContent } from "./PlaceChip";
 import { AOMascot } from "../AOMascot";
 import { ChipLabel, COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, ComposerChipSourcesContext, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
@@ -148,7 +150,7 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
  * literal `<br>` tags as line breaks, the one HTML tag agents rely on (inside
  * table cells). It becomes a markdown break node, not raw HTML.
  */
-const PLUGINS = [remarkGfm, remarkSessionLinks, remarkHtmlBreaks];
+const PLUGINS = [remarkGfm, remarkSessionLinks, remarkPullRequestMentions, remarkHtmlBreaks];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
 const DEFAULT_EXCERPT_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [[rehypeExcerptSource, { offset: 0 }]];
 const STREAM_HTML = { br: [] };
@@ -776,6 +778,14 @@ function MarkdownLink(props: MarkdownLinkProps) {
 		: <MarkdownLinkTarget {...props} />;
 }
 
+/** `#12` in prose: that pull request's chip when the chat's project has one, else the words as written. */
+function PullRequestMention({ repo, number, children }: { repo?: string; number?: string; children?: ReactNode }) {
+	const owners = useContext(ChatPROwners);
+	const insideLink = useContext(InsideMarkdownLink);
+	const url = insideLink ? undefined : owners?.findMention(Number(number), repo);
+	return url ? <MarkdownLinkTarget href={url} labelText={`${repo ?? ""}#${number}`}>{children}</MarkdownLinkTarget> : <>{children}</>;
+}
+
 function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
 	const workspaces = useChatLinkWorkspaces();
 	const ready = useContext(ChatLinkWorkspacesReady);
@@ -989,7 +999,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		if (artifactHref) reportArtifact?.(artifactHref);
 	}, [artifactHref, reportArtifact]);
 	// A github.com pull request is the one web page safe-origin text can link to.
-	if (safeOriginContent && !sessionLink && !(href && !hasImage(node) && parsePullRequestLink(href))) return <>{children}</>;
+	if (safeOriginContent && !sessionLink && !(href && !hasImage(node) && readPullRequestLink(href))) return <>{children}</>;
 	if (otherWorkspace && href && !sessionLink && !isWebLink(href) && isPotentialWorkspaceFileLink(href)) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
 	// artifact directory: the file opener shows it in Artifacts, listed or not.
@@ -1012,9 +1022,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	const hostLocal = Boolean(remoteHost && href && isHostLocalWebLink(href));
 	// A GitHub pull request link shows the PR's card on hover; one whose text
 	// only names the PR is drawn as a chip with its state.
-	const pullRequest = href && !sessionLink && !linksImage(node) ? parsePullRequestLink(href) : undefined;
+	const pullRequest = href && !sessionLink && !linksImage(node) ? readPullRequestLink(href) : undefined;
 	// A page under it (its files, a commit) keeps the exact address: one hover away, and where a click goes.
-	const pullRequestPage = Boolean(pullRequest && !isPullRequestLink(href!));
+	const pullRequestPage = Boolean(pullRequest && !pullRequest.plain);
 	const text = labelText ?? hastLinkText(node);
 	// Words that are themselves an address may name another site, so the chip shows where the link really goes.
 	const addressText = Boolean(href && text !== undefined && readsAsAddress(href, text));
@@ -1058,6 +1068,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			href={href}
 			noHoverPreview={hostLocal || !linkPreviews}
 			inAppOnly={hostLocal}
+			webAddress={canReadSessions && route && isSessionLink(route)
+				? (item) => <LinkedSessionUrl href={route} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind}>{item}</LinkedSessionUrl>
+				: undefined}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
 			filePath={ownArtifact ?? (filePath && href ? workspaceFileOpenTarget(href, filePath) : filePath)}
@@ -1133,9 +1146,15 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				<LinkedPlaceChipContent href={href!} bare={bareSession}>{children}</LinkedPlaceChipContent>
 			) : artifact ? (
 				<ArtifactChipContent {...artifact} label={bareArtifact && words?.trim() !== artifact.name ? artifact.name : undefined}>{children}</ArtifactChipContent>
+			) : worded && pullRequest ? (
+				<PullRequestChipContent href={pullRequest.url} number={pullRequest.number}>
+					<InsideMarkdownLink.Provider value>
+						<InsideChip.Provider value>{children}</InsideChip.Provider>
+					</InsideMarkdownLink.Provider>
+				</PullRequestChipContent>
 			) : worded ? (
 				<>
-					{pullRequest || githubLink ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={href!} />}
+					{githubLink ? <GitHubMark className="size-icon-sm shrink-0 self-center" /> : <LinkSiteIcon url={href!} />}
 					<span data-link-words="" className="min-w-0 truncate">
 						<InsideMarkdownLink.Provider value>
 							<InsideChip.Provider value>{children}</InsideChip.Provider>
@@ -1431,7 +1450,8 @@ function InlineCode({ children, className, node }: { children?: ReactNode; class
 	);
 }
 
-const COMPONENTS: Components = {
+const COMPONENTS: Components & { "pr-mention": typeof PullRequestMention } = {
+	"pr-mention": PullRequestMention,
 	span: ({ children, node: _node, ...props }) => <span {...props}>{compactEmoji(children)}</span>,
 	// Headings step down in size but stay in the conversation's voice — an agent's
 	// "## Findings" is a paragraph label, not a page title.
@@ -1564,7 +1584,7 @@ export function remarkUserSubset(this: Processor) {
 }
 
 
-const USER_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkSessionLinks, remarkUserSubset, remarkSoftBreaks];
+const USER_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkSessionLinks, remarkPullRequestMentions, remarkUserSubset, remarkSoftBreaks];
 
 const UserTextRenderer = createContext<((text: string) => ReactNode) | undefined>(undefined);
 

@@ -64,6 +64,17 @@ func VideoSeconds(r io.ReaderAt, size int64) float64 {
 	return float64(duration) / float64(timescale)
 }
 
+// IndexFirst reports whether an MP4 or QuickTime file's index (moov) comes
+// before its frames (mdat) and covers all of them, which a fragmented file's
+// (moof) does not.
+func IndexFirst(r io.ReaderAt, size int64) bool {
+	visits := 0
+	moov, _, ok := findBox(r, 0, size, "moov", &visits)
+	mdat, _, hasFrames := findBox(r, 0, size, "mdat", &visits)
+	_, _, fragmented := findBox(r, 0, size, "moof", &visits)
+	return ok && hasFrames && moov < mdat && !fragmented
+}
+
 type boxHeader struct {
 	kind      string
 	body, end int64

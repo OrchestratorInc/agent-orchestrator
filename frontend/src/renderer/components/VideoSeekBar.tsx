@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from "react";
 import { cn } from "../lib/utils";
-import { releaseVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
+import { isDistantVideo, releaseVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 
 /** The drawn track's inset from either end: half the range input's thumb, so the drawn spot is where the pointer grabs. */
 const TRACK_INSET = 6;
@@ -36,7 +36,8 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	label: string;
 	/** Drawn over the track, above the input, such as comment badges placed by `left` percentages. */
 	markers?: ReactNode;
-	onSeek: (to: number) => void;
+	/** `hold`: still dragging over a video on another computer, which loads only the moment it is released at. */
+	onSeek: (to: number, hold?: boolean) => void;
 	src: string;
 	/**
 	 * The drawn track, whose --slider-value sets the fill and thumb. A caller may
@@ -55,6 +56,9 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 	// The track's place on screen, read once per hover rather than per move.
 	const geometry = useRef<{ left: number; width: number } | null>(null);
 	const dragging = useRef(false);
+	const held = useRef<number | null>(null);
+	const seekRef = useRef(onSeek);
+	seekRef.current = onSeek;
 	// Where the pointer last was over the bar, to place the bubble again once the preview knows its size.
 	const lastX = useRef<number | null>(null);
 	// Lets a drag's window listeners go if the bar unmounts before the pointer is released.
@@ -182,6 +186,8 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 		};
 		const end = (endEvent: PointerEvent) => {
 			detach();
+			if (held.current !== null) seekRef.current(held.current);
+			held.current = null;
 			const root = rootRef.current;
 			const rect = root?.getBoundingClientRect();
 			if (!rect || endEvent.clientX < rect.left || endEvent.clientX > rect.right || endEvent.clientY < rect.top || endEvent.clientY > rect.bottom) hide();
@@ -235,7 +241,12 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				disabled={!usable}
 				max={usable ? duration : 0}
 				min={0}
-				onChange={(event) => onSeek(Number(event.currentTarget.value))}
+				onChange={(event) => {
+					const to = Number(event.currentTarget.value);
+					const hold = dragging.current && isDistantVideo(src);
+					if (hold) held.current = to;
+					onSeek(to, hold);
+				}}
 				step="any"
 				type="range"
 				value={usable ? Math.min(value, duration) : 0}

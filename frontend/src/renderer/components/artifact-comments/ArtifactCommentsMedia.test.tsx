@@ -225,7 +225,7 @@ describe("artifact video playback, like the app's VideoPlayer", () => {
 		fireEvent.canPlay(video);
 		expect(loading()).toBe(true);
 		state.paused = false;
-		for (const done of [fireEvent.playing, fireEvent.canPlay, fireEvent.canPlayThrough, fireEvent.loadedData, fireEvent.error]) {
+		for (const done of [fireEvent.playing, fireEvent.canPlay, fireEvent.canPlayThrough, fireEvent.loadedData]) {
 			fireEvent.waiting(video);
 			expect(loading()).toBe(true);
 			done(video);

@@ -2142,6 +2142,7 @@ function ShellLayout() {
 		return (
 			<>
 				<div className="flex h-full min-h-0 flex-col"><PageTopbar /><DaemonStartupLoader /></div>
+				{daemonStatus.dataDirHeld ? <DaemonFailureBanner status={daemonStatus} /> : null}
 				{quitConfirmDialog}
 			</>
 		);

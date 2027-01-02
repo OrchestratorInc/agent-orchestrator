@@ -17,7 +17,7 @@ import { botChatItems } from "../../lib/bot-chat";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
 import { BotEraLook, BubbleReplies, ChatBotIdentity, formatMessageTimestamp, formatTime, LiveWorkingMarkOverride } from "./ChatTimelineItems";
 import type { SubagentPanelHost } from "./SubagentPanel";
-import { usePlainReferences } from "./WorkerUpdates";
+import { AgentProse, usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
 import { clientForSessionHost } from "../../lib/host-clients";
@@ -2722,5 +2722,23 @@ describe("Orchestrator V2 chat", () => {
 		expect(disclosure).not.toBeNull();
 		await user.click(disclosure!);
 		expect(screen.getByText("Your follow-up fu_1 is due: check CI")).toBeInTheDocument();
+	});
+
+	it("opens each file chip separately when a worker update separates an extensionless rooted path and a relative path with a Japanese comma", () => {
+		const onFileOpen = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		queryClient.setQueryData(workspaceQueryKey, []);
+		render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<ChatLinkProvider onFileOpen={onFileOpen} workspacePaths={["docs/README", "src/app.ts"]}>
+						<AgentProse text="参照：./docs/README、src/app.ts:42" />
+					</ChatLinkProvider>
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Open docs/README in Files" }));
+		fireEvent.click(screen.getByRole("button", { name: "Open src/app.ts in Files" }));
+		expect(onFileOpen.mock.calls).toEqual([["docs/README"], ["src/app.ts", 42]]);
 	});
 });

@@ -11,8 +11,8 @@ the implementation worker's session id.
 For a requested review of someone else's PR, spawn a normal worker for that
 PR with `ao spawn --claim-pr <pr-ref> --no-takeover --review`.
 Route authorized follow-ups to the same worker. A request to run the app leaves PR automation unchanged.
-A review claim is a normal claim made with the session's automatic CI and
-review-comment fixing and native auto-review turned off first, so Orchestrator
+A review claim is a normal claim made with the session's automatic CI,
+merge-conflict and review-comment fixing and native auto-review turned off first, so Orchestrator
 never sends it the PR's CI failures, merge conflicts, or review comments, and
 never starts its native reviewer on it. The PR is not the user's: the worker
 submits the requested provider review and comments directly and changes nothing
@@ -70,16 +70,33 @@ ao review ls [worker-session-id] [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--json` | Output reviews as JSON | - |
+| `--unsubmitted` | Also show the full last message of each Chat review that ended without submitting | - |
 
 `--json` prints `{reviewerHandleId, reviews[]}`. Each review has `prUrl`,
 `prNumber`, `status` and `latestRun` (`status`, `verdict` (`approved` or
 `changes_requested`, or empty while the run is still going or when it
 failed, was cancelled or was superseded), `body`, `failureReason`).
 
-**Example:**
+When a Chat reviewer's turn ends without `ao review submit`, the run is `failed`
+with `failureReason` `turn_ended_without_submit`, and `body` holds at most a
+short one-line hint. `--unsubmitted` reads the reviewer's full last message for
+every such run on the session, including earlier runs on a commit that was
+reviewed again. Only a Chat turn that ended the run is read: a run restarted on a
+Terminal UI reviewer that then stops shows nothing. With `--json` they are in `unsubmittedMessages[]` (`runId`,
+`prUrl`, `targetSha`, `harness`, `createdAt`, `message`). A run whose reviewer
+wrote nothing is not listed, and Terminal UI reviewers have none. A message is
+not a review result: it carries no verdict, so do not treat it as an approval or
+as submitted findings.
+
+**Examples:**
 
 ```bash
 ao review ls mer-3
+```
+
+```bash
+# Read what a reviewer wrote in a review it never submitted
+ao review ls mer-3 --unsubmitted
 ```
 
 ---

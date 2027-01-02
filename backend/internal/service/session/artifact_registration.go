@@ -75,6 +75,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, wo
 		s.emitArtifactRegisterFailed(source, domain.ArtifactRegisterSessionNotFound)
 		return ArtifactRegistration{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
+	s.playbackCopies.Add(dir, paths)
 	files, err := sessionartifacts.ListRegistered(ctx, dir, registered)
 	// Sent before a failed listing returns: the registration itself went through.
 	if knownOK {

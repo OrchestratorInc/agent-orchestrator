@@ -331,6 +331,36 @@ Orchestrator.inc sends structured events in a few broad categories:
   is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
   `caller`, never the tool's arguments or result. Each is sent at most once per
   installation per UTC day for each combination of its values
+- Browser scripts: `ao.browser_runs.finished` is sent when a `browser_run` script
+  in the desktop Browser panel ends. It never includes the script, its title or
+  output, a prompt, a URL or host name, page content, or an error message. Every
+  text value comes from a fixed list, or is a version number or a hash:
+  - `outcome`: `ok`, `script_error` (the script ran and threw), `user_control`
+    (you had taken over the browser), `cancelled`, or `failed` (Orchestrator
+    could not run it). `ok` means the script finished, not that the task was done
+    right. `script_error` and `failed` add an `error_code`, `other` when the code
+    is not on the list
+  - `duration_ms`, and `user_wait_ms` when the run waited for you to give the
+    browser back. `duration_ms` includes that wait
+  - `engine_version`: the version of the browser engine that ran the script. It is
+    missing when the script never reached the engine, and from older desktop apps
+  - `harness`, `kind`, `orchestrator_mode` (`v1`, `v2`, or `none` outside a
+    project), and `started_by`, who started the session: `user`, `orchestrator`,
+    `routine` (any schedule) or `other`
+  - `script_size`: `none`, `under_1kb`, `1kb_to_8kb` or `over_8kb`
+  - `target`: `public` when the script's text names any public web address,
+    `localhost` for only local ones, `other` for a private network or an address
+    built at run time, and `none` when it names no address, as when it goes on
+    with a page that is already open
+  - `step_*`: how many times the script's text calls each browser function on a
+    fixed list, such as `step_open_tab` or `step_click`. It counts calls as
+    written, not how often they ran. Calls to anything else are only counted, in
+    `step_other`, never named
+  - `session_id_hash`, the same hash other session events carry
+
+  It has no per-minute cap; the daily cap of 200 still applies. It does not cover
+  Orchestrator Cloud or the other `ao browser` commands. A call the tool refuses
+  before it reaches the daemon is counted only in `ao.mcp_tools.called`
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the
@@ -2551,10 +2581,10 @@ periodically prunes records older than 30 days by default. Set
 `AO_TELEMETRY_RETENTION` on the daemon to a Go duration such as `168h`, or a
 whole number of days such as `7`, to change this window (minimum 24 hours).
 Expired records are deleted in 5,000-row batches with pauses between batches.
-After each hourly sweep, incremental vacuum reclaims free database pages in
-256-page batches with pauses, stopping when fewer than 256 remain or SQLite
-cannot make further progress. This data stays under `~/.ao` on your
-machine; this setting does not change remote telemetry retention.
+Separate hourly storage maintenance reclaims free database pages in 8-page
+steps and rests between them, so other writes are not held up. This data stays
+under `~/.ao` on your machine; this setting does not change remote telemetry
+retention.
 
 The upgrade that enables incremental vacuum performs a one-time full database
 rewrite. Large databases can take longer to upgrade and require temporary free

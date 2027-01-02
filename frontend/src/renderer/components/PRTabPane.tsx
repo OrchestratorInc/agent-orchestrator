@@ -33,6 +33,7 @@ import { PRUrlContext } from "./PRMarkdown";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { prStateIcon } from "./PRPills";
 import { PRStackSection, usePRStackSection } from "./PRStack";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { TabCloseButton, TerminalTabFrame } from "./TerminalTabFrame";
 import { Skeleton } from "./ui/skeleton";
@@ -559,6 +560,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 			<PRUrlContext value={prBrowserUrl(pr)}>
 			<div className={cn("h-full overflow-y-auto", !sidebar && "pr-tab-scroll")} data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", shownSection === "summary" ? "flex min-h-full flex-col" : null, sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
+					<PullRequestContextMenu onOpen={() => show("summary")} session={session} url={pr.url}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
 							<PRStateMenu cloud={session.cloud} hostId={hostId} pr={pr} readOnly={!access.writes} sessionId={session.id} />
@@ -604,6 +606,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 							) : null}
 						</div>
 					</header>
+					</PullRequestContextMenu>
 					{/* The files take the whole width, as a provider's Files tab does. */}
 					{filesShown ? null : <PRTabSide detailsFailed={detailsFailed} detailsUnsupported={detailsUnsupported} hostId={hostId} pr={pr} refreshing={cloudDetails.refreshing} session={session} sidebar={sidebar} />}
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>

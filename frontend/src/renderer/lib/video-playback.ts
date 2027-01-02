@@ -1,3 +1,5 @@
+import { baseUrlForHost, connectedHosts } from "./host-clients";
+
 /** One frame at 30 fps: what , and . step by when the file's frame rate is unknown. */
 export const FRAME_STEP_SECONDS = 1 / 30;
 
@@ -23,7 +25,7 @@ export function seekVideo(video: HTMLVideoElement, to: number): void {
 	}
 	const queued = queuedSeek.get(video);
 	if (queued) window.clearTimeout(queued.timer);
-	else video.addEventListener("seeked", onSeeked);
+	video.addEventListener("seeked", onSeeked);
 
 	// After scrubbing stops, a buffered frame needn't wait for a distant download.
 	const timer = window.setTimeout(() => {
@@ -35,6 +37,47 @@ export function seekVideo(video: HTMLVideoElement, to: number): void {
 		video.currentTime = to;
 	}, SCRUB_IDLE_MS);
 	queuedSeek.set(video, { target: to, timer });
+}
+
+/** Shows the playhead at `to` without loading its frame, until seekVideo does. */
+export function holdSeek(video: HTMLVideoElement, to: number): void {
+	dropQueuedSeek(video);
+	queuedSeek.set(video, { target: to, timer: 0 });
+}
+
+const HOST_ARTIFACT_ORIGIN = /^http:\/\/ao-preview-[0-9a-f]{32}\.localhost[:/]/;
+
+/** Whether a video is read from another computer, over a connection slower than this one's disk. */
+export function isDistantVideo(src: string): boolean {
+	return HOST_ARTIFACT_ORIGIN.test(src) || connectedHosts().some((host) => src.startsWith(`${baseUrlForHost(host)}/`));
+}
+
+/** Where a daemon answers an artifact video with the copy that plays best. */
+export function playbackUrl(src: string): string {
+	if (src.includes("artifactVersion=")) return src;
+	return `${src}${src.includes("?") ? "&" : "?"}playback=1`;
+}
+
+const reloadedAt = new WeakMap<HTMLVideoElement, number>();
+
+/**
+ * After a load error: gets the address again, reloads once and carries on from
+ * the same moment. Answers false when that moment has failed before.
+ */
+export async function reloadVideo(video: HTMLVideoElement, getAddress: () => Promise<string | undefined>): Promise<boolean> {
+	const last = reloadedAt.get(video);
+	// A reload that failed too is still at 0, not at the moment it was for.
+	const at = last !== undefined && video.readyState === 0 ? last : seekTarget(video);
+	const playing = !video.paused;
+	if (last !== undefined && Math.abs(last - at) < 1) return false;
+	reloadedAt.set(video, at);
+	const address = await getAddress().catch(() => undefined);
+	if (!video.isConnected) return true;
+	if (!address) return false;
+	if (at > 0) video.addEventListener("loadedmetadata", () => { video.currentTime = at; }, { once: true });
+	video.src = address;
+	if (playing) void Promise.resolve(video.play()).catch(() => {});
+	return true;
 }
 
 export function dropQueuedSeek(video: HTMLVideoElement): void {

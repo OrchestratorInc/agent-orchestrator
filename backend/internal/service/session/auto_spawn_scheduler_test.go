@@ -37,7 +37,8 @@ func TestScheduledRunFailsOnceRealBreakerPauses(t *testing.T) {
 	}
 
 	for tick := 0; tick < 20; tick++ {
-		_ = scheduler.Tick(ctx, now)
+		wait, _ := scheduler.StartTick(ctx, now)
+		_ = wait()
 		now = now.Add(15 * time.Second)
 	}
 	if attempts != autoSpawnFailureLimit {
@@ -63,6 +64,10 @@ func TestScheduledRunFailsOnceRealBreakerPauses(t *testing.T) {
 }
 
 type automationSpawner struct{ *Service }
+
+func (s automationSpawner) SetAutomationModel(context.Context, domain.SessionID, string, string, string, string) error {
+	return nil
+}
 
 func (s automationSpawner) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, _, _, _ string) error {
 	return s.Send(ctx, id, message, nil)

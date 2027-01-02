@@ -1,35 +1,29 @@
-import { useContext, useMemo, type ContextType } from "react";
+import { useContext, useMemo, type ContextType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CircleDashed, X } from "@/components/app-icons";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
+import { useProjectRepos } from "../../hooks/useProjectBot";
 import { ChatPROwners, usePullRequestCardPreview, usePullRequestPreview, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { labelForHost } from "../../lib/host-clients";
 import { sessionUiKey } from "../../lib/hosts";
-import { pullRequestUrl } from "../../lib/link-preload";
 import { useNavigateToSession } from "../../lib/navigate-to-session";
 import { focusShownSessionPane } from "../../lib/session-pane-target";
+import { prRepositoryShortName } from "../../lib/pr-display";
+import { readPullRequestLink } from "../../lib/pull-request-link";
 import { getSessionRowIndicator } from "../../lib/session-presentation";
 import { formatRelativeTime } from "../../lib/usage-format";
+import { isScratchpadWorkspace, repositoryPath, sessionProject, STANDALONE_PROJECT_KIND } from "../../types/workspace";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
-import { CloudMark } from "../CloudMark";
 import { LinkPreviewCardLoading, LinkPreviewHoverCard } from "../LinkPreviewCard";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "../NavRowHighlight";
 import { PreviewCard, PreviewCardContent } from "../PreviewCard";
 import { prStateIcon } from "../PRPills";
+import { PullRequestContextMenu } from "../PullRequestContextMenu";
 import { SessionStatusDot } from "../SessionRowStatus";
-import { Badge } from "../ui/badge";
 import { Pressable } from "../ui/pressable";
-
-/** The github.com pull request a link points into: its plain URL, owner/name and number. */
-export function parsePullRequestLink(href: string): { url: string; repo: string; number: number } | undefined {
-	const url = pullRequestUrl(href);
-	if (!url) return undefined;
-	const [owner, name, , number] = new URL(url).pathname.split("/").filter(Boolean);
-	return { url, repo: `${owner}/${name}`, number: Number(number) };
-}
 
 /**
  * What a pull request link's chip says, when its text only names the PR: the
@@ -38,7 +32,7 @@ export function parsePullRequestLink(href: string): { url: string; repo: string;
  * it, or named another PR than the one the link opens.
  */
 export function pullRequestChipLabel(href: string, text: string): { repo?: string; number: number } | undefined {
-	const link = parsePullRequestLink(href);
+	const link = readPullRequestLink(href);
 	if (!link) return undefined;
 	const label = text.trim();
 	if (label.replace(/\/$/, "") === href.replace(/\/$/, "")) return { number: link.number };
@@ -82,7 +76,7 @@ export const PULL_REQUEST_CHIP_CLASS = "inline-flex h-5 items-baseline gap-1 rou
  * until the state is known (or when it cannot be read). Reads only what the
  * on-screen preload or a hover card put in the cache.
  */
-export function PullRequestChipContent({ href, repo, number }: { href: string; repo?: string; number: number }) {
+export function PullRequestChipContent({ href, repo, number, children }: { href: string; repo?: string; number: number; /** The writer's own words, in place of the number. */ children?: ReactNode }) {
 	const { t } = useTranslation();
 	const { data } = usePullRequestPreview(href, false);
 	const state = data ? chatPrState(data.state) : undefined;
@@ -91,7 +85,7 @@ export function PullRequestChipContent({ href, repo, number }: { href: string; r
 		<>
 			{Icon ? <Icon aria-hidden="true" className={cn("size-icon-sm shrink-0 self-center", state.className)} /> : <GitHubMark className="size-icon-sm shrink-0 self-center text-foreground" />}
 			{repo ? <span className="font-normal text-muted-foreground">{repo}</span> : null}
-			<span>#{number}</span>
+			{children ? <span className="min-w-0 truncate" data-link-words="">{children}</span> : <span>#{number}</span>}
 			{data ? <span className="sr-only">, {t(`pr.state.${data.state}`)}</span> : null}
 		</>
 	);
@@ -120,16 +114,15 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 	);
 	if (sessions.length === 0) return null;
 	return (
-		<div className="-mt-0.5 -mb-1.75 flex min-w-0 flex-col gap-1.25 border-t border-border pt-3" data-pr-preview-sessions="">
-			<span className="ink-trim text-caption text-passive">{t("shell.sessions")}</span>
-			<div className="-mx-1.5 flex max-h-52 min-w-0 flex-col overflow-y-auto px-1.5">
+		<div className="-mx-2 -mb-2 flex min-w-0 flex-col border-t border-border pt-2" data-pr-preview-sessions="">
+			<div className="flex max-h-60 min-w-0 flex-col overflow-y-auto">
 				{sessions.map((session) => {
 					const cloud = Boolean(session.cloud);
 					const hostLabel = session.hostId && !cloud ? (labelForHost(session.hostId) ?? session.hostId) : undefined;
 					return (
 						<Pressable
 							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
-							className={cn("-mx-1.5 flex h-7 min-w-0 shrink-0 items-center rounded-lg pr-1.5 text-sm text-foreground", NAV_ROW_HIGHLIGHT_HOST_CLASS)}
+							className={cn("flex h-8 min-w-0 shrink-0 items-center rounded-lg pr-2 pl-0.5 text-sm text-foreground", NAV_ROW_HIGHLIGHT_HOST_CLASS)}
 							data-pr-preview-session={sessionUiKey(session.id, session.hostId)}
 							key={sessionUiKey(session.id, session.hostId)}
 							onClick={() => {
@@ -140,12 +133,6 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 							<SessionStatusDot indicator={getSessionRowIndicator(session)} session={session} />
 							<span className="relative z-1 flex min-w-0 flex-1 items-center gap-1.5">
 								<span className="min-w-0 flex-1 truncate">{session.title}</span>
-								{hostLabel ? (
-									<Badge className="min-w-0 max-w-1/2 shrink justify-start" size="sm" variant="outline">
-										<span className="truncate">{hostLabel}</span>
-									</Badge>
-								) : null}
-								{cloud ? <CloudMark /> : null}
 								<AgentAvatar className="size-icon-sm! shrink-0" decorative provider={session.provider} />
 							</span>
 						</Pressable>
@@ -156,12 +143,29 @@ function PullRequestClaimants({ url, claimantsOf }: { url: string; claimantsOf: 
 	);
 }
 
+function otherRepositoryLabel(repo: string, projectRepos: readonly (string | undefined)[]): string | undefined {
+	const own = projectRepos
+		.map((url) => (url ? (repositoryPath(url) ?? url).toLowerCase() : undefined))
+		.filter((path): path is string => Boolean(path));
+	if (own.includes(repo.toLowerCase())) return undefined;
+	const short = prRepositoryShortName(repo);
+	return own.some((path) => prRepositoryShortName(path) === short.toLowerCase()) ? repo : short;
+}
+
 function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview: PullRequestPreview; onBrowserOpen?: (url: string) => void }) {
 	const { t, i18n } = useTranslation();
 	const owners = useContext(ChatPROwners);
+	const workspaces = useWorkspaceQuery({ enabled: false }).data;
+	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false }).data;
+	const current = owners?.current;
+	const project = current ? sessionProject(current, [...(workspaces ?? []), ...remoteWorkspaces]) : undefined;
+	const listsRepos = Boolean(project && !project.repo && !project.workspaceRepos?.length && project.kind !== STANDALONE_PROJECT_KIND && !isScratchpadWorkspace(project));
+	const listedRepos = useProjectRepos(project?.id ?? "", { hostId: current?.hostId, cloudOrgId: current?.cloud?.orgId }, listsRepos).data;
+	const projectRepos = [project?.repo, ...(project?.workspaceRepos ?? []).map((item) => item.repo), ...(listedRepos ?? []).map((item) => item.repo)];
 	const state = chatPrState(preview.state);
 	const StateIcon = state.icon;
-	const checks = preview.checks ? CHECKS[preview.checks] : undefined;
+	const active = preview.state === "open" || preview.state === "draft";
+	const checks = active && preview.checks ? CHECKS[preview.checks] : undefined;
 	const ChecksIcon = checks?.icon;
 	const when = preview.stateChangedAt ? formatRelativeTime(preview.stateChangedAt, new Date(), i18n.language) : "";
 	const open = (event: React.MouseEvent<HTMLAnchorElement>) => {
@@ -169,45 +173,36 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 		if (onBrowserOpen && !event.ctrlKey && !event.metaKey && !event.altKey) onBrowserOpen(url);
 		else void openLinkInSystemBrowser(url);
 	};
-	const hasBranches = Boolean(preview.sourceBranch && preview.targetBranch);
-	const showDiff = preview.additions > 0 || preview.deletions > 0 || preview.changedFiles > 0;
+	const facts = [
+		listsRepos && !listedRepos ? undefined : otherRepositoryLabel(preview.repo, projectRepos),
+		checks && preview.state === "open" ? undefined : t(`prLink.state.${preview.state}`),
+		checks ? t(checks.labelKey) : undefined,
+		when || undefined,
+	].filter((fact): fact is string => Boolean(fact));
+	const factLine = facts.map((fact, index) => <span key={fact}>{index > 0 ? " · " : null}<span>{fact}</span></span>);
 	return (
+		<PullRequestContextMenu hostId={owners?.hostId} sessionId={owners?.sessionId} url={url}>
+		<div className="contents">
 		<PreviewCard
 			data-testid="pr-preview-card"
 			icon={<StateIcon aria-hidden="true" className={state.className} />}
-			title={<a href={url} onClick={open} className="hover:underline focus-visible:underline">{preview.title || `#${preview.number}`}</a>}
-			meta={
-				<>
-					<span>{preview.repo}</span> #{preview.number} · <span>{t(`prLink.state.${preview.state}`)}</span>
-					{when ? <> · <span>{when}</span></> : null}
-				</>
+			roomy
+			title={
+				<a href={url} onClick={open} className="hover:underline focus-visible:underline">
+					{preview.title ? <>{preview.title} <span className="font-normal text-muted-foreground">#{preview.number}</span></> : `#${preview.number}`}
+				</a>
 			}
+			meta={checks && ChecksIcon ? (
+				<span className="flex min-w-0 items-center gap-1.5">
+					<ChecksIcon aria-hidden="true" className={cn("-my-1 -ml-px size-icon-xs shrink-0", checks.className)} />
+					<span className="ink-trim truncate">{factLine}</span>
+				</span>
+			) : factLine}
 		>
-			{hasBranches || checks || showDiff ? (
-				<div className="flex min-w-0 flex-col gap-2.5 text-xs text-muted-foreground tabular-nums">
-					{hasBranches ? <p className="ink-trim truncate font-mono text-caption">{preview.sourceBranch} → {preview.targetBranch}</p> : null}
-					{checks || showDiff ? (
-						<div className="flex items-center justify-between gap-3">
-							{checks && ChecksIcon ? (
-								<span className="flex min-w-0 items-center gap-1.5">
-									<ChecksIcon aria-hidden="true" className={cn("-my-1 -ml-px size-icon-xs shrink-0", checks.className)} />
-									<span className="ink-trim truncate">{t(checks.labelKey)}</span>
-								</span>
-							) : <span />}
-							{showDiff ? (
-								<span className="ink-trim shrink-0">
-									<span className="text-success">+{preview.additions}</span>{" "}
-									<span className="text-error">−{preview.deletions}</span>
-									{" · "}
-									{t("prLink.files", { count: preview.changedFiles })}
-								</span>
-							) : null}
-						</div>
-					) : null}
-				</div>
-			) : null}
 			{owners ? <PullRequestClaimants url={url} claimantsOf={owners.claimantsOf} /> : null}
 		</PreviewCard>
+		</div>
+		</PullRequestContextMenu>
 	);
 }
 

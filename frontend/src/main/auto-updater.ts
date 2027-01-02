@@ -860,6 +860,12 @@ function broadcast(
   status: UpdateStatus,
   owner: "independent" | "automatic-operation" = "independent",
 ): void {
+  if (activeUpdaterOperation === "manual-download" && manualDownloadPending) {
+    if (status.state === "checking") status = { ...status, state: "downloading" };
+    if (status.state === "error" && status.errorInfo?.phase === "check") {
+      status = { ...status, errorInfo: { ...status.errorInfo, phase: "download" } };
+    }
+  }
   // Error paths rewrite their failure before broadcasting it. This catches one
   // that builds its own message from updater text, so Settings never gets a
   // dump (#5755).
@@ -1024,11 +1030,10 @@ export function selectFeedRelease(
  * through GitHub's API. electron-updater's GitHub provider discovers
  * prereleases through releases.atom, which can lag
  * behind a just-published release even when the release and manifest are ready.
- * Failures fall back to the channel's configured provider (for RC, one that
- * offers nothing) so API rate limits or an outage never break update checks.
+ * Nightly and feature discovery failures fall back to the configured provider.
+ * RC has no alternate discovery source, so its failures must reach the caller.
  */
-/** The public releases list, revalidated with its ETag; undefined on any failure. */
-async function fetchPublishedReleases(owner: string, repo: string, signal?: AbortSignal): Promise<GitHubReleaseSummary[] | undefined> {
+async function fetchPublishedReleases(owner: string, repo: string, signal?: AbortSignal, strict = false): Promise<GitHubReleaseSummary[] | undefined> {
   try {
     const url = `https://api.github.com/repos/${owner}/${repo}/releases?per_page=100`;
     const cached = releaseDiscoveryCache?.url === url ? releaseDiscoveryCache : undefined;
@@ -1045,15 +1050,25 @@ async function fetchPublishedReleases(owner: string, repo: string, signal?: Abor
         signal: signal ?? AbortSignal.timeout(10000),
       },
     );
-    if (response.status !== 304 && !response.ok) return undefined;
-    const releases = response.status === 304 ? cached?.releases : (await response.json()) as GitHubReleaseSummary[];
-    if (!Array.isArray(releases)) return undefined;
+    if (response.status !== 304 && !response.ok) throw Object.assign(new Error(`Release discovery failed: HTTP ${response.status}`), { statusCode: response.status });
+    const releases = response.status === 304 ? cached?.releases : (await response.json().catch((err: unknown) => {
+      if (err instanceof SyntaxError) throw Object.assign(err, { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
+      throw err;
+    })) as GitHubReleaseSummary[];
+    if (!Array.isArray(releases)) throw Object.assign(new Error("Release discovery returned an invalid releases list"), { code: "ERR_UPDATER_INVALID_RELEASE_FEED" });
     if (response.status !== 304) {
       const etag = response.headers.get("etag");
       releaseDiscoveryCache = etag ? { url, etag, releases } : undefined;
     }
     return releases;
-  } catch {
+  } catch (err) {
+    if (strict) {
+      if (err instanceof TypeError && err.cause instanceof Error) {
+        const code = "code" in err.cause ? String(err.cause.code) : "";
+        throw new AoError("UPDATE_DISCOVERY_NETWORK", `${err.message}: ${code} ${err.cause.message}`, { cause: err });
+      }
+      throw err;
+    }
     return undefined;
   }
 }
@@ -1065,7 +1080,7 @@ async function fetchLatestCompletedPrereleaseTag(
   signal?: AbortSignal,
 ): Promise<{ tag: string; body?: string; feedChannel: string } | undefined> {
   try {
-    const releases = await fetchPublishedReleases(owner, repo, signal);
+    const releases = await fetchPublishedReleases(owner, repo, signal, channel === "rc");
     if (releases === undefined) return undefined;
     const newest = selectFeedRelease(releases, channel);
     if (newest === undefined) return undefined;
@@ -1080,7 +1095,8 @@ async function fetchLatestCompletedPrereleaseTag(
       feedChannel: newest.feedChannel,
       ...(typeof newest.release.body === "string" ? { body: newest.release.body } : {}),
     };
-  } catch {
+  } catch (err) {
+    if (channel === "rc") throw err;
     return undefined;
   }
 }
@@ -1596,15 +1612,23 @@ async function checkForUpdatesWithDeadline(
   const executor = (autoUpdater as typeof autoUpdater & { httpExecutor: UpdateMetadataExecutor }).httpExecutor;
   const request = executor.request;
   const tokens = new Set<CancellationToken>();
+  let manifestError: unknown;
   let timedOut = false;
   // A check that never settled must not keep suppressing later checks' failures.
   checkDeadlineHit = false;
   executor.request = async (options, parent, data) => {
+    const manifestRequest = /\.yml(?:\?|$)/.test(options.path ?? "");
+    if (manifestRequest && manifestError !== undefined) throw manifestError;
     const token = new CancellationToken(parent);
     tokens.add(token);
     if (timedOut) token.cancel();
     try {
       return await request.call(executor, options, token, data);
+    } catch (err) {
+      if (manifestRequest && !(err !== null && typeof err === "object" && "statusCode" in err && err.statusCode === 404)) {
+        manifestError = err;
+      }
+      throw err;
     } finally {
       tokens.delete(token);
       token.dispose();
@@ -1666,7 +1690,7 @@ function broadcastAvailable(version: string | undefined): void {
  */
 function settleCheckStatus(result: UpdateCheckOutcome): void {
   refreshStagedReleaseNotes(result?.updateInfo?.version, result?.updateInfo?.releaseNotes);
-  if (lastStatus.state !== "checking") return;
+  if (lastStatus.state !== "checking" && !(activeUpdaterOperation === "manual-download" && activeUpdaterPhase === "check" && lastStatus.state === "downloading")) return;
   const version = result?.updateInfo?.version;
   if (result?.isUpdateAvailable === true && version !== undefined) {
     broadcastAvailable(version);
@@ -1733,7 +1757,7 @@ async function runEscalationCheck(): Promise<void> {
   }
   if (escalationStateDir === undefined || localOnly) return;
   // A newer build is being pulled; let its progress own the status stream.
-  if (lastStatus.state === "downloading" || lastStatus.state === "preparing" || nativePreparationBlocked || stagingDiskShortfall) return;
+  if (manualDownloadPending || lastStatus.state === "downloading" || lastStatus.state === "preparing" || nativePreparationBlocked || stagingDiskShortfall) return;
   const evaluatedVersion = stagedVersion;
   const evaluatedAt = stagedAtMs;
   try {
@@ -1751,7 +1775,7 @@ async function runEscalationCheck(): Promise<void> {
           : Promise.resolve(false),
       ]);
     }
-    if (["downloading", "preparing"].includes(lastStatus.state) || stagedVersion !== evaluatedVersion || stagedAtMs !== evaluatedAt) return;
+    if (manualDownloadPending || ["downloading", "preparing"].includes(lastStatus.state) || stagedVersion !== evaluatedVersion || stagedAtMs !== evaluatedAt) return;
     stagedEscalated = evaluateEscalation({
       channel: settings.channel,
       stagedAt: stagedAtMs,
@@ -1760,7 +1784,7 @@ async function runEscalationCheck(): Promise<void> {
       runningVersion: app.getVersion(),
       latestStableVersion,
     });
-    broadcast(stagedDownloadedStatus());
+    broadcast(lastStatus.state === "error" ? lastStatus : stagedDownloadedStatus());
   } catch (err) {
     console.debug("escalation check skipped:", err);
   }
@@ -1957,6 +1981,8 @@ function clearUnrecoverableRememberedBuild(): void {
   stagedReleaseNotes = undefined;
   stagedEscalated = false;
   stagedRequestId = undefined;
+  const { staged: _staged, ...status } = lastStatus;
+  lastStatus = status;
   stopEscalationTimer();
 }
 
@@ -2789,10 +2815,11 @@ async function runAutomaticUpdateCheck(
         (settings.enabled && !hasStagedBuild() && !automaticRecoveryExhausted()));
       applyInstallOnQuitPolicy();
       // Stable configuration is synchronous so check events retain their ordering.
-      const restoreFeed = directPrereleaseChannel(settings)
-        ? await configureDirectPrereleaseFeed(settings)
-        : undefined;
+      let restoreFeed: (() => void) | undefined;
       try {
+        restoreFeed = directPrereleaseChannel(settings)
+          ? await configureDirectPrereleaseFeed(settings)
+          : undefined;
         const result = await checkForUpdatesWithDeadline();
         settleCheckStatus(result);
         if (result?.downloadPromise) {
@@ -3187,10 +3214,9 @@ export async function returnToHome(
   }
 }
 
-// downloadUpdateNow starts downloading the update found by checkForUpdatesNow.
+// downloadUpdateNow refreshes the selected feed before downloading its offer.
 export async function downloadUpdateNow(requestId?: string): Promise<void> {
   if (manualDownloadPending || lastStatus.state === "downloading" || lastStatus.state === "preparing") return;
-  const version = lastStatus.version;
   wireUpdaterEvents();
   forgetInstallRejections();
 	if (!app.isPackaged) {
@@ -3211,27 +3237,53 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
     broadcast({ state: "error", message: LEFT_CHANNEL_OFFER_MESSAGE, requestId });
     return;
   }
+  let transferCompleted = false;
+  let operationSucceeded = false;
   manualDownloadPending = true;
-  broadcast({ state: "downloading", version, requestId });
+  const failed: { phase: UpdatePhase } = { phase: "check" };
+  broadcast({ state: "downloading", version: lastStatus.version, requestId });
   try {
     await runSerializedUpdaterOperation(
       "manual-download",
       async () => {
-        // Manual downloads get no provider token, so make one: without it the
-        // watchdog could report a stall but never release the request.
-        const token = new CancellationToken();
         if (lastStatus.state === "downloaded" || lastStatus.state === "preparing") return;
         if (stagingDiskShortfall) throw stagingDiskShortfall.error;
-        pendingUpdateVersion = lastStatus.version ?? version;
-        broadcastUpdaterStatus({ state: "downloading", version: pendingUpdateVersion });
-        activeDownloadCancellation = token;
-        applyUpdaterPolicy(lastAppliedUpdateSettings);
-        transferObservation = { eligible: differentialEligible, attemptedDifferential: false, fallback: false, transferred: undefined };
-        armDownloadStallWatchdog();
-        await autoUpdater.downloadUpdate(token);
+        activeUpdaterPhase = "check";
+        const settings = escalationStateDir
+          ? await reconcileAndPersist(escalationStateDir, await readUpdateSettings(escalationStateDir), AbortSignal.timeout(10_000))
+          : lastAppliedUpdateSettings;
+        applyUpdaterPolicy(settings);
+        configureFeed(settings);
+        if (stagedBuildIsStale(settings)) discardStagedBuild();
+        autoUpdater.autoDownload = false;
+        applyInstallOnQuitPolicy();
+        broadcastUpdaterStatus({ state: "checking" });
+        const restoreFeed = await configureDirectPrereleaseFeed(settings);
+        try {
+          const result = await checkForUpdatesWithDeadline();
+          settleCheckStatus(result);
+          if (!result?.isUpdateAvailable || !result.updateInfo?.version) return;
+          if (hasStagedBuild() && result.updateInfo.version !== stagedVersion && !supersedesStagedBuild(result.updateInfo.version)) {
+            broadcastUpdaterStatus(stagedDownloadedStatus());
+            return;
+          }
+          failed.phase = "download";
+          activeUpdaterPhase = "download";
+          pendingUpdateVersion = result.updateInfo.version;
+          broadcastUpdaterStatus({ state: "downloading", version: pendingUpdateVersion });
+          const token = new CancellationToken();
+          activeDownloadCancellation = token;
+          transferObservation = { eligible: differentialEligible, attemptedDifferential: false, fallback: false, transferred: undefined };
+          armDownloadStallWatchdog();
+          await autoUpdater.downloadUpdate(token);
+          transferCompleted = true;
+        } finally {
+          restoreFeed?.();
+        }
       },
       requestId,
     );
+    operationSucceeded = true;
   } catch (err) {
     if (lastStatus.state === "error" && lastStatus.message === "Download stopped responding. Try again.") return;
     if (isNativeStagingBusyError(err)) {
@@ -3240,7 +3292,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
       return;
     }
     console.error("update download failed:", err);
-    reportUpdateFailure(err, "download");
+    reportUpdateFailure(err, failed.phase);
     broadcast({
       state: "error",
       ...updateErrorFields(err, "download"),
@@ -3249,6 +3301,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
   } finally {
     manualDownloadPending = false;
     clearDownloadStallWatchdog();
+    if (transferCompleted && operationSucceeded && lastStatus.state !== "error") void runEscalationCheck();
   }
 }
 

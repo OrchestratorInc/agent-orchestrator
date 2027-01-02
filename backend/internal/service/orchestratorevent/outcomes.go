@@ -615,7 +615,7 @@ func (o *Outcomes) sendTell(ctx context.Context, wake openWake, message string) 
 	text, detail := tellParts(wake, message)
 	if o.d.Record != nil {
 		if err := o.d.Record(ctx, wake.SessionID, domain.OrchestratorMessage{
-			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, WakeKey: wake.Key, TurnID: wake.TurnID,
+			Kind: domain.OrchestratorMessageTell, Text: text, Detail: detail, Full: fullTell(wake, message, text, detail), WakeKey: wake.Key, TurnID: wake.TurnID,
 		}); err != nil {
 			return errors.Errorf("show tell in chat: %w", err)
 		}
@@ -638,6 +638,18 @@ func tellParts(wake openWake, message string) (text, detail string) {
 	}
 	text, detail = domain.SplitTell(message)
 	return text, strings.TrimSpace(strings.Join(append([]string{detail}, wake.RoutineResults...), "\n\n"))
+}
+
+// fullTell is a tell as written, with the routine results after it, or "" when its headline and the rest already read so.
+func fullTell(wake openWake, message, text, detail string) string {
+	full := saidOrResults(message, wake.RoutineResults)
+	if full == message {
+		full = strings.TrimSpace(strings.Join(append([]string{strings.TrimSpace(message)}, wake.RoutineResults...), "\n\n"))
+	}
+	if full == strings.TrimSpace(text+"\n\n"+detail) {
+		return ""
+	}
+	return full
 }
 
 func (o *Outcomes) notifyTell(ctx context.Context, wake openWake, message string) error {
@@ -1306,6 +1318,8 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 			o.reopen(taken)
 			errs = append(errs, err)
 			continue
+		} else if !w.userJoined {
+			reply = orchestratorv2.CorrectWakeReply(reply)
 		}
 		if _, err := o.endWake(ctx, w, reply, reason); err != nil {
 			if now.Sub(w.StartedAt) >= WakeAbandonAfter {

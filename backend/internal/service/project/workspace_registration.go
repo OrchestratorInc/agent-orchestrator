@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -319,7 +320,7 @@ func adoptWorkspaceParent(ctx context.Context, parent string, ignores []string) 
 		if err := guardNoGitlinks(ctx, parent); err != nil {
 			return err
 		}
-		if _, err := gitOutput(ctx, parent, "commit", "-m", "chore: configure Orchestrator workspace ignores", "--", ".gitignore"); err != nil {
+		if _, err := gitOutput(ctx, parent, commitArgs(ctx, parent, gitOutput, "-m", workspaceIgnoresCommitMessage, "--", ".gitignore")...); err != nil {
 			return apierr.Invalid("WORKSPACE_PARENT_COMMIT_FAILED", "Failed to commit workspace parent .gitignore", map[string]any{"error": err.Error()})
 		}
 	}
@@ -346,6 +347,19 @@ func initWorkspaceParent(ctx context.Context, parent string, ignores []string) e
 }
 
 type workspaceGitRunner func(context.Context, string, ...string) (string, error)
+
+var fallbackCommitIdentity = []string{"-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com"}
+
+// commitArgs uses the fallback identity only when git has none of its own.
+func commitArgs(ctx context.Context, dir string, runGit workspaceGitRunner, args ...string) []string {
+	commit := append([]string{"commit"}, args...)
+	for _, ident := range []string{"GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"} {
+		if _, err := runGit(ctx, dir, "var", ident); err != nil {
+			return slices.Concat(fallbackCommitIdentity, commit)
+		}
+	}
+	return commit
+}
 
 func initWorkspaceParentWithGit(ctx context.Context, parent string, ignores []string, runGit workspaceGitRunner) (retErr error) {
 	// Snapshot the original .gitignore so we can restore it on failure.
@@ -385,7 +399,7 @@ func initWorkspaceParentWithGit(ctx context.Context, parent string, ignores []st
 	if err := guardNoGitlinks(ctx, parent); err != nil {
 		return err
 	}
-	if _, err := runGit(ctx, parent, "commit", "-m", "chore: initialize AO workspace root"); err != nil {
+	if _, err := runGit(ctx, parent, commitArgs(ctx, parent, runGit, "-m", "chore: initialize AO workspace root")...); err != nil {
 		return apierr.Invalid("WORKSPACE_PARENT_COMMIT_FAILED", "Failed to create workspace parent initial commit", map[string]any{"error": err.Error()})
 	}
 	return nil

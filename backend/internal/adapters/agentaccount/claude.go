@@ -1,7 +1,6 @@
 package agentaccount
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -15,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -231,78 +231,25 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	limits, err := c.readLimits(ctx, bin, home, leanUsageArgs...)
-	if errors.Is(err, errClaudeNoUsageAnswer) && ctx.Err() == nil {
-		return c.readLimits(ctx, bin, home)
-	}
-	return limits, err
-}
-
-// The CLI exits on leanUsageArgs when managed-mcp.json is installed, or when it is too old to know one.
-var leanUsageArgs = []string{
-	"--mcp-config", `{"mcpServers":{}}`, "--strict-mcp-config", "--settings", `{"disableAllHooks":true}`,
-	"--no-session-persistence", "--tools", "",
-}
-
-var errClaudeNoUsageAnswer = errors.New("claude ended without answering get_usage")
-
-func (c *Claude) readLimits(ctx context.Context, bin, home string, extra ...string) (domain.AgentAccountLimits, error) {
-	request := `{"type":"control_request","request_id":"ao-usage","request":{"subtype":"get_usage","skip_behaviors":true}}` + "\n"
-	args := append([]string{"--output-format", "stream-json", "--verbose", "--input-format", "stream-json"}, extra...)
-	cmd := c.command(ctx, bin, home, args...)
-	cmd.Env = append(cmd.Env, "ENABLE_CLAUDEAI_MCP_SERVERS=false", "CLAUDE_CODE_AUTO_CONNECT_IDE=0")
-	stdin, err := cmd.StdinPipe()
+	answer, err := claudecode.ControlRequest(ctx, func(args ...string) *exec.Cmd {
+		return c.command(ctx, bin, home, args...)
+	}, map[string]any{"subtype": "get_usage", "skip_behaviors": true})
 	if err != nil {
 		return domain.AgentAccountLimits{}, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return domain.AgentAccountLimits{}, err
+	var body claudeUsageBody
+	if err := json.Unmarshal(answer, &body); err != nil {
+		return domain.AgentAccountLimits{}, errors.Errorf("read claude usage: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
-		return domain.AgentAccountLimits{}, errors.Errorf("start claude: %w", err)
+	if body.RateLimits == nil && (body.RateLimitsAvailable == nil || *body.RateLimitsAvailable) {
+		return domain.AgentAccountLimits{}, errors.New("claude could not fetch its usage limits")
 	}
-	defer func() {
-		_ = stdin.Close()
-		// The whole group: whatever the CLI started for the probe goes with it.
-		_ = cmd.Cancel()
-		_ = cmd.Wait()
-	}()
-	// A CLI that already exited ends stdout too, which is reported below.
-	_, _ = stdin.Write([]byte(request))
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	for scanner.Scan() {
-		var line struct {
-			Type     string `json:"type"`
-			Response struct {
-				Subtype   string          `json:"subtype"`
-				RequestID string          `json:"request_id"`
-				Error     string          `json:"error"`
-				Response  claudeUsageBody `json:"response"`
-			} `json:"response"`
-		}
-		if json.Unmarshal(scanner.Bytes(), &line) != nil || line.Type != "control_response" || line.Response.RequestID != "ao-usage" {
-			continue
-		}
-		if line.Response.Subtype != "success" {
-			return domain.AgentAccountLimits{}, errors.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
-		}
-		body := line.Response.Response
-		if body.RateLimits == nil && (body.RateLimitsAvailable == nil || *body.RateLimitsAvailable) {
-			return domain.AgentAccountLimits{}, errors.New("claude could not fetch its usage limits")
-		}
-		return body.limits(time.Now().UTC()), nil
-	}
-	if err := ctx.Err(); err != nil {
-		return domain.AgentAccountLimits{}, err
-	}
-	return domain.AgentAccountLimits{}, errClaudeNoUsageAnswer
+	return body.limits(time.Now().UTC()), nil
 }
 
 type claudeUsageWindow struct {
-	Utilization *float64 `json:"utilization"`
-	ResetsAt    *string  `json:"resets_at"`
+	Utilization *float64   `json:"utilization"`
+	ResetsAt    usageReset `json:"resets_at"`
 }
 
 type claudeUsageBody struct {
@@ -353,6 +300,11 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 			out.Incomplete = true
 			return
 		}
+		if w.ResetsAt.invalid {
+			out.Incomplete = true
+			out.IncompleteScopes = append(out.IncompleteScopes, scope)
+			return
+		}
 		if *w.Utilization < 0 || *w.Utilization > 100 {
 			out.Incomplete = true
 		}
@@ -360,11 +312,7 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 		if id == "five_hour" {
 			window.DurationMinutes = 5 * 60
 		}
-		if w.ResetsAt != nil {
-			if at, err := time.Parse(time.RFC3339, *w.ResetsAt); err == nil {
-				window.ResetsAt = &at
-			}
-		}
+		window.ResetsAt = w.ResetsAt.at
 		out.Windows = append(out.Windows, window)
 	}
 	add("five_hour", "Session (5h)", "", r.FiveHour)
@@ -391,7 +339,7 @@ func (b claudeUsageBody) autoResumeResetAt(now time.Time) *time.Time {
 		return nil
 	}
 	valid := func(w *claudeUsageWindow) bool {
-		return w != nil && w.Utilization != nil && !math.IsNaN(*w.Utilization) &&
+		return w != nil && !w.ResetsAt.invalid && w.Utilization != nil && !math.IsNaN(*w.Utilization) &&
 			!math.IsInf(*w.Utilization, 0) && *w.Utilization >= 0 && *w.Utilization <= 100
 	}
 	// Without a model-specific failure identity, a saturated model meter cannot
@@ -416,11 +364,8 @@ func (b claudeUsageBody) autoResumeResetAt(now time.Time) *time.Time {
 		if *w.Utilization < 100 {
 			continue
 		}
-		if w.ResetsAt == nil {
-			return nil
-		}
-		reset, err := time.Parse(time.RFC3339, *w.ResetsAt)
-		if err != nil || !reset.After(now) {
+		reset := w.ResetsAt.at
+		if reset == nil || !reset.After(now) {
 			return nil
 		}
 		if reset.After(latest) {

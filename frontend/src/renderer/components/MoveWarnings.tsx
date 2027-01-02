@@ -23,6 +23,8 @@ export function MoveWarnings({ sessionId, host, warnings }: { sessionId: string;
 							? warning.files === 0
 								? t("move.warnArtifactsUnknown")
 								: t(host ? "move.warnArtifactsOnHost" : "move.warnArtifacts", { count: warning.files, size: formatBytes(warning.bytes), host })
+							: warning.kind === "autoFix"
+								? t("move.warnAutoFix", { label: t("inspector.autoFix.label") })
 							: warning.kind === "interface"
 								? t("move.warnInterface", { agent: agentLabel(warning.reason) })
 								: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}

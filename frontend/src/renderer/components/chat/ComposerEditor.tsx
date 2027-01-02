@@ -69,7 +69,8 @@ import { cn } from "../../lib/utils";
 import { AOMascot } from "../AOMascot";
 import type { DictationStage } from "./useDictation";
 import { isWebLink } from "../../lib/external-link-policy";
-import { createDraftFaviconWarmer, isPullRequestLink } from "../../lib/link-preload";
+import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { readPullRequestLink } from "../../lib/pull-request-link";
 import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { BubbleReplies } from "./BubbleReplies";
@@ -79,7 +80,7 @@ import { markComposerTyping } from "./chat-entrance";
 import { LinkedSessionMark } from "./LinkedSession";
 import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, ComposerChipSourcesContext, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
-import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
+import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard } from "./PullRequestLink";
 import {
 	codeRangesInText,
 	continuesComposerUrl,
@@ -235,7 +236,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 			</span>
 		);
 	}
-	const pullRequest = parsePullRequestLink(href);
+	const pullRequest = readPullRequestLink(href);
 	if (pullRequest) {
 		return (
 			<AppLink
@@ -244,7 +245,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 				data-value={href}
 				contentEditable={false}
 				onBrowserOpen={chatBrowserOpen}
-				title={isPullRequestLink(href) ? undefined : href}
+				title={pullRequest.plain ? undefined : href}
 				hoverPreview={() => <PullRequestHoverCard url={pullRequest.url} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
