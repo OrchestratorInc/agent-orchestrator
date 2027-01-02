@@ -64,7 +64,7 @@ export function unverifiedCatalogRefreshMs(query: Query<CloudModelCatalog, Error
 }
 
 /** The default valid credential an account has connected for an agent. */
-function agentConnection(connections: CloudCpProviderConnection[] | undefined, agent: string) {
+export function agentConnection(connections: CloudCpProviderConnection[] | undefined, agent: string) {
 	return connections?.find(
 		(candidate) => candidate.provider === agent && candidate.label === "default" && candidate.validationState === "valid",
 	);

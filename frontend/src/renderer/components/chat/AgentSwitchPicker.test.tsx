@@ -414,6 +414,32 @@ describe("AgentModelPicker", () => {
 		}
 	});
 
+	it("shows Cloud resume loading without requesting the default account catalog", async () => {
+		const client = new QueryClient();
+		client.setQueryData(["cloud-agent-models", "https://cp.test", "user-1", "org", "codex", "", ""], {
+			models: [{ id: "other", displayName: "Unrelated default", default: true }],
+		});
+		cloudModels.mockClear();
+		const draw = (pending: boolean, readingHistory = false) => <QueryClientProvider client={client}>
+			<AgentModelPicker currentHarness="codex" loadingModels={pending && !readingHistory}
+				disabled={readingHistory} savedModel={readingHistory ? "other" : undefined} savedEffort={readingHistory ? "high" : undefined}
+				current={{ models: pending ? [] : [{ id: "live", label: "Live" }], modelLabel: "Codex", efforts: [] }}
+				agentSwitch={{ projectId: "p", cloudOrgId: "org", agents: [], modelsPending: pending, onPendingChange: vi.fn() }} />
+		</QueryClientProvider>;
+		const { rerender } = render(draw(true, true));
+		expect(pickerTrigger()).toHaveTextContent("Loading models");
+		expect(pickerTrigger()).toHaveAccessibleDescription("Codex");
+		rerender(draw(true));
+		expect(pickerTrigger()).toHaveTextContent("Loading models");
+		await userEvent.setup().click(pickerTrigger());
+		await waitFor(() => expect(modelsLoading()).toHaveAttribute("aria-disabled", "true"));
+		expect(screen.queryByText("Unrelated default")).not.toBeInTheDocument();
+		expect(cloudModels).not.toHaveBeenCalled();
+		rerender(draw(false));
+		expect(await screen.findByText("Live")).toBeInTheDocument();
+		expect(modelsLoading()).not.toBeInTheDocument();
+	});
+
 	it("shows a disabled model-loading row for an empty refreshing catalog", async () => {
 		catalogOverrides.set("claude-code", () => ({ models: [], refreshState: "refreshing" }));
 		const user = userEvent.setup();

@@ -10,6 +10,7 @@ import {
 } from "@aoagents/product-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
 import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversation";
@@ -24,7 +25,7 @@ import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/use
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useResetStaleProjectTuning } from "../hooks/useResetStaleProjectTuning";
 import { captureRendererEvent } from "../lib/telemetry";
-import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
+import { CloudCpError, type CloudCpProviderConnection, type CloudCpSession } from "../lib/cloud-cp";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { publishCreatedSession } from "../lib/created-session";
 import { refreshLocalConversationOnce, seedDelegatedConversation } from "../hooks/useConversation";
@@ -41,13 +42,13 @@ import { useChatPermissionModesQuery } from "../hooks/useChatPermissionModes";
 import { useSettings } from "../hooks/useSettings";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { invalidateCloudModelCatalogs, unavailableCloudModels, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
+import { agentConnection, cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
 import { CUSTOM_MODEL_SESSIONS_FEATURE, customConnectionCatalog, endpointReadyHarnesses, usableHarnessConnection, useCloudCustomModels } from "../hooks/useCloudCustomModels";
-import { cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud, namesCloudModel } from "../lib/cloud-model-catalog";
+import { cloudCatalogModel, cloudEffortUnavailable, cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud, namesCloudModel } from "../lib/cloud-model-catalog";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudOrchestratorModel } from "../hooks/useCloudOrchestratorModel";
-import { useProviderConnections } from "../hooks/useProviderConnections";
+import { providerConnectionsKey, useProviderConnections } from "../hooks/useProviderConnections";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentInfos, cloudAgentOffered, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createCloudChatAgentWithFiles, createCloudChatSessionWithFiles, createCloudSession } from "../lib/cloud-session-create";
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
@@ -489,6 +490,17 @@ export function useTaskLaunch({ projectId, hostId }: {
 				if (!cloudOrg?.id) throw new Error(t("newTask.unableToStart"));
 				// The agent is always the one the picker shows; with none there is nothing to start.
 				if (!input.agent) throw new Error(t("newTask.noReadyAgent"));
+				if (input.effort && input.model && !input.modelConnectionId) {
+					const connections = queryClient.getQueryData<CloudCpProviderConnection[]>(providerConnectionsKey(cloudBaseUrl, cloudUserId));
+					const { queryKey } = cloudModelCatalogQueryOptions({
+						client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId, orgId: cloudOrg.id,
+						agent: input.agent, connection: agentConnection(connections, input.agent),
+					});
+					const catalog = queryClient.getQueryData(queryKey);
+					if (catalog && cloudEffortUnavailable(cloudCatalogModel(catalog.models, input.model), input.effort)) {
+						throw new AoError("CLOUD_EFFORT_UNSUPPORTED", t("newTask.selectedEffortUnsupported"));
+					}
+				}
 				const sentAt = new Date().toISOString();
 				// No provider: the control plane runs the session on the project's
 				// stored provider (config.sandboxProvider), else the org's default.
@@ -876,11 +888,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider && !isCloudProject ? accountPicks[accountProvider] : undefined;
 	// The connection a cloud task with this agent runs on; its catalog follows it.
-	const selectedCloudConnection = isCloudProject
-		? cloudConnectionsQuery.data?.find(
-				(connection) => connection.provider === selectedAgent && connection.label === "default" && connection.validationState === "valid",
-			)
-		: undefined;
+	const selectedCloudConnection = isCloudProject ? agentConnection(cloudConnectionsQuery.data, selectedAgent) : undefined;
 	// Model catalogs are device-wide, so every local project reads the one catalog
 	// per agent. opencode in a cloud project is the exception: its catalog depends
 	// on the connected provider, so scope the query by that credential type
@@ -1287,11 +1295,12 @@ export function useTaskLaunch({ projectId, hostId }: {
 		? rememberedConfigForSelectedAgent?.effort ?? ""
 		: "";
 	const projectEffortForSelectedAgent = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
+	const cloudEffortModel = cloudCatalog && cloudCatalogModel(cloudCatalog.models, selectedModel);
 	// The orchestrator's effort comes with its model, only where Cloud's catalog
 	// lists that level for it: a turn with a level its model lacks is refused.
 	const orchestratorEffort = orchestratorModelIsValid && selectedModel === orchestratorModelForSelectedAgent &&
 		cloudOrchestrator?.reasoningEffort &&
-		cloudCatalog?.models.find((item) => item.id === orchestratorModelForSelectedAgent)?.efforts?.includes(cloudOrchestrator.reasoningEffort)
+		cloudEffortModel?.efforts?.includes(cloudOrchestrator.reasoningEffort)
 		? cloudOrchestrator.reasoningEffort
 		: "";
 	// The effort that goes with the model shown: the project's with the
@@ -1314,8 +1323,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// refuses a turn whose effort its model does not offer (Haiku offers none).
 	// Any other model that reports no levels, such as one the catalog does not
 	// list, may still take the chosen effort, so that effort is kept.
-	const cloudEffortsUnknown = isCloudProject &&
-		!cloudCatalog?.models.some((item) => item.id === selectedModel) &&
+	const cloudEffortsUnknown = isCloudProject && !cloudEffortModel &&
 		catalogModels.find((item) => item.id === selectedModel)?.efforts === undefined;
 	// A cloud project's Chat-capable harnesses come from the control plane, as a
 	// local project's come from the daemon.
@@ -1342,12 +1350,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 		enabled: effortProbeModel !== "",
 	});
 	const effortCatalogModels = useMemo(() => {
+		if (cloudEffortModel && cloudEffortModel.id !== selectedModel) {
+			const alias: AgentModelOption = { id: selectedModel, label: selectedModel, isDefault: false, efforts: cloudEffortModel.efforts, defaultEffort: cloudEffortModel.defaultEffort };
+			return [...catalogModels.filter((item) => item.id !== selectedModel), alias];
+		}
 		const efforts = modelEffortsQuery.data;
 		if (!efforts || effortProbeModel === "" || selectedModel !== effortProbeModel) return catalogModels;
 		return catalogModels.map((item) => item.id === effortProbeModel && item.efforts === undefined
 			? { ...item, efforts: efforts.efforts, defaultEffort: efforts.defaultEffort }
 			: item);
-	}, [catalogModels, effortProbeModel, modelEffortsQuery.data, selectedModel]);
+	}, [catalogModels, cloudEffortModel, effortProbeModel, modelEffortsQuery.data, selectedModel]);
 	const resetEffortForModel = useCallback(
 		(value: string) => setEffort(effortTouched ? value : undefined),
 		[effortTouched],
@@ -1411,8 +1423,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// selected, and sends it, so the picker matches what the task runs with.
 	// Freebuff has no Chat mode, and its Terminal UI takes effort, so its Chat-to-TUI fallback keeps the picker.
 	const hidesFallbackEffort = requiresTuiFallback && selectedAgent !== "freebuff";
+	const explicitCloudEffort = effortTouched ? effort : !modelTouched && !settingsEffortApplies && rememberedEffortIsExplicit ? defaultEffortForSelectedAgent : undefined;
+	const effortUnavailable = !hidesFallbackEffort && !listsModelVariants(selectedAgent) && cloudEffortUnavailable(cloudEffortModel, explicitCloudEffort);
 	const aoDefaultEffort = hidesFallbackEffort || unverifiedEfforts ? undefined : fallbackEffort(effortOptions, implicitEffort);
-	const effectiveEffort = isCloudProject
+	const effectiveEffort = effortUnavailable && explicitCloudEffort ? explicitCloudEffort : isCloudProject
 		? resolvedEffort && resolvedEffort !== "default" && (cloudEffortsUnknown || effortOptions.includes(resolvedEffort)) ? resolvedEffort : cloudDefaultEffort
 		: selectedEffort
 		? selectedEffort
@@ -1509,6 +1523,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		hostConnected &&
 		Boolean(projectId) &&
 		!cloudCatalogLoading &&
+		!effortUnavailable &&
 		!endpointDiscoveryPending &&
 		(!usesChatPermissions || !permissionDiscovery.isPending) &&
 		(!isStandalone || selectedAgent !== "") &&
@@ -1576,7 +1591,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const modelWarning = isCloudProject
 		? cloudAgentSignedOut
 			? <CloudAgentLoginNotice agentLabel={selectedAgentLabel} onConnect={startAgentLogin} />
-			: cloudAgentWithdrawnText ?? cloudModelWarning ?? (localCatalogForCloud ? modelWarningText : undefined)
+			: cloudAgentWithdrawnText ?? (effortUnavailable ? t("newTask.selectedEffortUnsupported") : cloudModelWarning) ?? (localCatalogForCloud ? modelWarningText : undefined)
 		: modelAuthIssue && showModelNotice ? (
 		<ModelCatalogNotice
 			agentLabel={selectedAgentLabel}
@@ -2183,7 +2198,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					setEffort(effortTouched ? inheritedEffort : undefined);
 					return;
 				}
-				const listed = cloudCatalog?.models.find((item) => item.id === value);
+				const listed = cloudCatalog && cloudCatalogModel(cloudCatalog.models, value);
 				const nextEfforts = listed
 					? listed.efforts
 					: modelCatalog?.models?.find((item) => item.id === value)?.efforts;

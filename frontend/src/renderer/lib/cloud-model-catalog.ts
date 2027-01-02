@@ -12,6 +12,10 @@ export type CloudModelCatalog = CloudCpChatModelsResponse;
 
 export { namesCloudModel } from "./agent-model-choices";
 
+export function cloudEffortUnavailable(model: { efforts?: readonly string[] } | undefined, effort?: string): boolean {
+	return Boolean(effort && effort !== "default" && model?.efforts && !model.efforts.includes(effort));
+}
+
 /** Why the control plane gave a cloud task no model list. */
 export type CloudModelCatalogGap = "legacy" | "unavailable" | "failed";
 

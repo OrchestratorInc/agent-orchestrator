@@ -158,6 +158,7 @@ export interface AgentSwitchProps {
 	account?: AccountChoice;
 	/** The pending agent's account, which the switch starts it on. */
 	pendingAccount?: AccountChoice;
+	modelsPending?: boolean;
 }
 
 export interface AccountChoice {
@@ -408,7 +409,8 @@ export function AgentModelPicker({
 		: nameSharedModels(current);
 	// The agent's list is shared by every session, so it names the saved model at once.
 	// No saved model means the agent's own default, which Claude Code leaves unset.
-	const savedCatalog = useQuery({ ...catalogOptions(currentHarness), enabled: Boolean(loadingModels) }).data;
+	const savedCatalogQuery = useQuery({ ...catalogOptions(currentHarness), enabled: Boolean(loadingModels && !agentSwitch.modelsPending) });
+	const savedCatalog = agentSwitch.modelsPending ? undefined : savedCatalogQuery.data;
 	// Until the agent reports its own models, its list fills the menu; picks wait for the agent.
 	const starting = loadingModels && savedCatalog && !current.models.some((model) => model.id)
 		? otherAgentSource(
@@ -472,7 +474,8 @@ export function AgentModelPicker({
 	const source = pending ? otherSource(pending.harness, pending) : currentSource;
 	const settable = !terminal || Boolean(pending);
 	// A catalog that could not be read says why, instead of an empty model list.
-	const shownCatalogQuery = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable });
+	const waitingForSession = !pending && agentSwitch.modelsPending;
+	const shownCatalogQuery = useQuery({ ...catalogOptions(shownHarness), enabled: open && settable && !waitingForSession });
 	const shownCatalog = shownCatalogQuery.data;
 	const hasModels = source.models.some((model) => model.id);
 	const problem = settable && !hasModels ? catalogProblem(shownCatalog) : undefined;
@@ -480,6 +483,7 @@ export function AgentModelPicker({
 	const loadingCatalog = (!pending && loadingModels) || shownCatalogQuery.isPending || isRefreshingCatalog(shownCatalog);
 	const modelState = !settable ? "switch"
 		: hasModels ? "ready"
+		: waitingForSession ? "loading"
 		: problem || shownCatalogQuery.isError || shownCatalog?.refreshState === "error" ? "error"
 		: waiting ? "waiting"
 		: loadingCatalog ? "loading"
@@ -499,7 +503,7 @@ export function AgentModelPicker({
 	const shownEffort = pending
 		? pendingEffort ? source.efforts.find((effort) => effort.value === pendingEffort)?.label ?? formatEffortLabel(pendingEffort, t) : undefined
 		: currentSource.efforts.find((effort) => effort.value === currentSource.effort)?.label
-			?? (disabled && savedEffort && savedEffort !== "default" ? formatEffortLabel(savedEffort, t) : undefined);
+			?? (disabled && !agentSwitch.modelsPending && savedEffort && savedEffort !== "default" ? formatEffortLabel(savedEffort, t) : undefined);
 	const ultraEffort = isUltraEffort(pending ? pendingEffort : currentSource.effort);
 	const shownUltracode = pending ? Boolean(pending.ultracode && source.ultracode !== undefined) : Boolean(currentSource.ultracode);
 	const shownUltra = ultraEffort || shownUltracode;
@@ -864,7 +868,7 @@ export function AgentModelPicker({
 				) : (
 					<>
 						{chipLogo ?? <ProviderMark provider={terminal ? currentHarness : shownHarness} className="size-icon-sm" />}
-						{loadingModels && !savedLabel && !pending && !terminal ? (
+						{(waitingForSession || (loadingModels && !savedLabel)) && !pending && !terminal ? (
 							<span className="flex items-center gap-1.5 text-muted-foreground">
 								<Loader2 aria-hidden="true" className="size-icon-xs animate-spin" />
 								{t("settings.models.loading")}
