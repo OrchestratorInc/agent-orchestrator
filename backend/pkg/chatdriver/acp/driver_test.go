@@ -1928,6 +1928,49 @@ func TestACPDriverNegotiatesRichClientCapabilitiesAndNativePromptContent(t *test
 	}
 }
 
+func TestACPDriverResumesWithoutASavedModelTheBindingRefuses(t *testing.T) {
+	agent := &fakeAgent{}
+	driver := New(Config{
+		Harness:      domain.HarnessOpenCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model}}
+		},
+		ValidateModel: func(_ context.Context, _ LaunchConfig, model string) error {
+			if model == "refused" {
+				return errors.New("this chat can't run it")
+			}
+			return nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID: "worker-1", ProviderConversationID: "provider-session-1", WorkspacePath: t.TempDir(), Model: "refused",
+	})
+	if err != nil {
+		t.Fatalf("Resume with a refused saved model: %v", err)
+	}
+	defer conv.Close()
+	send := func(model string) error {
+		_, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "next", Settings: ports.ChatTurnSettings{Model: model}})
+		return err
+	}
+	if err := send("refused"); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("turn on the refused model = %v, want it refused", err)
+	}
+	agent.mu.Lock()
+	model := agent.options["model"]
+	agent.mu.Unlock()
+	if model == "refused" {
+		t.Fatal("the refused model was sent to the agent")
+	}
+	if err := send("allowed"); err != nil {
+		t.Fatalf("turn after choosing another model: %v", err)
+	}
+}
+
 func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	resume := func(agent *fakeAgent) (ports.ChatConversation, error) {
 		driver := New(Config{

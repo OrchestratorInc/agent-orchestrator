@@ -112,10 +112,12 @@ type Config struct {
 	ClientExtension        acpdriver.ClientExtensionHandler
 	ClientExtensionAliases map[string]string
 	// SteerRequest, SteerDrain and SteerPrompt: see acpdriver.Config.
-	SteerRequest                 *acpdriver.SteerRequest
-	SteerDrain                   *acpdriver.SteerDrain
-	SteerPrompt                  *acpdriver.SteerPrompt
-	ValidateTurnSettings         acpdriver.TurnSettingsValidator
+	SteerRequest         *acpdriver.SteerRequest
+	SteerDrain           *acpdriver.SteerDrain
+	SteerPrompt          *acpdriver.SteerPrompt
+	ValidateTurnSettings acpdriver.TurnSettingsValidator
+	// ValidateModel: see acpdriver.Config.ValidateModel.
+	ValidateModel                func(context.Context, acpdriver.LaunchConfig, string) error
 	EncodeProviderConversationID func(string) string
 	DecodeProviderConversationID func(string) (string, error)
 	FixedAgentMode               bool
@@ -277,6 +279,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		SteerDrain:                   cfg.SteerDrain,
 		SteerPrompt:                  cfg.SteerPrompt,
 		ValidateTurnSettings:         cfg.ValidateTurnSettings,
+		ValidateModel:                cfg.ValidateModel,
 		EncodeProviderConversationID: cfg.EncodeProviderConversationID,
 		DecodeProviderConversationID: cfg.DecodeProviderConversationID,
 		FixedAgentMode:               cfg.FixedAgentMode,

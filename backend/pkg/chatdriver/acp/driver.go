@@ -1100,6 +1100,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if err != nil {
 		return nil, err
 	}
+	cfg.Model = conv.restorableModel(ctx, cfg.Model)
 	if live != nil {
 		if live.SessionID != cfg.ProviderConversationID {
 			conv.discard()
