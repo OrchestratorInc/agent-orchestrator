@@ -11,17 +11,23 @@
 const ESCAPE =
 	/\x1B(?:\[[0-?]*[ -/]*(?:[@-~]|$)|\][^\r\n]*?(?:\x07|\x1B\\|(?=\r|\n)|$)|[P^_X][\s\S]*?(?:\x1B\\|\x07|$)|[@-Z\\-_]|[ -/]+[0-~])/g;
 const ERASE_LINE = /\x1B\[[02]?K/;
-const LEFTOVER_CONTROLS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
+const LINE_BREAK_CONTROLS = /[\x0B\x0C]/g;
+const LEFTOVER_CONTROLS = /[\x00-\x08\x0E-\x1F\x7F]/g;
 
 export function stripAnsi(text: string): string {
 	if (
 		text === "" ||
-		(text.indexOf("\x1B") < 0 && text.indexOf("\r") < 0 && text.indexOf("\b") < 0 && text.indexOf("\x07") < 0)
+		(text.indexOf("\x1B") < 0 &&
+			text.indexOf("\r") < 0 &&
+			text.indexOf("\b") < 0 &&
+			text.indexOf("\x07") < 0 &&
+			text.indexOf("\x0B") < 0 &&
+			text.indexOf("\x0C") < 0)
 	) {
 		return text;
 	}
 	if (text.indexOf("\r") < 0 && text.indexOf("\b") < 0 && !ERASE_LINE.test(text)) {
-		return text.replace(ESCAPE, "").replace(LEFTOVER_CONTROLS, "");
+		return text.replace(ESCAPE, "").replace(LINE_BREAK_CONTROLS, "\n").replace(LEFTOVER_CONTROLS, "");
 	}
 	return applyControls(text).replace(LEFTOVER_CONTROLS, "");
 }
@@ -33,7 +39,7 @@ function applyControls(text: string): string {
 
 	const writeChunk = (chunk: string) => {
 		for (const character of chunk) {
-			if (character === "\n") {
+			if (character === "\n" || character === "\x0B" || character === "\x0C") {
 				lines.push(line.join(""));
 				line.length = 0;
 				column = 0;
