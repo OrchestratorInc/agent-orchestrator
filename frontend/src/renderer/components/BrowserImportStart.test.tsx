@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AoBridge } from "../../preload";
 import type { BrowserImportResult, BrowserImportSource } from "../../shared/browser-profile-import";
-import { BROWSER_IMPORT_START_DISMISSED_KEY, BrowserImportStart, resetBrowserImportStartCache } from "./BrowserImportStart";
+import { BROWSER_IMPORT_START_DISMISSED_KEY, BrowserImportStart, forgetBrowserImportSiteData, resetBrowserImportStartCache } from "./BrowserImportStart";
 
 let importResult: BrowserImportResult | undefined;
 
@@ -94,6 +94,35 @@ describe("BrowserImportStart", () => {
 		renderStart({ profileId: null });
 		expect(screen.getByText("Enter a URL")).toBeTruthy();
 		expect(screen.queryByTestId("browser-import-start")).toBeNull();
+	});
+
+	it("offers the import again once a signed-in profile's site data is cleared", async () => {
+		hasSiteData.mockResolvedValue(true);
+		const { unmount } = render(<BrowserImportStart blank fallback={<p>Enter a URL</p>} onUseProfile={vi.fn()} profileId={PROFILE} />);
+		expect(await screen.findByText("Enter a URL")).toBeTruthy();
+		unmount();
+
+		hasSiteData.mockResolvedValue(false);
+		forgetBrowserImportSiteData(PROFILE);
+		renderStart();
+		expect(await screen.findByRole("button", { name: /Firefox/ })).toBeTruthy();
+		expect(hasSiteData).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not let a check that started before the clear restore the profile to the cache", async () => {
+		let answer: (value: boolean) => void = () => undefined;
+		hasSiteData.mockReturnValueOnce(new Promise<boolean>((resolve) => { answer = resolve; }));
+		const { unmount } = render(<BrowserImportStart blank fallback={<p>Enter a URL</p>} onUseProfile={vi.fn()} profileId={PROFILE} />);
+		await waitFor(() => expect(hasSiteData).toHaveBeenCalledTimes(1));
+		forgetBrowserImportSiteData(PROFILE);
+		answer(true);
+		expect(await screen.findByText("Enter a URL")).toBeTruthy();
+		unmount();
+
+		hasSiteData.mockResolvedValue(false);
+		renderStart();
+		expect(await screen.findByRole("button", { name: /Firefox/ })).toBeTruthy();
+		expect(hasSiteData).toHaveBeenCalledTimes(2);
 	});
 
 	it("hides for good on Skip", async () => {
