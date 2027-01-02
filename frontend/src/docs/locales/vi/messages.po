@@ -28,6 +28,10 @@ msgctxt "header tab"
 msgid "Capabilities"
 msgstr "Tính năng"
 
+msgctxt "header"
+msgid "Changelog"
+msgstr "Thay đổi"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "Chọn ngôn ngữ"

@@ -28,6 +28,10 @@ msgctxt "header tab"
 msgid "Capabilities"
 msgstr "功能"
 
+msgctxt "header"
+msgid "Changelog"
+msgstr "更新日誌"
+
 msgctxt "language switcher"
 msgid "Choose a language"
 msgstr "選擇語言"
