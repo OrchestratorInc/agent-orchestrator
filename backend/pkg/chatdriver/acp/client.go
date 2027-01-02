@@ -2353,11 +2353,27 @@ func acpPatch(path string, oldLines, newLines []string) string {
 
 // cappedPayload keeps a tool payload (its input, or content its row does not
 // render) only while it fits the tool payload cap, as the Codex driver does for
-// MCP arguments and results.
+// MCP arguments and results. A plan or a subagent's report is read by a person,
+// so a long one is kept, up to MaxPatchChars.
 func cappedPayload(raw any) any {
 	encoded, err := json.Marshal(raw)
 	if err != nil {
 		return nil
+	}
+	if input, ok := raw.(map[string]any); ok && len(encoded) > commanddetail.MaxToolPayloadChars {
+		for _, field := range []string{"plan", "message"} {
+			if text, ok := input[field].(string); ok {
+				rest := maps.Clone(input)
+				delete(rest, field)
+				if others, err := json.Marshal(rest); err == nil && len(others) <= commanddetail.MaxToolPayloadChars {
+					if kept := commanddetail.Head(text, commanddetail.MaxPatchChars); len(kept) < len(text) {
+						text = kept + "…"
+					}
+					rest[field] = text
+					return rest
+				}
+			}
+		}
 	}
 	return commanddetail.TruncatedJSON(encoded)
 }

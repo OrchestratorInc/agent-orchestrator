@@ -216,6 +216,9 @@ func TestHandleCreatePlanPublishesPlanAndUsesDurableApprovalFlow(t *testing.T) {
 	if bridge.approval.Summary != "Approve Cursor plan: Repair ACP" || len(bridge.approval.Decisions) != 2 {
 		t.Fatalf("approval request = %#v", bridge.approval)
 	}
+	if string(bridge.approval.Detail) != `{"input":{"plan":"Preserve lifecycle safety.\n\n1. Fix replay. 2. Verify."},"toolKind":"switch_mode"}` {
+		t.Fatalf("approval detail = %s", bridge.approval.Detail)
+	}
 	encoded, _ := json.Marshal(result)
 	if string(encoded) != `{"outcome":{"outcome":"accepted"}}` {
 		t.Fatalf("plan response = %s", encoded)

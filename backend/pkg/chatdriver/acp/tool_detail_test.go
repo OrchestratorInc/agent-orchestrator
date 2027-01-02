@@ -293,6 +293,23 @@ func TestACPToolDetailSmallPayloadsAreUnchanged(t *testing.T) {
 	}
 }
 
+func TestACPLongPlansAndReportsKeepTheirText(t *testing.T) {
+	long := strings.Repeat("Read this. ", commanddetail.MaxToolPayloadChars/10)
+	for field, detail := range map[string][]byte{
+		"plan":    approvalToolDetail(acpsdk.ToolCallUpdate{RawInput: map[string]any{"plan": long, "planFilePath": "/plan.md"}}, "plan"),
+		"message": (&conversation{}).toolEvent("turn-1", &toolState{id: "report", kind: acpsdk.ToolKindOther, rawInput: map[string]any{"message": long}}, true).Detail,
+	} {
+		var got struct{ Input map[string]any }
+		if err := json.Unmarshal(detail, &got); err != nil || got.Input[field] != long {
+			t.Errorf("%s: input = %.120v, %v", field, got.Input, err)
+		}
+	}
+	huge, _ := cappedPayload(map[string]any{"plan": strings.Repeat("x", commanddetail.MaxPatchChars+1)}).(map[string]any)
+	if plan, _ := huge["plan"].(string); len(plan) != commanddetail.MaxPatchChars+len("…") || !strings.HasSuffix(plan, "…") {
+		t.Errorf("a plan over the cap kept %d bytes", len(plan))
+	}
+}
+
 // A long command re-sends its whole accumulated output on every update. The detail
 // keeps the end, where a command reports how it went, and says it was cut. The cap
 // counts characters, as the store's cap on the same output streamed does, so the

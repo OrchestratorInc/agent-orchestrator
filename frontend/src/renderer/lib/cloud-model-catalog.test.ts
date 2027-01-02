@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { claudeModelName, cloudCatalogOffers, cloudModelVerdict, sameCloudModel } from "./cloud-model-catalog";
+import { claudeModelName, cloudCatalogModel, cloudCatalogOffers, cloudModelVerdict, sameCloudModel } from "./cloud-model-catalog";
 
 // The same cases as the control plane's modelcatalog TestOffersMatchesWhatTheHarnessWouldRun,
 // so the desktop and the server agree on what a list offers.
@@ -145,5 +145,12 @@ describe("cloudModelVerdict", () => {
 		expect(cloudModelVerdict({ source: "worker", models: [...listed, { id: "default", displayName: "Default", default: false }] }, "default")).toBe("offered");
 		expect(cloudModelVerdict({ source: "worker", models: [{ id: "gpt-6-luna", displayName: "Luna", default: true }] }, "default")).toBe("unavailable");
 		expect(cloudModelVerdict({ source: "release", models: [{ id: "gpt-6-luna", displayName: "Luna", default: true }] }, "default")).toBe("unverified");
+	});
+
+	it("reads Cursor's default[] as the auto its list names", () => {
+		const cursor = [{ id: "auto", displayName: "Auto", default: true }, { id: "gpt-5.3-codex-high", displayName: "Codex", default: false }];
+		expect(cloudModelVerdict({ source: "worker", models: cursor }, "default[]")).toBe("offered");
+		expect(cloudCatalogModel(cursor, "default[]")?.id).toBe("auto");
+		expect(cloudCatalogModel([{ id: "auto" }, { id: "default" }], "default[]")?.id).toBe("default");
 	});
 });

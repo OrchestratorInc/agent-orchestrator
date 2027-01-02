@@ -61,7 +61,7 @@ export function cloudCatalogModel<T extends CatalogEntry>(models: ReadonlyArray<
 	return models.find((model) => sameID(model.id.trim(), wanted)) ?? models.find((model) => {
 		const listed = model.id.trim();
 		return listed !== "" && (sameID(listed, base) || datedReleaseOf(listed, base) || datedReleaseOf(base, listed));
-	}) ?? claudeAliasFor(models, base);
+	}) ?? (sameID(base, "default") ? models.find((model) => sameID(model.id.trim(), "auto")) : undefined) ?? claudeAliasFor(models, base);
 }
 
 /**
