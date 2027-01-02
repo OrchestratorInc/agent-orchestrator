@@ -275,7 +275,7 @@ function QueuedMessageRowContent({
 							<AttachmentPreviewButton key={path} path={path} name={name} source={attachmentSource} />
 						))}
 						{cloudFiles.map((file) => (
-							<AttachmentPreviewButton key={file.id} path={cloudAttachmentReference(file)} name={file.fileName} mimeType={file.contentType} />
+							<AttachmentPreviewButton key={file.id} path={cloudAttachmentReference(file)} bytes={file.size} name={file.fileName} mimeType={file.contentType} />
 						))}
 					</span>
 				) : null}

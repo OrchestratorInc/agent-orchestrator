@@ -333,6 +333,7 @@
 	"chat.attachment.copyText": "텍스트 복사",
 	"chat.attachment.copied": "복사됨",
 	"chat.attachment.copying": "복사 중",
+	"chat.attachment.tooLarge": "{{name}}의 크기는 {{size}}입니다. 제한은 {{limit}}입니다.",
 	"chat.attachment.save": "{{name}} 저장",
 	"chat.attachment.saveFailed": "파일을 저장하지 못했습니다",
 	"chat.attachment.readFailed": "전체 파일을 불러오지 못했습니다",

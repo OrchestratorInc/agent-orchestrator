@@ -411,7 +411,7 @@ describe("useFileAttachments", () => {
 			await result.current.addFiles([file("big.bin", 25 * mb + 1, "application/octet-stream")]);
 		});
 		expect(result.current.attachments).toHaveLength(0);
-		expect(result.current.error).toBe("Each file must be under 25 MB.");
+		expect(result.current.error).toBe("big.bin is 25.01 MB. The limit is 25 MB.");
 		const small = renderHook(() => useFileAttachments({ maxAttachmentBytes: 1024 }));
 		await act(async () => {
 			await small.result.current.addFiles([file("fits.txt", 1024), file("over.txt", 1025)]);

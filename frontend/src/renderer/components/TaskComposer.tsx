@@ -51,8 +51,8 @@ import { useProviderConnections } from "../hooks/useProviderConnections";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentInfos, cloudAgentOffered, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createCloudChatAgentWithFiles, createCloudChatSessionWithFiles, createCloudSession } from "../lib/cloud-session-create";
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
-import { readBlobAsBase64, toWireAttachments } from "../lib/attachment-uploads";
-import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
+import { toWireAttachments } from "../lib/attachment-uploads";
+import { cloudSizeError } from "../lib/cloud-attachment-size";
 import { reportCloudSessionCreateRequested } from "../lib/cloud-telemetry";
 import { COMPUTE_REFUSAL_CODES, computeRefusalFixedInSettings, computeRefusalText } from "../lib/compute";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
@@ -471,21 +471,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 						: t("newTask.cloudAttachmentsNeedChatDefault", { defaultValue: "Files can start a Cloud task only in Chat. Set the default session interface to Chat in Settings > General, or remove the files." }),
 					"CLOUD_ATTACHMENTS_NEED_CHAT");
 				}
-				// AO Cloud says how large one upload may be, and the main process carries
-				// no more than MAX_CLOUD_CP_BINARY_BYTES in one request; both read the
-				// bytes whole. Every file is held to that limit, including one already
-				// read inline; a file kept on disk is read now if it fits.
-				const cloudMaxBytes = Math.min(cloudOffering.maxAttachmentBytes ?? 0, MAX_CLOUD_CP_BINARY_BYTES);
-				const cloudFiles = await Promise.all(files.map(async (file) => {
+				const errors = files.flatMap((file) => {
 					const size = file.file?.size ?? base64Bytes(file.data);
-					if (!(file.data || file.file) || size > cloudMaxBytes) {
-						throw new TaskCreateError(t("newTask.cloudAttachmentTooLarge", {
-							size: Math.floor(cloudMaxBytes / (1024 * 1024)),
-							defaultValue: "Orchestrator Cloud takes files up to {{size}} MB each. Remove the larger ones to start this task.",
-						}), "CLOUD_ATTACHMENT_TOO_LARGE");
-					}
-					return file.data || !file.file ? file : { ...file, data: await readBlobAsBase64(file.file) };
-				}));
+					return cloudSizeError(file.name || "attachment", size, cloudOffering.maxAttachmentBytes ?? 0, file.file) ?? [];
+				});
+				if (errors.length) throw new TaskCreateError(errors.join("\n"), "CLOUD_ATTACHMENT_TOO_LARGE");
 				if (!cloudOrg?.id) throw new Error(t("newTask.unableToStart"));
 				// The agent is always the one the picker shows; with none there is nothing to start.
 				if (!input.agent) throw new Error(t("newTask.noReadyAgent"));
@@ -523,7 +513,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					reportCloudSessionCreateRequested({ kind: "worker", projectId: "" });
 					const created = files.length > 0
 						? await createCloudChatAgentWithFiles(cloudClient, orgId, { ...body, interfaceMode: "chat" }, files,
-							(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
+							(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data, file: file.file }, { signal, account: cloudUserId }),
 							{ idempotencyKey: input.clientRequestId })
 						: await cloudClient.createStandaloneAgent(orgId, body, createOptions);
 					seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, created.project);
@@ -531,8 +521,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 					session = created.session;
 				} else if (files.length > 0) {
 					({ session } = await createCloudChatSessionWithFiles(cloudClient, orgId,
-						{ projectId: input.projectId, kind: "worker", ...body, ...naming, ...filing, interfaceMode: "chat" }, cloudFiles,
-						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data }, { signal }),
+						{ projectId: input.projectId, kind: "worker", ...body, ...naming, ...filing, interfaceMode: "chat" }, files,
+						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data, file: file.file }, { signal, account: cloudUserId }),
 						{ idempotencyKey: input.clientRequestId }));
 				} else {
 					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body, ...naming, ...filing }, createOptions));

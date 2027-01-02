@@ -49,7 +49,6 @@ import { placeCloudAttachment, uploadCloudAttachment } from "../lib/cloud-attach
 import { cloudLifecycleStage, isCloudPausedStage } from "../lib/cloud-lifecycle";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { terminalResetNonce, terminalStallNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { cloudPaneRequestId } from "../lib/cloud-pane";
@@ -1207,7 +1206,7 @@ function AttachedTerminal({
 }) {
 	useTelemetrySurface("terminal", isVisible);
 	const { t } = useTranslation();
-	const { baseUrl: cloudBaseUrl } = useCloudCp();
+	const { baseUrl: cloudBaseUrl, userId } = useCloudCp();
 	const cloudBaseUrlRef = useRef(cloudBaseUrl);
 	cloudBaseUrlRef.current = cloudBaseUrl;
 	// A file dropped on a cloud terminal is uploaded to the session and placed
@@ -1225,12 +1224,12 @@ function AttachedTerminal({
 		if (remoteSession) return null;
 		if (!cloudSessionId || !cloudOrgId) return undefined;
 		if (!cloudDropsAccepted) return null;
-		return async (file: { name: string; bytes: Uint8Array }) => {
+		return async (file: File) => {
 			const baseUrl = cloudBaseUrlRef.current;
-			const attachment = await uploadCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, file);
+			const attachment = await uploadCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, { name: file.name, data: "", file }, { account: userId });
 			return placeCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, attachment.id);
 		};
-	}, [cloudDropsAccepted, cloudOrgId, cloudSessionId, remoteSession]);
+	}, [cloudDropsAccepted, cloudOrgId, cloudSessionId, remoteSession, userId]);
 	const attachSession =
 		terminalTarget?.kind === "shell"
 			? undefined
@@ -1605,7 +1604,7 @@ function AttachedTerminal({
 				<XtermTerminal
 					ariaLabel={terminalTarget?.kind === "shell" ? t("terminal.shellAria") : t("terminal.sessionAria")}
 					saveDroppedFile={saveCloudDrop}
-					droppedFileMaxBytes={saveCloudDrop && cloudAttachmentMaxBytes !== undefined ? Math.min(cloudAttachmentMaxBytes, MAX_CLOUD_CP_BINARY_BYTES) : undefined}
+					droppedFileMaxBytes={saveCloudDrop && cloudAttachmentMaxBytes !== undefined ? cloudAttachmentMaxBytes : undefined}
 					fontSize={fontSize}
 					focusRequested={focusRequested}
 					suppressLoginDim={suppressLoginDim}

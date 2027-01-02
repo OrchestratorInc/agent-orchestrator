@@ -32,6 +32,7 @@ import type {
 	AttachableTerminal,
 	TerminalUserInputSource,
 } from "../hooks/useTerminalSession";
+import { cloudSizeError } from "../lib/cloud-attachment-size";
 import { aoBridge } from "../lib/bridge";
 import { isDialogOrMenuOpenOutside } from "../lib/dom-selectors";
 import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
@@ -80,7 +81,7 @@ import {
 } from "./ui/dropdown-menu";
 
 /** A dropped file that was not placed: its reason, or the limit it was over. */
-type DropFailure = { name: string; reason?: string; maxMegabytes?: number };
+type DropFailure = { name: string; reason?: string; sizeError?: string };
 type DropNotice = { kind: "placing"; names: string[] } | { kind: "failed"; failures: DropFailure[] };
 /** A local save shows its progress only once it takes longer than this. */
 const LOCAL_DROP_NOTICE_DELAY_MS = 400;
@@ -98,7 +99,7 @@ export type XtermTerminalProps = {
 	 * prompt quoted for its shell. Absent, the file is saved on this machine (a
 	 * local terminal). Null, the terminal takes no dropped files.
 	 */
-	saveDroppedFile?: ((file: { name: string; bytes: Uint8Array }) => Promise<string | null | undefined>) | null;
+	saveDroppedFile?: ((file: File) => Promise<string | null | undefined>) | null;
 	/** The largest file saveDroppedFile takes; a larger one is refused before it is read. */
 	droppedFileMaxBytes?: number;
 	className?: string;
@@ -1890,20 +1891,19 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				const paths: string[] = [];
 				const failures: DropFailure[] = [];
 				const sandbox = saveDroppedFileRef.current;
-				const save = sandbox ?? ((dropped: { name: string; bytes: Uint8Array }) => aoBridge.terminal.saveDroppedFile(dropped));
 				const maxBytes = sandbox ? droppedFileMaxBytesRef.current : undefined;
 				// Uploading and placing a file in a sandbox takes a while: say so. A
 				// local save is quick, so it says so only if it is not.
 				const drop = dropNoticeRef.current.begin(files.map((file) => file.name), sandbox ? 0 : LOCAL_DROP_NOTICE_DELAY_MS);
 				try {
 					for (const file of files) {
-						if (maxBytes !== undefined && file.size > maxBytes) {
-							failures.push({ name: file.name, maxMegabytes: Math.floor(maxBytes / (1024 * 1024)) });
+						const sizeError = maxBytes === undefined ? undefined : cloudSizeError(file.name, file.size, maxBytes, file);
+						if (sizeError) {
+							failures.push({ name: file.name, sizeError });
 							continue;
 						}
 						try {
-							const bytes = new Uint8Array(await file.arrayBuffer());
-							const saved = await save({ name: file.name, bytes });
+							const saved = sandbox ? await sandbox(file) : await aoBridge.terminal.saveDroppedFile({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
 							if (saved) paths.push(saved);
 						} catch (error) {
 							console.warn("Unable to attach dropped file", error);
@@ -2362,11 +2362,9 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							<ul className="min-w-0 space-y-0.5">
 								{dropNotice.failures.map((failure, index) => (
 									<li key={`${failure.name}-${index}`} className="break-words">
-										{t("terminal.drop.failed", {
+										{failure.sizeError ?? t("terminal.drop.failed", {
 											name: failure.name,
-											reason: failure.maxMegabytes !== undefined
-												? t("terminal.drop.tooLarge", { size: failure.maxMegabytes })
-												: failure.reason ?? t("terminal.drop.unknownReason"),
+											reason: failure.reason ?? t("terminal.drop.unknownReason"),
 										})}
 									</li>
 								))}

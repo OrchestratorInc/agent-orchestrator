@@ -1420,10 +1420,11 @@ const api = {
 		 * with requestId to cancel it; main ends it after timeoutMs, and on a
 		 * reload (pagehide) every one still running is cancelled.
 		 */
-		requestBinary: (init: CloudCpProxyBinaryRequestInit) => {
+		requestBinary: (init: CloudCpProxyBinaryRequestInit, file?: File) => {
+			const source = file && { path: webUtils.getPathForFile(file), size: file.size, modified: file.lastModified };
 			const { requestId } = init;
 			if (requestId) binaryRequestsInFlight.add(requestId);
-			return (ipcRenderer.invoke("cloudCp:requestBinary", init) as Promise<CloudCpProxyBinaryResponse>).finally(() => {
+			return (ipcRenderer.invoke("cloudCp:requestBinary", init, source) as Promise<CloudCpProxyBinaryResponse>).finally(() => {
 				if (requestId) binaryRequestsInFlight.delete(requestId);
 			});
 		},

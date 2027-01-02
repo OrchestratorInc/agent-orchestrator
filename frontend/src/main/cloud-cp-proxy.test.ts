@@ -1,4 +1,8 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: { getVersion: () => "0.16.2" }, ipcMain: { handle: vi.fn(), on: vi.fn() } }));
@@ -19,6 +23,37 @@ beforeEach(() => {
 
 // Session attachments are bytes both ways, which the text channel cannot carry.
 describe("cloud control-plane binary requests", () => {
+	it("hashes the picked file before streaming it and refuses changes or a different login between passes", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "cloud-upload-"));
+		const path = join(dir, "a.png");
+		try {
+			const bytes = Buffer.alloc(256 * 1024, 42);
+			await writeFile(path, bytes);
+			const file = { path, size: bytes.length, modified: Math.trunc((await stat(path)).mtimeMs) };
+			const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+				const headers = new Headers(init?.headers);
+				expect(headers.get("Content-Length")).toBe(String(bytes.length));
+				expect(headers.get("X-AO-Artifact-SHA256")).toBe(createHash("sha256").update(bytes).digest("hex"));
+				const body = new Response(init?.body);
+				expect(Buffer.from(await body.arrayBuffer())).toEqual(bytes);
+				return new Response(null, { status: 201 });
+			});
+			const proxy = createCloudCpProxy(() => dir, { controlPlaneUrl, fetchImpl: fetchImpl as typeof fetch });
+			expect((await proxy.requestBinary(base, undefined, file)).status).toBe(201);
+			const login = { token: "token-1", userId: "user-1" };
+			credentialMock.mockResolvedValueOnce(login).mockResolvedValueOnce(null);
+			await expect(proxy.requestBinary(base, undefined, file)).rejects.toThrow(/account/i);
+			credentialMock.mockResolvedValueOnce(login).mockImplementationOnce(async () => {
+				await writeFile(path, "replaced");
+				return login;
+			});
+			await expect(proxy.requestBinary(base, undefined, file)).rejects.toThrow(/file changed/);
+			expect(fetchImpl).toHaveBeenCalledOnce();
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("sends the bytes with the main process's token and returns the response bytes", async () => {
 		const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
 			expect(new Uint8Array(init?.body as ArrayBuffer)).toEqual(new Uint8Array([1, 2, 3]));

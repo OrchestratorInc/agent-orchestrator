@@ -5108,7 +5108,7 @@ describe("useTaskLaunch Cloud start on send", () => {
 		expect(h.cloudCreateStandaloneAgent).toHaveBeenCalledWith("org-1",
 			expect.objectContaining({ prompt: "", interfaceMode: "chat" }),
 			{ idempotencyKey: expect.stringMatching(/^req-f5:files:/) });
-		expect(h.cloudUpload).toHaveBeenCalledWith(h.cloudBaseUrl, "org-1", "s-f5", { name: "shot.png", data: "aGk=" }, { signal: expect.any(AbortSignal) });
+		expect(h.cloudUpload).toHaveBeenCalledWith(h.cloudBaseUrl, "org-1", "s-f5", { name: "shot.png", data: "aGk=" }, { signal: expect.any(AbortSignal), account: h.cloudUserId });
 		expect(h.cloudSendSessionMessage).toHaveBeenCalledWith("org-1", "s-f5",
 			expect.objectContaining({ text: "Look at this", attachmentIds: ["file-1"] }),
 			{ idempotencyKey: expect.stringMatching(/^req-f5:files:.*:brief$/) });

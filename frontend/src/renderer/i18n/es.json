@@ -339,6 +339,7 @@
 	"chat.attachment.copyText": "Copiar texto",
 	"chat.attachment.copied": "Copiado",
 	"chat.attachment.copying": "Copiando",
+	"chat.attachment.tooLarge": "{{name}} ocupa {{size}}. El límite es de {{limit}}.",
 	"chat.attachment.save": "Guardar {{name}}",
 	"chat.attachment.saveFailed": "No se pudo guardar el archivo",
 	"chat.attachment.readFailed": "No se pudo cargar el archivo completo",

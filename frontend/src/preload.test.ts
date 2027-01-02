@@ -643,13 +643,25 @@ describe("preload browser downloads bridge", () => {
 describe("preload cloud binary requests", () => {
 	const init = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/orgs/o/sessions/s/attachments", method: "POST" };
 
+	it("resolves the upload source only from the File Electron received", async () => {
+		const file = new File(["abc"], "a.png");
+		electronMocks.getPathForFile.mockReturnValueOnce("/picked/a.png");
+		electronMocks.invoke.mockResolvedValueOnce({ status: 201 });
+		const forged = { ...init, pathOnDisk: "/elsewhere" };
+		await exposedBridge().cloudCp.requestBinary(forged, file);
+		expect(electronMocks.getPathForFile).toHaveBeenCalledWith(file);
+		expect(electronMocks.invoke).toHaveBeenCalledWith("cloudCp:requestBinary", forged, {
+			path: "/picked/a.png", size: 3, modified: file.lastModified,
+		});
+	});
+
 	it("cancels a request by its id, and every one still running when the page goes away", async () => {
 		let finish!: (value: unknown) => void;
 		electronMocks.invoke.mockReturnValueOnce(new Promise(() => undefined)).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
 		const bridge = exposedBridge().cloudCp;
 		void bridge.requestBinary({ ...init, requestId: "running" });
 		const done = bridge.requestBinary({ ...init, requestId: "done" });
-		expect(electronMocks.invoke).toHaveBeenCalledWith("cloudCp:requestBinary", expect.objectContaining({ requestId: "running" }));
+		expect(electronMocks.invoke).toHaveBeenCalledWith("cloudCp:requestBinary", expect.objectContaining({ requestId: "running" }), undefined);
 		finish({ status: 201, headers: {}, body: new Uint8Array() });
 		await done;
 

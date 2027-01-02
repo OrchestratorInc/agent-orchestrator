@@ -116,11 +116,12 @@ describe("resolveCloudOffering", () => {
 	});
 
 	it("takes Cloud attachments only while the control plane sends the attachments feature, up to its limit", () => {
-		const me = (features: string[], maxAttachmentBytes?: number): CloudCpMeResponse => ({
+		const me = (features: string[], maxAttachmentBytes?: number, maxStreamingAttachmentBytes?: number): CloudCpMeResponse => ({
 			user, organizations: [org("o1")],
-			offering: offering({ providers: ["freestyle"], defaultProvider: "freestyle", kind: "b2c", features, maxAttachmentBytes }),
+			offering: offering({ providers: ["freestyle"], defaultProvider: "freestyle", kind: "b2c", features, maxAttachmentBytes, maxStreamingAttachmentBytes }),
 		});
 		expect(resolveCloudOffering(me(["share", "attachments"], 26_214_400))?.maxAttachmentBytes).toBe(26_214_400);
+		expect(resolveCloudOffering(me(["attachments"], 25 << 20, 150 << 20))?.maxAttachmentBytes).toBe(150 << 20);
 		expect(resolveCloudOffering(me(["attachments"], 10 << 20))?.maxAttachmentBytes).toBe(10 << 20);
 		// The feature without a limit is Cloud's 25 MiB, not the daemon's 50 MB.
 		expect(resolveCloudOffering(me(["attachments"]))?.maxAttachmentBytes).toBe(CLOUD_MAX_ATTACHMENT_BYTES);
