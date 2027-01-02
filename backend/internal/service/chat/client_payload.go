@@ -113,24 +113,6 @@ func sentMessageReceipt(ctx context.Context, st Store, conversationID string, ms
 	return domain.ConversationTurn{}, false, nil
 }
 
-// DeliveredTurnID returns the turn of the message a session was already sent
-// under clientMessageID, whatever its text. A turn that failed or was withdrawn
-// may never have reached the provider, so it is not one.
-func (s *Service) DeliveredTurnID(ctx context.Context, id domain.SessionID, clientMessageID string) (string, bool, error) {
-	if clientMessageID == "" {
-		return "", false, nil
-	}
-	conversation, err := s.store.ConversationForSession(ctx, id)
-	if err != nil {
-		return "", false, err
-	}
-	turn, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
-	if err != nil || !found || turn.State == domain.TurnStateFailed || turn.State == domain.TurnStateCancelled {
-		return "", false, err
-	}
-	return turn.ID, true, nil
-}
-
 func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
 	if msg.ClientMessageID == "" {
 		return domain.ConversationTurn{}, false, nil
@@ -140,4 +122,26 @@ func (s *Service) sentMessageRetry(ctx context.Context, id domain.SessionID, msg
 		return domain.ConversationTurn{}, false, errors.Errorf("recover sent conversation: %w", err)
 	}
 	return sentMessageReceipt(ctx, s.store, conversation.ID, msg, false)
+}
+
+// TurnByClientMessageID finds the turn that already carries a client message id, whatever its text.
+// A message that went out in another turn's input has that turn's outcome.
+func (s *Service) TurnByClientMessageID(ctx context.Context, id domain.SessionID, clientMessageID string) (domain.ConversationTurn, bool, error) {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return domain.ConversationTurn{}, false, nil
+	}
+	if err != nil {
+		return domain.ConversationTurn{}, false, errors.Errorf("find sent turn: %w", err)
+	}
+	turn, found, err := sentMessageReceipt(ctx, s.store, conversation.ID, ports.ChatUserMessage{ClientMessageID: clientMessageID}, true)
+	if err != nil || turn.DeliveredWithTurnID == "" {
+		return turn, found, err
+	}
+	carrier, err := s.store.TurnByID(ctx, turn.DeliveredWithTurnID)
+	if err != nil {
+		return domain.ConversationTurn{}, false, errors.Errorf("find the turn that carried %s: %w", turn.ID, err)
+	}
+	turn.State, turn.ProviderTurnID, turn.QueueEnd = carrier.State, carrier.ProviderTurnID, carrier.QueueEnd
+	return turn, true, nil
 }

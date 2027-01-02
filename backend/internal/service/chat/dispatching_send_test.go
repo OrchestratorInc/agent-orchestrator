@@ -216,9 +216,6 @@ func TestDispatchingMarkerIsClearedWhenDispatchFails(t *testing.T) {
 	if got := h.ctrl.DispatchingTurnIDs()[0]; got != "" {
 		t.Fatalf("marker after a failed dispatch = %q, want it cleared", got)
 	}
-	if delivered, found, err := h.svc.DeliveredTurnID(context.Background(), testSession, "c1"); err != nil || found {
-		t.Fatalf("failed turn counted as delivered: %q, %v, %v", delivered, found, err)
-	}
 }
 
 func TestDeferredTurnIsWorkingBeforeItsProviderStarts(t *testing.T) {
@@ -265,8 +262,8 @@ type bindHookStore struct {
 	afterBind func()
 }
 
-func (s *bindHookStore) BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error {
-	err := s.Store.BindTurnToProvider(ctx, turnID, providerTurnID, now)
+func (s *bindHookStore) BindDeferredTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error {
+	err := s.Store.BindDeferredTurnToProvider(ctx, turnID, providerTurnID, now)
 	if s.afterBind != nil {
 		s.once.Do(s.afterBind)
 	}

@@ -5220,7 +5220,7 @@ func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("next session retry update: %v", err)
 	}
-	nextRetry := nextEvent(t, opened.Events())
+	nextRetry := nextAgentEvent(t, opened.Events())
 	if nextRetry.Kind != ports.ChatEventActivityStarted ||
 		nextRetry.ProviderItemID != retry.ProviderItemID ||
 		nextRetry.Summary != "Reconnecting to Claude, attempt 3 of 10." {
@@ -5236,7 +5236,7 @@ func TestACPDriverNormalizesClaudeRetryStatus(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("recovery update: %v", err)
 	}
-	recovered := nextEvent(t, opened.Events())
+	recovered := nextAgentEvent(t, opened.Events())
 	if recovered.Kind != ports.ChatEventActivityCompleted ||
 		recovered.ProviderItemID != retry.ProviderItemID ||
 		recovered.ActivityStatus != domain.ActivityStatusCompleted {
@@ -6792,6 +6792,16 @@ func nextEvent(t *testing.T, events <-chan ports.ChatEvent) ports.ChatEvent {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for event")
 		return ports.ChatEvent{}
+	}
+}
+
+// nextAgentEvent skips the prompt's own event, which can arrive after the agent's first updates.
+func nextAgentEvent(t *testing.T, events <-chan ports.ChatEvent) ports.ChatEvent {
+	t.Helper()
+	for {
+		if event := nextEvent(t, events); event.Kind != ports.ChatEventPromptSubmitted {
+			return event
+		}
 	}
 }
 

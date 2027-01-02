@@ -92,6 +92,9 @@ type Store interface {
 	MarkTurnDispatching(ctx context.Context, turnID string) error
 	RecordProviderInput(ctx context.Context, turnID, text string) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
+	BindDeferredTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
+	FailUnsentTurn(ctx context.Context, turnID string, followers []string, errMessage, followerMessage string, now time.Time) error
+	ConfirmTurnStart(ctx context.Context, conversationID, providerTurnID string) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, usageLimitResetsAt time.Time, now time.Time) error
 	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
@@ -2677,7 +2680,10 @@ func (c *Controller) dispatch(
 		c.cancelSnapshot()
 		waitBaseline()
 		captureChatFault(ctx, err, c.harness, "chat_turn", "send")
-		failFollowers("batch delivery to provider is uncertain: " + err.Error())
+		uncertain := "batch delivery to provider is uncertain: " + err.Error()
+		if !hasDeferredStart {
+			failFollowers(uncertain)
+		}
 		c.mu.Lock()
 		if c.dispatchingTurnID == turnID {
 			c.dispatchingTurnID = ""
@@ -2693,7 +2699,10 @@ func (c *Controller) dispatch(
 		// undispatched turn the database returned first.
 		completedAt := c.now()
 		var settleErr error
-		if holds, ok := c.store.(queueHoldStore); ok {
+		if hasDeferredStart {
+			// Such a send only prepares the turn; the prompt had not gone out yet.
+			settleErr = c.store.FailUnsentTurn(context.WithoutCancel(ctx), turnID, followers, err.Error(), uncertain, completedAt)
+		} else if holds, ok := c.store.(queueHoldStore); ok {
 			settleErr = holds.SettleRefusedBatchLead(context.WithoutCancel(ctx), turnID, followers, err.Error(), completedAt)
 		} else {
 			settleErr = c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), completedAt)
@@ -2728,10 +2737,31 @@ func (c *Controller) dispatch(
 			c.log.Error("failed to record queued batch acceptance", "error", err)
 		}
 	}
-	if err := c.store.BindTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now()); err != nil {
+	var bindErr error
+	if hasDeferredStart {
+		// A crash before the prompt goes out would otherwise look like a turn the provider took.
+		bindErr = c.store.BindDeferredTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now())
+	} else {
+		bindErr = c.store.BindTurnToProvider(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now())
+	}
+	if err := bindErr; err != nil {
 		c.cancelSnapshot()
 		waitBaseline()
-		failFollowers("batch provider binding is uncertain: " + err.Error())
+		if hasDeferredStart {
+			unsent := followers
+			if claimed {
+				// The queue no longer offers a claimed turn; an unclaimed one is still in it.
+				unsent = append([]string{turnID}, followers...)
+			}
+			if len(unsent) > 0 {
+				reason := "message could not be sent: " + err.Error()
+				if failErr := c.store.FailUnsentTurn(context.WithoutCancel(ctx), unsent[0], unsent[1:], reason, reason, c.now()); failErr != nil {
+					c.log.Error("failed to settle unsent turns", "error", failErr)
+				}
+			}
+		} else {
+			failFollowers("batch provider binding is uncertain: " + err.Error())
+		}
 		c.mu.Lock()
 		if c.dispatchingTurnID == turnID {
 			c.dispatchingTurnID = ""
@@ -2765,7 +2795,6 @@ func (c *Controller) dispatch(
 		c.waitSnapshotReady(context.WithoutCancel(ctx))
 		if err := deferred.StartDeferredTurn(ref.ProviderTurnID); err != nil {
 			c.cancelSnapshot()
-			failFollowers("batch provider start is uncertain: " + err.Error())
 			c.mu.Lock()
 			c.pendingTurnID = ""
 			c.activeTurnModel = ""
@@ -2773,8 +2802,8 @@ func (c *Controller) dispatch(
 			c.dropArtifactTurnLocked()
 			c.mu.Unlock()
 			c.reportActivityUnlessExited(context.WithoutCancel(ctx), domain.ActivityIdle, "chat.turn.start_failed")
-			if settleErr := c.store.SettleTurnByID(
-				context.WithoutCancel(ctx), turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+			if settleErr := c.store.FailUnsentTurn(context.WithoutCancel(ctx), turnID, followers, err.Error(),
+				"batch provider start is uncertain: "+err.Error(), c.now()); settleErr != nil {
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
 			return domain.ConversationTurn{}, errors.Errorf("start turn: %w", err)
@@ -4918,6 +4947,9 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}
 		}
 		return nil
+
+	case ports.ChatEventPromptSubmitted:
+		return c.store.ConfirmTurnStart(ctx, c.conversation.ID, event.ProviderTurnID)
 
 	case ports.ChatEventUserMessageCompleted:
 		if event.ProviderTurnID == "" || event.Text == "" {
