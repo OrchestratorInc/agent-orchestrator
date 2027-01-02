@@ -152,6 +152,9 @@ const cancellablePhases = new Set<SessionInterfaceTransition["phase"]>([
 ]);
 
 const liveTransitionPoll = 250;
+// Cloud keeps the switch until a worker confirms a controller is ready.
+// Recovery can wait for a sandbox to start, so check less often.
+const cloudRecoveryPoll = 5_000;
 
 // A missing or not-yet-current native identity is transient while the
 // terminal's session-start hook is arriving, and a missing workspace clears
@@ -195,7 +198,11 @@ function sessionGone(error: unknown): boolean {
  * clears the failure count, and a new phase or reason opens a fresh readiness
  * window, so a newly started transition never inherits a spent budget.
  */
-export function interfaceTransitionRefetchInterval(query: InterfaceTransitionPollQuery): number | false {
+export function interfaceTransitionRefetchInterval(
+	query: InterfaceTransitionPollQuery,
+	cloud = false,
+	workspaceMode?: SessionInterfaceMode,
+): number | false {
 	const { state } = query;
 	const status = state.data;
 	const readinessKey = `${status?.transition?.phase ?? ""}|${status?.reasonCode ?? ""}`;
@@ -215,10 +222,14 @@ export function interfaceTransitionRefetchInterval(query: InterfaceTransitionPol
 	const consecutiveFailures = state.errorUpdateCount - budget.failureBase;
 	// Sign-in-required failures cannot recover through timer retries.
 	if (state.error instanceof CloudCpAuthError) return false;
+	// A second client can switch back before the workspace ever sees the
+	// destination. Revalidate the inferred completion until that view catches up.
+	const recovering = cloud && (status?.transition?.phase === "recovery_required" ||
+		(status?.transition?.phase === "completed" && workspaceMode !== undefined && workspaceMode !== status.transition.targetMode));
 	const delay = interfaceTransitionPollDelay({
 		blocked: interfaceTransitionNeedsRestart(status?.transition),
-		live: interfaceTransitionIsActive(status?.transition),
-		livePollMs: liveTransitionPoll,
+		live: recovering || interfaceTransitionIsActive(status?.transition),
+		livePollMs: recovering ? cloudRecoveryPoll : liveTransitionPoll,
 		readinessPending: Boolean(status?.reasonCode && readinessReasonCodes.has(status.reasonCode)),
 		readinessAttempts: state.dataUpdateCount - budget.readinessBase,
 		consecutiveFailures,
@@ -264,6 +275,10 @@ export function sessionInterfaceTransitionQueryKey(sessionId: string, context?: 
 	return ["session-interface-transition", sessionId] as const;
 }
 
+// A start response can arrive after several switches have already completed.
+// Remember their IDs only for the lifetime of this account's session query.
+const retiredTransitions = new WeakMap<InterfaceTransitionPollQuery, Set<string>>();
+
 export function acceptSessionTransition(
 	queryClient: QueryClient,
 	queryKey: ReturnType<typeof sessionInterfaceTransitionQueryKey>,
@@ -271,8 +286,9 @@ export function acceptSessionTransition(
 	previousId?: string,
 	signal?: AbortSignal,
 ): "preserve" | "refresh" | "reconcile" {
-	const state = queryClient.getQueryState<SessionInterfaceTransitionStatus>(queryKey);
-	if (!state) return "preserve";
+	const query = queryClient.getQueryCache().find<SessionInterfaceTransitionStatus>({ queryKey, exact: true });
+	if (!query || retiredTransitions.get(query)?.has(transition.id)) return "preserve";
+	const { state } = query;
 	const current = state.data?.transition ?? state.data?.endedAccountMove;
 	if (current?.id === transition.id) return interfaceTransitionIsActive(state.data?.transition) ? "refresh" : "preserve";
 	if (current && current.id !== previousId) return interfaceTransitionIsActive(state.data?.transition) ? "preserve" : "reconcile";
@@ -289,6 +305,7 @@ function useSessionInterfaceTransitionStatusQuery(
 	cloudCp: ReturnType<typeof useCloudCp>,
 	context?: SessionInterfaceContext,
 	hasSessionContext = false,
+	workspaceMode?: SessionInterfaceMode,
 ) {
 	const queryClient = useQueryClient();
 	const hostId = typeof context === "string" ? context : undefined;
@@ -308,17 +325,33 @@ function useSessionInterfaceTransitionStatusQuery(
 					sessionInterfaceTransitionQueryKey(sessionId as string, context, cloudCp),
 				);
 				const previousTransition = previous?.transition;
+				const wasPending = interfaceTransitionIsActive(previousTransition) || previousTransition?.phase === "recovery_required";
+				// Status offers the opposite of the committed mode. Equal modes mean
+				// the parallel reads straddled a switch. Keep polling until they agree
+				// before inferring completion or cancellation from a missing row.
+				if (!transitionStatus.transition && previous && previousTransition?.sourceMode && !previousTransition.targetAccountId &&
+					(wasPending || previousTransition.phase === "completed") &&
+					previousTransition.sourceMode !== previousTransition.targetMode &&
+					transitionStatus.targetMode === sessionResponse.session.interfaceMode) return previous;
 				const endedAccountMove = transitionStatus.transition ? undefined
-					: previousTransition?.targetAccountId && interfaceTransitionIsActive(previousTransition)
+					: previousTransition?.targetAccountId && wasPending
 						? previousTransition : previous?.endedAccountMove;
 				// Cloud omits completed transitions from status. Keep the handoff
 				// visible until the workspace session list reflects its target mode;
 				// otherwise the old surface flashes after the loader disappears.
 				const completedTransition = !transitionStatus.transition && previousTransition && !previousTransition.targetAccountId &&
-					(interfaceTransitionIsActive(previousTransition) || previousTransition.phase === "completed") &&
+					(wasPending || previousTransition.phase === "completed") &&
 					sessionResponse.session.interfaceMode === previousTransition.targetMode
 					? { ...previousTransition, phase: "completed" as const }
 					: undefined;
+				if (completedTransition && previousTransition?.phase === "completed" &&
+					workspaceMode && workspaceMode !== completedTransition.targetMode && !signal.aborted) {
+					// The first workspace refresh missed the switch. Retry just this
+					// session and its list without cancelling a slower read in flight.
+					const scope = [cloudCp.baseUrl, cloud.orgId];
+					void queryClient.invalidateQueries({ queryKey: [...cloudSessionsQueryKey, ...scope] }, { cancelRefetch: false });
+					void queryClient.invalidateQueries({ queryKey: ["cloud-session", ...scope, sessionId] }, { cancelRefetch: false });
+				}
 				return {
 					supported: transitionStatus.supported,
 					targetMode: transitionStatus.targetMode,
@@ -336,7 +369,7 @@ function useSessionInterfaceTransitionStatusQuery(
 			if (error) throw error;
 			return data as SessionInterfaceTransitionStatus;
 		},
-		refetchInterval: interfaceTransitionRefetchInterval,
+		refetchInterval: (query) => interfaceTransitionRefetchInterval(query, isCloud, workspaceMode),
 		// The poll schedule owns retries; a per-fetch retry would double every
 		// attempt the failure budget counts.
 		retry: false,
@@ -366,6 +399,7 @@ export function useSessionInterfaceTransition(
 	// undefined: session row is still resolving; null: resolved local session.
 	// This prevents unresolved Cloud tabs from probing the local daemon.
 	context?: SessionInterfaceContext,
+	workspaceMode?: SessionInterfaceMode,
 ) {
 	const queryClient = useQueryClient();
 	const hostId = typeof context === "string" ? context : undefined;
@@ -384,6 +418,7 @@ export function useSessionInterfaceTransition(
 		cloudCp,
 		context,
 		hasSessionContext,
+		workspaceMode,
 	);
 
 	const start = useMutation({
@@ -544,7 +579,7 @@ export function useSessionInterfaceTransition(
 		cloudOrgId,
 	);
 
-	const transitionActive = interfaceTransitionIsActive(transition);
+	const transitionActive = interfaceTransitionIsActive(transition) || (isCloud && transition?.phase === "recovery_required");
 	const transitionID = transition?.id ?? query.data?.endedAccountMove?.id;
 	const transitionKey =
 		sessionId && transitionID ? JSON.stringify([...statusKey, transitionID]) : "";
@@ -576,6 +611,19 @@ export function useSessionInterfaceTransition(
 			if (refreshAttempt.current === attempt) setSettledKey(transitionKey);
 		});
 	}, [isCloud, movesAccount, queryClient, sessionId, hostId, transitionActive, transitionKey]);
+	// The workspace might miss the destination entirely. Block a delayed
+	// start response as soon as the switch ends, even before the row catches up.
+	useEffect(() => {
+		if (!isCloud || !transition || !["completed", "failed", "cancelled"].includes(transition.phase)) return;
+		const cached = queryClient.getQueryCache().find<SessionInterfaceTransitionStatus>({ queryKey: statusKey, exact: true });
+		if (cached?.state.data?.transition !== transition) return;
+		const retired = retiredTransitions.get(cached) ?? new Set<string>();
+		retired.add(transition.id);
+		retiredTransitions.set(cached, retired);
+		// Keep an inferred completion visible until the workspace shows it.
+		if (settling || transition.phase !== "completed" || transition.targetMode !== workspaceMode) return;
+		queryClient.setQueryData<SessionInterfaceTransitionStatus>(statusKey, { ...cached.state.data, transition: undefined });
+	}, [isCloud, queryClient, settling, statusKey, transition, workspaceMode]);
 	// A local start refusal records a durable-free error. If any client then opens
 	// a real transition, that newer durable row supersedes the stale refusal: the
 	// switch is running or done, so the "could not switch" notice must not linger.

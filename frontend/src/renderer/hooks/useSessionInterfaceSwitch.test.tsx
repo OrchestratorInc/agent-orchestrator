@@ -5,7 +5,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import type { SessionInterfaceTransition, SessionInterfaceTransitionStatus } from "./useSessionInterfaceTransition";
 import { useSessionInterfaceSwitch } from "./useSessionInterfaceSwitch";
 
-type SwitchDialogElement = ReactElement<{ open: boolean; requireExplicitTerminalStop: boolean }>;
+type SwitchDialogElement = ReactElement<{ open: boolean; onChoose: (policy: "interrupt") => void; requireExplicitTerminalStop: boolean }>;
 
 const mocks = vi.hoisted(() => ({
 	getSession: vi.fn(),
@@ -63,7 +63,7 @@ const cloudSession: WorkspaceSession = {
 	cloud: { orgId: "org-1", createdByUserId: "user-1" },
 };
 
-type SwitchControl = ReactElement<{ children: ReactElement<{ onClick: () => void; transition?: unknown; onCancel?: () => void }> }> | null;
+type SwitchControl = ReactElement<{ children: ReactElement<{ pending: boolean; onClick: () => void; transition?: unknown; onCancel?: () => void }> }> | null;
 
 // The control is the switch button inside a hover wrapper.
 function requestSwitch(control: SwitchControl) {
@@ -112,6 +112,81 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 			targetMode: "tui", policy: "drain", historyPolicy: "strict",
 			model: "selected-model", reasoningEffort: "high",
 		}));
+	});
+
+	it.each([
+		["chat", "tui"],
+		["tui", "chat"],
+	] as const)("waits for the workspace after Cloud completes a %s to %s switch", (sourceMode, targetMode) => {
+		mocks.status = {
+			supported: true, targetMode: sourceMode,
+			transition: {
+				id: "recovered", sessionId: cloudSession.id, sourceMode, targetMode,
+				policy: "interrupt", historyPolicy: "strict", phase: "completed",
+				createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:01Z",
+			},
+		};
+		const { result, rerender } = renderHook(
+			(mode: "chat" | "tui") => useSessionInterfaceSwitch(cloudSession.id, { ...cloudSession, mode }, cloudSession.cloud),
+			{ initialProps: sourceMode },
+		);
+		const pending = () => (result.current.switchControl as SwitchControl)?.props.children.props.pending;
+		expect(result.current.cloudLoader).toBe(true);
+		expect(result.current.target).toBe(targetMode);
+		expect(result.current.switchAction?.disabled).toBe(true);
+		expect(pending()).toBe(true);
+		rerender(targetMode);
+		expect(result.current.cloudLoader).toBe(false);
+		expect(result.current.target).toBe(sourceMode);
+		expect(result.current.switchAction?.disabled).toBe(false);
+		expect(pending()).toBe(false);
+	});
+
+	it.each([
+		["chat", "tui"],
+		["tui", "chat"],
+	] as const)("uses the new Cloud mode after an earlier switch from %s failed", (sourceMode, targetMode) => {
+		mocks.status = {
+			supported: true, targetMode,
+			transition: {
+				id: "failed", sessionId: cloudSession.id, sourceMode, targetMode,
+				policy: "interrupt", historyPolicy: "strict", phase: "failed",
+				createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:01Z",
+			},
+		};
+		const { result, rerender } = renderHook(
+			(updatedAt: string) => useSessionInterfaceSwitch(cloudSession.id, { ...cloudSession, mode: targetMode, updatedAt }, cloudSession.cloud),
+			{ initialProps: "2026-09-30T23:59:59Z" },
+		);
+		// The initial row predates the failed switch and its rollback.
+		expect(result.current.renderedMode).toBe(sourceMode);
+		expect(result.current.target).toBe(targetMode);
+		expect(result.current.switchAction?.disabled).toBe(true);
+		// Another client switched successfully before the next status read.
+		rerender("2026-10-01T00:00:02Z");
+		expect(result.current.switchAction?.disabled).toBe(false);
+		expect(result.current.renderedMode).toBe(targetMode);
+		expect(result.current.target).toBe(sourceMode);
+	});
+
+	it("closes a pending Cloud switch dialog when recovery begins", () => {
+		mocks.status = { supported: true, targetMode: "tui" };
+		const { result, rerender } = renderHook(() =>
+			useSessionInterfaceSwitch(cloudSession.id, { ...cloudSession, mode: "chat", status: "working" }, cloudSession.cloud));
+		requestSwitch(result.current.switchControl as SwitchControl);
+		const dialog = () => (result.current.dialogs as ReactElement<{ children: SwitchDialogElement[] }>).props.children[0].props;
+		const choose = dialog().onChoose;
+		expect(dialog().open).toBe(true);
+		mocks.status.transition = {
+			id: "recovering", sessionId: cloudSession.id, sourceMode: "chat", targetMode: "tui",
+			policy: "interrupt", historyPolicy: "strict", phase: "recovery_required",
+			createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:01Z",
+		};
+		rerender();
+		expect(dialog().open).toBe(false);
+		act(() => choose("interrupt"));
+		expect(mocks.start).not.toHaveBeenCalled();
+		expect(result.current.cloudLoader).toBe(false);
 	});
 
 	it("offers no switch on a chat-only orchestrator", () => {

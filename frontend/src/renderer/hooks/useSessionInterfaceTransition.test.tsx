@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { cloudCpMock, deleteMock, getMock, postMock, putMock } = vi.hoisted(() => ({
-	cloudCpMock: { client: {}, ready: false, baseUrl: "" },
+	cloudCpMock: { client: {}, ready: false, baseUrl: "", userId: "test-user" },
 	deleteMock: vi.fn(),
 	getMock: vi.fn(),
 	postMock: vi.fn(),
@@ -36,7 +36,9 @@ vi.mock("./useCloudCp", () => ({
 import { CloudCpAuthError, CloudCpError } from "../lib/cloud-cp";
 
 import {
+	acceptSessionTransition,
 	interfaceTransitionRefetchInterval,
+	sessionInterfaceTransitionQueryKey,
 	useSessionInterfaceTransition,
 } from "./useSessionInterfaceTransition";
 
@@ -1297,6 +1299,108 @@ describe("interface transition polling through react-query", () => {
 		renderHook(() => useSessionInterfaceTransition("session-1"), { wrapper });
 		await elapse(30_000);
 		expect(getMock).toHaveBeenCalledTimes(11);
+	});
+
+	it.each(["failed", "completed"])("follows Cloud recovery until the switch has %s", async (outcome) => {
+		const transition = {
+			id: "switch", sessionId: "s", sourceMode: "chat", targetMode: "tui",
+			policy: "interrupt", phase: "recovery_required",
+		};
+		const getSession = vi.fn().mockResolvedValue({ session: { interfaceMode: "chat" } });
+		const read = vi.fn().mockResolvedValue({ supported: true, targetMode: "tui", transition });
+		cloudCpMock.ready = true;
+		cloudCpMock.client = { getSession, getInterfaceTransition: read };
+		const queryClient = new QueryClient();
+		const HookWrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const { result, rerender } = renderHook(
+			(mode: "chat" | "tui") => useSessionInterfaceTransition("s", { orgId: "org" }, mode),
+			{ wrapper: HookWrapper, initialProps: "chat" as "chat" | "tui" },
+		);
+		await elapse(1);
+		expect(result.current.transition?.phase).toBe("recovery_required");
+		if (outcome === "completed") {
+			// Cloud omits a completed switch from the response.
+			getSession.mockResolvedValue({ session: { interfaceMode: "tui" } });
+			read.mockResolvedValue({ supported: true, targetMode: "chat" });
+		} else {
+			read.mockResolvedValue({ supported: true, targetMode: "tui", transition: { ...transition, phase: "failed" } });
+		}
+		await elapse(5_000);
+		expect(result.current.transition?.phase).toBe(outcome);
+		if (outcome === "completed") {
+			const completed = result.current.transition!;
+			rerender("tui");
+			await elapse(1);
+			const key = sessionInterfaceTransitionQueryKey("s", { orgId: "org" }, cloudCpMock);
+			expect(result.current.transition).toBeUndefined();
+			// Another client finishes the reverse switch before the first POST returns.
+			const reverse = { ...completed, id: "second", sourceMode: "tui", targetMode: "chat" } as const;
+			act(() => {
+				queryClient.setQueryData(key, { supported: true, targetMode: "tui", transition: reverse });
+			});
+			await elapse(1);
+			expect(result.current.transition?.id).toBe(reverse.id);
+			rerender("chat");
+			await elapse(1);
+			expect(result.current.transition).toBeUndefined();
+			for (const ended of [reverse, completed]) {
+				expect(acceptSessionTransition(queryClient, key, { ...ended, phase: "requested" })).toBe("preserve");
+			}
+		}
+		await elapse(30_000);
+		expect(read).toHaveBeenCalledTimes(2);
+	});
+
+	it("rechecks a recovered switch when the workspace misses the destination", async () => {
+		const transition = {
+			id: "switch", sessionId: "s", sourceMode: "chat", targetMode: "tui",
+			policy: "interrupt", phase: "recovery_required",
+		};
+		const getSession = vi.fn().mockResolvedValue({ session: { interfaceMode: "chat" } });
+		const read = vi.fn().mockResolvedValue({ supported: true, targetMode: "tui", transition });
+		cloudCpMock.ready = true;
+		cloudCpMock.client = { getSession, getInterfaceTransition: read };
+		const queryClient = new QueryClient();
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const HookWrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => useSessionInterfaceTransition("s", { orgId: "org" }, "chat"), { wrapper: HookWrapper });
+		await elapse(1);
+		getSession.mockResolvedValue({ session: { interfaceMode: "tui" } });
+		read.mockResolvedValue({ supported: true, targetMode: "chat" });
+		await elapse(5_000);
+		expect(result.current.transition?.phase).toBe("completed");
+		const completed = result.current.transition!;
+		invalidate.mockClear();
+		await elapse(5_000);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session", "", "org", "s"] }, { cancelRefetch: false });
+		// Another client switched back before the workspace saw Terminal.
+		getSession.mockResolvedValue({ session: { interfaceMode: "chat" } });
+		read.mockResolvedValue({ supported: true, targetMode: "tui" });
+		await elapse(5_000);
+		expect(result.current.transition).toBeUndefined();
+		const key = sessionInterfaceTransitionQueryKey("s", { orgId: "org" }, cloudCpMock);
+		expect(acceptSessionTransition(queryClient, key, { ...completed, phase: "requested" })).toBe("preserve");
+		await elapse(30_000);
+		expect(read).toHaveBeenCalledTimes(4);
+	});
+
+	it("keeps polling when the two Cloud reads straddle recovery", async () => {
+		const transition = {
+			id: "switch", sessionId: "s", sourceMode: "chat", targetMode: "tui",
+			policy: "interrupt", phase: "recovery_required",
+		};
+		const getSession = vi.fn().mockResolvedValue({ session: { interfaceMode: "chat" } });
+		const read = vi.fn().mockResolvedValueOnce({ supported: true, targetMode: "tui", transition })
+			.mockResolvedValue({ supported: true, targetMode: "chat" });
+		cloudCpMock.ready = true;
+		cloudCpMock.client = { getSession, getInterfaceTransition: read };
+		const { result } = renderHook(() => useSessionInterfaceTransition("s", { orgId: "org" }, "chat"), { wrapper });
+		await elapse(1);
+		await elapse(5_000);
+		expect(result.current.transition?.phase).toBe("recovery_required");
+		getSession.mockResolvedValue({ session: { interfaceMode: "tui" } });
+		await elapse(5_000);
+		expect(result.current.transition?.phase).toBe("completed");
 	});
 
 	it.each(["getSession", "getInterfaceTransition"] as const)("stops a cached live Cloud handoff when %s refuses authentication", async (refusingRead) => {

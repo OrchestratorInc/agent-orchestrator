@@ -3952,6 +3952,46 @@ describe("SessionView", () => {
 		expect(screen.getAllByRole("button", { name: action })).toHaveLength(1);
 	});
 
+	it("cancels the switch draft confirmation when Cloud recovery begins", async () => {
+		const session = workerSession("sess-1");
+		session.cloud = { orgId: "org-1" };
+		session.mode = "chat";
+		session.status = "working";
+		interfaceTransitionState.status = { supported: true, targetMode: "tui" };
+		setChatDraftBoundary(session.id, "composer", "persistence-failed");
+		const view = render(<SessionView sessionId={session.id} />);
+		await chooseSessionAction("Switch to terminal UI");
+		await userEvent.click(screen.getByRole("button", { name: /^Stop now and switch/ }));
+		const confirmation = await unsafeChatLeaveDialog();
+		interfaceTransitionState.status.transition = testInterfaceTransition("switch", "recovery_required");
+		view.rerender(<SessionView sessionId={session.id} />);
+		await waitFor(() => expect(confirmation).not.toBeInTheDocument());
+		interfaceTransitionState.status.transition = testInterfaceTransition("switch", "failed");
+		view.rerender(<SessionView sessionId={session.id} />);
+		expect(interfaceTransitionMock.start).not.toHaveBeenCalled();
+	});
+
+	it("keeps a second switch disabled while Cloud recovers Chat, without covering startup recovery", () => {
+		const session = workerSession("sess-1");
+		session.cloud = { orgId: "org-1" };
+		session.mode = "chat";
+		const transition = {
+			id: "recovering", sessionId: session.id, sourceMode: "chat", targetMode: "tui",
+			policy: "interrupt", historyPolicy: "strict", phase: "recovery_required",
+			errorCode: "SOURCE_DRAIN_FAILED", errorDetail: "Worker unavailable",
+			createdAt: "2026-09-28T00:00:00Z", updatedAt: "2026-09-28T00:00:01Z",
+		} as const;
+		interfaceTransitionState.status = { supported: true, targetMode: "tui", transition };
+		const view = render(<SessionView sessionId="sess-1" />);
+		const action = () => screen.getByRole("button", { name: "Switch to terminal UI" });
+		expect(action()).toBeDisabled();
+		expect(screen.queryByTestId("cloud-interface-switch-loader-screen")).not.toBeInTheDocument();
+
+		interfaceTransitionState.status.transition = { ...transition, phase: "failed" };
+		view.rerender(<SessionView sessionId="sess-1" />);
+		expect(action()).toBeEnabled();
+	});
+
 	it.each(["codex", "claude-code"] as const)("passes a pending Cloud %s model and effort into Chat-to-terminal handoff", async (provider) => {
 		interfaceTransitionState.status = { supported: true, targetMode: "tui" };
 		const session = workerSession("sess-1");
