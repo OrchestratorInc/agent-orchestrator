@@ -324,6 +324,7 @@ type ConversationEditAnchor struct {
 	ForkAfterSequence           int64
 	ReplayFloorSequence         int64
 	HasPriorContext             bool
+	OriginalText                string
 	OriginalDeliveryContentJSON string
 	RetryActiveBranch           bool
 }

@@ -26,7 +26,7 @@ import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
 import { recordedModelName } from "../../lib/agent-model-choices";
 import { formatEffortLabel } from "../settings/EffortPicker";
-import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId } from "./chat-image-source";
+import { useChatArtifactFiles, useChatRemoteHost, useChatSessionId, useStagedFilesSession } from "./chat-image-source";
 import { ArtifactTileThumbnail } from "../ArtifactSnapshotThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
@@ -1585,7 +1585,8 @@ function ProseWithInlineImages({
 function InlineStagedImage({ path, sessionId, apiBaseUrl, alt }: { path: string; sessionId: string; apiBaseUrl: string; alt: string }) {
 	// A local copy that fails to draw hands the chip to the daemon's copy.
 	const local = useSentAttachmentPreview(path, sessionId);
-	return <ChatImage inline src={local.url ?? attachmentURL(apiBaseUrl, sessionId, path)} alt={alt} onError={local.onError} />;
+	const filesSession = useStagedFilesSession(sessionId);
+	return <ChatImage inline src={local.url ?? attachmentURL(apiBaseUrl, filesSession, path)} alt={alt} onError={local.onError} />;
 }
 
 /** Collapse the home directory so a long absolute path does not eat the row. */
@@ -2010,6 +2011,7 @@ export function HumanMessage({
 	editSendBlocked = false,
 	editRecoveryLabel,
 	editBusy = false,
+	editStopsTurn = false,
 	editError,
 	branchPoint,
 	onActivateBranch,
@@ -2041,6 +2043,7 @@ export function HumanMessage({
 	editSendBlocked?: boolean;
 	editRecoveryLabel?: string;
 	editBusy?: boolean;
+	editStopsTurn?: boolean;
 	editError?: string;
 	branchPoint?: ConversationBranchPoint;
 	onActivateBranch?: (branchId: string) => Promise<unknown> | void;
@@ -2167,6 +2170,7 @@ export function HumanMessage({
 					recoveryLabel={editRecoveryLabel}
 					sendBlocked={editSendBlocked}
 					busy={editBusy}
+					stopsTurn={editStopsTurn}
 					error={editError}
 					onDraftChange={onEditDraftChange}
 					onCancel={() => onEditCancel?.()}
