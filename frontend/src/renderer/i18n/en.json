@@ -86,7 +86,7 @@
 	"dictation.unavailable": "Unavailable",
 	"dictation.cancel": "Cancel",
 	"dictation.language": "Language",
-	"dictation.languageDescription": "Same as the app leaves recognition automatic. Any other choice forces the recognizer to that language.",
+	"dictation.languageDescription": "Same as the app leaves recognition automatic, except that TinyASR uses the first language in its name. Any other choice forces the recognizer to that language. A language the model does not support works like Same as the app.",
 	"dictation.systemLanguage": "Same as the app",
 	"dictation.mobileEngine": "Mobile",
 	"dictation.mobileEngineDescription": "Shares this language setting and uses the phone's system speech recognizer.",

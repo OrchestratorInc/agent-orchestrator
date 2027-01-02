@@ -266,6 +266,7 @@ export function extraResourcesForPlatform(platform: NodeJS.Platform): string[] {
 		"browser-extension",
 		"agent-browser",
 		"resources/acp-runtime",
+		"tinyasr",
 		...(platform === "darwin" ? ["update-helper", "wake-helper", "dictation-helper", "cloudflared", "assets/mac/en.lproj"] : []),
 		// macOS 26+ app icon (CFBundleIconName below), precompiled
 		// from assets/brand/AO.icon by scripts/generate-brand-assets.swift.

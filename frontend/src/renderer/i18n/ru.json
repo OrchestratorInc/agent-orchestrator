@@ -8637,7 +8637,7 @@
 	"settings.orchestratorModeHint": "Экспериментально. Показывает каждый проект как оркестратор. Вернуться к V1 можно в любой момент — ничего не потеряется.",
 	"settings.orchestratorModeSaveFailed": "Не удалось переключить режим Orchestrator. Попробуйте ещё раз.",
 	"dictation.language": "Language",
-	"dictation.languageDescription": "Вариант по умолчанию оставляет распознавание автоматическим. Любой другой вариант принудительно задаёт распознавателю этот язык.",
+	"dictation.languageDescription": "Вариант по умолчанию оставляет распознавание автоматическим, а TinyASR использует первый язык из своего названия. Любой другой вариант принудительно задаёт распознавателю этот язык. Язык, который модель не поддерживает, действует как вариант по умолчанию.",
 	"dictation.systemLanguage": "Как в приложении",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",

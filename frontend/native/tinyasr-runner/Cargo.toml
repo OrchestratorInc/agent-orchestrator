@@ -1,0 +1,17 @@
+[package]
+name = "ao-tinyasr"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+tinyasr = { path = "upstream" }
+serde_json = "1"
+base64 = "0.22"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -8373,7 +8373,7 @@
 	"settings.orchestratorModeHint": "Experimental. Muestra cada proyecto como un orquestador. Puedes volver a V1 en cualquier momento; no se pierde nada.",
 	"settings.orchestratorModeSaveFailed": "No se pudo cambiar el modo de Orchestrator. Inténtalo de nuevo.",
 	"dictation.language": "Language",
-	"dictation.languageDescription": "La opción predeterminada deja el reconocimiento automático. Cualquier otra opción obliga al reconocedor a usar ese idioma.",
+	"dictation.languageDescription": "La opción predeterminada deja el reconocimiento automático, salvo en TinyASR, que usa el primer idioma de su nombre. Cualquier otra opción obliga al reconocedor a usar ese idioma. Un idioma que el modelo no admite funciona como la opción predeterminada.",
 	"dictation.systemLanguage": "Igual que la app",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",

@@ -110,3 +110,4 @@ pnpm-lock.yaml
 
 /frontend/wake-helper/
 /frontend/dictation-helper/
+/frontend/tinyasr/

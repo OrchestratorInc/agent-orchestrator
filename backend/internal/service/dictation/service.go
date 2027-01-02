@@ -51,7 +51,7 @@ type Model struct {
 	Languages         []string `json:"languages,omitempty"`
 	License           string   `json:"license,omitempty"`
 	// LanguageControl is true when the engine can be forced to one language.
-	// Phonon recognizes its languages on its own; GGUF models take a decoder language.
+	// Phonon recognizes its languages on its own; GGUF models take a decoder language and TinyASR needs one.
 	LanguageControl bool `json:"languageControl"`
 }
 
@@ -96,6 +96,7 @@ type modelSpec struct {
 	id, name, repo, directory                          string
 	bytes                                              int64
 	revision, filename, checksum, description, license string
+	pack                                               string
 	languages                                          []string
 }
 
@@ -120,7 +121,7 @@ func loadModels() []modelSpec {
 	for _, m := range catalog.Models {
 		result = append(result, modelSpec{id: m.ID, name: m.Name, bytes: m.Size, revision: m.Revision, filename: m.Filename, checksum: m.SHA256, description: m.Description, license: m.License, languages: m.Languages})
 	}
-	return result
+	return append(result, tinyASRModels()...)
 }
 
 func (m modelSpec) gguf() bool { return m.filename != "" }
@@ -222,6 +223,9 @@ func (s *Service) modelPath(m modelSpec) string {
 	if m.gguf() {
 		return filepath.Join(s.root, "models", "gguf", strings.ReplaceAll(m.id, "/", "--"), m.filename)
 	}
+	if m.tinyasr() {
+		return filepath.Join(s.root, "models", "tinyasr", m.pack, "model.tzf")
+	}
 	return filepath.Join(s.root, "models", "speech", m.repo, m.directory)
 }
 func (s *Service) python() string {
@@ -234,12 +238,15 @@ func (s *Service) downloaded(m modelSpec) bool {
 	if !fileExists(s.marker(m)) {
 		return false
 	}
-	if m.gguf() {
+	if m.gguf() || m.tinyasr() {
 		return fileExists(s.modelPath(m))
 	}
 	return fileExists(filepath.Join(s.modelPath(m), "config.json")) && fileExists(filepath.Join(s.modelPath(m), "packed_manifest.json"))
 }
 func (s *Service) installed(m modelSpec) bool {
+	if m.tinyasr() {
+		return s.downloaded(m) && fileExists(s.tinyASRVADPath()) && tinyASRRunner() != ""
+	}
 	py := s.python()
 	lock, _ := fermionLockFor(s.host)
 	if m.gguf() {
@@ -271,7 +278,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	for _, m := range models {
 		available, reason := modelAvailability(m, s.host)
-		result.Models = append(result.Models, Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license, LanguageControl: m.gguf()})
+		result.Models = append(result.Models, Model{ID: m.id, Name: m.name, DownloadBytes: m.bytes, Installed: s.installed(m), Available: available, UnavailableReason: reason, Description: m.description, Languages: m.languages, License: m.license, LanguageControl: m.languageControl()})
 	}
 	return result, nil
 }
@@ -449,7 +456,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	var delErr error
 	if err := os.RemoveAll(modelDir); err != nil {
 		delErr = err
-	} else if !m.gguf() {
+	} else if !m.gguf() && !m.tinyasr() {
 		if err := os.RemoveAll(hubDir); err != nil {
 			delErr = err
 		}
@@ -547,6 +554,9 @@ func (s *Service) ensureWorker(m modelSpec) error {
 		python, script = s.ggufPython(), ggufWorkerScript
 	}
 	cmd := process.CommandContext(workerCtx, python, "-u", "-c", script, s.modelPath(m), s.vadPath())
+	if m.tinyasr() {
+		cmd = process.CommandContext(workerCtx, tinyASRRunner(), s.modelPath(m), s.tinyASRVADPath())
+	}
 	process.ConfigureTreeCancellation(cmd)
 	cmd.Env = s.env(true)
 	stderr := &tailBuffer{max: 4096}
@@ -619,7 +629,7 @@ func languageSupported(m modelSpec, language string) error {
 	if language == "" {
 		return nil
 	}
-	if !m.gguf() {
+	if !m.languageControl() {
 		return InvalidError("Phonon recognizes its languages automatically and cannot be forced to one: leave the language automatic, or choose a Whisper or Parakeet model")
 	}
 	if len(m.languages) > 0 && !slices.Contains(m.languages, language) {
@@ -645,7 +655,7 @@ func (s *Service) resolveOpenLanguage(m modelSpec, language string, explicit boo
 		language = normalizeLanguage(language)
 		return language, languageSupported(m, language)
 	}
-	if s.language == "" || !m.gguf() {
+	if s.language == "" || !m.languageControl() {
 		return "", nil
 	}
 	base := normalizeLanguage(s.language)

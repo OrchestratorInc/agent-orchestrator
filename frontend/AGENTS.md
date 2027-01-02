@@ -14,7 +14,7 @@ Electron and React 19 app. The repo-wide rules in [../AGENTS.md](../AGENTS.md) a
 | Code used by both main and renderer | `src/shared/` |
 | Generated daemon API types | `src/api/schema.ts` (run `npm run api` from the repo root) |
 | Playwright tests | `e2e/` |
-| macOS helpers | `native/` |
+| macOS helpers, TinyASR speech engine | `native/` |
 | Public manual | `src/docs/`, a separate npm package |
 | Release and update docs | `docs/` |
 

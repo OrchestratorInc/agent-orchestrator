@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../../lib/api-client";
 import { dictationClient, nativeDictationAvailable } from "../../lib/dictation-client";
-import { cancelDictationInstall, publishDictationStatus, useDictationInstall } from "../../lib/dictation-install";
+import { acknowledgeDictationChoice, cancelDictationInstall, publishDictationStatus, useDictationInstall } from "../../lib/dictation-install";
 import {
 	dictationLanguagePreference,
 	dictationMicrophoneId,
@@ -114,6 +114,7 @@ export function DictationSection({ titleHidden }: { titleHidden?: boolean }) {
 				if (response.error || !response.data) throw new AoError("DICTATION_UPDATE_FAILED", response.error?.message ?? t("dictation.updateFailed"));
 				data = response.data;
 				publishDictationStatus(data);
+				if (action === "select") acknowledgeDictationChoice();
 			}
 			cache.setQueryData(["dictation"], data);
 		} catch (error) {

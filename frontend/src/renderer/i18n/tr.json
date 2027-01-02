@@ -8081,7 +8081,7 @@
 	"settings.orchestratorModeHint": "Deneysel. Her projeyi bir orkestratör olarak gösterir. İstediğiniz zaman V1'e dönebilirsiniz; hiçbir şey kaybolmaz.",
 	"settings.orchestratorModeSaveFailed": "Orchestrator modu değiştirilemedi. Tekrar deneyin.",
 	"dictation.language": "Language",
-	"dictation.languageDescription": "Varsayılan seçenek tanımayı otomatik bırakır. Başka bir seçim tanıyıcıyı o dile zorlar.",
+	"dictation.languageDescription": "Varsayılan seçenek tanımayı otomatik bırakır; yalnızca TinyASR, adındaki ilk dili kullanır. Başka bir seçim tanıyıcıyı o dile zorlar. Modelin desteklemediği bir dil, varsayılan seçenek gibi çalışır.",
 	"dictation.systemLanguage": "Uygulamayla aynı",
 	"dictation.mode": "Dictation mode",
 	"dictation.modeDescription": "How the microphone starts and stops.",

@@ -112,13 +112,13 @@ func fermionLockFor(env hostEnv) (lock pythonLock, cpuTorch bool) {
 // minimums (GGUF needs glibc 2.27 or macOS 11, Phonon 2.28 or 12), so it follows
 // the least demanding one that is actually available.
 func platformSupport(env hostEnv) (supported bool, reason string) {
-	if _, ok := uvAssetFor(env.goos, env.goarch); !ok {
-		return false, "Local speech models are not supported on this platform"
-	}
 	for _, m := range models {
 		if available, _ := modelAvailability(m, env); available {
 			return true, ""
 		}
+	}
+	if _, ok := uvAssetFor(env.goos, env.goarch); !ok {
+		return false, "Local speech models are not supported on this platform"
 	}
 	switch env.goos {
 	case "linux":
@@ -146,6 +146,12 @@ func computeFor(env hostEnv) string {
 }
 
 func modelAvailability(m modelSpec, env hostEnv) (available bool, reason string) {
+	if m.tinyasr() {
+		if tinyASRRunner() == "" {
+			return false, "This build does not include the TinyASR engine"
+		}
+		return true, ""
+	}
 	if _, supported := uvAssetFor(env.goos, env.goarch); !supported {
 		return false, "Local speech models are not supported on this platform"
 	}
