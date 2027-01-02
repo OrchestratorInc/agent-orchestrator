@@ -1,7 +1,8 @@
-import { type ComponentProps, type CSSProperties, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type CSSProperties, type Dispatch, type ReactNode, type RefObject, type SetStateAction, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { agentAccountProviderFor } from "../../hooks/useAgentAccounts";
+import { useBrowserActivityReveal } from "../../hooks/useBrowserActivityReveal";
 import { useBrowserView } from "../../hooks/useBrowserView";
 import { CLOUD_ACCOUNT_SWITCH_HARNESSES } from "../../hooks/useCloudAgentAccounts";
 import { useCloudCp } from "../../hooks/useCloudCp";
@@ -14,7 +15,7 @@ import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { scrollParent } from "../../lib/scroll-parent";
 import { requestSessionSearchReveal } from "../../lib/session-search-reveal";
 import { type SideChatTabs, useSideChatsAvailable, useSideChatTab } from "../../lib/side-chats";
-import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, useUiStore } from "../../stores/ui-store";
+import { inspectorIsOpen, isBrowserInspectorView, type InspectorView, shownInspectorView, useUiStore } from "../../stores/ui-store";
 import { sessionDeliverables, sessionIsActive, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { useBrowserAnnotationQueue } from "../BrowserPanel";
 import { useFullscreenArtifact, type ArtifactOpenRequest } from "../SessionArtifactsView";
@@ -28,6 +29,7 @@ import {
 	SessionQuickDetailsPanel,
 	SessionQuickDetailsTrigger,
 } from "../SessionQuickDetails";
+import { ComposerBrowserControl } from "../chat/ComposerBrowserControl";
 import { isUnfinished, type SubagentEntry } from "../chat/subagent-team";
 import { SessionTabChat } from "../SessionTabChat";
 import { BotMascot } from "./BotMascot";
@@ -40,6 +42,12 @@ import { opensInPanel, sessionTabView, type SessionOpenOptions } from "../../lib
 const NO_SESSIONS: WorkspaceSession[] = [];
 const NO_SUBAGENTS: SubagentEntry[] = [];
 const NO_NEEDS: NeedsYouItem[] = [];
+
+type BotBrowserControlState = {
+	uiKey: string;
+	viewId: string;
+	personControl?: { holdId: string };
+};
 
 /**
  * A bot's page uses the inspector on the bot's home session
@@ -69,7 +77,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	// The chat reports whether it has subagents to list, as a session's chat does.
 	const subagentsAvailable = useUiStore((state) => (enabled ? Boolean(state.inspectorSessions[uiKey]?.subagentsAvailable) : false));
-	const sessionsPending = useBotOps().sessions.isLoading;
+	const sessionsPending = useBotOps().sessions.data === undefined;
 	const botSessions = useBotOps().sessions.data ?? NO_SESSIONS;
 	const prSessions = useBotOps().prSessions ?? botSessions;
 	const routines = useBotOps().routines;
@@ -83,10 +91,19 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		void navigate(sessionNavigateTarget(cloudSession?.workspaceId, sessionId, sessionHost ?? LOCAL_HOST));
 	}, [botSessions, navigate, sessionHost]);
 
-	// The page opens and closes the rail; the store hears it, so the inspector agrees.
+	const panelOpenChange = useRef(onPanelOpenChange);
+	panelOpenChange.current = onPanelOpenChange;
+	// The page opens and closes the rail; the store hears it. On the way in, a rail left open opens the page's.
+	const enteredKey = useRef<string>(undefined);
 	useLayoutEffect(() => {
-		if (enabled) useUiStore.getState().setInspectorOpen(uiKey, panelOpen);
+		if (!enabled) return;
+		const entering = enteredKey.current !== uiKey;
+		enteredKey.current = uiKey;
+		const store = useUiStore.getState();
+		if (entering && !panelOpen && inspectorIsOpen(store.inspectorSessions, uiKey)) panelOpenChange.current(true);
+		else store.setInspectorOpen(uiKey, panelOpen);
 	}, [enabled, uiKey, panelOpen]);
+	useLayoutEffect(() => () => { enteredKey.current = undefined; }, []);
 	// The inspector's own opens and closes reach the page. Only a change in the
 	// store counts, so the page's own change, which the store follows a render
 	// later, is not undone; a home session read late, or a new one, starts afresh.
@@ -112,17 +129,40 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		return () => observer.disconnect();
 	}, [enabled, splitRef]);
 
-	// The rail's Browser opens the chat's links; the rail holds it, so the chat reaches it through here.
+	// The rail's Browser opens the chat's links and reports live takeover holds;
+	// the rail holds the view, so the chat reaches it through here.
 	const browserLink = useRef<((uri: string) => Promise<void>) | undefined>(undefined);
 	const openLinkInBrowser = useCallback(async (uri: string) => { await browserLink.current?.(uri); }, []);
 	const setBrowserLink = useCallback((open: ((uri: string) => Promise<void>) | undefined) => { browserLink.current = open; }, []);
-	// Stable, so the chat's Subagents hookup is not rebuilt on every render.
-	const panelOpenChange = useRef(onPanelOpenChange);
-	panelOpenChange.current = onPanelOpenChange;
+	const [browserControl, setBrowserControl] = useState<BotBrowserControlState>({ uiKey: "", viewId: "" });
+	// Stable, so the chat's Subagents and Browser hookups are not rebuilt on every render.
+	const panelOpenRef = useRef(panelOpen);
+	panelOpenRef.current = panelOpen;
 	const openView = useCallback((next: InspectorView) => {
 		useUiStore.getState().setInspectorView(uiKey, next);
 		panelOpenChange.current(true);
 	}, [uiKey]);
+	const revealBrowser = useCallback(() => {
+		const ui = useUiStore.getState();
+		ui.setBrowserContentRevealed(uiKey, true);
+		ui.setBrowserUnseen(uiKey, false);
+		if (panelOpenRef.current && isBrowserInspectorView(shownInspectorView(ui.inspectorSessions, uiKey))) return;
+		openView("browser");
+	}, [openView, uiKey]);
+	// A cloud or remote-host session's browser is not this app's panel to hand over.
+	const homeActive = home ? sessionIsActive(home) : false;
+	const isCloudHome = Boolean(home?.cloud);
+	const browserHandoff = useMemo(
+		() =>
+			homeActive && !hostId && !isCloudHome && browserControl.uiKey === uiKey ? (
+				<ComposerBrowserControl
+					viewId={browserControl.viewId}
+					personControl={browserControl.personControl}
+					onReveal={revealBrowser}
+				/>
+			) : null,
+		[browserControl.personControl, browserControl.uiKey, browserControl.viewId, homeActive, hostId, isCloudHome, revealBrowser, uiKey],
+	);
 	const [revealingFollowUps, setRevealingFollowUps] = useState(false);
 	const revealFollowUps = useCallback(() => {
 		openView("summary");
@@ -167,7 +207,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	const subagentsInTabs = bot.orchestrator === true && home !== undefined && !home.cloud;
 	const [subagents, setSubagents] = useState<SubagentEntry[]>();
 	const openSubagent = useCallback((id: string) => openView(subagentTabView(id)), [openView]);
-	const openSubagentId = useUiStore((state) => (enabled ? subagentTabId(state.inspectorSessions[uiKey]?.view) : undefined));
+	const openSubagentId = useUiStore((state) => (enabled ? subagentTabId(shownInspectorView(state.inspectorSessions, uiKey)) : undefined));
 	const chatSubagentTabs = useMemo(
 		() => (subagentsInTabs ? { openId: openSubagentId, open: openSubagent, onChange: setSubagents } : undefined),
 		[openSubagent, openSubagentId, subagentsInTabs],
@@ -179,7 +219,7 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 	}, [openView, uiKey]);
 	const toggleFiles = useCallback(() => {
 		const current = useUiStore.getState().inspectorSessions[uiKey];
-		if (panelOpen && current?.view === "files" && (current.filesChangedOnly ?? true)) panelOpenChange.current(false);
+		if (panelOpen && (current?.fallbackView ?? current?.view) === "files" && (current?.filesChangedOnly ?? true)) panelOpenChange.current(false);
 		else openFiles();
 	}, [openFiles, panelOpen, uiKey]);
 	// The chat draws its Subagents list and side chats into their tabs' boxes once the tabs are open.
@@ -233,8 +273,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 			"data-quick-details-shown": quickDetailsShown ? "" : undefined,
 			style: { "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties,
 		},
-		// For the chat: its subagents, side chats and changed files open in the rail's tabs.
-		chat: { connectorsContainer: quickDetailsShown || quickDetailsCardVisible ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, subagentTabs: chatSubagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles: openFiles, onOpenArtifact: openArtifact, onOpenLinkInBrowser: openLinkInBrowser },
+		// For the chat: its subagents, side chats, browser handoff and changed files open in the rail's tabs.
+		chat: { browserHandoff, connectorsContainer: quickDetailsShown || quickDetailsCardVisible ? connectorsContainer : null, subagentContainer, onRevealSubagents: revealSubagents, subagentTabs: chatSubagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles: openFiles, onOpenArtifact: openArtifact, onOpenLinkInBrowser: openLinkInBrowser },
 		quickDetails: (
 			<SessionQuickDetailsFloatingPanel
 				embedded
@@ -277,7 +317,8 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 					return request?.key === key && request.feedback ? { ...current, [uiKey]: { ...request, feedback: undefined } } : current;
 				})}
 				onOpenArtifact={openArtifact}
-				onOpenView={openView}
+				onRevealBrowser={revealBrowser}
+				onBrowserControl={setBrowserControl}
 				onBrowserLink={setBrowserLink}
 				prSessions={prSessions}
 				sessionTabs={sessionTabs}
@@ -301,9 +342,10 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 /**
  * The inspector on the bot's home session. Its Browser is that session's own
  * view, the one its session page shows, so what the bot opens with
- * `ao preview` is there; a new preview opens the tab, as on the session page.
+ * `ao preview`, `ao browser`, or `browser_run` reveals or badges the tab and
+ * surfaces takeover handoff controls above the composer, as on the session page.
  */
-function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, sideChatTabs, sideChatView, subagentsView, artifactRequest, onArtifactRequestConsumed, onOpenArtifact, onOpenView, onBrowserLink, prSessions, sessionTabs, subagentTabs }: {
+function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, sideChatTabs, sideChatView, subagentsView, artifactRequest, onArtifactRequestConsumed, onOpenArtifact, onRevealBrowser, onBrowserControl, onBrowserLink, prSessions, sessionTabs, subagentTabs }: {
 	home: WorkspaceSession;
 	hostId?: string;
 	panelOpen: boolean;
@@ -315,7 +357,8 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 	artifactRequest: ArtifactOpenRequest | null;
 	onArtifactRequestConsumed: (key: number) => void;
 	onOpenArtifact: (target: { feedback?: boolean; path: string }) => void;
-	onOpenView: (view: InspectorView) => void;
+	onRevealBrowser: () => void;
+	onBrowserControl: Dispatch<SetStateAction<BotBrowserControlState>>;
 	onBrowserLink: (open: ((uri: string) => Promise<void>) | undefined) => void;
 	prSessions: readonly WorkspaceSession[];
 	sessionTabs: ComponentProps<typeof SessionInspector>["sessionTabs"];
@@ -323,19 +366,21 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 }) {
 	const uiKey = sessionUiKey(home.id, hostId ?? home.hostId);
 	const view = useUiStore((state) => state.inspectorSessions[uiKey]?.view) ?? "summary";
+	const shownView = useUiStore((state) => shownInspectorView(state.inspectorSessions, uiKey));
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const previewUrl = home.previewUrl?.trim() || undefined;
 	const previewUnavailable = sessionPreviewUnavailable(home, hostId);
 	const cloudCp = useCloudCp();
+	const active = sessionIsActive(home);
 	const browserView = useBrowserView({
 		sessionId: uiKey,
 		origin: hostId ? { hostId, sessionId: home.id, proxyBase: remoteBase ?? "" } : undefined,
 		cloudAgentBrowser: home.cloud && cloudCp.ready ? { baseUrl: cloudCp.baseUrl, orgId: home.cloud.orgId, sessionId: home.id } : undefined,
 		isCloudSession: Boolean(home.cloud),
-		active: panelOpen && isBrowserInspectorView(view),
+		active: panelOpen && isBrowserInspectorView(shownView),
 		poppedOut: false,
 		previewUnavailable,
-		sessionEnded: !sessionIsActive(home),
+		sessionEnded: !active,
 		previewUrl,
 		previewRevision: home.previewRevision,
 	});
@@ -344,6 +389,37 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 		onBrowserLink(openBrowserLink);
 		return () => onBrowserLink(undefined);
 	}, [onBrowserLink, openBrowserLink]);
+	const personHoldId = browserView.agentBrowserActivity?.personControl?.holdId;
+	useEffect(() => {
+		onBrowserControl((current) => {
+			if (current.uiKey === uiKey && current.viewId === browserView.viewId && current.personControl?.holdId === personHoldId) {
+				return current;
+			}
+			return {
+				uiKey,
+				viewId: browserView.viewId,
+				personControl: personHoldId ? { holdId: personHoldId } : undefined,
+			};
+		});
+	}, [browserView.viewId, onBrowserControl, personHoldId, uiKey]);
+	useEffect(() => () => onBrowserControl((current) => (current.uiKey === uiKey ? { uiKey: "", viewId: "" } : current)), [onBrowserControl, uiKey]);
+	const browserVisible = panelOpen && isBrowserInspectorView(shownView);
+	const isBrowserVisible = useCallback(() => {
+		const { inspectorSessions } = useUiStore.getState();
+		return panelOpen && inspectorIsOpen(inspectorSessions, uiKey) && isBrowserInspectorView(shownInspectorView(inspectorSessions, uiKey));
+	}, [panelOpen, uiKey]);
+	useBrowserActivityReveal({
+		enabled: active,
+		clearUnseenOnVisible: true,
+		uiSessionId: uiKey,
+		viewId: browserView.viewId,
+		agentBrowserActive: browserView.agentBrowserActive,
+		agentBrowserActivity: browserView.agentBrowserActivity,
+		lastUserMessageAt: home.lastUserMessageAt,
+		browserVisible,
+		isBrowserVisible,
+		onReveal: onRevealBrowser,
+	});
 	const browserAnnotationQueue = useBrowserAnnotationQueue({
 		sessionId: home.id,
 		hostId,
@@ -357,8 +433,8 @@ function BotInspectorRail({ home, hostId, panelOpen, settledClosed, summaryTab, 
 		const was = previewBaseline.current;
 		previewBaseline.current = { key: uiKey, preview: previewKey };
 		if (was.key !== uiKey || was.preview === previewKey) return;
-		if (previewKey && !previewUnavailable) onOpenView("browser");
-	}, [onOpenView, previewKey, previewUnavailable, uiKey]);
+		if (previewKey && !previewUnavailable && active) onRevealBrowser();
+	}, [active, onRevealBrowser, previewKey, previewUnavailable, uiKey]);
 	return (
 		<SessionInspector
 			orchestrator

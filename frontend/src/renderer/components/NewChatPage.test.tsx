@@ -113,9 +113,9 @@ vi.mock("./TaskComposer", () => ({
 }));
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
-	useWorkspaceQuery: () => ({ data: h.workspaces }),
+	useWorkspaceQuery: () => ({ data: h.workspaces, cloudSources: { own: "ready", shared: "ready" } }),
 	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
-	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces }),
+	useRemoteWorkspaces: () => ({ data: h.remoteWorkspaces, pendingHostIds: [], failedHostIds: [], loadedSessionHostIds: h.remoteWorkspaces.flatMap((workspace: { hostId?: string }) => workspace.hostId ?? []) }),
 	useRemoteHostWorkspacesQuery: (_hostId: string, options: { enabled?: boolean }) => {
 		h.remoteHostWorkspaceQuery(options);
 		return { data: h.remoteWorkspaces };

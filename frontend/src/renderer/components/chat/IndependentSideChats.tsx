@@ -2203,7 +2203,7 @@ export function useIndependentSideChats(
 			setFocusKey(0);
 		};
 		const render: SideChatTabs["items"][number]["render"] = (active, onSelect, navigate) => {
-			const tabClass = inlineTabs ? "browser-panel__tab" : "flex h-full w-shell-tab-min";
+			const tabClass = inlineTabs ? "browser-panel__tab" : "flex h-full [&>[data-terminal-tab-frame]]:max-w-shell-tab-min";
 			const frame = (
 				<TerminalTabFrame
 					action={

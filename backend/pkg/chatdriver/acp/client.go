@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/google/uuid"
@@ -168,7 +169,7 @@ func (c *conversation) RequestPermission(
 	}
 	selected, err := c.requestApproval(ctx, stableACPRequestID(params.Meta), ClientApprovalRequest{
 		Summary: summary, ActivityKind: activityKindFromTool(pointerValue(params.ToolCall.Kind)),
-		Detail:    approvalToolDetail(params.ToolCall, activityKindFromTool(pointerValue(params.ToolCall.Kind))),
+		Detail:    approvalToolDetail(params.ToolCall, activityKindFromTool(pointerValue(params.ToolCall.Kind)), approvalReason(params.Meta)),
 		Decisions: decisions,
 	})
 	if err != nil || selected == "" {
@@ -543,7 +544,7 @@ func (c *conversation) requestApproval(
 	}
 }
 
-func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.ActivityKind) []byte {
+func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.ActivityKind, reason string) []byte {
 	detail := map[string]any{
 		"protocol": "acp", "toolKind": pointerValue(tool.Kind),
 		"subjectKind": string(activityKind),
@@ -554,11 +555,33 @@ func approvalToolDetail(tool acpsdk.ToolCallUpdate, activityKind domain.Activity
 	if claude := nestedMap(tool.Meta, "claudeCode"); claude != nil {
 		copyDetail(detail, claude, "toolName", "providerToolName")
 	}
+	if reason != "" {
+		detail["reason"] = reason
+	}
 	encoded, err := json.Marshal(detail)
 	if err != nil {
 		return nil
 	}
 	return encoded
+}
+
+const maxApprovalReasonRunes = 500
+
+// approvalReason reduces the untrusted reason claude-agent-acp sends to one bounded plain line.
+func approvalReason(meta map[string]any) string {
+	permission := nestedMap(nestedMap(nestedMap(meta, "jetbrains"), "air"), "permission")
+	description, _ := permission["description"].(string)
+	line := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if !unicode.IsSpace(r) && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
+			return -1
+		}
+		return r
+	}, description)), " ")
+	line = strings.TrimSpace(strings.TrimPrefix(line, "Reason:"))
+	if runes := []rune(line); len(runes) > maxApprovalReasonRunes {
+		return string(runes[:maxApprovalReasonRunes-1]) + "…"
+	}
+	return line
 }
 
 // UnstableCreateElicitation bridges ACP's structured input request into AO's
@@ -2121,6 +2144,13 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 	// re-sends in full on every update.
 	output, outputCut := commanddetail.TailChars(output, commanddetail.MaxOutputChars)
 	var content any = contentWithoutImageData(tool.content)
+	wsQuery, wsURLs := webSearchActionDetail(tool.kind, tool.rawOutput)
+	if len(tool.content) == 0 && len(wsURLs) > 0 {
+		content = []map[string]any{{
+			"type":    "content",
+			"content": map[string]any{"type": "text", "text": strings.Join(wsURLs, "\n")},
+		}}
+	}
 	if activityKind != domain.ActivityKindMCPTool {
 		// Only an MCP-style row renders its content, and for a read or a fetch that
 		// is all the timeline shows of the result. Other rows render other fields (a
@@ -2131,6 +2161,9 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 	detailMap := map[string]any{
 		"protocol": "acp", "toolKind": tool.kind, "locations": tool.locations,
 		"input": cappedPayload(tool.rawInput), "output": output, "content": content,
+	}
+	if wsQuery != "" {
+		detailMap["query"] = wsQuery
 	}
 	if outputCut {
 		detailMap["outputTruncated"] = true
@@ -2146,7 +2179,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 		if len(tool.locations) == 0 {
 			delete(detailMap, "locations")
 		}
-		if len(tool.content) == 0 {
+		if len(tool.content) == 0 && len(wsURLs) == 0 {
 			delete(detailMap, "content")
 		}
 	}
@@ -2436,6 +2469,100 @@ func toolOutputText(raw any) string {
 		return ""
 	}
 	return string(encoded)
+}
+
+const maxWebSearchURLs = 20
+const maxWebSearchQueryBytes = 1024
+const maxWebSearchURLBytes = 2048
+
+// webSearchActionDetail extracts the search query and bounded deduplicated
+// source URLs from an ACP tool's rawOutput.action object (used by Grok web search).
+func webSearchActionDetail(toolKind acpsdk.ToolKind, raw any) (string, []string) {
+	if toolKind != acpsdk.ToolKindFetch && toolKind != acpsdk.ToolKindSearch {
+		return "", nil
+	}
+	rawMap, ok := raw.(map[string]any)
+	if !ok {
+		return "", nil
+	}
+	action := nestedMap(rawMap, "action")
+	if action == nil {
+		return "", nil
+	}
+	kind, ok := action["type"].(string)
+	if !ok {
+		return "", nil
+	}
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "search", "web_search", "websearch":
+	default:
+		return "", nil
+	}
+	var query string
+	if q, ok := action["query"].(string); ok {
+		query = cappedWebSearchQuery(q)
+	}
+	if query == "" {
+		if queries, ok := action["queries"].([]any); ok {
+			for _, item := range queries {
+				if q, ok := item.(string); ok && strings.TrimSpace(q) != "" {
+					query = cappedWebSearchQuery(q)
+					break
+				}
+			}
+		}
+	}
+	seen := make(map[string]struct{})
+	var urls []string
+	addURL := func(rawURL string) {
+		u := strings.TrimSpace(rawURL)
+		if u == "" || len(urls) >= maxWebSearchURLs || len(u) > maxWebSearchURLBytes {
+			return
+		}
+		lower := strings.ToLower(u)
+		var dedupeKey string
+		switch {
+		case strings.HasPrefix(lower, "http://"):
+			dedupeKey = "http://" + u[len("http://"):]
+		case strings.HasPrefix(lower, "https://"):
+			dedupeKey = "https://" + u[len("https://"):]
+		default:
+			return
+		}
+		if _, dup := seen[dedupeKey]; dup {
+			return
+		}
+		seen[dedupeKey] = struct{}{}
+		urls = append(urls, u)
+	}
+	for _, listKey := range []string{"sources", "results", "urls"} {
+		items, ok := action[listKey].([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range items {
+			switch v := item.(type) {
+			case string:
+				addURL(v)
+			case map[string]any:
+				if u, ok := v["url"].(string); ok {
+					addURL(u)
+				}
+			}
+		}
+	}
+	if u, ok := action["url"].(string); ok {
+		addURL(u)
+	}
+	return query, urls
+}
+
+func cappedWebSearchQuery(query string) string {
+	query = strings.TrimSpace(query)
+	if len(query) <= maxWebSearchQueryBytes {
+		return query
+	}
+	return commanddetail.Head(query, maxWebSearchQueryBytes-3) + "..."
 }
 
 // rawCommandFromInput extracts the verbatim shell command from a tool's

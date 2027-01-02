@@ -31,6 +31,7 @@ import {
 	goToCommands,
 	findSubmenuEntries,
 	menuEntryCommands,
+	projectBotOf,
 	type PaletteMenuView,
 	displayGroups,
 	filterCommands,
@@ -69,6 +70,8 @@ import { runAppMenuAction } from "../hooks/useAppMenuCommand";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
+import { BotMascot } from "./bots/BotMascot";
+import { projectBotTarget } from "./projectbots/ProjectBotsSidebar";
 import { useStayAwake } from "../hooks/useStayAwake";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
 import { RoundedInterfaceIcon } from "./SessionInterfaceSwitch";
@@ -117,10 +120,12 @@ import {
 } from "../types/workspace";
 import { useUiStore } from "../stores/ui-store";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useShownRemoteWorkspaces } from "../hooks/useSidebarLists";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { requestOpenShareLink } from "./OpenShareLinkDialog";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CommandDialog, CommandEmpty, CommandFooter, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "./ui/command";
@@ -291,7 +296,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const cloudReady = cloud.ready;
 	const restoreSessionById = useRestoreSession();
 	const params = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
-	const { cloneProject, createProject, daemonStatus, initializeProjectRepository, removeProject } = useShell();
+	const { cloneProject, createProject, daemonStatus, initializeProjectRepository, remoteHosts, removeProject } = useShell();
 	const toggleThemePreference = useUiStore((s) => s.toggleThemePreference);
 	const showGlobalToast = useUiStore((s) => s.showGlobalToast);
 	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
@@ -306,6 +311,14 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	// shortcut. While closed, commands are invisible, so retain the cached
 	// snapshot without subscribing this hidden surface to streamed updates.
 	const workspaces = useWorkspaceQuery({ subscribed: isOpen }).data ?? NO_WORKSPACES;
+	const remoteWorkspaces = useShownRemoteWorkspaces();
+	const hostLabels = useMemo(() => new Map((remoteHosts ?? []).map((host) => [host.hostId, host.label])), [remoteHosts]);
+	const findProject = useCallback(
+		(projectId: string, hostId?: string) => hostId
+			? [...workspaces, ...remoteWorkspaces].find((workspace) => workspace.id === projectId && workspace.hostId === hostId)
+			: workspaces.find((workspace) => workspace.id === projectId),
+		[workspaces, remoteWorkspaces],
+	);
 
 	const [view, setView] = useState<PaletteView>({ mode: "root" });
 	const [query, setQuery] = useState("");
@@ -578,8 +591,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const reviewStatesForCommands = isOpen && reviewActionsReady ? reviewStatesSnapshot : EMPTY_REVIEW_STATES;
 
 	const unpolledUrls = useStableArray(useMemo(
-		() => (isOpen && view.mode === "root" ? unpolledPullRequestUrls(workspaces, debouncedQuery) : []),
-		[debouncedQuery, isOpen, view.mode, workspaces],
+		() => (isOpen && view.mode === "root" ? unpolledPullRequestUrls([...workspaces, ...remoteWorkspaces], debouncedQuery) : []),
+		[debouncedQuery, isOpen, remoteWorkspaces, view.mode, workspaces],
 	));
 	const pullRequestStates = useQueries({
 		queries: unpolledUrls.map((url) => pullRequestPreviewQueryOptions(url)),
@@ -649,6 +662,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		() => [
 			...buildCommands({
 				workspaces,
+				remoteWorkspaces,
+				hostLabels,
 				currentProjectId,
 				currentSessionId: params.sessionId,
 				currentHostId: params.hostId,
@@ -674,7 +689,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				: []),
 			{ id: "global-connect-mobile", group: "global" as const, title: t("settings.connectMobile"), icon: <Smartphone aria-hidden="true" />, keywords: ["phone", "pair", "ios", "android", "qr code"], searchOnly: true, action: { kind: "run" as const, run: () => useUiStore.getState().openGlobalSettings("mobile", { startPairing: true }) } },
 		],
-		[workspaces, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, pullRequestStates, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
+		[workspaces, remoteWorkspaces, hostLabels, currentProjectId, currentSession, params.hostId, params.sessionId, restartingProjectIds, reviewStatesForCommands, pullRequestStates, cloudReady, orchestrators, developerMode, diagnostics, notificationsEnabled, splitPanes, prefs, stayAwake.on, stayAwake.supported, t, i18n.resolvedLanguage],
 	);
 	const scoped = useMemo(
 		() => (view.mode === "session-actions" ? findSession(workspaces, view.sessionId) : undefined),
@@ -719,14 +734,14 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		return buildProjectActions(workspace, {
 			canPin,
 			isPinned: canPin && pinnedProjectIds.includes(workspace.id),
-			restarting: restartingProjectIds.has(workspace.id),
-			hasOrchestrator: Boolean(findProjectOrchestrator(workspaces, workspace.id)),
+			restarting: restartingProjectIds.has(sessionUiKey(workspace.id, workspace.hostId)),
+			hasOrchestrator: Boolean(findProjectOrchestrator(workspaces, workspace.id) || (!workspace.shared && projectBotOf(workspace, orchestrators))),
 			setPinned: (pinned) => useSidebarOrderStore.getState().setProjectPinned(workspace.id, pinned),
 			copyPath: () => copyToClipboard(workspace.path),
 			// Remote projects remove through their host, which the sidebar handles.
 			...(removeProject && !workspace.hostId ? { remove: () => setRemoveTarget(workspace) } : {}),
 		}, t);
-	}, [workspaces, pinnedProjectIds, restartingProjectIds, copyToClipboard, removeProject, t]);
+	}, [workspaces, orchestrators, pinnedProjectIds, restartingProjectIds, copyToClipboard, removeProject, t]);
 	const menuViewItems = useMemo((): CommandItemModel[] => {
 		switch (view.mode) {
 			case "menu-submenu":
@@ -750,13 +765,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				}];
 			}
 			case "project-actions": {
-				const workspace = workspaces.find((candidate) => candidate.id === view.projectId);
+				const workspace = findProject(view.projectId, view.hostId);
 				return workspace ? projectActionsFor(workspace) : [];
 			}
 			default:
 				return [];
 		}
-	}, [view, rootItems, menuSession, sessionMenuEntries, prefs, query, projectActionsFor, queryClient, t]);
+	}, [view, rootItems, menuSession, sessionMenuEntries, prefs, query, findProject, projectActionsFor, queryClient, t]);
 	// On the blank list: the open session's own menu under its name, and the
 	// project's remaining sidebar-menu actions beside the ones above.
 	const rootContextItems = useMemo((): CommandItemModel[] => {
@@ -858,9 +873,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [searchingArtifacts, query, rankedArtifacts, artifactHostLabels]);
 	const sessionSearchItems = useMemo(() => {
 		if (!sessionSearchSettled) return [];
-		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data]);
+		const items = buildSessionSearchCommands(sessionSearchHits, query.trim(), t, [...workspaces, ...remoteWorkspaceQuery.data], orchestrators);
 		return sessionRowsStale ? items.map((item) => ({ ...item, disabled: true })) : items;
-	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data]);
+	}, [sessionSearchHits, query, sessionSearchSettled, sessionRowsStale, t, workspaces, remoteWorkspaceQuery.data, orchestrators]);
 
 	const groups = useMemo(() => {
 		if (view.mode === "session-actions") {
@@ -1115,10 +1130,11 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 					void navigate({ to: target.to, params: target.params });
 					break;
 				case "/projects/$projectId":
+				case "/host/$hostId/project/$projectId":
 					void navigate({ to: target.to, params: target.params });
 					break;
 				case "/projects/$projectId/settings":
-					useUiStore.getState().openProjectSettings(target.params.projectId, { cloudOrgId: workspaces.find((workspace) => workspace.id === target.params.projectId)?.cloudOrgId });
+					useUiStore.getState().openProjectSettings(target.params.projectId, { hostId: target.hostId, cloudOrgId: target.hostId ? undefined : workspaces.find((workspace) => workspace.id === target.params.projectId)?.cloudOrgId });
 					break;
 				case "/projects/$projectId/sessions/$sessionId":
 				case "/host/$hostId/project/$projectId/session/$sessionId":
@@ -1171,7 +1187,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [t]);
 
 	const openOrchestrator = useCallback(
-		async (projectId: string, isCurrentRun: () => boolean) => {
+		async (projectId: string, isCurrentRun: () => boolean, hostId?: string) => {
+			const workspace = findProject(projectId, hostId);
+			if (workspace && projectBotOf(workspace, orchestrators)) {
+				void navigate(projectBotTarget(workspace));
+				closePalette();
+				return;
+			}
 			if (blockedByRestart(projectId)) return;
 			const orchestrator = findProjectOrchestrator(workspaces, projectId);
 			if (orchestrator) {
@@ -1179,7 +1201,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				closePalette();
 				return;
 			}
-			const workspace = workspaces.find((candidate) => candidate.id === projectId);
 			// Cloud projects carry no local orchestrator-agent config; spawn the
 			// orchestrator as a cloud session in its own sandbox instead of falling
 			// through to the project-settings page.
@@ -1209,7 +1230,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			// A palette reopened while the spawn ran stays open.
 			if (isCurrentRun()) closePalette();
 		},
-		[workspaces, navigateToTarget, queryClient, closePalette, blockedByRestart, sessionRoute],
+		[workspaces, findProject, orchestrators, navigate, navigateToTarget, queryClient, closePalette, blockedByRestart, sessionRoute],
 	);
 
 	const resumeSession = useCallback(
@@ -1236,11 +1257,11 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				// Actions that open another modal hand the backdrop over to it. A New
 				// task blocked by a restart keeps the palette open, so it has none.
 				const blockedTask = action.kind === "open-new-task" && (
-					useUiStore.getState().restartingProjectIds.has(action.projectId)
-					|| useUiStore.getState().provisioningProjectIds.has(sessionUiKey(action.projectId, projectHostId(action.projectId)))
+					useUiStore.getState().restartingProjectIds.has(sessionUiKey(action.projectId, action.hostId))
+					|| useUiStore.getState().provisioningProjectIds.has(sessionUiKey(action.projectId, action.hostId ?? projectHostId(action.projectId)))
 				);
 				// New task opens a modal only for a cloud project; others get a page.
-				const taskOpensModal = action.kind === "open-new-task"
+				const taskOpensModal = action.kind === "open-new-task" && !action.hostId
 					&& workspaces.some((workspace) => workspace.id === action.projectId && workspace.kind === CLOUD_PROJECT_KIND);
 				if (opensModal(action, taskOpensModal) && !blockedTask) beginModalHandoff();
 				switch (action.kind) {
@@ -1389,13 +1410,13 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						closePalette();
 						break;
 					case "open-new-task":
-						if (blockedByRestart(action.projectId)) break;
+						if (blockedByRestart(sessionUiKey(action.projectId, action.hostId))) break;
 						// New task opens the new chat page (a cloud project, the New task
 						// modal), like ⌘N, after the palette closes.
 						closePalette();
 						openNewTask({
 							projectId: action.projectId,
-							hostId: projectHostId(action.projectId),
+							hostId: action.hostId ?? projectHostId(action.projectId),
 							isNewChatRoute: isNewChatLocation(),
 							localWorkspaces: workspaces,
 							navigate,
@@ -1405,7 +1426,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						openNewProject();
 						break;
 					case "open-orchestrator":
-							await openOrchestrator(action.projectId, isCurrentRun);
+							await openOrchestrator(action.projectId, isCurrentRun, action.hostId);
 							break;
 					case "open-archive": {
 						// Over the current page, with no navigation. The palette's own
@@ -1414,7 +1435,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						const returnFocus = returnFocusRef.current;
 						useUiStore.getState().openArchive({
 							...(action.projectId ? { projectId: action.projectId } : {}),
-							hostId: action.projectId ? projectHostId(action.projectId) : params.hostId,
+							hostId: action.hostId ?? (action.projectId ? projectHostId(action.projectId) : params.hostId),
 							returnFocus: returnFocus instanceof HTMLElement ? returnFocus : null,
 						});
 						closePalette();
@@ -1497,7 +1518,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			: view.mode === "menu-submenu" || view.mode === "choices" || view.mode === "go-to"
 				? view.title
 				: view.mode === "project-actions"
-					? (workspaces.find((workspace) => workspace.id === view.projectId)?.name ?? "")
+					? (findProject(view.projectId, view.hostId)?.name ?? "")
 			: view.mode === "file-session-picker"
 					? t("command.chooseFileSession")
 					: view.mode === "file-search"
@@ -1875,7 +1896,7 @@ function PaletteRow({
 	const pathSubtitle = PATH_SUBTITLE_GROUPS.has(item.group);
 	// A row that leads to a list of choices rather than doing something.
 	const opensPicker = rowOpensList(item);
-	return (
+	const row = (
 		<CommandItem
 			value={item.id}
 			disabled={item.disabled || blocked}
@@ -1883,7 +1904,9 @@ function PaletteRow({
 			className={item.snippet ? "items-start" : undefined}
 		>
 			<span className={cn("flex size-icon-md shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
-				{item.status ? (
+				{item.botLook ? (
+					<BotMascot color={item.botLook} size="xs" />
+				) : item.status ? (
 					<span className={cn("size-2 rounded-full", item.status.className, item.status.breathe && "animate-status-pulse")} />
 				) : item.icon ? (
 					item.icon
@@ -1962,6 +1985,10 @@ function PaletteRow({
 			) : null}
 		</CommandItem>
 	);
+	if (!item.pullRequest || item.action?.kind !== "navigate") return row;
+	const { target } = item.action;
+	const owner: { sessionId: string; hostId?: string } | undefined = "params" in target && "sessionId" in target.params ? target.params : undefined;
+	return <PullRequestContextMenu hostId={owner?.hostId} onOpen={onSelect} ownerId={owner?.sessionId} url={item.pullRequest.url}>{row}</PullRequestContextMenu>;
 }
 
 /** The open session's actions the blank list shows; the others wait for a search. */

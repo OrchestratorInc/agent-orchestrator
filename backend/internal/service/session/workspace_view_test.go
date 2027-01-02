@@ -214,6 +214,106 @@ func TestBranchViewUnknownBranchIsNotFound(t *testing.T) {
 	requireAPIError(t, err, apierr.KindNotFound, "WORKSPACE_BRANCH_NOT_FOUND")
 }
 
+func TestBranchViewDistinguishesLocalBranchWithRefsRemotesPrefix(t *testing.T) {
+	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "branch", "-M", "main")
+	base := gitHead(t, repo)
+
+	runGit(t, repo, "switch", "-c", "refs/remotes/origin/reports")
+	localTip := commitWorkspaceFile(t, repo, "local.txt", "local\n", "local report")
+
+	runGit(t, repo, "switch", "-c", "remote-source", base)
+	remoteTip := commitWorkspaceFile(t, repo, "remote.txt", "remote\n", "remote report")
+	runGit(t, repo, "update-ref", "refs/remotes/origin/reports", remoteTip)
+
+	runGit(t, repo, "switch", "-c", "session", base)
+	svc := branchViewService(repo)
+	ctx := context.Background()
+
+	localView := WorkspaceView{Branch: "refs/heads/refs/remotes/origin/reports", ExpectedTipSHA: localTip}
+	localHistory, err := svc.GetWorkspaceHistory(ctx, "ao-1", localView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if localHistory.View.TipSHA != localTip || localHistory.View.Name != "refs/remotes/origin/reports" {
+		t.Fatalf("local history view = %+v, want tip %s name refs/remotes/origin/reports", localHistory.View, localTip)
+	}
+	if len(localHistory.Commits) != 1 || localHistory.Commits[0].Subject != "local report" {
+		t.Fatalf("local history commits = %+v, want only local report", localHistory.Commits)
+	}
+
+	selection, err := svc.GetWorkspaceCommitSelection(ctx, "ao-1", localView, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(selection.Files) != 1 || selection.Files[0].Path != "local.txt" {
+		t.Fatalf("local selection files = %+v, want only local.txt", selection.Files)
+	}
+
+	remoteHistory, err := svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "refs/remotes/origin/reports", ExpectedTipSHA: remoteTip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if remoteHistory.View.TipSHA != remoteTip || len(remoteHistory.Commits) != 1 || remoteHistory.Commits[0].Subject != "remote report" {
+		t.Fatalf("remote history = %+v, want tip %s and remote report", remoteHistory, remoteTip)
+	}
+
+	runGit(t, repo, "update-ref", "-d", "refs/remotes/origin/reports")
+	localOnly, err := svc.GetWorkspaceHistory(ctx, "ao-1", localView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if localOnly.View.TipSHA != localTip || len(localOnly.Commits) != 1 || localOnly.Commits[0].Subject != "local report" {
+		t.Fatalf("local-only history = %+v, want tip %s and local report", localOnly, localTip)
+	}
+	_, err = svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "refs/remotes/origin/reports"})
+	requireAPIError(t, err, apierr.KindNotFound, "WORKSPACE_BRANCH_NOT_FOUND")
+
+	remoteDefaultStore := newFakeStore()
+	remoteDefaultStore.projects["proj"] = domain.ProjectRecord{ID: "proj", Path: repo, Config: domain.ProjectConfig{DefaultBranch: "refs/remotes/origin/reports"}}
+	remoteDefaultStore.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", ProjectID: "proj", Metadata: domain.SessionMetadata{Branch: "session", WorkspacePath: repo}}
+	localAsFallbackDefault, err := (&Service{store: remoteDefaultStore}).GetWorkspaceHistory(ctx, "ao-1", localView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if localAsFallbackDefault.View.RangeMode != WorkspaceRangeRecent || len(localAsFallbackDefault.Commits) == 0 {
+		t.Fatalf("local as fallback default = %+v, want recent mode with commits", localAsFallbackDefault)
+	}
+
+	runGit(t, repo, "update-ref", "refs/remotes/origin/reports", remoteTip)
+	localAgainstRemoteDefault, err := (&Service{store: remoteDefaultStore}).GetWorkspaceHistory(ctx, "ao-1", localView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if localAgainstRemoteDefault.View.RangeMode != WorkspaceRangeSinceBase || localAgainstRemoteDefault.View.BaseSHA != base {
+		t.Fatalf("local against remote default view = %+v, want since_base from %s", localAgainstRemoteDefault.View, base)
+	}
+
+	runGit(t, repo, "branch", "refs/heads/refs/remotes/origin/reports", base)
+	nestedLocal, err := svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "refs/heads/refs/heads/refs/remotes/origin/reports"})
+	if err != nil || nestedLocal.View.TipSHA != base || nestedLocal.View.Name != "refs/heads/refs/remotes/origin/reports" {
+		t.Fatalf("nested local history = %+v, %v; want tip %s", nestedLocal, err, base)
+	}
+
+	runGit(t, repo, "branch", "refs/heads/x", base)
+	runGit(t, repo, "branch", "refs/heads/-x", base)
+	for _, literal := range []string{"refs/heads/x", "refs/heads/-x"} {
+		history, err := svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: literal})
+		if err != nil || history.View.TipSHA != base || history.View.Name != literal {
+			t.Fatalf("literal %q history = %+v, %v; want tip %s", literal, history, err, base)
+		}
+	}
+
+	runGit(t, repo, "branch", "-D", "refs/remotes/origin/reports")
+	_, err = svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: "refs/heads/refs/remotes/origin/reports"})
+	requireAPIError(t, err, apierr.KindNotFound, "WORKSPACE_BRANCH_NOT_FOUND")
+
+	for _, bad := range []string{"refs/heads/refs/remotes/", "refs/heads/refs/heads/refs/remotes/", "refs/remotes/", "refs/remotes/-x"} {
+		_, err = svc.GetWorkspaceHistory(ctx, "ao-1", WorkspaceView{Branch: bad})
+		requireAPIError(t, err, apierr.KindInvalid, "INVALID_WORKSPACE_BRANCH")
+	}
+}
+
 func TestBranchViewIsUnsupportedOutsideSingleRepositories(t *testing.T) {
 	for _, kind := range []domain.ProjectKind{domain.ProjectKindWorkspace, domain.ProjectKindScratch} {
 		repo := newWorkspaceRepo(t)

@@ -17,7 +17,9 @@ import {
 import { Archive, Check, Copy, File, GitBranch, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
 import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
-import { artifactTitle } from "../lib/artifacts";
+import { usePointerRest } from "../hooks/usePointerRest";
+import { warmArtifactHoverPreview } from "../lib/artifact-preview";
+import { artifactTitle, sessionArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
 import { commitSessionRename } from "../lib/commit-session-rename";
@@ -574,6 +576,8 @@ function BoardArtifactLinks({
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const [previewPath, setPreviewPath] = useState<string | null>(null);
+	const queryClient = useQueryClient();
+	const rest = usePointerRest();
 	const suppressedPointer = useRef<{ x: number; y: number } | null>(null);
 	const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const listId = useId();
@@ -625,7 +629,11 @@ function BoardArtifactLinks({
 											cancelPendingPreview();
 											suppressedPointer.current = null;
 										}}
-										onPointerLeave={cancelPendingPreview}
+										onPointerEnter={() => rest.start(() => warmArtifactHoverPreview(sessionArtifactRow(session, artifact), queryClient))}
+										onPointerLeave={() => {
+											rest.stop();
+											cancelPendingPreview();
+										}}
 										onPointerMove={(event) => {
 											const pointer = suppressedPointer.current;
 											if (!pointer) return;

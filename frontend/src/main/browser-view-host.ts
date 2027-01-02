@@ -151,6 +151,7 @@ import {
   isSameAnnotationPage,
   isValidAnnotationSession,
   pushAnnotationState,
+  setTabAnnotating,
   storeAnnotationSession,
 } from "./browser-host/annotations";
 import { wireFaviconEvents } from "./browser-host/favicons";
@@ -164,6 +165,7 @@ import { gateAgentCommands } from "./browser-host/agent-gate";
 import { createBrowserControl } from "./browser-host/browser-control";
 import { createReplSessionManager } from "./browser-host/repl-sessions";
 import { wireJavaScriptDialogs } from "./browser-host/js-dialogs";
+import { createElementPicker } from "./browser-host/element-picker";
 import { watchPersonInput } from "./browser-host/person-input";
 import {
   DESKTOP_FIT_MIN_PANEL_WIDTH,
@@ -621,6 +623,7 @@ export function createBrowserViewHost(
       if (before?.turn === turn) continue;
       // The agent stopped: a dialog it left open is the person's to answer.
       if (!turn && !replSessions.hasActiveRun(sessionId)) for (const tab of session.tabs.values()) tab.releaseHeldDialogs?.();
+      if (!turn) replSessions.releasePageSizes(sessionId);
       if (!control.hold(sessionId)) session.turnTabIds = undefined;
       session.turnTabId = undefined;
       if (!options.mainWindow.isDestroyed?.()) emitAgentBrowserActivity(session, "turn");
@@ -997,6 +1000,8 @@ export function createBrowserViewHost(
       options.openSessionLink?.(url);
     };
     view.webContents.on("did-navigate", () => {
+      // Opening it already reports about:blank once.
+      if (view.webContents.getURL() !== "about:blank") entry.blankPopup = undefined;
       lastUserInputAt = -Infinity;
       if (isCurrentEntry()) {
         reconcileTabZoom(session, entry);
@@ -1054,6 +1059,7 @@ export function createBrowserViewHost(
       options,
       entry,
       () => isCurrentEntry() && !session.profileReplacing,
+      () => session.activeTabId === entry.tabId,
       (url) => void openSessionLink(url),
       openArtifactLink,
       webPreferences,
@@ -1075,6 +1081,7 @@ export function createBrowserViewHost(
           popupPending,
         );
         popup.isPopup = true;
+        if (!details.url || details.url === "about:blank") popup.blankPopup = true;
         // Capture this before setImmediate: the opener can finish in between.
         const background = entry.openedByAgent === true &&
           session.agentTargetTabId !== entry.tabId && session.activeTabId !== entry.tabId;
@@ -1216,8 +1223,11 @@ export function createBrowserViewHost(
       }, 0);
     };
     wireAutomationEvents(view.webContents, entry);
-    entry.agentDebugger = watchPersonInput(view.webContents, () => personActed(session, entry), () => {
+    entry.picker = createElementPicker(entry, () =>
+      cancelAnnotation(options, entry, "failed", session.activeTabId === entry.tabId));
+    entry.agentDebugger = watchPersonInput(view.webContents, () => personActed(session, entry), (method) => {
       if (session.agentBrowserCommands > 0) (session.turnTabIds ??= new Set()).add(entry.tabId);
+      return entry.annotationEnabled && method.startsWith("Input.") ? entry.picker?.pauseForAgent() : undefined;
     });
     entry.releaseHeldDialogs = wireJavaScriptDialogs(
       view.webContents,
@@ -2412,6 +2422,7 @@ export function createBrowserViewHost(
       // leaving the app does; the final wording still reaches the page.
       if (previous.annotationEnabled && previous.annotationDictation)
         previous.view.webContents.send("browser:annotation:stopDictation");
+      followAnnotation(previous, next);
     }
     next.driver().show(true);
     if (session.devtools && isBlankBrowserEntry(next)) destroyDevTools(session);
@@ -2511,6 +2522,7 @@ export function createBrowserViewHost(
     // active tab. Remove it before activating the surviving opener.
     if (closedContents) session.tabs.delete(tabId);
     if (nextTabId) activateTab(session, nextTabId, false);
+    if (closedContents && replacement) followAnnotation(tab, replacement);
     const wasCapturing = tab.networkCapture?.active;
     disposeNetworkCapture(tab, "tab-closed");
     if (session.networkTabId === tabId) session.networkTabId = undefined;
@@ -3194,7 +3206,7 @@ export function createBrowserViewHost(
     // A destroyed WebContents (page called window.close()) leaves the view's
     // `webContents` undefined until the "destroyed" handler drops the tab.
     const currentURL = entry.view.webContents?.getURL();
-    if (!currentURL || currentURL === "about:blank") {
+    if (!currentURL || (currentURL === "about:blank" && !entry.blankPopup)) {
       reconcileTabZoom(session, entry);
       hideEmptyPage(session, entry);
       applyBrowserViewBounds(entry.view, session.bounds);
@@ -3400,10 +3412,10 @@ export function createBrowserViewHost(
     href: string,
     loadOptions?: Electron.LoadURLOptions,
   ): Promise<BrowserNavState> => {
-    if (!isSameAnnotationPage(entry.view.webContents.getURL(), href)) {
-      cancelAnnotation(options, entry, "navigation");
-    }
     const owner = entries.get(entry.state.viewId);
+    if (!isSameAnnotationPage(entry.view.webContents.getURL(), href)) {
+      cancelAnnotation(options, entry, "navigation", owner?.activeTabId === entry.tabId);
+    }
     if (owner) owner.livePreviewPending = false;
     // The panel's address bar and buttons follow the tab in front only. A tab
     // loading behind it (the agent's own) keeps its state to itself.
@@ -3482,7 +3494,8 @@ export function createBrowserViewHost(
           : previewTab(session);
       if (!entry) return pushNavState(options, active);
       session.previewTabId = undefined;
-      cancelAnnotation(options, entry, "navigation");
+      entry.blankPopup = undefined;
+      cancelAnnotation(options, entry, "navigation", entry === active);
       if (entry === active) {
         if (session.devtools) destroyDevTools(session);
         forgetNativeFocus(viewId);
@@ -3505,9 +3518,11 @@ export function createBrowserViewHost(
     entry: BrowserEntry,
   ): Promise<NativeImage | undefined> => {
     try {
+      const contents = entry.view.webContents;
       const timedOut = Symbol("annotation-snapshot-timeout");
       const image = await Promise.race([
-        entry.view.webContents.capturePage(),
+        // The picker's highlight stays on screen until the page draws without it.
+        contents.executeJavaScript(TWO_FRAMES).catch(() => undefined).then(() => contents.capturePage()),
         new Promise<typeof timedOut>((resolve) => {
           setTimeout(() => resolve(timedOut), ANNOTATION_SNAPSHOT_TIMEOUT_MS);
         }),
@@ -4109,6 +4124,30 @@ export function createBrowserViewHost(
     return pushNavState(options, entry);
   };
 
+  // Annotate goes with the person to the tab they switch to, unless that tab
+  // cannot be annotated: a blank or failed page, or an agent's.
+  function followAnnotation(previous: BrowserEntry, next: BrowserEntry): void {
+    if (!previous.annotationEnabled && !next.annotationEnabled) return;
+    if (!next.annotationEnabled && next.agentTab === undefined && !isBlankBrowserEntry(next) && !next.state.error) {
+      next.annotationTheme = previous.annotationTheme;
+      next.annotationDictation = previous.annotationDictation;
+      setTabAnnotating(next, true);
+    }
+    if (!next.annotationEnabled)
+      shellContents(options).send("browser:annotation:canceled", { viewId: next.state.viewId, reason: "disabled" });
+    pushAnnotationState(options, next);
+  }
+
+  // Sending or leaving from one tab ends it in the others too. One with an
+  // unsaved comment stays on, so the comment is still there on the way back.
+  const leaveOtherTabs = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
+    for (const other of session.tabs.values()) {
+      const draft = annotationSessionFor(other)?.draft;
+      if (other === entry || !other.annotationEnabled || draft?.body.trim() || draft?.adjustments.length) continue;
+      setTabAnnotating(other, false);
+    }
+  };
+
   const setAnnotationMode = (
     event: IpcMainInvokeEvent,
     input: BrowserAnnotationModeInput,
@@ -4126,34 +4165,18 @@ export function createBrowserViewHost(
         if (entry !== active && !entry.annotationEnabled) continue;
         // Drop the open composer when leaving annotation mode. Keep saved
         // batch annotations/markers so they reappear on the next entry.
-        const stored = annotationSessionFor(entry);
-        if (stored?.draft) {
-          delete stored.draft;
-          if (entry === active) pushAnnotationState(options, entry, stored);
-        }
-        entry.annotationEnabled = false;
+        delete annotationSessionFor(entry)?.draft;
         if (input.theme) entry.annotationTheme = input.theme;
         if (input.dictation !== undefined) entry.annotationDictation = input.dictation === true;
-        const annotationSession = annotationSessionFor(entry);
-        entry.view.webContents.send("browser:annotation:setMode", {
-          enabled: false,
-          ...(annotationSession ? { session: annotationSession } : {}),
-          ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-          ...(entry.annotationDictation ? { dictation: true } : {}),
-        });
+        setTabAnnotating(entry, false);
       }
+      pushAnnotationState(options, active);
       return;
     }
-    active.annotationEnabled = true;
     if (input.theme) active.annotationTheme = input.theme;
     if (input.dictation !== undefined) active.annotationDictation = input.dictation === true;
-    const annotationSession = annotationSessionFor(active);
-    active.view.webContents.send("browser:annotation:setMode", {
-      enabled: true,
-      ...(annotationSession ? { session: annotationSession } : {}),
-      ...(active.annotationTheme ? { theme: active.annotationTheme } : {}),
-      ...(active.annotationDictation ? { dictation: true } : {}),
-    });
+    setTabAnnotating(active, true);
+    pushAnnotationState(options, active);
     active.view.webContents.focus();
   };
 
@@ -4164,7 +4187,9 @@ export function createBrowserViewHost(
     const entry = tabsByWebContentsId.get(event.sender.id);
     if (!entry || !isValidAnnotationSession(annotationSession)) return;
     storeAnnotationSession(entry, annotationSession);
-    pushAnnotationState(options, entry, annotationSession);
+    void entry.picker?.sync();
+    if (entries.get(entry.state.viewId)?.activeTabId === entry.tabId)
+      pushAnnotationState(options, entry, annotationSession);
   };
 
   const forwardAnnotationSubmit = async (
@@ -4193,6 +4218,8 @@ export function createBrowserViewHost(
     );
     await withBrowserOperation(browserSession, async () => {
       entry.annotationEnabled = false;
+      leaveOtherTabs(browserSession, entry);
+      await entry.picker?.sync();
       // Captured now, before returning: the preload only tears down the
       // highlight overlay after this handler resolves, so the frame we grab
       // here still has the selection ring(s) on it and not the prompt box
@@ -4214,6 +4241,8 @@ export function createBrowserViewHost(
         ...(snapshot ? { snapshot } : {}),
       };
       shellWebContents.send("browser:annotation:submitted", forwarded);
+      const front = browserSession.tabs.get(browserSession.activeTabId);
+      if (front?.annotationEnabled) pushAnnotationState(options, front);
     });
   };
 
@@ -4225,6 +4254,10 @@ export function createBrowserViewHost(
     const viewId = entry?.state.viewId;
     if (!viewId || !entry) return;
     entry.annotationEnabled = false;
+    void entry.picker?.sync();
+    const browserSession = entries.get(viewId);
+    if (browserSession?.activeTabId !== entry.tabId) return;
+    leaveOtherTabs(browserSession, entry);
     const forwarded: BrowserAnnotationCancelPayload = {
       viewId,
       reason: payload?.reason ?? "cancel",
@@ -4251,6 +4284,7 @@ export function createBrowserViewHost(
     entry.annotationSessions.delete(
       annotationPageKey(entry.view.webContents.getURL()),
     );
+    void entry.picker?.sync();
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
@@ -4258,6 +4292,9 @@ export function createBrowserViewHost(
     });
     pushAnnotationState(options, entry);
   };
+
+  const repointAnnotation = (event: IpcMainEvent): void =>
+    tabsByWebContentsId.get(event.sender.id)?.picker?.repoint();
 
   const discardAnnotationFromPage = (event: IpcMainEvent): void => {
     const entry = tabsByWebContentsId.get(event.sender.id);
@@ -4276,6 +4313,7 @@ export function createBrowserViewHost(
     const stored = entry.annotationSessions.get(input.pageKey);
     if (!stored || stored.token !== input.sessionToken) return;
     entry.annotationEnabled = false;
+    void entry.picker?.sync();
     if (input.success) entry.annotationSessions.delete(input.pageKey);
     const active = activeEntry(browserSession) === entry;
     // The page keeps its own copy of the batch and only drops it when handed
@@ -4379,6 +4417,7 @@ export function createBrowserViewHost(
     forwardAnnotationAction,
     forwardAnnotationCancel,
     updateAnnotationState,
+    repointAnnotation,
     discardAnnotationFromPage,
     giveBack: (session, holdId) => control.giveBack(session.sessionId, holdId),
     setAgentTurns,

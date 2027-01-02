@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 const (
@@ -170,6 +171,7 @@ type Store interface {
 	AppendCommandOutput(ctx context.Context, conversationID, providerItemID, delta string, now time.Time) (bool, error)
 	SetTurnDiff(ctx context.Context, conversationID, providerTurnID string, diff domain.ConversationTurnDiff, now time.Time) (bool, error)
 	SetTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, artifacts []domain.ConversationTurnArtifact) (bool, error)
+	SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error)
 
 	// Streamed provider prose for an activity: reasoning summaries, terminal
 	// keystrokes, tool progress. Appended many times and then replaced by the
@@ -1434,8 +1436,7 @@ func nativeHistoryMessageText(message domain.ConversationMessage) string {
 	}
 	internal := make([]ports.ChatContent, 0, len(content))
 	for _, block := range content {
-		if block.Type == "file_reference" || block.Type == "excerpt" || (message.Continuation && block.Internal && block.Type == "text") ||
-			(block.Internal && block.Type == "text" && strings.HasPrefix(block.Text, unansweredRequestNote)) {
+		if block.Type == "file_reference" || block.Type == "excerpt" || (block.Internal && block.Type == "text") {
 			internal = append(internal, block)
 		}
 	}
@@ -5503,6 +5504,7 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		if settledTurnState(event) == domain.TurnStateFailed && event.UsageLimitResetsAt.IsZero() && event.Err != nil && c.onUsageLimitResetMissing != nil {
 			if limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now); limit != nil && limit.ResetsAt == nil {
 				providerTurnID := event.ProviderTurnID
+				c.bgWG.Go(func() { c.recordLiveUsageLimitReset(c.bgCtx, providerTurnID) })
 				c.bgWG.Go(func() {
 					c.onUsageLimitResetMissing(c.bgCtx, c.conversation.ID, providerTurnID)
 				})

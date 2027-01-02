@@ -14,6 +14,15 @@ export type ConversationPlan = {
 	superseded?: boolean;
 	earlier?: boolean;
 };
+export type QuickReply = {
+	label: string;
+	text: string;
+	recommended?: boolean;
+};
+export type TurnQuickReplies = {
+	replies: QuickReply[];
+	sequence: number;
+};
 export type DiffFile = {
 	path: string;
 	oldPath?: string;
@@ -37,6 +46,7 @@ export type ConversationTurn = {
 	diff?: TurnDiff;
 	artifacts?: TurnArtifactChange[];
 	plan?: ConversationPlan;
+	quickReplies?: TurnQuickReplies;
 	usageLimit?: ConversationUsageLimit;
 	retryOfTurnId?: string;
 	hasRetryAttempt?: boolean;
@@ -126,6 +136,8 @@ export type ConversationMessage = {
 	fromAside?: FromAside;
 	cloudAttachments?: CloudAttachment[];
 	clientMessageId?: string;
+	/** Where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	authoredByUser?: boolean;
 	continuation?: boolean;
 	createdAt: string;
@@ -170,6 +182,8 @@ export type InputProperty = {
 export type InputResponse = {
 	action: "accept" | "decline" | "cancel";
 	content?: Record<string, unknown>;
+	/** Set when it was answered in Slack: "#dev", "me" for a direct message, "" when the channel is not known. */
+	slackPlace?: string;
 };
 export type ActivityDetail = {
 	text?: string;

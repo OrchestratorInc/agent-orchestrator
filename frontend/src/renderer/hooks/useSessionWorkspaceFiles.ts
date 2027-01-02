@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import type { LocalFileInspectResult } from "../../shared/local-file";
 import { appI18n } from "../i18n";
-import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../lib/api-client";
 import { aoBridge } from "../lib/bridge";
 import { cloudCpFetch } from "../lib/cloud-cp/renderer-client";
 import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSelection, isLegacyManifest, workspaceSelectionKey } from "../lib/files-review-selection";
@@ -974,6 +974,34 @@ export async function updateSessionArtifactFile({
 	if (error) throw apiErrorException(error, "Unable to save artifact");
 	if (!data) throw new Error("Unable to save artifact");
 	return data;
+}
+
+// Chromium refuses a keepalive request once the bodies of those in flight pass 64 KiB.
+const KEEPALIVE_BODY_BYTES = 60_000;
+
+/**
+ * The same save as updateSessionArtifactFile, for a page about to go away:
+ * the request starts before this returns, and with a body that fits
+ * keepalive's limit it also outlives the page.
+ */
+export function saveSessionArtifactFileNow({ content, expectedFileFingerprint, path, sessionId }: {
+	content: string;
+	expectedFileFingerprint: string;
+	path: string;
+	sessionId: string;
+}): Promise<components["schemas"]["ArtifactFileResponse"]> {
+	const body = JSON.stringify({ content, expectedFileFingerprint, path });
+	return fetch(`${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/artifact-files`, {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body,
+		keepalive: new TextEncoder().encode(body).byteLength <= KEEPALIVE_BODY_BYTES,
+	}).then(async (response) => {
+		const data: unknown = await response.json().catch(() => null);
+		if (!response.ok) throw apiErrorException(data, "Unable to save artifact");
+		if (!data) throw new AoError("ARTIFACT_SAVE_EMPTY_RESPONSE", "Unable to save artifact");
+		return data as components["schemas"]["ArtifactFileResponse"];
+	});
 }
 
 /** Deletes one listed file from the session's artifact directory. */

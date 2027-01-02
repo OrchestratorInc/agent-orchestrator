@@ -58,6 +58,13 @@ describe("artifactSnapshotKey", () => {
 		expect(parseArtifactSnapshotUrl(`${artifactSnapshotUrl(job())}&z=3:2`)).toBeUndefined();
 	});
 
+	it("names a picture of an artifact's own view apart from one of its page", () => {
+		const sheet = job({ size: "5:4", view: "sheet" });
+		expect(artifactSnapshotKey(sheet)).not.toBe(artifactSnapshotKey(job({ size: "5:4" })));
+		expect(artifactSnapshotKey(parseArtifactSnapshotUrl(artifactSnapshotUrl(sheet))!)).toBe(artifactSnapshotKey(sheet));
+		expect(parseArtifactSnapshotJob(sheet)?.view).toBe("sheet");
+	});
+
 	it("accepts a job's known shape and rejects any other", () => {
 		expect(parseArtifactSnapshotJob(job({ size: "5:4" }))?.size).toBe("5:4");
 		expect(parseArtifactSnapshotJob(job({ size: "16:9" }))?.size).toBeUndefined();

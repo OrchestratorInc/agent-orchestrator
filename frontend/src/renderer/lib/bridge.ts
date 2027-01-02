@@ -163,6 +163,7 @@ export const aoBridge: AoBridge =
 			},
 		},
 		artifactMedia: { save: async () => null },
+		slides: { exportPdf: async () => false },
 		// Outside the desktop app a made link is remembered for this page only.
 		sessionShareUrls: (() => {
 			const urls = new Map<string, string>();
@@ -507,6 +508,7 @@ export const aoBridge: AoBridge =
 		appState: {
 			firstRunLaunch: () => false,
 			sideBySide: () => false,
+			localOnly: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -572,6 +574,8 @@ export const aoBridge: AoBridge =
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
+			takePendingAddLink: async () => null,
+			onAddLink: () => () => undefined,
 			connect: async () => { throw new Error("remote hosts need the desktop app"); },
 			disconnect: async () => undefined,
 			hostUpdate: async () => null,
@@ -615,6 +619,8 @@ export const aoBridge: AoBridge =
 			takePendingShareLink: async () => null,
 			onOpenSharedArtifact: () => () => undefined,
 			takePendingSharedArtifact: async () => null,
+			onSlackReturn: () => () => undefined,
+			takePendingSlackReturn: async () => null,
 			openSharedArtifactWindow: async () => undefined,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
 			previewFolderUpload: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),

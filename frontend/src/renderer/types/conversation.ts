@@ -1,3 +1,4 @@
+import type { SlackSent } from "../../../../packages/shared/chat/slack";
 import type { TurnState, ActivityStatus, ActivityKind, SessionEndedBy, TurnStoppedBy, ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 import type { ComposerMention, TimelineMention } from "../lib/cloud-mentions";
 import type { ChatExcerptSnapshot } from "../../shared/chat-excerpt";
@@ -222,6 +223,19 @@ export interface ConversationTurn {
 	artifacts?: TurnArtifactChange[];
 	/** The agent's plan for this turn, or absent when it made none. */
 	plan?: ConversationPlan;
+	/** The replies the orchestrator offered with this turn's message; stale once the user wrote after `sequence`. */
+	quickReplies?: TurnQuickReplies;
+}
+
+export interface QuickReply {
+	label: string;
+	text: string;
+	recommended?: boolean;
+}
+
+export interface TurnQuickReplies {
+	replies: QuickReply[];
+	sequence: number;
 }
 
 /** How a file changed. The daemon's neutral names, not a provider's. */
@@ -343,6 +357,8 @@ export interface ConversationMessage {
 	pullRequestEvent?: PullRequestAutomation;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
 	clientMessageId?: string;
+	/** Where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	/** Files a cloud message carries, read back from the control plane. */
 	cloudAttachments?: CloudAttachment[];
 	createdAt: string;
@@ -377,6 +393,7 @@ export interface ApprovalDetail {
 	subjectKind?: ActivityKind;
 	/** ACP's tool category, retained for diagnostics and forward compatibility. */
 	toolKind?: string;
+	protocol?: string;
 }
 
 /** Provider-supplied recovery information carried by an error activity. */
@@ -651,6 +668,8 @@ export interface OrchestratorMessageDetail {
 	text: string;
 	/** A long tell's rest, shown when opened. */
 	detail?: string;
+	/** A tell as it was written, when `text` and `detail` do not read as it. */
+	full?: string;
 	/** A digest's lines. */
 	items?: string[];
 	wakeKey?: string;
@@ -666,6 +685,7 @@ export interface BotReplyDetail {
 	/** Ties the notices of one mention together. */
 	mention?: string;
 	reason?: "not_delivered" | "unconfirmed";
+	cloudOrgId?: string;
 	/** AO Cloud: it answered in its own chat, which someone who can open this one can't. */
 	private?: boolean;
 }
@@ -691,7 +711,7 @@ export function orchestratorTellText(text: string, detail?: string): string {
 
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
+	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(message.full ?? orchestratorTellText(message.text, message.detail));
 
 export interface SystemEventDetail {
 	event?:
@@ -722,8 +742,13 @@ export interface SystemEventDetail {
 		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
 		| "orchestrator_message"
 		/** The answer of another orchestrator the user mentioned in this chat. */
-		| "bot_reply";
+		| "bot_reply"
+		/** A message the orchestrator sent in Slack because the user asked. */
+		| "slack_sent"
+		/** The user asked for a message in Slack before the orchestrator was there. */
+		| "slack_needed";
 	botReply?: BotReplyDetail;
+	slackSent?: SlackSent;
 	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
 	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
@@ -782,6 +807,8 @@ export interface SystemEventDetail {
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
+	/** steer: where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
 	authorName?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
@@ -798,6 +825,8 @@ export interface SystemEventDetail {
 	mentions?: TimelineMention[];
 	/** steer: the aside it started in a shared Cloud session, as on a message. */
 	asideId?: string;
+	/** steer: when it went to the agent, which may answer before the steer is recorded. */
+	sentAt?: string;
 	/** steer: the queued turns whose messages this steer carried into the running turn. */
 	providerInputSourceTurnIds?: string[];
 	/** steer: complete provider-neutral content copied from a promoted queue item. */
@@ -813,6 +842,10 @@ export interface SystemEventDetail {
 			selectedText?: string;
 		};
 		fileReference?: ChatFileReference;
+		annotationId?: string;
+		sourceMessageId?: string;
+		sourceRevision?: number;
+		snapshot?: ChatExcerptSnapshot;
 	}>;
 }
 
@@ -980,6 +1013,8 @@ export interface ConversationActivity {
 	inputResponse?: {
 		action: "accept" | "decline" | "cancel";
 		content?: Record<string, unknown>;
+		/** Set when it was answered in Slack: "#dev", "me" for a direct message, "" when the channel is not known. */
+		slackPlace?: string;
 	};
 	/** Provider correlation key used to attach nested agent activity to its parent. */
 	providerItemId?: string;
@@ -1343,7 +1378,7 @@ export function isUserQueuePrompt(item: ConversationItem): item is ConversationM
  * beside it. One that ran a tool or changed a file first stays, so that work
  * stays in the chat.
  */
-export function hiddenTimelineTurnIds(snapshot: ConversationSnapshot): Set<string> {
+export function hiddenTimelineTurnIds(snapshot: Pick<ConversationSnapshot, "items" | "turns">): Set<string> {
 	const humanPromptTurnIds = new Set<string>();
 	for (const item of snapshot.items) {
 		if (isUserQueuePrompt(item) && item.turnId) {
@@ -1369,7 +1404,7 @@ export function hiddenTimelineTurnIds(snapshot: ConversationSnapshot): Set<strin
 const TURN_WORK_ACTIVITY_KINDS: ReadonlySet<ActivityKind> = new Set(["command", "file_change", "mcp_tool", "ao_action"]);
 
 /** The turns that ran a tool or changed a file, so sending one again could repeat that. */
-export function turnsThatDidWork(snapshot: ConversationSnapshot): Set<string> {
+export function turnsThatDidWork(snapshot: Pick<ConversationSnapshot, "items" | "turns">): Set<string> {
 	const turnIds = new Set<string>();
 	for (const turn of snapshot.turns) if (turn.diff?.files.length || turn.artifacts?.length) turnIds.add(turn.id);
 	for (const item of snapshot.items) {

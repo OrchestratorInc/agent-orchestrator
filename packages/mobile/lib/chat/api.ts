@@ -141,7 +141,7 @@ const TAIL_OUTPUT_LIMIT = 64;
 export async function getConversationTail(cfg: ServerConfig, sessionId: string, limit: number, beforeSequence?: number): Promise<ConversationPage> {
 	const query = new URLSearchParams({ limit: String(limit), outputLimit: String(TAIL_OUTPUT_LIMIT) });
 	if (beforeSequence !== undefined) query.set("beforeSequence", String(beforeSequence));
-	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`);
+	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/conversation?${query.toString()}`, undefined, undefined, { priority: "prefetch" });
 	return toSnapshot((await res.json()) as WireSnapshot);
 }
 
@@ -302,8 +302,8 @@ export async function promoteQueuedConversationTurn(cfg: ServerConfig, sessionId
 }
 
 /** Tells the daemon whether this chat's composer holds unsent text. */
-export async function reportComposerDraft(cfg: ServerConfig, sessionId: string, hasDraft: boolean): Promise<void> {
-	await apiRequest(cfg, conversationPath(sessionId, "/composer-draft"), { method: "PUT", body: JSON.stringify({ hasDraft }) }, undefined, { priority: "background" });
+export async function reportComposerDraft(cfg: ServerConfig, sessionId: string, composerId: string, hasDraft: boolean): Promise<void> {
+	await apiRequest(cfg, conversationPath(sessionId, "/composer-draft"), { method: "PUT", body: JSON.stringify({ hasDraft, composerId }) }, undefined, { priority: "background" });
 }
 
 /** Sends a failed turn's prompt again, as a new turn. */
