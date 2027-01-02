@@ -26,6 +26,7 @@ import (
 // hands to the batch and streaming decoders instead of loading a model.
 const fakeTranscribe = `import json
 import os
+import sys
 import time
 
 # Each pass takes FAKE_SECONDS on a clock only the fake moves.
@@ -63,8 +64,11 @@ class _Session:
 
 class _Vad:
     def stream_reset(self):
-        pass
+        self.frames = 0
     def stream_feed(self, frame):
+        self.frames += 1
+        if self.frames == 20000 // 512:
+            print("heard", file=sys.stderr, flush=True)
         return type("R", (), {"probs": [0.9]})()
 
 class Model:
@@ -171,10 +175,26 @@ func TestGGUFWorkerShowsLiveTextWithoutStreamingSupport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			stderr, err := cmd.StderrPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
 			defer func() { _ = stdin.Close(); _ = cmd.Wait() }()
+			// The fake reports the last full frame of each recording, which the worker
+			// reaches only after any live text that recording shows.
+			heard := make(chan struct{}, len(test.live))
+			go func() {
+				defer close(heard)
+				scanner := bufio.NewScanner(stderr)
+				for scanner.Scan() {
+					if scanner.Text() == "heard" {
+						heard <- struct{}{}
+					}
+				}
+			}()
 			events := make(chan Event, 32)
 			go func() {
 				defer close(events)
@@ -186,17 +206,19 @@ func TestGGUFWorkerShowsLiveTextWithoutStreamingSupport(t *testing.T) {
 					}
 				}
 			}()
-			until := func(kind string) {
+			until := func(kind string) (text bool) {
 				t.Helper()
 				for event := range events {
 					if event.Type == kind {
-						return
+						return text
 					}
+					text = text || event.Type == "text"
 					if event.Type == "error" {
 						t.Fatalf("worker failed: %s", event.Message)
 					}
 				}
 				t.Fatalf("worker ended before %q", kind)
+				return false
 			}
 			audio := make([]byte, 20000*4)
 			for i := 0; i < 20000; i++ {
@@ -206,16 +228,11 @@ func TestGGUFWorkerShowsLiveTextWithoutStreamingSupport(t *testing.T) {
 				fmt.Fprintln(stdin, `{"type":"start"}`)
 				until("listening")
 				fmt.Fprintf(stdin, `{"type":"audio","audio":%q}`+"\n", base64.StdEncoding.EncodeToString(audio))
-				if live {
-					until("text")
-				} else {
-					select {
-					case event := <-events:
-						t.Fatalf("recording %d showed %+v before it stopped", i+1, event)
-					case <-time.After(300 * time.Millisecond):
-					}
-				}
+				<-heard
 				fmt.Fprintln(stdin, `{"type":"stop"}`)
+				if got := until("finishing"); got != live {
+					t.Fatalf("recording %d showed live text: %v, want %v", i+1, got, live)
+				}
 				until("end")
 			}
 		})
