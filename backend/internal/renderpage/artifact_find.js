@@ -33,7 +33,7 @@ export function createArtifactSearchEngine(exceptions, options) {
     return (cjkChar.test(prev) && cjkChar.test(next)) || (prev === "-" && /[\p{L}\p{N}]/u.test(before) && /[0-9]/.test(next));
   }
   function* fold(source) {
-    if (/^[\x00-\x7F]*$/.test(source) && !(pdfLineWraps && /[\r\n]/.test(source))) {
+    if (/^[\x00-\x7F]*$/.test(source) && !(pdfLineWraps && /-(?:\r\n|\n|\r)[0-9]/.test(source))) {
       var ascii = source.toLowerCase().replace(/[\t-\r]/g, " ");
       if (!/ {2}/.test(ascii)) return { text: ascii, starts: [], ends: [], identity: true };
     }
