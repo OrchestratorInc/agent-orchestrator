@@ -45,8 +45,9 @@ function Dismiss({ onClick, label }: { onClick: () => void; label: string }) {
 
 type BandTone = "info" | "warn" | "full";
 
-/** A strip on top of the chat box, in the composer's notice slot (as ComposerErrorNotice). */
-export function NudgeComposerBand({ tone, icon, title, message, actions, onDismiss, dismissLabel }: {
+/** A strip on top of the chat box, in the composer's notice slot (as ComposerErrorNotice), or under a Cloud terminal. */
+export function NudgeComposerBand({ placement = "composer", tone, icon, title, message, actions, onDismiss, dismissLabel }: {
+	placement?: "composer" | "terminal";
 	tone: BandTone;
 	icon: ReactNode;
 	title?: string;
@@ -58,11 +59,12 @@ export function NudgeComposerBand({ tone, icon, title, message, actions, onDismi
 	return (
 		<div
 			role={tone === "full" ? "alert" : "status"}
-			data-composer-notice
+			data-composer-notice={placement === "composer" ? "" : undefined}
 			data-nudge={tone}
-			data-testid="nudge-composer-band"
+			data-testid={placement === "composer" ? "nudge-composer-band" : "cloud-terminal-notice"}
 			className={cn(
-				"flex min-w-0 items-start gap-2 rounded-t-(--radius-chat-composer) border-b px-3 py-2 text-xs",
+				"flex min-w-0 items-start gap-2 px-3 py-2 text-xs",
+				placement === "composer" ? "rounded-t-(--radius-chat-composer) border-b" : "mx-2 mb-2 shrink-0 rounded-md border",
 				tone === "info" && "border-border bg-(--color-bg-secondary)",
 				tone === "warn" && "border-[color-mix(in_srgb,var(--color-status-in-review)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-status-in-review)_10%,transparent)]",
 				tone === "full" && "border-destructive/30 bg-destructive/10",
@@ -79,7 +81,7 @@ export function NudgeComposerBand({ tone, icon, title, message, actions, onDismi
 			>
 				{icon}
 			</span>
-			<div className="min-w-0 flex-1">
+			<div className={cn("min-w-0 flex-1", placement === "terminal" && "max-h-24 overflow-y-auto")}>
 				{title ? <p className="font-medium text-foreground">{title}</p> : null}
 				<p className={cn("break-words", title ? "text-muted-foreground" : "text-foreground")}>{message}</p>
 				{actions ? <div className="mt-1.5 flex flex-wrap items-center gap-2">{actions}</div> : null}
