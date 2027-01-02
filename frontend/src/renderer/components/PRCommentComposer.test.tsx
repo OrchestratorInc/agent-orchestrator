@@ -64,6 +64,38 @@ describe("PRCommentComposer", () => {
 		expect(onCancel).toHaveBeenCalled();
 	});
 
+	it("leaves Escape and ⌘↵ to an input method while it composes, then handles them again", async () => {
+		const onCancel = vi.fn();
+		const outside = vi.fn();
+		const onSubmit = vi.fn(async () => {});
+		render(
+			<div onKeyDown={outside}>
+				<PRCommentComposer busy={false} onCancel={onCancel} onSubmit={onSubmit} placeholder="Add a comment…" submitLabel="Comment" />
+			</div>,
+		);
+		const box = screen.getByRole("textbox", { name: "Add a comment…" }) as HTMLTextAreaElement;
+		await userEvent.type(box, "にほんご");
+		box.focus();
+		outside.mockClear();
+
+		// Chromium marks a composing key with isComposing; some IMEs send only keyCode 229.
+		for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+			expect(fireEvent.keyDown(box, { key: "Escape", ...composing })).toBe(true);
+			expect(fireEvent.keyDown(box, { key: "Enter", metaKey: true, ...composing })).toBe(true);
+			expect(fireEvent.keyDown(box, { key: "Enter", ctrlKey: true, ...composing })).toBe(true);
+		}
+		expect(onCancel).not.toHaveBeenCalled();
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(outside).not.toHaveBeenCalled();
+		expect(box.value).toBe("にほんご");
+		expect(box).toHaveFocus();
+
+		fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+		await waitFor(() => expect(onSubmit).toHaveBeenCalledWith("にほんご", []));
+		fireEvent.keyDown(box, { key: "Escape" });
+		expect(onCancel).toHaveBeenCalledTimes(1);
+	});
+
 	const png = (name: string) => new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
 	it("keeps a picked file on this machine, linked from the text, until the comment posts", async () => {
