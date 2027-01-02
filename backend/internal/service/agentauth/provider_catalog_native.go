@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -194,11 +195,11 @@ func saveOMPProviderKey(ctx context.Context, harness catalogHarness, providerID,
 	cmd.Dir = harness.workDir
 	cmd.Env = append(os.Environ(), "NO_COLOR=1", "TERM=dumb")
 	cmd.Stdin = bytes.NewReader(payload)
-	var output bytes.Buffer
+	stderr := &limitedWriter{limit: 2048}
 	cmd.Stdout = io.Discard
-	cmd.Stderr = &limitedWriter{buf: &output, limit: 2048}
+	cmd.Stderr = stderr
 	if err := cmd.Run(); err != nil {
-		reason := strings.TrimSpace(strings.ReplaceAll(output.String(), key, "[redacted]"))
+		reason := strings.TrimSpace(strings.ReplaceAll(stderr.String(), key, "[redacted]"))
 		if line, _, ok := strings.Cut(reason, "\n"); ok {
 			reason = line
 		}
@@ -212,8 +213,22 @@ func saveOMPProviderKey(ctx context.Context, harness catalogHarness, providerID,
 }
 
 type limitedWriter struct {
-	buf   *bytes.Buffer
+	buf   bytes.Buffer
 	limit int
+}
+
+func (w *limitedWriter) String() string {
+	p := w.buf.Bytes()
+	// Trim a partial final rune only after all writes; a rune can span writes.
+	for i := len(p) - 1; i >= 0 && len(p)-i < utf8.UTFMax; i-- {
+		if utf8.RuneStart(p[i]) {
+			if !utf8.FullRune(p[i:]) {
+				p = p[:i]
+			}
+			break
+		}
+	}
+	return string(p)
 }
 
 func (w *limitedWriter) Write(p []byte) (int, error) {
