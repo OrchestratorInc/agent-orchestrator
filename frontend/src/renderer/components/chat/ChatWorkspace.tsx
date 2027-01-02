@@ -317,7 +317,7 @@ import { ImportedAgentBlocked, ReauthBanner, ThreadStateBanner, VersionSwitchChi
 import { HostAwayBanner } from "../HostOfflineStatus";
 import type { AgentBlock } from "../../lib/session-import";
 import type { OutgoingAttachment } from "../../lib/attachment-uploads";
-import { UsageLimitNotice } from "./UsageLimitNotice";
+import { UsageLimitNotice, UsageLimitRow } from "./UsageLimitNotice";
 import { UsageLimitSwitchHint } from "./UsageLimitSwitchHint";
 import {
 	ArtifactNotesCards,
@@ -1411,10 +1411,12 @@ function ChatWorkspaceContent({
 	// its surviving agent itself. Until it settles, "stopped" is not a state to act on.
 	const startupReconnecting = snapshot.controller.state === "stopped" && !resumingAgent && !terminated &&
 		session?.statusReadiness === "checking";
+	// The daemon can stop the agent before the switch it accepted is reported here.
+	const accountSwitching = Boolean(agentSwitch?.account?.switching);
 	// The controller is really gone: not a handoff, a wake, a resume or a restart
 	// the daemon is still reconnecting. The stopped banner shows on exactly this.
 	const controllerStopped = snapshot.controller.state === "stopped" &&
-		!(controllerTransitioning || agentResuming || suppressStopped || resumingAgent || startupReconnecting);
+		!(controllerTransitioning || accountSwitching || agentResuming || suppressStopped || resumingAgent || startupReconnecting);
 	// A running turn cannot be running without a controller: it settles instead of
 	// spinning forever (#6064).
 	const turn = activeTurn(snapshot, { controllerStopped });
@@ -3034,6 +3036,37 @@ function ChatWorkspaceContent({
 	const newChatOffer = useContext(NewChatOffer);
 	const offersInNewChat = Boolean(newChatOffer) && primarySessionSurface && !historyPending && !historyUnknown && !hasOlder && !localEchos?.length && !snapshot.items.some((item) => isUserQueuePrompt(item) || isHumanSteer(item));
 	const composerBoxRef = useRef<HTMLDivElement>(null);
+	const limitedNotice = limitedTurn?.usageLimit ? (
+		<UsageLimitRow>
+			{agentSwitch?.account?.progress ? (
+				<p role="status" className="text-right text-xs text-muted-foreground">{agentSwitch.account.progress}</p>
+			) : null}
+			{retryControl ? (
+				<UsageLimitNotice
+					key={limitedTurn.id}
+					className="justify-end"
+					usageLimit={limitedTurn.usageLimit}
+					// Cloud reports the limit with its reset, so no lookup follows there.
+					limitedAt={session?.cloud ? undefined : limitedTurn.completedAt}
+					onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
+					resumeOn={retryControl.resumeOn}
+					onAutoResumeChange={retryControl.setAutoResume
+						? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
+						: undefined}
+					pending={retryControl.pending || retryControl.autoResumePending}
+					// Resume on a picked agent is a send, which the daemon takes behind queued messages
+					// (a failed turn holds them). Only a plain retry needs every turn closed.
+					disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
+					error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
+						(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
+					// Until an agent is picked, say that picking one is a way on.
+					hint={agentSwitch && !agentSwitch.account?.progress && !agentSwitch.disabled && !agentSwitch.pending
+						? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} agents={agentSwitch.agents} />
+						: undefined}
+				/>
+			) : null}
+		</UsageLimitRow>
+	) : undefined;
 
 	// Mirror whether an in-flow notice sits above the composer stack onto the
 	// placement ancestor so CSS avoids `[data-composer-placement="dock"]:has(...)`
@@ -3101,7 +3134,7 @@ function ChatWorkspaceContent({
 		quietConnect: loadingQuietly || (Boolean(openingStartedAt) && !firstTurnSettled(snapshot)),
 		provisionState: orchestratorStarting ? "provisioning" : session?.provisionState,
 		needsResume: session?.needsResume,
-		transitioning: controllerTransitioning || agentResuming,
+		transitioning: controllerTransitioning || accountSwitching || agentResuming,
 		automaticWakePending: suppressStopped,
 		reconnecting: startupReconnecting,
 		// A hidden notice must not keep re-checking: that would resume an archived chat unasked.
@@ -3551,29 +3584,6 @@ function ChatWorkspaceContent({
 							>
 								{botActionError ? <p role="alert" className="text-xs text-destructive">{botActionError === "remote.notConnected" ? t(botActionError) : translateBotError(botActionError)}</p> : null}
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
-								{limitedTurn?.usageLimit && retryControl ? (
-									<UsageLimitNotice
-										key={limitedTurn.id}
-										className="justify-end"
-										usageLimit={limitedTurn.usageLimit}
-										onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
-										resumeOn={retryControl.resumeOn}
-										onAutoResumeChange={retryControl.setAutoResume
-											? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
-											: undefined}
-										pending={retryControl.pending || retryControl.autoResumePending}
-										// Resume on a picked agent is a send, which the daemon takes behind queued messages
-										// (a failed turn holds them). Only a plain retry needs every turn closed.
-										disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming)}
-										error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
-											(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
-										// Until an agent is picked, say that picking one is a way on. A Cloud
-										// chat's agents are the account's, which this computer's readiness does not cover.
-										hint={agentSwitch && !agentSwitch.disabled && !agentSwitch.pending && !agentSwitch.cloudOrgId
-											? <UsageLimitSwitchHint currentHarness={snapshot.harness} hostId={agentSwitch.hostId} />
-											: undefined}
-									/>
-								) : null}
 								<div
 									ref={composerBoxRef}
 									className="relative z-10"
@@ -3614,6 +3624,7 @@ function ChatWorkspaceContent({
 										onSelectAnnotation={navigateToAnnotation}
 										focusRef={composerFocusRef}
 										key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${queueEdit ? `${queueEdit.turnId}:${queueEdit.ownerId ?? queueEdit.expectedRevision ?? "legacy"}` : "composer"}`}
+										limitedNotice={limitedNotice}
 										queuedDock={composerQueuedDock}
 										onFloatingStackResize={followComposerReserve}
 										approval={composerApproval}
@@ -3691,7 +3702,7 @@ function ChatWorkspaceContent({
 												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
 												: orchestratorBlocksComposer
 												? setupPlaceholder
-												: accountMoving
+												: accountMoving || accountSwitching
 												? t("chat.accountSwitching")
 												: controllerTransitioning || newWorkDisabled
 												? ""
@@ -8092,7 +8103,7 @@ export function Timeline({
 								turn.turnId &&
 								retryControl &&
 								retryableTurn &&
-								turn.turnId !== composerRecoveryTurnId &&
+								!(composerRecoveryTurnId && (turn.turnId === composerRecoveryTurnId || retryableTurn.usageLimit)) &&
 									turn.outcome?.state === "failed"
 									? {
 											onRetry: () => {

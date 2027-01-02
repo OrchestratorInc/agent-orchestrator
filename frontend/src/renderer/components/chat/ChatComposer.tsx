@@ -603,6 +603,7 @@ export const ChatComposer = memo(function ChatComposer({
 	contextSendable = false,
 	unsentContextLabel,
 	onUnsentChange,
+	limitedNotice,
 	queuedDock,
 	onFloatingStackResize,
 	onCompact,
@@ -843,6 +844,8 @@ export const ChatComposer = memo(function ChatComposer({
 	unsentContextLabel?: (clientMessageId: string) => string | undefined;
 	/** Told when the message waiting to be retried changes: parked, retried, discarded or restored. */
 	onUnsentChange?: () => void;
+	/** What a chat at its usage limit offers, floating at the right above the other boxes. */
+	limitedNotice?: ReactNode;
 	/** Queued messages rendered above the composer. */
 	queuedDock?: ReactNode;
 	/** Told, before paint, when the boxes floating over the transcript change height. */
@@ -4385,6 +4388,7 @@ export const ChatComposer = memo(function ChatComposer({
 			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
 				{requestAnnouncement ? <span key={requestAnnouncementId} role="alert" className="sr-only">{t("chat.request.waiting", { request: requestAnnouncement })}</span> : null}
 				<div ref={floatingStackRef} className="chat-composer-floating-stack">
+					{limitedNotice}
 					{queuedDock ? (
 						<div
 							// The queue appears at once, like its rows: no entrance fade.
