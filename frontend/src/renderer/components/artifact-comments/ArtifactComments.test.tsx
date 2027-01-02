@@ -11,7 +11,7 @@ import {
 	type ArtifactCommentThread,
 } from "../../../shared/artifact-comments";
 import { ThreadView, type ArtifactThreadActions } from "./ArtifactCommentsPanel";
-import { useArtifactComments } from "./useArtifactComments";
+import { ArtifactCommentEditConflictError, useArtifactComments } from "./useArtifactComments";
 import { useCommentBridge } from "./useCommentBridge";
 
 const mocks = vi.hoisted(() => ({ client: {} as Record<string, unknown> }));
@@ -131,6 +131,115 @@ describe("useArtifactComments", () => {
 		answer(saved);
 		await act(async () => { await posting; });
 		expect(copies()).toBe(1);
+	});
+
+	it("saves an edit when a fresh read confirms the original body is unchanged", async () => {
+		const client = fakeClient();
+		const updated = { ...thread().comments[1], body: "Updated text.", editedAt: "2026-11-23T10:00:00Z" };
+		client.editArtifactShareComment.mockImplementation(async () => {
+			client.listArtifactShareComments.mockResolvedValue({ notModified: false, snapshot: snapshot({ threads: [thread({ comments: [thread().comments[0], updated] })] }), etag: "\"r42-v3\"" });
+			return updated;
+		});
+		const { result } = renderHook(() => useArtifactComments("cf-staging-x7"), { wrapper: wrap(client) });
+		await waitFor(() => expect(result.current.snapshot).toBeDefined());
+		await act(async () => { await result.current.edit("c2", "Updated text.", "Yes, will add."); });
+		expect(client.listArtifactShareComments).toHaveBeenCalledWith("cf-staging-x7", { allVersions: true });
+		expect(client.editArtifactShareComment).toHaveBeenCalledWith("cf-staging-x7", "c2", { body: "Updated text." });
+		await waitFor(() => expect(result.current.snapshot!.threads[0].comments[1].body).toBe("Updated text."));
+	});
+
+	it("rejects a stale edit without calling the edit API when the server body changed or was deleted", async () => {
+		const client = fakeClient();
+		const { result } = renderHook(() => useArtifactComments("cf-staging-x7"), { wrapper: wrap(client) });
+		await waitFor(() => expect(result.current.snapshot).toBeDefined());
+		const changed = thread({ comments: [thread().comments[0], { ...thread().comments[1], body: "Newer from window 2." }] });
+		client.listArtifactShareComments.mockResolvedValueOnce({ notModified: false, snapshot: snapshot({ threads: [changed] }), etag: "\"r42-v3\"" });
+		await expect(result.current.edit("c2", "Old draft.", "Yes, will add.")).rejects.toMatchObject({ name: "ArtifactCommentEditConflictError", reason: "changed" });
+		expect(client.editArtifactShareComment).not.toHaveBeenCalled();
+
+		const deleted = thread({ comments: [thread().comments[0], { ...thread().comments[1], deleted: true }] });
+		client.listArtifactShareComments.mockResolvedValueOnce({ notModified: false, snapshot: snapshot({ threads: [deleted] }), etag: "\"r43-v3\"" });
+		await expect(result.current.edit("c2", "Old draft.", "Yes, will add.")).rejects.toMatchObject({ name: "ArtifactCommentEditConflictError", reason: "deleted" });
+		expect(client.editArtifactShareComment).not.toHaveBeenCalled();
+	});
+
+	it("rejects an edit when the preflight read fails or returns 304 without a snapshot", async () => {
+		const client = fakeClient();
+		const { result } = renderHook(() => useArtifactComments("cf-staging-x7"), { wrapper: wrap(client) });
+		await waitFor(() => expect(result.current.snapshot).toBeDefined());
+		client.listArtifactShareComments.mockRejectedValueOnce(new Error("offline"));
+		await expect(result.current.edit("c2", "Draft.", "Yes, will add.")).rejects.toMatchObject({ name: "ArtifactCommentEditConflictError", reason: "unverified" });
+		client.listArtifactShareComments.mockResolvedValueOnce({ notModified: true, etag: "\"r41-v3\"" });
+		await expect(result.current.edit("c2", "Draft.", "Yes, will add.")).rejects.toMatchObject({ name: "ArtifactCommentEditConflictError", reason: "unverified" });
+		expect(client.editArtifactShareComment).not.toHaveBeenCalled();
+	});
+});
+
+describe("ThreadView stale-edit conflict handling", () => {
+	function actions(edit: ArtifactThreadActions["edit"], drafts = new Map<string, string>(), draftOrigins = new Map<string, string>()): ArtifactThreadActions {
+		return { edit, reply: vi.fn(), setStatus: vi.fn(), remove: vi.fn(), markSent: vi.fn(), drafts, draftOrigins };
+	}
+
+	it("keeps draft and original body across remounts and polls, then surfaces the conflict and saved body on Save", async () => {
+		const drafts = new Map([["c2", "Window 1 draft"]]);
+		const draftOrigins = new Map([["c2", "Yes, will add."]]);
+		const edit = vi.fn().mockRejectedValueOnce(new ArtifactCommentEditConflictError("changed"));
+		const Wrapper = wrap(fakeClient());
+		const polled = thread({ comments: [thread().comments[0], { ...thread().comments[1], body: "Window 2 saved." }] });
+		const { rerender } = render(<Wrapper><ThreadView comments={actions(edit, drafts, draftOrigins)} thread={polled} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
+		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Window 1 draft");
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This comment changed elsewhere. Your draft is kept here."));
+		expect(edit).toHaveBeenCalledWith("c2", "Window 1 draft", "Yes, will add.");
+		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Window 1 draft");
+		expect(screen.getByTestId("artifact-comment-saved-body")).toHaveTextContent("Window 2 saved.");
+		expect(drafts.get("c2")).toBe("Window 1 draft");
+		expect(draftOrigins.get("c2")).toBe("Yes, will add.");
+		rerender(<Wrapper><ThreadView comments={actions(edit, drafts, draftOrigins)} thread={polled} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
+		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Window 1 draft");
+		fireEvent.click(screen.getByRole("button", { name: "Continue with latest" }));
+		expect(drafts.get("c2")).toBe("Window 1 draft");
+		expect(draftOrigins.get("c2")).toBe("Window 2 saved.");
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		edit.mockResolvedValueOnce({ ...polled.comments[1], body: "Window 1 draft" });
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(edit).toHaveBeenLastCalledWith("c2", "Window 1 draft", "Window 2 saved."));
+	});
+
+	it("allows retrying after an unverifiable preflight without losing the draft", async () => {
+		const drafts = new Map([["c2", "Retry draft"]]);
+		const draftOrigins = new Map([["c2", "Yes, will add."]]);
+		const edit = vi.fn()
+			.mockRejectedValueOnce(new ArtifactCommentEditConflictError("unverified"))
+			.mockResolvedValueOnce({ ...thread().comments[1], body: "Retry draft" });
+		const Wrapper = wrap(fakeClient());
+		render(<Wrapper><ThreadView comments={actions(edit, drafts, draftOrigins)} thread={thread()} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Couldn't check for newer edits. Your draft is kept here."));
+		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Retry draft");
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(edit).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.queryByRole("textbox", { name: "Edit" })).not.toBeInTheDocument());
+		expect(drafts.has("c2")).toBe(false);
+		expect(draftOrigins.has("c2")).toBe(false);
+	});
+
+	it("keeps the editor open with the draft and disables Save when the comment was deleted", async () => {
+		const deletedDrafts = new Map([["c2", "Unsaved after delete"]]);
+		const deletedOrigins = new Map([["c2", "Yes, will add."]]);
+		const deletedEdit = vi.fn().mockRejectedValueOnce(new ArtifactCommentEditConflictError("deleted"));
+		const deletedThread = thread({ comments: [thread().comments[0], { ...thread().comments[1], deleted: true }] });
+		const Wrapper = wrap(fakeClient());
+		const { rerender, unmount } = render(<Wrapper><ThreadView comments={actions(deletedEdit, deletedDrafts, deletedOrigins)} thread={thread()} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This comment was deleted elsewhere. Your draft is kept here."));
+		rerender(<Wrapper><ThreadView comments={actions(deletedEdit, deletedDrafts, deletedOrigins)} thread={deletedThread} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
+		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Unsaved after delete");
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+		unmount();
+		render(<Wrapper><ThreadView comments={actions(deletedEdit, deletedDrafts, deletedOrigins)} thread={deletedThread} viewer={{ userId: "owner-1", isOwner: true }} /></Wrapper>);
+		expect(screen.getByRole("textbox", { name: "Edit" })).toHaveValue("Unsaved after delete");
+		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 	});
 });
 
