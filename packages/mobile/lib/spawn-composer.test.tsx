@@ -186,6 +186,9 @@ describe("SpawnComposer", () => {
 			const later = baseProps({ prompt: "One\nTwo\nThree\nFour", disabled: true });
 			await update(later);
 			expect(editorHost(root).props).toMatchObject({ text: "One\nTwo\nThree\nFour", sendBlocked: true });
+			editorHost(root).props.editor.onSend();
+			expect(later.onSpawn).not.toHaveBeenCalled();
+			await update({ ...later, disabled: false });
 			// The editor's last change can land just before its Start, ahead of the page's render.
 			editorHost(root).props.editor.onChange("One\nTwo");
 			editorHost(root).props.editor.onSend();
@@ -236,6 +239,16 @@ describe("SpawnComposer", () => {
 		await act(async () => primary(renderer!.root).props.onPress());
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 		expect(props.onSpawn).toHaveBeenCalledExactlyOnceWith("Is there a way for it ");
+	});
+
+	it("cancels Start if the page disables it before the iOS field blurs", async () => {
+		const props = baseProps();
+		const native = { isFocused: () => true, blur: vi.fn() };
+		await act(async () => { renderer = create(<SpawnComposer {...props} />, { createNodeMock: (element) => element.type === "TextInput" ? native : null }); });
+		act(() => primary(renderer!.root).props.onPress());
+		act(() => renderer!.update(<SpawnComposer {...props} disabled />));
+		act(() => renderer!.root.findByType("TextInput" as never).props.onBlur());
+		expect(props.onSpawn).not.toHaveBeenCalled();
 	});
 
 	it("holds the disc with a spinner while the task starts", async () => {
