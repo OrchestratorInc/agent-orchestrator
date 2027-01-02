@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -26,6 +27,8 @@ var (
 	// Callers needing structured retry hints (Retry-After / RateLimit-Reset)
 	// should use errors.As to extract a *RateLimitError.
 	ErrRateLimited = errors.Errorf("gitlab scm: rate limited")
+	// ErrHostCooldown carries no retry hints because the SCM observer would pause every GitLab host for them.
+	ErrHostCooldown = errors.Errorf("%w: host cooldown active", ErrRateLimited)
 )
 
 // RateLimitError carries the structured backoff hints from a GitLab 429
@@ -108,6 +111,7 @@ type ClientOptions struct {
 	Token      TokenSource
 	RESTBase   string
 	UserAgent  string
+	Cooldown   *httpkit.HostCooldownGate
 }
 
 // Client wraps the GitLab REST API v4. It handles auth, ETag caching, and
@@ -117,6 +121,7 @@ type Client struct {
 	tokens    TokenSource
 	restBase  string
 	userAgent string
+	cooldown  *httpkit.HostCooldownGate
 
 	mu       sync.Mutex
 	etagOut  map[string]string
@@ -139,14 +144,30 @@ func NewClient(opts ClientOptions) *Client {
 	if ua == "" {
 		ua = defaultUserAgent
 	}
+	cooldown := opts.Cooldown
+	if cooldown == nil {
+		cooldown = httpkit.NewHostCooldownGate()
+	}
 	return &Client{
 		http:      hc,
 		tokens:    opts.Token,
 		restBase:  base,
 		userAgent: ua,
+		cooldown:  cooldown,
 		etagOut:   make(map[string]string, cacheMaxEntries),
 		bodyOut:   make(map[string][]byte, cacheMaxEntries),
 	}
+}
+
+func (c *Client) checkCooldown(host string) error {
+	if _, _, cooling := c.cooldown.Check(host); cooling {
+		return ErrHostCooldown
+	}
+	return nil
+}
+
+func (c *Client) doHTTP(ctx context.Context, req *http.Request) (*http.Response, error) {
+	return c.cooldown.Do(ctx, c.http, req, c.checkCooldown)
 }
 
 // doRESTWithETag performs a GET with an externally-managed ETag. It does NOT
@@ -164,7 +185,7 @@ func (c *Client) doRESTWithETag(ctx context.Context, path string, q url.Values, 
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return RESTResponse{}, err
 	}
@@ -223,7 +244,7 @@ func (c *Client) doWrite(ctx context.Context, method, path string, q url.Values,
 		return RESTResponse{}, err
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return RESTResponse{}, errors.Errorf("gitlab scm: %s %s: %w", method, path, err)
 	}
@@ -270,7 +291,7 @@ func (c *Client) doPOSTFile(ctx context.Context, path, fileName, contentType str
 	if err := c.authorize(ctx, req); err != nil {
 		return RESTResponse{}, err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return RESTResponse{}, errors.Errorf("gitlab scm: POST %s: %w", path, err)
 	}
@@ -306,7 +327,7 @@ func (c *Client) doGET(ctx context.Context, path string, q url.Values) (RESTResp
 		req.Header.Set("If-None-Match", prevETag)
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return RESTResponse{}, err
 	}
@@ -361,7 +382,7 @@ func (c *Client) doGETRaw(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", c.userAgent)
-	resp, err := c.http.Do(req)
+	resp, err := c.doHTTP(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +451,7 @@ func (c *Client) doGETPaginated(ctx context.Context, path string, q url.Values, 
 			return false, err
 		}
 		req.Header.Set("User-Agent", c.userAgent)
-		resp, err := c.http.Do(req)
+		resp, err := c.doHTTP(ctx, req)
 		if err != nil {
 			return false, err
 		}
@@ -580,7 +601,11 @@ func readResponseBody(resp *http.Response, path string) ([]byte, error) {
 	return body, nil
 }
 
+// authorize checks the cooldown first because `glab auth status` itself queries GitLab.
 func (c *Client) authorize(ctx context.Context, req *http.Request) error {
+	if err := c.checkCooldown(req.URL.Host); err != nil {
+		return err
+	}
 	if c.tokens == nil {
 		return nil
 	}

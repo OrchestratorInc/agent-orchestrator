@@ -1,6 +1,7 @@
 package trackerintake
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -763,4 +764,184 @@ func TestSeenIssueIDsKeepsAMovedSessionsIssue(t *testing.T) {
 	if !seenIssueIDs(sessions)["github:acme/demo#12"] {
 		t.Fatal("a moved session still works on its issue elsewhere; intake must not respawn it")
 	}
+}
+
+type hintedRateLimitError struct {
+	retryAfter time.Duration
+	resetAt    time.Time
+	local      bool
+}
+
+func (e hintedRateLimitError) Error() string                { return "rate limited" }
+func (e hintedRateLimitError) GetRetryAfter() time.Duration { return e.retryAfter }
+func (e hintedRateLimitError) GetResetAt() time.Time        { return e.resetAt }
+func (e hintedRateLimitError) IsLocalCooldown() bool        { return e.local }
+
+func TestPollRateLimitCooldownSkipsSameProviderHostAndUsesHint(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	store := &fakeStore{projects: []domain.ProjectRecord{
+		{ID: "gl-1", RepoOriginURL: "https://gitlab.com/acme/one.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+		{ID: "gl-2", RepoOriginURL: "https://gitlab.com/acme/two.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+		{ID: "gl-self", RepoOriginURL: "https://gitlab.internal:8443/acme/self.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+		{ID: "gh-1", RepoOriginURL: "https://github.com/acme/gh.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+	}}
+	tracker := &fakeTracker{
+		failRepos: map[string]error{
+			"acme/one": hintedRateLimitError{retryAfter: 10 * time.Minute},
+		},
+	}
+	var logBuf bytes.Buffer
+	observer := New(singleResolver(tracker), store, &fakeSpawner{}, Config{
+		Clock:          func() time.Time { return now },
+		FailureBackoff: time.Minute,
+		Logger:         slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("first Poll: %v", err)
+	}
+	repoNatives := func(repos []domain.TrackerRepo) string {
+		names := make([]string, len(repos))
+		for i, r := range repos {
+			names[i] = r.Native
+		}
+		return strings.Join(names, ",")
+	}
+	wantFirst := "acme/one,acme/self,acme/gh"
+	if got := repoNatives(tracker.repos); got != wantFirst {
+		t.Fatalf("first poll repos = %v, want %v", got, wantFirst)
+	}
+	if strings.Contains(logBuf.String(), "level=ERROR") {
+		t.Fatalf("unexpected ERROR log on rate-limit cooldown: %s", logBuf.String())
+	}
+
+	now = now.Add(2 * time.Minute)
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("second Poll: %v", err)
+	}
+	wantSecond := "acme/one,acme/self,acme/gh,acme/self,acme/gh"
+	if got := repoNatives(tracker.repos); got != wantSecond {
+		t.Fatalf("second poll repos during 10m hint = %v, want %v", got, wantSecond)
+	}
+
+	now = now.Add(8 * time.Minute)
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("third Poll: %v", err)
+	}
+	if len(tracker.repos) != 8 {
+		t.Fatalf("third poll total calls = %d, want 8 (gitlab.com resumed after 10m)", len(tracker.repos))
+	}
+}
+
+func TestPollWarnsOnceForMissingTrackerScope(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	store := &fakeStore{projects: []domain.ProjectRecord{
+		{ID: "no-scope", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+	}}
+	var logBuf bytes.Buffer
+	observer := New(singleResolver(&fakeTracker{}), store, &fakeSpawner{}, Config{
+		Clock:          func() time.Time { return now },
+		FailureBackoff: time.Minute,
+		Logger:         slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("first Poll: %v", err)
+	}
+	now = now.Add(2 * time.Minute)
+	if err := observer.Poll(context.Background()); err != nil {
+		t.Fatalf("second Poll: %v", err)
+	}
+	logs := logBuf.String()
+	if got := strings.Count(logs, `level=WARN msg="tracker intake: skipping project without tracker scope"`); got != 1 {
+		t.Fatalf("WARN count = %d, want 1; logs:\n%s", got, logs)
+	}
+	if got := strings.Count(logs, `level=DEBUG msg="tracker intake: skipping project without tracker scope"`); got != 1 {
+		t.Fatalf("DEBUG count = %d, want 1; logs:\n%s", got, logs)
+	}
+}
+
+type rateLimitedTracker struct {
+	fakeTracker
+	list func() error
+}
+
+func (t *rateLimitedTracker) List(ctx context.Context, repo domain.TrackerRepo, filter domain.ListFilter) ([]domain.Issue, error) {
+	_, _ = t.fakeTracker.List(ctx, repo, filter)
+	return nil, t.list()
+}
+
+func TestPollRateLimitDeadline(t *testing.T) {
+	start := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name  string
+		err   hintedRateLimitError
+		delay time.Duration
+		want  time.Duration
+	}{
+		{"local cooldown ignores the failure floor", hintedRateLimitError{retryAfter: 20 * time.Second, local: true}, 0, 20 * time.Second},
+		{"deadline starts when List returns", hintedRateLimitError{retryAfter: 10 * time.Minute}, 25 * time.Second, 10*time.Minute + 25*time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			now := start
+			store := &fakeStore{projects: []domain.ProjectRecord{
+				{ID: "gl", RepoOriginURL: "https://gitlab.com/acme/one.git", Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}},
+			}}
+			tracker := &rateLimitedTracker{list: func() error {
+				now = now.Add(tt.delay)
+				return tt.err
+			}}
+			observer := New(singleResolver(tracker), store, &fakeSpawner{}, Config{Clock: func() time.Time { return now }})
+			for _, step := range []struct {
+				at    time.Duration
+				calls int
+			}{{0, 1}, {tt.want - time.Second, 1}, {tt.want, 2}} {
+				now = start.Add(step.at)
+				if err := observer.Poll(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				if len(tracker.repos) != step.calls {
+					t.Fatalf("List calls at +%v = %d, want %d", step.at, len(tracker.repos), step.calls)
+				}
+			}
+		})
+	}
+}
+
+func TestPollProviderCooldownKeyAndClock(t *testing.T) {
+	start := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	now := start
+	project := func(id, origin string) domain.ProjectRecord {
+		return domain.ProjectRecord{ID: id, RepoOriginURL: origin, Config: domain.ProjectConfig{TrackerIntake: domain.TrackerIntakeConfig{Enabled: true, Assignee: "alice"}}}
+	}
+	store := &fakeStore{projects: []domain.ProjectRecord{
+		project("slow", "https://gitlab.internal/acme/slow.git"),
+		project("port", "https://gitlab.com:443/acme/port.git"),
+		project("alias", "https://www.gitlab.com:443/acme/alias.git"),
+	}}
+	var listed []string
+	tracker := &rateLimitedTracker{}
+	tracker.list = func() error {
+		native := tracker.repos[len(tracker.repos)-1].Native
+		listed = append(listed, native)
+		if native == "acme/slow" {
+			now = now.Add(10 * time.Second)
+			return nil
+		}
+		return hintedRateLimitError{retryAfter: 10 * time.Minute}
+	}
+	observer := New(singleResolver(tracker), store, &fakeSpawner{}, Config{Clock: func() time.Time { return now }})
+	poll := func(want string) {
+		t.Helper()
+		listed = nil
+		if err := observer.Poll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(listed, ","); got != want {
+			t.Fatalf("listed = %q, want %q", got, want)
+		}
+	}
+	poll("acme/slow,acme/port")
+	now = start.Add(10*time.Minute + 5*time.Second)
+	poll("acme/slow,acme/port")
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -36,6 +37,8 @@ type ProviderOptions struct {
 	// selection ensures the gitlab.com token is not attached to a self-managed
 	// host and vice versa.
 	HostTokens map[string]TokenSource
+
+	Cooldown *httpkit.HostCooldownGate
 }
 
 // Provider implements the provider-neutral scm.Provider interface for GitLab.
@@ -89,6 +92,13 @@ func NewProvider(opts ProviderOptions) (*Provider, error) {
 			return nil, err
 		}
 	}
+	cooldown := opts.Cooldown
+	if cooldown == nil && opts.Client != nil && opts.Client.cooldown != nil {
+		cooldown = opts.Client.cooldown
+	}
+	if cooldown == nil {
+		cooldown = httpkit.NewHostCooldownGate()
+	}
 	c := opts.Client
 	if c == nil {
 		c = NewClient(ClientOptions{
@@ -96,6 +106,7 @@ func NewProvider(opts ProviderOptions) (*Provider, error) {
 			Token:      opts.Token,
 			RESTBase:   opts.RESTBase,
 			UserAgent:  opts.UserAgent,
+			Cooldown:   cooldown,
 		})
 	}
 	logger := opts.Logger
@@ -129,6 +140,7 @@ func NewProvider(opts ProviderOptions) (*Provider, error) {
 			Token:      opts.Token,
 			UserAgent:  opts.UserAgent,
 			RESTBase:   opts.RESTBase,
+			Cooldown:   cooldown,
 		},
 		hostClients: map[string]*Client{},
 		cache:       newCache(),

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/tracker/httpkit"
 )
 
 type responseRoundTripper func(*http.Request) (*http.Response, error)
@@ -53,19 +55,24 @@ func TestResponseReadFailure(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/%d", operation, status), func(t *testing.T) {
 				readErr := errors.New("response interrupted")
 				body := &failingResponseBody{err: readErr}
-				c := NewClient(ClientOptions{HTTPClient: &http.Client{Transport: responseRoundTripper(func(req *http.Request) (*http.Response, error) {
-					wantMethod := http.MethodGet
-					if operation == "merge" {
-						wantMethod = http.MethodPut
-					}
-					if req.Method != wantMethod {
-						t.Errorf("request method = %s, want %s", req.Method, wantMethod)
-					}
-					resp := testResponse(status, `"new"`, "")
-					resp.Header.Set("Retry-After", "60")
-					resp.Body = body
-					return resp, nil
-				})}})
+				now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+				gate := httpkit.NewHostCooldownGateWithClock(func() time.Time { return now })
+				c := NewClient(ClientOptions{
+					Cooldown: gate,
+					HTTPClient: &http.Client{Transport: responseRoundTripper(func(req *http.Request) (*http.Response, error) {
+						wantMethod := http.MethodGet
+						if operation == "merge" {
+							wantMethod = http.MethodPut
+						}
+						if req.Method != wantMethod {
+							t.Errorf("request method = %s, want %s", req.Method, wantMethod)
+						}
+						resp := testResponse(status, `"new"`, "")
+						resp.Header.Set("Retry-After", "60")
+						resp.Body = body
+						return resp, nil
+					})},
+				})
 				const path = "/projects/1/merge_requests/42"
 				c.storeCacheEntry(c.restURL(path, nil), `"old"`, []byte(`{"id":1}`))
 				var resp RESTResponse
@@ -100,6 +107,9 @@ func TestResponseReadFailure(t *testing.T) {
 					t.Errorf("pagination handler called %d times after failed read", handlerCalls)
 				}
 				assertResponseErrorClass(t, status, err)
+				if status == http.StatusTooManyRequests {
+					now = now.Add(time.Minute)
+				}
 				c.http.Transport = responseRoundTripper(func(req *http.Request) (*http.Response, error) {
 					if got := req.Header.Get("If-None-Match"); got != `"old"` {
 						t.Errorf("validator after failed read = %q, want old", got)
@@ -267,5 +277,113 @@ func TestDoGETPaginatedReadFailureStopsNextPage(t *testing.T) {
 	})
 	if !errors.Is(err, readErr) || truncated || calls != 2 || handled != 1 {
 		t.Errorf("pagination = truncated %v, error %v, requests %d, handled %d; want read error after first page", truncated, err, calls, handled)
+	}
+}
+
+func TestSharedCooldownShortCircuitsAcrossClients(t *testing.T) {
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	gate := httpkit.NewHostCooldownGateWithClock(func() time.Time { return now })
+	calls := 0
+	transport := responseRoundTripper(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			resp := testResponse(http.StatusTooManyRequests, "", `{"message":"rate limit"}`)
+			resp.Header.Set("Retry-After", "120")
+			return resp, nil
+		}
+		return testResponse(http.StatusOK, "", `{}`), nil
+	})
+	hc := &http.Client{Transport: transport}
+	c1 := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://gitlab.example/api/v4", Cooldown: gate})
+	tokenLookups := 0
+	tokens := &GLabTokenSource{GLab: func(context.Context) (string, error) {
+		tokenLookups++
+		return "tok", nil
+	}}
+	c2 := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://gitlab.example/api/v4", Cooldown: gate, Token: tokens})
+	other := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://gitlab.example:8443/api/v4", Cooldown: gate})
+
+	if _, err := c1.doGET(context.Background(), "/projects/1", nil); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("c1.doGET err = %v, want ErrRateLimited", err)
+	}
+	if calls != 1 {
+		t.Fatalf("calls after initial 429 = %d, want 1", calls)
+	}
+
+	assertLocalCooldown := func(name string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrHostCooldown) || !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("%s err = %v, want ErrHostCooldown", name, err)
+		}
+	}
+
+	_, err := c2.doRESTWithETag(context.Background(), "/projects/1", nil, "")
+	assertLocalCooldown("doRESTWithETag", err)
+	_, err = c2.doGET(context.Background(), "/projects/1", nil)
+	assertLocalCooldown("doGET", err)
+	_, err = c2.doGETRaw(context.Background(), "/projects/1/jobs/1/trace")
+	assertLocalCooldown("doGETRaw", err)
+	_, err = c2.doWrite(context.Background(), http.MethodPut, "/projects/1/merge_requests/1/merge", nil, nil)
+	assertLocalCooldown("doWrite", err)
+	_, err = c2.doPOSTFile(context.Background(), "/projects/1/uploads", "a.txt", "text/plain", []byte("x"))
+	assertLocalCooldown("doPOSTFile", err)
+	_, err = c2.doGETPaginated(context.Background(), "/projects/1/merge_requests", nil, func([]byte) error { return nil })
+	assertLocalCooldown("doGETPaginated", err)
+
+	if calls != 1 {
+		t.Fatalf("outbound calls during active cooldown = %d, want 1", calls)
+	}
+	// `glab auth status` queries GitLab itself, so a lookup would bypass the gate.
+	if tokenLookups != 0 {
+		t.Fatalf("token lookups during active cooldown = %d, want 0", tokenLookups)
+	}
+	if _, err := other.doGET(context.Background(), "/projects/1", nil); err != nil {
+		t.Fatalf("different port should not be blocked: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("calls after unblocked host = %d, want 2", calls)
+	}
+
+	now = now.Add(2 * time.Minute)
+	if _, err := c2.doGET(context.Background(), "/projects/1", nil); err != nil {
+		t.Fatalf("c2.doGET after expiry = %v, want nil", err)
+	}
+	if calls != 3 {
+		t.Fatalf("calls after cooldown expiry = %d, want 3", calls)
+	}
+}
+
+func TestCooldownAppliesToRedirectHops(t *testing.T) {
+	const origin, target = "gitlab.example", "gitlab.example:8443"
+	for _, cooling := range []bool{true, false} {
+		gate := httpkit.NewHostCooldownGate()
+		if cooling {
+			gate.Record(target, time.Minute, time.Time{})
+		}
+		requests := map[string]int{}
+		hc := &http.Client{Transport: responseRoundTripper(func(req *http.Request) (*http.Response, error) {
+			requests[req.URL.Host]++
+			if req.URL.Host == target {
+				return testResponse(http.StatusTooManyRequests, "", `{}`), nil
+			}
+			resp := testResponse(http.StatusTemporaryRedirect, "", "")
+			resp.Header.Set("Location", "https://"+target+req.URL.Path)
+			return resp, nil
+		})}
+		c := NewClient(ClientOptions{HTTPClient: hc, RESTBase: "https://" + origin + "/api/v4", Cooldown: gate})
+
+		_, err := c.doGET(context.Background(), "/projects/1", nil)
+
+		if !errors.Is(err, ErrRateLimited) || errors.Is(err, ErrHostCooldown) != cooling {
+			t.Errorf("target cooling %v: err = %v", cooling, err)
+		}
+		if wantHits := map[bool]int{true: 0, false: 1}[cooling]; requests[target] != wantHits {
+			t.Errorf("target cooling %v: requests to target = %d, want %d", cooling, requests[target], wantHits)
+		}
+		_, _, originCooling := gate.Check(origin)
+		_, _, targetCooling := gate.Check(target)
+		if originCooling || !targetCooling {
+			t.Errorf("target cooling %v: origin cooling = %v, target cooling = %v; want only target", cooling, originCooling, targetCooling)
+		}
 	}
 }

@@ -69,6 +69,7 @@ type Options struct {
 	UserAgent    string
 	AllowedHosts []string
 	HostTokens   map[string]scmgitlab.TokenSource
+	Cooldown     *httpkit.HostCooldownGate
 
 	SkipTokenPreflight bool
 }
@@ -108,6 +109,7 @@ type Tracker struct {
 	hosts map[string]hostEntry
 
 	preflight httpkit.PreflightCache
+	cooldown  *httpkit.HostCooldownGate
 }
 
 // New checks for a token unless SkipTokenPreflight defers lookup to the request.
@@ -147,11 +149,16 @@ func New(opts Options) (*Tracker, error) {
 		hosts[h] = he
 	}
 
+	cooldown := opts.Cooldown
+	if cooldown == nil {
+		cooldown = httpkit.NewHostCooldownGate()
+	}
 	t := &Tracker{
 		http:        opts.HTTPClient,
 		userAgent:   ua,
 		defaultHost: hostEntry{baseURL: baseURL, tokens: src},
 		hosts:       hosts,
+		cooldown:    cooldown,
 	}
 	if t.http == nil {
 		t.http = &http.Client{Timeout: 30 * time.Second}
@@ -396,7 +403,24 @@ func (t *Tracker) do(ctx context.Context, he hostEntry, method, path string, bod
 	return respBody, err
 }
 
+func (t *Tracker) checkCooldown(host string) error {
+	resetAt, retryAfter, cooling := t.cooldown.Check(host)
+	if !cooling {
+		return nil
+	}
+	return &RateLimitError{
+		ResetAt:       resetAt,
+		RetryAfter:    retryAfter,
+		Message:       "host cooldown active",
+		Sentinel:      ErrRateLimited,
+		LocalCooldown: true,
+	}
+}
+
 func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path string, body any) ([]byte, string, error) {
+	if err := t.checkCooldown(httpkit.CooldownHostFromURL(he.baseURL)); err != nil {
+		return nil, "", err
+	}
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -420,7 +444,7 @@ func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path stri
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 
-	resp, err := t.http.Do(req)
+	resp, err := t.cooldown.Do(ctx, t.http, req, t.checkCooldown)
 	if err != nil {
 		return nil, "", errors.Errorf("gitlab tracker: %s %s: %w", method, path, err)
 	}
@@ -428,7 +452,11 @@ func (t *Tracker) roundTrip(ctx context.Context, he hostEntry, method, path stri
 	nextPath := httpkit.ParseLinkNext(resp.Header.Get("Link"), he.baseURL)
 	respBody, readErr := io.ReadAll(resp.Body)
 	if readErr != nil {
-		return nil, "", errors.Errorf("gitlab tracker: read response body: %w", readErr)
+		err := errors.Errorf("gitlab tracker: read response body: %w", readErr)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			err = errors.Join(err, classifyError(resp, respBody))
+		}
+		return nil, "", err
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return respBody, nextPath, nil
