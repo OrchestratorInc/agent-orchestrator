@@ -5,10 +5,10 @@ import type { components } from "../../../../api/schema";
 import { closeShellTerminal } from "../../../hooks/useShellTerminals";
 import type { TerminalSessionState } from "../../../hooks/useTerminalSession";
 import type { AgentId } from "../../../lib/agent-options";
-import { apiErrorCode, getApiBaseUrl } from "../../../lib/api-client";
-import { baseUrlForHost } from "../../../lib/host-clients";
+import { apiErrorCode } from "../../../lib/api-client";
+import { createHostTerminalMux } from "../../../lib/host-terminal-mux";
+import { useHostConnection } from "../../../hooks/useHostConnection";
 import { useShellMaybe } from "../../../lib/shell-context";
-import { createTerminalMux, muxUrlFromApiBase } from "../../../lib/terminal-mux";
 import { useResolvedTheme } from "../../../stores/ui-store";
 import { SettingsBrowserLinkContext } from "../SettingsBrowserOverlay";
 import { TerminalPane } from "../../TerminalPane";
@@ -47,14 +47,13 @@ export function HarnessAuthTerminalPanel({ workflow, hostId, onClose, onRetry, o
 	const { t } = useTranslation();
 	const theme = useResolvedTheme();
 	const shell = useShellMaybe();
-	const openLoginLink = useContext(SettingsBrowserLinkContext);
+	const hostConnected = Boolean(useHostConnection(hostId).baseUrl);
+	const openSettingsBrowser = useContext(SettingsBrowserLinkContext);
+	const openHostLoginLink = useCallback((url: string) => void openSettingsBrowser?.(url, hostId), [openSettingsBrowser, hostId]);
+	const openLoginLink = hostId && openSettingsBrowser ? openHostLoginLink : openSettingsBrowser;
 	// Logout and connect can exit before attachment. Own its mux so a shell-list refresh
 	// cannot prune the retained cache entry before we receive the exit event.
-	const createMux = useCallback(() => {
-		const base = hostId ? baseUrlForHost(hostId) : getApiBaseUrl();
-		if (hostId && !base) throw new Error("Remote host disconnected");
-		return createTerminalMux(muxUrlFromApiBase(base ?? ""));
-	}, [hostId]);
+	const createMux = useCallback(() => createHostTerminalMux(hostId), [hostId]);
 	const panelRef = useRef<HTMLDivElement>(null);
 	const inputRequestIdRef = useRef(0);
 	const activeInputRequestIdRef = useRef<number | null>(null);
@@ -113,7 +112,7 @@ export function HarnessAuthTerminalPanel({ workflow, hostId, onClose, onRetry, o
 				</div>
 			</div>
 			{/* Full-screen setup TUIs need enough rows for their provider pickers. */}
-			<div className="h-[min(600px,75vh)] min-h-0" data-settings-inline-edit=""><TerminalPane createMux={hostId || workflow.action === "logout" || workflow.action === "connect" ? createMux : undefined} daemonReady={hostId ? true : shell ? shell.daemonStatus.state === "ready" : true} focusRequested={workflow.phase === "running" && terminalState === "attached"} fontSize={12} inputRequest={inputRequest} onInputRequestResult={handleInputRequestResult} onLinkOpen={openLoginLink} suppressLoginDim={workflow.agentId === "cline" && workflow.action === "login"} onTerminalStateChange={handleTerminalState} terminalTarget={{ kind: "shell", handleId: workflow.terminal.handleId, generation: workflow.terminal.createdAt, title: workflow.terminal.title }} theme={theme} /></div>
+			<div className="h-[min(600px,75vh)] min-h-0" data-settings-inline-edit=""><TerminalPane createMux={hostId || workflow.action === "logout" || workflow.action === "connect" ? createMux : undefined} daemonReady={hostId ? hostConnected : shell ? shell.daemonStatus.state === "ready" : true} focusRequested={workflow.phase === "running" && terminalState === "attached"} fontSize={12} inputRequest={inputRequest} onInputRequestResult={handleInputRequestResult} onLinkOpen={openLoginLink} suppressLoginDim={workflow.agentId === "cline" && workflow.action === "login"} onTerminalStateChange={handleTerminalState} terminalTarget={{ kind: "shell", handleId: workflow.terminal.handleId, generation: workflow.terminal.createdAt, title: workflow.terminal.title }} theme={theme} /></div>
 			{retryable ? <div className="flex items-center justify-end gap-2 border-t border-(--color-border-settings-input) bg-surface/90 px-3 py-2">{workflow.phase === "unverified" && workflow.overrideKey ? (workflow.overrideKey.clearable && onClearOverrideAndRecheck ? <Button type="button" size="sm" variant="secondary" disabled={rechecking} onClick={() => void runRecheck(onClearOverrideAndRecheck)}>{t("settings.harness.clearKeyAndRecheck", { name: workflow.overrideKey.name })}</Button> : onRecheckAuth ? <Button type="button" size="sm" variant="secondary" disabled={rechecking} onClick={() => void runRecheck(onRecheckAuth)}>{t("settings.harness.recheckSignIn")}</Button> : null) : null}<Button type="button" size="sm" variant="secondary" disabled={rechecking} onClick={workflow.phase === "cleanup_failed" ? onClose : onRetry}>{workflow.phase === "cleanup_failed" ? t("settings.harness.retry") : workflow.action === "logout" ? t("settings.harness.logout") : workflow.action === "connect" ? t("settings.harness.perplexityConnect") : workflow.action === "setup" ? t("settings.harness.setup") : t("settings.harness.login")}</Button></div> : null}
 		</div>
 	);

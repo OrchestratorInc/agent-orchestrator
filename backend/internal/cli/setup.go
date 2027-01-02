@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -1185,6 +1186,14 @@ func (c *commandContext) setupGitHubStep(ctx context.Context, opts setupOptions)
 		why += "; this repository has no GitHub remote, so setup does not need it"
 	}
 	if path, err := c.deps.LookPath("gh"); err != nil || path == "" {
+		if cfg, err := config.Load(); err == nil {
+			managed := filepath.Join(cfg.DataDir, "bin", ports.ManagedToolsDir, "gh")
+			if path, err := c.deps.LookPath(managed); err == nil && path != "" {
+				step.Detail = "the GitHub CLI Orchestrator installed is not signed in; " + why
+				step.Fix = shellQuote(managed) + " auth login"
+				return step
+			}
+		}
 		step.Detail = "the GitHub CLI (gh) is not installed; " + why + "; install it from https://cli.github.com, then run `gh auth login`"
 		step.Fix = setupOpenURL("https://cli.github.com")
 		if path, err := c.deps.LookPath("brew"); err == nil && path != "" {

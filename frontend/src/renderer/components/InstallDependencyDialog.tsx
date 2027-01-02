@@ -8,6 +8,7 @@ import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { stripAnsi } from "../lib/ansi";
 import { aoBridge } from "../lib/bridge";
+import { clientForSessionHost } from "../lib/host-clients";
 import { installerProgress } from "../lib/installer-progress";
 import type { OnboardingStep } from "../lib/onboarding-steps";
 import type { OnboardingAction } from "../lib/onboarding-telemetry-schema";
@@ -75,7 +76,7 @@ export type InstallTelemetry = { action: Extract<OnboardingAction, "dependency_i
  *  interval while running. One target is ever in flight at a time — this
  *  gate only ever needs one, and serializing keeps the UI unambiguous about
  *  which command is running. `telemetry` is read as each install starts. */
-export function useInstallRunner(onSucceeded: () => void, telemetry?: () => InstallTelemetry | undefined) {
+export function useInstallRunner(onSucceeded: () => void, telemetry?: () => InstallTelemetry | undefined, hostId?: string) {
 	const [target, setTarget] = useState<InstallTarget | null>(null);
 	const [job, setJob] = useState<InstallJobWithNotice | undefined>(undefined);
 	const [previews, setPreviews] = useState<Partial<Record<InstallTarget, InstallJobWithNotice>>>({});
@@ -115,26 +116,39 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 			pollRef.current = null;
 		}
 	};
-	useEffect(() => stopPolling, []);
+	const mountedRef = useRef(false);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			stopPolling();
+		};
+	}, []);
 
 	const poll = (polledTarget: InstallTarget) => {
 		stopPolling();
+		if (!mountedRef.current) return;
 		const generation = generationRef.current;
 		pollRef.current = window.setInterval(() => {
 			void (async () => {
-				const { data, error } = await apiClient.GET("/api/v1/system/install/{target}", {
+				// A host that disconnects mid-install throws here; polling resumes when it is back.
+				const { data, error } = await (async () => clientForSessionHost(hostId).GET("/api/v1/system/install/{target}", {
 					params: { path: { target: polledTarget } },
-				});
+				}))().catch((error: unknown) => ({ data: undefined, error }));
 				if (generation !== generationRef.current) return;
 				if (error || !data) return; // transient — try again next tick
 				setJob(data as InstallJobWithNotice);
 				if (isActiveInstallJob(data)) return;
+				generationRef.current += 1;
 				stopPolling();
 				settleTelemetry(polledTarget, data);
 				if (data.status === "succeeded") markSucceeded(polledTarget);
 			})();
 		}, POLL_INTERVAL_MS);
 	};
+	const pollFnRef = useRef(poll);
+	pollFnRef.current = poll;
+	const startingRef = useRef(false);
 
 	// GET doubles as a safe install-plan preview. In particular, Linux returns
 	// Unsupported plus the exact sudo command, so the renderer can show manual
@@ -143,20 +157,25 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 		if (inspectedRef.current.has(nextTarget)) return;
 		inspectedRef.current.add(nextTarget);
 		try {
-			const { data, error } = await apiClient.GET("/api/v1/system/install/{target}", {
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/system/install/{target}", {
 				params: { path: { target: nextTarget } },
 			});
 			if (error || !data) return;
 			setPreviews((current) => ({ ...current, [nextTarget]: data as InstallJobWithNotice }));
+			if (isActiveInstallJob(data) && !startingRef.current && pollRef.current === null) {
+				setTarget(nextTarget);
+				setJob(data as InstallJobWithNotice);
+				pollFnRef.current(nextTarget);
+			}
+			if (data.status === "succeeded" && mountedRef.current) onSucceededRef.current();
 		} catch {
 			// The requirements gate remains usable if plan inspection fails. The
 			// POST action will still surface its own concrete error when selected.
 		} finally {
 			setInspectedTargets((current) => ({ ...current, [nextTarget]: true }));
 		}
-	}, []);
+	}, [hostId]);
 
-	const startingRef = useRef(false);
 	const start = async (nextTarget: InstallTarget) => {
 		// One install request at a time: a second click before the daemon answers does nothing.
 		if (startingRef.current) return;
@@ -171,7 +190,7 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 		reportingRef.current = reporting;
 		if (reporting) startOnboardingAction(reporting.action, { target: nextTarget, step: reporting.step });
 		try {
-			const { data, error } = await apiClient.POST("/api/v1/system/install/{target}", {
+			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/system/install/{target}", {
 				params: { path: { target: nextTarget } },
 			});
 			if (error || !data) {

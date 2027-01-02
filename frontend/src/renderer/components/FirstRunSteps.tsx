@@ -1,11 +1,12 @@
 import { DialogDescription, DialogTitle } from "./ui/dialog";
-import { ChevronLeft, FolderClosed, MessageSquarePlus } from "@/components/app-icons";
+import { ChevronLeft, FolderClosed, LoaderCircle, MessageSquarePlus } from "@/components/app-icons";
 import { motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { useHostConnection } from "../hooks/useHostConnection";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
-import { isConfirmedGitHubSignOut, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
+import { hostGitHubStatus, type HostGitHubStatus, isConfirmedGitHubSignOut, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
 import {
 	completeOnboardingStepIfViewed,
@@ -18,6 +19,9 @@ import {
 	useOnboardingStep,
 } from "../lib/onboarding-telemetry";
 import { agentLabel } from "../lib/agent-options";
+import { apiErrorCode } from "../lib/api-client";
+import { aoBridge } from "../lib/bridge";
+import { createHostTerminalMux } from "../lib/host-terminal-mux";
 import { type ImportCandidate, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown } from "../lib/session-import";
 import { useShellMaybe } from "../lib/shell-context";
 import { useResolvedTheme } from "../stores/ui-store";
@@ -79,14 +83,16 @@ export type GitHubState = {
 	 * not a reason to block anyone, so unknown never counts as needing setup.
 	 */
 	needsSetup: boolean;
+	/** The check on a remote host, for showing that it is running or offering a retry. */
+	hostCheck?: { status: HostGitHubStatus; retry: () => void };
 };
 
 export const NO_GITHUB_STATE: GitHubState = { known: true, hasGitHub: false, needsSetup: false };
 
 /** Reads the GitHub CLI state for first-run children; the checks run only while this is mounted. */
-export function WithGitHubState({ children }: { children: (state: GitHubState) => ReactNode }) {
-	const { query, requirements } = useSystemRequirementsGate();
-	const auth = useGitHubAuthRequirement();
+export function WithGitHubState({ hostId, children }: { hostId?: string; children: (state: GitHubState) => ReactNode }) {
+	const { query, requirements } = useSystemRequirementsGate(hostId);
+	const auth = useGitHubAuthRequirement(false, hostId);
 	// A probe that errors, never starts (preview builds) or hangs must not leave
 	// the source step on its placeholder: after a short wait, treat GitHub as unavailable.
 	const [gaveUp, setGaveUp] = useState(false);
@@ -96,27 +102,57 @@ export function WithGitHubState({ children }: { children: (state: GitHubState) =
 	}, []);
 	const answered = (query.isSuccess || query.isError) && (auth.isSuccess || auth.isError);
 	const known = answered || gaveUp;
-	const installed = requirements.find((requirement) => requirement.id === "gh")?.satisfied !== false;
-	const hasGitHub = known && installed && auth.data?.satisfied === true;
+	// Only the GitHub check counts on a host: the first requirements answer there skips the login shell and can miss gh.
+	const hostStatus = hostId ? hostGitHubStatus(auth) : undefined;
+	const installed = Boolean(hostId) || requirements.find((requirement) => requirement.id === "gh")?.satisfied !== false;
+	const hasGitHub = hostStatus ? hostStatus === "signed-in" : known && installed && auth.data?.satisfied === true;
 	useEffect(() => {
-		if (hasGitHub) completeOnboardingStepIfViewed("github_auth");
-	}, [hasGitHub]);
+		if (hasGitHub && !hostId) completeOnboardingStepIfViewed("github_auth");
+	}, [hasGitHub, hostId]);
 	const needsSetup = !installed || auth.data?.satisfied === false;
-	return <>{children({ known, hasGitHub, needsSetup })}</>;
+	return <>{hostId && hasGitHub ? <FinishedHostLogin hostId={hostId} /> : null}{children({ known, hasGitHub, needsSetup, ...(hostStatus ? { hostCheck: { status: hostStatus, retry: () => void auth.refetch() } } : {}) })}</>;
 }
 
-/** Install the GitHub CLI if it is missing, then sign in. Calls `onReady` once both are done. */
-export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onSkip?: () => void }) {
+/** Closes a host's login terminal once it is signed in, when the setup panel is already gone. */
+function FinishedHostLogin({ hostId }: { hostId: string }) {
+	const { data: terminal, clear } = useGitHubAuthTerminal(hostId);
+	const { mutate: closeTerminal } = useCloseShellTerminal(hostId);
+	useEffect(() => {
+		if (terminal) closeTerminal(terminal.handleId, { onSuccess: clear });
+	}, [terminal, closeTerminal, clear]);
+	return null;
+}
+
+/** Says that a host's GitHub check is running, or that it failed and can be retried. */
+export function HostGitHubCheck({ status, retry }: { status: HostGitHubStatus; retry: () => void }) {
 	const { t } = useTranslation();
-	const { query, requirements } = useSystemRequirementsGate();
-	const cliMissing = requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
+	if (status === "failed") {
+		return <div className="flex items-center justify-between gap-2">
+			<p role="alert" className="text-control text-destructive">{t("remote.github.checkFailed")}</p>
+			<Button type="button" variant="secondary" size="sm" onClick={retry}>{t("notify.retry")}</Button>
+		</div>;
+	}
+	return status === "checking" ? <p role="status" className="flex items-center gap-2 text-control text-muted-foreground"><LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />{t("session.statusChecking")}</p> : null;
+}
+
+/** Install the GitHub CLI if it is missing, then sign in, on a remote host when given one. Calls `onReady` once both are done. */
+export function GitHubSetupPanel({ hostId, onReady, onSkip }: { hostId?: string; onReady: () => void; onSkip?: () => void }) {
+	const { t } = useTranslation();
+	const { query, requirements } = useSystemRequirementsGate(hostId);
 	const [terminalState, setTerminalState] = useState<TerminalSessionState>("idle");
 	const loginRunning = terminalState === "connecting" || terminalState === "attached" || terminalState === "reattaching";
-	const auth = useGitHubAuthRequirement(loginRunning);
-	const startLogin = useStartGitHubAuthTerminal();
-	const terminalQuery = useGitHubAuthTerminal();
+	const auth = useGitHubAuthRequirement(loginRunning, hostId);
+	const hostStatus = hostId ? hostGitHubStatus(auth) : undefined;
+	const startLogin = useStartGitHubAuthTerminal(hostId);
+	// Older hosts answer "signed out" when gh is missing, and say so only once a login is started.
+	const ghNotFound = Boolean(hostId) && startLogin.isError && apiErrorCode(startLogin.error.cause) === "GITHUB_CLI_UNAVAILABLE";
+	const cliMissing = hostStatus ? hostStatus === "missing" || (hostStatus === "signed-out" && ghNotFound) : requirements.find((requirement) => requirement.id === "gh")?.satisfied === false;
+	const terminalQuery = useGitHubAuthTerminal(hostId);
 	const terminal = terminalQuery.data;
-	const { mutate: closeTerminal } = useCloseShellTerminal();
+	const { mutate: closeTerminal } = useCloseShellTerminal(hostId);
+	const hostConnected = Boolean(useHostConnection(hostId).baseUrl);
+	const createMux = useCallback(() => createHostTerminalMux(hostId), [hostId]);
+	const openRemoteLoginLink = useCallback((url: string) => void aoBridge.app.openExternal(url).catch(() => undefined), []);
 	const theme = useResolvedTheme();
 	const shell = useShellMaybe();
 	const authRefetch = useRef(auth.refetch);
@@ -126,12 +162,13 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 	// This panel also serves the clone dialog long after onboarding; it reports
 	// to the funnel only while onboarding (the first-run window or the tour) shows.
 	const install = useInstallRunner(() => {
-		void Promise.resolve(query.refetch())
+		if (hostId) startLogin.reset();
+		void Promise.resolve(hostId ? undefined : query.refetch())
 			.then(() => authRefetch.current())
 			.then((result) => {
 				if (result.data?.satisfied) readyRef.current();
 			});
-	}, () => (onboardingInProgress() ? { action: "gh_install", step: "github_auth" } : undefined));
+	}, () => (!hostId && onboardingInProgress() ? { action: "gh_install", step: "github_auth" } : undefined), hostId);
 	const { inspect } = install;
 	useEffect(() => {
 		if (cliMissing) void inspect("gh");
@@ -141,22 +178,24 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 	// needed, abandoned if the window goes away first, completed once signed in.
 	const needsSetup = cliMissing || auth.data?.satisfied === false;
 	useEffect(() => {
-		if (!needsSetup || !onboardingInProgress()) return;
+		if (hostId || !needsSetup || !onboardingInProgress()) return;
 		reportOnboardingStep("github_auth", "viewed");
 		const onHide = () => reportOnboardingStep("github_auth", "abandoned");
 		window.addEventListener("pagehide", onHide);
 		return () => window.removeEventListener("pagehide", onHide);
-	}, [needsSetup]);
+	}, [hostId, needsSetup]);
 
 	// Signed in, from the login terminal or from outside the app: nothing left to do.
-	const signedIn = auth.data?.satisfied === true;
+	const signedIn = hostStatus ? hostStatus === "signed-in" : auth.data?.satisfied === true;
 	useEffect(() => {
 		if (!signedIn) return;
-		finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
-		completeOnboardingStepIfViewed("github_auth");
+		if (!hostId) {
+			finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
+			completeOnboardingStepIfViewed("github_auth");
+		}
 		if (terminal) closeTerminal(terminal.handleId, { onSuccess: terminalQuery.clear });
 		readyRef.current();
-	}, [signedIn, terminal, closeTerminal, terminalQuery.clear]);
+	}, [hostId, signedIn, terminal, closeTerminal, terminalQuery.clear]);
 	// The onboarding attempt this panel's own Sign in started, if any. Its
 	// login failing ends only that one: an attempt started elsewhere (the
 	// Tools page's login, before Skip setup) is not this panel's to end.
@@ -174,7 +213,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 		});
 	}, [terminalState]);
 	const signIn = () => {
-		if (onboardingInProgress()) {
+		if (!hostId && onboardingInProgress()) {
 			startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth" });
 			ownAttempt.current = onboardingActionAttempt("gh_sign_in", "gh");
 		} else {
@@ -184,10 +223,13 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 	};
 
 	const loginEnded = terminalState === "exited" || terminalState === "error";
+	const offerSignIn = !hostStatus || startLogin.isPending || (hostStatus === "signed-out" && !loginRunning);
+	// Polling during a login would flash "checking", so only a failure shows then.
+	const shownStatus = loginRunning ? (auth.isError ? "failed" : "signed-out") : hostStatus;
 	return (
 		<div className="flex flex-col gap-3">
 			<GitHubIcon className="mx-auto my-10 size-10 text-foreground" />
-			{cliMissing ? (
+			{cliMissing || (hostStatus && install.running) ? (
 				<InstallAction
 					primaryLabel={t("startup.installGh")}
 					disabled={install.running}
@@ -199,7 +241,7 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 				/>
 			) : (
 				<>
-					<Button
+					{!offerSignIn && shownStatus ? <HostGitHubCheck status={shownStatus} retry={() => void auth.refetch()} /> : <Button
 						loading={startLogin.isPending} loadingLabel={t("startup.githubLoginStarting")}
 						type="button"
 						variant="primary"
@@ -211,12 +253,12 @@ export function GitHubSetupPanel({ onReady, onSkip }: { onReady: () => void; onS
 						}}
 					>
 						{loginEnded ? t("startup.githubLoginTryAgain") : t("startup.githubLogin")}
-					</Button>
+					</Button>}
 					{startLogin.isError ? <p className="text-xs text-destructive" role="alert">{startLogin.error.message}</p> : null}
 					{terminal ? (
 						<div className="overflow-hidden rounded-lg border border-[var(--color-border-import-modal)] bg-terminal" data-testid="github-auth-terminal">
 							<div className="h-[220px] min-h-0">
-								<TerminalPane daemonReady={shell ? shell.daemonStatus.state === "ready" : true} focusRequested={terminalState === "attached"} fontSize={12} onTerminalStateChange={setTerminalState} terminalTarget={{ kind: "shell", handleId: terminal.handleId, generation: terminal.createdAt, title: terminal.title }} theme={theme} />
+								<TerminalPane createMux={hostId ? createMux : undefined} onLinkOpen={hostId ? openRemoteLoginLink : undefined} daemonReady={hostId ? hostConnected : !shell ? true : shell.daemonStatus.state === "ready"} focusRequested={terminalState === "attached"} fontSize={12} onTerminalStateChange={setTerminalState} terminalTarget={{ kind: "shell", handleId: terminal.handleId, generation: terminal.createdAt, title: terminal.title }} theme={theme} />
 							</div>
 						</div>
 					) : null}

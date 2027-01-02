@@ -119,3 +119,27 @@ func TestListSymlinkPermissionDenied(t *testing.T) {
 	require.Equal(t, apierr.KindForbidden, apiErr.Kind)
 	require.Equal(t, "FS_FORBIDDEN", apiErr.Code)
 }
+
+func TestCreateMakesOneFolderInsideTheParent(t *testing.T) {
+	parent := t.TempDir()
+	path, err := New().Create(t.Context(), parent, " app ")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(parent, "app"), path)
+	require.DirExists(t, path)
+
+	_, err = New().Create(t.Context(), parent, "app")
+	var apiErr *apierr.Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, "FS_EXISTS", apiErr.Code)
+	for _, name := range []string{"", "..", ".ssh", "a/b", `a\b`, "../app2"} {
+		_, err = New().Create(t.Context(), parent, name)
+		require.ErrorAs(t, err, &apiErr, name)
+		require.Equal(t, "FS_INVALID_NAME", apiErr.Code, name)
+	}
+	for _, bad := range []string{"relative", path + string(filepath.Separator) + ".."} {
+		_, err = New().Create(t.Context(), bad, "app2")
+		require.ErrorAs(t, err, &apiErr, bad)
+		require.Equal(t, "FS_PATH_NOT_ABSOLUTE", apiErr.Code, bad)
+	}
+	require.NoDirExists(t, filepath.Join(parent, "app2"))
+}

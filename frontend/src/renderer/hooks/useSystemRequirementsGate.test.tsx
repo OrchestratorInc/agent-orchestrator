@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -20,8 +20,15 @@ vi.mock("../lib/api-client", () => ({
 
 vi.mock("../lib/preview-mode", () => ({ usesPreviewWorkspaceData: false }));
 
+const hostGet = vi.hoisted(() => vi.fn());
+vi.mock("../lib/host-clients", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/host-clients")>()),
+	clientForSessionHost: (hostId?: string) => (hostId ? { GET: (path: string) => hostGet(hostId, path) } : apiClient),
+}));
+
 import type { ShellTerminal } from "./useShellTerminals";
 import { apiClient } from "../lib/api-client";
+import { HostGitHubDialog } from "../components/settings/HostGitHubDialog";
 import { githubAuthAutoLoginOfferedQueryKey, githubAuthTerminalQueryKey, systemRequirementsQueryKey, useGitHubAuthAutoLoginOffered, useGitHubAuthRequirement, useGitHubAuthTerminal, useSystemRequirementsGate } from "./useSystemRequirementsGate";
 
 const loginTerminal: ShellTerminal = {
@@ -172,5 +179,47 @@ describe("useGitHubAuthRequirement", () => {
 		const callsAfterStopping = getMock.mock.calls.length;
 		await act(async () => vi.advanceTimersByTimeAsync(5_100));
 		expect(getMock).toHaveBeenCalledTimes(callsAfterStopping);
+	});
+});
+
+describe("GitHub setup on a host", () => {
+	it("offers sign-in only for the shown host's own confirmed sign-out", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const answers: Record<string, (value: unknown) => void> = {};
+		hostGet.mockImplementation((hostId: string, path: string) => path === "/api/v1/system/github-auth"
+			? new Promise((resolve) => { answers[hostId] = resolve; })
+			: Promise.resolve({ data: { requirements: [{ id: "gh", satisfied: true }] } }));
+		const signedOut = { data: { id: "github-auth", satisfied: false } };
+		const signIn = () => screen.queryByRole("button", { name: "Sign in with GitHub" });
+		const dialog = (hostId: string) => <HostGitHubDialog hostId={hostId} label={hostId} onClose={() => undefined} />;
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { rerender, unmount } = render(dialog("box-a"), { wrapper: wrapper(queryClient) });
+
+		await act(async () => vi.advanceTimersByTimeAsync(6_000));
+		expect(screen.getByText("Checking…")).toBeInTheDocument();
+		expect(signIn()).toBeNull();
+
+		const lateAnswer = answers["box-a"]!;
+		rerender(dialog("box-b"));
+		await act(async () => vi.advanceTimersByTimeAsync(0));
+		await act(async () => lateAnswer(signedOut));
+		expect(signIn()).toBeNull();
+
+		await act(async () => answers["box-b"]!({ error: { code: "GITHUB_AUTH_CHECK_FAILED" } }));
+		const retry = await screen.findByRole("button", { name: "Retry" });
+		expect(signIn()).toBeNull();
+
+		fireEvent.click(retry);
+		await screen.findByText("Checking…");
+		expect(signIn()).toBeNull();
+		await act(async () => answers["box-b"]!(signedOut));
+		await waitFor(() => expect(signIn()).toBeEnabled());
+
+		unmount();
+		await act(async () => vi.advanceTimersByTimeAsync(1_000));
+		render(dialog("box-b"), { wrapper: wrapper(queryClient) });
+		await screen.findByText("Checking…");
+		expect(signIn()).toBeNull();
+		cleanup();
 	});
 });

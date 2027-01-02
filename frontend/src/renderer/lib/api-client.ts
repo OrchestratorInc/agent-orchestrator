@@ -456,7 +456,7 @@ export async function reportingFetch(input: Request): Promise<Response> {
 		response = await fetch(input);
 	} catch (error) {
 		markApiError(error);
-		if (!(error instanceof DOMException && error.name === "AbortError")) reportApiError(operation, "network_error");
+		if (!(error instanceof DOMException && error.name === "AbortError") && !isExpectedTimeout(error)) reportApiError(operation, "network_error");
 		throw error;
 	}
 	if (!response.ok) await reportResponseError(operation, response);

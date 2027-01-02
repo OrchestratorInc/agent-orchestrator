@@ -337,3 +337,24 @@ func TestPackageManagerCloudflaredStartsTheWaitingConnector(t *testing.T) {
 		t.Fatal("the connector waiting on cloudflared was not started")
 	}
 }
+
+func TestGHDownloadsThePinnedReleaseUntilItIsRejected(t *testing.T) {
+	rejected := errors.New("network down")
+	s, _ := newDownloadService("linux", "amd64", func(download ports.ManagedBinaryDownload) (string, error) {
+		if download.Name != "gh" || download.Dir != ports.ManagedToolsDir {
+			t.Errorf("download = %+v", download)
+		}
+		return "", rejected
+	}, "apt-get")
+	for _, want := range []Status{StatusFailed, StatusFailed} {
+		if _, err := s.Start(context.Background(), TargetGH); err != nil {
+			t.Fatal(err)
+		}
+		waitForStatus(t, s, TargetGH, want)
+		rejected = fmt.Errorf("%w: checksum mismatch", ports.ErrDownloadRejected)
+	}
+	next, err := s.Start(context.Background(), TargetGH)
+	if err != nil || next.Status != StatusUnsupported || !strings.Contains(next.Command, "apt-get") {
+		t.Fatalf("after a rejected download: %+v, err=%v", next, err)
+	}
+}

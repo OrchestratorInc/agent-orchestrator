@@ -7,6 +7,8 @@ import { aoBridge } from "../../../lib/bridge";
 import { clientForHost, connectHost, disconnectHost } from "../../../lib/host-clients";
 import { HarnessLoginPanel } from "./HarnessLoginPanel";
 
+vi.mock("../../../hooks/useHostLoopback", () => ({ useLoopbackReach: () => undefined }));
+
 afterEach(async () => {
 	cleanup();
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
