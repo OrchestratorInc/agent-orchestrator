@@ -568,6 +568,10 @@ func TestGrokSubagentApprovalDiffStaysOnItsEdit(t *testing.T) {
 	if asked.Title != nil || asked.Kind != nil {
 		t.Fatalf("approval = %+v, want only the diff added to what Grok asked", asked)
 	}
+	// Grok asks again on the child's session once the turn that launched it ends.
+	if again := askFor(t, conv, "child", "edit-1", "a.txt"); len(again.Content) != 1 || again.Content[0].Diff == nil {
+		t.Fatalf("approval on the child's session = %+v, want the edit's diff", again.Content)
+	}
 	assertShown(t, sendAll(t, conv, childEditEnd("child", "edit-1", "a.txt", acpsdk.ToolCallStatusCompleted)),
 		"row under "+launch+" completed with diff", "turn changed a.txt")
 }
@@ -602,6 +606,13 @@ func TestGrokSubagentApprovalDiffCases(t *testing.T) {
 			want:   []string{x + " running with diff"},
 		},
 		{
+			// Grok 2.0.31 announces a nested child as the root session's, which
+			// matches no launch, so this row is all that shows its edit.
+			name: "a diff from a nested child that is not followed shows on the child", open: nil,
+			frames: []acpsdk.SessionNotification{bareDiff("child", "edit-1", "a.txt")},
+			want:   []string{x + " running with diff"},
+		},
+		{
 			name: "a diff nobody owns keeps its own row", open: nil,
 			frames: []acpsdk.SessionNotification{bareDiff("parent", "edit-1", "a.txt")},
 			want:   []string{"own row running with diff", "turn changed a.txt"},
@@ -625,8 +636,15 @@ func TestGrokSubagentApprovalDiffCases(t *testing.T) {
 			want:   []string{"own row completed with diff", "turn changed a.txt"},
 		},
 		{
-			name: "a child editing after its turn ended leaves the next turn's files alone", open: []string{"child"},
-			setup: func(conv *conversation) { conv.activeTurn = "turn-2" },
+			name: "an edit approved after the turn ended is still its changed file", open: []string{"child"},
+			setup: func(conv *conversation) { conv.activeTurn, conv.turnModelID = "", "turn-1" },
+			frames: []acpsdk.SessionNotification{bareDiff("child", "edit-1", "a.txt"),
+				childEditEnd("child", "edit-1", "a.txt", completed)},
+			want: []string{x + " running with diff", x + " completed with diff", "turn changed a.txt"},
+		},
+		{
+			name: "an edit approved in a later turn leaves that turn's files alone", open: []string{"child"},
+			setup: func(conv *conversation) { conv.activeTurn, conv.turnModelID = "turn-2", "turn-2" },
 			frames: []acpsdk.SessionNotification{bareDiff("parent", "edit-1", "a.txt"),
 				childEditEnd("child", "edit-1", "a.txt", completed)},
 			want: []string{x + " running with diff", x + " completed with diff"},

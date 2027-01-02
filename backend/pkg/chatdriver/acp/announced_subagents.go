@@ -56,6 +56,7 @@ import (
 // sends the edit's diff to the session that launched the child: a
 // tool_call_update with only content, for a tool call that session never
 // started. routeAnnouncedApprovalDiff files it on the child's own tool call.
+// Once the launching turn has ended, Grok sends both on the child's session.
 
 // AnnouncedSubagents is a binding's knowledge of subagents its agent announces
 // over ACP. Launch is required.
@@ -508,9 +509,13 @@ func announcedEndStatus(status string) domain.ActivityStatus {
 	return domain.ActivityStatusFailed
 }
 
-// announcedToolLocked finds the open tool call id of a child that session
-// launched, or nil when none or more than one has it. The caller holds mu.
+// announcedToolLocked finds the open tool call id of the child on session, or
+// of a child that session launched. It returns nil when none or more than one
+// launched child has it. The caller holds mu.
 func (c *conversation) announcedToolLocked(session, id string) (string, *toolState) {
+	if child := c.announced[session]; child != nil && child.tools[id] != nil {
+		return session, child.tools[id]
+	}
 	parent := session
 	if session == c.sessionID {
 		parent = ""
@@ -539,13 +544,8 @@ func (c *conversation) routeAnnouncedApprovalDiff(params acpsdk.SessionNotificat
 	}
 	session, id := string(params.SessionId), string(update.ToolCallId)
 	c.mu.Lock()
-	known := c.tools[id] != nil
-	if session != c.sessionID {
-		child := c.announced[session]
-		known = child != nil && child.tools[id] != nil
-	}
 	owner, tool := c.announcedToolLocked(session, id)
-	if known || tool == nil {
+	if tool == nil || owner == session || (session == c.sessionID && c.tools[id] != nil) {
 		c.mu.Unlock()
 		return false
 	}
@@ -615,8 +615,8 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 		snapshot := *tool
 		toolEvent := c.announcedToolEventLocked(child, session, &snapshot, terminal)
 		event = &toolEvent
-		if tool.status == acpsdk.ToolCallStatusCompleted && child.turn == c.activeTurn {
-			// A turn's diff only counts edits made while it runs.
+		if tool.status == acpsdk.ToolCallStatusCompleted && (child.turn == c.activeTurn || child.turn == c.turnModelID) {
+			// Only the newest turn's diff is still kept, so later edits add to it.
 			edited = tool.content
 		}
 	case update.AgentMessageChunk != nil:
