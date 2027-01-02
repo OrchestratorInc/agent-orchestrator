@@ -35,7 +35,7 @@ Exit codes:
 | Code | Meaning |
 |---|---|
 | `0` | Ready (and the task started, with `--start`). A `--dry-run` also exits 0 with `ready: false` when setup still has work to do; read `ready` for the verdict. |
-| `10` | The user must do something first. `next_actions` lists runnable commands (the explanation is in each step's `detail`), such as the agent's login command or `gh auth login`. Show them to the user, wait until they are done, then rerun the command the `verify` step names (it keeps your `--path` and agent flags; a bare `ao setup` may pick another repository). |
+| `10` | The user must do something first. `next_actions` lists runnable commands (the explanation is in each step's `detail`), such as the agent's login command or `gh auth login`. Show them to the user, wait until they are done, then rerun the command the `verify` step names (it keeps your `--path` and agent flags; a bare `ao setup` may pick another repository). On Windows the printed commands work in both PowerShell and Command Prompt. A value neither can take safely is shown as `<type it yourself: special characters>`, and a `--start` task like that is left out and named in the `verify` detail: put the real value back yourself. |
 | `1` | A step failed; its `detail` says why. With `--start`, if `task.taskId` is set the task may already exist: check it with `ao task status <taskId>` instead of starting it again (see [task.md](task.md)). If the start step failed with no task id, a session may still exist: check `ao session ls` before sending the task again. |
 | `2` | Usage error: fix the command. |
 | `3` | The task started with `--start` is waiting on the user, for example for an approval. Do not start it again. |

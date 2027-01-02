@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -397,13 +398,21 @@ func setupApplyCommand(res *setupResult, opts setupOptions) string {
 		cmd += " --yes"
 	}
 	// Not yet submitted: the rerun should start the task too.
-	if opts.start != "" && res.Task == nil {
+	if opts.start != "" && res.Task == nil && setupCanQuote(runtime.GOOS, opts.start) {
 		cmd += " --start " + setupShellQuote(opts.start)
 		if opts.worker {
 			cmd += " --worker"
 		}
 	}
 	return cmd
+}
+
+// setupStartNote says that setupApplyCommand left the task out, or "".
+func setupStartNote(goos string, res *setupResult, opts setupOptions) string {
+	if opts.start == "" || res.Task != nil || setupCanQuote(goos, opts.start) {
+		return ""
+	}
+	return "; that command leaves out your --start task, which has characters PowerShell or Command Prompt could change or run, so add it yourself"
 }
 
 // finishSetup adds the verify step, the verdict and the next actions.
@@ -446,13 +455,13 @@ func finishSetup(res *setupResult, opts setupOptions) {
 		verify.Detail = fmt.Sprintf("setup is done and task %s is waiting on you: answer it in Orchestrator and follow it with `ao task wait %s`; do not run `ao setup --start` again", res.Task.TaskID, res.Task.TaskID)
 	case blocked:
 		verify.Status = setupNeedsHuman
-		verify.Detail = fmt.Sprintf("not ready: finish next_actions, then run `%s`", setupApplyCommand(res, opts))
+		verify.Detail = fmt.Sprintf("not ready: finish next_actions, then run `%s`", setupApplyCommand(res, opts)) + setupStartNote(runtime.GOOS, res, opts)
 		for _, s := range res.Steps {
 			if s.Status != setupFailed {
 				continue
 			}
 			verify.Status = setupFailed
-			verify.Detail = fmt.Sprintf("not ready: the %s step failed; fix what its detail names, then run `%s`", s.Step, setupApplyCommand(res, opts))
+			verify.Detail = fmt.Sprintf("not ready: the %s step failed; fix what its detail names, then run `%s`", s.Step, setupApplyCommand(res, opts)) + setupStartNote(runtime.GOOS, res, opts)
 			if s.Step == setupStepStart {
 				// The task may exist even when start failed (delivery not
 				// confirmed, no turn id yet): rerunning --start could send it
@@ -464,12 +473,12 @@ func finishSetup(res *setupResult, opts setupOptions) {
 	case res.pending && opts.check:
 		verify.Status = setupSkipped
 		apply := setupApplyCommand(res, opts)
-		verify.Detail = fmt.Sprintf("not ready: run `%s` to finish", apply)
+		verify.Detail = fmt.Sprintf("not ready: run `%s` to finish", apply) + setupStartNote(runtime.GOOS, res, opts)
 		res.NextActions = append(res.NextActions, apply)
 	case res.pending:
 		apply := setupApplyCommand(res, opts)
 		verify.Status = setupSkipped
-		verify.Detail = fmt.Sprintf("dry run: nothing changed; run `%s` to apply", apply)
+		verify.Detail = fmt.Sprintf("dry run: nothing changed; run `%s` to apply", apply) + setupStartNote(runtime.GOOS, res, opts)
 		res.NextActions = append(res.NextActions, apply)
 	}
 	if opts.start != "" && res.Ready && res.Task != nil {
@@ -1389,7 +1398,7 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 		case errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "NOT_A_GIT_REPO":
 			step.Status = setupNeedsHuman
 			step.Detail = fmt.Sprintf("%s is not a git repository", path)
-			step.Fix = fmt.Sprintf("git -C %s init && git -C %s commit --allow-empty -m \"initial commit\"", setupShellQuote(path), setupShellQuote(path))
+			step.Fix = setupInitialCommitFix(path)
 			return step
 		case errors.As(err, &apiErr) && apiErr.ErrorBody.Code == "PROJECT_UNBORN":
 			step.Status = setupNeedsHuman
@@ -1659,7 +1668,7 @@ func (c *commandContext) setupRepoPath(ctx context.Context, opts setupOptions) (
 			Step:   setupStepProject,
 			Status: setupNeedsHuman,
 			Detail: fmt.Sprintf("%s is not inside a git repository; make it one, or run `ao setup --path <repo>` with the repository to set up", abs),
-			Fix:    fmt.Sprintf("git -C %s init && git -C %s commit --allow-empty -m \"initial commit\"", setupShellQuote(abs), setupShellQuote(abs)),
+			Fix:    setupInitialCommitFix(abs),
 		}
 	}
 	top = filepath.Clean(top)
@@ -1705,7 +1714,7 @@ func (c *commandContext) setupCheckRepo(ctx context.Context, path string) *setup
 	if out, err := c.deps.CommandOutputInDir(ctx, path, "git", "rev-parse", "--show-toplevel"); err != nil || strings.TrimSpace(string(out)) == "" {
 		return &setupStep{Step: setupStepProject, Status: setupNeedsHuman,
 			Detail: fmt.Sprintf("%s is not a git repository", path),
-			Fix:    fmt.Sprintf("git -C %s init && git -C %s commit --allow-empty -m \"initial commit\"", setupShellQuote(path), setupShellQuote(path))}
+			Fix:    setupInitialCommitFix(path)}
 	}
 	if _, err := c.deps.CommandOutputInDir(ctx, path, "git", "rev-parse", "--verify", "-q", "HEAD"); err != nil {
 		return &setupStep{Step: setupStepProject, Status: setupNeedsHuman,
@@ -1748,7 +1757,9 @@ func (c *commandContext) branchFix(ctx context.Context, p setupBranchPlan, path,
 		return fmt.Sprintf("git -C %s remote -v", setupShellQuote(path))
 	}
 	if p.remote != "" {
-		return fmt.Sprintf("git -C %s fetch %s && git -C %s remote set-head %s --auto", setupShellQuote(path), setupShellQuote(p.remote), setupShellQuote(path), setupShellQuote(p.remote))
+		return setupCommandSequence(runtime.GOOS,
+			fmt.Sprintf("git -C %s fetch %s", setupShellQuote(path), setupShellQuote(p.remote)),
+			fmt.Sprintf("git -C %s remote set-head %s --auto", setupShellQuote(path), setupShellQuote(p.remote)))
 	}
 	for _, branch := range []string{"main", "master"} {
 		if _, err := c.deps.CommandOutputInDir(ctx, path, "git", "rev-parse", "-q", "--verify", "refs/heads/"+branch); err == nil {
@@ -2112,11 +2123,55 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
+// setupRetypeValue stands in for a value no Windows quoting keeps literal.
+const setupRetypeValue = `"<type it yourself: special characters>"`
+
+var setupWindowsBare = regexp.MustCompile(`^[A-Za-z0-9_./:][A-Za-z0-9_./:-]*$`)
+
 // setupShellQuote quotes a path for a command a person will paste, leaving a
 // plain path bare so the command stays readable.
 func setupShellQuote(s string) string {
+	return setupShellQuoteFor(runtime.GOOS, s)
+}
+
+// setupShellQuoteFor uses double quotes on Windows: PowerShell and Command Prompt both accept them.
+func setupShellQuoteFor(goos, s string) string {
+	if goos == "windows" {
+		if !setupCanQuote(goos, s) {
+			return setupRetypeValue
+		}
+		if setupWindowsBare.MatchString(s) {
+			return s
+		}
+		// A lone trailing backslash would escape the closing quote.
+		return `"` + s + s[len(strings.TrimRight(s, `\`)):] + `"`
+	}
 	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// setupCanQuote reports whether setupShellQuoteFor can keep s literal.
+func setupCanQuote(goos, s string) bool {
+	if goos != "windows" {
+		return true
+	}
+	// PowerShell drops the quotes of a value without a space, and ao.cmd then acts on &|<>^.
+	return !strings.ContainsAny(s, "\"“”„$`%") &&
+		!strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) &&
+		(strings.Contains(s, " ") || !strings.ContainsAny(s, "&|<>^"))
+}
+
+// setupCommandSequence avoids && on Windows, which Windows PowerShell 5.1 rejects.
+func setupCommandSequence(goos, first, second string) string {
+	if goos == "windows" {
+		return fmt.Sprintf("run `%s`, then `%s`", first, second)
+	}
+	return first + " && " + second
+}
+
+func setupInitialCommitFix(path string) string {
+	repo := setupShellQuote(path)
+	return setupCommandSequence(runtime.GOOS, "git -C "+repo+" init", "git -C "+repo+` commit --allow-empty -m "initial commit"`)
 }
