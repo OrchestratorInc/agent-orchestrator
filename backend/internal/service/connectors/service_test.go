@@ -3,13 +3,16 @@ package connectors
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -351,5 +354,354 @@ func TestAKeyCannotHoldTheSeparatorOfToolNames(t *testing.T) {
 	}
 	if got := importKey("My__Docs  Server"); got != "my-docs-server" {
 		t.Fatalf("a key made from a name = %q", got)
+	}
+}
+
+func syntheticLookup(_ context.Context, _, host string) ([]netip.Addr, error) {
+	addrs := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	if host == "zero.example.test" {
+		addrs = append(addrs, netip.MustParseAddr("0.1.2.3"))
+	}
+	if host == "mixed.example.test" {
+		addrs = append(addrs, netip.MustParseAddr("10.0.0.1"))
+	}
+	return addrs, nil
+}
+
+func TestCloudExportSendsValuesOnlyForConnectorsCloudCanUse(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.lookupIP = syntheticLookup
+	off := false
+	inputs := []Input{
+		{Name: "mixed", Transport: TransportHTTP, URL: "https://mixed.example.test/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Fixture": "test"}},
+		{Name: "docs", Transport: TransportHTTP, URL: "https://docs.example.com/mcp?key=k1", Auth: AuthHeader, Headers: map[string]string{"Authorization": "Bearer h1"}},
+		{Name: "files", Transport: TransportStdio, Command: "npx", Args: []string{"-y", "server"}, Env: map[string]string{"TOKEN": "e1"}},
+		{Name: "scoped", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e2"}, ProjectID: "demo"},
+		{Name: "several", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e3"}, ProjectIDs: []string{"demo", "other"}},
+		{Name: "excluding", Transport: TransportStdio, Command: "npx", Env: map[string]string{"TOKEN": "e4"}, ExcludedProjectIDs: []string{"demo"}},
+		{Name: "linear", Transport: TransportHTTP, URL: "https://mcp.linear.app/mcp?api_key=q1", Auth: AuthOAuth},
+		{Name: "paused", Transport: TransportStdio, Command: "npx", Enabled: &off},
+	}
+	for i, host := range []string{"0.0.0.1", "[::ffff:0.1.2.3]", "zero.example.test", "intranet", "100.64.0.1", "100.127.255.255", "198.18.0.1", "198.19.255.255", "[::ffff:100.64.0.1]"} {
+		inputs = append(inputs, Input{Name: fmt.Sprintf("private-%d", i), Transport: TransportHTTP, URL: "https://" + host + "/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Fixture": "test"}})
+	}
+	for _, in := range inputs {
+		if _, err := svc.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := svc.CloudExport(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]CloudConnector{}
+	for _, one := range got {
+		byKey[one.Key] = one
+	}
+	if mixed := byKey["mixed"]; !mixed.LocalAddress || mixed.URL != "" || mixed.Headers != nil {
+		t.Fatal("mixed DNS result included private connector values")
+	}
+	for _, one := range got {
+		if strings.HasPrefix(one.Key, "private-") && (!one.LocalAddress || one.URL != "" || one.Headers != nil) {
+			t.Errorf("%s has private connector values", one.Key)
+		}
+	}
+	if len(got) != len(inputs)-1 || byKey["paused"].Key != "" {
+		t.Fatalf("export = %+v", got)
+	}
+	if docs := byKey["docs"]; docs.Headers["Authorization"] != "Bearer h1" || docs.URL != "https://docs.example.com/mcp?key=k1" {
+		t.Fatalf("docs = %+v", docs)
+	}
+	if files := byKey["files"]; files.URL != "" || files.Headers != nil {
+		t.Fatalf("files = %+v", files)
+	}
+	for _, key := range []string{"scoped", "several", "excluding"} {
+		if scoped := byKey[key]; !scoped.ProjectScoped || scoped.URL != "" || scoped.Headers != nil {
+			t.Fatalf("%s = %+v", key, scoped)
+		}
+	}
+	if linear := byKey["linear"]; !linear.SignInMissing || linear.Headers != nil || strings.Contains(linear.URL, "q1") {
+		t.Fatalf("linear = %+v", linear)
+	}
+}
+
+func TestCloudExportDoesNotRenewAConnectorDisabledDuringLookup(t *testing.T) {
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	created, err := svc.Create(t.Context(), httpInput("docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer tokens.Close()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "fixture", RefreshToken: "r", Expiry: time.Now().Add(time.Minute)}
+	svc.lookupIP = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		svc.mu.Lock()
+		svc.records[svc.index(created.ID)].Enabled = false
+		svc.mu.Unlock()
+		return syntheticLookup(ctx, network, host)
+	}
+	got, err := svc.CloudExport(t.Context(), true)
+	if err != nil || len(got) != 1 || got[0].URL != "" || got[0].Headers != nil || requests.Load() != 0 {
+		t.Fatalf("disabled connector had %d refresh attempts, error %v", requests.Load(), err)
+	}
+}
+
+func TestLocalTokenStaysUsableDuringCloudRenewalAndDisable(t *testing.T) {
+	svc := New(t.TempDir(), testBaseURL)
+	svc.lookupIP = syntheticLookup
+	created, err := svc.Create(t.Context(), httpInput("docs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"renewed","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokens.Close()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", RefreshToken: "r", Expiry: time.Now().Add(5 * time.Minute)}
+	source := svc.tokenSource(created.ID)
+	done := make(chan error, 1)
+	go func() { _, err := svc.CloudExport(t.Context(), true); done <- err }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("renewal not started")
+	}
+	read := make(chan bool, 1)
+	go func() { token, err := source.Token(); read <- err == nil && token.AccessToken == "old" }()
+	select {
+	case ok := <-read:
+		if !ok {
+			t.Error("valid token unavailable")
+		}
+	case <-time.After(time.Second):
+		t.Error("local request blocked by background renewal")
+	}
+	svc.mu.Lock()
+	svc.records[0].Enabled = false
+	svc.mu.Unlock()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if svc.records[0].OAuth.AccessToken != "old" {
+		t.Error("renewal changed the disabled sign-in")
+	}
+}
+
+func TestCloudExportRenewsASignInCloseToExpiryAndKeepsItWhenRenewalFails(t *testing.T) {
+	ctx := context.Background()
+	var refused atomic.Bool
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if refused.Load() {
+			http.Error(w, "down", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"renewed","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokens.Close()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.lookupIP = syntheticLookup
+	created, err := svc.Create(ctx, httpInput("linear"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	soon := time.Now().Add(5 * time.Minute)
+	svc.mu.Lock()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: soon}
+	svc.mu.Unlock()
+	snapshot, err := svc.CloudExport(ctx, false)
+	if err != nil || snapshot[0].Headers != nil {
+		t.Fatalf("read-only export renewed the sign-in: %v", err)
+	}
+	expired, cancel := context.WithCancel(ctx)
+	cancel()
+	fallback, _, err := svc.cloudToken(expired, svc.records[0], true)
+	if err != nil || fallback == nil || fallback.AccessToken != "old" {
+		t.Fatalf("refresh deadline lost the valid token: %v", err)
+	}
+	refused.Store(true)
+	got, err := svc.CloudExport(ctx, true)
+	if err != nil || got[0].Headers["Authorization"] != "Bearer old" {
+		t.Fatalf("export with renewal down = %+v, %v", got, err)
+	}
+	if token, err := svc.tokenSource(created.ID).Token(); err != nil || token.AccessToken != "old" {
+		t.Fatalf("local token after failed renewal = %+v, %v", token, err)
+	}
+	refused.Store(false)
+	got, err = svc.CloudExport(ctx, true)
+	if err != nil || got[0].Headers["Authorization"] != "Bearer renewed" || !got[0].ExpiresAt.After(soon) {
+		t.Fatalf("export = %+v, %v", got, err)
+	}
+	if again, _ := svc.snapshot(created.ID); again.OAuth.AccessToken != "renewed" {
+		t.Fatalf("saved token = %+v", again.OAuth)
+	}
+}
+
+func TestCloudExportNeverPairsATokenWithATargetChangedWhileExporting(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.lookupIP = syntheticLookup
+	var id string
+	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		moved := httpInput("linear")
+		moved.URL = "https://elsewhere.example.com/mcp"
+		if _, err := svc.Update(ctx, id, moved); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"renewed","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer tokens.Close()
+	created, err := svc.Create(ctx, httpInput("linear"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = created.ID
+	svc.mu.Lock()
+	svc.records[0].OAuth = &oauthToken{ClientID: "c", TokenURL: tokens.URL, AccessToken: "old", TokenType: "Bearer", RefreshToken: "r", Expiry: time.Now().Add(5 * time.Minute)}
+	svc.mu.Unlock()
+	got, err := svc.CloudExport(ctx, true)
+	if err != nil || len(got) != 1 || got[0].Headers != nil || !got[0].SignInMissing {
+		t.Fatalf("export = %+v, %v", got, err)
+	}
+}
+
+func TestCloudExportSendsConnectorsOverCloudLimitsWithoutValues(t *testing.T) {
+	ctx := context.Background()
+	svc := New(t.TempDir(), "http://127.0.0.1:3001")
+	svc.lookupIP = syntheticLookup
+	for i := range 65 {
+		in := Input{Name: fmt.Sprintf("files %02d", i), Key: fmt.Sprintf("files-%02d", i), Transport: TransportHTTP, URL: "https://files.example.org/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Token": "e"}}
+		if _, err := svc.Create(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	created, err := svc.Create(ctx, Input{Name: "big", Key: "a-big", Transport: TransportHTTP, URL: "https://mcp.example.com/mcp", Auth: AuthOAuth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.mu.Lock()
+	i := svc.index(created.ID)
+	svc.records[i].OAuth = &oauthToken{AccessToken: strings.Repeat("t", cloudMaxValueBytes-3), TokenType: "Bearer", Expiry: time.Now().Add(time.Hour)}
+	svc.mu.Unlock()
+	got, err := svc.CloudExport(ctx, true)
+	if err != nil || len(got) != 66 {
+		t.Fatalf("export = %d, %v", len(got), err)
+	}
+	if big := got[0]; big.Key != "a-big" || !big.TooLarge || big.Headers != nil {
+		t.Fatalf("big = %+v", big)
+	}
+	withValues := 0
+	for _, one := range got {
+		switch {
+		case one.Headers != nil:
+			withValues++
+		case !one.TooLarge:
+			t.Fatalf("%s has no values and is not marked too large", one.Key)
+		}
+	}
+	if withValues != cloudMaxWithValues || !got[65].TooLarge {
+		t.Fatalf("with values = %d, last = %+v", withValues, got[65])
+	}
+}
+
+type fixtureTransport struct {
+	server *httptest.Server
+}
+
+func (f fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	local := req.Clone(req.Context())
+	local.URL.Host = f.server.Listener.Addr().String()
+	local.Host = local.URL.Host
+	return f.server.Client().Transport.RoundTrip(local)
+}
+
+func TestCloudExportOnlyAllowsAnonymousAutomaticAfterSuccessfulProbe(t *testing.T) {
+	svc := New(t.TempDir(), testBaseURL)
+	svc.lookupIP = syntheticLookup
+	for key, status := range map[string]Status{"anonymous": StatusConnected, "required": StatusNeedsSignIn} {
+		// Probe the actual MCP handler over TLS. Route example.com only to
+		// this fixture, keeping both the provider and DNS entirely local.
+		fixture := newFakeServer(t, status == StatusNeedsSignIn)
+		server := httptest.NewTLSServer(fixture.Config.Handler)
+		t.Cleanup(server.Close)
+		svc.http.Transport = fixtureTransport{server}
+		in := httpInput(key)
+		in.URL = "https://example.com/mcp"
+		c, err := svc.Create(t.Context(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		probed, err := svc.Test(t.Context(), c.ID)
+		if err != nil || probed.Status != status || probed.SignedIn {
+			t.Fatalf("anonymous probe %s = %s, %s, %v", key, probed.Status, probed.StatusError, err)
+		}
+		if status == StatusConnected && (len(probed.Tools) != 1 || probed.Tools[0] != "echo") {
+			t.Error("anonymous probe did not discover the fixture tool")
+		}
+	}
+	got, err := svc.CloudExport(t.Context(), true)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("export: %v", err)
+	}
+	if got[0].URL != "https://example.com/mcp" || got[0].SignInMissing || len(got[0].Headers) != 0 {
+		t.Error("anonymous connection was not available")
+	}
+	if !got[1].SignInMissing || got[1].URL != "" || got[1].Headers != nil {
+		t.Error("connector requiring sign-in exposed values")
+	}
+}
+
+func TestCloudExportIsolatesSlowDNSAndResolvesEachHostOnce(t *testing.T) {
+	svc := New(t.TempDir(), testBaseURL)
+	for _, name := range []string{"slow", "healthy", "healthy-copy"} {
+		host := strings.TrimSuffix(name, "-copy")
+		_, err := svc.Create(t.Context(), Input{Name: name, Transport: TransportHTTP, URL: "https://" + host + ".example.test/mcp", Auth: AuthHeader, Headers: map[string]string{"X-Fixture": "example"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var calls atomic.Int32
+	started := make(chan struct{})
+	svc.lookupIP = func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		if host == "slow.example.test" {
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Error("slow host blocked the healthy lookup")
+			}
+			return nil, context.DeadlineExceeded
+		}
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		return syntheticLookup(ctx, network, host)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	got, err := svc.CloudExport(ctx, true)
+	if err != nil || len(got) != 3 || calls.Load() != 1 {
+		t.Fatalf("healthy lookups %d, export error %v", calls.Load(), err)
+	}
+	for _, c := range got {
+		if c.Key == "slow" {
+			if !c.LocalAddress || c.URL != "" || c.Headers != nil {
+				t.Error("failed lookup exposed values")
+			}
+		} else if c.LocalAddress || c.URL == "" || c.Headers["X-Fixture"] != "example" {
+			t.Error("healthy connector lost its values")
+		}
 	}
 }

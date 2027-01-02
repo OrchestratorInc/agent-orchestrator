@@ -3,12 +3,20 @@ package controllers
 import (
 	"cmp"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"html/template"
 	"net/http"
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -38,6 +46,7 @@ type ConnectorService interface {
 	SignOut(ctx context.Context, ref string) (connectors.Connector, error)
 	CallbackURL() string
 	SessionConnectors(ctx context.Context, sessionID string) ([]connectors.SessionConnector, error)
+	CloudExport(ctx context.Context, renew bool) ([]connectors.CloudConnector, error)
 	ImportCandidates(ctx context.Context) ([]connectors.ImportCandidate, error)
 	Import(ctx context.Context, ids []string, values map[string]map[string]string) ([]connectors.Connector, error)
 	ServeProxy(w http.ResponseWriter, r *http.Request, sessionID, key string)
@@ -51,7 +60,8 @@ type ConnectorService interface {
 
 // ConnectorsController owns the connector routes.
 type ConnectorsController struct {
-	Svc ConnectorService
+	Svc       ConnectorService
+	ExportKey []byte
 }
 
 // Register mounts the connector routes.
@@ -73,6 +83,12 @@ func (c *ConnectorsController) Register(r chi.Router) {
 	r.Post("/connectors/proposals/{proposalId}/approve", c.approveProposal)
 	r.Post("/connectors/proposals/{proposalId}/decline", c.declineProposal)
 	r.Get("/sessions/{sessionId}/connectors/proposals", c.sessionProposals)
+	c.registerDesktop(r)
+}
+
+// registerDesktop mounts the loopback-only route Electron main reads the Cloud export from.
+func (c *ConnectorsController) registerDesktop(r chi.Router) {
+	r.Get("/desktop/connectors/cloud", c.cloudExport)
 }
 
 // RegisterRoot mounts the two routes outside /api/v1: the page a sign-in server sends the browser back to, and the address agents call.
@@ -111,6 +127,76 @@ func (c *ConnectorsController) forSession(w http.ResponseWriter, r *http.Request
 		})
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListSessionConnectorsResponse{Connectors: out})
+}
+
+// Loopback exports are read-only by default. Only the attached desktop can
+// request OAuth maintenance, bound to this challenge for a short window.
+func (c *ConnectorsController) renewForExport(challenge, signature string) bool {
+	proof, err := base64.StdEncoding.DecodeString(signature)
+	if err != nil || len(proof) != sha256.Size {
+		return false
+	}
+	minute := time.Now().Unix() / 60
+	for _, stamp := range []int64{minute, minute - 1} {
+		mac := hmac.New(sha256.New, c.ExportKey)
+		mac.Write([]byte("renew:" + strconv.FormatInt(stamp, 10) + ":" + challenge))
+		if hmac.Equal(mac.Sum(nil), proof) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *ConnectorsController) cloudExport(w http.ResponseWriter, r *http.Request) {
+	if !c.ready(w, r, http.MethodGet, "/api/v1/desktop/connectors/cloud") {
+		return
+	}
+	if requestscope.IsLAN(r.Context()) || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Referer") != "" || r.Header.Get("Sec-Fetch-Dest") != "" {
+		http.NotFound(w, r)
+		return
+	}
+	challenge := r.Header.Get("X-AO-Connector-Challenge")
+	if len(c.ExportKey) != 32 || len(challenge) != 36 {
+		http.NotFound(w, r)
+		return
+	}
+	all, err := c.Svc.CloudExport(r.Context(), c.renewForExport(challenge, r.Header.Get("X-AO-Connector-Renew")))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	out := make([]CloudConnectorExport, 0, len(all))
+	for _, one := range all {
+		entry := CloudConnectorExport{
+			Key: one.Key, Name: one.Name, Transport: string(one.Transport), URL: one.URL, Headers: one.Headers,
+			LocalAddress: one.LocalAddress, ProjectScoped: one.ProjectScoped, SignInMissing: one.SignInMissing,
+			TooLarge: one.TooLarge,
+		}
+		if !one.ExpiresAt.IsZero() {
+			expires := one.ExpiresAt.UTC()
+			entry.ExpiresAt = &expires
+		}
+		out = append(out, entry)
+	}
+	block, err := aes.NewCipher(c.ExportKey)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	aead, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	plain, err := json.Marshal(out)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	defer clear(plain)
+	sealed := aead.Seal(nil, nil, plain, []byte(challenge)) //nolint:gosec // NewGCMWithRandomNonce generates the nonce and requires nil here.
+	w.Header().Set("Cache-Control", "no-store")
+	envelope.WriteJSON(w, http.StatusOK, CloudConnectorsExportResponse{Sealed: base64.StdEncoding.EncodeToString(sealed)})
 }
 
 func (c *ConnectorsController) propose(w http.ResponseWriter, r *http.Request) {

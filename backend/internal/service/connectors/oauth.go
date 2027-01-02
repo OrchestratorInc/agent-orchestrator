@@ -29,6 +29,8 @@ const (
 	initializeBody   = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"orchestrator","version":"1"}}}`
 )
 
+var errShutDown = errors.New("the daemon is shutting down")
+
 type signIn struct {
 	connectorID string
 	result      chan *auth.AuthorizationResult
@@ -224,7 +226,11 @@ func (s *Service) SignOut(_ context.Context, ref string) (Connector, error) {
 	s.cancelSignIns(rec.ID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	i := s.index(rec.ID)
+	return s.clearSignInLocked(rec.ID)
+}
+
+func (s *Service) clearSignInLocked(id string) (Connector, error) {
+	i := s.index(id)
 	if i < 0 {
 		return Connector{}, errNotFound()
 	}
@@ -408,8 +414,11 @@ func (s *Service) saveToken(started *record, cfg *oauth2.Config, token *oauth2.T
 		TokenURL: cfg.Endpoint.TokenURL, AuthStyle: int(cfg.Endpoint.AuthStyle),
 		AccessToken: token.AccessToken, TokenType: token.TokenType, RefreshToken: token.RefreshToken, Expiry: token.Expiry,
 	}
+	if err := s.save(next); err != nil {
+		return err
+	}
 	delete(s.sources, id)
-	return s.save(next)
+	return nil
 }
 
 func (s *Service) tokenSource(id string) *savingSource {
@@ -430,11 +439,11 @@ func (s *Service) tokenSource(id string) *savingSource {
 		ClientID: saved.ClientID, ClientSecret: saved.ClientSecret,
 		Endpoint: oauth2.Endpoint{TokenURL: saved.TokenURL, AuthStyle: oauth2.AuthStyle(saved.AuthStyle)},
 	}
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, s.http)
 	source := &savingSource{
 		service: s, id: id,
 		token: oauth2.Token{AccessToken: saved.AccessToken, TokenType: saved.TokenType, RefreshToken: saved.RefreshToken, Expiry: saved.Expiry},
-		refresh: func(refreshToken string) (*oauth2.Token, error) {
+		refresh: func(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+			ctx = context.WithValue(ctx, oauth2.HTTPClient, s.http)
 			return cfg.TokenSource(ctx, &oauth2.Token{RefreshToken: refreshToken}).Token()
 		},
 	}
@@ -443,17 +452,40 @@ func (s *Service) tokenSource(id string) *savingSource {
 }
 
 type savingSource struct {
-	service *Service
-	id      string
-	refresh func(refreshToken string) (*oauth2.Token, error)
-	mu      sync.Mutex
-	token   oauth2.Token
-	unsaved bool
+	service      *Service
+	id           string
+	refresh      func(ctx context.Context, refreshToken string) (*oauth2.Token, error)
+	mu           sync.Mutex
+	token        oauth2.Token
+	unsaved      bool
+	cloudRefresh chan struct{}
+	cloudTried   time.Time // guarded by service.mu
 }
 
 func (t *savingSource) Token() (*oauth2.Token, error) {
+	return t.tokenWithContext(context.Background())
+}
+
+func (t *savingSource) tokenWithContext(ctx context.Context) (*oauth2.Token, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// A proactive Cloud refresh does not block use of a still-valid token.
+	// Only callers that need a new token must wait for the rotating grant.
+	for t.cloudRefresh != nil {
+		if t.token.Valid() {
+			current := t.token
+			return &current, nil
+		}
+		done := t.cloudRefresh
+		t.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			t.mu.Lock()
+			return nil, ctx.Err()
+		case <-done:
+			t.mu.Lock()
+		}
+	}
 	if t.token.Valid() || t.token.RefreshToken == "" {
 		current := t.token
 		if t.unsaved {
@@ -461,11 +493,14 @@ func (t *savingSource) Token() (*oauth2.Token, error) {
 		}
 		return &current, nil
 	}
-	next, err := t.refresh(t.token.RefreshToken)
+	if t.service.isClosing() {
+		return nil, errShutDown
+	}
+	next, err := t.refresh(ctx, t.token.RefreshToken)
 	if err != nil {
 		var refused *oauth2.RetrieveError
-		if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" && t.service.current(t) {
-			_, _ = t.service.SignOut(context.Background(), t.id)
+		if errors.As(err, &refused) && refused.ErrorCode == "invalid_grant" {
+			t.service.clearRefusedSignIn(t)
 		}
 		return nil, err
 	}
@@ -490,15 +525,21 @@ func (t *savingSource) expire(refused string) bool {
 	return true
 }
 
-func (s *Service) current(source *savingSource) bool {
+func (s *Service) clearRefusedSignIn(source *savingSource) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.sources[source.id] == source
+	if s.sources[source.id] == source {
+		_, _ = s.clearSignInLocked(source.id)
+	}
 }
 
 func (s *Service) keepToken(source *savingSource, token *oauth2.Token) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.keepTokenLocked(source, token)
+}
+
+func (s *Service) keepTokenLocked(source *savingSource, token *oauth2.Token) error {
 	i := s.index(source.id)
 	if i < 0 || s.records[i].OAuth == nil || s.sources[source.id] != source {
 		return nil

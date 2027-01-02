@@ -243,6 +243,8 @@ import { createCloudDesktopProxy, rendererOriginOf } from "./main/cloud-desktop-
 import { installCloudCpProxy } from "./main/cloud-cp-proxy";
 import { clearFolderImports, isChosenFolder, registerCloudFolderPushIpc, rememberChosenFolder } from "./main/cloud-folder-push";
 import { registerCloudSigninsIpc } from "./main/cloud-browser-signins";
+import { confirmCloudConnectorSync } from "./main/cloud-connector-confirm";
+import { registerCloudConnectorsIpc } from "./main/cloud-connectors";
 import { createControlPlaneUrlResolver } from "./main/cloud-control-plane-url";
 import { DEFAULT_POSTHOG_HOST, DEFAULT_POSTHOG_PROJECT_KEY } from "./shared/posthog-config";
 import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, type ExitFeedbackRequest } from "./shared/exit-feedback";
@@ -1197,6 +1199,7 @@ app.once("will-quit", () => {
 // Runs each time the daemon becomes ready on a new process or port; set once
 // the remote hosts' IPC exists.
 let onDaemonReady: (() => void) | undefined;
+let renewCloudConnectors: (() => void) | undefined;
 
 function setDaemonStatus(nextStatus: DaemonStatus): void {
 	reportDaemonFailure(daemonStatus, nextStatus);
@@ -1214,7 +1217,10 @@ function setDaemonStatus(nextStatus: DaemonStatus): void {
 	else telemetryIdentity.invalidate();
 	getShellWebContents()?.send("daemon:status", daemonStatus);
 	if (becameReady && !localOnly && readLocalOnly({}, desktopDataDir)) relaunchApp();
-	if (becameReady) onDaemonReady?.();
+	if (becameReady) {
+		onDaemonReady?.();
+		renewCloudConnectors?.();
+	}
 	if (nextStatus.state === "ready") {
 		establishBrowserRuntimeLink();
 		establishBrowserStreamLink();
@@ -5392,6 +5398,7 @@ function notifyRenderersOfCloudSession(
 	signIn?: import("./shared/cloud-account").CloudSignInContext,
 ): void {
 	pendingCloudSignIn.note(account, signIn);
+	if (account) renewCloudConnectors?.();
 	// Share URLs belong to the account that made them: they go when it signs
 	// out or someone else signs in. The first notice of a run has no account
 	// to compare with; the store itself never shows another account's (its
@@ -5511,6 +5518,35 @@ registerCloudMoveArtifactsIpc(ipcMain, {
 		return trustedShellWebContents.get(contents?.id) === contents;
 	},
 });
+renewCloudConnectors = registerCloudConnectorsIpc(ipcMain, {
+	desktopToken: browserRuntimeToken,
+	daemonUrl: () => (daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null),
+	controlPlaneUrl: cloudControlPlaneUrl,
+	getCredential: () => getCloudCredential(cloudDataDir()),
+	accountId: async () => (await readAuthStore(cloudDataDir())).session?.user.id,
+	confirmOptIn: async (scope) => {
+		const runFile = runFilePath();
+		const parent = BaseWindow.getAllWindows().find(win => win.isFocused());
+		if (!parent || !runFile) return false;
+		// The updater stores main's existing Developer mode mirror. It gates
+		// access to this prompt. Only native confirmation grants consent.
+		const enabled = async () => (await readUpdateSettings(path.dirname(runFile))).macDifferentialUpdates === true;
+		if (!await enabled()) return false;
+		const response = await cloudCpProxy.request({ baseUrl: scope.baseUrl, path: "/api/cloud/v1/me", method: "GET", account: scope.userId });
+		if (response.status !== 200) return false;
+		const me = JSON.parse(response.body) as { organizations?: Array<{ id: string; displayName: string }> };
+		const org = me.organizations?.find(item => item.id === scope.orgId);
+		const session = (await readAuthStore(cloudDataDir())).session;
+		if (!org || !session || session.user.id !== scope.userId || parent.isDestroyed() || !parent.isFocused()) return false;
+		const confirmed = await confirmCloudConnectorSync(parent, cachedUiLocale, scope, session.user.email, org.displayName);
+		return confirmed && await enabled();
+	},
+	stateFile: path.join(desktopDataDir, "cloud-chat-connectors.json"),
+	trustedSender: (sender) => {
+		const contents = sender as WebContents;
+		return trustedShellWebContents.get(contents?.id) === contents;
+	},
+}).renew;
 ipcMain.handle("cloudCp:agentBrowserUrl", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown, startBrowser: unknown) =>
 	cloudAgentProxy.agentBrowserUrl(baseUrl, orgId, sessionId, startBrowser));
 ipcMain.handle("cloudCp:desktopEndpoint", (_event, baseUrl: unknown, orgId: unknown, sessionId: unknown) =>

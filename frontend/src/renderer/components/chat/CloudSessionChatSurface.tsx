@@ -72,6 +72,7 @@ import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
+import { CloudChatConnectorsMenu } from "./CloudChatConnectorsMenu";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
 import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorkerComingForMessages } from "../../../../../packages/shared/cloud/session-lifecycle";
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
@@ -3528,6 +3529,7 @@ export function CloudSessionChatSurface({
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
 			localEchos={openingEchos}
+			connectorsMenu={cloud ? (fullscreenSurface) => <CloudChatConnectorsMenu fullscreenSurface={fullscreenSurface} orgId={cloud.orgId} sessionId={session.id} owned={!!me && cloud.createdByUserId === me && cloud.shared !== true} /> : undefined}
 			sendAwaitingTurn={sendAwaitingTurn}
 			openingStartedAt={opening?.createdAt}
 			onLinkOpen={openLinkInBrowser}

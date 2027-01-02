@@ -4726,6 +4726,100 @@ paths:
                     $ref: "#/components/schemas/SessionInterfaceTransition"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/me/connectors:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: getMyConnectors
+      tags: [Account]
+      description: >-
+        The MCP connectors the caller sent from their desktop for the Cloud
+        sessions they start in this org, each with whether Cloud sessions can
+        use it and why not. Never returns header, environment or argument
+        values.
+      responses:
+        "200":
+          description: The caller's connectors in this org.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudConnectors"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: putMyConnectors
+      tags: [Account]
+      description: >-
+        Replace the signed-in user's connectors for this organization after
+        explicit desktop consent. Only private, directly owner-driven Cloud
+        Chat sessions are eligible, never shared sessions, automated work,
+        reviews, handoffs or Terminal. Supported adapters discover changes on
+        the next turn. Cloud encrypts remote HTTPS addresses and headers and
+        adds them per request outside the agent workspace. Commands stay local.
+        Sync expires after 30 minutes without a refresh. Stale writes fail
+        with 412. A desktop must stop refreshing if its syncId changes.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: The quoted revision returned by getMyConnectors.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PutCloudConnectorsInput"
+      responses:
+        "200":
+          description: The saved connectors.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudConnectors"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteMyConnectors
+      tags: [Account]
+      description: Revoke access on the next request and invalidate pending uploads. Stale revisions fail with 412.
+      parameters:
+        - name: If-Match
+          in: header
+          required: true
+          description: The quoted revision returned by getMyConnectors.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The connectors are deleted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudConnectors"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/connectors:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionConnectors
+      tags: [Sessions]
+      description: >-
+        Value-free summaries for the session owner only. Empty when Cloud
+        cannot establish private, owner-only use. Availability also depends
+        on the Chat adapter supporting the transport.
+      responses:
+        "200":
+          description: The session's connectors.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionConnectors"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -26943,6 +27037,132 @@ components:
           type: string
           format: date-time
           description: When the session started running on it.
+    CloudConnectorTransport:
+      type: string
+      enum: [http, sse, stdio]
+      description: Streamable HTTP and SSE use HTTPS. Stdio is reported as unavailable.
+    CloudConnectorUnavailableReason:
+      type: string
+      enum: [local_command, local_address, project_scoped, signin_missing, signin_expired, too_large, sync_expired, revoked]
+      description: Unknown reasons also mean unavailable. At most 64 eligible connectors carry values.
+    CloudConnector:
+      type: object
+      additionalProperties: false
+      required: [key, name, transport, available]
+      properties:
+        key:
+          type: string
+          description: The name that starts each of its tools.
+        name:
+          type: string
+        transport:
+          $ref: "#/components/schemas/CloudConnectorTransport"
+        expiresAt:
+          type: string
+          format: date-time
+          description: When its sign-in expires, if it does.
+        available:
+          type: boolean
+          description: Whether Cloud sessions get it.
+        unavailableReason:
+          $ref: "#/components/schemas/CloudConnectorUnavailableReason"
+    CloudConnectors:
+      type: object
+      additionalProperties: false
+      required: [saved, connectors, revision, accountId]
+      properties:
+        accountId:
+          type: string
+          description: The signed-in identity provider subject.
+        revision:
+          type: string
+          description: Opaque per-account and organization version, including after deletion.
+        syncId:
+          type: string
+          format: uuid
+          description: Identifies the current opt-in. Absent after revocation.
+        saved:
+          type: boolean
+          description: Whether the caller has sent connectors to Cloud.
+        updatedAt:
+          type: string
+          format: date-time
+          description: >-
+            Server time of the last successful upload, refresh or removal. Required
+            while saved is true. Another desktop can replace a saved sync only
+            after 30 minutes without a successful refresh. Clients must treat an
+            absent or invalid timestamp on a saved sync as an active lease.
+        connectors:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudConnector"
+    SessionConnectors:
+      type: object
+      additionalProperties: false
+      required: [connectors]
+      properties:
+        connectors:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudConnector"
+    CloudConnectorInput:
+      type: object
+      additionalProperties: false
+      required: [key, name, transport]
+      properties:
+        key:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        transport:
+          $ref: "#/components/schemas/CloudConnectorTransport"
+        url:
+          type: string
+          maxLength: 8192
+          description: HTTPS address for an eligible remote connector only.
+        headers:
+          type: object
+          maxProperties: 33
+          additionalProperties:
+            type: string
+            maxLength: 8192
+          description: Sent with every request, such as the Authorization of its sign-in.
+        localAddress:
+          type: boolean
+          description: A local or unsupported address omitted by the sender.
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the sign-in in headers expires.
+        projectScoped:
+          type: boolean
+          description: The connector is limited to one local project; Cloud keeps it unavailable.
+        signInMissing:
+          type: boolean
+          description: The connector needs a sign-in the desktop does not have; Cloud keeps it unavailable.
+        tooLarge:
+          type: boolean
+          description: >-
+            The connector's values are over these limits, or it is past the
+            first 64 connectors with values; it is sent without them and
+            Cloud keeps it unavailable.
+    PutCloudConnectorsInput:
+      type: object
+      additionalProperties: false
+      required: [connectors, syncId]
+      properties:
+        syncId:
+          type: string
+          format: uuid
+          description: New on explicit opt-in and unchanged on automatic refresh.
+        connectors:
+          type: array
+          maxItems: 256
+          items:
+            $ref: "#/components/schemas/CloudConnectorInput"
     SwitchSessionAgentAccountInput:
       type: object
       additionalProperties: false

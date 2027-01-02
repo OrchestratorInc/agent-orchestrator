@@ -14,6 +14,7 @@
 
 import { app, ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
+import { posix } from "node:path";
 import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
 import { ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
@@ -268,6 +269,24 @@ function validateRequestTarget(init: unknown): CloudCpProxyRequestInit | CloudCp
 	} as CloudCpProxyRequestInit | CloudCpProxyBinaryRequestInit;
 }
 
+// Text, binary and stream mutations use one policy path before any account
+// lookup. Normalize for comparison only. Keep the original URL on the wire.
+// Do not rely on an ingress preserving encoded separators or suffixes.
+function checkMutationPath(pathname: string): void {
+	let path = pathname;
+	for (let depth = 0; depth < 3; depth++) {
+		path = decodeURIComponent(path);
+		const route = posix.normalize(path.replaceAll("\\", "/")).toLowerCase();
+		// Reserve the whole prefix, including any suffix an intermediary might
+		// interpret as query, fragment or path parameters.
+		if (route.includes("/me/connectors")) {
+			throw invalid("connectors can only be changed from the desktop's sync flow.");
+		}
+		if (!/%[0-9a-f]{2}/i.test(path)) return;
+	}
+	throw invalid("ambiguous encoding in Cloud mutation path.");
+}
+
 /**
  * Resolve the final URL and re-check it post-normalization: WHATWG URL
  * resolves dot segments (including percent-encoded ones) and backslashes, so
@@ -284,6 +303,8 @@ function resolveTargetUrl(init: Pick<CloudCpProxyRequestInit, "baseUrl" | "path"
 	if (!inBounds) {
 		throw invalid(`path must stay under ${API_PREFIX} after URL normalization.`);
 	}
+	const mutation = !["GET", "HEAD"].includes(init.method.toUpperCase());
+	if (mutation) checkMutationPath(target.pathname.slice(expectedPrefix.length));
 	// Share links are published, updated and revoked only through the main
 	// process's cloudShare flow, which reads files only inside a session's
 	// artifacts folder and publishes only what its inspection showed; through
@@ -291,7 +312,7 @@ function resolveTargetUrl(init: Pick<CloudCpProxyRequestInit, "baseUrl" | "path"
 	const sharePrefix = `${expectedPrefix}${SHARE_LINKS_ROUTE}`;
 	const shareRoute = target.pathname === sharePrefix || target.pathname.startsWith(`${sharePrefix}/`) ||
 		SESSION_FILE_SHARE_ROUTE.test(decodeURIComponent(target.pathname));
-	if (shareRoute && !["GET", "HEAD"].includes(init.method.toUpperCase())) {
+	if (shareRoute && mutation) {
 		throw invalid("share links can only be changed from the desktop's share flow.");
 	}
 	return target.toString();
@@ -401,6 +422,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	// fault for the IPC capture to report.
 	const doFetch = async (input: string, init: RequestInit, transport = fetchImpl): Promise<Response> => {
 		try {
+			// Do not forward a mutation to a different route after validation.
+			if (init.method !== "GET" && init.method !== "HEAD") init.redirect = "error";
 			return await transport(input, init);
 		} catch (error) {
 			if (isUnreachableFetchError(error)) throw new ExpectedIpcError((error as Error).message, { cause: error });

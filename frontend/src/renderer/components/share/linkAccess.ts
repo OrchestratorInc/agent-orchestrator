@@ -202,16 +202,11 @@ export function useLinkAccess({ orgId, projectId, sessionId, scope, enabled }: {
 	// Any change to this project's links, from the dialog or the Share menu.
 	const changing = useIsMutating({ mutationKey: changeKey }) > 0;
 
-	const settle = async () => {
+	const settleAccess = async () => {
+		invalidateTeamsAndShares(queryClient);
 		await queryClient.invalidateQueries({ queryKey: linksKey });
 		await queryClient.invalidateQueries({ queryKey: ["share-link-urls", baseUrl] });
 	};
-	// Turning a link off can take away the access of the people who joined by it.
-	const settleAccess = async () => {
-		invalidateTeamsAndShares(queryClient);
-		await settle();
-	};
-
 	const remember = async (linkId: string, value: string) => {
 		madeHere.set(madeKey(baseUrl, userId, linkId), value);
 		await aoBridge.sessionShareUrls?.remember(baseUrl, linkId, value).catch(() => undefined);
@@ -265,7 +260,7 @@ export function useLinkAccess({ orgId, projectId, sessionId, scope, enabled }: {
 		mutationKey: changeKey,
 		mutationFn: ({ role, modeCap, expiry }: { role: CloudCpShareRole; modeCap: ShareModeCap; expiry: ShareExpiry }) =>
 			make(role, modeCap, EXPIRY_HOURS[expiry]),
-		onSettled: settle,
+		onSettled: settleAccess,
 	});
 	/** Anyone with the link → Restricted: every live link of this scope stops working. */
 	const turnOff = useMutation({
@@ -300,7 +295,7 @@ export function useLinkAccess({ orgId, projectId, sessionId, scope, enabled }: {
 			if (!broadest || isTrustedLink(broadest)) throw new Error(MISSING_URL);
 			return make(broadest.role, actualLinkCap(broadest.role, broadest.modeCap), hoursLeft(broadest));
 		},
-		onSettled: settle,
+		onSettled: settleAccess,
 	});
 	const revoke = useMutation({
 		mutationKey: changeKey,

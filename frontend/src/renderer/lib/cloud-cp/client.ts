@@ -7,6 +7,7 @@
 // `CloudCpError` carrying the status and the control plane's envelope fields.
 // No retries in v0: callers own retry policy.
 
+import { connectorLeaseExpired } from "../../../shared/cloud-connector-lease";
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
 import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import type {
@@ -106,6 +107,8 @@ import type {
 	CloudCpSecretScope,
 	CloudCpCreateSecretRequest,
 	CloudCpUpdateSecretRequest,
+	CloudCpConnectors,
+	CloudCpSessionConnectors,
 	CloudCpProjectIntakeStatus,
 	CloudCpBrowserSignins,
 	CloudCpAutomation,
@@ -975,6 +978,10 @@ export interface CloudCpClient {
 	/** Signs an account in again: the login must be the same one, of the same kind. */
 	replaceAgentAccountCredential(accountId: string, body: CloudCpPutAgentConnectionRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	getSessionAgentAccount(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAgentAccount>;
+	/** The connectors the caller sent to Cloud, with each one's Cloud availability; never their values. */
+	getMyConnectors(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpConnectors>;
+	/** The connectors a session's agent gets: its creator's, with no values. */
+	getSessionConnectors(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionConnectors>;
 	/** Moves the session's agent to another of its creator's accounts: an interface transition in the session's current interface. */
 	switchSessionAgentAccount(
 		orgId: string,
@@ -1939,6 +1946,13 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/me/agent-accounts/${seg(accountId)}/credential`, { body, signal: o?.signal }),
 		getSessionAgentAccount: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { signal: o?.signal }),
+		getMyConnectors: async (orgId, o) => {
+			const response = await send("GET", `/orgs/${seg(orgId)}/me/connectors`, { signal: o?.signal });
+			const value = await response.json() as CloudCpConnectors;
+			return { ...value, leaseExpired: connectorLeaseExpired(value.updatedAt, response.headers.get("date")) };
+		},
+		getSessionConnectors: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/connectors`, { signal: o?.signal }),
 		switchSessionAgentAccount: (orgId, sessionId, body, o) =>
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/agent-account`, { body, signal: o?.signal }),
 		deleteGitHubPAT: (o) => requestVoid("DELETE", "/me/github-pat", { signal: o?.signal }),

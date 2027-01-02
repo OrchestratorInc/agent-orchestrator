@@ -6684,6 +6684,38 @@ paths:
       summary: Report the desktop app's view of this computer and its suggestion verdicts
       tags:
       - sessions
+  /api/v1/desktop/connectors/cloud:
+    get:
+      operationId: exportCloudConnectors
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudConnectorsExportResponse'
+          description: OK
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Export encrypted connectors for Electron main using its X-AO-Connector-Challenge
+        UUID
+      tags:
+      - connectors
   /api/v1/desktop/sessions/{sessionId}/artifacts:
     get:
       operationId: getDesktopSessionArtifacts
@@ -29693,6 +29725,15 @@ components:
       - cloudSessionId
       - sequence
       - createdAt
+      type: object
+    CloudConnectorsExportResponse:
+      properties:
+        sealed:
+          description: Base64 AES-256-GCM envelope for Electron main, bound to the
+            request challenge.
+          type: string
+      required:
+      - sealed
       type: object
     CloudSpawnOrigin:
       properties:

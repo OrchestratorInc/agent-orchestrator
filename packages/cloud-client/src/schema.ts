@@ -2310,6 +2310,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/me/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The MCP connectors the caller sent from their desktop for the Cloud sessions they start in this org, each with whether Cloud sessions can use it and why not. Never returns header, environment or argument values. */
+        get: operations["getMyConnectors"];
+        /** @description Replace the signed-in user's connectors for this organization after explicit desktop consent. Only private, directly owner-driven Cloud Chat sessions are eligible, never shared sessions, automated work, reviews, handoffs or Terminal. Supported adapters discover changes on the next turn. Cloud encrypts remote HTTPS addresses and headers and adds them per request outside the agent workspace. Commands stay local. Sync expires after 30 minutes without a refresh. Stale writes fail with 412. A desktop must stop refreshing if its syncId changes. */
+        put: operations["putMyConnectors"];
+        post?: never;
+        /** @description Revoke access on the next request and invalidate pending uploads. Stale revisions fail with 412. */
+        delete: operations["deleteMyConnectors"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Value-free summaries for the session owner only. Empty when Cloud cannot establish private, owner-only use. Availability also depends on the Chat adapter supporting the transport. */
+        get: operations["getSessionConnectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/saved-terminal": {
         parameters: {
             query?: never;
@@ -12981,6 +13022,84 @@ export interface components {
              */
             boundAt?: string;
         };
+        /**
+         * @description Streamable HTTP and SSE use HTTPS. Stdio is reported as unavailable.
+         * @enum {string}
+         */
+        CloudConnectorTransport: "http" | "sse" | "stdio";
+        /**
+         * @description Unknown reasons also mean unavailable. At most 64 eligible connectors carry values.
+         * @enum {string}
+         */
+        CloudConnectorUnavailableReason: "local_command" | "local_address" | "project_scoped" | "signin_missing" | "signin_expired" | "too_large" | "sync_expired" | "revoked";
+        CloudConnector: {
+            /** @description The name that starts each of its tools. */
+            key: string;
+            name: string;
+            transport: components["schemas"]["CloudConnectorTransport"];
+            /**
+             * Format: date-time
+             * @description When its sign-in expires, if it does.
+             */
+            expiresAt?: string;
+            /** @description Whether Cloud sessions get it. */
+            available: boolean;
+            unavailableReason?: components["schemas"]["CloudConnectorUnavailableReason"];
+        };
+        CloudConnectors: {
+            /** @description The signed-in identity provider subject. */
+            accountId: string;
+            /** @description Opaque per-account and organization version, including after deletion. */
+            revision: string;
+            /**
+             * Format: uuid
+             * @description Identifies the current opt-in. Absent after revocation.
+             */
+            syncId?: string;
+            /** @description Whether the caller has sent connectors to Cloud. */
+            saved: boolean;
+            /**
+             * Format: date-time
+             * @description Server time of the last successful upload, refresh or removal. Required while saved is true. Another desktop can replace a saved sync only after 30 minutes without a successful refresh. Clients must treat an absent or invalid timestamp on a saved sync as an active lease.
+             */
+            updatedAt?: string;
+            connectors: components["schemas"]["CloudConnector"][];
+        };
+        SessionConnectors: {
+            connectors: components["schemas"]["CloudConnector"][];
+        };
+        CloudConnectorInput: {
+            key: string;
+            name: string;
+            transport: components["schemas"]["CloudConnectorTransport"];
+            /** @description HTTPS address for an eligible remote connector only. */
+            url?: string;
+            /** @description Sent with every request, such as the Authorization of its sign-in. */
+            headers?: {
+                [key: string]: string;
+            };
+            /** @description A local or unsupported address omitted by the sender. */
+            localAddress?: boolean;
+            /**
+             * Format: date-time
+             * @description When the sign-in in headers expires.
+             */
+            expiresAt?: string;
+            /** @description The connector is limited to one local project; Cloud keeps it unavailable. */
+            projectScoped?: boolean;
+            /** @description The connector needs a sign-in the desktop does not have; Cloud keeps it unavailable. */
+            signInMissing?: boolean;
+            /** @description The connector's values are over these limits, or it is past the first 64 connectors with values; it is sent without them and Cloud keeps it unavailable. */
+            tooLarge?: boolean;
+        };
+        PutCloudConnectorsInput: {
+            /**
+             * Format: uuid
+             * @description New on explicit opt-in and unchanged on automatic refresh.
+             */
+            syncId: string;
+            connectors: components["schemas"]["CloudConnectorInput"][];
+        };
         SwitchSessionAgentAccountInput: {
             /** Format: uuid */
             accountId: string;
@@ -18135,6 +18254,109 @@ export interface operations {
                     "application/json": {
                         transition: components["schemas"]["SessionInterfaceTransition"];
                     };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's connectors in this org. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMyConnectors: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The quoted revision returned by getMyConnectors. */
+                "If-Match": string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutCloudConnectorsInput"];
+            };
+        };
+        responses: {
+            /** @description The saved connectors. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMyConnectors: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The quoted revision returned by getMyConnectors. */
+                "If-Match": string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connectors are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudConnectors"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSessionConnectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session's connectors. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionConnectors"];
                 };
             };
             default: components["responses"]["Error"];

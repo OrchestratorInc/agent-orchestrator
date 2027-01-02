@@ -2,6 +2,9 @@ package controllers_test
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -9,8 +12,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
@@ -27,7 +32,7 @@ func connectorsOn(t *testing.T) *connectors.Service {
 func newConnectorTestServer(t *testing.T, lan bool) *httptest.Server {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t), ConnectorExportKey: []byte(strings.Repeat("x", 32))}, httpd.ControlDeps{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if lan {
 			r = r.WithContext(requestscope.WithLAN(r.Context()))
@@ -43,6 +48,9 @@ func connectorCall(t *testing.T, srv *httptest.Server, method, path, body string
 	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.HasPrefix(path, "/api/v1/desktop/connectors/cloud") && !strings.HasSuffix(path, "#missing") {
+		req.Header.Set("X-AO-Connector-Challenge", "11111111-1111-4111-8111-111111111111")
 	}
 	if strings.HasPrefix(path, "/oauth/mcp/callback") || strings.HasSuffix(path, "#from-another-site") {
 		req.Header.Set("Sec-Fetch-Site", "cross-site")
@@ -298,7 +306,7 @@ func TestConnectorProposalRoutesAddNothingBeforeApproval(t *testing.T) {
 
 func TestARemoteClientCannotTurnOnAConnectorThatRunsACommand(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t), ConnectorExportKey: []byte(strings.Repeat("x", 32))}, httpd.ControlDeps{})
 	remote := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if remote {
@@ -329,7 +337,7 @@ func TestARemoteClientCannotTurnOnAConnectorThatRunsACommand(t *testing.T) {
 
 func TestARemoteClientCannotAimAConnectorAtTheMachineItself(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t)}, httpd.ControlDeps{})
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: connectorsOn(t), ConnectorExportKey: []byte(strings.Repeat("x", 32))}, httpd.ControlDeps{})
 	remote := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if remote {
@@ -362,5 +370,64 @@ func TestARemoteClientCannotAimAConnectorAtTheMachineItself(t *testing.T) {
 	}
 	if status, body := connectorCall(t, srv, http.MethodPost, "/api/v1/connectors", `{"name":"broken","transport":"http","url":"127.0.0.1:9222/mcp"}`); status != http.StatusBadRequest || !strings.Contains(body, "INVALID_CONNECTOR_URL") {
 		t.Errorf("an address that cannot be read, from another machine = %d %s", status, body)
+	}
+}
+
+func TestCloudConnectorExportIsDesktopOnly(t *testing.T) {
+	const path = "/api/v1/desktop/connectors/cloud"
+	desktop := newConnectorTestServer(t, false)
+	if status, _ := connectorCall(t, desktop, http.MethodGet, path+"#missing", ""); status != http.StatusNotFound {
+		t.Fatalf("missing challenge returned %d", status)
+	}
+	if status, _ := connectorCall(t, desktop, http.MethodPost, "/api/v1/connectors",
+		`{"name":"Notes","transport":"http","url":"https://notes.example.test/mcp?key=synthetic","auth":"header","headers":{"Authorization":"Bearer fixture"}}`); status != http.StatusCreated {
+		t.Fatal("could not create fixture")
+	}
+	if status, body := connectorCall(t, desktop, http.MethodGet, path, ""); status != http.StatusOK || !strings.Contains(body, `"sealed":`) || strings.Contains(body, "synthetic") || strings.Contains(body, "fixture") {
+		t.Fatalf("desktop export returned %d", status)
+	}
+	if status, _ := connectorCall(t, desktop, http.MethodGet, path+"#from-another-site", ""); status < 400 {
+		t.Fatalf("browser export returned %d", status)
+	}
+	if status, _ := connectorCall(t, newConnectorTestServer(t, true), http.MethodGet, path, ""); status < 400 {
+		t.Fatalf("LAN export returned %d", status)
+	}
+}
+
+type recordingExport struct {
+	*connectors.Service
+	renew bool
+}
+
+func (s *recordingExport) CloudExport(_ context.Context, renew bool) ([]connectors.CloudConnector, error) {
+	s.renew = renew
+	return nil, nil
+}
+
+func TestCloudExportOnlyRenewsForTheAttachedDesktop(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := &recordingExport{Service: connectorsOn(t)}
+	key := []byte(strings.Repeat("x", 32))
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Connectors: svc, ConnectorExportKey: key}, httpd.ControlDeps{})
+	const challenge = "11111111-1111-4111-8111-111111111111"
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte("renew:" + strconv.FormatInt(time.Now().Unix()/60, 10) + ":" + challenge))
+	proof := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	for _, tc := range []struct {
+		challenge, proof string
+		want             bool
+	}{
+		{challenge, "", false},
+		{challenge, proof, true},
+		{"22222222-2222-4222-8222-222222222222", proof, false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/desktop/connectors/cloud", nil)
+		req.Header.Set("X-AO-Connector-Challenge", tc.challenge)
+		req.Header.Set("X-AO-Connector-Renew", tc.proof)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != http.StatusOK || svc.renew != tc.want {
+			t.Fatalf("status %d, renew = %v, want %v", res.Code, svc.renew, tc.want)
+		}
 	}
 }

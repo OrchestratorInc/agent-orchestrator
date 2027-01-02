@@ -2,6 +2,10 @@
 import type { AppLocale } from "../shared/ui-locale";
 
 export const TRAY_MESSAGE_KEYS = [
+	"settings.connectors.cloud.use",
+	"settings.connectors.cloud.useBody",
+	"confirm.cancel",
+	"confirm.confirm",
 	"tray.awakeActive",
 	"tray.awakeUnknown",
 	"tray.attentionTooltip_one",
@@ -17,6 +21,10 @@ export type TrayMessageKey = (typeof TRAY_MESSAGE_KEYS)[number];
 
 export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Partial<Record<string, string>>> = {
 	"en": {
+		"settings.connectors.cloud.use": "Sync with {{workspace}}",
+		"settings.connectors.cloud.useBody": "Cloud encrypts the addresses and credentials of enabled HTTPS connectors. Only you can use them in eligible private Cloud chats, including existing chats on the next turn. Shared sessions, automation, local commands and Terminal are excluded. Sync expires after 30 minutes without a refresh.",
+		"confirm.cancel": "Cancel",
+		"confirm.confirm": "Confirm",
 		"tray.awakeActive": "Stay Awake: keeping this Mac awake",
 		"tray.awakeUnknown": "Stay Awake: status unavailable",
 		"tray.attentionTooltip_one": "{{count}} session needs attention",
@@ -28,6 +36,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "Personal"
 	},
 	"zh-CN": {
+		"settings.connectors.cloud.use": "同步到 {{workspace}}",
+		"settings.connectors.cloud.useBody": "Cloud 会加密已启用的 HTTPS 连接器的地址和凭据。只有你可以在符合条件的私人 Cloud 聊天中使用它们，已有的聊天也可从下一轮开始使用。共享会话、自动化、本地命令和终端均不支持。30 分钟未刷新后同步失效。",
+		"confirm.cancel": "取消",
+		"confirm.confirm": "确认",
 		"tray.awakeActive": "保持唤醒：正在使此 Mac 保持唤醒",
 		"tray.awakeUnknown": "保持唤醒：状态不可用",
 		"tray.attentionTooltip_one": "{{count}} 个会话需要关注",
@@ -39,6 +51,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "个人"
 	},
 	"ja": {
+		"settings.connectors.cloud.use": "{{workspace}} と同期",
+		"settings.connectors.cloud.useBody": "Cloud は有効な HTTPS コネクタのアドレスと認証情報を暗号化します。対象の非公開 Cloud チャットで本人だけが使用できます。既存の対象チャットでも次のターンから使用できます。共有セッション、自動化、ローカルコマンド、ターミナルは対象外です。30 分間更新がないと同期は失効します。",
+		"confirm.cancel": "キャンセル",
+		"confirm.confirm": "確認",
 		"tray.awakeActive": "スリープ防止：この Mac を起動状態に維持しています",
 		"tray.awakeUnknown": "スリープ防止：状態を取得できません",
 		"tray.attentionTooltip_one": "{{count}} 件のセッションに対応が必要です",
@@ -50,6 +66,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "個人"
 	},
 	"ko": {
+		"settings.connectors.cloud.use": "{{workspace}}에 동기화",
+		"settings.connectors.cloud.useBody": "Cloud는 활성 HTTPS 커넥터의 주소와 인증 정보를 암호화합니다. 지원되는 비공개 Cloud 채팅에서 본인만 사용할 수 있습니다. 기존 채팅에서도 다음 메시지부터 사용할 수 있습니다. 공유 세션, 자동화, 로컬 명령과 터미널은 제외됩니다. 30분 동안 갱신하지 않으면 동기화가 만료됩니다.",
+		"confirm.cancel": "취소",
+		"confirm.confirm": "확인",
 		"tray.awakeActive": "잠자기 방지: 이 Mac을 깨어 있게 유지하는 중",
 		"tray.awakeUnknown": "잠자기 방지: 상태를 확인할 수 없음",
 		"tray.attentionTooltip_one": "{{count}}개 세션에 확인이 필요합니다",
@@ -61,6 +81,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "개인"
 	},
 	"es": {
+		"settings.connectors.cloud.use": "Sincronizar con {{workspace}}",
+		"settings.connectors.cloud.useBody": "Cloud cifra las direcciones y credenciales de los conectores HTTPS activados. Solo tú puedes usarlos en chats privados de Cloud compatibles, incluidos los existentes a partir del próximo mensaje. Se excluyen sesiones compartidas, automatizaciones, comandos locales y Terminal. La sincronización caduca tras 30 minutos sin actualizarse.",
+		"confirm.cancel": "Cancelar",
+		"confirm.confirm": "Confirmar",
 		"tray.awakeActive": "Mantener despierto: este Mac se mantiene activo",
 		"tray.awakeUnknown": "Mantener despierto: estado no disponible",
 		"tray.attentionTooltip_one": "{{count}} sesión requiere atención",
@@ -73,6 +97,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_many": "{{count}} sesiones requieren atención"
 	},
 	"fr": {
+		"settings.connectors.cloud.use": "Synchroniser avec {{workspace}}",
+		"settings.connectors.cloud.useBody": "Cloud chiffre les adresses et identifiants des connecteurs HTTPS activés. Vous seul pouvez les utiliser dans les chats privés Cloud compatibles, y compris les chats existants dès le prochain message. Les sessions partagées, les automatisations, les commandes locales et le terminal sont exclus. Sans mise à jour, la synchronisation expire après 30 minutes.",
+		"confirm.cancel": "Annuler",
+		"confirm.confirm": "Confirmer",
 		"tray.awakeActive": "Maintien en éveil : ce Mac reste éveillé",
 		"tray.awakeUnknown": "Maintien en éveil : état indisponible",
 		"tray.attentionTooltip_one": "{{count}} session nécessite votre attention",
@@ -85,6 +113,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_many": "{{count}} sessions nécessitent votre attention"
 	},
 	"de": {
+		"settings.connectors.cloud.use": "Mit {{workspace}} synchronisieren",
+		"settings.connectors.cloud.useBody": "Cloud verschlüsselt Adressen und Zugangsdaten aktivierter HTTPS-Konnektoren. Nur du kannst sie in unterstützten privaten Cloud-Chats nutzen, auch in bestehenden Chats ab der nächsten Nachricht. Geteilte Sitzungen, Automatisierungen, lokale Befehle und Terminal sind ausgeschlossen. Ohne Aktualisierung läuft die Synchronisierung nach 30 Minuten ab.",
+		"confirm.cancel": "Abbrechen",
+		"confirm.confirm": "Bestätigen",
 		"tray.awakeActive": "Wach bleiben: Dieser Mac wird wach gehalten",
 		"tray.awakeUnknown": "Wach bleiben: Status nicht verfügbar",
 		"tray.attentionTooltip_one": "{{count}} Sitzung benötigt Aufmerksamkeit",
@@ -96,6 +128,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"browser.profile.defaultName": "Persönlich"
 	},
 	"pt-BR": {
+		"settings.connectors.cloud.use": "Sincronizar com {{workspace}}",
+		"settings.connectors.cloud.useBody": "A nuvem criptografa os endereços e as credenciais dos conectores HTTPS ativos. Só você pode usá-los em chats privados compatíveis na nuvem, inclusive nos existentes a partir da próxima mensagem. Sessões compartilhadas, automações, comandos locais e Terminal ficam de fora. A sincronização expira após 30 minutos sem atualização.",
+		"confirm.cancel": "Cancelar",
+		"confirm.confirm": "Confirmar",
 		"tray.awakeActive": "Manter acordado: este Mac está sendo mantido acordado",
 		"tray.awakeUnknown": "Manter acordado: status indisponível",
 		"tray.attentionTooltip_one": "{{count}} sessão precisa de atenção",
@@ -108,6 +144,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_many": "{{count}} sessões precisam de atenção"
 	},
 	"ru": {
+		"settings.connectors.cloud.use": "Синхронизация с {{workspace}}",
+		"settings.connectors.cloud.useBody": "Cloud шифрует адреса и данные доступа включённых HTTPS-коннекторов. Они доступны только вам в поддерживаемых личных чатах Cloud, в том числе в существующих чатах со следующего сообщения. Общие сеансы, автоматизация, локальные команды и терминал исключены. Без обновления доступ истекает через 30 минут.",
+		"confirm.cancel": "Отмена",
+		"confirm.confirm": "Подтвердить",
 		"tray.awakeActive": "Предотвращение сна: Mac остаётся включённым",
 		"tray.awakeUnknown": "Предотвращение сна: состояние недоступно",
 		"tray.attentionTooltip_one": "{{count}} сессия требует внимания",
@@ -121,6 +161,10 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.attentionTooltip_many": "{{count}} сессий требуют внимания"
 	},
 	"tr": {
+		"settings.connectors.cloud.use": "{{workspace}} ile eşitle",
+		"settings.connectors.cloud.useBody": "Cloud, etkin HTTPS bağlayıcılarının adreslerini ve kimlik bilgilerini şifreler. Bunları desteklenen özel Cloud sohbetlerinde yalnızca siz kullanabilirsiniz. Mevcut sohbetlerde de bir sonraki mesajdan itibaren kullanılabilirler. Paylaşılan oturumlar, otomasyonlar, yerel komutlar ve Terminal kapsam dışıdır. Eşitleme 30 dakika yenilenmezse erişim sona erer.",
+		"confirm.cancel": "İptal",
+		"confirm.confirm": "Onayla",
 		"tray.awakeActive": "Uyanık Tut: bu Mac uyanık tutuluyor",
 		"tray.awakeUnknown": "Uyanık Tut: durum alınamıyor",
 		"tray.attentionTooltip_one": "{{count}} oturum ilgi bekliyor",

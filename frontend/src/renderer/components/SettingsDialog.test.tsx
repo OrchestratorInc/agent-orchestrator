@@ -738,6 +738,19 @@ describe("SettingsDialog", () => {
 		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id)).not.toContain("diagnostics");
 	});
 
+	it("keeps the Cloud Chat manage link on Connectors when Developer mode is turned off", async () => {
+		teamsGate.cloudEnabled = true;
+		useUiStore.setState({ developerMode: true });
+		useUiStore.getState().openGlobalSettings("connectors");
+		renderSettingsDialog();
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("connectors");
+		act(() => {
+			useUiStore.setState({ developerMode: false });
+			useUiStore.getState().openGlobalSettings("connectors", { preserveProject: true });
+		});
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("connectors");
+	});
+
 	it("lists Connectors only in Developer mode", () => {
 		const ids = (developerMode: boolean) => visibleGlobalSettings({ cloudEnabled: true, developerMode, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id);
 		expect(ids(false)).not.toContain("connectors");

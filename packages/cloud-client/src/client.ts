@@ -1,4 +1,7 @@
 import type {
+  CloudConnectors,
+  PutCloudConnectorsInput,
+  SessionConnectors,
   CreatedServiceKey,
   CreateServiceKeyInput,
   ServiceKeyList,
@@ -166,6 +169,7 @@ interface JSONRequestOptions extends RequestOptions {
   idempotencyKey?: string;
   ifMatch?: string;
   cache?: RequestCache;
+  redirect?: RequestRedirect;
 }
 
 export class CloudApiError extends Error {
@@ -230,6 +234,28 @@ export class CloudClient {
   putDefaultInterface(input: PutDefaultInterfaceInput, options: RequestOptions = {}): Promise<PutDefaultInterfaceInput> {
     return this.request("/api/cloud/v1/me/default-interface", {
       method: "PUT", body: input, signal: options.signal,
+    });
+  }
+
+  getMyConnectors(orgId: string, options: RequestOptions = {}): Promise<CloudConnectors> {
+    return this.request(this.orgPath(orgId, "/me/connectors"), { signal: options.signal, cache: "no-store" });
+  }
+
+  putMyConnectors(orgId: string, revision: string, body: PutCloudConnectorsInput, options: RequestOptions = {}): Promise<CloudConnectors> {
+    return this.request(this.orgPath(orgId, "/me/connectors"), {
+      method: "PUT", ifMatch: JSON.stringify(revision), body, signal: options.signal, redirect: "error",
+    });
+  }
+
+  deleteMyConnectors(orgId: string, revision: string, options: RequestOptions = {}): Promise<CloudConnectors> {
+    return this.request(this.orgPath(orgId, "/me/connectors"), {
+      method: "DELETE", ifMatch: JSON.stringify(revision), signal: options.signal, redirect: "error",
+    });
+  }
+
+  getSessionConnectors(orgId: string, sessionId: string, options: RequestOptions = {}): Promise<SessionConnectors> {
+    return this.request(this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/connectors`), {
+      signal: options.signal, cache: "no-store",
     });
   }
 
@@ -1733,6 +1759,7 @@ export class CloudClient {
       headers,
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
+      ...(options.redirect === undefined ? {} : { redirect: options.redirect }),
       ...(options.cache === undefined ? {} : { cache: options.cache }),
       signal: options.signal,
     });

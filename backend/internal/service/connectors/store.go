@@ -73,7 +73,7 @@ func readFile(path string) ([]record, error) {
 	return data.Connectors, nil
 }
 
-func writeFile(path string, records []record) error {
+func writeFile(path string, records []record, replace func(from, to string) error) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return errors.Errorf("write connectors: %w", err)
@@ -98,7 +98,7 @@ func writeFile(path string, records []record) error {
 	if err := tmp.Close(); err != nil {
 		return errors.Errorf("write connectors: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
+	if err := replace(tmp.Name(), path); err != nil {
 		return errors.Errorf("write connectors: %w", err)
 	}
 	return nil

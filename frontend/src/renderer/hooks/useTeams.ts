@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { CloudCpError, type CloudCpOrgMember, type CloudCpShareCandidate, type CloudCpTeam, type CloudCpTeamDetail } from "../lib/cloud-cp";
+import { cloudSessionConnectorsQueryPrefix } from "./useCloudConnectors";
 import { useCloudCp } from "./useCloudCp";
 
 /**
@@ -66,6 +67,7 @@ export function workspaceMembersQueryKey(baseUrl: string, orgId: string) {
  * projects shared with the person (leaving a team takes them away).
  */
 export function invalidateTeamsAndShares(queryClient: QueryClient) {
+	void queryClient.invalidateQueries({ queryKey: cloudSessionConnectorsQueryPrefix });
 	for (const key of ["cloud-teams", "cloud-my-teams", "cloud-team", "cloud-share-access", "cloud-team-share-access", "cloud-share-candidates", "cloud-session-participants", "cloud-shared-workspaces"]) {
 		void queryClient.invalidateQueries({ queryKey: [key] });
 	}

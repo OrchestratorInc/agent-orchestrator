@@ -3,11 +3,12 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connectorKeyFrom, joinCommandLine, splitCommandLine, type Connector } from "../../hooks/useConnectors";
+import * as cloudCp from "../../hooks/useCloudCp";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { parseEnvLines } from "./ConnectorDialog";
-import { ConnectorsSection, connectorTarget, needsSignIn } from "./ConnectorsSection";
+import { CloudConnectorStops, ConnectorsSection, connectorTarget, needsSignIn } from "./ConnectorsSection";
 
 vi.mock("../../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: vi.fn(() => ({ data: [{ id: "__standalone__", name: "Sessions" }, { id: "p1", name: "api" }, { id: "p2", name: "website" }, { id: "p3", name: "docs" }, { id: "remote", name: "remote", hostId: "vm" }] })),
@@ -25,8 +26,7 @@ const list: Connector[] = [
 	{ ...base, id: "c4", key: "docs", name: "Docs", auth: "none", signedIn: false, enabled: false, status: "unchecked", tools: [] },
 ];
 
-function renderSection() {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderSection(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
 	return render(
 		<QueryClientProvider client={client}>
 			<ConnectorsSection />
@@ -46,6 +46,106 @@ describe("ConnectorsSection", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 		vi.mocked(useWorkspaceQuery).mockReset();
+	});
+
+	it("keeps a failed first upload cancellable while Cloud still reports an expired desktop", async () => {
+		mockList([]);
+		const scope = { baseUrl: "https://cloud.example.test", userId: "owner", orgId: "org" };
+		const client = {
+			me: async () => ({ organizations: [{ id: scope.orgId, displayName: "Demo" }] }),
+			getMyConnectors: async () => ({ accountId: scope.userId, saved: true, syncId: "old", revision: "r1", updatedAt: stamp, connectors: [] }),
+		};
+		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...scope, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
+		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockResolvedValue({ sending: true, removalPending: false, syncId: "pending", initialRevision: "r1" });
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockResolvedValue(undefined);
+		renderSection();
+		const toggle = await screen.findByRole("switch", { name: "Sync with Demo" });
+		await screen.findByText(/Upload pending/);
+		expect(toggle).toBeChecked();
+		await userEvent.click(toggle);
+		expect(stop).toHaveBeenCalledWith(scope);
+	});
+
+	it("lets the owner stop while an initial upload is still pending", async () => {
+		mockList([]);
+		const scope = { baseUrl: "https://cloud.example.test", userId: "owner", orgId: "team" };
+		const client = {
+			me: async () => ({ organizations: [{ id: "team", displayName: "Team" }] }),
+			getMyConnectors: async () => ({ accountId: "owner", saved: false, revision: "r1", connectors: [] }),
+		};
+		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...scope, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
+		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockResolvedValue({ sending: false, removalPending: false });
+		let finish = () => {};
+		vi.spyOn(aoBridge.cloud, "syncCloudConnectors").mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockResolvedValue(undefined);
+		renderSection();
+		const toggle = await screen.findByRole("switch", { name: "Sync with Team" });
+		await waitFor(() => expect(toggle).toBeEnabled());
+		await userEvent.click(toggle);
+		await waitFor(() => expect(toggle).toBeChecked());
+		await userEvent.click(toggle);
+		finish();
+		expect(stop).toHaveBeenCalledExactlyOnceWith(scope);
+	});
+
+	it("allows revocation but no new consent or local edits outside Developer mode", async () => {
+		const account = { baseUrl: "https://cloud.example.test", userId: "owner", orgId: "team" };
+		let sending = true;
+		const client = {
+			me: async () => ({ organizations: [{ id: "team", displayName: "Team" }] }),
+			getMyConnectors: async () => ({ accountId: "owner", saved: sending, syncId: sending ? "sync" : undefined, revision: "r1", connectors: [] }),
+		};
+		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...account, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
+		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockImplementation(async () => ({ sending, removalPending: false, syncId: sending ? "sync" : undefined }));
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockImplementation(async () => { sending = false; });
+		render(<QueryClientProvider client={new QueryClient()}><CloudConnectorStops /></QueryClientProvider>);
+		const toggle = await screen.findByRole("switch", { name: "Sync with Team" });
+		await waitFor(() => expect(toggle).toBeChecked());
+		expect(screen.queryByRole("button", { name: "Add connector" })).toBeNull();
+		await userEvent.click(toggle);
+		expect(stop).toHaveBeenCalledExactlyOnceWith(account);
+		await waitFor(() => expect(toggle).not.toBeChecked());
+		expect(toggle).toBeDisabled();
+	});
+
+	it("lets the owner stop a previous workspace after the active organization changes", async () => {
+		mockList([]);
+		const queryClient = new QueryClient();
+		const account = { baseUrl: "https://cloud.example.test", userId: "owner" };
+		let activeOrganizationId = "personal";
+		const organizations = [{ id: "personal", displayName: "Personal" }, { id: "team", displayName: "Team" }];
+		const client = {
+			me: async () => ({ organizations, activeOrganizationId }),
+			getMyConnectors: async () => ({ accountId: account.userId, saved: true, syncId: "sync", revision: "r1", connectors: [] }),
+		};
+		vi.spyOn(cloudCp, "useCloudCp").mockReturnValue({ ...account, ready: true, loading: false, client: client as unknown as cloudCp.UseCloudCpResult["client"] });
+		let stopped = false;
+		let failed = false;
+		vi.spyOn(aoBridge.cloud, "cloudConnectorsStatus").mockImplementation(async ({ orgId }) => ({
+			sending: true, removalPending: false, syncId: "sync",
+			otherWorkspaces: organizations.filter(org => org.id !== orgId && (!stopped || org.id !== "personal"))
+				.map(org => ({ orgId: org.id, removalPending: failed, failed })),
+		}));
+		const stop = vi.spyOn(aoBridge.cloud, "stopCloudConnectors").mockImplementation(async () => {
+			if (!failed) {
+				failed = true;
+				throw new Error("offline");
+			}
+			stopped = true;
+		});
+		renderSection(queryClient);
+		await screen.findByText(/Cloud encrypts/);
+		activeOrganizationId = "team";
+		await queryClient.invalidateQueries({ queryKey: ["cloud-connectors", "organization"] });
+		await waitFor(() => expect(screen.getAllByRole("switch", { name: /^Sync with / })[0]).toHaveAccessibleName("Sync with Team"));
+		await userEvent.click(await screen.findByRole("switch", { name: "Sync with Personal" }));
+		await screen.findByText(/Not removed from Cloud yet/);
+		await screen.findByText(/Check your connection/);
+		await userEvent.click(screen.getByRole("switch", { name: "Sync with Personal" }));
+		await waitFor(() => expect(screen.queryByRole("switch", { name: "Sync with Personal" })).toBeNull());
+		expect(stop).toHaveBeenCalledTimes(2);
+		expect(stop).toHaveBeenLastCalledWith({ ...account, orgId: "personal" });
+		expect(screen.getByRole("switch", { name: "Sync with Team" })).toBeChecked();
 	});
 
 	it("shows each connector with its target and a truthful state", async () => {

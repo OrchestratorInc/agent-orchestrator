@@ -452,6 +452,9 @@ export type CloudCpCommandRunList = SessionCommandRunList;
 export type CloudCpRunCommandRequest = RunSessionCommandInput;
 /** Whose secrets: a project's, by id, or the signed-in person's own in the org. */
 export type CloudCpSecretScope = { projectId: string } | "me";
+export type CloudCpConnectors = Schemas["CloudConnectors"] & { leaseExpired?: boolean };
+export type CloudCpConnector = Schemas["CloudConnector"];
+export type CloudCpSessionConnectors = Schemas["SessionConnectors"];
 export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
 export type CloudCpBrowserSignins = BrowserSignins;
 /** A project's issue intake rule (config.trackerIntake). */

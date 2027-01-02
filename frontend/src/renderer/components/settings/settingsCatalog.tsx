@@ -16,7 +16,7 @@ import { DictationSection } from "./DictationSection";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
 import { ConnectMobileContent } from "./ConnectMobileContent";
-import { ConnectorsSection } from "./ConnectorsSection";
+import { CloudConnectorStops, ConnectorsSection } from "./ConnectorsSection";
 import { GeneralSettingsSection } from "./GeneralSettingsSection";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
@@ -66,6 +66,7 @@ export function teamsPageFor({ share, orgId, mine }: {
 type CatalogContext = {
 	cloudEnabled: boolean;
 	developerMode?: boolean;
+	connectorSync?: boolean;
 	/** Developer mode with the Diagnostics toggle on — gates the memory and CPU page. */
 	diagnostics: boolean;
 	/** The org may connect its own Coder, or could on a paid plan: gates the bring-your-own-Coder page. */
@@ -133,8 +134,8 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		id: "connectors",
 		icon: Plug,
 		label: (t) => t("settings.connectors"),
-		visible: ({ developerMode }) => developerMode === true,
-		render: (_t, titleHidden) => <ConnectorsSection titleHidden={titleHidden} />,
+		visible: ({ developerMode, connectorSync }) => developerMode === true || connectorSync === true,
+		render: (_t, titleHidden, { developerMode }) => developerMode ? <ConnectorsSection titleHidden={titleHidden} /> : <CloudConnectorStops />,
 	},
 	{
 		id: "teams",
@@ -296,7 +297,9 @@ export function visibleGlobalSettings(context: CatalogContext): SettingsCatalogI
 }
 
 export function globalSettingsItem(section: GlobalSettingsSection, context: CatalogContext): SettingsCatalogItem {
-	return visibleGlobalSettings(context).find((item) => item.id === section) ?? globalSettingsCatalog[0];
+	// A Chat deep link can arrive before local consent has loaded.
+	const requested = section === "connectors" && context.cloudEnabled ? { ...context, connectorSync: true } : context;
+	return visibleGlobalSettings(requested).find((item) => item.id === section) ?? globalSettingsCatalog[0];
 }
 
 export function globalSettingsItemsFor(section: GlobalSettingsSection | "all", context: CatalogContext): SettingsCatalogItem[] {

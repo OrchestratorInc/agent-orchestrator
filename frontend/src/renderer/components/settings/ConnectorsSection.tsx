@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe, Loader2, LogOut, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Terminal, Trash2 } from "@/components/app-icons";
+import { cloudUnavailableReason, useCloudConnectors } from "../../hooks/useCloudConnectors";
 import { connectorKeyFrom, connectorsApi, connectorsQueryKey, useConnectors, type Connector } from "../../hooks/useConnectors";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { EmptyState } from "../EmptyState";
@@ -40,7 +41,11 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 	const [search, setSearch] = useState("");
 	const [signingIn, setSigningIn] = useState<Connector | null>(null);
 	const [removing, setRemoving] = useState<Connector | null>(null);
-	const refresh = () => queryClient.invalidateQueries({ queryKey: connectorsQueryKey });
+	const cloud = useCloudConnectors();
+	const refresh = async () => {
+		await queryClient.invalidateQueries({ queryKey: connectorsQueryKey });
+		cloud.resync();
+	};
 
 	const act = useMutation({
 		mutationFn: async (action: { kind: "enable"; connector: Connector; enabled: boolean } | { kind: "test" | "signOut" | "remove"; connector: Connector }) => {
@@ -75,6 +80,13 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 			return step && stepKeys[step] ? t(stepKeys[step]) : t("settings.connectors.status.unavailable");
 		}
 		return t("settings.connectors.status.unchecked");
+	};
+
+	const cloudNote = (connector: Connector) => {
+		if (!cloud.ready || !connector.enabled) return null;
+		const reason = cloudUnavailableReason(connector, cloud.sending ? cloud.connectors : undefined);
+		if (!reason) return null;
+		return <span className="block text-warning" data-cloud-unavailable={reason}>{t([`settings.connectors.cloud.unavailable.${reason}`, "chat.connectors.cloudUnavailable"])}</span>;
 	};
 
 	return (
@@ -135,6 +147,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 										<>
 											<span className="break-all font-mono text-xs">{connectorTarget(connector)}</span>
 											<span className={tone} title={failed ? connector.statusDetail?.error : undefined}>{` · ${statusLine(connector)}`}</span>
+											{cloudNote(connector)}
 										</>
 									)}
 								>
@@ -190,6 +203,7 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 				{act.error && !removing ? <div className="settings-row-bar text-caption text-error" role="alert">{act.error.message}</div> : null}
 			</SettingsSection>
 			<p className="px-(--settings-row-inset) text-control leading-4 text-settings-muted">{t("settings.connectors.note")}</p>
+			{cloud.visible ? <CloudSyncSection cloud={cloud} /> : null}
 			{connectorShelves.map((shelf) => {
 				const presets = offered.filter((preset) => preset.shelf === shelf);
 				if (presets.length === 0) return null;
@@ -254,5 +268,69 @@ export function ConnectorsSection({ titleHidden }: { titleHidden?: boolean }) {
 				}}
 			/>
 		</>
+	);
+}
+
+// Keep revocation available outside Developer mode without exposing local
+// connector editing or enabling new uploads.
+export function CloudConnectorStops() {
+	const cloud = useCloudConnectors();
+	return <CloudSyncSection cloud={cloud} stopOnly />;
+}
+
+function CloudSyncSection({ cloud, stopOnly = false }: { cloud: ReturnType<typeof useCloudConnectors>; stopOnly?: boolean }) {
+	const { t } = useTranslation();
+	const uploading = cloud.change.isPending && cloud.change.variables === true;
+	const stoppingActive = cloud.change.isPending && cloud.change.variables === false;
+	const canStop = uploading || cloud.sending || cloud.removalPending;
+	return (
+		<SettingsSection title={t("settings.connectors.cloud.title")} grouped>
+			{cloud.hasActiveWorkspace ? (
+				<>
+					<SettingsRow activatesControl={false} label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })} description={t("settings.connectors.cloud.useBody")}>
+						<Switch
+							aria-label={t("settings.connectors.cloud.use", { workspace: cloud.workspace })}
+							checked={canStop && !stoppingActive}
+							disabled={stoppingActive || (!canStop && (stopOnly || !cloud.ready || cloud.otherDesktop))}
+							onCheckedChange={(on) => cloud.change.mutate(on)}
+						/>
+					</SettingsRow>
+					{cloud.failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t(cloud.stopNotSaved ? "settings.connectors.cloud.stopNotSaved" : "settings.connectors.cloud.failed")}</div> : null}
+					{cloud.otherDesktop || cloud.unsupported || cloud.revoked || (!cloud.ready && !cloud.failed) ? (
+						<div className="settings-row-bar text-caption text-settings-muted" role="status">
+							{t(cloud.otherDesktop ? "settings.connectors.cloud.otherDesktop" : cloud.unsupported ? "settings.connectors.cloud.unsupported" : cloud.revoked ? "settings.connectors.cloud.unavailable.revoked" : "common.loading")}
+						</div>
+					) : null}
+					{cloud.uploadPending && !cloud.change.isPending ? (
+						<div className="settings-row-bar text-caption text-warning" role="status">{t("settings.connectors.cloud.uploadPending")}</div>
+					) : null}
+					{cloud.removalPending && !cloud.change.isPending ? (
+						<div className="settings-row-bar text-caption text-warning" role="status" data-cloud-removal-pending>{t("settings.connectors.cloud.removalPending")}</div>
+					) : null}
+				</>
+			) : null}
+			{cloud.otherWorkspaces.map(workspace => {
+				const label = t("settings.connectors.cloud.use", { workspace: workspace.name });
+				const stopping = cloud.stopOther.variables === workspace.orgId;
+				const failed = workspace.failed || (stopping && cloud.stopOther.isError);
+				return (
+					<div key={workspace.orgId}>
+						<SettingsRow
+							activatesControl={false}
+							label={label}
+							description={workspace.removalPending ? t("settings.connectors.cloud.removalPending") : undefined}
+						>
+							<Switch
+								aria-label={label}
+								checked
+								disabled={stopping && cloud.stopOther.isPending}
+								onCheckedChange={() => cloud.stopOther.mutate(workspace.orgId)}
+							/>
+						</SettingsRow>
+						{failed ? <div className="settings-row-bar text-caption text-error" role="alert">{t(workspace.stopNotSaved ? "settings.connectors.cloud.stopNotSaved" : "settings.connectors.cloud.failed")}</div> : null}
+					</div>
+				);
+			})}
+		</SettingsSection>
 	);
 }

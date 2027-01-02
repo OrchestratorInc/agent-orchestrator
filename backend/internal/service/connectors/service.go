@@ -5,7 +5,9 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -52,6 +54,11 @@ type Service struct {
 	finished map[string]finishedSignIn
 	swept    time.Time
 	sources  map[string]*savingSource
+	renewals sync.WaitGroup
+	closeMu  sync.Mutex // taken last and held briefly; guards closing and fileDone
+	closing  bool
+	fileDone bool
+	lookupIP func(context.Context, string, string) ([]netip.Addr, error)
 
 	sessions       map[string]*sessionUse
 	sessionLookup  func(ctx context.Context, sessionID string) (projectID string, open bool)
@@ -63,8 +70,9 @@ type Service struct {
 // New returns a Service that keeps its file in dataDir. baseURL is the loopback address of the daemon.
 func New(dataDir, baseURL string) *Service {
 	s := &Service{
-		path: filepath.Join(dataDir, fileName),
-		http: &http.Client{Timeout: 30 * time.Second}, now: time.Now,
+		path:     filepath.Join(dataDir, fileName),
+		lookupIP: net.DefaultResolver.LookupNetIP,
+		http:     &http.Client{Timeout: 30 * time.Second}, now: time.Now,
 		signIns: map[string]*signIn{}, finished: map[string]finishedSignIn{}, sources: map[string]*savingSource{}, sessions: map[string]*sessionUse{},
 	}
 	s.SetBaseURL(baseURL)
@@ -174,7 +182,6 @@ func (s *Service) update(ref string, in Input) (updated Connector, retargeted st
 		rec.Tools, rec.CheckedAt, rec.OAuth = old.Tools, old.CheckedAt, old.OAuth
 	} else {
 		rec.Status = StatusUnchecked
-		delete(s.sources, old.ID)
 		retargeted = old.ID
 	}
 	next := slices.Clone(s.records)
@@ -182,6 +189,7 @@ func (s *Service) update(ref string, in Input) (updated Connector, retargeted st
 	if err := s.save(next); err != nil {
 		return Connector{}, "", err
 	}
+	delete(s.sources, retargeted)
 	return rec.public(), retargeted, nil
 }
 
@@ -287,11 +295,41 @@ func (s *Service) load() error {
 }
 
 func (s *Service) save(records []record) error {
-	if err := writeFile(s.path, records); err != nil {
+	if s.isFileDone() {
+		return errShutDown
+	}
+	if err := writeFile(s.path, records, s.replaceFile); err != nil {
 		return err
 	}
 	s.records = records
 	return nil
+}
+
+func (s *Service) replaceFile(from, to string) error {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	if s.fileDone {
+		return errShutDown
+	}
+	return os.Rename(from, to)
+}
+
+func (s *Service) isClosing() bool {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	return s.closing
+}
+
+func (s *Service) isFileDone() bool {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	return s.fileDone
+}
+
+func (s *Service) closeFile() {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	s.fileDone = true
 }
 
 func (s *Service) index(ref string) int {

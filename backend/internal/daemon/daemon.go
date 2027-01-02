@@ -6,6 +6,8 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"net"
@@ -271,10 +273,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 
 	log, openLogFile := newDaemonLogger()
 	var browserRuntimeToken string
+	var connectorExportKey []byte
 	if os.Getenv(browserruntime.RuntimeTokenStdinEnv) == "1" {
 		browserRuntimeToken, err = browserruntime.ReadRuntimeToken(os.Stdin)
 		if err != nil {
 			return err
+		}
+		if browserRuntimeToken != "" {
+			mac := hmac.New(sha256.New, []byte(browserRuntimeToken))
+			mac.Write([]byte("ao-desktop-connector-export-v1"))
+			connectorExportKey = mac.Sum(nil)
 		}
 	}
 	if browserRuntimeToken == "" {
@@ -318,14 +326,14 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	//
 	// A desktop takeover spawns this daemon as soon as the old one's /healthz
 	// goes dark, which happens when its shutdown starts. With T = ShutdownTimeout
-	// and I = installerShutdownTimeout, capped shutdown takes at most 7T+I+18s:
+	// and I = installerShutdownTimeout, capped shutdown takes at most 7T+I+48s:
 	//   - the HTTP drain and six stages capped at T each: failure dispatcher,
 	//     background workers, agent-switch workers, Codex account-switch workers,
 	//     chat StopAll, LAN listener; the harness installer gets I;
 	//   - fixed caps: 5s agent-switch fault enqueue, 3s `tailscale serve off`,
-	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), and
-	//     a 2s Sentry flush.
-	// Wait 8T+I+18s (382s by default), one stage of margin. Run's uncapped waits
+	//     5s closed-lid lease release plus 3s caffeinate exit (keep-awake), 30s
+	//     for Cloud connector renewals to save, and a 2s Sentry flush.
+	// Wait 8T+I+48s (412s by default), one stage of margin. Run's uncapped waits
 	// (startup reconcile, preview servers, chat side stops, usage, pricing,
 	// lifecycle stack) are not covered: a predecessor stuck in one past the
 	// wait still makes this daemon exit 75.
@@ -1860,6 +1868,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		PaneTerminals:      shellTermSvc,
 		RepoSetup:          reposetup.New(reposetup.Deps{}),
 		Connectors:         connectorSvc,
+		ConnectorExportKey: connectorExportKey,
 		AOMCP:              aoMCP,
 		AgentAuth:          agentAuthSvc,
 		CodexPlugins: codexplugins.New(codexappserver.NewPluginFactory(func(resolveCtx context.Context) (string, error) {
@@ -2407,6 +2416,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err := cdcPipe.Stop(); err != nil {
 		log.Error("cdc pipeline shutdown", "err", err)
 	}
+	// Last, so renewals that began before the other stages have mostly finished.
+	renewalStopCtx, renewalStopCancel := context.WithTimeout(context.Background(), connectors.CloudRenewalLimit)
+	defer renewalStopCancel()
+	if err := connectorSvc.CloseCloudRenewals(renewalStopCtx); err != nil {
+		log.Error("cloud connector renewal shutdown", "err", err)
+	}
 	return runErr
 }
 
@@ -2744,7 +2759,7 @@ func logLevelFromEnv(value string) slog.Level {
 // dataDirTakeoverWait covers the capped shutdown stages plus one ordinary
 // stage of margin. Installer draining can outlast an ordinary shutdown stage.
 func dataDirTakeoverWait(shutdownTimeout, installerShutdownTimeout time.Duration) time.Duration {
-	return 8*shutdownTimeout + max(shutdownTimeout, installerShutdownTimeout) + 18*time.Second
+	return 8*shutdownTimeout + max(shutdownTimeout, installerShutdownTimeout) + 18*time.Second + connectors.CloudRenewalLimit
 }
 
 // lockDataDir takes the data-dir lock. When another AO process holds it, as a

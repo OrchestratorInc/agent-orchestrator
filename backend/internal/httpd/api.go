@@ -95,14 +95,15 @@ type APIDeps struct {
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
-	Attention      controllers.AttentionReporter
-	Webhook        controllers.WebhookService
-	Import         controllers.ImportService
-	SessionImport  controllers.SessionImportService
-	Directories    controllers.DirectoryBrowserService
-	ShellTerminals controllers.ShellTerminalService
-	RepoSetup      controllers.RepoSetupService
-	Connectors     controllers.ConnectorService
+	Attention          controllers.AttentionReporter
+	Webhook            controllers.WebhookService
+	Import             controllers.ImportService
+	SessionImport      controllers.SessionImportService
+	Directories        controllers.DirectoryBrowserService
+	ShellTerminals     controllers.ShellTerminalService
+	RepoSetup          controllers.RepoSetupService
+	Connectors         controllers.ConnectorService
+	ConnectorExportKey []byte
 	// AOMCP serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
 	AOMCP AOMCPHandler
 	// Conversations is nil until a Chat driver is wired; the controller then
@@ -367,7 +368,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		repoSetup:     &controllers.RepoSetupController{Svc: deps.RepoSetup},
-		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
+		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors, ExportKey: deps.ConnectorExportKey},
 		conversations: &controllers.ConversationsController{Svc: deps.Conversations, BotMentions: deps.BotMentions, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
 		settings:      &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions), BrowserScriptsAvailable: deps.ScriptsAvailable},
 		received:      &controllers.ReceivedSkillsController{Store: receivedskills.NewStore(cfg.DataDir)},

@@ -131,7 +131,6 @@ function useSettingsLayer(
 	}, [deferSettingsBody, settingsModal]);
 	const isBodyReady = bodySettings === displaySettings;
 
-	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, slack });
 	const remoteHostId = displaySettings?.scope === "project" ? displaySettings.hostId : undefined;
 	// A cloud project lives only in the control plane; the local daemon has no
 	// record of it. Resolve it here so its settings load from the control plane.
@@ -161,7 +160,16 @@ function useSettingsLayer(
 	// The Cloud project itself, by the query its settings pages load it with,
 	// so they share one read: whichever org it is in, wherever it sits in the
 	// org's list.
-	const cloudCp = useCloudCp(isCloudProjectSettings);
+	const checkConnectorSync = cloudEnabled && !developerMode && settingsModal?.scope === "global";
+	const cloudCp = useCloudCp(isCloudProjectSettings || checkConnectorSync);
+	const savedConnectors = useQuery({
+		queryKey: ["cloud-connectors", cloudCp.baseUrl, cloudCp.userId, "", "sending"],
+		enabled: checkConnectorSync && cloudCp.ready && !!cloudCp.userId,
+		queryFn: () => aoBridge.cloud.cloudConnectorsStatus({ baseUrl: cloudCp.baseUrl, userId: cloudCp.userId, orgId: "" }),
+		retry: false,
+	});
+	const connectorSync = checkConnectorSync && (settingsModal.section === "connectors" || (savedConnectors.data?.otherWorkspaces?.length ?? 0) > 0);
+	const globalSections = visibleGlobalSettings({ cloudEnabled, developerMode, connectorSync, diagnostics, customCoder, byoCompute, selfServeBilling, signedOut, teams, notifications, apiKeys, secrets, slack });
 	const cloudProjectRecord = useQuery({
 		queryKey: cloudProjectSettingsQueryKey(cloudCp.baseUrl, cloudOrgId ?? "", projectId),
 		enabled: isCloudProjectSettings && cloudCp.ready,
