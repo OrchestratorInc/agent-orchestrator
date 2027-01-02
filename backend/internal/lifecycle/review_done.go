@@ -392,7 +392,7 @@ func (m *Manager) reviewDoneMessage(ctx context.Context, run domain.ReviewRun) (
 		return "", false, nil
 	}
 	if run.Status != domain.ReviewRunCompleted || run.GithubReviewID == "" {
-		return msg, true, nil
+		return msg + unpostedReviewText(run), true, nil
 	}
 	anchor := "#pullrequestreview-" + run.GithubReviewID
 	reviews, err := m.store.ListPRReviews(ctx, run.PRURL)
@@ -489,6 +489,40 @@ func formatReviewDoneNotice(run domain.ReviewRun) string {
 		}
 	}
 	return msg.String()
+}
+
+func unpostedReviewText(run domain.ReviewRun) string {
+	var outcome string
+	switch run.PublishState {
+	case domain.ReviewPublishPending, domain.ReviewPublishFailed:
+		outcome = "failed. The review is not on the PR"
+	case domain.ReviewPublishPublishing, domain.ReviewPublishUncertain:
+		outcome = "unknown. The review may or may not be on the PR"
+	default:
+		return ""
+	}
+	if reason := domain.CapSingleLine(domain.SanitizeControlChars(run.PublishError), 300); reason != "" {
+		outcome += ": " + reason
+	}
+	var text strings.Builder
+	if len(run.Findings) > 0 {
+		text.WriteString("\n\nInline comments:")
+		for _, f := range run.Findings {
+			side := ""
+			if f.Side == "LEFT" {
+				side = " (deleted line)"
+			}
+			fmt.Fprintf(&text, "\n- %s:%d%s: %s", f.Path, f.Line, side, f.Body)
+		}
+	}
+	if body := strings.TrimSpace(run.Body); body != "" {
+		text.WriteString("\n\nReview text:\n" + body)
+	}
+	saved := domain.SanitizeControlChars(text.String())
+	if r := []rune(saved); len(r) > reviewNoticeBodyLimit {
+		saved = string(r[:reviewNoticeBodyLimit]) + fmt.Sprintf("…\n\nThe text is cut here. Read all of it with `ao review ls %s --json`.", run.SessionID)
+	}
+	return "\nGitHub post: " + outcome + saved
 }
 
 func reviewDoneVerdict(run domain.ReviewRun) string {

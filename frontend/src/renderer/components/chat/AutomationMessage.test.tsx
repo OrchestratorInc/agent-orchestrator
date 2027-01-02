@@ -837,6 +837,14 @@ describe("AO review done notices", () => {
 			pr: { number: 53, url: "https://github.com/acme/shop/pull/53" },
 		});
 		expect(readAutomation("AO review done: approved\nPR: https://github.com/acme/shop/pull/53\nUnexpected line")).toBeNull();
+		const unposted = "GitHub post: failed. The review is not on the PR: line 99 is not in the diff\n\nInline comments:\n- calc.py:10: [P2] off by one\n\nReview text:\nPR: median is wrong.";
+		expect(readAutomation(`AO review done: changes requested\nPR: https://github.com/acme/shop/pull/53\nReviewer: codex\n${unposted}`)).toEqual({
+			kind: "reviewDone",
+			verdict: "changes requested",
+			pr: { number: 53, url: "https://github.com/acme/shop/pull/53" },
+			reviewer: "codex",
+			reason: unposted,
+		});
 	});
 
 	it("draws an approved review as a quiet expandable row with an Open reviewer button", async () => {
