@@ -1,0 +1,34 @@
+diff --git a/node_modules/electron-updater/out/differentialDownloader/DifferentialDownloader.js b/node_modules/electron-updater/out/differentialDownloader/DifferentialDownloader.js
+index 4e23752..d303e2e 100644
+--- a/node_modules/electron-updater/out/differentialDownloader/DifferentialDownloader.js
++++ b/node_modules/electron-updater/out/differentialDownloader/DifferentialDownloader.js
+@@ -97,8 +97,8 @@ class DifferentialDownloader {
+         const oldFileFd = await (0, fs_extra_1.open)(this.options.oldFile, "r");
+         fdList.push({ descriptor: oldFileFd, path: this.options.oldFile });
+         const newFileFd = await (0, fs_extra_1.open)(this.options.newFile, "w");
+-        fdList.push({ descriptor: newFileFd, path: this.options.newFile });
+         const fileOut = (0, fs_1.createWriteStream)(this.options.newFile, { fd: newFileFd });
++        const fileOutClosed = new Promise(resolve => fileOut.once("close", resolve));
+         await new Promise((resolve, reject) => {
+             const streams = [];
+             // Create our download info transformer if we have one
+@@ -127,8 +127,6 @@ class DifferentialDownloader {
+             fileOut.on("finish", () => {
+                 ;
+                 fileOut.close(() => {
+-                    // remove from fd list because closed successfully
+-                    fdList.splice(1, 1);
+                     try {
+                         digestTransform.validate();
+                     }
+@@ -218,6 +216,10 @@ class DifferentialDownloader {
+                 }, reject);
+             };
+             w(0);
++        }).catch(async (e) => {
++            fileOut.destroy();
++            await fileOutClosed;
++            throw e;
+         });
+     }
+     async readRemoteBytes(start, endInclusive) {
