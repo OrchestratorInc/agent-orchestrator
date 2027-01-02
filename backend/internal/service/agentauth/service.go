@@ -788,7 +788,7 @@ func (s *Service) prepareAuthWorkspace(ctx context.Context, plan Plan) (string, 
 
 func (s *Service) resolve(ctx context.Context, plan Plan) Plan {
 	plan.Methods = loginMethods(plan.AgentID)
-	plan.CustomEndpoint = s.endpointStatus(plan.AgentID)
+	plan.CustomEndpoint = s.endpointStatus(ctx, plan.AgentID)
 	plan.command = append([]string(nil), plan.command...)
 	if len(plan.command) == 0 {
 		plan.Available = true

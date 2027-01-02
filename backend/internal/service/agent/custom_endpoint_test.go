@@ -20,7 +20,7 @@ func TestAuthenticationOverrideReportsCustomEndpointConfigured(t *testing.T) {
 		t.Fatalf("no endpoint saved yet, got %+v", before)
 	}
 
-	if _, err := harnessendpoint.ForDataDir(svc.dataDir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-test"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(svc.dataDir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-test"}, time.Now()); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	observation, handled := svc.authenticationOverride(context.Background(), "claude-code", domain.AgentReadinessPurposeLaunch)

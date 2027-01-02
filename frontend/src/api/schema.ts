@@ -8870,7 +8870,11 @@ export interface components {
             /** @enum {string} */
             defaultAuthStyle: "bearer" | "api-key";
             error?: string;
+            /** @enum {string} */
+            errorReason?: "memory-key-missing" | "protected-cleanup" | "protected-store" | "migration-required" | "unusable";
             hasApiKey: boolean;
+            /** @enum {string} */
+            keyStorage?: "protected" | "memory" | "legacy";
             model?: string;
             models?: string[];
             supportsModel: boolean;
@@ -14863,6 +14867,11 @@ export interface components {
             authStyle?: "bearer" | "api-key";
             /** @description Absolute http(s) provider endpoint URL. */
             baseUrl: string;
+            /**
+             * @description New keys default to protected storage. Omit to keep the current mode. Legacy keys require a choice. Memory lasts until daemon restart.
+             * @enum {string}
+             */
+            keyStorage?: "protected" | "memory";
             /** @description Default model. Omit it to keep the saved model or use the first model the endpoint lists. */
             model?: string;
             /** @description Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it. */

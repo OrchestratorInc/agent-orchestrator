@@ -899,9 +899,10 @@ func TestEarlyAgentInvalidatesWhenCustomEndpointChanges(t *testing.T) {
 			t.Fatalf("early env = %v, want native fallback acct-b", launcher.started[0].Env)
 		}
 
-		if _, err := harnessendpoint.ForDataDir(m.dataDir).Save(string(domain.HarnessClaudeCode), harnessendpoint.Input{
-			BaseURL: "https://gateway.example.com",
-			APIKey:  "sk-endpoint",
+		if _, err := harnessendpoint.ForDataDir(m.dataDir).Save(t.Context(), string(domain.HarnessClaudeCode), harnessendpoint.Input{
+			KeyStorage: harnessendpoint.Memory,
+			BaseURL:    "https://gateway.example.com",
+			APIKey:     "sk-endpoint",
 		}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
@@ -946,9 +947,10 @@ func TestEarlyAgentInvalidatesWhenCustomEndpointChanges(t *testing.T) {
 			t.Fatalf("early starts = %d, want 1", len(launcher.started))
 		}
 
-		if _, err := harnessendpoint.ForDataDir(m.dataDir).Save(string(domain.HarnessClaudeCode), harnessendpoint.Input{
-			BaseURL: "https://gateway.example.com",
-			APIKey:  "sk-endpoint",
+		if _, err := harnessendpoint.ForDataDir(m.dataDir).Save(t.Context(), string(domain.HarnessClaudeCode), harnessendpoint.Input{
+			KeyStorage: harnessendpoint.Memory,
+			BaseURL:    "https://gateway.example.com",
+			APIKey:     "sk-endpoint",
 		}, time.Now()); err != nil {
 			t.Fatal(err)
 		}

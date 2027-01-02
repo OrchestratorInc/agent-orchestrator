@@ -60,7 +60,7 @@ func TestEndpointSetAndClear(t *testing.T) {
 		t.Fatalf("initial CustomEndpoint = %+v, want supported and unconfigured", plan.CustomEndpoint)
 	}
 
-	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-secret-value"})
+	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-secret-value"})
 	if err != nil {
 		t.Fatalf("SetEndpoint: %v", err)
 	}
@@ -108,11 +108,11 @@ func TestEndpointErrors(t *testing.T) {
 		kind    apierr.Kind
 		code    string
 	}{
-		{name: "unknown target", svc: svc, agentID: "not-a-harness", in: harnessendpoint.Input{BaseURL: "https://a.example.com", APIKey: "k"}, kind: apierr.KindInvalid, code: "AGENT_AUTH_TARGET_UNKNOWN"},
-		{name: "unsupported harness", svc: svc, agentID: "aider", in: harnessendpoint.Input{BaseURL: "https://a.example.com", APIKey: "k"}, kind: apierr.KindInvalid, code: "AGENT_ENDPOINT_UNSUPPORTED"},
-		{name: "invalid url", svc: svc, agentID: "claude-code", in: harnessendpoint.Input{BaseURL: "not a url", APIKey: "k"}, kind: apierr.KindInvalid, code: "AGENT_ENDPOINT_INVALID"},
+		{name: "unknown target", svc: svc, agentID: "not-a-harness", in: harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://a.example.com", APIKey: "k"}, kind: apierr.KindInvalid, code: "AGENT_AUTH_TARGET_UNKNOWN"},
+		{name: "unsupported harness", svc: svc, agentID: "aider", in: harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://a.example.com", APIKey: "k"}, kind: apierr.KindInvalid, code: "AGENT_ENDPOINT_UNSUPPORTED"},
+		{name: "invalid url", svc: svc, agentID: "claude-code", in: harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "not a url", APIKey: "k"}, kind: apierr.KindInvalid, code: "AGENT_ENDPOINT_INVALID"},
 		{name: "missing key", svc: svc, agentID: "claude-code", in: harnessendpoint.Input{BaseURL: "https://a.example.com"}, kind: apierr.KindInvalid, code: "AGENT_ENDPOINT_INVALID"},
-		{name: "no store", svc: withoutStore, agentID: "claude-code", in: harnessendpoint.Input{BaseURL: "https://a.example.com", APIKey: "k"}, kind: apierr.KindInternal, code: "AGENT_ENDPOINT_UNAVAILABLE"},
+		{name: "no store", svc: withoutStore, agentID: "claude-code", in: harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://a.example.com", APIKey: "k"}, kind: apierr.KindInternal, code: "AGENT_ENDPOINT_UNAVAILABLE"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestEndpointStatusReportsUnusableEndpoint(t *testing.T) {
 		t.Fatalf("CustomEndpoint = %+v, want the unusable endpoint reported without a saved key", status)
 	}
 
-	if _, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-new"}); err != nil {
+	if _, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-new"}); err != nil {
 		t.Fatalf("SetEndpoint with a new key: %v", err)
 	}
 	if status := claudePlan(t, svc).CustomEndpoint; status == nil || status.Error != "" || !status.Configured {
@@ -176,7 +176,7 @@ func TestSetEndpointDetectsTheAuthStyleTheEndpointAccepts(t *testing.T) {
 	svc, _ := newEndpointService(t)
 	svc.endpointProbeClient = server.Client()
 
-	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-header"})
+	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: server.URL, APIKey: "sk-header"})
 	if err != nil {
 		t.Fatalf("SetEndpoint: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestSetEndpointDetectsTheAuthStyleTheEndpointAccepts(t *testing.T) {
 	}
 
 	// A new key is checked again, and the chosen model stays.
-	if status, err = svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-header-2"}); err != nil {
+	if status, err = svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: server.URL, APIKey: "sk-header-2"}); err != nil {
 		t.Fatalf("SetEndpoint new key: %v", err)
 	}
 	if status.AuthStyle != harnessendpoint.AuthAPIKey || status.Model != "gateway-small" || probes.Load() != 4 {
@@ -205,7 +205,7 @@ func TestSetEndpointDetectsTheAuthStyleTheEndpointAccepts(t *testing.T) {
 func TestSetEndpointWithoutAModelListingSavesNoModel(t *testing.T) {
 	t.Parallel()
 	svc, _ := newEndpointService(t)
-	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-test"})
+	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-test"})
 	if err != nil {
 		t.Fatalf("SetEndpoint: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestSetEndpointRejectsAKeyTheEndpointRefuses(t *testing.T) {
 	svc, resolver := newEndpointService(t)
 	svc.endpointProbeClient = server.Client()
 
-	_, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-wrong"})
+	_, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: server.URL, APIKey: "sk-wrong"})
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_ENDPOINT_KEY_REJECTED" || strings.Contains(apiErr.Error(), "sk-wrong") {
 		t.Fatalf("SetEndpoint error = %#v, want AGENT_ENDPOINT_KEY_REJECTED without the key", err)
@@ -253,7 +253,7 @@ func TestSetEndpointNeverSendsTheSavedKeyToANewHost(t *testing.T) {
 	t.Cleanup(other.Close)
 	svc, _ := newEndpointService(t)
 	svc.endpointProbeClient = saved.Client()
-	if _, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: saved.URL, APIKey: "sk-saved"}); err != nil {
+	if _, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: saved.URL, APIKey: "sk-saved"}); err != nil {
 		t.Fatalf("SetEndpoint: %v", err)
 	}
 
@@ -279,11 +279,11 @@ func TestSetEndpointSavesAKeyWithoutModelListAccess(t *testing.T) {
 	svc, _ := newEndpointService(t)
 	svc.endpointProbeClient = server.Client()
 
-	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-inference-only"})
+	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: server.URL, APIKey: "sk-inference-only"})
 	if err != nil || !status.Configured || status.AuthStyle != harnessendpoint.AuthBearer || status.Model != "" {
 		t.Fatalf("detected save = %+v, %v; want it saved with the default style and no model", status, err)
 	}
-	status, err = svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-inference-only", AuthStyle: harnessendpoint.AuthAPIKey})
+	status, err = svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: server.URL, APIKey: "sk-inference-only", AuthStyle: harnessendpoint.AuthAPIKey})
 	if err != nil || status.AuthStyle != harnessendpoint.AuthAPIKey || status.Model != "" {
 		t.Fatalf("explicit style save = %+v, %v; want it saved without asking the listing to agree", status, err)
 	}
@@ -300,7 +300,7 @@ func TestSetEndpointDefaultsToTheFirstAddedModelWhenTheEndpointListsNone(t *test
 	svc, _ := newEndpointService(t)
 	svc.endpointProbeClient = server.Client()
 
-	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-test", Models: []string{"added-1", "added-2"}})
+	status, err := svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: server.URL, APIKey: "sk-test", Models: []string{"added-1", "added-2"}})
 	if err != nil {
 		t.Fatalf("SetEndpoint: %v", err)
 	}
@@ -311,11 +311,31 @@ func TestSetEndpointDefaultsToTheFirstAddedModelWhenTheEndpointListsNone(t *test
 	// A blank entry is dropped from the list, so it never becomes the default.
 	svc, _ = newEndpointService(t)
 	svc.endpointProbeClient = server.Client()
-	status, err = svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{BaseURL: server.URL, APIKey: "sk-test", Models: []string{" ", "added-2"}})
+	status, err = svc.SetEndpoint(context.Background(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: server.URL, APIKey: "sk-test", Models: []string{" ", "added-2"}})
 	if err != nil {
 		t.Fatalf("SetEndpoint with a blank entry: %v", err)
 	}
 	if status.Model != "added-2" {
 		t.Fatalf("status = %+v, want the first non-blank added model as the default", status)
+	}
+}
+
+func TestEndpointCleanupNotifiesOnlyAfterCommit(t *testing.T) {
+	t.Parallel()
+	svc, resolver := newEndpointService(t)
+	var changed []string
+	svc.SetEndpointChanged(func(id string) { changed = append(changed, id) })
+	for _, err := range []error{harnessendpoint.ErrProtectedStore, errors.Join(harnessendpoint.ErrChangeCommitted, harnessendpoint.ErrProtectedStore)} {
+		var apiErr *apierr.Error
+		if !errors.As(svc.finishEndpointChange("claude-code", err), &apiErr) || apiErr.Code != "AGENT_ENDPOINT_PROTECTED_STORE" {
+			t.Fatal("cleanup failure was hidden")
+		}
+		want := ""
+		if errors.Is(err, harnessendpoint.ErrChangeCommitted) {
+			want = "claude-code"
+		}
+		if strings.Join(resolver.invalidated, ",") != want || strings.Join(changed, ",") != want {
+			t.Fatal("notification did not match the committed endpoint state")
+		}
 	}
 }

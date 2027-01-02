@@ -865,7 +865,7 @@ func (s *Service) modelDiscoveryRequest(ctx context.Context, agentID, projectID,
 	if len(request.Env) == 0 {
 		request.Env = s.runtimeCredentialEnv(ctx, agentID)
 	}
-	endpointEnv, err := s.customEndpointEnv(agentID)
+	endpointEnv, err := s.customEndpointEnv(ctx, agentID)
 	if err != nil {
 		return ports.AgentModelDiscoveryRequest{}, err
 	}
@@ -889,11 +889,11 @@ func (s *Service) modelDiscoveryRequest(ctx context.Context, agentID, projectID,
 // customEndpointEnv is the saved custom endpoint env sessions of agentID get.
 // An endpoint that cannot be used fails discovery, which keeps the cached
 // catalog, instead of listing the models of a login no session will use.
-func (s *Service) customEndpointEnv(agentID string) (map[string]string, error) {
+func (s *Service) customEndpointEnv(ctx context.Context, agentID string) (map[string]string, error) {
 	if s.dataDir == "" {
 		return nil, nil
 	}
-	env, err := harnessendpoint.ForDataDir(s.dataDir).Env(agentID)
+	env, err := harnessendpoint.ForDataDir(s.dataDir).EnvContext(ctx, agentID)
 	if err != nil {
 		return nil, errors.Errorf("load custom endpoint for %s: %w", agentID, err)
 	}

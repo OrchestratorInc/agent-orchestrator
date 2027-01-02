@@ -26,7 +26,7 @@ import { accountLetters } from "../../lib/account-identity";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { endpointHost, endpointSaved } from "./harness/CustomEndpointMethod";
+import { endpointHost, endpointProblem, endpointSaved } from "./harness/CustomEndpointMethod";
 import { HarnessLoginPanel } from "./harness/HarnessLoginPanel";
 import { HarnessDetailGroup, HarnessDetailRow } from "./harness/harness-ui";
 import { Pressable } from "../ui/pressable";
@@ -354,6 +354,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 		endpoint={customEndpoint && !signInTarget ? {
 			status: customEndpoint,
 			initiallyOpen: signIn.endpoint,
+			onRefresh: () => refreshEndpoint(harness),
 			onChanged: async () => {
 				closeSignIn();
 				await refreshEndpoint(harness);
@@ -462,7 +463,7 @@ export function EndpointRow({ endpoint, agent, disabled, onEdit, summary }: { en
 					<Badge>{endpointHost(endpoint.baseUrl) || t("settings.harness.endpoint.badge")}</Badge>
 				</p>
 				<p className={cn("mt-0.5 truncate text-xs", unusable ? "text-error" : "text-muted-foreground")}>
-					{unusable ? t("settings.harness.endpoint.unusableSummary") : summary ?? t("settings.harness.endpoint.inUse", { agent: agentLabel(agent as AgentId) })}
+					{unusable ? t(endpointProblem(endpoint)) : summary ?? t("settings.harness.endpoint.inUse", { agent: agentLabel(agent as AgentId) })}
 				</p>
 			</div>
 			<Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onEdit}>{t("settings.harness.endpoint.edit")}</Button>

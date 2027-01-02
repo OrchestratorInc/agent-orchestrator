@@ -23,7 +23,7 @@ func TestRuntimeEnvAppliesCustomHarnessEndpoint(t *testing.T) {
 	if err := providerkeys.Save(t.Context(), dir, "ANTHROPIC_API_KEY", "ao-saved"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := harnessendpoint.ForDataDir(dir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint", Model: "glm-4.6"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint", Model: "glm-4.6"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{
@@ -75,7 +75,7 @@ func (a savedAPIKeyAccount) SessionLaunchEnvWith(ctx context.Context, id domain.
 func TestRuntimeEnvKeepsAccountKeyAwayFromCustomEndpoint(t *testing.T) {
 	for _, style := range []harnessendpoint.AuthStyle{harnessendpoint.AuthBearer, harnessendpoint.AuthAPIKey} {
 		dir := t.TempDir()
-		if _, err := harnessendpoint.ForDataDir(dir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", AuthStyle: style, APIKey: "sk-endpoint"}, time.Now()); err != nil {
+		if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", AuthStyle: style, APIKey: "sk-endpoint"}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		manager := &Manager{
@@ -117,7 +117,7 @@ func TestRuntimeEnvKeepsCaseVariantProjectEndpointKey(t *testing.T) {
 	t.Cleanup(func() { envKeysCaseInsensitive = previous })
 
 	dir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{
@@ -172,7 +172,7 @@ func TestRuntimeEnvClearsSetupTokenForCustomEndpoint(t *testing.T) {
 	if got := (&agentaccount.Claude{}).LaunchEnv(home)["CLAUDE_CODE_OAUTH_TOKEN"]; got == "" {
 		t.Fatal("precondition: the setup-token account must supply CLAUDE_CODE_OAUTH_TOKEN")
 	}
-	if _, err := harnessendpoint.ForDataDir(dir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{
@@ -199,7 +199,7 @@ func TestRuntimeEnvClearsSetupTokenForCustomEndpoint(t *testing.T) {
 // saved key.
 func TestRuntimeEnvKeepsEndpointKeyPairedWithItsURL(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{
@@ -243,7 +243,7 @@ func TestRuntimeEnvKeepsEndpointKeyPairedWithItsURL(t *testing.T) {
 // the gateway the project configured.
 func TestRuntimeEnvKeepsCompleteProjectGatewayOverBoundAccount(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{
@@ -279,7 +279,7 @@ func TestRuntimeEnvAppliesCodexEndpoint(t *testing.T) {
 	if err := providerkeys.Save(t.Context(), dir, "OPENAI_API_KEY", "ao-saved"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := harnessendpoint.ForDataDir(dir).Save("codex", harnessendpoint.Input{BaseURL: "https://gateway.example.com/v1", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com/v1", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{
@@ -308,7 +308,7 @@ func TestRuntimeEnvCanonicalizesCodexEndpointOverridesOnWindows(t *testing.T) {
 	t.Cleanup(func() { envKeysCaseInsensitive = previous })
 
 	dir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dir).Save("codex", harnessendpoint.Input{BaseURL: "https://stored.example.com", APIKey: "sk-stored"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "codex", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://stored.example.com", APIKey: "sk-stored"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{
@@ -410,7 +410,7 @@ func writeBrokenCodexEndpoint(t *testing.T, dataDir string) string {
 // applied after the project's env and stay blank.
 func TestRuntimeEnvKeepsClearedVariablesBlankOverProjectEnv(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{
@@ -442,7 +442,7 @@ func TestRuntimeEnvStopsOnConflictingCaseVariantsOfTheEndpointURL(t *testing.T) 
 	envKeysCaseInsensitive = true
 	t.Cleanup(func() { envKeysCaseInsensitive = previous })
 	dir := t.TempDir()
-	if _, err := harnessendpoint.ForDataDir(dir).Save("claude-code", harnessendpoint.Input{BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
+	if _, err := harnessendpoint.ForDataDir(dir).Save(t.Context(), "claude-code", harnessendpoint.Input{KeyStorage: harnessendpoint.Memory, BaseURL: "https://gateway.example.com", APIKey: "sk-endpoint"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	manager := &Manager{

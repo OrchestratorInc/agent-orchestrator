@@ -4,14 +4,10 @@
 // flags instead names AO-owned variables, and its adapter turns them into
 // flags. The registry is generic: a harness gains support by adding one Spec.
 // Nothing here special-cases a provider.
-//
-// Configs live under AO's data dir beside its provider keys (never an
-// OS-default app-data location), one owner-only JSON file per harness. The API key is never returned to
-// clients; Status exposes only whether one is stored.
 package harnessendpoint
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
 	"maps"
 	"net"
@@ -263,14 +259,16 @@ func AgentIDs() []string {
 
 // UnusableMessage is the display-safe reason a saved endpoint cannot be used.
 // Launches of the harness stop until the user replaces or removes it.
-const UnusableMessage = "The saved custom endpoint can't be used. Edit it with a new API key, or remove it."
+const UnusableMessage = "The saved custom endpoint can't be used. Check its API key and storage settings or remove it."
 
 // Config is one harness's stored endpoint.
 type Config struct {
-	BaseURL   string    `json:"baseUrl"`
-	AuthStyle AuthStyle `json:"authStyle"`
-	APIKey    string    `json:"apiKey"`
-	Model     string    `json:"model,omitempty"`
+	BaseURL    string    `json:"baseUrl"`
+	AuthStyle  AuthStyle `json:"authStyle"`
+	APIKey     string    `json:"-"`
+	KeyStorage string    `json:"keyStorage"`
+	KeyID      string    `json:"keyId"`
+	Model      string    `json:"model,omitempty"`
 	// Models are model IDs the user added for an endpoint that does not list
 	// its own. The default Model need not be among them.
 	Models    []string  `json:"models,omitempty"`
@@ -280,15 +278,17 @@ type Config struct {
 // Input is a requested change. An empty APIKey keeps the stored key, so the
 // UI can edit the URL or model without the key ever round-tripping.
 type Input struct {
-	BaseURL   string    `json:"baseUrl" description:"Absolute http(s) provider endpoint URL."`
-	AuthStyle AuthStyle `json:"authStyle,omitempty" enum:"bearer,api-key" description:"Credential form; defaults per harness."`
-	APIKey    string    `json:"apiKey,omitempty" description:"API key; omit to keep the stored key."`
-	Model     string    `json:"model,omitempty" description:"Default model. Omit it to keep the saved model or use the first model the endpoint lists."`
-	Models    []string  `json:"models,omitempty" description:"Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it."`
+	KeyStorage string    `json:"keyStorage,omitempty" enum:"protected,memory" description:"New keys default to protected storage. Omit to keep the current mode. Legacy keys require a choice. Memory lasts until daemon restart."`
+	BaseURL    string    `json:"baseUrl" description:"Absolute http(s) provider endpoint URL."`
+	AuthStyle  AuthStyle `json:"authStyle,omitempty" enum:"bearer,api-key" description:"Credential form; defaults per harness."`
+	APIKey     string    `json:"apiKey,omitempty" description:"API key; omit to keep the stored key."`
+	Model      string    `json:"model,omitempty" description:"Default model. Omit it to keep the saved model or use the first model the endpoint lists."`
+	Models     []string  `json:"models,omitempty" description:"Model IDs to offer for an endpoint that does not list its own. Omit it to keep the saved list while the base URL stays the same; an empty list clears it."`
 }
 
 // Status is the display-safe view of one harness's endpoint support.
 type Status struct {
+	KeyStorage       string      `json:"keyStorage,omitempty" enum:"protected,memory,legacy"`
 	Configured       bool        `json:"configured"`
 	BaseURL          string      `json:"baseUrl,omitempty"`
 	AuthStyle        AuthStyle   `json:"authStyle,omitempty" enum:"bearer,api-key"`
@@ -298,6 +298,7 @@ type Status struct {
 	AuthStyles       []AuthStyle `json:"authStyles"`
 	DefaultAuthStyle AuthStyle   `json:"defaultAuthStyle" enum:"bearer,api-key"`
 	Error            string      `json:"error,omitempty"`
+	ErrorReason      string      `json:"errorReason,omitempty" enum:"memory-key-missing,protected-cleanup,protected-store,migration-required,unusable"`
 	SupportsModel    bool        `json:"supportsModel"`
 }
 
@@ -335,14 +336,15 @@ func (s *Store) path(agentID string) (string, error) {
 	if s == nil || s.root == "" {
 		return "", errors.New("harness endpoint store is unavailable")
 	}
-	if _, ok := specs[agentID]; !ok {
+	spec, ok := specs[agentID]
+	if !ok {
 		return "", ErrUnsupported
 	}
-	return filepath.Join(s.root, agentID, fileName), nil
+	return filepath.Abs(filepath.Join(s.root, spec.AgentID, fileName))
 }
 
 // Load returns the stored config for agentID.
-func (s *Store) Load(agentID string) (Config, bool, error) {
+func (s *Store) Load(ctx context.Context, agentID string) (Config, bool, error) {
 	if s == nil || s.root == "" {
 		return Config{}, false, nil
 	}
@@ -353,41 +355,28 @@ func (s *Store) Load(agentID string) (Config, bool, error) {
 	if err != nil {
 		return Config{}, false, err
 	}
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return Config{}, false, nil
-	}
+	unlock, err := lockPath(ctx, path)
 	if err != nil {
-		return Config{}, false, errors.Errorf("read %s endpoint: %w", agentID, err)
+		return Config{}, false, err
 	}
-	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Config{}, false, errors.Errorf("parse %s endpoint: %w", agentID, err)
+	defer unlock()
+	cfg, found, err := readConfig(ctx, path)
+	if err != nil || !found {
+		return cfg, found, err
 	}
-	if strings.TrimSpace(cfg.BaseURL) == "" || strings.TrimSpace(cfg.APIKey) == "" {
-		return Config{}, false, errors.Errorf("parse %s endpoint: base URL and API key are required", agentID)
+	if err := cfg.resolve(ctx, path); err != nil {
+		cfg.APIKey = ""
+		return cfg, true, err
 	}
 	return cfg, true, nil
 }
 
-// Status returns the display-safe view for agentID. ok is false when the
-// harness has no spec.
-func (s *Store) Status(agentID string) (Status, bool, error) {
-	spec, ok := specs[agentID]
-	if !ok {
-		return Status{}, false, nil
-	}
+func statusFor(spec Spec, cfg Config, found bool, err error) Status {
 	status := Status{
+		KeyStorage:       Protected,
 		AuthStyles:       spec.AuthStyles(),
 		DefaultAuthStyle: spec.DefaultAuthStyle,
 		SupportsModel:    spec.ModelEnv != "",
-	}
-	cfg, found, err := s.Load(agentID)
-	if err != nil {
-		// Launches stop on this config, so say so: the user can replace it
-		// with a new key or remove it.
-		status.Error = UnusableMessage
-		return status, true, err
 	}
 	if found {
 		status.Configured = true
@@ -395,18 +384,43 @@ func (s *Store) Status(agentID string) (Status, bool, error) {
 		status.AuthStyle = cfg.AuthStyle
 		status.Model = cfg.Model
 		status.Models = cfg.Models
-		status.HasAPIKey = true
-		if !secureEndpoint(cfg.BaseURL) {
-			status.Error = UnusableMessage
-		}
+		status.KeyStorage = cfg.KeyStorage
+		status.HasAPIKey = err == nil || errors.Is(err, errLegacy)
 	}
-	return status, true, nil
+	switch {
+	case errors.Is(err, errLegacy):
+		status.ErrorReason = "migration-required"
+		status.Error = legacyMessage
+	case errors.Is(err, errMemoryKey):
+		status.ErrorReason = "memory-key-missing"
+		status.Error = "Enter the API key again after the host daemon restarts."
+	case errors.Is(err, errCleanup):
+		status.ErrorReason = "protected-cleanup"
+		status.Error = "Unlock the host credential store to finish the previous change."
+	case errors.Is(err, ErrProtectedStore):
+		status.ErrorReason = "protected-store"
+		status.Error = ProtectedStoreMessage
+	case err != nil || (found && !secureEndpoint(cfg.BaseURL)):
+		status.ErrorReason = "unusable"
+		status.Error = UnusableMessage
+	}
+	return status
+}
+
+// Status returns the display-safe view for agentID. ok is false when the harness has no spec.
+func (s *Store) Status(ctx context.Context, agentID string) (Status, bool, error) {
+	spec, ok := specs[agentID]
+	if !ok {
+		return Status{}, false, nil
+	}
+	cfg, found, err := s.Load(ctx, agentID)
+	return statusFor(spec, cfg, found, err), true, err
 }
 
 // ProbeTarget validates in for agentID and returns the base URL and key a save
 // would store: the key from in, or the saved one when in leaves it empty. ok
 // is false when there is no key to probe with.
-func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error) {
+func (s *Store) ProbeTarget(ctx context.Context, agentID string, in Input) (ProbeTarget, bool, error) {
 	spec, supported := specs[agentID]
 	if !supported {
 		return ProbeTarget{}, false, ErrUnsupported
@@ -415,9 +429,22 @@ func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error)
 	if err != nil {
 		return ProbeTarget{}, false, err
 	}
-	// Load reports nothing saved when the saved file is unreadable too: there
-	// is no key to probe with, and Save itself reports the missing key.
-	existing, saved, _ := s.Load(agentID)
+	path, err := s.path(agentID)
+	if err != nil {
+		return ProbeTarget{}, false, err
+	}
+	unlock, err := lockPath(ctx, path)
+	if err != nil {
+		return ProbeTarget{}, false, err
+	}
+	defer unlock()
+	existing, saved, err := readForUpdate(ctx, path, cfg)
+	if cfg.APIKey != "" && errors.Is(err, errInvalidConfig) {
+		return ProbeTarget{BaseURL: cfg.BaseURL, Key: cfg.APIKey}, true, nil
+	}
+	if err != nil {
+		return ProbeTarget{}, false, err
+	}
 	sameURL := saved && strings.TrimRight(existing.BaseURL, "/") == cfg.BaseURL
 	if cfg.APIKey != "" {
 		target := ProbeTarget{BaseURL: cfg.BaseURL, Key: cfg.APIKey}
@@ -429,11 +456,6 @@ func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error)
 	if !saved {
 		return ProbeTarget{}, false, nil
 	}
-	// The saved key was given for the saved endpoint's host. A new host gets
-	// it only when the user types it again, so nothing is sent to it first.
-	if !sameOrigin(existing.BaseURL, cfg.BaseURL) {
-		return ProbeTarget{}, false, errKeyForNewOrigin()
-	}
 	target := ProbeTarget{BaseURL: cfg.BaseURL, Key: existing.APIKey}
 	if sameURL {
 		target.SavedStyle = existing.AuthStyle
@@ -444,26 +466,29 @@ func (s *Store) ProbeTarget(agentID string, in Input) (ProbeTarget, bool, error)
 
 // pathLocks serializes writes to one endpoint file. Callers build a new Store
 // per request, so the lock is keyed by file path, not held on the Store.
-var pathLocks sync.Map // map[string]*sync.Mutex
+var pathLocks sync.Map
 
-// lockPath locks path for a whole read-modify-write and returns its unlock.
-func lockPath(path string) func() {
-	key := filepath.Clean(path)
-	if abs, err := filepath.Abs(key); err == nil {
-		key = abs
-	}
-	mu, _ := pathLocks.LoadOrStore(key, &sync.Mutex{})
-	m, ok := mu.(*sync.Mutex)
+func lockPath(ctx context.Context, path string) (func(), error) {
+	value, _ := pathLocks.LoadOrStore(path, make(chan struct{}, 1))
+	lock, ok := value.(chan struct{})
 	if !ok {
-		panic("harnessendpoint: path lock is not a *sync.Mutex")
+		panic("harnessendpoint: invalid path lock")
 	}
-	m.Lock()
-	return m.Unlock
+	select {
+	case lock <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-lock
+			return nil, err
+		}
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Save validates in and stores it for agentID, keeping the stored key when
 // in.APIKey is empty.
-func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
+func (s *Store) Save(ctx context.Context, agentID string, in Input, now time.Time) (Status, error) {
 	spec, ok := specs[agentID]
 	if !ok {
 		return Status{}, ErrUnsupported
@@ -474,69 +499,98 @@ func (s *Store) Save(agentID string, in Input, now time.Time) (Status, error) {
 	}
 	// Hold the lock from reading the stored key to writing, so an update that
 	// keeps the key cannot write back one a concurrent save just rotated.
-	defer lockPath(path)()
+	unlock, err := lockPath(ctx, path)
+	if err != nil {
+		return Status{}, err
+	}
+	defer unlock()
 	cfg, err := normalize(spec, in)
 	if err != nil {
 		return Status{}, err
 	}
-	existing, found, err := s.Load(agentID)
+	existing, found, err := readForUpdate(ctx, path, cfg)
+	if cfg.APIKey != "" && errors.Is(err, errInvalidConfig) {
+		err = recoverChange(ctx, path, Config{})
+	}
 	if err != nil {
-		// An unreadable config only blocks an update that must keep its key;
-		// a complete replacement with a new key repairs it.
-		if cfg.APIKey == "" {
-			return Status{}, err
+		return Status{}, err
+	}
+	if cfg.KeyStorage == "" {
+		cfg.KeyStorage = Protected
+		if existing.KeyStorage == Memory {
+			cfg.KeyStorage = Memory
 		}
-		found = false
 	}
 	if cfg.APIKey == "" {
 		if !found {
 			return Status{}, &ValidationError{Message: "An API key is required."}
 		}
-		// Checked again under the lock: another save may have changed the
-		// saved endpoint since the caller probed it.
-		if !sameOrigin(existing.BaseURL, cfg.BaseURL) {
-			return Status{}, errKeyForNewOrigin()
-		}
 		cfg.APIKey = existing.APIKey
+		if in.AuthStyle == "" && existing.BaseURL == cfg.BaseURL {
+			cfg.AuthStyle = existing.AuthStyle
+		}
 	}
 	// A save that leaves the list out keeps it while the base URL stays: the
 	// IDs name models of that endpoint.
-	if in.Models == nil && found && strings.TrimRight(existing.BaseURL, "/") == cfg.BaseURL {
-		cfg.Models = existing.Models
+	if found && strings.TrimRight(existing.BaseURL, "/") == cfg.BaseURL {
+		if in.Models == nil {
+			cfg.Models = existing.Models
+		}
+		if cfg.Model == "" {
+			cfg.Model = existing.Model
+		}
 	}
 	cfg.UpdatedAt = now.UTC()
-	data, err := json.MarshalIndent(cfg, "", "  ") //nolint:gosec // G117: Config intentionally persists the user's API key to an owner-only 0600 file so launches can pass it to the harness.
-	if err != nil {
+	if err := cfg.commit(ctx, path, existing); err != nil {
 		return Status{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return Status{}, errors.Errorf("create %s endpoint dir: %w", agentID, err)
-	}
-	if err := WriteFileAtomic(path, data); err != nil {
-		return Status{}, errors.Errorf("write %s endpoint: %w", agentID, err)
-	}
-	status, _, err := s.Status(agentID)
-	return status, err
+	return statusFor(spec, cfg, true, nil), nil
 }
 
 // Delete removes agentID's stored endpoint. Deleting a missing config is not
 // an error.
-func (s *Store) Delete(agentID string) error {
+func (s *Store) Delete(ctx context.Context, agentID string) error {
 	path, err := s.path(agentID)
 	if err != nil {
 		return err
 	}
-	defer lockPath(path)()
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return errors.Errorf("delete %s endpoint: %w", agentID, err)
+	unlock, err := lockPath(ctx, path)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer unlock()
+	cfg, _, err := readConfig(ctx, path)
+	if errors.Is(err, errInvalidConfig) {
+		err = recoverChange(ctx, path, Config{})
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := beginChange(path, cfg, Config{}); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return errors.Join(err, finishChange(path))
+	}
+	if err := cfg.forget(ctx, path); err != nil {
+		if errors.Is(err, errCleanup) {
+			return errors.Join(ErrChangeCommitted, err)
+		}
+		if rollback := cfg.writeMetadata(path); rollback != nil {
+			return errors.Join(ErrChangeCommitted, err, rollback)
+		}
+		return errors.Join(err, finishChange(path))
+	}
+	return finishCommittedChange(path)
 }
 
 // Configured reports whether agentID has a usable stored endpoint.
 func (s *Store) Configured(agentID string) (bool, error) {
-	_, found, err := s.Load(agentID)
-	return found, err
+	_, found, err := s.Load(context.Background(), agentID)
+	return found && err == nil, err
 }
 
 // Env returns the variables a session of agentID should receive for its
@@ -546,11 +600,16 @@ func (s *Store) Configured(agentID string) (bool, error) {
 // sent alongside, the configured one. WithProjectEnv applies project overrides
 // while preserving the ClearEnv blanks.
 func (s *Store) Env(agentID string) (map[string]string, error) {
+	return s.EnvContext(context.Background(), agentID)
+}
+
+// EnvContext returns the endpoint environment for a cancellable request.
+func (s *Store) EnvContext(ctx context.Context, agentID string) (map[string]string, error) {
 	spec, ok := specs[agentID]
 	if !ok {
 		return nil, nil
 	}
-	cfg, found, err := s.Load(agentID)
+	cfg, found, err := s.Load(ctx, agentID)
 	if err != nil || !found {
 		return nil, err
 	}
@@ -746,6 +805,9 @@ func keyEnvNames(spec Spec) string {
 }
 
 func normalize(spec Spec, in Input) (Config, error) {
+	if in.KeyStorage != "" && in.KeyStorage != Protected && in.KeyStorage != Memory {
+		return Config{}, &ValidationError{Message: "Choose protected storage or memory only."}
+	}
 	baseURL := strings.TrimSpace(in.BaseURL)
 	apiKey := strings.TrimSpace(in.APIKey)
 	model := strings.TrimSpace(in.Model)
@@ -791,11 +853,12 @@ func normalize(spec Spec, in Input) (Config, error) {
 		return Config{}, err
 	}
 	return Config{
-		BaseURL:   strings.TrimRight(baseURL, "/"),
-		AuthStyle: style,
-		APIKey:    apiKey,
-		Model:     model,
-		Models:    models,
+		KeyStorage: in.KeyStorage,
+		BaseURL:    strings.TrimRight(baseURL, "/"),
+		AuthStyle:  style,
+		APIKey:     apiKey,
+		Model:      model,
+		Models:     models,
 	}, nil
 }
 

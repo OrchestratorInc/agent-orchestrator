@@ -195,8 +195,9 @@ func TestModelDiscoveryRequestUsesSavedCustomEndpoint(t *testing.T) {
 		Agent:    runtimeCredentialAgent{dataDir: dataDir},
 	}}, nil, nil)
 	svc.dataDir = dataDir
-	if _, err := harnessendpoint.ForDataDir(dataDir).Save("claude-code", harnessendpoint.Input{
-		BaseURL: "https://gateway.example.com/anthropic", APIKey: "sk-endpoint", Model: "gateway-model",
+	if _, err := harnessendpoint.ForDataDir(dataDir).Save(t.Context(), "claude-code", harnessendpoint.Input{
+		KeyStorage: harnessendpoint.Memory,
+		BaseURL:    "https://gateway.example.com/anthropic", APIKey: "sk-endpoint", Model: "gateway-model",
 	}, time.Now()); err != nil {
 		t.Fatal(err)
 	}

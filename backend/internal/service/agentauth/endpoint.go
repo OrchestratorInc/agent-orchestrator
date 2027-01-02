@@ -26,11 +26,11 @@ func (s *Service) endpoints() *harnessendpoint.Store {
 // the harness has no custom endpoint support or AO has no data directory. A
 // config that cannot be read still reports support, so the user can overwrite
 // or remove it.
-func (s *Service) endpointStatus(agentID string) *harnessendpoint.Status {
+func (s *Service) endpointStatus(ctx context.Context, agentID string) *harnessendpoint.Status {
 	if s.dataDir == "" {
 		return nil
 	}
-	status, ok, _ := s.endpoints().Status(agentID)
+	status, ok, _ := s.endpoints().Status(ctx, agentID)
 	if !ok {
 		return nil
 	}
@@ -49,12 +49,8 @@ func (s *Service) SetEndpoint(ctx context.Context, agentID string, in harnessend
 	if err := s.completeEndpointInput(ctx, agentID, &in); err != nil {
 		return harnessendpoint.Status{}, err
 	}
-	status, err := s.endpoints().Save(agentID, in, time.Now())
-	if err != nil {
-		return harnessendpoint.Status{}, endpointError(err)
-	}
-	s.invalidateEndpointAuthentication(agentID)
-	return status, nil
+	status, err := s.endpoints().Save(ctx, agentID, in, time.Now())
+	return status, s.finishEndpointChange(agentID, err)
 }
 
 // ClearEndpoint removes agentID's custom endpoint, returning the harness to
@@ -66,11 +62,10 @@ func (s *Service) ClearEndpoint(ctx context.Context, agentID string) (harnessend
 	if err := s.requireEndpointTarget(agentID); err != nil {
 		return harnessendpoint.Status{}, err
 	}
-	if err := s.endpoints().Delete(agentID); err != nil {
-		return harnessendpoint.Status{}, endpointError(err)
+	if err := s.finishEndpointChange(agentID, s.endpoints().Delete(ctx, agentID)); err != nil {
+		return harnessendpoint.Status{}, err
 	}
-	s.invalidateEndpointAuthentication(agentID)
-	status, _, err := s.endpoints().Status(agentID)
+	status, _, err := s.endpoints().Status(ctx, agentID)
 	if err != nil {
 		return harnessendpoint.Status{}, endpointError(err)
 	}
@@ -92,7 +87,7 @@ func (s *Service) completeEndpointInput(ctx context.Context, agentID string, in 
 	if !needStyle && !needModel {
 		return nil
 	}
-	target, ok, err := s.endpoints().ProbeTarget(agentID, *in)
+	target, ok, err := s.endpoints().ProbeTarget(ctx, agentID, *in)
 	if err != nil {
 		return endpointError(err)
 	}
@@ -169,6 +164,16 @@ func (s *Service) SetEndpointChanged(changed func(agentID string)) {
 	s.onEndpointChanged = changed
 }
 
+func (s *Service) finishEndpointChange(agentID string, err error) error {
+	if err == nil || errors.Is(err, harnessendpoint.ErrChangeCommitted) {
+		s.invalidateEndpointAuthentication(agentID)
+	}
+	if err != nil {
+		return endpointError(err)
+	}
+	return nil
+}
+
 func (s *Service) invalidateEndpointAuthentication(agentID string) {
 	if invalidator, ok := s.agents.(authenticationInvalidator); ok {
 		invalidator.InvalidateAgentAuthentication(agentID)
@@ -182,6 +187,9 @@ func (s *Service) invalidateEndpointAuthentication(agentID string) {
 }
 
 func endpointError(err error) error {
+	if errors.Is(err, harnessendpoint.ErrProtectedStore) {
+		return apierr.Invalid("AGENT_ENDPOINT_PROTECTED_STORE", harnessendpoint.ProtectedStoreMessage, nil)
+	}
 	var validation *harnessendpoint.ValidationError
 	if errors.As(err, &validation) {
 		return apierr.Invalid("AGENT_ENDPOINT_INVALID", validation.Message, nil)

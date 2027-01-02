@@ -964,6 +964,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				documentationUrl={documentationOnly && authPlan?.documentationUrl ? authPlan.documentationUrl : undefined}
 				endpoint={customEndpoint ? {
 					status: customEndpoint,
+					onRefresh: () => refreshEndpoint(agentId),
 					onChanged: async () => {
 						// A save that lands after the user opened another harness's sign-in leaves that one open.
 						if (uiLoginAgentRef.current === agentId) closeUILogin();

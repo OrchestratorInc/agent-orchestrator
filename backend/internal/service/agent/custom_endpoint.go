@@ -18,7 +18,7 @@ func (s *Service) authenticationOverride(ctx context.Context, agentID string, pu
 		// The same check every launch makes: a saved endpoint that cannot be
 		// read or used stops launches, so readiness must not fall back to the
 		// native login and report the harness ready.
-		env, err := harnessendpoint.ForDataDir(s.dataDir).Env(agentID)
+		env, err := harnessendpoint.ForDataDir(s.dataDir).EnvContext(ctx, agentID)
 		if err != nil {
 			return failedAuthentication(s.now(), domain.AgentReadinessReasonAuthCheckFailed, harnessendpoint.UnusableMessage), true
 		}
