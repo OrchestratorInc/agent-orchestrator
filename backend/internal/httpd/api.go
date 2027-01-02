@@ -148,6 +148,7 @@ type APIDeps struct {
 	Devices                  controllers.DeviceService
 	Storage                  controllers.StorageService
 	PreviewServer            controllers.ManagedPreviewServer
+	PreviewTunnels           *controllers.PreviewTunnels
 	SessionCapabilities      controllers.SessionCapabilityValidator
 	ShellPreviewCapabilities controllers.ShellPreviewCapabilityValidator
 	SystemChecks             controllers.SystemChecker
@@ -330,6 +331,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Usage:                    deps.UsageHooks,
 			Attachments:              attachmentstore.New(cfg.DataDir),
 			PreviewServer:            deps.PreviewServer,
+			PreviewTunnels:           deps.PreviewTunnels,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
 			SideChats:                deps.SideArtifacts,
