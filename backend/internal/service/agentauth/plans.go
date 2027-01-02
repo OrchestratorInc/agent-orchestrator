@@ -370,11 +370,11 @@ func plan(agentID string, action Action, title string, command []string, guidanc
 	}
 }
 
-// nativeLogoutCommand completes a logout argv whose account scope lives in the
-// harness's own state when the logout runs.
+// nativeLogoutCommand completes a logout argv that depends on the harness's own
+// state when the logout runs.
 func nativeLogoutCommand(agentID string, command []string) []string {
 	if agentID == "minimax-code" {
-		return append(append([]string(nil), command...), minimaxcode.LogoutArgs()...)
+		return append([]string{command[0]}, minimaxcode.LogoutArgs()...)
 	}
 	return command
 }

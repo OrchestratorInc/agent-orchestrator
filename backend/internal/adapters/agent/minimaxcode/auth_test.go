@@ -28,6 +28,7 @@ func TestLocalAuthStatus(t *testing.T) {
 		{name: "login in flight", state: `{"status":"authorizing"}`, want: ports.AgentAuthStatusUnknown},
 		{name: "corrupt state", state: "{", want: ports.AgentAuthStatusUnknown},
 		{name: "API key", config: "minimax_api:\n  apiKey: fixture-key\n", want: ports.AgentAuthStatusUnknown},
+		{name: "API key removed", config: "minimax_api: {}\nminimaxModelSource: token_plan\n", want: ports.AgentAuthStatusUnauthorized},
 		{name: "custom provider", config: "custom_provider:\n  local: {}\n", want: ports.AgentAuthStatusUnknown},
 		{name: "legacy provider", config: "provider:\n  other: {}\n", want: ports.AgentAuthStatusUnknown},
 		{name: "API model source", config: "minimaxModelSource: minimax_api_key\n", want: ports.AgentAuthStatusUnknown},
@@ -79,12 +80,12 @@ func TestLogoutArgsFollowSavedRegion(t *testing.T) {
 		name, preference string
 		want             []string
 	}{
-		{"global", `{"version":1,"regions":{"prod":"en"},"updatedAtMs":1}`, []string{"--region", "global"}},
-		{"china", `{"version":1,"regions":{"prod":"cn"},"updatedAtMs":1}`, []string{"--region", "cn"}},
-		{"no preference", "", nil},
-		{"other build only", `{"version":1,"regions":{"dev":"en"}}`, nil},
-		{"unknown version", `{"version":2,"regions":{"prod":"en"}}`, nil},
-		{"corrupt", `{`, nil},
+		{"global", `{"version":1,"regions":{"prod":"en"},"updatedAtMs":1}`, []string{"logout", "--region", "global"}},
+		{"china", `{"version":1,"regions":{"prod":"cn"},"updatedAtMs":1}`, []string{"logout", "--region", "cn"}},
+		{"no preference", "", []string{"logout"}},
+		{"other build only", `{"version":1,"regions":{"dev":"en"}}`, []string{"logout"}},
+		{"unknown version", `{"version":2,"regions":{"prod":"en"}}`, []string{"logout"}},
+		{"corrupt", `{`, []string{"logout"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := t.TempDir()
@@ -97,6 +98,30 @@ func TestLogoutArgsFollowSavedRegion(t *testing.T) {
 				if err := os.WriteFile(path, []byte(tc.preference), 0o600); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if got := LogoutArgs(); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("logout args = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLogoutArgsRemoveTheAPIKeyInUse(t *testing.T) {
+	remove := []string{"provider", "remove", "minimax_api", "--yes"}
+	for _, tc := range []struct {
+		name, config string
+		want         []string
+	}{
+		{"key in use", "minimaxModelSource: minimax_api_key\nminimax_api:\n  apiKey: test-key\n", remove},
+		{"account in use", "minimaxModelSource: token_plan\nminimax_api:\n  apiKey: test-key\n", []string{"logout"}},
+		{"no key", "minimaxModelSource: minimax_api_key\nminimax_api: {}\n", []string{"logout"}},
+		{"unreadable", "minimaxModelSource: [", []string{"logout"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := t.TempDir()
+			t.Setenv("MINIMAX_DATA_DIR", profile)
+			if err := os.WriteFile(filepath.Join(profile, "config.yaml"), []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
 			}
 			if got := LogoutArgs(); !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("logout args = %q, want %q", got, tc.want)

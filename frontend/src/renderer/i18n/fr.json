@@ -5666,7 +5666,7 @@
 	"settings.harness.logoutInProgress": "Déconnexion…",
 	"settings.harness.checkingLogout": "Vérification de la déconnexion…",
 	"settings.harness.logoutConfirmTitle": "Se déconnecter de {{agent}} ?",
-	"settings.harness.logoutConfirmDescription": "Ouvre la commande native de déconnexion du harness sur {{host}}. Les sessions en cours peuvent demander une nouvelle connexion. Les harnesses avec plusieurs fournisseurs peuvent demander quel compte supprimer. Les clés API fournies par les variables d’environnement restent configurées.",
+	"settings.harness.logoutConfirmDescription": "Ouvre la commande native de déconnexion du harness sur {{host}}. Les sessions en cours peuvent demander une nouvelle connexion. Les harnesses avec plusieurs fournisseurs peuvent demander quel compte supprimer. Les clés API fournies par les variables d’environnement restent configurées. Une clé API enregistrée dans le harness peut être supprimée : gardez-en une copie si vous en avez encore besoin.",
 	"settings.harness.logoutUnverified": "La déconnexion n’a pas pu être confirmée. Le harness peut encore avoir un autre compte ou une clé API configurée.",
 	"settings.harness.models.provider": "Fournisseur",
 	"settings.harness.models.unknownProvider": "Autres modèles",

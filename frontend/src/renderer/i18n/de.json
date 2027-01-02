@@ -5514,7 +5514,7 @@
 	"settings.harness.logoutInProgress": "Abmeldung läuft…",
 	"settings.harness.checkingLogout": "Abmeldung wird geprüft…",
 	"settings.harness.logoutConfirmTitle": "Von {{agent}} abmelden?",
-	"settings.harness.logoutConfirmDescription": "Öffnet den nativen Abmeldebefehl des Harness auf {{host}}. Laufende Sitzungen können eine erneute Anmeldung verlangen. Bei mehreren Anbietern kann eine Kontoauswahl erscheinen. API-Schlüssel aus Umgebungsvariablen bleiben konfiguriert.",
+	"settings.harness.logoutConfirmDescription": "Öffnet den nativen Abmeldebefehl des Harness auf {{host}}. Laufende Sitzungen können eine erneute Anmeldung verlangen. Bei mehreren Anbietern kann eine Kontoauswahl erscheinen. API-Schlüssel aus Umgebungsvariablen bleiben konfiguriert. Ein im Harness gespeicherter API-Schlüssel kann gelöscht werden. Bewahre eine Kopie auf, wenn du ihn noch brauchst.",
 	"settings.harness.logoutUnverified": "Die Abmeldung konnte nicht bestätigt werden. Möglicherweise ist noch ein anderes Konto oder ein API-Schlüssel konfiguriert.",
 	"settings.harness.models.provider": "Anbieter",
 	"settings.harness.models.unknownProvider": "Andere Modelle",

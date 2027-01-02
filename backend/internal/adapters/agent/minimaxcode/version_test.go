@@ -137,3 +137,24 @@ func TestAuthStatusTrustsOAuthStateWithoutProbe(t *testing.T) {
 		t.Fatalf("signed in = (%q, %v), probes=%d; want configured without probing", got, err, probes)
 	}
 }
+
+func TestCheckLogoutNeedsAReleaseThatRemovesTheKey(t *testing.T) {
+	versionProbeFixture(t)
+	for _, tc := range []struct {
+		version string
+		args    []string
+		old     bool
+	}{
+		{"0.6.11", removeAPIKeyArgs, true},
+		{"0.6.12", removeAPIKeyArgs, false},
+		{"0.6.11", []string{"logout"}, false},
+		{"unrecognized", removeAPIKeyArgs, false},
+	} {
+		runVersionProbe = func(context.Context, string) ([]byte, error) { return []byte(tc.version + "\n"), nil }
+		err := CheckLogout(context.Background(), append([]string{"mcode"}, tc.args...))
+		var unsupported *ports.AgentVersionUnsupportedError
+		if errors.As(err, &unsupported) != tc.old || (err != nil) != tc.old {
+			t.Errorf("CheckLogout(%s, %q) = %v, want refused %t", tc.version, tc.args, err, tc.old)
+		}
+	}
+}

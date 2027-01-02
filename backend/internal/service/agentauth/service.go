@@ -19,12 +19,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/minimaxcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
@@ -666,6 +668,12 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 	}
 	if s.terminals == nil {
 		return StartResult{}, apierr.Internal("AGENT_AUTH_TERMINAL_UNAVAILABLE", "Authentication terminal service is unavailable.")
+	}
+	if plan.AgentID == "minimax-code" && plan.Action == ActionLogout {
+		var old *ports.AgentVersionUnsupportedError
+		if errors.As(minimaxcode.CheckLogout(ctx, plan.command), &old) {
+			return StartResult{}, apierr.Invalid("AGENT_LOGOUT_UPDATE_REQUIRED", fmt.Sprintf("MiniMax Code %s cannot remove its API key. Update it to %s or newer, then log out again.", old.Installed, old.Minimum), nil)
+		}
 	}
 	argv := plan.command
 	if plan.AgentID == "opencode-v2" {

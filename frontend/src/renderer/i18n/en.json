@@ -5573,7 +5573,7 @@
 	"settings.harness.logoutInProgress": "Logging out…",
 	"settings.harness.checkingLogout": "Checking logout…",
 	"settings.harness.logoutConfirmTitle": "Log out of {{agent}}?",
-	"settings.harness.logoutConfirmDescription": "Opens the harness's native logout command on {{host}}. Running sessions may ask you to sign in again. Provider-based harnesses may ask which account to remove. API keys supplied through the environment remain configured.",
+	"settings.harness.logoutConfirmDescription": "Opens the harness's native logout command on {{host}}. Running sessions may ask you to sign in again. Provider-based harnesses may ask which account to remove. API keys supplied through the environment remain configured. An API key saved in the harness may be deleted, so keep a copy if you still need it.",
 	"settings.harness.logoutUnverified": "Logout could not be confirmed. The harness may still have another account or an API key configured.",
 	"settings.harness.models.provider": "Provider",
 	"settings.harness.models.unknownProvider": "Other models",

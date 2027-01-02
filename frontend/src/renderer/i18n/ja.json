@@ -5514,7 +5514,7 @@
 	"settings.harness.logoutInProgress": "ログアウト中…",
 	"settings.harness.checkingLogout": "ログアウトを確認中…",
 	"settings.harness.logoutConfirmTitle": "{{agent}} からログアウトしますか？",
-	"settings.harness.logoutConfirmDescription": "{{host}} でハーネスのログアウトコマンドを開きます。実行中のセッションで再ログインを求められる場合があります。複数のプロバイダーを使うハーネスでは、削除するアカウントの選択が必要な場合があります。環境変数で指定した API キーは設定されたままです。",
+	"settings.harness.logoutConfirmDescription": "{{host}} でハーネスのログアウトコマンドを開きます。実行中のセッションで再ログインを求められる場合があります。複数のプロバイダーを使うハーネスでは、削除するアカウントの選択が必要な場合があります。環境変数で指定した API キーは設定されたままです。ハーネスに保存された API キーは削除される場合があるため、必要な場合は控えを残しておいてください。",
 	"settings.harness.logoutUnverified": "ログアウトを確認できませんでした。別のアカウントまたは API キーがまだ設定されている可能性があります。",
 	"settings.harness.models.provider": "プロバイダー",
 	"settings.harness.models.unknownProvider": "その他のモデル",

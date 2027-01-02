@@ -5496,7 +5496,7 @@
 	"settings.harness.logoutInProgress": "正在退出登录…",
 	"settings.harness.checkingLogout": "正在检查退出状态…",
 	"settings.harness.logoutConfirmTitle": "退出 {{agent}}？",
-	"settings.harness.logoutConfirmDescription": "在 {{host}} 上打开该工具的原生退出登录命令。正在运行的会话可能要求重新登录。使用多个提供商的工具可能会询问要移除哪个账户。通过环境变量提供的 API 密钥仍会保留配置。",
+	"settings.harness.logoutConfirmDescription": "在 {{host}} 上打开该工具的原生退出登录命令。正在运行的会话可能要求重新登录。使用多个提供商的工具可能会询问要移除哪个账户。通过环境变量提供的 API 密钥仍会保留配置。保存在该工具中的 API 密钥可能会被删除，如仍需使用，请保留一份副本。",
 	"settings.harness.logoutUnverified": "无法确认是否已退出登录。该工具可能仍配置了其他账户或 API 密钥。",
 	"settings.harness.models.provider": "提供商",
 	"settings.harness.models.unknownProvider": "其他模型",

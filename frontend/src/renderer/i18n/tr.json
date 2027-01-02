@@ -5454,7 +5454,7 @@
 	"settings.harness.logoutInProgress": "Oturum kapatılıyor…",
 	"settings.harness.checkingLogout": "Oturumun kapandığı denetleniyor…",
 	"settings.harness.logoutConfirmTitle": "{{agent}} oturumu kapatılsın mı?",
-	"settings.harness.logoutConfirmDescription": "{{host}} üzerinde aracı ortamının yerleşik oturum kapatma komutunu açar. Çalışan oturumlar yeniden oturum açmanızı isteyebilir. Sağlayıcı tabanlı aracı ortamları hangi hesabın kaldırılacağını sorabilir. Ortam üzerinden sağlanan API anahtarları yapılandırılmış olarak kalır.",
+	"settings.harness.logoutConfirmDescription": "{{host}} üzerinde aracı ortamının yerleşik oturum kapatma komutunu açar. Çalışan oturumlar yeniden oturum açmanızı isteyebilir. Sağlayıcı tabanlı aracı ortamları hangi hesabın kaldırılacağını sorabilir. Ortam üzerinden sağlanan API anahtarları yapılandırılmış olarak kalır. Aracı ortamında kayıtlı bir API anahtarı silinebilir; hâlâ gerekiyorsa bir kopyasını saklayın.",
 	"settings.harness.logoutUnverified": "Oturumun kapandığı doğrulanamadı. Aracı ortamında hâlâ başka bir hesap veya API anahtarı yapılandırılmış olabilir.",
 	"settings.harness.models.provider": "Sağlayıcı",
 	"settings.harness.models.unknownProvider": "Diğer modeller",
