@@ -10672,6 +10672,38 @@ describe("SessionInspector modular sidebar", () => {
       expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t3");
       assertNoPendingInStore(key);
 
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      act(() => {
+        tabsListener?.({
+          viewId: `v:${key}`,
+          activeTabId: "t3",
+          tabs: currentTabs,
+          change: { kind: "closed", tabId: "c2", tab: { id: "c2", title: "Reused Page", url: "https://example.com/reused" } },
+        });
+      });
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      reuseTabIdNextOpen = "t3";
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.hover(screen.getByTestId("inspector-launcher-item-browser"));
+      await userEvent.click(await screen.findByText("Reused Page"));
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      currentTabs = [
+        ...currentTabs.map((tab) => ({ ...tab, active: false })),
+        { id: "t_unrelated", title: "Background Agent Tab", url: "https://example.com/bg", active: true },
+      ];
+      act(() => {
+        tabsListener?.({ viewId: `v:${key}`, activeTabId: "t_unrelated", tabs: currentTabs });
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      assertNoPendingInStore(key);
+
       currentTabs = [];
       act(() => {
         tabsListener?.({ viewId: `v:${key}`, activeTabId: "", tabs: [] });

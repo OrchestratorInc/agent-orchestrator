@@ -130,7 +130,6 @@ export type BrowserViewModel = {
 	openLink: (url: string) => Promise<void>;
 	reorderTabs: (orderedIds: string[]) => void;
 	closedTabs: ClosedBrowserTab[];
-	/** False when no tab reopened. */
 	reopenClosedTab: (tabId?: string) => Promise<boolean>;
 	devtoolsState: BrowserDevToolsState;
 	profileState: BrowserProfileViewState;
