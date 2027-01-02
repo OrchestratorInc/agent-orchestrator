@@ -646,6 +646,7 @@
 	"settings.cloudProject.sessionSelection": "Choix de la session",
 	"settings.cloudProject.sessionModel": "Modèle de la session",
 	"settings.cloudProject.sessionPolicy": "Politique de la session",
+	"settings.cloudProject.neverAsks": "{{agent}} modifie des fichiers et exécute des commandes sans demander.",
 	"settings.cloudProject.mode": "Mode",
 	"settings.cloudProject.plan": "Planifier",
 	"settings.cloudProject.ask": "Demander",

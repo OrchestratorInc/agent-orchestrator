@@ -634,6 +634,7 @@
 	"settings.cloudProject.sessionSelection": "Sitzungsauswahl",
 	"settings.cloudProject.sessionModel": "Sitzungsmodell",
 	"settings.cloudProject.sessionPolicy": "Sitzungsrichtlinie",
+	"settings.cloudProject.neverAsks": "{{agent}} bearbeitet Dateien und führt Befehle aus, ohne zu fragen.",
 	"settings.cloudProject.mode": "Modus",
 	"settings.cloudProject.plan": "Planen",
 	"settings.cloudProject.ask": "Fragen",

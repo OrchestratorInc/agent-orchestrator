@@ -634,6 +634,7 @@
 	"settings.cloudProject.sessionSelection": "세션 선택",
 	"settings.cloudProject.sessionModel": "세션 모델",
 	"settings.cloudProject.sessionPolicy": "세션 정책",
+	"settings.cloudProject.neverAsks": "{{agent}}은(는) 묻지 않고 파일을 편집하고 명령을 실행합니다.",
 	"settings.cloudProject.mode": "모드",
 	"settings.cloudProject.plan": "계획",
 	"settings.cloudProject.ask": "질문",

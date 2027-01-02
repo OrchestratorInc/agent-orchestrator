@@ -634,6 +634,7 @@
 	"settings.cloudProject.sessionSelection": "会话选择",
 	"settings.cloudProject.sessionModel": "会话模型",
 	"settings.cloudProject.sessionPolicy": "会话策略",
+	"settings.cloudProject.neverAsks": "{{agent}} 会直接编辑文件并运行命令，不会询问。",
 	"settings.cloudProject.mode": "模式",
 	"settings.cloudProject.plan": "规划",
 	"settings.cloudProject.ask": "询问",

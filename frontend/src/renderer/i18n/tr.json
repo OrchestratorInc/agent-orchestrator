@@ -594,6 +594,7 @@
 	"settings.cloudProject.sessionSelection": "Oturum seçimi",
 	"settings.cloudProject.sessionModel": "Oturum modeli",
 	"settings.cloudProject.sessionPolicy": "Oturum ilkesi",
+	"settings.cloudProject.neverAsks": "{{agent}} sormadan dosyaları düzenler ve komutları çalıştırır.",
 	"settings.cloudProject.mode": "Mod",
 	"settings.cloudProject.plan": "Planla",
 	"settings.cloudProject.ask": "Sor",

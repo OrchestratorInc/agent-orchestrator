@@ -634,6 +634,7 @@
 	"settings.cloudProject.sessionSelection": "セッションで選択",
 	"settings.cloudProject.sessionModel": "セッションのモデル",
 	"settings.cloudProject.sessionPolicy": "セッションのポリシー",
+	"settings.cloudProject.neverAsks": "{{agent}} は確認せずにファイルを編集し、コマンドを実行します。",
 	"settings.cloudProject.mode": "モード",
 	"settings.cloudProject.plan": "計画",
 	"settings.cloudProject.ask": "質問",

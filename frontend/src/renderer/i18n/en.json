@@ -662,6 +662,7 @@
 	"settings.cloudProject.sessionSelection": "Worker selection",
 	"settings.cloudProject.sessionModel": "Worker model",
 	"settings.cloudProject.sessionPolicy": "Worker policy",
+	"settings.cloudProject.neverAsks": "{{agent}} edits files and runs commands without asking.",
 	"settings.cloudProject.mode": "Mode",
 	"settings.cloudProject.plan": "Plan",
 	"settings.cloudProject.ask": "Ask",

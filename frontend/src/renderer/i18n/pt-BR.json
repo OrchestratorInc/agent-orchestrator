@@ -646,6 +646,7 @@
 	"settings.cloudProject.sessionSelection": "Seleção da sessão",
 	"settings.cloudProject.sessionModel": "Modelo da sessão",
 	"settings.cloudProject.sessionPolicy": "Política da sessão",
+	"settings.cloudProject.neverAsks": "{{agent}} edita arquivos e executa comandos sem perguntar.",
 	"settings.cloudProject.mode": "Modo",
 	"settings.cloudProject.plan": "Planejar",
 	"settings.cloudProject.ask": "Perguntar",
