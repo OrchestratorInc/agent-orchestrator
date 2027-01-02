@@ -6,6 +6,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST
 
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "ios" },
+	scannerFocused: true,
 	ping: vi.fn(async () => ({})),
 	probeIdentity: vi.fn(async () => "host-new"),
 	probeEndpoint: vi.fn(async () => ({ hostId: "host-1" })),
@@ -26,6 +27,7 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
 	Alert: { alert: fixtures.alert },
+	AppState: { addEventListener: () => ({ remove() {} }) },
 	AccessibilityInfo: { announceForAccessibilityWithOptions: fixtures.announce },
 	Linking: { openSettings: fixtures.openSettings },
 	Platform: fixtures.platform,
@@ -52,8 +54,27 @@ vi.mock("@expo/ui/jetpack-compose/modifiers", async () => (await import("./nativ
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) } };
+	return {
+		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
+		useRouter: () => ({}),
+		useNavigation: () => ({ setOptions: vi.fn() }),
+		useLocalSearchParams: () => ({}),
+		useIsFocused: () => fixtures.scannerFocused,
+		useFocusEffect: (effect: () => () => void) => {
+			const focused = fixtures.scannerFocused;
+			React.useEffect(() => {
+				if (focused) return effect();
+			}, [effect, focused]);
+		},
+	};
 });
+vi.mock("expo-camera", () => ({ CameraView: "CameraView", useCameraPermissions: () => [{ granted: true }] }));
+vi.mock("./store", () => ({ useAppSelector: () => vi.fn() }));
+vi.mock("./accountHosts", () => ({}));
+vi.mock("./onboardingStore", () => ({}));
+vi.mock("./push", () => ({}));
+vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 vi.mock("./api", () => ({
 	ApiError: class ApiError extends Error {
 		constructor(readonly status: number) { super(`HTTP ${status}`); }
@@ -72,7 +93,7 @@ vi.mock("./localNetworkStore", () => ({ setLocalNetworkConfirmed: vi.fn(async ()
 vi.mock("./telemetry/runtime", () => ({ mobileTelemetry: () => null }));
 vi.mock("./haptics", () => ({ haptics: fixtures.haptics }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
-vi.mock("./ui", () => ({ Button: "RNButton", SHEET_SCROLL_CONTENT: {}, SheetHeader: "SheetHeader" }));
+vi.mock("./ui", () => ({ Button: "RNButton", NumberedStep: "NumberedStep", SHEET_SCROLL_CONTENT: {}, SheetHeader: "SheetHeader" }));
 vi.mock("./toolbarIcon.android", () => ({ materialDrawable: (name: string) => `${name}.xml` }));
 vi.mock("./ThemeProvider", () => ({
 	useTheme: () => fixtures.theme,
@@ -80,6 +101,7 @@ vi.mock("./ThemeProvider", () => ({
 	useThemedStyles: (factory: (theme: typeof fixtures.theme) => unknown) => factory(fixtures.theme),
 }));
 
+import PairScreen from "../app/pair";
 import { ApiError } from "./api";
 import { ManualConnectSheet } from "./ManualConnectSheet";
 
@@ -96,6 +118,7 @@ let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
 	fixtures.platform.OS = "ios";
+	fixtures.scannerFocused = true;
 	for (const mock of [fixtures.ping, fixtures.probeIdentity, fixtures.probeEndpoint, fixtures.saveConfig, fixtures.saveHost, fixtures.setActiveHost, fixtures.saveHeldHost, fixtures.renameHeldHost, fixtures.announce]) mock.mockClear();
 	fixtures.ping.mockImplementation(async () => ({}));
 	fixtures.probeEndpoint.mockImplementation(async () => ({ hostId: "host-1" }));
@@ -494,6 +517,27 @@ describe("ManualConnectSheet on Android", () => {
 		const scan = renderer!.root.findAllByType("RNButton" as never).find((button) => button.props.title === "Connect with QR code")!;
 		act(() => scan.props.onPress());
 		expect(onScanInstead).toHaveBeenCalledOnce();
+	});
+
+	it("releases the covered pairing camera, ignores queued scans and scans again on Back", async () => {
+		const cameras = () => renderer!.root.findAllByType("CameraView" as never);
+		const errors = () => renderer!.root.findAllByProps({ title: "Try again" });
+		const focus = (focused: boolean) => {
+			fixtures.scannerFocused = focused;
+			act(() => renderer!.update(<PairScreen />));
+		};
+		act(() => { renderer = create(<PairScreen />); });
+		expect(cameras()).toHaveLength(1);
+		const scan = cameras()[0].props.onBarcodeScanned;
+		focus(false);
+		expect(cameras()).toHaveLength(0);
+		expect(renderer!.root.findAllByProps({ title: "Continue" })).toHaveLength(0);
+		await act(async () => scan({ data: "unrelated code" }));
+		expect(errors()).toHaveLength(0);
+		focus(true);
+		expect(cameras()).toHaveLength(1);
+		await act(async () => cameras()[0].props.onBarcodeScanned({ data: "unrelated code" }));
+		expect(errors()).toHaveLength(1);
 	});
 
 	it("connects from the password's Go key once the form is complete", async () => {

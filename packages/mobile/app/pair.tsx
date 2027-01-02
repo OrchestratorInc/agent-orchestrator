@@ -1,6 +1,6 @@
 import { LoadingState } from "../lib/LoadingState";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState, Linking, Platform, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -48,6 +48,7 @@ export default function PairScreen() {
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
 	const navigation = useNavigation();
+	const pageFocused = useIsFocused();
 	const insets = useSafeAreaInsets();
 	const { from, repairHostId } = useLocalSearchParams<{ from?: string; repairHostId?: string }>();
 	const fromOnboarding = from === "onboarding";
@@ -111,8 +112,6 @@ export default function PairScreen() {
 	// The bar names the task, so a reconnect must not read as a new pairing.
 	const title = repairHostId ? (repairHost ? `Reconnect ${repairHost.name}` : "Reconnect machine") : "Pair a machine";
 	useLayoutEffect(() => navigation.setOptions({ title }), [navigation, title]);
-	// The camera keeps running under the manual-connect page, so a QR code in
-	// frame would otherwise pair behind it.
 	const focused = useRef(true);
 	useFocusEffect(
 		useCallback(() => {
@@ -363,15 +362,17 @@ export default function PairScreen() {
 			<View style={[styles.viewfinder, live && styles.viewfinderLive]}>
 				{live ? (
 					<>
-						<CameraView
-							ref={camera}
-							style={StyleSheet.absoluteFill}
-							facing="back"
-							selectedLens={lens}
-							onCameraReady={onCameraReady}
-							barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-							onBarcodeScanned={onScan}
-						/>
+						{(Platform.OS !== "android" || pageFocused) && (
+							<CameraView
+								ref={camera}
+								style={StyleSheet.absoluteFill}
+								facing="back"
+								selectedLens={lens}
+								onCameraReady={onCameraReady}
+								barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
+								onBarcodeScanned={onScan}
+							/>
+						)}
 						{/* Where to hold the code. Decoration: the steps below say it. */}
 						<View pointerEvents="none" style={styles.reticleLayer} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
 							<View style={styles.reticle} />
