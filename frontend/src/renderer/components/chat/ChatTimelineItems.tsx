@@ -6036,6 +6036,7 @@ export function ApprovalCard({
 	const cardRef = useRef<HTMLDivElement>(null);
 	const bodyRef = useEdgeFadeRef<HTMLDivElement>();
 	const reasonRef = useEdgeFadeRef<HTMLParagraphElement>();
+	const questionRef = useEdgeFadeRef<HTMLDivElement>();
 
 	useEffect(() => {
 		if (!embedded || resolved || busy || !requestId) return;
@@ -6205,7 +6206,7 @@ export function ApprovalCard({
 					</div>
 					<div className="flex min-h-7 shrink-0 flex-wrap items-center justify-end gap-1.5">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-						<div id={questionId} className="mr-auto min-w-0">
+						<div ref={questionRef} id={questionId} className="approval-question edge-fade scrollbar-none mr-auto min-w-0 overflow-y-auto">
 							<ChatMarkdown text={question} inertImages linkPreviews={false} className="pl-[7px] text-sm leading-[1.4] text-foreground" />
 						</div>
 						{actions}
@@ -6215,7 +6216,7 @@ export function ApprovalCard({
 				<>
 					<div ref={bodyRef} className="edge-fade scrollbar-none flex min-h-0 flex-col overflow-y-auto">
 						{/* Markdown like the reply, so its code, paths and links read as they do there. */}
-						<div id={questionId} className="shrink-0">
+						<div ref={questionRef} id={questionId} className="approval-question edge-fade scrollbar-none shrink-0 overflow-y-auto">
 							<ChatMarkdown text={question} inertImages linkPreviews={false} className="text-sm leading-[1.4] text-foreground" />
 						</div>
 						{reason ? <p ref={reasonRef} id={reasonId} className="approval-reason edge-fade scrollbar-none mt-1 shrink-0 overflow-y-auto break-words text-xs leading-relaxed text-foreground">{reason}</p> : null}
