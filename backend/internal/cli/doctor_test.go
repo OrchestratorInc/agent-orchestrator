@@ -670,7 +670,7 @@ func gitlabDoctorHostServer(t *testing.T, status int, body string) (*httptest.Se
 
 func gitlabDoctorServer(t *testing.T, status int, body string) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/user" {
 			t.Errorf("unexpected gitlab probe: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -685,6 +685,8 @@ func gitlabDoctorServer(t *testing.T, status int, body string) *httptest.Server 
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
 	}))
+	t.Cleanup(srv.Close)
+	return srv
 }
 
 func TestDoctorJSONOutputIsDecodable(t *testing.T) {
