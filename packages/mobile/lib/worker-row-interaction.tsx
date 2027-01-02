@@ -183,12 +183,13 @@ export function WorkerRowInteraction({
 			// another handler cancels ends here too, with success false.
 			.onEnd((event, success) => {
 				const { origin, armed } = swipe.value;
-				if (success && armed) {
+				const offset = origin + event.translationX;
+				if (success && armed && canFullSwipe && isFullSwipe(offset, rowWidth)) {
 					settle(0, event.velocityX);
 					scheduleOnRN(archive);
 					return;
 				}
-				settle(swipeReleaseTarget(origin + event.translationX, event.velocityX), event.velocityX);
+				settle(swipeReleaseTarget(offset, event.velocityX), event.velocityX);
 			})
 			.onFinalize(() => {
 				if (swipe.value.armed) swipe.value = { ...swipe.value, armed: false };
@@ -237,11 +238,11 @@ export function WorkerRowInteraction({
 }
 
 /**
- * What the swipe uncovers: the controls in a fixed rail at the trailing edge,
+ * What the swipe uncovers: the controls in a fixed rail at the right edge,
  * over a fill that follows the row past the rail. At rest the fill is the
  * list's own background, so the controls sit in the space the row leaves
  * rather than on a panel, and they grow in as the drag uncovers them. Once
- * letting go would archive, red sweeps across the fill from the trailing edge,
+ * letting go would archive, red sweeps across the fill from the right edge,
  * the controls give way, and the archive glyph rides its leading edge, as Mail
  * draws a full swipe.
  *
@@ -295,9 +296,11 @@ function SwipeRail({ translation, swipe, children }: {
 }
 
 const styles = StyleSheet.create({
-	// Behind the foreground, the rail at its trailing edge.
 	railSlot: {
 		...StyleSheet.absoluteFill,
+		// The pan always moves left, even in RTL. Keep the warning and Pin
+		// on the exposed right side without changing the foreground's direction.
+		direction: "ltr",
 		flexDirection: "row-reverse",
 		overflow: "hidden",
 	},
@@ -307,7 +310,7 @@ const styles = StyleSheet.create({
 		right: 0,
 		bottom: 0,
 	},
-	// Sweeps in from the trailing edge, where the drag uncovered it first.
+	// Sweeps in from the right edge, where the drag uncovered it first.
 	red: { transformOrigin: "right center" },
 	armedGlyph: {
 		position: "absolute",

@@ -675,7 +675,7 @@ const makeStyles = (t: Theme) =>
 		// Gives way before the project and the machine: it is the longest and the least exact.
 		preview: { flexShrink: 1000, minWidth: 0 },
 		shrink: { flexShrink: 1 },
-		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, height: 20, paddingHorizontal: 7, borderRadius: 10 },
+		pill: { flexDirection: "row", alignItems: "center", gap: 3, flexShrink: 0, minHeight: 20, paddingHorizontal: 7, borderRadius: 10 },
 		// Quiet, as the desktop's muted pill; a square of its height around the symbol.
 		accessTag: { backgroundColor: t.bgElevated, width: 20, paddingHorizontal: 0, justifyContent: "center" },
 		people: { flexDirection: "row", alignItems: "center", flexShrink: 0 },

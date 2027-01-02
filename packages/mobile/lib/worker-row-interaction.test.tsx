@@ -91,9 +91,11 @@ const props: WorkerRowInteractionProps = {
 function mount(over: Partial<WorkerRowInteractionProps> = {}) {
 	Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 	act(() => { renderer = create(<WorkerRowInteraction {...props} {...over} />); });
-	// The row is a phone's width.
-	act(() => renderer!.root.find((node) => node.type === ("View" as never) && node.props.onLayout).props.onLayout({ nativeEvent: { layout: { width: 390 } } }));
+	measure(renderer!, 390);
 	return renderer!;
+}
+function measure(view: ReactTestRenderer, width: number) {
+	act(() => view.root.find((node) => node.type === ("View" as never) && node.props.onLayout).props.onLayout({ nativeEvent: { layout: { width } } }));
 }
 const railControls = (view: ReactTestRenderer) => view.root.findAll((node) => node.type === ("RailControls" as never));
 const animatedLayers = (view: ReactTestRenderer) => view.root.findAll((node) => node.type === ("AnimatedView" as never));
@@ -314,6 +316,43 @@ it("measures a full swipe from the open rail when the drag starts there", () => 
 	move(-70);
 	release(-70);
 	expect(onAction).toHaveBeenCalledWith("delete");
+});
+
+it.each([[-150, -100], [-100, -150]])("requires a full swipe at both the last move (%i) and lift (%i)", (lastMove, lift) => {
+	const onAction = vi.fn();
+	mount({ onAction });
+	begin();
+	move(lastMove);
+	release(lift);
+	expect(onAction).not.toHaveBeenCalled();
+	expect(springs.pending.at(-1)?.to).toBe(-72);
+});
+
+it("checks the current width when releasing a swipe from the open rail", () => {
+	const onAction = vi.fn();
+	const view = mount({ onAction });
+	measure(view, 320);
+	drag(-60);
+	settle();
+	begin();
+	move(-57);
+	measure(view, 420);
+	release(-57);
+	expect(onAction).not.toHaveBeenCalled();
+	settle();
+	measure(view, 320);
+	drag(-57);
+	expect(onAction.mock.calls).toEqual([["delete"]]);
+});
+
+it("does not request Archive if the action disappears before lift", () => {
+	const onAction = vi.fn();
+	const view = mount({ onAction });
+	begin();
+	move(-150);
+	act(() => { view.update(<WorkerRowInteraction {...props} onAction={onAction} actions={[]} />); });
+	release(-150);
+	expect(onAction).not.toHaveBeenCalled();
 });
 
 it("stops at the rail on a row that cannot be archived by a swipe", () => {
