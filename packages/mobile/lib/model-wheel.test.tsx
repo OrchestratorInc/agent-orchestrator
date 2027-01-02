@@ -440,6 +440,11 @@ describe("model wheel accounts", () => {
 		expect(onPick).not.toHaveBeenCalled();
 		expect(choose).not.toHaveBeenCalled();
 		expect(wheelLogins({ accountsOf: () => claudeAccounts, loginOf: () => undefined, read }).of("codex")).toBeUndefined();
+		const signedOut = ["x", "y"].map((id): AgentAccount => ({ id, provider: "codex", signedIn: false, default: id === "x" }));
+		rerender({ logins: one, accounts: wheelAccounts({ agent: "codex", accounts: signedOut, onPick }) });
+		act(() => slider.setOpen(true));
+		pickAgent("codex");
+		expect(accountButton().props.accessibilityLabel).toBe("Account, sam@example.com");
 	});
 
 	it("returns to the models when the accounts go away while they show", () => {

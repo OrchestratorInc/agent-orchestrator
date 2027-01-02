@@ -309,10 +309,10 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 			const order = ++started.current;
 			const { accounts, current } = await readHarnessAccounts(cfg, harness, sessionId, known);
 			if (cancelled) return;
+			land(order, { scope, accounts, current });
+			if (known && accounts.some((account) => account.refreshing)) return load(false);
 			failures.current = 0;
 			read.mark(key);
-			land(order, { scope, accounts, current });
-			if (known && accounts.some((account) => account.refreshing)) await load(false);
 		};
 		load(true)
 			.catch((error) => {

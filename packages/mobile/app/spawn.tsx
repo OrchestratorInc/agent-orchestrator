@@ -1328,15 +1328,14 @@ function SpawnPage() {
 	const openAccountsRef = useRef<() => void>(() => {});
 	openAccountsRef.current = () => {
 		const machine = hostOptions.find((host) => host.id === selectedHostId)?.label;
+		void spawnAccounts.reload().catch(() => undefined);
 		if (ownLogin) readAgentLogins(true);
-		else void spawnAccounts.reload().catch(() => undefined);
 		router.push(chatSheetRoute({
 			kind: "account-picker",
 			subtitle: [harnessLabel, machine].filter(Boolean).join(" on "),
 			...accountPicker,
 			subscribe: subscribeAccountPicker,
 			onSelect: edited(setAccountPick),
-			...(ownLogin && { onSelect: () => undefined }),
 		}));
 	};
 	const openAccounts = useCallback(() => openAccountsRef.current(), []);

@@ -199,7 +199,8 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	const modelIndex = found >= 0 ? found : Math.max(0, agent.models.findIndex((model) => model.key === defaultModel(agent)));
 	const [listing, setListing] = useState(false);
 	useEffect(() => { if (!visible) setListing(false); }, [visible]);
-	const ownAccounts = accounts?.agent === agent.id ? accounts : logins?.of(agent.id);
+	const managedAccounts = accounts?.agent === agent.id ? accounts : undefined;
+	const ownAccounts = managedAccounts?.options.some((option) => !option.disabled) ? managedAccounts : logins?.of(agent.id) ?? managedAccounts;
 	const readLogins = logins?.read;
 	// Also as the picker is built ahead of its first open, so that it opens with every avatar in place.
 	useEffect(() => { readLogins?.(); }, [readLogins, visible]);
