@@ -287,18 +287,65 @@ func isMediaFileRequest(r *http.Request) bool {
 }
 
 func isLoopbackRequestHost(rawHost string) bool {
+	if rawHost == "" || strings.ContainsAny(rawHost, " \t\r\n/\\?#@") {
+		return false
+	}
 	host := rawHost
-	if h, _, err := net.SplitHostPort(rawHost); err == nil {
+	bracketed := false
+	if h, port, err := net.SplitHostPort(rawHost); err == nil {
+		if !isNumericPort(port) {
+			return false
+		}
 		host = h
-	} else {
-		host = strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+		bracketed = strings.HasPrefix(rawHost, "[")
+	} else if strings.HasPrefix(rawHost, "[") || strings.HasSuffix(rawHost, "]") {
+		if !strings.HasPrefix(rawHost, "[") || !strings.HasSuffix(rawHost, "]") {
+			return false
+		}
+		host = rawHost[1 : len(rawHost)-1]
+		bracketed = true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	if bracketed {
+		return false
 	}
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+	if host == "localhost" {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	if !strings.HasSuffix(host, ".localhost") || len(host) > 253 {
+		return false
+	}
+	return validDNSLabels(host)
+}
+
+func isNumericPort(port string) bool {
+	if port == "" || len(port) > 5 {
+		return false
+	}
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func validDNSLabels(host string) bool {
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // loopbackHostGuard stops DNS rebinding: a rebound page's Host still names its own domain.

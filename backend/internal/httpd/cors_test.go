@@ -2,8 +2,10 @@ package httpd
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -528,4 +530,117 @@ func TestSessionMoveRoutesAreRendererOnly(t *testing.T) {
 			t.Errorf("%s %s origin=%q lan=%v: status=%d want=%d", tc.method, tc.path, tc.origin, tc.lanBearer, w.Code, tc.want)
 		}
 	}
+}
+
+func FuzzIsLoopbackRequestHost(f *testing.F) {
+	for _, seed := range []string{
+		"127.0.0.1", "127.0.0.1:3001", "[::1]", "[::1]:3001", "localhost", "localhost:3001",
+		"ao-preview.mfxs2mi.localhost:3001", "localhost.", ".localhost", "a..localhost",
+		"evil.example", "localhost.evil.example", "127.0.0.1.evil.example", "[::1", "::1]",
+		"[localhost]", "evil.com/a.localhost", "evil.com:80:x.localhost", "192.168.1.1:3001", "",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, rawHost string) {
+		if !isLoopbackRequestHost(rawHost) {
+			return
+		}
+		if strings.ContainsAny(rawHost, " \t\r\n/\\?#") {
+			t.Fatalf("isLoopbackRequestHost(%q) = true with forbidden host character", rawHost)
+		}
+		host := rawHost
+		if h, _, err := net.SplitHostPort(rawHost); err == nil {
+			host = h
+		} else if strings.HasPrefix(rawHost, "[") || strings.HasSuffix(rawHost, "]") {
+			if !strings.HasPrefix(rawHost, "[") || !strings.HasSuffix(rawHost, "]") {
+				t.Fatalf("isLoopbackRequestHost(%q) = true with unbalanced brackets", rawHost)
+			}
+			host = rawHost[1 : len(rawHost)-1]
+			if net.ParseIP(host) == nil {
+				t.Fatalf("isLoopbackRequestHost(%q) = true with bracketed non-IP", rawHost)
+			}
+		}
+		host = strings.TrimSuffix(strings.ToLower(host), ".")
+		if ip := net.ParseIP(host); ip != nil {
+			if !ip.IsLoopback() {
+				t.Fatalf("isLoopbackRequestHost(%q) = true for non-loopback IP %s", rawHost, ip)
+			}
+			return
+		}
+		if host != "localhost" {
+			if !strings.HasSuffix(host, ".localhost") || strings.HasPrefix(host, ".") || strings.Contains(host, "..") {
+				t.Fatalf("isLoopbackRequestHost(%q) = true for malformed localhost name %q", rawHost, host)
+			}
+		}
+	})
+}
+
+func FuzzExactAllowedOrigins(f *testing.F) {
+	for _, seed := range []string{
+		"app://renderer", "http://localhost:5173", "https://example.com",
+		"*", "null", "http://user:pass@localhost:5173", "http://localhost:5173/path",
+		"http://localhost:5173?q=1", "http://localhost:5173#frag", "javascript:alert(1)",
+		"file:///etc/passwd", "http://a.test, http://b.test", "",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		got := exactAllowedOrigins([]string{raw})
+		for origin := range got {
+			if origin == "*" || origin == "null" {
+				t.Fatalf("exactAllowedOrigins(%q) admitted %q", raw, origin)
+			}
+			if strings.ContainsAny(origin, " ,\t\r\n") {
+				t.Fatalf("exactAllowedOrigins(%q) admitted whitespace/comma origin %q", raw, origin)
+			}
+			u, err := url.Parse(origin)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "app") || u.Host == "" ||
+				u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+				t.Fatalf("exactAllowedOrigins(%q) admitted malformed origin %q", raw, origin)
+			}
+		}
+	})
+}
+
+func FuzzBrowserRequestAllowed(f *testing.F) {
+	f.Add("GET", "/api/v1/sessions", "127.0.0.1:3001", "http://evil.example", "cross-site")
+	f.Add("POST", "/api/v1/sessions", "127.0.0.1:3001", "null", "cross-site")
+	f.Add("POST", "/api/v1/sessions", "127.0.0.1:3001", "*", "same-origin")
+	f.Add("POST", "/api/v1/sessions", "127.0.0.1:3001", "", "same-site")
+	f.Add("GET", "/api/v1/sessions/s1/preview/files/index.html", "ao-preview.mfxs2mi.localhost:3001", "http://ao-preview.mfxs2mj.localhost:3001", "cross-site")
+	f.Add("GET", "/api/v1/sessions/s1/media/photo.png", "evil.example:3001", "", "same-origin")
+	f.Fuzz(func(t *testing.T, method, reqPath, host, origin, fetchSite string) {
+		if !strings.HasPrefix(reqPath, "/") || strings.ContainsAny(reqPath, "\r\n") {
+			reqPath = "/"
+		}
+		if method == "" || strings.ContainsAny(method, " \t\r\n") {
+			method = http.MethodPost
+		}
+		allowed := exactAllowedOrigins([]string{"app://renderer"})
+		r := &http.Request{
+			Method: method,
+			Host:   host,
+			URL:    &url.URL{Path: reqPath},
+			Header: http.Header{},
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		if fetchSite != "" {
+			r.Header.Set("Sec-Fetch-Site", fetchSite)
+		}
+		ok := browserRequestAllowed(r, allowed)
+		if !ok {
+			return
+		}
+		if origin == "null" || origin == "*" {
+			t.Fatalf("browserRequestAllowed admitted forbidden origin %q on host %q", origin, host)
+		}
+		if origin != "" && origin != "app://renderer" && !isPreviewHost(host) {
+			t.Fatalf("browserRequestAllowed admitted non-allowlisted origin %q on non-preview host %q", origin, host)
+		}
+		if origin == "" && fetchSite != "" && !isPreviewHost(host) && !isPreviewFileRequest(r) && !isRenderDocumentRequest(r) && !isMediaFileRequest(r) && !isConnectorSignInReturn(r) {
+			t.Fatalf("browserRequestAllowed admitted origin-less browser request %s %s host=%q site=%q", method, reqPath, host, fetchSite)
+		}
+	})
 }

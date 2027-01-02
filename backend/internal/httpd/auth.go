@@ -259,11 +259,20 @@ const previewFilesMarker = "/preview/files/"
 // is not a preview-file request. Scoping this tightly is what keeps the cookie
 // from ever reaching /kill, /send, another session, or any non-preview route.
 func previewFilesCookiePath(urlPath string) string {
-	i := strings.Index(urlPath, previewFilesMarker)
-	if i < 0 {
+	rest, ok := strings.CutPrefix(urlPath, "/api/v1/sessions/")
+	if !ok {
 		return ""
 	}
-	return urlPath[:i+len(previewFilesMarker)]
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == ".." {
+			return ""
+		}
+	}
+	sessionID, _, ok := strings.Cut(rest, previewFilesMarker)
+	if !ok || sessionID == "" || strings.Contains(sessionID, "/") {
+		return ""
+	}
+	return "/api/v1/sessions/" + sessionID + previewFilesMarker
 }
 
 // connectionToken returns the caller's connection token. It comes from the
