@@ -69,6 +69,16 @@ func TestParseUsage(t *testing.T) {
 			text:   "Included weekly usage: 95% left\nBalance: 0.00 credits\n",
 			want:   `null`,
 		},
+		"weekly usage read only by the text": {
+			output: `{"balance":{"kind":"credits","credits":3},"included":null,"included_error":"timed out"}`,
+			text:   "Included weekly usage: 95% left\nBalance: 3.00 credits\n",
+			want:   `null`,
+		},
+		"weekly usage read by neither": {
+			output: `{"balance":{"kind":"credits","credits":3},"included":null,"included_error":"timed out"}`,
+			text:   "Included weekly usage: couldn't be read. timed out\nBalance: 3.00 credits\n",
+			want:   `{"includedUnavailable":true,"credits":3}`,
+		},
 		"mode allowance only in the text": {
 			output: `{"balance":{"kind":"credits","credits":0},"included":{"kind":"weekly","percent_used":5}}`,
 			text:   "Included weekly usage: 95% left\nIncluded weekly usage (higher modes): 10% left\nBalance: 0.00 credits\n",

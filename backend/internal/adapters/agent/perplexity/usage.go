@@ -100,7 +100,7 @@ func coversLine(usage domain.AgentAccountBalance, line string) bool {
 	case "This seat", "Organization pool", "Limit reached", "Nearing your limit":
 		return usage.Seat != nil
 	case "Included weekly usage":
-		return usage.IncludedUnavailable || has(domain.AgentIncludedUsageWeekly)
+		return has(domain.AgentIncludedUsageWeekly) || usage.IncludedUnavailable && !strings.Contains(line, "%")
 	case "Included weekly usage (Instant mode)":
 		return has(domain.AgentIncludedUsageInstant)
 	case "Included weekly usage (higher modes)":
