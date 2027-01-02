@@ -9,7 +9,7 @@
 // are consumed as a unit. End-of-string is accepted because streamed chunks can
 // end halfway through a control sequence.
 const ESCAPE =
-	/\x1B(?:\[[0-?]*[ -/]*(?:[@-~]|$)|\][^\r\n]*?(?:\x07|\x1B\\|(?=\r|\n)|$)|[P^_X][\s\S]*?(?:\x1B\\|\x07|$)|[@-Z\\-_]|[ -/]+[0-~])/g;
+	/\x1B(?:\[[0-?\x07\b\n\r]*(?:[ -/][ -/\x07\b\n\r]*)?(?:[@-~]|$)|\][^\r\n]*?(?:\x07|\x1B\\|(?=\r|\n)|$)|[P^_X][\s\S]*?(?:\x1B\\|\x07|$)|[@-Z\\-_]|[ -/]+[0-~])/g;
 const ERASE_LINE = /\x1B\[[02]?K/;
 const LEFTOVER_CONTROLS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
@@ -21,9 +21,13 @@ export function stripAnsi(text: string): string {
 		return text;
 	}
 	if (text.indexOf("\r") < 0 && text.indexOf("\b") < 0 && !ERASE_LINE.test(text)) {
-		return text.replace(ESCAPE, "").replace(LEFTOVER_CONTROLS, "");
+		return text.replace(ESCAPE, embeddedControls).replace(LEFTOVER_CONTROLS, "");
 	}
 	return applyControls(text).replace(LEFTOVER_CONTROLS, "");
+}
+
+function embeddedControls(sequence: string): string {
+	return sequence[1] === "[" ? sequence.replace(/[^\r\b\n]+/g, "") : "";
 }
 
 function applyControls(text: string): string {
@@ -63,6 +67,7 @@ function applyControls(text: string): string {
 			writeChunk(text.slice(lastIndex, index));
 		}
 		const sequence = match[0];
+		writeChunk(embeddedControls(sequence));
 		if (sequence === "\x1B[K" || sequence === "\x1B[0K") {
 			line.length = column;
 		} else if (sequence === "\x1B[2K") {
