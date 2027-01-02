@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -122,7 +123,7 @@ type attributionConfig struct {
 
 // projectConfig mirrors the daemon's typed domain.ProjectConfig for the CLI
 // client. The CLI sets common fields via flags and the whole object via
-// --config-json. Every domain key must be modeled here, or set-config drops it
+// --config-json. Every domain key must be modeled here, or set-config rejects or drops it
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
 type projectConfig struct {
 	ContainerReap         *containerReapConfig `json:"containerReap,omitempty"`
@@ -546,8 +547,13 @@ func buildProjectConfig(opts projectSetConfigOptions, changed func(name string) 
 	}
 	if opts.configJSON != "" {
 		var cfg projectConfig
-		if err := json.Unmarshal([]byte(opts.configJSON), &cfg); err != nil {
-			return projectConfig{}, usageError{fmt.Errorf("--config-json is not a valid JSON object: %w", err)}
+		dec := json.NewDecoder(strings.NewReader(opts.configJSON))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&cfg); err != nil {
+			return projectConfig{}, usageError{fmt.Errorf("--config-json is not a valid project config: %w", err)}
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return projectConfig{}, usageError{errors.New("--config-json has data after the JSON object")}
 		}
 		return cfg, nil
 	}
