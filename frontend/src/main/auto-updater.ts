@@ -858,6 +858,12 @@ function broadcast(
   status: UpdateStatus,
   owner: "independent" | "automatic-operation" = "independent",
 ): void {
+  if (activeUpdaterOperation === "manual-download" && manualDownloadPending) {
+    if (status.state === "checking") status = { ...status, state: "downloading" };
+    if (status.state === "error" && status.errorInfo?.phase === "check") {
+      status = { ...status, errorInfo: { ...status.errorInfo, phase: "download" } };
+    }
+  }
   // Error paths rewrite their failure before broadcasting it. This catches one
   // that builds its own message from updater text, so Settings never gets a
   // dump (#5755).
@@ -1669,7 +1675,7 @@ function broadcastAvailable(version: string | undefined): void {
  */
 function settleCheckStatus(result: UpdateCheckOutcome): void {
   refreshStagedReleaseNotes(result?.updateInfo?.version, result?.updateInfo?.releaseNotes);
-  if (lastStatus.state !== "checking") return;
+  if (lastStatus.state !== "checking" && !(activeUpdaterOperation === "manual-download" && activeUpdaterPhase === "check" && lastStatus.state === "downloading")) return;
   const version = result?.updateInfo?.version;
   if (result?.isUpdateAvailable === true && version !== undefined) {
     broadcastAvailable(version);
@@ -3213,7 +3219,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
   }
   manualDownloadPending = true;
   const failed: { phase: UpdatePhase } = { phase: "check" };
-  broadcast({ state: "checking", requestId });
+  broadcast({ state: "downloading", version: lastStatus.version, requestId });
   try {
     await runSerializedUpdaterOperation(
       "manual-download",
@@ -3265,7 +3271,7 @@ export async function downloadUpdateNow(requestId?: string): Promise<void> {
     reportUpdateFailure(err, failed.phase);
     broadcast({
       state: "error",
-      ...updateErrorFields(err, failed.phase),
+      ...updateErrorFields(err, "download"),
       requestId,
     });
   } finally {

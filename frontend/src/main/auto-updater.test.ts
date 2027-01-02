@@ -594,7 +594,7 @@ describe("startAutoUpdates", () => {
         h.autoUpdater.checkForUpdates.mockRejectedValueOnce(new Error("net::ERR_CONNECTION_RESET"));
         h.updaterEvents.get("update-available")?.({ version: latest });
         await h.module.downloadUpdateNow("failed-refresh");
-        expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "failed-refresh", errorInfo: { phase: "check" } });
+        expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", requestId: "failed-refresh", errorInfo: { phase: "download" } });
         expect(h.autoUpdater.downloadUpdate).toHaveBeenCalledOnce();
         h.autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: false, updateInfo: { version: "1.0.0" } });
         await h.module.downloadUpdateNow("withdrawn");
@@ -603,7 +603,7 @@ describe("startAutoUpdates", () => {
         if (selection.channel === "rc") {
           vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("net::ERR_CONNECTION_RESET")));
           await h.module.downloadUpdateNow("rc-failure");
-          expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", errorInfo: { phase: "check" } });
+          expect(h.module.getUpdateStatus()).toMatchObject({ state: "error", errorInfo: { phase: "download" } });
           vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
           h.autoUpdater.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: false, updateInfo: { version: "1.0.0" } });
           await h.module.downloadUpdateNow("rc-empty");
@@ -5644,7 +5644,7 @@ describe("live download-to-install flow", () => {
     let finish!: () => void;
     autoUpdater.downloadUpdate.mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
     const download = module.downloadUpdateNow();
-    expect(module.getUpdateStatus()).toMatchObject({ state: "checking" });
+    expect(module.getUpdateStatus()).toMatchObject({ state: "downloading" });
     expect(module.getUpdateStatus().percent).toBeUndefined();
     await module.downloadUpdateNow();
     await vi.waitFor(() => expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1));
