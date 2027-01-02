@@ -2540,6 +2540,7 @@ function AutomationMessageFrame({
 export const AssistantMessage = memo(function AssistantMessage({
 	message,
 	showCopy = false,
+	replyMarkdown,
 	live = false,
 	settled = false,
 	onRollback,
@@ -2550,6 +2551,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 	message: ConversationMessage;
 	/** The final answer owns the copy action; it stays available while that answer streams. */
 	showCopy?: boolean;
+	replyMarkdown?: string;
 	/** The enclosing turn is still active, even if its last text chunk has landed. */
 	live?: boolean;
 	settled?: boolean;
@@ -2695,7 +2697,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 					// Under a bubble the row keeps the gap the user's own row has under theirs.
 					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
-					copyText={rowCopy ? message.text : undefined}
+					copyText={rowCopy ? replyMarkdown ?? message.text : undefined}
 					messageActions={rowBotActions ? (
 						<>
 							<BotReactionMarker message={message} start={0} />

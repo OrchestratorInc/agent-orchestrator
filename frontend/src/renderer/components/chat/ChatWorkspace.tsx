@@ -8787,6 +8787,12 @@ const TurnGroup = memo(function TurnGroup({
 	// So does a subagent team, which says who did the work and opens each of them.
 	const keepReply = (run: TimelineRun) => isReplyRun(run) && !rendersNothing(run) &&
 		(bubbleReplies || group.splitBySteer || (replyStart !== undefined && run.items[0]!.sequence >= replyStart));
+	const replyMarkdown = group.outcome?.state === "completed" && !bubbleReplies && replyStart !== undefined
+		? runs.flatMap(({ items: [item] }) =>
+			item?.kind === "message" && item.role === "assistant" && item.sequence >= replyStart && item.text.trim()
+				? [item.text] : [],
+		).join("\n\n")
+		: undefined;
 	const folds: FoldRules = {
 		bubbles: bubbleReplies,
 		noFold: bubbleReplies || Boolean(loginNoteMessageId),
@@ -8923,6 +8929,7 @@ const TurnGroup = memo(function TurnGroup({
 			busy={busy}
 			queued={queued}
 			showCopy={!endsWithOutcome && run.items[0]?.id === copyableMessageId}
+			replyMarkdown={run.items[0]?.id === copyableMessageId ? replyMarkdown : undefined}
 			live={group.live}
 			settled={Boolean(group.splitBySteer)}
 			onRollback={
@@ -9348,6 +9355,7 @@ const TimelineItem = memo(function TimelineItem({
 	busy,
 	queued,
 	showCopy,
+	replyMarkdown,
 	live,
 	settled,
 	onRollback,
@@ -9396,6 +9404,7 @@ const TimelineItem = memo(function TimelineItem({
 	queued?: boolean;
 	/** This is the final assistant response of a turn that has finished. */
 	showCopy?: boolean;
+	replyMarkdown?: string;
 	live?: boolean;
 	settled?: boolean;
 	/** Undo this finished turn from the answer that owns its copy action. */
@@ -9430,6 +9439,7 @@ const TimelineItem = memo(function TimelineItem({
 					<AssistantMessage
 						message={item}
 						showCopy={showCopy}
+						replyMarkdown={replyMarkdown}
 						live={live}
 						settled={settled}
 						onRollback={onRollback}

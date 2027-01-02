@@ -2227,7 +2227,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("I found the relevant component.")).toBeVisible();
 	});
 
-	it("keeps all parts of a reply split by reasoning outside the folded work", () => {
+	it("shows and copies all parts of a reply split by reasoning without the folded work", async () => {
 		const turnId = "split-reply";
 		const prompt = { ...humanMessage("How does pagination work?"), turnId };
 		const answer = { ...prompt, role: "assistant", origin: "provider" } as const;
@@ -2252,6 +2252,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Each page contains 30 sessions.")).toBeVisible();
 		expect(screen.getByText("Pass the cursor for the next page.")).toBeVisible();
 		expect(screen.getByText("All 12 tests passed.")).toBeVisible();
+		await userEvent.click(screen.getByRole("button", { name: "Copy message as markdown" }));
+		expect(writeText).toHaveBeenCalledWith("Each page contains 30 sessions.\n\nPass the cursor for the next page.\n\nAll 12 tests passed.");
 	});
 
 	it("keeps a long answer visible when a command and a short closing line follow it", () => {
