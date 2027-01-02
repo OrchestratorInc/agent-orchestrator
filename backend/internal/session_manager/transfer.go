@@ -126,6 +126,20 @@ func (m *Manager) readTransferPayload(id domain.SessionID, transferID string) (d
 	return t, true, nil
 }
 
+func (m *Manager) transferSource(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	if rec.MovedTo != nil {
+		return domain.SessionRecord{}, ErrSessionMoved
+	}
+	if rec.MoveStarted != "" {
+		return domain.SessionRecord{}, ErrSessionMoving
+	}
+	return rec, nil
+}
+
 // PrepareTransfer marks the session as being moved to dest, so it cannot run
 // here until CommitTransfer or CancelTransfer, then stops its agent and puts
 // what the destination needs into one file in the data dir: a git bundle of
@@ -147,6 +161,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		return domain.SessionTransfer{}, err
 	}
 	defer unlock()
+	rec, err := m.transferSource(ctx, id)
+	if err != nil {
+		return domain.SessionTransfer{}, err
+	}
 	retrying := false
 	if state, ok, err := m.transferState(ctx, id); err != nil {
 		return domain.SessionTransfer{}, err
@@ -170,10 +188,6 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		return domain.SessionTransfer{}, ErrTransferNotPending
 	}
 	m.sweepTransfers()
-	rec, err := m.getRecord(ctx, id)
-	if err != nil {
-		return domain.SessionTransfer{}, err
-	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
 		return domain.SessionTransfer{}, err
@@ -237,6 +251,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 			err = errors.Errorf("%w: %v", ErrTransferPending, err)
 		}
 	}()
+	rec, err = m.transferSource(ctx, id)
+	if err != nil {
+		return domain.SessionTransfer{}, err
+	}
 	hold, err := m.holdChatForMove(ctx, rec, transferID, stopTurn)
 	if err != nil {
 		return domain.SessionTransfer{}, err
@@ -1286,8 +1304,11 @@ func (m *Manager) transferState(ctx context.Context, id domain.SessionID) (domai
 }
 
 // refuseMoved keeps a session that continues elsewhere from running here again.
-func (m *Manager) refuseMoved(ctx context.Context, id domain.SessionID) error {
-	state, ok, err := m.transferState(ctx, id)
+func (m *Manager) refuseMoved(ctx context.Context, rec domain.SessionRecord) error {
+	if rec.MovedTo != nil {
+		return ErrSessionMoved
+	}
+	state, ok, err := m.transferState(ctx, rec.ID)
 	switch {
 	case err != nil || !ok:
 		return err

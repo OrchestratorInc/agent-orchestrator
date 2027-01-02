@@ -39,6 +39,16 @@ func TestProjectMoveTakesTheOrchestratorFirstAndStopsAtTheFirstSessionThatStays(
 	}
 }
 
+func TestProjectMoveSkipsWorkersAlreadyInCloud(t *testing.T) {
+	f := newMoveFixture(t)
+	f.live = liveProject()
+	f.live[0].MovedTo = &domain.SessionMove{MoveID: "cloud-move"}
+	st := f.moveProject()
+	if st.State != "done" || st.Total != 2 || st.Moved != 2 || len(f.live) != 1 || f.live[0].ID != "web-1" {
+		t.Fatalf("status = %+v, calls = %v", st, f.calls)
+	}
+}
+
 func TestProjectMoveTakesAWorkerThatStartedMeanwhileThenHandsIntakeOver(t *testing.T) {
 	f := newMoveFixture(t)
 	f.live, f.intake = liveProject(), domain.TrackerIntakeConfig{Enabled: true}

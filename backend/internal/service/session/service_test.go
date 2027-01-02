@@ -79,6 +79,7 @@ type fakeStore struct {
 	reportedPRURLs      map[domain.SessionID][]string
 	repositoryRenames   []domain.RepositoryRename
 	cancelledMoves      map[string]bool
+	movePlacements      map[string][]domain.MovePlacement
 	projects            map[string]domain.ProjectRecord
 	worktrees           map[domain.SessionID][]domain.SessionWorktreeRecord
 	checks              map[string][]domain.PullRequestCheck
@@ -2957,6 +2958,7 @@ type fakeCommander struct {
 	retired           []domain.SessionID
 	exited            []domain.SessionID
 	resumed           []domain.SessionID
+	resuming          func()
 	ready             []domain.SessionID
 	sent              []domain.SessionID
 	sentMessages      []string
@@ -2968,6 +2970,7 @@ type fakeCommander struct {
 	sendFunc          func(domain.SessionID, string) error
 	cleanupErr        error
 	spawnErr          error
+	resumedAfter      string
 	spawnWaitsForCtx  bool
 	spawnHook         func(context.Context)
 	spawnRecord       domain.SessionRecord
@@ -3043,6 +3046,13 @@ func (f *fakeCommander) ResumeAgentWithMode(_ context.Context, id domain.Session
 		return sessionmanager.RestoreResult{}, f.restoreErr
 	}
 	return f.restoreResult, nil
+}
+func (f *fakeCommander) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, moveID string) (sessionmanager.RestoreResult, error) {
+	f.resumedAfter = moveID
+	if f.resuming != nil {
+		f.resuming()
+	}
+	return f.ResumeAgentWithMode(ctx, id)
 }
 func (f *fakeCommander) ExitAgent(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
 	f.exited = append(f.exited, id)

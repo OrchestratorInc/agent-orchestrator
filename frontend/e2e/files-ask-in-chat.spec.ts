@@ -579,6 +579,7 @@ test.describe("Add to chat from highlighted code", () => {
 		await expect(askButton(page)).toBeVisible();
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeFocused();
 		await page.keyboard.type("why these lines?");
 		await page.keyboard.press("Enter");
 		await expect.poll(() => sentToChat.length).toBe(1);
@@ -610,6 +611,7 @@ test.describe("Add to chat from highlighted code", () => {
 		}
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeFocused();
 		await page.keyboard.type("explain these two lines");
 		await page.keyboard.press("Enter");
 		await expect.poll(() => sentToChat.length).toBe(1);
@@ -675,6 +677,7 @@ test.describe("Add to chat from highlighted code", () => {
 		await expect(askButton(page)).not.toHaveCSS("pointer-events", "none");
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeFocused();
 		await page.keyboard.type("why these lines?");
 		await page.keyboard.press("Enter");
 		await expect.poll(() => sentToChat.length).toBe(1);
@@ -795,6 +798,7 @@ test("sent file annotations retain their captured preview after restoring conver
  });
  await selectText(page,row(page,REVIEW,3),row(page,REVIEW,4));
  await askButton(page).getByRole("button",{name:"Add to chat"}).click();
+ await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeFocused();
  await page.keyboard.type("explain captured code");await page.keyboard.press("Enter");
  await expect.poll(()=>sentToChat.length).toBe(1);
  await expect(composer).toHaveText("");

@@ -54,6 +54,53 @@ func (s *Store) MoveCancelled(ctx context.Context, moveID string) (bool, error) 
 	return cancelled, nil
 }
 
+// RecordMovePlacement keeps where a branch was that a move is about to place.
+func (s *Store) RecordMovePlacement(ctx context.Context, placed domain.MovePlacement) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.UpsertMovePlacement(ctx, gen.UpsertMovePlacementParams{
+		MoveID: placed.MoveID, Repo: placed.Repo, Branch: placed.Branch, Tip: placed.Tip, Was: placed.Was,
+	})
+}
+
+// ListMovePlacements returns what RecordMovePlacement kept for a move.
+func (s *Store) ListMovePlacements(ctx context.Context, moveID string) ([]domain.MovePlacement, error) {
+	rows, err := s.qr.ListMovePlacements(ctx, moveID)
+	placed := make([]domain.MovePlacement, 0, len(rows))
+	for _, row := range rows {
+		placed = append(placed, domain.MovePlacement(row))
+	}
+	return placed, err
+}
+
+// ForgetMovePlacement drops one of them once its branch is back, or has moved
+// on. With passOn, a move that placed the branch on top of it then puts it back
+// to where this one found it.
+func (s *Store) ForgetMovePlacement(ctx context.Context, placed domain.MovePlacement, passOn bool) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "forget move placement", func(q *gen.Queries) error {
+		if err := q.DeleteMovePlacement(ctx, gen.DeleteMovePlacementParams{MoveID: placed.MoveID, Repo: placed.Repo, Branch: placed.Branch}); err != nil || !passOn {
+			return err
+		}
+		return q.MovePlacementsPast(ctx, gen.MovePlacementsPastParams{Was: placed.Was, Repo: placed.Repo, Branch: placed.Branch, Tip: placed.Tip})
+	})
+}
+
+// ForgetMovePlacements drops what is kept for the branches of a move that
+// stay, also what another move recorded before it. A newer move's stays, as an
+// old import can be answered again. It returns what it dropped.
+func (s *Store) ForgetMovePlacements(ctx context.Context, moveID string) ([]domain.MovePlacement, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.DeleteMovePlacements(ctx, moveID)
+	dropped := make([]domain.MovePlacement, 0, len(rows))
+	for _, row := range rows {
+		dropped = append(dropped, domain.MovePlacement(row))
+	}
+	return dropped, err
+}
+
 // AddMoveCloneFolder records a folder a move clones into until RemoveMoveCloneFolder.
 func (s *Store) AddMoveCloneFolder(ctx context.Context, path string, at time.Time) error {
 	s.writeMu.Lock()

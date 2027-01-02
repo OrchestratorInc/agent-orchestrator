@@ -8,7 +8,8 @@ import { emitSuggestionEvent } from "../../lib/cloud-suggestions/emit";
 import { canMoveToCloud } from "../../lib/cloud-suggestions/hooks";
 import { useCloudSuggestionsStore, type BatchMoveRequest } from "../../lib/cloud-suggestions/store";
 import { moveErrorText } from "../../lib/cloud-move-state";
-import { cancelText } from "../../lib/move-finish";
+import type { EndedMove } from "../../hooks/useMoveCancel";
+import { cancelText, useUnfinishedMoveStore } from "../../lib/move-finish";
 import { midTurn } from "../../lib/move-runner";
 import { MoveError } from "../../lib/move-session";
 import { cn } from "../../lib/utils";
@@ -86,7 +87,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 	const [cancelling, setCancelling] = useState(false);
 	const stopped = useRef(false);
 	/** What became of the moves cancelled here, for their rows. */
-	const [cancelled, setCancelled] = useState<Record<string, ReturnType<typeof cancelText>>>({});
+	const [cancelled, setCancelled] = useState<Record<string, EndedMove>>({});
 	// The suggestion counts as accepted once, at the first move that lands; Try again does not count it again.
 	const accepted = useRef(false);
 
@@ -132,7 +133,7 @@ function MoveSessionsDialogBody({ request }: { request: BatchMoveRequest }) {
 		setCancelling(true);
 		const session = sessions.find((candidate) => moves.current.get(candidate.id)?.moving);
 		const ended = session && (await moves.current.get(session.id)?.cancel());
-		if (ended) setCancelled((notes) => ({ ...notes, [session.id]: cancelText(ended.move, ended.outcome) }));
+		if (ended) setCancelled((notes) => ({ ...notes, [session.id]: ended }));
 	};
 
 	const start = async () => {
@@ -248,7 +249,7 @@ function resolveSessions(workspaces: readonly WorkspaceSummary[] | undefined, id
 }
 
 /** One session in the batch: its branch, what it would push, and how its move went. */
-function BatchMoveRow({ session, cancelled, onState }: { session: WorkspaceSession; cancelled?: ReturnType<typeof cancelText>; onState: (id: string, move: SessionMove, state: RowState) => void }) {
+function BatchMoveRow({ session, cancelled, onState }: { session: WorkspaceSession; cancelled?: EndedMove; onState: (id: string, move: SessionMove, state: RowState) => void }) {
 	const { t } = useTranslation();
 	const move = useSessionMove(session);
 	const status = rowStatus(move);
@@ -265,8 +266,12 @@ function BatchMoveRow({ session, cancelled, onState }: { session: WorkspaceSessi
 	useEffect(() => {
 		onState(session.id, move, { status, changes, untracked, withheld, artifactFiles, artifactBytes, access, repos, completeFailed, warned, canCancel: move.canCancel, cancelTooLate: move.cancelTooLate });
 	});
-	// Said in place of what the session would push, until it moves again.
-	const note = status === "checking" || status === "ready" ? cancelled : undefined;
+	// Said in place of what the session would push, until it moves again. One still being
+	// put back is said only until that ends, which its own message tells.
+	const puttingBack = useUnfinishedMoveStore((state) => state.moves.some((queued) => queued.kind === "cancel" && queued.moveId === cancelled?.move.moveId));
+	const pending = cancelled?.outcome === "retry" || cancelled?.outcome === "other-account";
+	const note = cancelled && (!pending || puttingBack) && ["checking", "ready", "unavailable"].includes(status) ? cancelText(cancelled.move, cancelled.outcome) : undefined;
+	const reason = status !== "unavailable" || pending ? undefined : access ? t("move.waitingForAccess") : move.unavailable;
 	const working = midTurn(session);
 	const step = !move.step || move.step === "clone"
 		? t("move.moving")
@@ -274,7 +279,7 @@ function BatchMoveRow({ session, cancelled, onState }: { session: WorkspaceSessi
 			? t("move.step.project", { repo: move.repoName })
 			: t(`move.step.${move.step}`, { branch: move.branch });
 	const detail = note
-		? [note.title, note.body].filter(Boolean).join(" · ")
+		? [note.title, note.body, reason].filter(Boolean).join(" · ")
 		: status === "checking"
 			? t("move.loading")
 			: status === "unavailable"

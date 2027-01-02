@@ -32,7 +32,9 @@ type cloudMoves struct {
 	mu       sync.Mutex
 	clones   map[string]*moveClone // by folder and repositories
 	work     []*moveWork
-	starting map[string]bool // move ids whose session starts here now
+	starting map[*moveHere]struct{}   // imports whose session starts here now
+	resuming map[domain.SessionID]int // sessions whose agent starts again now after a cancelled move
+	branches map[string]chan struct{} // branches an import places or puts back now, closed once it ended
 }
 
 type moveRun struct {
@@ -144,7 +146,7 @@ func (s *Service) CloneForMove(ctx context.Context, moveID string, in projectsvc
 	if s.cloudMoves.cloner == nil {
 		return projectsvc.Project{}, false, apierr.NotImplemented("MOVE_UNSUPPORTED", "This build cannot clone for a move")
 	}
-	project, err = cancellable(ctx, s, moveID, func(ctx context.Context) (projectsvc.Project, error) {
+	project, err = cancellable(ctx, s, moveID, "", func(ctx context.Context) (projectsvc.Project, error) {
 		key, clone, err := s.moveCloneOf(ctx, moveID, in)
 		if err != nil {
 			return projectsvc.Project{}, err

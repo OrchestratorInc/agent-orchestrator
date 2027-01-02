@@ -254,6 +254,8 @@ func stateOf(t *testing.T, wt string) repoState {
 	}
 }
 
+func noRecord(string) error { return nil }
+
 // pushAndSettle takes c the whole way: the push leaves the source's branch,
 // index and files as they are, and the end of the move takes the work off them.
 func pushAndSettle(t *testing.T, wt string, c Capture) {

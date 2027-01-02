@@ -58,7 +58,9 @@ var (
 	ErrTerminated                    = errors.New("session: terminated")
 	ErrAgentExited                   = errors.New("session: agent exited")
 	// ErrSessionMoved refuses to run a session that moved to AO Cloud.
-	ErrSessionMoved        = errors.New("session: moved to AO Cloud")
+	ErrSessionMoved = errors.New("session: moved to AO Cloud")
+	// ErrSessionMoving refuses the resume after a cancelled move while a newer one is in progress.
+	ErrSessionMoving       = errors.New("session: another move is in progress")
 	ErrAgentNotExited      = errors.New("session: agent has not exited")
 	ErrAgentExitInProgress = errors.New("session: agent exit is already in progress")
 	ErrIncompleteHandle    = errors.New("session: incomplete teardown handle")
@@ -4836,7 +4838,7 @@ func (m *Manager) RestoreWithSettings(ctx context.Context, id domain.SessionID, 
 			return nil
 		}
 	}
-	if err := m.refuseMoved(ctx, id); err != nil {
+	if err := m.refuseMoved(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("restore %s: %w", id, err)
 	}
 	if err := m.endMoveHere(ctx, rec); err != nil {
@@ -5237,9 +5239,21 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 // identity and never changes the durable terminated flag as an intermediate
 // step.
 func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	return m.resumeAgent(ctx, id, m.endMoveHere)
+}
+
+// ResumeAgentAfterMove is ResumeAgentWithMode for the cancelled move moveID: it
+// ends no other move, and refuses with ErrSessionMoving while one is in progress.
+func (m *Manager) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, moveID string) (RestoreResult, error) {
+	return m.resumeAgent(ctx, id, func(ctx context.Context, rec domain.SessionRecord) error {
+		return m.endCancelledMove(ctx, rec, moveID)
+	})
+}
+
+func (m *Manager) resumeAgent(ctx context.Context, id domain.SessionID, endMove func(context.Context, domain.SessionRecord) error) (RestoreResult, error) {
 	mover, ok := m.chat.(ChatUsageLimitMover)
 	open := ok && mover.HasChatView(id)
-	result, err := m.resumeAgentWithMode(ctx, id, false, nil)
+	result, err := m.resumeAgentEndingMove(ctx, id, false, nil, endMove)
 	if err == nil {
 		m.returnMovedQueue(id)
 		m.moveTerminalOrchestratorToChat(ctx, result.Session)
@@ -5269,7 +5283,11 @@ type ChatUsageLimitMover interface {
 
 // resumeAgentWithMode preserves strict native-history intent for automatic
 // retries, including update stops that have no stale-binary failure marker.
-func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, requireNativeHistory bool, releaseHarness func(), expectedMoves ...domain.SessionVersionMove) (result RestoreResult, err error) {
+func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, requireNativeHistory bool, releaseHarness func(), expectedMoves ...domain.SessionVersionMove) (RestoreResult, error) {
+	return m.resumeAgentEndingMove(ctx, id, requireNativeHistory, releaseHarness, m.endMoveHere, expectedMoves...)
+}
+
+func (m *Manager) resumeAgentEndingMove(ctx context.Context, id domain.SessionID, requireNativeHistory bool, releaseHarness func(), endMove func(context.Context, domain.SessionRecord) error, expectedMoves ...domain.SessionVersionMove) (result RestoreResult, err error) {
 	defer func() { m.logRelaunchFailure("resume agent", id, err) }()
 	defer func() {
 		if releaseHarness != nil {
@@ -5304,13 +5322,10 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 			return RestoreResult{}, errors.Errorf("resume agent %s: version move owner changed: %w", id, ErrResumeInProgress)
 		}
 	}
-	if rec.MovedTo != nil {
-		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrSessionMoved)
-	}
-	if err := m.refuseMoved(ctx, id); err != nil {
+	if err := m.refuseMoved(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
 	}
-	if err := m.endMoveHere(ctx, rec); err != nil {
+	if err := endMove(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, err)
 	}
 	if rec.HibernatedAt != nil && m.persistentHostReconcileDone != nil {
@@ -5587,7 +5602,7 @@ func (m *Manager) relaunchSessionWithPolicy(
 }
 
 func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle, forceFresh, requireNativeHistory bool, reservedGeneration string, historyPolicy domain.SessionInterfaceTransitionHistoryPolicy, promptOverride *string) (RestoreResult, error) {
-	if err := m.refuseMoved(ctx, rec.ID); err != nil {
+	if err := m.refuseMoved(ctx, rec); err != nil {
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, err)
 	}
 	// Relaunch dispatches from the currently committed persisted mode, never from
@@ -6649,6 +6664,28 @@ func (m *Manager) endMoveHere(ctx context.Context, rec domain.SessionRecord) err
 	}
 	if !ended {
 		return ErrSessionMoved
+	}
+	return nil
+}
+
+// endCancelledMove is endMoveHere for the move moveID alone: a newer one, even
+// one that starts after rec was read, stays in progress.
+func (m *Manager) endCancelledMove(ctx context.Context, rec domain.SessionRecord, moveID string) error {
+	if rec.MoveStarted == "" {
+		return nil
+	}
+	store, ok := m.store.(interface {
+		EndSessionMoveStartedFor(ctx context.Context, id domain.SessionID, moveID string, updatedAt time.Time) (bool, error)
+	})
+	if !ok {
+		return ErrSessionMoving
+	}
+	ended, err := store.EndSessionMoveStartedFor(ctx, rec.ID, moveID, m.clock().UTC())
+	if err != nil {
+		return errors.Errorf("end the cancelled move: %w", err)
+	}
+	if !ended {
+		return ErrSessionMoving
 	}
 	return nil
 }

@@ -7334,7 +7334,7 @@
 	"move.moving": "Taşınıyor…",
 	"move.open": "Oturumu aç",
 	"move.done": "Buluta taşındı",
-	"move.completeFailed": "Oturum bulutta çalışıyor. Bu bilgisayar onu henüz taşındı olarak işaretlemedi; Orchestrator denemeye devam ediyor.",
+	"move.completeFailed": "Oturum bulutta çalışıyor. Bu bilgisayar onu henüz arşivlemedi; Orchestrator denemeye devam ediyor.",
 	"move.failedRolledBack": "Oturum burada değişmeden devam ediyor.",
 	"move.failedPushedWip": "Commit edilmemiş dosyalar GitHub'da da {{branch}} üzerindeki {{commit}} commit'i olarak duruyor.",
 	"move.failedPushedWipSeveral": "Commit edilmemiş dosyalar GitHub'da da, bulundukları her depoda {{branch}} üzerinde birer commit olarak duruyor.",

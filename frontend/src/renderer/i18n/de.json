@@ -7451,7 +7451,7 @@
 	"move.moving": "Wird verschoben…",
 	"move.open": "Session öffnen",
 	"move.done": "In die Cloud verschoben",
-	"move.completeFailed": "Die Sitzung läuft in der Cloud. Dieser Computer hat sie noch nicht als verschoben markiert; Orchestrator versucht es weiter.",
+	"move.completeFailed": "Die Sitzung läuft in der Cloud. Dieser Computer hat sie noch nicht archiviert; Orchestrator versucht es weiter.",
 	"move.failedRolledBack": "Die Session läuft hier unverändert weiter.",
 	"move.failedPushedWip": "Die nicht committeten Dateien liegen auch auf GitHub, als Commit {{commit}} auf {{branch}}.",
 	"move.failedPushedWipSeveral": "Die nicht committeten Dateien liegen auch auf GitHub, als Commit auf {{branch}} in jedem betroffenen Repository.",

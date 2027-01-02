@@ -473,6 +473,10 @@ type SessionMove struct {
 	At        time.Time `json:"at"`
 }
 
+// MovePlacement is a branch a move from AO Cloud places at Tip in a repository
+// here; Was is the commit it was at, "" when there was none.
+type MovePlacement struct{ MoveID, Repo, Branch, Tip, Was string }
+
 // PreviewSession carries only the fields used by the frequent preview scan.
 type PreviewSession struct {
 	ID              SessionID

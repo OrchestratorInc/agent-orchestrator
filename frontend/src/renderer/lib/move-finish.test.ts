@@ -1,9 +1,9 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { CloudCpError } from "./cloud-cp";
 import {
-	MAX_FINISH_AGE_MS, MAX_FINISH_ATTEMPTS, cancelText, finishCancel, finishExpired, finishMove, resetFinishLoopForTests, useFinishUnfinishedMoves, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore, wasCancelled,
+	MAX_FINISH_AGE_MS, MAX_FINISH_ATTEMPTS, cancelSettled, cancelText, dropCancel, finishCancel, finishExpired, finishMove, resetFinishLoopForTests, useFinishUnfinishedMoves, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore, wasCancelled,
 	type CancelledMove, type UnfinishedMove,
 } from "./move-finish";
 
@@ -20,7 +20,7 @@ vi.mock("./host-clients", () => ({
 		POST: vi.fn(async (route: string, init: { params: { path: { sessionId: string } } }) => {
 			if (route.endsWith("/move/cancel")) return cancelReply.current;
 			completeCalls.push(init.params.path.sessionId);
-			await completeGate.current;
+			if (init.params.path.sessionId === "app-1") await completeGate.current;
 			return completeReply.current;
 		}),
 	}),
@@ -41,6 +41,7 @@ describe("finishMove", () => {
 		expect(await finishMove(complete, { daemon: ok.factory, cloud: null })).toBe("done");
 		expect(ok.POST).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/move/complete", {
 			params: { path: { sessionId: "app-1" } },
+			signal: expect.any(AbortSignal),
 			body: { moveId: "m-1", orgId: "org-1", sessionId: "cloud-9" },
 		});
 		expect(await finishMove(complete, { daemon: daemon({ error: { code: "SESSION_MOVED" } }).factory, cloud: null })).toBe("done");
@@ -207,8 +208,10 @@ describe("finishCancel", () => {
 		expect(await finishCancel(toCloud, refused.deps)).toEqual({ agentStopped: true });
 		const running = sides({}, { "resume-agent": { error: { code: "AGENT_NOT_EXITED" }, response: { status: 409 } } });
 		expect(await finishCancel(toCloud, running.deps)).toEqual({ agentStopped: false });
-		const busy = sides({}, { "resume-agent": { error: { code: "SESSION_OPERATION_IN_PROGRESS" }, response: { status: 409 } } });
-		expect(await finishCancel(toCloud, busy.deps)).toBe("retry");
+		for (const code of ["SESSION_OPERATION_IN_PROGRESS", "AGENT_RESUME_IN_PROGRESS"]) {
+			const busy = sides({}, { "resume-agent": { error: { code }, response: { status: 409 } } });
+			expect(await finishCancel(toCloud, busy.deps)).toBe("retry");
+		}
 	});
 
 	it("starts the Cloud agent again only once this computer has cancelled the move", async () => {
@@ -242,6 +245,22 @@ describe("finishCancel", () => {
 		}
 	});
 
+	it("asks again while another desktop's move holds the session, which can still fail", async () => {
+		const side = sides({}, { "resume-agent": { error: { code: "SESSION_MOVING" }, response: { status: 409 } } });
+		expect(await finishCancel(toCloud, side.deps)).toBe("retry");
+		const moved = sides({}, { "resume-agent": { error: { code: "SESSION_MOVED" }, response: { status: 409 } } });
+		expect(await finishCancel(toCloud, moved.deps)).toEqual({ agentStopped: false });
+		expect(side.POST).toHaveBeenLastCalledWith(expect.stringContaining("resume-agent"), expect.objectContaining({ params: { path: { sessionId: "app-1" }, query: { cancelledMoveId: "m-1" } } }));
+	});
+
+	it("lets a late answer change what the move saved only until its session is back", async () => {
+		useUnfinishedMoveStore.getState().add(toCloud);
+		await finishCancel(toCloud, sides().deps);
+		expect(cancelSettled("m-1")).toBe(false);
+		dropCancel(toCloud);
+		expect(cancelSettled("m-1")).toBe(true);
+	});
+
 	it("puts a session back once, however many ask", async () => {
 		const side = sides();
 		const move = { ...toCloud, cloudSessionId: "cloud-9" };
@@ -268,17 +287,19 @@ describe("useFinishUnfinishedMoves", () => {
 		completeGate.current = Promise.resolve();
 	});
 
-	it("runs one finishing loop at a time, however often its effect re-runs", async () => {
+	it("finishes other sessions and cancels while one waits, without repeating in-flight work", async () => {
 		completeReply.current = {};
 		useUnfinishedMoveStore.setState({ moves: [] });
 		const second: UnfinishedMove = { ...complete, sessionId: "app-2", moveId: "m-2" };
 		useUnfinishedMoveStore.getState().add(complete);
 		useUnfinishedMoveStore.getState().add(second);
+		cancelReply.current = {};
+		useUnfinishedMoveStore.getState().add({ kind: "cancel", sessionId: "app-3", moveId: "m-3", orgId: "org-1", agentWasRunning: false, title: "Third" });
 		let release = () => {};
 		completeGate.current = new Promise<void>((resolve) => { release = resolve; });
 		cloudCp.current = { client: null, userId: "" };
 		const { rerender, unmount } = renderHook(() => useFinishUnfinishedMoves());
-		await waitFor(() => expect(completeCalls).toEqual(["app-1"]));
+		await waitFor(() => expect(useUnfinishedMoveStore.getState().moves).toMatchObject([{ moveId: "m-1" }]));
 		// The effect re-runs while the first loop still waits on app-1: a new
 		// client, as after a sign-in, re-keys it.
 		cloudCp.current = { client: {}, userId: "user-1" };
@@ -288,6 +309,24 @@ describe("useFinishUnfinishedMoves", () => {
 		expect(completeCalls).toEqual(["app-1", "app-2"]);
 		unmount();
 		cloudCp.current = { client: null, userId: "" };
+	});
+
+	it("retries a completion even if its transport ignores the timeout", async () => {
+		vi.useFakeTimers();
+		completeReply.current = {};
+		completeGate.current = new Promise(() => {});
+		useUnfinishedMoveStore.setState({ moves: [] });
+		useUnfinishedMoveStore.getState().add(complete);
+		const { unmount } = renderHook(() => useFinishUnfinishedMoves());
+		try {
+			completeGate.current = Promise.resolve();
+			await act(async () => { await vi.advanceTimersByTimeAsync(31 * 60_000); });
+			expect(completeCalls).toEqual(["app-1", "app-1"]);
+			expect(useUnfinishedMoveStore.getState().moves).toEqual([]);
+		} finally {
+			unmount();
+			vi.useRealTimers();
+		}
 	});
 
 	it("says once that it stopped, and drops a move refused for good", async () => {
@@ -313,6 +352,45 @@ describe("useFinishUnfinishedMoves", () => {
 		await waitFor(() => expect(useUnfinishedMoveStore.getState().moves).toEqual([]));
 		expect(useUiStore.getState().globalToast?.body).toBeUndefined();
 		unmount();
+	});
+
+	it.each([
+		["MOVE_FOLDER_BUSY", "A rebase is unfinished in /w/app-1."],
+		["MOVE_NOT_SETTLED", "Could not verify the pushed commit on GitHub."],
+	])("waits a day for %s and gives the reason now and at expiry", async (code, message) => {
+		completeReply.current = { error: { code, message }, response: { status: 503 } };
+		useUiStore.setState({ globalToast: null });
+		useUnfinishedMoveStore.setState({ moves: [] });
+		useUnfinishedMoveStore.getState().add({ ...complete, attempts: MAX_FINISH_ATTEMPTS - 1 });
+		const first = renderHook(() => useFinishUnfinishedMoves());
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe(message));
+		expect(useUnfinishedMoveStore.getState().moves).toMatchObject([{ sessionId: "app-1", attempts: MAX_FINISH_ATTEMPTS - 1 }]);
+		first.unmount();
+		resetFinishLoopForTests();
+		useUiStore.setState({ globalToast: null });
+		useUnfinishedMoveStore.setState({ moves: [{ ...complete, addedAt: Date.now() - MAX_FINISH_AGE_MS }] });
+		const { unmount } = renderHook(() => useFinishUnfinishedMoves());
+		await waitFor(() => expect(useUnfinishedMoveStore.getState().moves).toEqual([]));
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Orchestrator stopped trying to archive a session that moved to the cloud. Archive it on this computer.",
+			body: message,
+		});
+		unmount();
+	});
+
+	it("names the folder that is busy now, and stops once none is", async () => {
+		const busy = (message: string) => ({ error: { code: "MOVE_FOLDER_BUSY", message }, response: { status: 503 } });
+		const shown = () => useUiStore.getState().globalToasts.map((toast) => toast.body);
+		useUiStore.getState().clearGlobalToast();
+		useUnfinishedMoveStore.setState({ moves: [] });
+		useUnfinishedMoveStore.getState().add(complete);
+		for (const [reply, bodies] of [[busy("api is busy"), ["api is busy"]], [busy("docs is busy"), ["docs is busy"]], [{}, []]] as const) {
+			completeReply.current = reply;
+			const { unmount } = renderHook(() => useFinishUnfinishedMoves());
+			await waitFor(() => expect(shown()).toEqual(bodies));
+			unmount();
+		}
+		expect(useUnfinishedMoveStore.getState().moves).toEqual([]);
 	});
 
 	it("stops retrying and says so once when the Cloud copy was used again", async () => {

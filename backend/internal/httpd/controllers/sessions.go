@@ -110,6 +110,7 @@ type SessionService interface {
 	RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error)
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	ResumeAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error)
+	ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, moveID string) (sessionsvc.ResumeAgentOutcome, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
 	DeleteArtifacts(ctx context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) (kept []string, err error)
 	RegisterArtifacts(ctx context.Context, id domain.SessionID, workingDir string, references []string) (sessionsvc.ArtifactRegistration, error)
@@ -2800,7 +2801,13 @@ func (c *SessionsController) resumeAgent(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/resume-agent")
 		return
 	}
-	out, err := c.Svc.ResumeAgent(r.Context(), sessionID(r))
+	resume := c.Svc.ResumeAgent
+	if moveID := r.URL.Query().Get("cancelledMoveId"); moveID != "" {
+		resume = func(ctx context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error) {
+			return c.Svc.ResumeAgentAfterMove(ctx, id, moveID)
+		}
+	}
+	out, err := resume(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

@@ -21624,6 +21624,17 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Resume for the move with this id, which was cancelled. Refused
+          with SESSION_MOVING while another move of the session is in progress, which
+          needs the agent stopped.
+        in: query
+        name: cancelledMoveId
+        schema:
+          description: Resume for the move with this id, which was cancelled. Refused
+            with SESSION_MOVING while another move of the session is in progress,
+            which needs the agent stopped.
+          maxLength: 64
+          type: string
       responses:
         "200":
           content:

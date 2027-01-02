@@ -76,6 +76,53 @@ func (m moveStore) CancelSessionMove(ctx context.Context, id domain.SessionID, m
 	return true, m.CancelMove(ctx, moveID, at)
 }
 
+func (m moveStore) RecordMovePlacement(_ context.Context, placed domain.MovePlacement) error {
+	moveID := placed.MoveID
+	if m.movePlacements == nil {
+		m.movePlacements = map[string][]domain.MovePlacement{}
+	}
+	i := slices.IndexFunc(m.movePlacements[moveID], func(p domain.MovePlacement) bool { return p.Repo == placed.Repo && p.Branch == placed.Branch })
+	switch {
+	case i < 0:
+		m.movePlacements[moveID] = append(m.movePlacements[moveID], placed)
+	case placed.Was != placed.Tip:
+		m.movePlacements[moveID][i] = placed
+	}
+	return nil
+}
+
+func (m moveStore) ListMovePlacements(_ context.Context, moveID string) ([]domain.MovePlacement, error) {
+	return slices.Clone(m.movePlacements[moveID]), nil
+}
+
+func (m moveStore) ForgetMovePlacement(_ context.Context, placed domain.MovePlacement, passOn bool) error {
+	same := func(p domain.MovePlacement) bool { return p.Repo == placed.Repo && p.Branch == placed.Branch }
+	m.movePlacements[placed.MoveID] = slices.DeleteFunc(m.movePlacements[placed.MoveID], same)
+	for _, others := range m.movePlacements {
+		for i, p := range others {
+			if passOn && same(p) && p.Was == placed.Tip {
+				others[i].Was = placed.Was
+			}
+		}
+	}
+	return nil
+}
+
+func (m moveStore) ForgetMovePlacements(_ context.Context, moveID string) (dropped []domain.MovePlacement, _ error) {
+	for _, own := range slices.Clone(m.movePlacements[moveID]) {
+		for of := range m.movePlacements {
+			m.movePlacements[of] = slices.DeleteFunc(m.movePlacements[of], func(p domain.MovePlacement) bool {
+				same := p.Repo == own.Repo && p.Branch == own.Branch
+				if same {
+					dropped = append(dropped, p)
+				}
+				return same
+			})
+		}
+	}
+	return dropped, nil
+}
+
 func (m moveStore) MoveCancelled(_ context.Context, moveID string) (bool, error) {
 	return m.cancelledMoves[moveID], nil
 }
@@ -681,13 +728,15 @@ func TestImportMoveReplayNeedsTheRecordedPlacement(t *testing.T) {
 	}
 }
 
-type failingMoveNoter struct{}
+type failingMoveNoter struct{ during func() }
 
-func (failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, bool, int) (string, error) {
+func (n failingMoveNoter) MoveNote(context.Context, domain.SessionRecord, string, string, bool, int) (string, error) {
+	n.during()
 	return "", errors.New("note failed")
 }
 
-// A failed export leaves origin and the local branch as they were.
+// A failed export leaves origin and the local branch as they were. While it is
+// prepared, the late resume of an older, cancelled move leaves the agent stopped.
 func TestExportMoveWritesTheNoteBeforePushing(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -718,8 +767,22 @@ func TestExportMoveWritesTheNoteBeforePushing(t *testing.T) {
 		ID: "mer-2", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
 		Activity: domain.Activity{State: domain.ActivityExited}, Metadata: domain.SessionMetadata{WorkspacePath: wt},
 	}
-	svc := NewWithDeps(Deps{Manager: &fakeCommander{}, Store: moveStore{fakeStore: st}})
-	svc.SetMoveNoter(failingMoveNoter{})
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: st}})
+	svc.SetMoveNoter(failingMoveNoter{during: func() {
+		if _, err := svc.ResumeAgentAfterMove(context.Background(), "mer-2", "m-0"); moveRefusal(t, err).Code != "SESSION_OPERATION_IN_PROGRESS" || len(fc.resumed) != 0 {
+			t.Errorf("resumed %v while a newer move is exported: %v", fc.resumed, err)
+		}
+	}})
+	fc.resuming = func() {
+		if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); err == nil || moveRefusal(t, err).Code != "SESSION_OPERATION_IN_PROGRESS" {
+			t.Errorf("exported while the agent of a cancelled move starts: %v", err)
+		}
+	}
+	if _, err := svc.ResumeAgentAfterMove(context.Background(), "mer-2", "m-0"); err != nil {
+		t.Fatal(err)
+	}
+	fc.resuming, fc.resumed = nil, nil
 	if _, err := svc.ExportMove(context.Background(), "mer-2", MoveExportInput{MoveID: "m-1", SourceLabel: "Mac"}); err == nil {
 		t.Fatal("export succeeded with a failing note")
 	}
@@ -1250,6 +1313,16 @@ func TestAbandonMoveEndsOnlyThisMove(t *testing.T) {
 				t.Fatalf("the agent's state changed: killed %v, activity %v", fc.killed, st.sessions["mer-2"].Activity.State)
 			}
 		})
+	}
+}
+
+// A cancel's resume can come late, when another desktop already moves the session again: that move
+// needs the agent stopped, or it would run here and in AO Cloud.
+func TestResumeAfterACancelledMoveLeavesANewerMoveAlone(t *testing.T) {
+	fc := &fakeCommander{restoreErr: fmt.Errorf("resume agent: %w", sessionmanager.ErrSessionMoving)}
+	svc := NewWithDeps(Deps{Manager: fc, Store: moveStore{fakeStore: newFakeStore()}})
+	if _, err := svc.ResumeAgentAfterMove(context.Background(), "mer-1", "move-1"); moveRefusal(t, err).Code != "SESSION_MOVING" || fc.resumedAfter != "move-1" {
+		t.Fatalf("resumed after %q during a newer move: %v", fc.resumedAfter, err)
 	}
 }
 

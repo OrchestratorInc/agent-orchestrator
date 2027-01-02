@@ -43273,7 +43273,10 @@ export interface operations {
     };
     resumeAgent: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Resume for the move with this id, which was cancelled. Refused with SESSION_MOVING while another move of the session is in progress, which needs the agent stopped. */
+                cancelledMoveId?: string;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */

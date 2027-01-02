@@ -165,6 +165,29 @@ function askCloud<T>(signal: AbortSignal | undefined, cancelled: MoveError, ask:
 	});
 }
 
+const MOVE_COMPLETE_TIMEOUT_MS = 30 * 60_000;
+
+export async function completeMove(source: Pick<DaemonClient, "POST">, sessionId: string, body: { moveId: string; orgId: string; sessionId: string }) {
+	const request = new AbortController();
+	const timeout = Promise.withResolvers<{ error: DOMException; response: undefined }>();
+	const timer = setTimeout(() => {
+		timeout.resolve({ error: new DOMException("The computer this session moved from did not answer in time.", "TimeoutError"), response: undefined });
+		request.abort();
+	}, MOVE_COMPLETE_TIMEOUT_MS);
+	try {
+		return await Promise.race([
+			source.POST("/api/v1/sessions/{sessionId}/move/complete", {
+				params: { path: { sessionId } },
+				body,
+				signal: request.signal,
+			}),
+			timeout.promise,
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 function stopIfCancelled(signal: AbortSignal | undefined, step: MoveStep, pushed?: MovePushed) {
 	if (signal?.aborted) throw moveCancelled(step, pushed);
 }
@@ -502,11 +525,7 @@ export async function moveSession(
 
 		stopIfCancelled(signal, "import", pushed);
 		deps.onStep?.("complete");
-		const { error: unrecorded } = await deps.source
-			.POST("/api/v1/sessions/{sessionId}/move/complete", {
-				...path,
-				body: { moveId, orgId: target.orgId, sessionId: cloudSessionId },
-			})
+		const { error: unrecorded } = await completeMove(deps.source, sessionId, { moveId, orgId: target.orgId, sessionId: cloudSessionId })
 			.catch((error: unknown) => ({ error }));
 		if (unrecorded && (signal?.aborted || apiErrorCode(unrecorded) === MOVE_CANCELLED)) throw moveCancelled("complete", pushed);
 		// The session runs in Cloud, unless the move was cancelled; the caller retries a failed record.

@@ -139,6 +139,38 @@ func transferLeft(t *testing.T, m *Manager, transferID string) bool {
 
 var toB = domain.SessionTransferDestination{HostID: "h_b", Label: "MacBook B", ProjectID: "web"}
 
+func TestPrepareTransferRefusesCloudMoves(t *testing.T) {
+	m, store, _, rt := newMoveManager(t)
+	rec := store.sessions["mer-1"]
+	rec.MoveStarted = "cloud-move"
+	store.sessions[rec.ID] = rec
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trcloud01", toB, true); !errors.Is(err, ErrSessionMoving) {
+		t.Fatalf("during export: %v", err)
+	}
+	rec.MovedTo = &domain.SessionMove{MoveID: rec.MoveStarted}
+	rec.MoveStarted = ""
+	store.sessions[rec.ID] = rec
+	if _, err := m.PrepareTransfer(ctx, rec.ID, "trcloud02", toB, true); !errors.Is(err, ErrSessionMoved) {
+		t.Fatalf("before archive: %v", err)
+	}
+	if len(store.moves) != 0 || len(rt.destroyedIDs) != 0 {
+		t.Fatalf("moves = %v, stopped = %v", store.moves, rt.destroyedIDs)
+	}
+}
+
+func TestPrepareTransferRechecksCloudMoveAfterGitInspection(t *testing.T) {
+	m, store, ws, rt := newMoveManager(t)
+	ws.check = func() {
+		rec := store.sessions["mer-1"]
+		rec.MoveStarted = "cloud-move"
+		store.sessions[rec.ID] = rec
+	}
+	_, err := m.PrepareTransfer(ctx, "mer-1", "trcloud03", toB, true)
+	if !errors.Is(err, ErrSessionMoving) || len(store.moves) != 0 || len(rt.destroyedIDs) != 0 {
+		t.Fatalf("prepare = %v, moves = %v, stopped = %v", err, store.moves, rt.destroyedIDs)
+	}
+}
+
 func TestPrepareTransferReservesTheSessionBeforeItStops(t *testing.T) {
 	m, store, ws, _ := newMoveManager(t)
 	resumed, switched := errors.New("not tried"), errors.New("not tried")

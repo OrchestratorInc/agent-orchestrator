@@ -7,7 +7,7 @@ import { aoBridge } from "./bridge";
 import { CloudCpError, type CloudCpClient } from "./cloud-cp";
 import { PLAN_REFUSAL_CODES } from "./cloud-cp/client";
 import { clientForSessionHost } from "./host-clients";
-import type { CloudSessionRequest, MoveArtifacts, MovePushed } from "./move-session";
+import { completeMove, type CloudSessionRequest, type MoveArtifacts, type MovePushed } from "./move-session";
 import { useCloudCp } from "../hooks/useCloudCp";
 
 /**
@@ -87,7 +87,6 @@ const STORAGE_KEY = "ao.move.unfinished";
 /** Apart from the others: an app from before Cancel would take one for a Cloud session to delete. */
 const CANCELLED_KEY = "ao.move.cancelled";
 const RETRY_MS = 30_000;
-/** Retries stop after a day, or after this many tries, whichever comes first. */
 export const MAX_FINISH_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_FINISH_ATTEMPTS = 200;
 
@@ -143,6 +142,7 @@ export const useUnfinishedMoveStore = create<UnfinishedMoveStore>((set, get) => 
 		const moves = get().moves.filter((m) => key(m) !== key(move));
 		saveMoves(moves);
 		set({ moves });
+		tellBusy(move);
 	},
 	tried: (move) => {
 		const moves = get().moves.map((m) => (key(m) === key(move) ? { ...m, attempts: (m.attempts ?? 0) + 1 } : m));
@@ -153,10 +153,10 @@ export const useUnfinishedMoveStore = create<UnfinishedMoveStore>((set, get) => 
 
 /**
  * One try of a move's last step: "done" when it is done or no longer needed,
- * "retry" when it may work later, or a permanent failure (a refusal such as
- * 403, 409 or 422) with its reason.
+ * "retry" when it may work later, busy while settlement is pending, or a
+ * permanent failure (a refusal such as 403, 409 or 422) with its reason.
  */
-export type FinishOutcome = "done" | "retry" | "other-account" | "kept" | { failed: string };
+export type FinishOutcome = "done" | "retry" | "other-account" | "kept" | { busy: string } | { failed: string };
 
 /** Refusals that retrying will not change. */
 const PERMANENT_STATUSES = new Set([400, 401, 403, 409, 422]);
@@ -178,15 +178,17 @@ export async function finishMove(
 	},
 ): Promise<FinishOutcome> {
 	if (move.kind === "complete") {
-		const { error, response } = await deps.daemon(move.host).POST("/api/v1/sessions/{sessionId}/move/complete", {
-			params: { path: { sessionId: move.sessionId } },
-			body: { moveId: move.moveId, orgId: move.orgId, sessionId: move.cloudSessionId },
+		const { error, response } = await completeMove(deps.daemon(move.host), move.sessionId, {
+			moveId: move.moveId, orgId: move.orgId, sessionId: move.cloudSessionId,
 		});
 		if (!error) return "done";
 		// A session that is gone, or moved under another move, has nothing left to record.
-		if (["SESSION_NOT_FOUND", "SESSION_MOVED"].includes(apiErrorCode(error) ?? "")) return "done";
+		const code = apiErrorCode(error);
+		if (code === "SESSION_NOT_FOUND" || code === "SESSION_MOVED") return "done";
+		const reason = apiErrorMessage(error, "Could not mark the session as moved");
+		if (code === "MOVE_FOLDER_BUSY" || code === "MOVE_NOT_SETTLED" || (error instanceof DOMException && error.name === "TimeoutError")) return { busy: reason };
 		const status = (response as { status?: number } | undefined)?.status;
-		return permanent(status, apiErrorCode(error)) ? { failed: apiErrorMessage(error, "Could not mark the session as moved") } : "retry";
+		return permanent(status, code) ? { failed: reason } : "retry";
 	}
 	if (move.accountId && move.accountId !== deps.accountId) return "other-account";
 	if (!deps.cloud) return "retry";
@@ -220,9 +222,9 @@ const CANCEL_CALL_MS = 20_000;
 const AGENT_START_MS = 60_000;
 
 /** The answers of resume-agent that leave nothing to start. */
-const AGENT_SETTLED = new Set(["AGENT_NOT_EXITED", "AGENT_RESUME_IN_PROGRESS", "SESSION_TERMINATED", "SESSION_MOVED", "SESSION_NOT_FOUND"]);
-/** The ones that ask to wait. */
-const AGENT_BUSY = new Set(["AGENT_EXIT_IN_PROGRESS", "SESSION_OPERATION_IN_PROGRESS", "INTERFACE_TRANSITION_IN_PROGRESS"]);
+const AGENT_SETTLED = new Set(["AGENT_NOT_EXITED", "SESSION_TERMINATED", "SESSION_MOVED", "SESSION_NOT_FOUND"]);
+/** The ones that ask to wait; another move that holds the session can still fail, and starts no agent then. */
+const AGENT_BUSY = new Set(["AGENT_EXIT_IN_PROGRESS", "AGENT_RESUME_IN_PROGRESS", "SESSION_MOVING", "SESSION_OPERATION_IN_PROGRESS", "INTERFACE_TRANSITION_IN_PROGRESS"]);
 
 /** Refusals Cloud gives a create only after it looked for a session under its key: none was made. */
 const NOTHING_CREATED = new Set(["branch_in_use", "SANDBOX_QUOTA_EXCEEDED", "artifact_import_incomplete", ...PLAN_REFUSAL_CODES]);
@@ -233,6 +235,11 @@ const cancelledMoves = new Set<string>();
 /** Whether the move is cancelled, which a session list read before that does not know: its id is refused from then on. */
 export function wasCancelled(moveId: string | undefined): boolean {
 	return moveId !== undefined && (cancelledMoves.has(moveId) || useUnfinishedMoveStore.getState().moves.some((move) => isCancelled(move) && move.moveId === moveId));
+}
+
+/** Whether a move was cancelled and its session is back: a late answer of it must not touch what a newer move saved. */
+export function cancelSettled(moveId: string): boolean {
+	return cancelledMoves.has(moveId) && !useUnfinishedMoveStore.getState().moves.some((move) => isCancelled(move) && move.moveId === moveId);
 }
 
 /** Asks the computer the move runs on to cancel it, which alone decides whether it still can be. */
@@ -290,7 +297,7 @@ async function putBackHere(move: CancelledMove & { kind: "cancel" }, { daemon, c
 	}
 	if (!move.agentWasRunning) return { agentStopped: false };
 	const { error, response } = await daemon(move.host).POST("/api/v1/sessions/{sessionId}/resume-agent", {
-		params: { path: { sessionId: move.sessionId } },
+		params: { path: { sessionId: move.sessionId }, query: { cancelledMoveId: move.moveId } },
 		signal: AbortSignal.timeout(AGENT_START_MS),
 	});
 	const code = apiErrorCode(error) ?? "";
@@ -436,21 +443,20 @@ export function useFinishUnfinishedMoves() {
 	const hasMoves = useUnfinishedMoveStore((state) => state.moves.length > 0);
 	useEffect(() => {
 		if (!hasMoves) return;
-		const run = async () => {
-			// One loop at a time across effect re-runs (a new account, a new
-			// client): an overlap would repeat move/complete and deleteSession,
-			// count each try twice, and say a give-up twice.
-			if (finishLoopRunning) return;
-			finishLoopRunning = true;
-			try {
-				const store = useUnfinishedMoveStore.getState;
-				const deps = { daemon: clientForSessionHost, cloud: client, accountId: client ? userId : "" };
-				for (const move of store().moves) {
+		const run = () => {
+			const store = useUnfinishedMoveStore.getState;
+			const deps = { daemon: clientForSessionHost, cloud: client, accountId: client ? userId : "" };
+			return Promise.allSettled(store().moves.map(async (move) => {
+				const id = "sessionId" in move ? `host:${unsettledMoveKey(move.host, move.sessionId)}` : `cloud:${unsettledMoveHereKey(move.orgId, move.cloudSessionId)}`;
+				if (finishing.has(id)) return;
+				finishing.add(id);
+				try {
 					if (isCancelled(move)) {
 						await finishCancelLater(move, deps);
-						continue;
+						return;
 					}
 					const outcome = await finishMove(move, deps).catch((): FinishOutcome => "retry");
+					if (!store().moves.includes(move)) return;
 					if (outcome === "other-account") {
 						// Waits for its account without counting tries, but not past a day.
 						if (finishExpired({ ...move, attempts: 0 })) {
@@ -465,19 +471,20 @@ export function useFinishUnfinishedMoves() {
 						useUiStore.getState().showGlobalToast(appI18n.t("moveHere.finishKeptInUse"), undefined, { tone: "info" });
 					} else if (outcome === "done") {
 						store().remove(move);
-					} else if (outcome !== "retry") {
+					} else if (outcome !== "retry" && "failed" in outcome) {
 						store().remove(move);
 						reportGaveUp(move, outcome.failed);
-					} else if (finishExpired({ ...move, attempts: (move.attempts ?? 0) + 1 })) {
+					} else if (finishExpired({ ...move, attempts: outcome === "retry" ? (move.attempts ?? 0) + 1 : 0 })) {
 						store().remove(move);
-						reportGaveUp(move);
+						reportGaveUp(move, outcome === "retry" ? undefined : outcome.busy);
 					} else {
-						store().tried(move);
+						if (outcome === "retry") store().tried(move);
+						tellBusy(move, outcome === "retry" ? undefined : outcome.busy);
 					}
+				} finally {
+					finishing.delete(id);
 				}
-			} finally {
-				finishLoopRunning = false;
-			}
+			}));
 		};
 		void run();
 		const timer = window.setInterval(() => void run(), RETRY_MS);
@@ -490,6 +497,7 @@ async function finishCancelLater(move: CancelledMove, deps: CancelDeps) {
 	const { moves, tried } = useUnfinishedMoveStore.getState();
 	if (inDialog.has(key(move)) || !moves.some((queued) => key(queued) === key(move))) return;
 	const outcome = await finishCancel(move, deps);
+	if (!useUnfinishedMoveStore.getState().moves.includes(move)) return;
 	if (outcome === "other-account" && !finishExpired({ ...move, attempts: 0 })) {
 		if (toldOtherAccount.has(key(move))) return;
 		toldOtherAccount.add(key(move));
@@ -502,16 +510,32 @@ async function finishCancelLater(move: CancelledMove, deps: CancelDeps) {
 	}
 }
 
-/** A finishing loop is running (useFinishUnfinishedMoves): at most one at a time. */
-let finishLoopRunning = false;
+const finishing = new Set<string>();
 
 /** The moves already said to wait for another account, so that is said once each. */
 const toldOtherAccount = new Set<string>();
 
+/** What each move was last said to wait for, so that is said once each. */
+const toldBusy = new Map<string, string>();
+
+function tellBusy(move: UnfinishedMove | CancelledMove, reason?: string) {
+	if (toldBusy.get(key(move)) === reason) return;
+	const { globalToasts, dismissGlobalToast, showGlobalToast } = useUiStore.getState();
+	const dedupeKey = `move-busy:${key(move)}`;
+	if (reason) {
+		toldBusy.set(key(move), reason);
+		showGlobalToast(appI18n.t("move.completeFailed"), reason, { tone: "info", durationMs: 0, dismissible: true, dedupeKey });
+	} else {
+		toldBusy.delete(key(move));
+		for (const toast of globalToasts) if (toast.dedupeKey === dedupeKey) dismissGlobalToast(toast.nonce);
+	}
+}
+
 /** Resets the loop's module state; tests only. */
 export function resetFinishLoopForTests() {
-	finishLoopRunning = false;
+	finishing.clear();
 	toldOtherAccount.clear();
+	toldBusy.clear();
 	cancelledMoves.clear();
 }
 

@@ -14,7 +14,7 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
-import { pushedText, reportCancel, unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
+import { cancelSettled, pushedText, reportCancel, unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
 import { MoveWarnings } from "./MoveWarnings";
 import { clientForSessionHost } from "../lib/host-clients";
 import { LOCAL_HOST } from "../lib/hosts";
@@ -647,6 +647,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 		// Keeps what a relaunch needs to finish this move: its id, a running
 		// export and the project an import ran in.
 		const keep = (change: { projectId?: string; exportMoveId?: string; newExportId?: string; importUnsettled?: boolean }) => {
+			if (cancelSettled(moveId)) return;
 			const next = { ...useUnsettledMoveHereStore.getState().moves[hereKey], moveId, ...change };
 			useUnsettledMoveHereStore.getState().set(hereKey, next.projectId || next.exportMoveId || next.newExportId ? next : undefined);
 		};
@@ -726,7 +727,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			// Orchestrator Cloud may still be running the export.
 			const unsettled = failure instanceof MoveError && (failure.step === "import" || failure.step === "export") && failure.followUp !== undefined;
 			if (!unsettled) {
-				useUnsettledMoveHereStore.getState().set(hereKey, undefined);
+				if (!cancelSettled(moveId)) useUnsettledMoveHereStore.getState().set(hereKey, undefined);
 				if (!(failure instanceof MoveError && failure.step === "import" && !failure.rolledBack)) newExport.current = undefined;
 			}
 			setExportRunning(false);

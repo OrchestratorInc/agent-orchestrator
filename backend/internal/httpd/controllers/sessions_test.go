@@ -459,6 +459,10 @@ func (f *fakeSessionService) ExitAgent(_ context.Context, id domain.SessionID) (
 	return sessionsvc.ExitAgentOutcome{Session: s}, nil
 }
 
+func (f *fakeSessionService) ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, _ string) (sessionsvc.ResumeAgentOutcome, error) {
+	return f.ResumeAgent(ctx, id)
+}
+
 func (f *fakeSessionService) ResumeAgent(_ context.Context, id domain.SessionID) (sessionsvc.ResumeAgentOutcome, error) {
 	s := f.sessions[id]
 	s.Activity.State = domain.ActivityIdle

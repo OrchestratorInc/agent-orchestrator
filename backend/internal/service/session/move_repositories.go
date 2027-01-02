@@ -357,7 +357,7 @@ func moveRepositoriesNote(m MoveManifest, folders []string) string {
 }
 
 // placeMovedRepositories checks every repository before it moves any branch.
-func (s *Service) placeMovedRepositories(ctx context.Context, project domain.ProjectRecord, moveID string, m MoveManifest, placed *[]placedBranch) (string, error) {
+func (s *Service) placeMovedRepositories(ctx context.Context, project domain.ProjectRecord, here *moveHere, m MoveManifest) (string, error) {
 	var repos []workspaceRepo
 	if project.Kind.WithDefault() == domain.ProjectKindWorkspace {
 		var err error
@@ -382,7 +382,7 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	if err := sessionmove.RefuseCheckedOut(ctx, project.Path, m.Branch); err != nil {
 		return "", s.moveAPIError(ctx, err)
 	}
-	run, hide := s.showMove(moveID, repositoryLabels(matched)...)
+	run, hide := s.showMove(here.moveID, repositoryLabels(matched)...)
 	defer hide()
 	failures, tips := make([]error, len(matched)), make([]string, len(matched))
 	inEachRepository(len(matched), func(i int) {
@@ -404,11 +404,9 @@ func (s *Service) placeMovedRepositories(ctx context.Context, project domain.Pro
 	}
 	folders := make([]string, 0, len(matched))
 	for i, repo := range matched {
-		was, err := sessionmove.PlaceBranch(ctx, repo.source, m.Branch, tips[i])
-		if err != nil {
+		if err := sessionmove.PlaceBranch(ctx, here.moveID, repo.source, m.Branch, tips[i], s.recordPlacement(ctx, here, repo.source, m.Branch, tips[i])); err != nil {
 			return "", s.moveRepositoryError(ctx, repo, err)
 		}
-		*placed = append(*placed, placedBranch{repo.source, m.Branch, tips[i], was})
 		folders = append(folders, fmt.Sprintf("%s (folder %s)", repo.label(), repo.directory))
 	}
 	return moveRepositoriesNote(m, folders), nil
@@ -478,8 +476,9 @@ func (s *Service) workspaceTargetRefusal(ctx context.Context, project domain.Pro
 	return nil
 }
 
-// eachMovedWorktree runs do in every worktree of a session; a failure is only logged.
-func (s *Service) eachMovedWorktree(ctx context.Context, rec domain.SessionRecord, do func(ctx context.Context, worktree string) error) {
+// eachMovedWorktree runs do in every worktree of a session, whichever fails,
+// and returns the first failure.
+func (s *Service) eachMovedWorktree(ctx context.Context, rec domain.SessionRecord, do func(ctx context.Context, worktree string) error) error {
 	paths := []string{}
 	if rec.Metadata.WorkspacePath != "" {
 		paths = append(paths, rec.Metadata.WorkspacePath)
@@ -494,10 +493,12 @@ func (s *Service) eachMovedWorktree(ctx context.Context, rec domain.SessionRecor
 		}
 	}
 	for _, path := range paths {
-		if err := do(ctx, path); err != nil {
-			s.moveLog().WarnContext(ctx, "move: settle the branch in the moved worktree", "session", rec.ID, "err", err)
+		if failed := do(ctx, path); failed != nil {
+			s.moveLog().WarnContext(ctx, "move: settle the branch in the moved worktree", "session", rec.ID, "err", failed)
+			err = cmp.Or(err, failed)
 		}
 	}
+	return err
 }
 
 func (s *Service) moveRepositoryError(ctx context.Context, repo workspaceRepo, err error) error {

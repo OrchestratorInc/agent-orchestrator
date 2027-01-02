@@ -7451,7 +7451,7 @@
 	"move.moving": "移動中…",
 	"move.open": "セッションを開く",
 	"move.done": "クラウドに移動しました",
-	"move.completeFailed": "セッションはクラウドで実行されています。このコンピュータではまだ移動済みとして記録されていません。Orchestrator が再試行を続けます。",
+	"move.completeFailed": "セッションはクラウドで実行されています。このコンピュータではまだアーカイブされていません。Orchestrator が再試行を続けます。",
 	"move.failedRolledBack": "セッションは変更されずにここで続きます。",
 	"move.failedPushedWip": "未コミットのファイルは、{{branch}} のコミット {{commit}} として GitHub にもあります。",
 	"move.failedPushedWipSeveral": "未コミットのファイルは、該当するリポジトリごとに {{branch}} のコミットとして GitHub にもあります。",

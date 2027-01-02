@@ -7682,7 +7682,7 @@
 	"move.moving": "Déplacement…",
 	"move.open": "Ouvrir la session",
 	"move.done": "Déplacée vers le cloud",
-	"move.completeFailed": "La session s'exécute dans le cloud. Cet ordinateur ne l'a pas encore marquée comme déplacée ; Orchestrator continue d'essayer.",
+	"move.completeFailed": "La session s'exécute dans le cloud. Cet ordinateur ne l'a pas encore archivée ; Orchestrator continue d'essayer.",
 	"move.failedRolledBack": "La session continue ici, inchangée.",
 	"move.failedPushedWip": "Les fichiers non commités sont aussi sur GitHub, dans le commit {{commit}} sur {{branch}}.",
 	"move.failedPushedWipSeveral": "Les fichiers non commités sont aussi sur GitHub, dans un commit sur {{branch}} pour chaque dépôt concerné.",

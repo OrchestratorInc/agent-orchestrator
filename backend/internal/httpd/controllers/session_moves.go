@@ -303,6 +303,9 @@ func (c *SessionMovesController) cancelHere(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// maxMoveIDLength is MoveCancelRequest's maxLength.
+const maxMoveIDLength = 64
+
 func (c *SessionMovesController) cancelWith(w http.ResponseWriter, r *http.Request, path string, cancel func(moveID string) error) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", path)
@@ -311,6 +314,10 @@ func (c *SessionMovesController) cancelWith(w http.ResponseWriter, r *http.Reque
 	var in MoveCancelRequest
 	if err := decodeJSON(r, &in); err != nil {
 		writeInvalidJSON(w, r)
+		return
+	}
+	if len(in.MoveID) > maxMoveIDLength {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MOVE_ID_INVALID", "moveId is at most 64 characters", nil)
 		return
 	}
 	if err := cancel(in.MoveID); err != nil {

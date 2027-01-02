@@ -14,7 +14,7 @@ import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, us
 import { apiErrorCode, apiErrorDetails } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
-import { unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
+import { cancelSettled, unsettledMoveKey, useUnfinishedMoveStore, useUnsettledMoveStore, wasCancelled, withdrawCancelReport } from "../lib/move-finish";
 import { agentLabel } from "../lib/agent-options";
 import { gitRefusalText, ofRepository } from "../lib/cloud-move-state";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, isCloudHarnessConnected } from "../lib/cloud-agents";
@@ -405,7 +405,7 @@ export function useSessionMove(session: WorkspaceSession) {
 			).catch((failure: unknown) => {
 				// Kept only while Cloud may hold a session of this move; otherwise a
 				// later move starts afresh, from the session as it is then.
-				useUnsettledMoveStore.getState().set(
+				if (!cancelSettled(moveId)) useUnsettledMoveStore.getState().set(
 					attemptKey,
 					cloudRequest.createUnsettled && cloudRequest.current
 						? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, artifacts: cloudRequest.artifacts, agentWasRunning: cloudRequest.agentWasRunning, projectId: createdProject.current, accountId: userId }

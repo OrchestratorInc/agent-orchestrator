@@ -367,12 +367,9 @@ func lastField(record string, n int) string {
 // stat cache (only changed files are re-read) and the skip-worktree bits, so a
 // sparse checkout's absent files are not captured as deletions.
 func copyIndex(ctx context.Context, wt string) (string, func(), error) {
-	indexPath, err := gitLine(ctx, wt, "rev-parse", "--git-path", "index")
+	indexPath, err := indexFile(ctx, wt)
 	if err != nil {
 		return "", nil, err
-	}
-	if !filepath.IsAbs(indexPath) {
-		indexPath = filepath.Join(wt, indexPath)
 	}
 	tmp, err := os.CreateTemp("", "ao-move-index-*")
 	if err != nil {
@@ -380,20 +377,42 @@ func copyIndex(ctx context.Context, wt string) (string, func(), error) {
 	}
 	indexCopy := tmp.Name()
 	cleanup := func() { _ = os.Remove(indexCopy) }
-	data, err := os.ReadFile(indexPath)
-	if err == nil {
-		_, err = tmp.Write(data)
-	} else if errors.Is(err, os.ErrNotExist) {
+	err = copyIndexTo(tmp, indexPath)
+	if errors.Is(err, os.ErrNotExist) {
 		err = os.Remove(indexCopy) // git creates a missing index
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
 	}
 	if err != nil {
 		cleanup()
 		return "", nil, err
 	}
 	return indexCopy, cleanup, nil
+}
+
+func indexFile(ctx context.Context, wt string) (string, error) {
+	index, err := gitLine(ctx, wt, "rev-parse", "--git-path", "index")
+	if err == nil && !filepath.IsAbs(index) {
+		index = filepath.Join(wt, index)
+	}
+	return index, err
+}
+
+// copyIndexTo writes the index at from to file, which it closes, and keeps its
+// time: git rereads only the files changed since then.
+func copyIndexTo(file *os.File, from string) error {
+	info, err := os.Stat(from)
+	if err == nil {
+		var data []byte
+		if data, err = os.ReadFile(from); err == nil {
+			_, err = file.Write(data)
+		}
+	}
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Chtimes(file.Name(), info.ModTime(), info.ModTime())
 }
 
 // resetPaths puts excluded paths back to base in the temp index, which also

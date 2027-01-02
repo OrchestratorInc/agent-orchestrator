@@ -2,6 +2,7 @@ import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useRef, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useUnfinishedMoveStore, type CancelledMove } from "../../../lib/move-finish";
 import { MoveError, type MoveResult } from "../../../lib/move-session";
 import type { WorkspaceSession } from "../../../types/workspace";
 
@@ -14,6 +15,8 @@ type Script = {
 	unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean;
 	/** Moves until it is cancelled ("cancelled"), or finishes although a cancel came ("too-late"). */
 	cancel?: "cancelled" | "too-late" | "unsupported";
+	pending?: boolean;
+	then?: string;
 };
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
@@ -25,6 +28,7 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 		const [result, setResult] = useState<MoveResult>();
 		const [error, setError] = useState<Error>();
 		const [moving, setMoving] = useState(false);
+		const [ended, setEnded] = useState(false);
 		const created = useRef<string>(undefined);
 		const ending = useRef<() => void>(undefined);
 		return {
@@ -33,12 +37,14 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 			cancel: async () => {
 				ending.current?.();
 				const move = { kind: "cancel", sessionId: session.id, moveId: "m", orgId: "org", title: session.title, agentWasRunning: true };
-				return script.cancel === "cancelled" ? { move, outcome: { agentStopped: false } } : undefined;
+				setEnded(true);
+				if (script.pending) useUnfinishedMoveStore.setState({ moves: [move as CancelledMove] });
+				return script.cancel === "cancelled" ? { move, outcome: script.pending ? "retry" : { agentStopped: false } } : undefined;
 			},
 			loading: false,
-			unavailable: script.unavailable,
+			unavailable: script.unavailable ?? (ended ? script.then : undefined),
 			access: script.access,
-			target: script.unavailable ? undefined : { orgId: "org", projectId: "cp", harness: "claude-code" },
+			target: script.unavailable ?? (ended ? script.then : undefined) ? undefined : { orgId: "org", projectId: "cp", harness: "claude-code" },
 			changes: Array.from({ length: script.changes ?? 0 }, (_, i) => ({ path: `f${i}`, status: "modified", untracked: script.untracked })),
 			withheld: Array.from({ length: script.withheld ?? 0 }, (_, i) => `.env${i}`),
 			branch: `branch-${session.id}`,
@@ -146,6 +152,26 @@ describe("moving several sessions", () => {
 		expect(["w1", "w2", "w3"].map(status)).toEqual(["moved", "ready", "ready"]);
 		await userEvent.click(screen.getByRole("button", { name: "Close" }));
 		expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument();
+	});
+
+	it("says a session is being put back only until it is", async () => {
+		scripts.set("w1", { outcome: "moved", cancel: "cancelled", pending: true });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(await screen.findByText(/^Cancelling… · /)).toBeInTheDocument();
+		act(() => useUnfinishedMoveStore.setState({ moves: [] }));
+		expect(screen.queryByText(/^Cancelling… · /)).not.toBeInTheDocument();
+	});
+
+	it("says a move was cancelled also when its session cannot move again", async () => {
+		scripts.set("w1", { outcome: "moved", cancel: "cancelled", then: "Its branch has no commits." });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(await screen.findByText(/^Move cancelled · .* as it was\. · Its branch has no commits\.$/)).toBeInTheDocument();
 	});
 
 	it("lets a move too late to cancel finish, then stops", async () => {
@@ -279,7 +305,7 @@ describe("after the moves", () => {
 		open(["w1", "w3"]);
 		const user = userEvent.setup();
 		await user.click(await screen.findByTestId("move-sessions-submit"));
-		expect(await screen.findByText(/This computer has not marked it as moved yet/)).toBeTruthy();
+		expect(await screen.findByText(/This computer has not archived it yet/)).toBeTruthy();
 		expect(screen.getByTestId("move-sessions-dialog")).toBeTruthy();
 		expect(useUiStore.getState().globalToast).toBeFalsy();
 	});

@@ -30,6 +30,67 @@ func (q *Queries) DeleteMoveCloneFolder(ctx context.Context, path string) error 
 	return err
 }
 
+const deleteMovePlacement = `-- name: DeleteMovePlacement :exec
+DELETE FROM move_placements WHERE move_id = ? AND repo = ? AND branch = ?
+`
+
+type DeleteMovePlacementParams struct {
+	MoveID string
+	Repo   string
+	Branch string
+}
+
+func (q *Queries) DeleteMovePlacement(ctx context.Context, arg DeleteMovePlacementParams) error {
+	_, err := q.db.ExecContext(ctx, deleteMovePlacement, arg.MoveID, arg.Repo, arg.Branch)
+	return err
+}
+
+const deleteMovePlacements = `-- name: DeleteMovePlacements :many
+DELETE FROM move_placements WHERE EXISTS (
+    SELECT 1 FROM move_placements AS own
+    WHERE own.move_id = ? AND own.repo = move_placements.repo AND own.branch = move_placements.branch
+      AND own.placed_order >= move_placements.placed_order
+) RETURNING move_id, repo, branch, tip, was
+`
+
+type DeleteMovePlacementsRow struct {
+	MoveID string
+	Repo   string
+	Branch string
+	Tip    string
+	Was    string
+}
+
+// Also what other moves recorded before this one took their branches.
+func (q *Queries) DeleteMovePlacements(ctx context.Context, moveID string) ([]DeleteMovePlacementsRow, error) {
+	rows, err := q.db.QueryContext(ctx, deleteMovePlacements, moveID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteMovePlacementsRow{}
+	for rows.Next() {
+		var i DeleteMovePlacementsRow
+		if err := rows.Scan(
+			&i.MoveID,
+			&i.Repo,
+			&i.Branch,
+			&i.Tip,
+			&i.Was,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const endCancelledSessionMove = `-- name: EndCancelledSessionMove :execrows
 UPDATE sessions SET
     move_started = CASE WHEN move_started = ?1 THEN '' ELSE move_started END,
@@ -116,4 +177,94 @@ func (q *Queries) ListMoveCloneFolders(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const listMovePlacements = `-- name: ListMovePlacements :many
+SELECT move_id, repo, branch, tip, was FROM move_placements WHERE move_id = ? ORDER BY repo, branch
+`
+
+type ListMovePlacementsRow struct {
+	MoveID string
+	Repo   string
+	Branch string
+	Tip    string
+	Was    string
+}
+
+func (q *Queries) ListMovePlacements(ctx context.Context, moveID string) ([]ListMovePlacementsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listMovePlacements, moveID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMovePlacementsRow{}
+	for rows.Next() {
+		var i ListMovePlacementsRow
+		if err := rows.Scan(
+			&i.MoveID,
+			&i.Repo,
+			&i.Branch,
+			&i.Tip,
+			&i.Was,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const movePlacementsPast = `-- name: MovePlacementsPast :exec
+UPDATE move_placements SET was = ?1
+WHERE repo = ?2 AND branch = ?3 AND was = ?4
+`
+
+type MovePlacementsPastParams struct {
+	Was    string
+	Repo   string
+	Branch string
+	Tip    string
+}
+
+// A move that found the branch where another placed it puts it back to where that one found it.
+func (q *Queries) MovePlacementsPast(ctx context.Context, arg MovePlacementsPastParams) error {
+	_, err := q.db.ExecContext(ctx, movePlacementsPast,
+		arg.Was,
+		arg.Repo,
+		arg.Branch,
+		arg.Tip,
+	)
+	return err
+}
+
+const upsertMovePlacement = `-- name: UpsertMovePlacement :exec
+INSERT INTO move_placements (move_id, repo, branch, tip, was, placed_order)
+VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(placed_order), 0) + 1 FROM move_placements))
+ON CONFLICT (move_id, repo, branch) DO UPDATE SET tip = excluded.tip, was = excluded.was, placed_order = excluded.placed_order
+WHERE excluded.was <> excluded.tip
+`
+
+type UpsertMovePlacementParams struct {
+	MoveID string
+	Repo   string
+	Branch string
+	Tip    string
+	Was    string
+}
+
+func (q *Queries) UpsertMovePlacement(ctx context.Context, arg UpsertMovePlacementParams) error {
+	_, err := q.db.ExecContext(ctx, upsertMovePlacement,
+		arg.MoveID,
+		arg.Repo,
+		arg.Branch,
+		arg.Tip,
+		arg.Was,
+	)
+	return err
 }

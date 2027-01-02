@@ -933,10 +933,17 @@ func (s *Store) SetSessionMoveConversationPlaced(ctx context.Context, id domain.
 
 // SetSessionMoveStarted records, or with an empty moveID clears, a move to AO
 // Cloud in progress. It returns ok=false when the session id does not exist,
-// or the move was cancelled.
+// the move was cancelled, or a transfer to another computer has reserved the session.
 func (s *Store) SetSessionMoveStarted(ctx context.Context, id domain.SessionID, moveID string, updatedAt time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if moveID != "" {
+		if _, err := s.qw.GetSessionTransfer(ctx, string(id)); err == nil {
+			return false, nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+	}
 	rows, err := s.qw.SetSessionMoveStarted(ctx, gen.SetSessionMoveStartedParams{MoveStarted: moveID, UpdatedAt: updatedAt, ID: id})
 	if err != nil {
 		return false, errors.Errorf("set session move started %s: %w", id, err)

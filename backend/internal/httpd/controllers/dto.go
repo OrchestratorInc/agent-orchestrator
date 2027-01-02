@@ -1669,6 +1669,11 @@ type ExitAgentResponse struct {
 	Session   SessionView      `json:"session"`
 }
 
+// ResumeAgentQuery is the query of POST /api/v1/sessions/{sessionId}/resume-agent.
+type ResumeAgentQuery struct {
+	CancelledMoveID string `query:"cancelledMoveId,omitempty" maxLength:"64" description:"Resume for the move with this id, which was cancelled. Refused with SESSION_MOVING while another move of the session is in progress, which needs the agent stopped."`
+}
+
 // ResumeAgentResponse is the body of POST /api/v1/sessions/{sessionId}/resume-agent.
 type ResumeAgentResponse struct {
 	OK         bool                       `json:"ok"`

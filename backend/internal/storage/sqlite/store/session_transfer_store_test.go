@@ -41,6 +41,9 @@ func TestSessionTransferPendingCommitAndCancel(t *testing.T) {
 	if m, ok := moved(); !ok || !m.Pending() || m.TransferID != "tr-second0" || listed() {
 		t.Fatalf("pending = %+v %v, listed %v; want the second pending move, not listed as moved", m, ok, listed())
 	}
+	if started, err := s.SetSessionMoveStarted(ctx, rec.ID, "cloud-move", now); err != nil || started {
+		t.Fatalf("Cloud export during pending transfer = %v, %v", started, err)
+	}
 
 	cancel := func(transferID string, want bool) {
 		t.Helper()

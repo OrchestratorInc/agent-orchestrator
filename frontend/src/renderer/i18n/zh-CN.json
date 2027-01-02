@@ -7433,7 +7433,7 @@
 	"move.moving": "正在移动…",
 	"move.open": "打开会话",
 	"move.done": "已移动到云端",
-	"move.completeFailed": "会话已在云端运行。此电脑尚未将其标记为已移动，Orchestrator 会继续重试。",
+	"move.completeFailed": "会话已在云端运行。此电脑尚未将其归档，Orchestrator 会继续重试。",
 	"move.failedRolledBack": "会话在这里继续，未作更改。",
 	"move.failedPushedWip": "未提交的文件也在 GitHub 上，即 {{branch}} 上的提交 {{commit}}。",
 	"move.failedPushedWipSeveral": "未提交的文件也在 GitHub 上，在每个相关仓库的 {{branch}} 上各有一个提交。",

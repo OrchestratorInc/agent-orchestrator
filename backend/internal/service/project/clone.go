@@ -531,12 +531,17 @@ func (m *Service) prepareClone(ctx context.Context, in CloneInput, options clone
 		if err := m.store.AddMoveCloneFolder(ctx, temporaryPath, time.Now()); err != nil {
 			m.logger.Warn("project: record a move's clone folder", "path", temporaryPath, "error", err)
 		}
-		defer func() { _ = m.store.RemoveMoveCloneFolder(context.WithoutCancel(ctx), temporaryPath) }()
 	}
 	cleanupPath := temporaryPath
 	defer func() {
 		if cleanupPath != "" {
-			_ = os.RemoveAll(cleanupPath)
+			if err := os.RemoveAll(cleanupPath); err != nil {
+				m.logger.Warn("project: remove an unfinished clone", "path", cleanupPath, "error", err)
+				return
+			}
+		}
+		if options.forMove {
+			_ = m.store.RemoveMoveCloneFolder(context.WithoutCancel(ctx), temporaryPath)
 		}
 	}()
 

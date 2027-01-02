@@ -55,7 +55,14 @@ func TestCaptureWithholdsSecretEnvFiles(t *testing.T) {
 			t.Fatalf("changes list %s", ch.Path)
 		}
 	}
-	pushAndSettle(t, f.src, c)
+	if err := PushBranch(t.Context(), f.src, c, GitHubFileLimit); err != nil {
+		t.Fatal(err)
+	}
+	// Staged, it is in neither commit, so settling would leave the folder as it is.
+	g(t, f.src, "reset", "-q", "--", "svc/.env.test")
+	if err := SettlePushed(t.Context(), f.src); err != nil {
+		t.Fatal(err)
+	}
 	for _, repo := range []string{f.src, f.origin} {
 		tip := g(t, repo, "rev-parse", "refs/heads/feat/x")
 		if tip != c.Commit || g(t, repo, "rev-parse", tip+"^") != base {
@@ -97,7 +104,7 @@ func TestCaptureWithholdsSecretEnvFiles(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(f.src, ".env")); err != nil || !strings.Contains(string(data), secret) {
 		t.Fatalf(".env after release = %q, %v", data, err)
 	}
-	if _, err := PlaceBranch(t.Context(), f.src, "feat/x", c.Commit); err != nil {
+	if err := PlaceBranch(t.Context(), "m-1", f.src, "feat/x", c.Commit, noRecord); err != nil {
 		t.Fatalf("PlaceBranch after release: %v", err)
 	}
 }

@@ -144,9 +144,14 @@ func (m *timeoutProbeSessionMover) MoveTargets(ctx context.Context, _ []string, 
 	return nil, nil
 }
 
-// move/targets fetches origin for every project with the repository, which
-// can take minutes on a large repository.
-func TestMoveTargetsRouteUsesExtendedTimeout(t *testing.T) {
+func (m *timeoutProbeSessionMover) CompleteMove(ctx context.Context, id domain.SessionID, _ sessionsvc.MoveCompleteInput) (domain.Session, error) {
+	m.budget <- remainingRequestBudget(ctx)
+	return domain.Session{SessionRecord: domain.SessionRecord{ID: id}}, nil
+}
+
+// Both ask origin, which can take minutes on a large repository: move/targets
+// for every project with it, move/complete for every worktree of the session.
+func TestMoveRoutesThatAskOriginUseExtendedTimeout(t *testing.T) {
 	mover := &timeoutProbeSessionMover{budget: make(chan time.Duration, 1)}
 	router := NewRouterWithControl(
 		config.Config{RequestTimeout: 250 * time.Millisecond},
@@ -155,13 +160,18 @@ func TestMoveTargetsRouteUsesExtendedTimeout(t *testing.T) {
 		APIDeps{SessionMoves: mover},
 		ControlDeps{},
 	)
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/move/targets?repoKey=github.com/acme/app&branch=feat/x", nil))
-	if response.Code != http.StatusOK {
-		t.Fatalf("GET move/targets status = %d, want 200; body=%s", response.Code, response.Body.String())
-	}
-	if budget := <-mover.budget; budget < 29*time.Minute || budget > 30*time.Minute {
-		t.Fatalf("move/targets budget = %s, want about 30 minutes", budget)
+	for _, request := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/api/v1/sessions/move/targets?repoKey=github.com/acme/app&branch=feat/x", nil),
+		httptest.NewRequest(http.MethodPost, "/api/v1/sessions/ao-1/move/complete", strings.NewReader(`{"moveId":"m-1","orgId":"o-1","sessionId":"s-1"}`)),
+	} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200; body=%s", request.URL.Path, response.Code, response.Body.String())
+		}
+		if budget := <-mover.budget; budget < 29*time.Minute || budget > 30*time.Minute {
+			t.Fatalf("%s budget = %s, want about 30 minutes", request.URL.Path, budget)
+		}
 	}
 }
 

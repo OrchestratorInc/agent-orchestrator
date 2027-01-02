@@ -7682,7 +7682,7 @@
 	"move.moving": "Movendo…",
 	"move.open": "Abrir sessão",
 	"move.done": "Movida para a nuvem",
-	"move.completeFailed": "A sessão roda na nuvem. Este computador ainda não a marcou como movida; o Orchestrator continua tentando.",
+	"move.completeFailed": "A sessão roda na nuvem. Este computador ainda não a arquivou; o Orchestrator continua tentando.",
 	"move.failedRolledBack": "A sessão continua aqui, sem alterações.",
 	"move.failedPushedWip": "Os arquivos sem commit também estão no GitHub, como o commit {{commit}} em {{branch}}.",
 	"move.failedPushedWipSeveral": "Os arquivos sem commit também estão no GitHub, como um commit em {{branch}} em cada repositório que os tinha.",

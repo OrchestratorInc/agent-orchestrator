@@ -109,6 +109,7 @@ type commander interface {
 	RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error)
 	RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionmanager.RestoreSettings) (sessionmanager.RestoreResult, error)
 	ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
+	ResumeAgentAfterMove(ctx context.Context, id domain.SessionID, moveID string) (sessionmanager.RestoreResult, error)
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
 	RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error)
 	RetireForReplacement(ctx context.Context, id domain.SessionID) error
@@ -1592,9 +1593,15 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 // session or recreating its workspace. It is the user's resume: an
 // orchestrator coming back this way tells the user what it does.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
+	return s.resumeAgentGreeting(ctx, id, s.manager.ResumeAgentWithMode)
+}
+
+type agentResume func(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
+
+func (s *Service) resumeAgentGreeting(ctx context.Context, id domain.SessionID, resume agentResume) (ResumeAgentOutcome, error) {
 	s.countUserResume(id, 1)
 	defer s.countUserResume(id, -1)
-	out, err := s.ResumeAgentQuietly(ctx, id)
+	out, err := s.resumeAgent(ctx, id, resume)
 	if err == nil {
 		s.greetReturningOrchestrator(ctx, out.Session)
 	}
@@ -1604,7 +1611,11 @@ func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeA
 // ResumeAgentQuietly is ResumeAgent for Orchestrator's own resumes, such as
 // after a host move or to deliver a notice, which add no turn of their own.
 func (s *Service) ResumeAgentQuietly(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
-	res, err := s.manager.ResumeAgentWithMode(ctx, id)
+	return s.resumeAgent(ctx, id, s.manager.ResumeAgentWithMode)
+}
+
+func (s *Service) resumeAgent(ctx context.Context, id domain.SessionID, resume agentResume) (ResumeAgentOutcome, error) {
+	res, err := resume(ctx, id)
 	if err != nil {
 		// Known conditions (open elsewhere, resume in progress, terminated) keep
 		// their codes; any other failure of a pending import is logged in full
@@ -2738,6 +2749,8 @@ func mapSessionError(err error) error {
 			"Orchestrator cannot link this account's folder to this computer's history.", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMoved):
 		return apierr.Conflict("SESSION_MOVED", "This session moved to the cloud. Open it there.", nil)
+	case errors.Is(err, sessionmanager.ErrSessionMoving):
+		return errSessionMoving
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):

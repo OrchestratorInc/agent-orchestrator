@@ -267,6 +267,16 @@ describe("moveSession", () => {
 		expect(source.calls).not.toContain("POST /api/v1/sessions/{sessionId}/resume-agent");
 	});
 
+	it("leaves a Cloud move alone when the source refuses to prepare", async () => {
+		const { input, target } = hosts();
+		const source = fakeClient({
+			"POST /api/v1/sessions/{sessionId}/transfer/prepare": () => ({ error: { code: "SESSION_MOVING", message: "Moving to Cloud" } }),
+		});
+		await expect(moveSession({ ...input, source: { ...input.source, client: source.client } })).rejects.toMatchObject({ code: "SESSION_MOVING", resumedSource: false });
+		expect(source.calls).toEqual(["POST /api/v1/sessions/{sessionId}/transfer/prepare"]);
+		expect(target.calls).toEqual(["POST /api/v1/sessions/transfer/receive"]);
+	});
+
 	it("cancels a pending move when the source could not clear its reservation", async () => {
 		const { input, target } = hosts();
 		const source = fakeClient({

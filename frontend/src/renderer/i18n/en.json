@@ -7515,7 +7515,7 @@
 	"move.moving": "Moving…",
 	"move.open": "Open session",
 	"move.done": "Moved to cloud",
-	"move.completeFailed": "The session runs in the cloud. This computer has not marked it as moved yet; Orchestrator keeps trying.",
+	"move.completeFailed": "The session runs in the cloud. This computer has not archived it yet; Orchestrator keeps trying.",
 	"move.failedRolledBack": "The session continues here, unchanged.",
 	"move.failedPushedWip": "The uncommitted files are also on GitHub, as commit {{commit}} on {{branch}}.",
 	"move.failedPushedWipSeveral": "The uncommitted files are also on GitHub, as a commit on {{branch}} in each repository that had any.",
