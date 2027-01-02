@@ -29,7 +29,26 @@ To delete several at once, choose **Select**, pick the artifacts, then **Delete*
 
 Open an artifact to see it in the viewer. HTML pages render on their own isolated origin, and links you click open in the session's Browser tab. Markdown, text, images, video, and PDF files open in the viewer with zoom and find.
 
-To change wording on your own HTML page, choose **Edit text on the page** in the viewer's header, then click any text and type. Press Enter or click elsewhere to save, or Escape to cancel. In text that keeps its line breaks, such as code, Enter starts a new line and Ctrl+Enter (Cmd+Enter on macOS) saves. Ctrl+Z (Cmd+Z on macOS) undoes the last saved edit. Text that a script on the page writes can't be changed this way, and this works for sessions on this machine only.
+**Open in session** jumps to the session that made it. The artifact's menu offers **Publish**, **Show in** your file manager, **Open in browser**, **Copy contents** (or **Copy as Markdown**), **Download**, and **Delete artifact**. For your own Markdown and HTML files it also offers **Add to GitHub issue**.
+
+### Ask the agent to change a page
+
+If you don't see **Edit text on the page**, use **Comments** to request a change without publishing the file. If you're commenting on the published version, people with access to the link can see your comment.
+
+1. Open the registered HTML artifact in its active session. In the viewer's header, click the speech bubble labeled **Comment on part of this file**. Select the words or click the heading you want to change.
+2. Say what to replace and what to leave alone. For example, “In the main heading, change ‘Q2 report’ to ‘Q3 report’. Keep the chart and figures unchanged. Update this file in place. Don't publish or republish it.”
+3. In the comment box, choose **Send to the agent** to send just this request. Enter alone saves the comment without sending it to the agent.
+4. When the agent finishes, reopen the same file locally. Check that the heading reads “Q3 report” and the chart and figures still match the original before you publish or republish.
+
+### Edit text directly
+
+If the viewer's header shows **Edit text on the page**, choose it, click the text and type. This works only on your own HTML pages in sessions on this machine. If a script generates the text, ask the agent to change the script instead.
+
+Press Enter or click elsewhere to save, or Escape to cancel. In text that keeps its line breaks, such as code, Enter starts a new line and Ctrl+Enter (Cmd+Enter on macOS) saves. Ctrl+Z (Cmd+Z on macOS) undoes the last saved edit.
+
+### Restore an earlier version
+
+Orchestrator records versions when you or the agent update a registered file. From the file's menu, open **Version history** and choose an earlier version to preview it. **Back to current** leaves the file unchanged. Choose **Restore this version** to restore the entire file as a new version. Renaming a registered file keeps its history and share link.
 
 ### Docs (preview)
 
@@ -43,18 +62,15 @@ With Developer mode on, **More Artifacts** in Settings > General makes decks edi
 
 **More Artifacts** also makes spreadsheets editable. Ask an agent in a new session for a spreadsheet, and it writes one `.sheet.html` file. The viewer shows it as a grid: type a value or a formula such as `=SUM(B2:B9)`, drag the corner of a selection to fill, and copy and paste cells, also to and from other spreadsheet apps. Right-click to insert or delete rows and columns, and use the tabs at the bottom to add, rename or delete sheets. Each change is saved as you make it, and Ctrl+Z (Cmd+Z on macOS) undoes the last one. If the agent changes the file at the same time, both changes are kept unless they are to the same cells. Sheets from cloud sessions and other machines show as an ordinary page.
 
-**Open in session** jumps to the session that made it. The artifact's menu offers **Publish**, **Show in** your file manager, **Open in browser**, **Copy contents** (or **Copy as Markdown**), **Download**, and **Delete artifact**. For your own Markdown and HTML files it also offers **Add to GitHub issue**. **Comments** lets you comment on part of a file and **Send to agent** delivers the thread to the agent that made it.
-
-Orchestrator records a new version each time you or the agent edits or overwrites a registered file. Open **Version history** to view an earlier version, then choose **Restore this version** to bring it back. Renaming a registered file keeps its history and share link.
-
 ## Publish a link
 
 Publishing needs you to be signed in to Orchestrator, and only the person who started the session can publish its files.
 
-1. Open the artifact's menu and choose **Publish**.
-2. The new link starts as **Only you**. Under general access, choose **Only people invited** and add people by email, or **Anyone with the link** to let anyone view it without signing in.
-3. After the file changes, choose **Republish** to update the link.
-4. Choose **Unpublish** to stop the link from working for everyone. Publishing again makes a new link.
+1. For a file on this machine, choose **Publish**. If **General access** is missing, publishing lets anyone with the link view the file without signing in. **If you need restricted access, close the dialog to cancel.**
+2. If **General access** appears, keep **Only you** for a private link, choose **Only people invited** and add people by email, or choose **Anyone with the link** for public access without sign-in.
+3. If **Keep comment threads** appears, turn it off to leave the listed open threads on this computer. Otherwise, people with access to the page can read them. Choose **Publish** to confirm.
+4. Local edits and restores leave the link showing the last published copy. Review the file and its open comments before choosing **Republish**. This updates the same link immediately and can include comments waiting for that version.
+5. Choose **Unpublish** to stop the link from working for everyone. Publishing again makes a new link.
 
 A published HTML page takes the images and other files it uses from its own folder; the share popover lists any it left out. Free plans limit how many links can be active at once. See [Cloud sessions: artifacts](/guides/cloud#artifacts) for what a shared page can include.
 
