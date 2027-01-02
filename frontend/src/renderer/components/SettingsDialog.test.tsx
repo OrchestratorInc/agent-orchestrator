@@ -106,8 +106,18 @@ vi.mock("./ShareSessionDialog", () => ({
 	),
 }));
 
+vi.mock("./ProjectEnvironmentSettings", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./ProjectEnvironmentSettings")>();
+	return {
+		...actual,
+		ProjectEnvironmentSettings: (props: Parameters<typeof actual.ProjectEnvironmentSettings>[0]) => props.hostId
+			? <div data-host={props.hostId} data-testid="project-environment-settings">{props.projectId}</div>
+			: <actual.ProjectEnvironmentSettings {...props} />,
+	};
+});
+
 vi.mock("./ProjectScriptsSettings", () => ({
-	ProjectScriptsSettings: ({ projectId }: { projectId: string }) => <div data-testid="project-scripts-settings">{projectId}</div>,
+	ProjectScriptsSettings: ({ projectId, hostId }: { projectId: string; hostId?: string }) => <div data-host={hostId} data-testid="project-scripts-settings">{projectId}</div>,
 	CloudProjectScriptsSettings: ({ projectId, cloudOrgId }: { projectId: string; cloudOrgId: string }) => <div data-testid="cloud-project-scripts-settings">{cloudOrgId}/{projectId}</div>,
 }));
 
@@ -492,15 +502,17 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("button", { name: "Start pending save" })).toBeInTheDocument();
 	});
 
-	it("offers Instructions but no environment or workspace scripts for a remote project", async () => {
+	it("offers instructions, scripts and environment for a remote project on its host", async () => {
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
 
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Scripts" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Instructions" }));
 		expect(screen.getByTestId("project-instructions-settings")).toHaveAttribute("data-host", "box-a");
+		await userEvent.click(screen.getByRole("button", { name: "Scripts" }));
+		expect(await screen.findByTestId("project-scripts-settings")).toHaveAttribute("data-host", "box-a");
+		await userEvent.click(screen.getByRole("button", { name: "Environment" }));
+		expect(await screen.findByTestId("project-environment-settings")).toHaveAttribute("data-host", "box-a");
 	});
 
 	it("opens the requested global settings page", async () => {

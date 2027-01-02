@@ -214,9 +214,8 @@ function useSettingsLayer(
 		{ id: "general", label: t("settings.project.general"), icon: MonitorCog },
 		{ id: "agents", label: t("settings.project.agents"), icon: Bot },
 	];
-	// Scripts and environment are project settings on local and Cloud projects
-	// alike (a Cloud session's worker runs and gets them); remote hosts expose
-	// neither.
+	// Scripts and environment are project settings on local, remote-host and
+	// Cloud projects alike; each host's daemon stores and runs its own.
 	// A Cloud project's repositories, where its agent starts, and the
 	// instructions added to its agents' prompts live on the control plane.
 	if (isCloudProjectSettings) {
@@ -236,8 +235,8 @@ function useSettingsLayer(
 	}
 	// Orchestrator V2 moves pull request settings off General onto their own page.
 	if (asOrchestrator) projectSections.push({ id: "pullRequests", label: t("settings.project.pullRequests"), icon: GitPullRequest });
-	if (!remoteHostId) projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
-	if (!remoteHostId) projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
+	projectSections.push({ id: "scripts", label: t("settings.project.scripts"), icon: Wrench });
+	projectSections.push({ id: "environment", label: t("settings.project.environment"), icon: KeyRound });
 	if (projectSecrets) projectSections.push({ id: "secrets", label: t("settings.secrets.title"), icon: Lock });
 	if (projectSlack) projectSections.push({ id: "slack", label: t("settings.slack.title"), icon: Slack });
 	// Sharing the whole project, as a session's Share does: only the project's
@@ -509,10 +508,10 @@ function useSettingsLayer(
 					? <CloudProjectInstructionsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
 					: <ProjectInstructionsSettings projectId={displaySettings.projectId} hostId={remoteHostId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
-			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "scripts") {
+			if (displaySettings?.scope === "project" && activeProjectSection === "scripts") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectScriptsSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectScriptsSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
+					: <ProjectScriptsSettings projectId={displaySettings.projectId} hostId={remoteHostId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project" && projectSecrets && cloudOrgId !== undefined && activeProjectSection === "secrets") {
 				return <SecretsSection orgId={cloudOrgId} scope={{ projectId: displaySettings.projectId }} titleHidden />;
@@ -522,10 +521,10 @@ function useSettingsLayer(
 					? <SlackSection orgId={cloudOrgId} orchestrator={{ name: cloudSettingsProject?.identity?.name ?? cloudSettingsProject?.displayName ?? "", place: { projectId: displaySettings.projectId } }} />
 					: <ComputerSlackSection orgId={offering.org?.id ?? ""} projectId={displaySettings.projectId} hostId={remoteHostId} />;
 			}
-			if (displaySettings?.scope === "project" && !remoteHostId && activeProjectSection === "environment") {
+			if (displaySettings?.scope === "project" && activeProjectSection === "environment") {
 				return isCloudProjectSettings && cloudOrgId !== undefined
 					? <CloudProjectEnvironmentSettings projectId={displaySettings.projectId} cloudOrgId={cloudOrgId} onSaveState={setProjectSaveState} />
-					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
+					: <ProjectEnvironmentSettings projectId={displaySettings.projectId} hostId={remoteHostId} onSaveState={setProjectSaveState} asOrchestrator={asOrchestrator} />;
 			}
 			if (displaySettings?.scope === "project") {
 				const formSection: ProjectFormSection = activeProjectSection === "agents" || activeProjectSection === "sandbox" || activeProjectSection === "pullRequests" ? activeProjectSection : "general";
