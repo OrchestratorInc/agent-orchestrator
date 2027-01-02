@@ -29,6 +29,7 @@ import (
 	activityobserver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/activity"
 	artifactsobserver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/artifacts"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/reaper"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/playbackcopy"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	reviewcore "github.com/OrchestratorInc/agent-orchestrator/backend/internal/review"
 	chatsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/chat"
@@ -485,6 +486,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		SignalCapable:        activitydispatch.FullySupportsHarness,
 		OutputTypeReconciler: lcm,
 		ArtifactDeleter:      artifactVersions,
+		PlaybackCopies:       playbackcopy.New(ctx, cfg.DataDir, log),
 		ShareLinks:           sessionartifacts.NewShareLinks(cfg.DataDir, cfg.CloudControlPlaneURL),
 	}
 	// Guard the typed nil some tests pass, so reads list files by path instead.

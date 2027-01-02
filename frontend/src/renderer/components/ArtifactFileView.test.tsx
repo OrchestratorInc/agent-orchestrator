@@ -234,7 +234,10 @@ describe("ArtifactFileView", () => {
 	it("shows a retry action when media fails to load or decode", async () => {
 		fetchMock.mockResolvedValue(new Response(null));
 		renderWithQuery(<ArtifactFileView artifactName="clip.mp4" path="clip.mp4" rawUrl={RAW_URL} sessionId="sess-1" />);
-		fireEvent.error(await screen.findByLabelText("clip.mp4"));
+		const video = await screen.findByLabelText("clip.mp4");
+		// The player reloads once by itself before it reports an error.
+		await act(async () => void fireEvent.error(video));
+		await act(async () => void fireEvent.error(video));
 		expect(screen.getByText("Unable to load this file.")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		expect(screen.getByLabelText("clip.mp4")).toBeInTheDocument();

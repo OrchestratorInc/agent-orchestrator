@@ -39,6 +39,7 @@ import (
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/playbackcopy"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/OrchestratorInc/agent-orchestrator/backend/internal/preview"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/previewserver"
@@ -262,6 +263,7 @@ type SessionsController struct {
 	AgentBrowserToken string
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
+	PlaybackCopies   *playbackcopy.Maker
 	// SideChats saves a side chat's artifacts to its parent session; nil leaves them unregistrable.
 	SideChats SideArtifactOwner
 	// Canvas stores each session's design canvas; nil leaves the canvas routes unimplemented.
@@ -920,6 +922,10 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 	}
 	if version != "" {
 		c.serveArtifactVersionFile(w, r, sess, assetPath, version)
+		return
+	}
+	if fromArtifacts && opensPlayback(r) && c.PlaybackCopies.Enabled(r.Context()) {
+		redirectToPlayback(w, r, rec.Metadata.ArtifactDir, assetPath)
 		return
 	}
 	if fromArtifacts {
