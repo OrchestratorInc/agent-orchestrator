@@ -891,11 +891,14 @@ export function useCloudConversation(input: {
 			}).catch(async (cause: unknown) => {
 				if (!sendOptions.onceKey || !idempotencyConflict(cause)) throw cause;
 				// An earlier try arrived: this text with other settings, or another text from another device.
-				await loadEvents();
-				const sent = eventsRef.current.flatMap((event) => event.type === "chat.user_message" ? event.payload as { clientMessageId?: string; text?: string } : []);
+				// Its own read: loadEvents skips when one is already running.
+				const read = await readCloudChatEvents(client, orgId, sessionId, eventsRef.current).catch(() => { throw cause; });
+				const sent = [...eventsRef.current, ...read.events].flatMap((event) => event.type === "chat.user_message" ? event.payload as { clientMessageId?: string; text?: string } : []);
 				const accepted = sent.find((message) => message.clientMessageId === sendOptions.onceKey);
 				if (!accepted) throw cause;
-				if (accepted.text !== body) throw new CloudError("Another reply was already sent.", { status: 409, code: "IDEMPOTENCY_CONFLICT", cause });
+				if (accepted.text === body) return;
+				await loadEvents();
+				throw new CloudError("Another reply was already sent.", { status: 409, code: "IDEMPOTENCY_CONFLICT", cause });
 			});
 			await loadEvents();
 		} catch (cause) {
