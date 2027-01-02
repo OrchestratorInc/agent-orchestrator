@@ -19,7 +19,6 @@ export function ReviewSummaryBar({ elsewhere, files, onPickThread, rail = false,
 	onPickThread: (entry: DiffThread) => void;
 	rail?: boolean;
 	threads: readonly DiffThread[];
-	/** The file filter, at the end of the line. */
 	trailing?: ReactNode;
 	viewed: ReadonlySet<string>;
 }) {

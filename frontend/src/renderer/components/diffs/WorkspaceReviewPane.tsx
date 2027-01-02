@@ -263,7 +263,6 @@ export function WorkspaceReviewPane({
 	onThreadRequestHandled?: () => void;
 	/** The requested thread can't be shown here: resolved and hidden, on another commit, or off the diff. */
 	onThreadRequestMissed?: (key: number) => void;
-	/** Beside the changed-files tree, the summary line draws here, above the tree. */
 	summaryHost?: HTMLElement | null;
 	/** The file filter, at the end of the summary line. */
 	summaryTrailing?: ReactNode;
@@ -892,7 +891,7 @@ export function WorkspaceReviewPane({
 		/>
 	) : null;
 
-	const readError = firstError ?? groupError;
+	const readMessages = [...new Set([firstError?.message, groupError?.message])].filter((message) => message);
 	const failedPaths = new Set(patchQueries.flatMap((query, index) => (query.error && !isStaleWorkspaceSnapshotError(query.error) ? batches[index] ?? [] : [])));
 	const fallbackFiles = files.filter((file) => file.binary || !metadataByPath.has(file.path));
 	// Keep non-text rows in Pierre's measured scroll content, including reviews
@@ -909,7 +908,6 @@ export function WorkspaceReviewPane({
 				const whitespaceOnly = unavailable && ignoreWhitespace && !firstError && !groupError;
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
-				// The one notice above already says the read failed and offers Retry.
 				const bodyShown = !collapsed && !(unavailable && failedPaths.has(file.path));
 				return (
 					<div className="mb-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
@@ -1008,9 +1006,9 @@ export function WorkspaceReviewPane({
 			) : (
 				<>
 			{summaryHost ? createPortal(summary, summaryHost) : summary}
-			{readError ? (
+			{readMessages.length > 0 ? (
 				<div className="flex shrink-0 items-center gap-2 border-b border-border py-1 pl-3 pr-1 text-caption text-muted-foreground" data-file-panel-message="" role="alert">
-					<p className="min-w-0 flex-1">{readError.message}</p>
+					<div className="min-w-0 flex-1">{readMessages.map((message) => <p key={message}>{message}</p>)}</div>
 					<RetryButton onClick={retryAll} />
 				</div>
 			) : null}

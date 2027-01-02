@@ -3854,9 +3854,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 
 	const handleOpenFiles = useCallback((options?: { keepSelection?: boolean }) => {
 		markFileViewerPerformance("files-click");
-		// Opens on the checked-out branch's default review: its uncommitted
-		// changes, or its commits when the worktree is clean. Switching back to
-		// the open tab keeps what was picked there.
 		if (!options?.keepSelection) resetFilesSelection(uiSessionId);
 		prepareFilesInspector();
 		void queryClient.prefetchQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), filesHostId));
@@ -3944,7 +3941,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 				setFilesPoppedOut(false);
 				transitionInspectorView("files");
 				setInspectorOpenForSession(uiSessionId, true);
-			} else prepareFilesInspector();
+			}
 			openCenterFile(path, { mode: "file" });
 		} else {
 			handleOpenFile(path, line);
@@ -3965,8 +3962,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		workspaceFileOpenRequest,
 	]);
 
-	// An orchestrator's rail has no Changes tab; its Files tab holds both views.
-	const splitFilesTabs = !browserOnly;
+	const hasChangesTab = !browserOnly;
 	const [filesPopOutMode, setFilesPopOutMode] = useState<FilesPanelMode>("files");
 	const handleToggleFilesPopOut = useCallback(
 		(next: boolean) => {
@@ -3974,18 +3970,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			const mode: FilesPanelMode = next ? (inspectorViewRef.current === "changes" ? "changes" : "files") : filesPopOutMode;
 			if (next) setFilesPopOutMode(mode);
 			setFilesPoppedOut(next);
-			transitionInspectorView(splitFilesTabs ? mode : "files");
+			transitionInspectorView(hasChangesTab ? mode : "files");
 			setInspectorOpenForSession(uiSessionId, true);
 		},
-		[filesPopOutMode, sessionId, splitFilesTabs, uiSessionId, setInspectorOpenForSession, transitionInspectorView],
+		[filesPopOutMode, sessionId, hasChangesTab, uiSessionId, setInspectorOpenForSession, transitionInspectorView],
 	);
 	const handleFilesModeChange = useCallback((mode: FilesPanelMode) => {
 		setFilesPopOutMode(mode);
 		transitionInspectorView(mode);
 	}, [transitionInspectorView]);
 	const filesPanelShown = inspectorView === "files" || inspectorView === "changes";
-	const dockedFilesMode: FilesPanelMode | undefined = splitFilesTabs ? (inspectorView === "changes" ? "changes" : "files") : undefined;
-	const poppedOutFilesMode = splitFilesTabs ? filesPopOutMode : undefined;
+	const dockedFilesMode: FilesPanelMode | undefined = hasChangesTab ? (inspectorView === "changes" ? "changes" : "files") : undefined;
+	const poppedOutFilesMode = hasChangesTab ? filesPopOutMode : undefined;
 
 	const handleToggleBrowserPopOut = useCallback(
 		(next: boolean) => {
@@ -5020,7 +5016,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 						stopTerminalLiveResize={stopTerminalLiveResize}
 					>
 						<SessionInspector
-							changesTab={splitFilesTabs}
+							changesTab={hasChangesTab}
 							cloudDesktopOffered={cloudDesktopAvailable || (session?.cloud && !sessionOffering.loaded ? null : false)}
 							// Keyed per session: a kept, hidden chat still portals into the container it
 							// last had, so each chat needs its own or its panel shows over the next chat's.
