@@ -25,9 +25,18 @@ import {
 	patchClaudePermissionFallback,
 	pruneNodeDistribution,
 	runtimeSourceFiles,
+	verifyNodeArchive,
 } from "./build-acp-runtime-helpers.mjs";
 
 const NODE_VERSION = "22.24.0";
+const NODE_ARCHIVE_SHA256 = {
+	"node-v22.24.0-darwin-arm64.tar.gz": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+	"node-v22.24.0-darwin-x64.tar.gz": "c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741",
+	"node-v22.24.0-linux-arm64.tar.gz": "c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85",
+	"node-v22.24.0-linux-x64.tar.gz": "041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463",
+	"node-v22.24.0-win-arm64.zip": "05f458a6f16a9f035b1ee8e007416892b081fc3e3ce89f8f60feba99a8efae61",
+	"node-v22.24.0-win-x64.zip": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+};
 const DOWNLOAD_ATTEMPTS = 3;
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const frontendRoot = resolve(scriptsDir, "..");
@@ -120,15 +129,8 @@ for (const name of nativeClaudePackages) {
 
 const workDir = createWorkDirectory(outDir);
 try {
-	const [sums, archive] = await Promise.all([
-		download(`${baseURL}/SHASUMS256.txt`),
-		download(`${baseURL}/${archiveName}`),
-	]);
-	const expectedLine = sums.toString("utf8").split(/\r?\n/).find((line) => line.endsWith(`  ${archiveName}`));
-	if (!expectedLine) throw new Error(`${archiveName} is absent from Node's SHASUMS256.txt`);
-	const expected = expectedLine.split(/\s+/)[0];
-	const actual = createHash("sha256").update(archive).digest("hex");
-	if (actual !== expected) throw new Error(`Node archive checksum mismatch: expected ${expected}, got ${actual}`);
+	const archive = await download(`${baseURL}/${archiveName}`);
+	verifyNodeArchive(archiveName, archive, NODE_ARCHIVE_SHA256);
 
 	const archivePath = join(workDir, archiveName);
 	writeFileSync(archivePath, archive);

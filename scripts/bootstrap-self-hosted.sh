@@ -105,11 +105,14 @@ else
 	node_version=22.24.0
 	node_dist="node-v${node_version}-linux-${node_arch}"
 	if [[ ! -x "$tools/$node_dist/bin/node" ]]; then
+		# Node's signed checksum of each archive; a node_version bump needs new ones.
+		case "$node_dist" in
+			node-v22.24.0-linux-x64) node_sha256=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2 ;;
+			node-v22.24.0-linux-arm64) node_sha256=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152 ;;
+			*) printf '%s\n' "No committed checksum for $node_dist.tar.xz; update node_sha256 in bootstrap-self-hosted.sh." >&2; exit 1 ;;
+		esac
 		curl -fsSL "https://nodejs.org/dist/v${node_version}/$node_dist.tar.xz" -o "$stage/node.tar.xz"
-		curl -fsSL "https://nodejs.org/dist/v${node_version}/SHASUMS256.txt" -o "$stage/SHASUMS256.txt"
-		expected="$(awk -v name="$node_dist.tar.xz" '$2 == name { print $1 }' "$stage/SHASUMS256.txt")"
-		[[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { printf '%s\n' 'Node checksum missing.' >&2; exit 1; }
-		printf '%s  %s\n' "$expected" "$stage/node.tar.xz" | sha256sum -c -
+		printf '%s  %s\n' "$node_sha256" "$stage/node.tar.xz" | sha256sum -c -
 		tar -xJf "$stage/node.tar.xz" -C "$tools"
 	fi
 	export PATH="$tools/go/bin:$tools/$node_dist/bin:$PATH"
