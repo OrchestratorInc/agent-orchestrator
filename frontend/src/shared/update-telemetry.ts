@@ -119,11 +119,20 @@ const HTML_BLOCK_PATTERN = /<(?:p|ul|ol|li|div|h[1-6])(?:\s[^>]*)?>/i;
 // Takes the whole run of "<", so "<<b>script>" cannot leave a tag behind.
 const HTML_TAG_PATTERN = /(?<!<)<+[a-z/!?][^>]*>/gi;
 
+function stripTags(text: string): string {
+	let previous: string;
+	do {
+		previous = text;
+		text = text.replace(HTML_TAG_PATTERN, "");
+	} while (text !== previous);
+	return text;
+}
+
 /** Rewrites an HTML anchor as a Markdown link; mentions and non-https links keep only their text. */
 function htmlAnchorToMarkdown(_match: string, attributes: string, inner: string): string {
 	// Escaped only once it becomes a link label: a mention such as
 	// "@dependabot[bot]" must stay intact for the attribution cleanup.
-	const text = inner.replace(HTML_TAG_PATTERN, "").trim();
+	const text = stripTags(inner).trim();
 	const href = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attributes);
 	const url = (href?.[1] ?? href?.[2] ?? "").replace(/&amp;/gi, "&");
 	if (text === "" || text.startsWith("@") || !/^https:\/\/[^\s()]+$/.test(url)) return text;
@@ -159,19 +168,19 @@ export function normalizeReleaseNotes(
 			.replace(/<\/?(?:strong|b)(?:\s[^>]*)?>/gi, "**")
 			.replace(/<\/?code(?:\s[^>]*)?>/gi, "`")
 		: raw;
-	const text = markdown
+	const flattened = markdown
 		// Keep block boundaries as line breaks before tags are dropped, so
 		// "<li>a</li><li>b</li>" does not collapse into "ab".
 		.replace(/<\/(p|div|li|ul|ol|h[1-6]|tr)>/gi, "\n")
-		.replace(/<br\s*\/?>/gi, "\n")
-		.replace(HTML_TAG_PATTERN, "")
+		.replace(/<br\s*\/?>/gi, "\n");
+	const decoded = stripTags(flattened)
 		.replace(/&nbsp;/gi, " ")
 		.replace(/&amp;/gi, "&")
 		.replace(/&(?:lt|#0*60|#x0*3c);/gi, "<")
 		.replace(/&(?:gt|#0*62|#x0*3e);/gi, ">")
 		.replace(/&quot;/gi, '"')
-		.replace(/&#39;/gi, "'")
-		.replace(HTML_TAG_PATTERN, "")
+		.replace(/&#39;/gi, "'");
+	const text = stripTags(decoded)
 		.replace(/[ \t]+/g, " ")
 		.replace(/\n{3,}/g, "\n\n")
 		.split("\n")
