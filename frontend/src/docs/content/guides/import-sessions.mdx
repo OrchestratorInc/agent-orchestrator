@@ -15,23 +15,23 @@ You can import a Claude Code or Codex session you started in a terminal and cont
 
 For Codex or another supported agent, select that agent under **Settings → Agents** and use its **Import** tab.
 
-For one project, open **Project settings → General → Earlier chats** and choose **Import chats…**. When a project's folder has chats that are not imported yet, its board also lists how many earlier chats the folder has, with **Review** to import them.
+For one project, open **Project settings → General → Earlier chats** and choose **Import chats**… to review the list. When a project's folder has chats that are not imported yet, its board also lists how many earlier chats the folder has, with **Review** to import them.
 
 ## Import from the command palette
 
-Open **Cmd+K** on macOS or **Ctrl+K** on Windows/Linux. Search for **Import**. Choose **Import projects and their chats**, or **Import chats…** for the current local project.
+Open **Cmd+K** on macOS or **Ctrl+K** on Windows/Linux. Search for **Import**. Choose **Import projects and their chats**, or **Import chats**… for the current local project.
 
 ## What import does
 
 Import saves the conversation history and leaves the session idle. Opening it prepares its workspace and resumes the saved agent conversation. Git folders that are not yet projects become projects during import.
 
-For Git projects, the first open copies the source folder's uncommitted changes into the new session worktree. Keep the source folder available until that first open.
+For Git projects, the first open copies tracked changes and untracked files into the new session worktree. It skips ignored files such as `.env`. Keep the source folder available until you've verified the session and copied any required ignored files that [workspace setup](/configuration/projects#setup-and-rules) didn't provide.
 
 The agent must be installed and signed in to continue. Claude Code supports both Chat and Terminal UI in Orchestrator.
 
 ## If a conversation is missing
 
-The scan lists readable conversations active in the last 30 days, with up to 100 per project.
+The scan normally lists readable conversations active in the last 30 days, with up to 100 per project. Neither limit applies to [chats found through Conductor's local database](/guides/migrate-from-conductor#import-your-chats).
 
 Clear the search and project filters. Choose **Scan again**. Check that the history exists on this computer. Claude Code history normally lives under `~/.claude/projects`. Orchestrator uses `CLAUDE_CONFIG_DIR` instead when configured in its environment.
 
