@@ -23,6 +23,7 @@
 		"build:host": "node ./scripts/build-host-bundle.mjs",
 		"build:browser-extension": "node ./scripts/build-browser-extension.mjs",
 		"predev": "node ./scripts/dev-prepare.mjs",
+		"postinstall": "node ./scripts/patch-pierre-diffs.mjs",
 		"dev": "electron-forge start",
 		"dev:stop": "node ./scripts/dev-app.mjs stop",
 		"dev:web": "node ./scripts/dev-web.mjs",

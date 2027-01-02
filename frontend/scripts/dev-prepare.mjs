@@ -335,8 +335,18 @@ function reuseDaemon(binary, platform) {
 // Bring node_modules back in line first: dev:warm clones a cached install for
 // this lockfile, or runs npm ci.
 function ensureDependencies({ dryRun, env }) {
+	const patchScript = path.join(frontend, "scripts", "patch-pierre-diffs.mjs");
+	const applyPatch = () => {
+		if (dryRun || !existsSync(patchScript)) return true;
+		const result = spawnSync(process.execPath, [patchScript], { cwd: frontend, env, stdio: "inherit", windowsHide: true });
+		if (result.error || result.status !== 0) {
+			log("patching @pierre/diffs failed; run `npm ci` in frontend/ and relaunch");
+			return false;
+		}
+		return true;
+	};
 	const drift = nodeModulesDrift(frontend);
-	if (drift.length === 0) return true;
+	if (drift.length === 0) return applyPatch();
 	const what = `node_modules no longer matches package-lock.json (${summarizeDrift(drift)})`;
 	if (dryRun) {
 		log(`${what}; a real run refreshes it first`);
