@@ -88,6 +88,33 @@ describe("useStayAwake", () => {
 		expect(hook.state?.on).toBe(true);
 	});
 
+	it("keeps the last tap when the screen is reopened during a slow save", async () => {
+		let on = false;
+		let settle!: () => void;
+		let slow: Promise<void> | undefined = new Promise((resolve) => { settle = resolve; });
+		mocks.apiRequest.mockImplementation(async (_cfg, _path, init) => {
+			if (init?.method === "PUT") {
+				const wait = slow;
+				slow = undefined;
+				await wait;
+				on = JSON.parse(init.body).on;
+			}
+			return answer({ on, active: on });
+		});
+		await render(config());
+		await act(async () => hook.toggle(true));
+		await act(async () => hook.toggle(false));
+		act(() => renderer?.unmount());
+		renderer = undefined;
+		await render(config());
+		await act(async () => hook.toggle(false));
+		await act(async () => hook.toggle(true));
+		await act(async () => settle());
+		expect(puts()).toEqual([true, true]);
+		expect(on).toBe(true);
+		expect(hook.state?.on).toBe(true);
+	});
+
 	it("puts the switch back and says why when the machine refuses", async () => {
 		mocks.apiRequest.mockResolvedValueOnce(answer({}));
 		await render(config());
