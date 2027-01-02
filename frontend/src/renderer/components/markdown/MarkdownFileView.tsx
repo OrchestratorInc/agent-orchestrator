@@ -183,12 +183,14 @@ export function MarkdownFileView({
 							</code>
 						</pre>
 						{/* Hover-revealed, and focus-revealed so the keyboard can reach it. */}
-						{thumbnail ? null : <CopyButton
-							compact
-							className="absolute right-2 top-2 bg-background opacity-0 transition-opacity focus-visible:opacity-100 group-hover/md-code:opacity-100"
-							label={t("files.copyCode")}
-							text={fence.code}
-						/>}
+						{thumbnail ? null : <div className="pointer-events-none absolute inset-y-2 right-2">
+							<CopyButton
+								compact
+								className="pointer-events-auto sticky top-2 bg-background opacity-0 transition-opacity focus-visible:opacity-100 group-hover/md-code:opacity-100"
+								label={t("files.copyCode")}
+								text={fence.code}
+							/>
+						</div>}
 					</div>
 				);
 			},

@@ -3121,6 +3121,7 @@ html[data-new-desktop-ui] :is(.activity-step-line, .activity-row-toggle[data-ste
 .activity-step-branch > *,
 .activity-file-inset > .chat-code,
 .chat-md :is(.chat-code, [data-markdown="code-block"], [data-markdown="table-scroller"]) {
+	--code-fill: color-mix(in srgb, var(--color-text-primary) 5%, var(--solid-bg-primary, var(--color-bg-primary)));
 	background: color-mix(in srgb, var(--color-text-primary) 5%, var(--color-bg-primary));
 }
 
@@ -3256,13 +3257,32 @@ html[data-new-desktop-ui] .activity-row-toggle[data-step-open]::after {
 .chat-md-stream [data-markdown="th"] { @apply border-b border-border px-2.5 py-1.5 text-left font-medium text-muted-foreground; }
 .chat-md-stream [data-markdown="td"] { @apply border-b border-border/60 px-2.5 py-1.5 align-top; }
 .chat-md-stream :not(pre) > [data-markdown="code"] { @apply rounded bg-surface px-[5px] py-[2px] font-mono text-xs text-markdown-code [overflow-wrap:anywhere]; }
-.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-hidden rounded-[var(--radius-panel)] border border-border; }
+.chat-md-stream [data-markdown="code-block"] { @apply my-2.5 overflow-clip rounded-[var(--radius-panel)] border border-border; }
 .chat-md-stream [data-markdown="code-header"] { @apply flex min-h-10 items-center gap-2.5 pt-1 pr-2 pl-3 text-control leading-5 text-muted-foreground; }
 .chat-md-stream [data-markdown="code-block"] pre { @apply scrollbar-none m-0 overflow-x-auto px-3 pt-1 pb-3; }
 .chat-md-stream [data-markdown="code-header"] > span:last-child { @apply ml-auto flex items-center; }
 .chat-md-stream pre > [data-markdown="code"] { @apply font-mono text-xs leading-[1.6] text-foreground; }
 .chat-md-stream [data-animated="true"] { animation: stream-char-in var(--duration-slow) var(--ease-out) backwards; }
 .chat-md-stream :is(pre, [data-markdown="code"]) [data-animated="true"] { animation: none; }
+
+.chat-code[data-wrap] > [data-chat-box-header],
+.chat-md-stream [data-markdown="code-header"] {
+	position: sticky;
+	top: 0;
+	container-type: scroll-state;
+
+	&::before {
+		content: "";
+		position: absolute;
+		inset: calc(var(--space-5) * -1) 0 0;
+		z-index: -1;
+
+		@container scroll-state(stuck: top) {
+			border-bottom: 1px solid var(--color-border);
+			background: var(--code-fill, var(--solid-bg-primary, var(--color-bg-primary)));
+		}
+	}
+}
 
 /* A table fits the chat column: long links, code and words break, but never to a sliver. */
 .chat-md [data-cell-wrap="anywhere"] { @apply min-w-[16ch] wrap-anywhere; }
@@ -5265,12 +5285,13 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
    shows in every theme: a fill taken from the theme's popover colour lands on
    the page colour in some of them. */
 .chat-reply-bubble {
-	background: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+	--bubble-fill: var(--color-chat-reply-bubble, color-mix(in srgb, var(--foreground) 7%, var(--background)));
+	background: var(--bubble-fill);
 	box-shadow: 0 0 0 1px var(--color-chat-reply-bubble-line);
 }
 
 :root[data-theme="light"] .chat-reply-bubble {
-	background: var(--color-raised);
+	--bubble-fill: var(--color-raised);
 }
 
 /* A bot's question in its chat: a card in the reply bubble's fill and line,
@@ -5502,7 +5523,8 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
 /* A message sent while the bot worked is drawn by its own bubble. */
 :root:root [data-bot-bubbles] [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
 	--color-chat-user-bubble-foreground: #fff;
-	background: color-mix(in oklch, var(--bot-bubble) 82%, black);
+	--bubble-fill: color-mix(in oklch, var(--bot-bubble) 82%, black);
+	background: var(--bubble-fill);
 	color: var(--color-chat-user-bubble-foreground);
 	box-shadow: none;
 	border-color: transparent;
@@ -5612,11 +5634,13 @@ html [data-bubble-turn] [data-chat-focus-bubble].chat-bubble {
    being written, or part of a longer message. */
 [data-bubble-turn] :is(.cursor-chat-human-message, [data-chat-focus-bubble]) .chat-code,
 [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble :is(.chat-code, [data-markdown="code-block"], [data-markdown="table-scroller"]) {
+	--code-fill: var(--bubble-fill);
 	background: transparent;
 }
 
 html [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-code] {
 	padding: 0;
+	overflow: clip;
 }
 
 [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble:is([data-bubble-part="code"], [data-bubble-part="command"]) :is(.chat-code, [data-markdown="code-block"]) {
@@ -5855,7 +5879,8 @@ html [data-bubble-turn] [data-bubble-row] > .chat-reply-bubble[data-bubble-code]
 /* A message sent while the agent worked is drawn by its own bubble, the last selector. */
 :root [data-bubble-turn] .cursor-chat-human-message:not([data-queued]),
 :root [data-bubble-turn] [data-chat-focus-bubble].bg-raised {
-	background: var(--color-chat-user-bubble);
+	--bubble-fill: var(--color-chat-user-bubble);
+	background: var(--bubble-fill);
 	border-color: transparent;
 	color: var(--color-chat-user-bubble-foreground);
 }

@@ -555,7 +555,7 @@ function CodeBlock({ code, language, sourceNode }: { code: string; language?: st
 		<>
 		<div
 			{...positions}
-			className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}
+			className={cn(CHAT_BOX_CLASS, "group/code my-2.5 overflow-clip")}
 			data-wrap={wrap ? "true" : "false"}
 		>
 			<ChatBoxHeader
