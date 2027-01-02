@@ -123,9 +123,9 @@ notification icons) are one silhouette with the eyes cut out.
 
 ## Outside this repository
 
-orchestrator.inc serves `/ao-logo.svg` (docs header logo) as a byte-for-byte
-copy of `assets/ao-logo.svg`, kept as `public/ao-logo.svg` in the website
-repository. Copy the file there again whenever it changes here.
+orchestrator.inc serves the docs header logo at `/ao-logo.svg`. Whenever
+`assets/ao-logo.svg` changes here, copy it unchanged into the website
+repository's `public` directory.
 
 These still show the previous artwork and need a manual update from the
 outputs above:

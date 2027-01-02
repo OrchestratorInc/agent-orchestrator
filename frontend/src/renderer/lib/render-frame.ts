@@ -5,7 +5,7 @@ export const RENDER_MAX_HEIGHT = 2000;
 const RENDER_PATH = /^\/api\/v1\/sessions\/[^/]+\/renders\/[^/]+$/;
 const MEDIA_PATH = /^\/api\/v1\/sessions\/[^/]+\/media\/[^/]+$/;
 // A cloud session's render, served by its control plane (getSessionRender).
-const CLOUD_RENDER_PATH = /^\/api\/cloud\/v1\/orgs\/([^/]+)\/sessions\/([^/]+)\/renders\/([^/]+)$/;
+const CLOUD_RENDER_PATH = /^\/api\/cloud\/v1\/orgs\/([a-zA-Z0-9_-]+)\/sessions\/([a-zA-Z0-9_-]+)\/renders\/([a-zA-Z0-9_-]+)$/;
 const MAX_MEASURED_WIDTHS = 16;
 
 export function clampRenderHeight(height: number): number {
@@ -98,12 +98,7 @@ export interface CloudRenderTarget {
 /** The cloud render a path names, or undefined for a daemon render or anything else. */
 export function cloudRenderTarget(path: string): CloudRenderTarget | undefined {
 	const match = CLOUD_RENDER_PATH.exec(path);
-	if (!match) return undefined;
-	try {
-		return { orgId: decodeURIComponent(match[1]!), sessionId: decodeURIComponent(match[2]!), renderId: decodeURIComponent(match[3]!) };
-	} catch {
-		return undefined;
-	}
+	return match ? { orgId: match[1]!, sessionId: match[2]!, renderId: match[3]! } : undefined;
 }
 
 /**

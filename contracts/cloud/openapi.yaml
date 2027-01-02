@@ -5736,9 +5736,9 @@ paths:
         on an opaque origin; no popups, top navigation or workers). The
         page's thread row is a chat.activity event whose activity has kind
         system, id render:<renderId> and detail {event: "render", render: {id,
-        title, height, path}}, path naming this route. A frame cannot send a
-        bearer header: frame the URL createSessionRenderAccess returns
-        instead.
+        title, height, path}}, path naming this route. Read the HTML with an
+        authenticated request and display it in a sandboxed frame. Keep
+        credentials out of the frame.
       parameters:
         - $ref: "#/components/parameters/RenderSource"
         - name: If-None-Match
@@ -5769,21 +5769,19 @@ paths:
       operationId: createSessionRenderAccess
       x-ao-key-level: read
       tags: [Sessions]
+      deprecated: true
       description: >-
-        Returns a short-lived URL path that serves this one render without a
-        bearer header, for a sandboxed frame or WebView (getSessionRenderPage).
-        It names only this page, so a page that reads its own URL learns
-        nothing it could not already read. It lasts ten minutes and stops
-        working when the caller loses read access to the session; request a
-        new one before expiresAt. 404 render_not_found when the session has no
-        such render.
+        Use getSessionRender. Servers that have retired render links return
+        410. The 200 response describes older servers only.
       responses:
         "200":
-          description: The page's access path.
+          description: A render access path from a legacy server.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/SessionRenderAccess"
+        "410":
+          $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/access:
@@ -9027,15 +9025,12 @@ paths:
     get:
       operationId: getSessionRenderPage
       tags: [Sessions]
-      summary: Read one chat render through its access path.
+      deprecated: true
       security: []
       description: >-
-        Serves the render a createSessionRenderAccess token names, exactly as
-        getSessionRender does, with the same Content-Security-Policy sandbox
-        without allow-same-origin, X-Content-Type-Options nosniff and
-        Referrer-Policy no-referrer. A frame that loads an expired or invalid
-        token gets a short sandboxed HTML page saying so, with status 401;
-        anything else gets 401 render_access_invalid.
+        Use getSessionRender. Servers that have retired render links return
+        410 even for previously issued links. The optional parameters and
+        200, 304 and 401 responses describe older servers only.
       parameters:
         - name: token
           in: path
@@ -9066,6 +9061,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        "410":
+          $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/artifact-files/{token}/{path}:
@@ -21407,15 +21404,14 @@ components:
           type: string
           format: date-time
     SessionRenderAccess:
+      deprecated: true
       type: object
       additionalProperties: false
       required: [url, expiresAt]
       properties:
         url:
           type: string
-          description: >-
-            Path on this control plane that serves the one render, for example
-            /api/cloud/v1/render-pages/<token>.
+          description: Render access path returned only by legacy servers.
         expiresAt:
           type: string
           format: date-time

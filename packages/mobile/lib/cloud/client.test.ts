@@ -36,6 +36,15 @@ describe("cloud client", () => {
 		expect(error).toMatchObject({ code: "WORKER_STARTING", retryAfterMs: 5_000 });
 	});
 
+	it("reads the chat page itself with the account credential", async () => {
+		const { client, calls } = harness(() => new Response("<p>Chart</p>"));
+		expect(await client.getSessionRender("o", "s", "r")).toBe("<p>Chart</p>");
+		expect(calls).toMatchObject([{
+			url: "https://api.example.test/api/cloud/v1/orgs/o/sessions/s/renders/r",
+			init: { method: "GET", headers: { Authorization: "Bearer access" } },
+		}]);
+	});
+
 	it("sends the account token and builds org-scoped paths", async () => {
 		const { client, calls } = harness(() => ok({ items: [], page: { hasMore: false } }));
 		await client.listSessions("org 1", { projectId: "p1", cursor: "c/2" });

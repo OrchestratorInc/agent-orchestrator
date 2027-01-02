@@ -4673,7 +4673,6 @@
 	"chat.render.saveAsArtifact": "Als Artefakt speichern",
 	"chat.render.savedAsArtifact": "In den Artefakten gespeichert: {{name}}",
 	"chat.render.saveArtifactError": "Die Seite konnte nicht in den Artefakten gespeichert werden.",
-	"chat.render.openInBrowser": "Im externen Browser öffnen",
 	"chat.render.sourceError": "Der Quelltext der Seite konnte nicht geladen werden.",
 	"chat.render.remoteHost": "Öffne diese Sitzung auf ihrem Host, um die Seite zu sehen.",
 	"chat.media.expand": "Medien vergrößern",

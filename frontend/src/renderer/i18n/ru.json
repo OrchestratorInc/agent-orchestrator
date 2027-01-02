@@ -4837,7 +4837,6 @@
 	"chat.render.saveAsArtifact": "Сохранить как артефакт",
 	"chat.render.savedAsArtifact": "Сохранено в артефакты: {{name}}",
 	"chat.render.saveArtifactError": "Не удалось сохранить страницу в артефакты.",
-	"chat.render.openInBrowser": "Открыть во внешнем браузере",
 	"chat.render.sourceError": "Не удалось загрузить исходный код страницы.",
 	"chat.render.remoteHost": "Чтобы увидеть страницу, откройте эту сессию на компьютере, где она запущена.",
 	"chat.media.expand": "Развернуть медиафайл",

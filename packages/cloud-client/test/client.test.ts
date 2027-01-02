@@ -11,6 +11,18 @@ import {
 } from "../src/index.js";
 
 describe("CloudClient", () => {
+  it("reads a render and its source only with the session reader's authorization", async () => {
+    const fetch = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response("<p>Chart</p>"));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "reader", fetch });
+    expect(await client.getSessionRender("o", "s", "r")).toBe("<p>Chart</p>");
+    await client.getSessionRender("o", "s", "r", { source: true });
+    const path = "https://cloud.test/api/cloud/v1/orgs/o/sessions/s/renders/r";
+    expect(fetch.mock.calls.map(([url, init]) => [url, init?.method, new Headers(init?.headers).get("Authorization")])).toEqual([
+      [path, "GET", "Bearer reader"],
+      [path + "?source=1", "GET", "Bearer reader"],
+    ]);
+  });
+
   it("redeems a workspace ticket with the same pane request ID", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ ticket: "issued" }));
     const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });

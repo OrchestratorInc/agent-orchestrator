@@ -2708,7 +2708,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Serves one HTML page the session's agent showed in its chat (ao render, or its html_render tool), to anyone who may read the session. The page is AO's theme and bootstrap ahead of the agent's own markup, as the desktop daemon serves a local session's render, under the same Content-Security-Policy sandbox without allow-same-origin (scripts run on an opaque origin; no popups, top navigation or workers). The page's thread row is a chat.activity event whose activity has kind system, id render:<renderId> and detail {event: "render", render: {id, title, height, path}}, path naming this route. A frame cannot send a bearer header: frame the URL createSessionRenderAccess returns instead. */
+        /** @description Serves one HTML page the session's agent showed in its chat (ao render, or its html_render tool), to anyone who may read the session. The page is AO's theme and bootstrap ahead of the agent's own markup, as the desktop daemon serves a local session's render, under the same Content-Security-Policy sandbox without allow-same-origin (scripts run on an opaque origin; no popups, top navigation or workers). The page's thread row is a chat.activity event whose activity has kind system, id render:<renderId> and detail {event: "render", render: {id, title, height, path}}, path naming this route. Read the HTML with an authenticated request and display it in a sandboxed frame. Keep credentials out of the frame. */
         get: operations["getSessionRender"];
         put?: never;
         post?: never;
@@ -2732,7 +2732,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Returns a short-lived URL path that serves this one render without a bearer header, for a sandboxed frame or WebView (getSessionRenderPage). It names only this page, so a page that reads its own URL learns nothing it could not already read. It lasts ten minutes and stops working when the caller loses read access to the session; request a new one before expiresAt. 404 render_not_found when the session has no such render. */
+        /**
+         * @deprecated
+         * @description Use getSessionRender. Servers that have retired render links return 410. The 200 response describes older servers only.
+         */
         post: operations["createSessionRenderAccess"];
         delete?: never;
         options?: never;
@@ -4509,8 +4512,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Read one chat render through its access path.
-         * @description Serves the render a createSessionRenderAccess token names, exactly as getSessionRender does, with the same Content-Security-Policy sandbox without allow-same-origin, X-Content-Type-Options nosniff and Referrer-Policy no-referrer. A frame that loads an expired or invalid token gets a short sandboxed HTML page saying so, with status 401; anything else gets 401 render_access_invalid.
+         * @deprecated
+         * @description Use getSessionRender. Servers that have retired render links return 410 even for previously issued links. The optional parameters and 200, 304 and 401 responses describe older servers only.
          */
         get: operations["getSessionRenderPage"];
         put?: never;
@@ -10334,8 +10337,9 @@ export interface components {
             /** Format: date-time */
             expiresAt: string;
         };
+        /** @deprecated */
         SessionRenderAccess: {
-            /** @description Path on this control plane that serves the one render, for example /api/cloud/v1/render-pages/<token>. */
+            /** @description Render access path returned only by legacy servers. */
             url: string;
             /** Format: date-time */
             expiresAt: string;
@@ -18978,7 +18982,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The page's access path. */
+            /** @description A render access path from a legacy server. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18987,6 +18991,7 @@ export interface operations {
                     "application/json": components["schemas"]["SessionRenderAccess"];
                 };
             };
+            410: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };
@@ -21994,6 +21999,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
+            410: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

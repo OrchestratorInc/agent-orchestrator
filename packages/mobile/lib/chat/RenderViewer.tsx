@@ -19,7 +19,8 @@ export function RenderViewer({ path, title }: { path: string; title: string }) {
 	const [attempt, setAttempt] = useState(0);
 	// The page stays up through an app switch instead of saying the machine
 	// isn't connected; its document keeps what it loaded with (RenderDocument).
-	const { available, cloud } = useRenderSource(path, attempt);
+	const pageSource = useRenderSource(path, attempt);
+	const { available, cloud } = pageSource;
 	const page = useRenderPage();
 	if (!available || failed) {
 		const retryable = available || cloud;
@@ -37,7 +38,7 @@ export function RenderViewer({ path, title }: { path: string; title: string }) {
 	}
 	return (
 		<View style={styles.body}>
-			<RenderDocument key={page.mount} path={path} displayMode="fullscreen" onReady={page.ready} onGone={() => page.gone(() => setFailed(true))} onFailed={() => setFailed(true)} />
+			<RenderDocument key={page.mount} pageSource={pageSource} displayMode="fullscreen" onReady={page.ready} onGone={() => page.gone(() => setFailed(true))} onFailed={() => setFailed(true)} />
 			{page.loading ? <RenderSkeleton height={Number.POSITIVE_INFINITY} label={title} style={styles.skeleton} delayMs={SKELETON_DELAY_MS} /> : null}
 		</View>
 	);

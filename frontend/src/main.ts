@@ -88,7 +88,7 @@ import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/p
 import { readNativeAppIcon } from "./main/native-app-icon";
 import { blocksRenderFrameNavigation, cloudArtifactPrefix, createCloudArtifactFrameRegistry } from "./main/render-frame-guard";
 import { agentPageRequestAllowed, nearestAgentPage } from "./main/render-frame-network";
-import { isAgentPageUrl } from "./shared/agent-page-url";
+import { CHAT_RENDER_FRAME, isDaemonPageUrl, isPackagedChatRenderFrame } from "./shared/agent-page-url";
 import {
 	decideRelocation,
 	inspectInstalledBundle,
@@ -998,6 +998,14 @@ function registerRendererProtocol(): void {
 	const distRoot = path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}`);
 	protocol.handle(RENDERER_SCHEME, async (request) => {
 		const url = new URL(request.url);
+		if (isPackagedChatRenderFrame(url)) {
+			const shell = await readFile(path.join(distRoot, CHAT_RENDER_FRAME), "utf8");
+			return new Response(shell, { headers: {
+				"Content-Type": "text/html; charset=utf-8",
+				"Content-Security-Policy": "sandbox allow-scripts allow-forms; worker-src 'none'; object-src 'none'; frame-ancestors app://renderer",
+				"Referrer-Policy": "no-referrer",
+			} });
+		}
 		if (url.host !== RENDERER_HOST) {
 			return new Response("Not found", { status: 404 });
 		}
@@ -1573,7 +1581,7 @@ async function createWindowInternal(): Promise<void> {
 			cloudArtifactFrames.pin(event.frame.frameTreeNodeId, event.frame.name);
 			return;
 		}
-		if (blocksRenderFrameNavigation(event.frame.url, event.url, (url) => remoteRegistry.isRenderUrl(url))) event.preventDefault();
+		if (blocksRenderFrameNavigation(event.frame.url, event.url)) event.preventDefault();
 	});
 
 	// A cloud artifact frame's page can open another file of its session; the
@@ -1600,15 +1608,10 @@ async function createWindowInternal(): Promise<void> {
 	// carry no frame.
 	const blockedPageHosts = new Set<string>();
 	const guardAgentPageRequest = (details: Electron.OnBeforeRequestListenerDetails, callback: (response: Electron.CallbackResponse) => void): void => {
-		// Loading an agent page into a frame is always allowed: the page's own
-		// CSP sandboxes it, and it is judged by its own rule from then on. Not a
-		// cloud render page: that route is matched on any origin, so a page
-		// framing one is still judged by its own rule (the chat itself frames it
-		// from the app, outside any agent page).
-		if (details.resourceType === "subFrame" && (isAgentPageUrl(details.url) || remoteRegistry.isRenderUrl(details.url))) return callback({});
+		if (details.resourceType === "subFrame" && isDaemonPageUrl(details.url)) return callback({});
 		let pageUrl: string | undefined;
 		try {
-			pageUrl = nearestAgentPage(details.frame, (url) => remoteRegistry.isRenderUrl(url));
+			pageUrl = nearestAgentPage(details.frame);
 		} catch {
 			// The frame went away mid-request; nothing of its page is left to load.
 		}

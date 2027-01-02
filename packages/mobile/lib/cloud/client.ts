@@ -10,7 +10,6 @@ import type {
 	CloudArtifactAccess,
 	CloudArtifactShareAccess,
 	CloudArtifactShareCompletedPart,
-	CloudRenderAccess,
 	CloudArtifactShareList,
 	CloudArtifactSharePresignedPart,
 	CloudArtifactSharePublishResult,
@@ -734,9 +733,8 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The signed prefix the session's artifact files load from, with no header. */
 		createArtifactAccess: (orgId: string, sessionId: string) =>
 			json<CloudArtifactAccess>("POST", `${session(orgId, sessionId)}/artifacts/access`),
-		/** A short-lived path that serves one of the session's chat renders, with no header. */
-		createRenderAccess: (orgId: string, sessionId: string, renderId: string) =>
-			json<CloudRenderAccess>("POST", `${session(orgId, sessionId)}/renders/${encodeURIComponent(renderId)}/access`),
+		getSessionRender: (orgId: string, sessionId: string, renderId: string, signal?: AbortSignal) =>
+			send("GET", `${session(orgId, sessionId)}/renders/${seg(renderId)}`, { signal, resourceForbidden: true }, (response) => response.text()),
 		/** Deletes one artifact file; the session's creator only. */
 		deleteSessionArtifact: (orgId: string, sessionId: string, path: string) =>
 			send("DELETE", `${session(orgId, sessionId)}/artifacts`, { query: { path } }).then(() => undefined),
