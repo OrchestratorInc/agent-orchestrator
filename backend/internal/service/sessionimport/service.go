@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // recentDays is the window of activity a chat needs to be offered. Neither
@@ -87,6 +88,8 @@ type sourceFiles struct {
 	key     string
 	modTime time.Time
 	size    int64
+	// preview is set when the listing already read the conversation.
+	preview *parsed
 }
 
 type parsed struct {
@@ -109,6 +112,7 @@ type Service struct {
 	// importVersion reports whether harness's installed CLI can prepare a new
 	// import; nil skips the check. It is late-bound by the daemon.
 	importVersion func(context.Context, domain.AgentHarness) error
+	agents        ports.AgentResolver
 }
 
 // SetImportVersionCheck late-binds the installed-CLI version gate for import.
@@ -572,7 +576,7 @@ func (s *Service) Scan(ctx context.Context) (Preview, error) {
 		if !ok && importer.discoverRegistered == nil {
 			continue
 		}
-		files, err := discoverFor(ctx, harness, canonical(configured), projects)
+		files, err := s.discover(ctx, harness, canonical(configured), projects)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return Preview{}, ctxErr
@@ -604,12 +608,16 @@ func (s *Service) Scan(ctx context.Context) (Preview, error) {
 					continue
 				}
 			}
+			if file.preview != nil {
+				results[i] = *file.preview
+				continue
+			}
 			if cached, ok := s.cache[file.cacheKey()]; ok {
 				results[i] = cached
 				continue
 			}
 			group.Go(func() error {
-				source, err := readTranscriptForProjects(groupCtx, harness, file.root, projects, file.paths...)
+				source, err := s.read(groupCtx, harness, file.root, projects, file.paths...)
 				if ctxErr := groupCtx.Err(); ctxErr != nil {
 					return ctxErr
 				}
@@ -701,6 +709,9 @@ func (s *Service) RefreshArchive(ctx context.Context, rec domain.SessionRecord) 
 	}
 	root, nativeID, cwd := source.ConfigDir, source.NativeID, source.CWD
 	paths := []string{rec.Metadata.NativeTranscriptPath}
+	if harnessImporters[rec.Harness].adapterHistory {
+		paths = []string{nativeID}
+	}
 	if preparedNative {
 		if source.ResumeConfigDir == "" || source.ResumeCwd == "" {
 			return errors.New("prepared native history has an incomplete binding")
@@ -731,7 +742,7 @@ func (s *Service) RefreshArchive(ctx context.Context, rec domain.SessionRecord) 
 			paths = segments
 		}
 	}
-	fresh, err := readTranscriptForProjects(ctx, rec.Harness, root, projects, paths...)
+	fresh, err := s.read(ctx, rec.Harness, root, projects, paths...)
 	if err != nil {
 		return err
 	}
@@ -865,7 +876,7 @@ func (s *Service) Import(ctx context.Context, ids []string) ([]Result, error) {
 			}
 			group.Go(func() error {
 				// The fresh read is what gets stored, so ordinary growth since the scan is fine.
-				reads[i].source, reads[i].err = readTranscriptForProjects(ctx, item.source.harness, item.source.root, projects, item.source.paths...)
+				reads[i].source, reads[i].err = s.read(ctx, item.source.harness, item.source.root, projects, item.source.paths...)
 				return nil
 			})
 		}
