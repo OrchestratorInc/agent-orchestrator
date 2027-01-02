@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useContext, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../../hooks/useAgentReadinessQuery";
@@ -7,21 +7,18 @@ import { workspaceQueryKeyForHost } from "../../hooks/useWorkspaceQuery";
 import { agentModelDisplayLabel } from "../../lib/agent-model-choices";
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorException } from "../../lib/api-error-exception";
-import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { keepStartedReviews, startedReviews, type OfferedPR, type ReviewOffer } from "../../lib/review-offer";
 import { inheritedReviewerConfig, projectConfig, projectConfigQueryOptions, resolveDefaultReviewerHarness, type ReviewerModelConfig } from "../../lib/reviewer-defaults";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
 import { sessionReviewsQueryKey } from "../../lib/session-reviews";
-import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import type { ConversationActivity } from "../../types/conversation";
-import { prStateIcon } from "../PRPills";
 import { ReviewerPicker } from "../ReviewerPicker";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 import { CardRow, PickBox } from "./BotQuestionCard";
-import { ChatMarkdown, useChatBrowserOpen } from "./ChatMarkdown";
+import { ChatMarkdown, SessionLabelLink } from "./ChatMarkdown";
 import { ChatHostId } from "./ChatTimelineItems";
 
 type SetReviews = components["schemas"]["SetProjectReviewsInput"];
@@ -274,36 +271,18 @@ function ReviewCard({ activity, prs, labelledBy, copy, children }: { activity: C
 	);
 }
 
-function usePullRequestLink(pr: OfferedPR) {
-	const browserOpen = useChatBrowserOpen();
-	return {
-		href: pr.url,
-		onClick: (event: MouseEvent<HTMLAnchorElement>) => {
-			event.preventDefault();
-			if (browserOpen && !event.ctrlKey && !event.metaKey && !event.altKey) browserOpen(pr.url);
-			else void openLinkInSystemBrowser(pr.url);
-		},
-	};
-}
-
 function PullRequestLine({ pr }: { pr: OfferedPR }) {
-	const link = usePullRequestLink(pr);
-	const { icon: Icon, className } = prStateIcon[pr.draft ? "draft" : "open"];
 	return (
 		<div className="flex min-w-0 items-center gap-2 text-sm">
-			<Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", className)} />
-			<a {...link} className="flex min-w-0 items-baseline gap-1.5 text-foreground hover:underline focus-visible:underline">
-				{pr.title ? <span className="truncate font-medium">{pr.title}</span> : null}
-				<span className="shrink-0 text-muted-foreground tabular-nums">#{pr.number}</span>
-			</a>
+			<PullRequestNumber pr={pr} />
+			{pr.title ? <span className="min-w-0 truncate font-medium text-foreground">{pr.title}</span> : null}
 			<DiffSize pr={pr} />
 		</div>
 	);
 }
 
 function PullRequestNumber({ pr }: { pr: OfferedPR }) {
-	const link = usePullRequestLink(pr);
-	return <a {...link} className="shrink-0 text-muted-foreground tabular-nums hover:underline focus-visible:underline">#{pr.number}</a>;
+	return <span className="shrink-0"><SessionLabelLink href={pr.url} labelText={`#${pr.number}`}>#{pr.number}</SessionLabelLink></span>;
 }
 
 function DiffSize({ pr }: { pr: OfferedPR }) {

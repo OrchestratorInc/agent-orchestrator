@@ -1183,7 +1183,8 @@ describe("Review question card", () => {
 	it("is a card in every chat, and says afterwards what came of it", () => {
 		expect(asksInTimeline(question(), "codex", false)).toBe(true);
 		show(<ElicitationHistory activity={{ ...question(), status: "resolved", inputResponse: { action: "accept", content: { question_0: "Review started with Codex for #7" } } }} />);
-		expect(screen.getByRole("link", { name: /^Change 7/ })).toHaveAttribute("href", pr(7).url);
+		expect(screen.getByRole("link", { name: "#7" })).toHaveAttribute("href", pr(7).url);
+		expect(screen.getByText(/^Change 7/)).toBeInTheDocument();
 		expect(screen.getByRole("group", { name: "Review started with Codex for #7" })).toBeInTheDocument();
 		expect(screen.queryByText("No review")).toBeNull();
 	});
