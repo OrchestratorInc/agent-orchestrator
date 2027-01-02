@@ -9,7 +9,6 @@
 		"orientation": "portrait",
 		"icon": "./assets/icon.png",
 		"userInterfaceStyle": "automatic",
-		"backgroundColor": "#0a0b0d",
 		"scheme": ["aomobile", "ao-app"],
 		"updates": {
 			"url": "https://u.expo.dev/2d7dec61-2206-4943-8582-a37e160907ea",
@@ -57,6 +56,7 @@
 		},
 		"android": {
 			"package": "aoagents.dev",
+			"backgroundColor": "#0a0b0d",
 			"googleServicesFile": "./google-services.json",
 			"adaptiveIcon": {
 				"backgroundImage": "./assets/android-icon-background.png",
@@ -79,6 +79,31 @@
 			"./plugins/withAndroidDialogTheme",
 			"./plugins/withAndroidKeepNewIntent",
 			"./plugins/withAndroidHttp2Ping",
+			[
+				"./plugins/withAndroidLauncherShortcuts",
+				{
+					"shortcuts": [
+						{
+							"id": "new_task",
+							"label": "New task",
+							"path": "spawn",
+							"icon": "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"
+						},
+						{
+							"id": "pull_requests",
+							"label": "Pull requests",
+							"path": "prs",
+							"icon": "M17,20.41L18.41,19 15,15.59 13.59,17 17,20.41zM7.5,8H11v5.59L5.59,19 7,20.41l6,-6V8h3.5L12,3.5 7.5,8z"
+						},
+						{
+							"id": "notifications",
+							"label": "Notifications",
+							"path": "notifications",
+							"icon": "M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.89,2 2,2zM18,16v-5c0,-3.07 -1.64,-5.64 -4.5,-6.32L13.5,4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.63,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z"
+						}
+					]
+				}
+			],
 			"./plugins/withIosSoftScrollEdge",
 			[
 				"./plugins/withShareIntoTask",
@@ -162,9 +187,13 @@
 			[
 				"expo-splash-screen",
 				{
-					"image": "./assets/splash-icon.png",
+					"image": "./assets/splash-icon-light.png",
 					"resizeMode": "contain",
-					"backgroundColor": "#0a0b0d"
+					"backgroundColor": "#fcfcfc",
+					"dark": {
+						"image": "./assets/splash-icon.png",
+						"backgroundColor": "#0a0b0d"
+					}
 				}
 			]
 		],

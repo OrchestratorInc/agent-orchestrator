@@ -32,6 +32,12 @@ describe("requestDockModel", () => {
 		expect(requestDockModel(undefined, idle)).toBeNull();
 	});
 
+	it("asks the newest question first", () => {
+		const older = elicitation({ question_0: { type: "string", enum: ["A", "B"] } }, { sequence: 3, requestId: "older" });
+		const newer = elicitation({ question_0: { type: "string", enum: ["C", "D"] } }, { sequence: 9, requestId: "newer" });
+		expect(requestDockModel(snapshot([older, newer]), idle)?.requestId).toBe("newer");
+	});
+
 	describe("approvals", () => {
 		it("shows the command beside the reason, with the decisions", () => {
 			const model = requestDockModel(
@@ -85,6 +91,14 @@ describe("requestDockModel", () => {
 			expect(model?.pages[1].question).toBe("How much cooking are you up for?");
 			expect(model?.pages[1].options.map((o) => o.label)).toEqual(["Barely any", "Some is fine"]);
 			expect(model?.canAnswerInline).toBe(true);
+		});
+
+		it("asks a single question in its own words, not by its short title", () => {
+			const model = (properties: Record<string, InputProperty>, message: string) => requestDockModel(snapshot([elicitation(properties, { detail: { message, schema: { properties } } } as Partial<ConversationActivity>)]), idle);
+			const icon = { type: "string", title: "Icon style", enum: ["Outline", "Filled"] } as InputProperty;
+			expect(model({ question_0: icon }, "Which icon style should the app use?")?.pages[0].question).toBe("Which icon style should the app use?");
+			expect(model({ question_0: icon }, "Please answer the following question(s):")?.pages[0].question).toBe("Icon style");
+			expect(model({ question_0: icon, question_1: icon }, "Two things")?.pages[1].question).toBe("Icon style");
 		});
 
 		// question_N_custom is the schema's own way of saying "or write your own".

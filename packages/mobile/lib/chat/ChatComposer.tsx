@@ -75,7 +75,7 @@ import { HardwareReturn } from "./HardwareReturn";
 import { useKeyboardSendRefocus } from "./useKeyboardSendRefocus";
 import { useSettledField } from "./useSettledField";
 import { contextMeterModel, quotaChipModel } from "./contextMeter";
-import { RequestCard } from "./RequestCard";
+import { RequestCard, type UnfinishedAnswers } from "./RequestCard";
 import type { RequestDockModel } from "./requestDockModel";
 import { createRequestGate } from "./requestGate";
 import { queuedConversationMessages } from "./timelineModel";
@@ -489,10 +489,12 @@ function Composer({
 	const quotaChip = quotaChipModel(snapshot.rateLimits);
 	// A blocking question is the next thing to do, so it takes the input's place
 	// rather than pointing at a card somewhere up the timeline.
+	const [unfinishedAnswers] = useState<UnfinishedAnswers>(() => new Map());
 	const requestCard = (request && !requestDismissed ? (
 		<RequestCard
 			key={request.sequence}
 			model={request}
+			unfinished={unfinishedAnswers}
 			growth={fieldGrowth}
 			glide={cardGlide}
 			onDecide={onRequestDecide}

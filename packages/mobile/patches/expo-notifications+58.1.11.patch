@@ -1,0 +1,41 @@
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/ExpoFirebaseMessagingService.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/ExpoFirebaseMessagingService.kt
+index f175435..c359a5b 100644
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/ExpoFirebaseMessagingService.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/service/ExpoFirebaseMessagingService.kt
+@@ -1,7 +1,10 @@
+ package expo.modules.notifications.service
+ 
++import android.content.Intent
++import android.util.Log
+ import com.google.firebase.messaging.FirebaseMessagingService
+ import com.google.firebase.messaging.RemoteMessage
++import expo.modules.notifications.service.delegates.ExpoHandlingDelegate
+ import expo.modules.notifications.service.interfaces.FirebaseMessagingDelegate
+ 
+ open class ExpoFirebaseMessagingService : FirebaseMessagingService() {
+@@ -9,6 +12,25 @@ open class ExpoFirebaseMessagingService : FirebaseMessagingService() {
+     expo.modules.notifications.service.delegates.FirebaseMessagingDelegate(this)
+   }
+ 
++  // While the app is not open, Firebase draws a push itself, without its category's buttons. Made a data message, it comes here.
++  override fun handleIntent(intent: Intent) {
++    if (!intent.getStringExtra("categoryId").isNullOrEmpty() && !ExpoHandlingDelegate(this).isAppInForeground()) {
++      runCatching { keepFromFirebase(intent) }.onFailure { Log.w("expo-notifications", "Could not add a push's buttons", it) }
++    }
++    super.handleIntent(intent)
++  }
++
++  private fun keepFromFirebase(intent: Intent) {
++    val extras = intent.extras ?: return
++    val shown = RemoteMessage(extras).notification ?: return
++    intent.putExtra("title", shown.title)
++    intent.putExtra("message", shown.body)
++    shown.channelId?.let { intent.putExtra("channelId", it) }
++    shown.tag?.let { intent.putExtra("tag", it) }
++    shown.sound?.let { intent.putExtra("sound", it) }
++    extras.keySet().filter { it.startsWith("gcm.n.") || it.startsWith("gcm.notification.") }.forEach(intent::removeExtra)
++  }
++
+   override fun onMessageReceived(remoteMessage: RemoteMessage) = firebaseMessagingDelegate.onMessageReceived(remoteMessage)
+   override fun onNewToken(token: String) = firebaseMessagingDelegate.onNewToken(token)
+   override fun onDeletedMessages() = firebaseMessagingDelegate.onDeletedMessages()

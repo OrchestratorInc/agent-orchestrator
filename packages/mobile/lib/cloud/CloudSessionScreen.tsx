@@ -754,7 +754,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
 	requestSequence.current = request?.sequence;
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
-	const answeredBelow = request && !requestDismissed && request.canAnswerInline ? request.sequence : undefined;
+	const answeredBelow = Boolean(request && !requestDismissed && request.canAnswerInline);
 	const cardShowing = Boolean(request && !requestDismissed);
 	useLayoutEffect(() => {
 		composerIsCard.current = cardShowing;

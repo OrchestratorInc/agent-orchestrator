@@ -53,7 +53,7 @@ func TestOrchestratorWaitingNotificationNamesItAndItsQuestion(t *testing.T) {
 		if muted != tc.muted || ok != tc.ok {
 			t.Errorf("%s: muted %v ok %v", name, muted, ok)
 		}
-		if ok && (name1 != "Storefront" || question != "Use Postgres?") {
+		if ok && (name1 != "Storefront" || question.Summary != "Use Postgres?") {
 			t.Errorf("%s: name %q question %q", name, name1, question)
 		}
 	}
@@ -75,8 +75,8 @@ func TestWorkerQuestionNotificationShowsOnlyAShortTitle(t *testing.T) {
 			t.Fatal(err)
 		}
 		fake := orchestratorAlertFake{kind: domain.KindWorker, mode: domain.OrchestratorModeV2, pending: []domain.PendingInteraction{{Kind: domain.ActivityKindUserInput, Summary: message, Detail: detail}}}
-		if _, got, _, ok := (orchestratorNotifications{store: fake, settings: fake}).waiting(t.Context(), "s-1", "s-1"); !ok || got != tc.want {
-			t.Errorf("%s: %q %v, want %q", name, got, ok, tc.want)
+		if _, got, _, ok := (orchestratorNotifications{store: fake, settings: fake}).waiting(t.Context(), "s-1", "s-1"); !ok || got.Summary != tc.want {
+			t.Errorf("%s: %q %v, want %q", name, got.Summary, ok, tc.want)
 		}
 	}
 }
@@ -90,8 +90,8 @@ func TestOtherSessionsNotifyWithTheirQuestionButNeverAnApproval(t *testing.T) {
 	line := "Which icon style should I use? Pick one below."
 	for kind, want := range map[domain.ActivityKind]string{domain.ActivityKindUserInput: line, domain.ActivityKindApproval: ""} {
 		fake := orchestratorAlertFake{kind: domain.KindWorker, mode: domain.OrchestratorModeV1, pending: []domain.PendingInteraction{{Kind: kind, Summary: message, Detail: detail}}}
-		if _, got, _, ok := (orchestratorNotifications{store: fake, settings: fake}).waiting(t.Context(), "s-1", "s-1"); domain.NotificationLine(got) != want || ok != (want != "") {
-			t.Errorf("%s: %q %v, want %q", kind, got, ok, want)
+		if _, got, _, ok := (orchestratorNotifications{store: fake, settings: fake}).waiting(t.Context(), "s-1", "s-1"); domain.NotificationLine(got.Summary) != want || ok != (want != "") {
+			t.Errorf("%s: %q %v, want %q", kind, got.Summary, ok, want)
 		}
 	}
 }

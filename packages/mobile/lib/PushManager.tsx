@@ -11,7 +11,7 @@ import { Alert, AppState, Platform } from "react-native";
 import { markNotificationRead } from "./api";
 import { shouldPoll } from "./appStatePoll";
 import { getInstallId } from "./installId";
-import { launchNotificationResponse, markNotificationResponseHandled } from "./launchNotification";
+import { isNotificationReply, launchNotificationResponse, markNotificationResponseHandled } from "./launchNotification";
 import { findHost } from "./hosts";
 import { notificationTarget } from "./notificationView";
 import { subscribeNotificationPreferences } from "./notificationPreferences";
@@ -176,6 +176,7 @@ export function PushManager(): null {
 			void launchNotificationResponse().then((r) => handle(r, true));
 		}
 		const sub = Notifications.addNotificationResponseReceivedListener((r) => {
+			if (isNotificationReply(r)) return;
 			void markNotificationResponseHandled(r);
 			handle(r, false);
 		});

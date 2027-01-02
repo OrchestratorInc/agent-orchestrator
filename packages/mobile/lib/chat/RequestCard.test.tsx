@@ -90,6 +90,7 @@ const model = (over: Partial<RequestDockModel> = {}): RequestDockModel => ({
 function render(over: Partial<Props> = {}) {
 	const props: Props = {
 		model: model(),
+		unfinished: new Map(),
 		onDecide: vi.fn(async () => {}),
 		onResolveInput: vi.fn(async () => {}),
 		onShow: vi.fn(),
@@ -223,6 +224,19 @@ it("keeps typed text while moving between questions and sends it with the rest",
 	act(() => byLabel("Next question").props.onPress());
 	await act(async () => byLabel("develop").props.onPress());
 	expect(props.onResolveInput).toHaveBeenCalledWith("req-1", "accept", { question_1_custom: "a branch", question_2: "develop" });
+});
+
+it("still has a half-typed answer after a newer question took its place", () => {
+	const unfinished = new Map();
+	const asked = model({ pages: [page({ freeText: other("question_1_custom") })] });
+	render({ model: asked, unfinished });
+	act(() => otherField().props.onChangeText("a branch"));
+	act(() => renderer!.unmount());
+	render({ model: { ...asked, sequence: 9 }, unfinished });
+	expect(otherField().props.value).toBe("");
+	act(() => renderer!.unmount());
+	render({ model: asked, unfinished });
+	expect(otherField().props.value).toBe("a branch");
 });
 
 it("goes back to a required question left unanswered instead of sending", async () => {

@@ -175,13 +175,14 @@ export async function sendConversationMessage(
 	cfg: ServerConfig,
 	sessionId: string,
 	input: SendMessageInput,
+	sendBy?: number,
 ): Promise<SendMessageResult> {
 	if (input.excerpts?.length) await requireConversationExcerptSupport(cfg, sessionId);
 	const res = await apiRequest(cfg, conversationPath(sessionId, "/messages"), {
 		method: "POST",
 		headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 		body: JSON.stringify(input),
-	}, ...uploadOptions(input.attachments));
+	}, ...uploadOptions(input.attachments, sendBy));
 	return (await res.json()) as SendMessageResult;
 }
 
@@ -353,11 +354,12 @@ export async function resolveInput(
 	requestId: string,
 	action: "accept" | "decline" | "cancel",
 	content?: Record<string, unknown>,
+	sendBy?: number,
 ): Promise<void> {
 	await apiRequest(cfg, conversationPath(sessionId, `/inputs/${encodeURIComponent(requestId)}/resolve`), {
 		method: "POST",
 		body: JSON.stringify({ action, content }),
-	});
+	}, undefined, { sendBy });
 }
 
 export async function resolveReviewerInput(
@@ -747,8 +749,8 @@ export async function streamGlobalConversationEvents(
  * gets no liveness check: on a slow uplink the images fill the link and the
  * small identity checks answer late, which would fail a message still going up.
  */
-function uploadOptions(attachments: readonly unknown[] | undefined): [number | undefined, RequestLaneOptions | undefined] {
-	return attachments?.length ? [ATTACHMENT_REQUEST_TIMEOUT_MS, { priority: "upload" }] : [undefined, undefined];
+function uploadOptions(attachments: readonly unknown[] | undefined, sendBy?: number): [number | undefined, RequestLaneOptions | undefined] {
+	return attachments?.length ? [ATTACHMENT_REQUEST_TIMEOUT_MS, { priority: "upload", sendBy }] : [undefined, { sendBy }];
 }
 
 function conversationPath(sessionId: string, suffix = ""): string {

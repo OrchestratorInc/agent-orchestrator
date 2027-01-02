@@ -110,8 +110,8 @@ export function ThemeProvider({ children, initial }: { children: ReactNode; init
 		// package is exactly what broke the app on such a build. Asking the runtime
 		// for the module directly returns null instead, and the only thing at stake
 		// is whether the window is tinted.
-		const systemUI = requireOptionalNativeModule<{ setBackgroundColorAsync(color: string): Promise<void> }>("ExpoSystemUI");
-		if (systemUI) void systemUI.setBackgroundColorAsync(backgroundColor).catch(() => {});
+		const systemUI = requireOptionalNativeModule<{ setBackgroundColorAsync(color: ReturnType<typeof processColor>): Promise<void> }>("ExpoSystemUI");
+		if (systemUI) void systemUI.setBackgroundColorAsync(processColor(backgroundColor)).catch(() => {});
 	}, [backgroundColor]);
 
 	// Android's navigation bar is system chrome, and it follows the *activity's*

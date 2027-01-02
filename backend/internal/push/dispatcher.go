@@ -43,6 +43,10 @@ type Attention interface {
 // needs-input notifications actually buzz.
 const androidChannelID = "default"
 
+// replyCategoryID is the category the client registers with a Reply action. A
+// client without it shows the notification with no action.
+const replyCategoryID = "reply"
+
 const (
 	// receiptDelay is how long after send we wait before a ticket's receipt is
 	// worth fetching (Expo needs time to attempt delivery).
@@ -337,17 +341,30 @@ func (d *Dispatcher) sweepReceipts(ctx context.Context) {
 	}
 }
 
+func categoryFor(rec domain.NotificationRecord) string {
+	switch rec.Type {
+	case domain.NotificationTurnFinished, domain.NotificationOrchestratorMessage:
+		return replyCategoryID
+	case domain.NotificationNeedsInput:
+		if rec.QuestionID != "" {
+			return replyCategoryID
+		}
+	}
+	return ""
+}
+
 // messageFor builds the Expo message for one device from a notification record.
 // The data blob carries exactly what the app needs to deep-link on tap and to
 // mark the record read; nothing secret beyond the human-readable title/body.
 func messageFor(rec domain.NotificationRecord, says wording, dev mobilebridge.PushDevice, hostID string) Message {
 	return Message{
-		To:        dev.Token,
-		Title:     says.title,
-		Body:      joinLines(says.body, machineName(hostID, dev.HostName, dev.OnlyHost)),
-		Sound:     "default",
-		Priority:  "high",
-		ChannelID: androidChannelID,
+		To:         dev.Token,
+		Title:      says.title,
+		Body:       joinLines(says.body, machineName(hostID, dev.HostName, dev.OnlyHost)),
+		Sound:      "default",
+		Priority:   "high",
+		ChannelID:  androidChannelID,
+		CategoryID: categoryFor(rec),
 		Data: map[string]any{
 			"type":           string(rec.Type),
 			"hostId":         hostID,
@@ -355,6 +372,7 @@ func messageFor(rec domain.NotificationRecord, says wording, dev mobilebridge.Pu
 			"projectId":      string(rec.ProjectID),
 			"prUrl":          rec.PRURL,
 			"notificationId": rec.ID,
+			"questionId":     rec.QuestionID,
 		},
 	}
 }

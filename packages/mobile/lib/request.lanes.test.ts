@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LANE_LIMIT, laneKey, requestLanes } from "./requestLanes";
-import { isTimeoutError, request } from "./request";
+import { isTimeoutError, request, SendTooLateError } from "./request";
 
 // request() is the one way the app reaches the network, and it is where the
 // per-host lanes (requestLanes.ts) apply: a request waits for a slot in its
@@ -83,6 +83,18 @@ it("treats a background POST as a read, so it leaves the action's slot alone", a
 	void request(`${base}/chat-view`, { fetch: send, method: "POST", body: "{}", lanePriority: "background" });
 	await vi.advanceTimersByTimeAsync(0);
 	expect(started).not.toContain("POST /chat-view");
+});
+
+it("never sends a request whose time to go out passed while it waited, and frees its slot", async () => {
+	fillReads();
+	const late = read("/late", { sendBy: Date.now() + 1_000 }).catch((error: unknown) => error);
+	void read("/next");
+	await vi.advanceTimersByTimeAsync(2_000);
+	answers.get("/r0")!();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(await late).toBeInstanceOf(SendTooLateError);
+	expect(started).not.toContain("GET /late");
+	expect(started).toContain("GET /next");
 });
 
 it("never sends a request whose caller gave up while it waited", async () => {

@@ -175,7 +175,7 @@ source_tree() {
 }
 
 js() {
-	local platform=$1 ref=$2 out=$3 base tree work hermesc
+	local platform=$1 ref=$2 out=$3 base tree work entry hermesc
 	case $out in /*) ;; *) out="$PWD/$out" ;; esac
 	tree=$(source_tree "$ref")
 	base="$cache/$platform-$(fingerprint "$tree" "$platform").$(extension "$platform")"
@@ -189,8 +189,9 @@ js() {
 	work=$(mktemp -d)
 	trap "rm -rf '$work'" EXIT
 	mkdir -p "$work/assets"
+	entry=$(cd "$tree" && node -e "require('expo/scripts/resolveAppEntry')" "$tree" "$platform" absolute | tail -n 1)
 	(cd "$tree" && NODE_ENV=production npx expo export:embed --platform "$platform" \
-		--dev false --minify true --entry-file node_modules/expo-router/entry.js \
+		--dev false --minify true --entry-file "$entry" \
 		--bundle-output "$work/main.js" --assets-dest "$work/assets" --reset-cache >&2)
 	hermesc="$tree/node_modules/hermes-compiler/hermesc/$([ "$(uname)" = Darwin ] && echo osx-bin || echo linux64-bin)/hermesc"
 	"$hermesc" -emit-binary -O -w -out "$work/main.hbc" "$work/main.js"

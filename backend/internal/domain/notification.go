@@ -122,6 +122,8 @@ type NotificationRecord struct {
 
 	ChatRequestID        string    `json:"-"`
 	ChatRequestSessionID SessionID `json:"-"`
+	// QuestionID is the question a needs-input notification shows, when a written answer can go to it, unlike an approval.
+	QuestionID string `json:"-"`
 }
 
 // Resolved reports whether the issue behind this notification is closed.

@@ -359,6 +359,8 @@ export type ConversationSnapshot = {
 	hasMoreBefore: boolean;
 	turns: ConversationTurn[];
 	items: ConversationItem[];
+	/** Questions still open that are older than this page's oldest row. Absent on older hosts. */
+	openQuestions?: ConversationActivity[];
 	/** Rows the chat does not show (a returned steer), which the pushed rows' digest still counts. */
 	hiddenRows?: ConversationHiddenRow[];
 	/** Absent on older hosts. */
@@ -465,9 +467,3 @@ export function pendingApproval(snapshot: ConversationSnapshot): ConversationAct
 	);
 }
 
-export function pendingInput(snapshot: ConversationSnapshot): ConversationActivity | undefined {
-	return snapshot.items.find(
-		(item): item is ConversationActivity =>
-			item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending",
-	);
-}

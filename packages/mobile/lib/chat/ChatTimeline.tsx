@@ -324,7 +324,7 @@ function Timeline({
 	 * a record of what was asked, so the same decision never has two live sets of
 	 * controls that could disagree.
 	 */
-	answeredBelow?: number;
+	answeredBelow?: boolean;
 	/** Setup progress for a session that is still starting. */
 	startup?: TimelineStartup;
 	/**
@@ -1582,7 +1582,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 	onCancelEdit(): void;
 	onSubmitEdit(payload: string, body: string): Promise<void>;
 	onEditFocus(): void;
-	answeredBelow?: number;
+	answeredBelow?: boolean;
 	workedOpen: boolean;
 	onToggleWorked(key: string): void;
 	/** The turn is a V2 orchestrator's: what is said, in bubbles, and its face while it works. */
@@ -1837,7 +1837,7 @@ const TimelineItem = memo(function TimelineItem({
 	onEdit?(message: ConversationMessage): void;
 	/** Shown in place of the bubble while this prompt is being edited. */
 	editor?: ReactNode;
-	answeredBelow?: number;
+	answeredBelow?: boolean;
 } & Joins) {
 	const styles = useThemedStyles(makeStyles);
 	// A cloud session's chat frames its control plane's pages; no other chat does.
@@ -1929,14 +1929,14 @@ const TimelineItem = memo(function TimelineItem({
 		);
 	}
 	if (item.activityKind === "approval") {
-		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={item.sequence === answeredBelow} />;
+		return <ApprovalCard activity={item} busy={approvalPending} onDecide={onDecide} handledBelow={answeredBelow} />;
 	}
 	if (item.activityKind === "user_input") {
 		if (question?.id === item.id) return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionCard key={item.id} activity={item} harness={question.harness} onResolve={question.onResolve} /></View>;
 		if (question && item.status === "pending") return null;
 		if (inOrchestratorTurn && item.status !== "pending") return <View style={[styles.assistantRow, joined]}><OrchestratorQuestionRecord activity={item} harness={harness} /></View>;
 		if (item.status !== "pending") return <AnsweredRequest activity={item} harness={harness} />;
-		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={item.sequence === answeredBelow} />;
+		return <UserInputCard activity={item} busy={inputPending} onResolve={onResolveInput} handledBelow={answeredBelow} />;
 	}
 	if (item.activityKind === "system" && item.detail?.event === "compaction") {
 		return <CompactionMarker activity={item} />;

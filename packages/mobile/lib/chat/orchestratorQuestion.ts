@@ -77,7 +77,7 @@ export function cardQuestions(activity: ConversationActivity, harness?: string, 
 }
 
 /** The newest open question; one asked by a turn goes before one asked between turns. */
-function newestQuestion(items: readonly ConversationItem[]): ConversationActivity | undefined {
+export function newestQuestion(items: readonly ConversationItem[]): ConversationActivity | undefined {
 	return items.reduce<ConversationActivity | undefined>((newest, item) => {
 		if (item.kind !== "activity" || item.activityKind !== "user_input" || item.status !== "pending") return newest;
 		if (!newest || Boolean(item.turnId) !== Boolean(newest.turnId)) return !newest || item.turnId ? item : newest;

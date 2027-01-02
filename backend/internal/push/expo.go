@@ -29,6 +29,7 @@ type Message struct {
 	Sound          string         `json:"sound,omitempty"`
 	Priority       string         `json:"priority,omitempty"`
 	ChannelID      string         `json:"channelId,omitempty"`
+	CategoryID     string         `json:"categoryId,omitempty"`
 	MutableContent bool           `json:"mutableContent,omitempty"`
 }
 

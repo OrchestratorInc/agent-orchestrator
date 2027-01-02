@@ -4,7 +4,7 @@ export type InputPropertyEntry = readonly [string, InputProperty];
 
 export function elicitationPromptCopy(value?: string): string | undefined {
 	const copy = value?.trim();
-	if (!copy || /^please answer the following questions\.?$/i.test(copy)) return undefined;
+	if (!copy || /^please answer the following question(?:s|\(s\))?[.:]?$/i.test(copy)) return undefined;
 	return copy;
 }
 

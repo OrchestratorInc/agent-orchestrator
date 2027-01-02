@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { Directions, Gesture, GestureDetector } from "react-native-gesture-handler";
 import type { SharedValue } from "react-native-reanimated";
@@ -28,8 +28,12 @@ import { approvalLayout, type RequestDockModel, type RequestDockOption, type Req
 const towardCard = { ios: "arrow.up", android: "arrow_upward" } as const;
 const ANDROID = Platform.OS === "android";
 
+/** Answers begun on each request, by its sequence and field: a newer question can take a card's place half-answered. */
+export type UnfinishedAnswers = Map<string, unknown>;
+
 type RequestCardProps = {
 	model: RequestDockModel;
+	unfinished: UnfinishedAnswers;
 	growth?: SharedValue<number>;
 	glide?: CardGlide;
 	onDecide(requestId: string, decisionId: string): Promise<void>;
@@ -77,14 +81,20 @@ export function useAnswer(modelBusy: boolean) {
 	return { busy: modelBusy || sending !== undefined, sending, error, setError, run, refuse };
 }
 
-function QuestionRequest({ model, growth, glide, onResolveInput, onDismiss }: RequestCardProps) {
+function useUnfinished<T>(unfinished: UnfinishedAnswers, key: string, initial: () => T) {
+	const [value, setValue] = useState<T>(() => unfinished.has(key) ? unfinished.get(key) as T : initial());
+	useEffect(() => { unfinished.set(key, value); }, [unfinished, key, value]);
+	return [value, setValue] as const;
+}
+
+function QuestionRequest({ model, unfinished, growth, glide, onResolveInput, onDismiss }: RequestCardProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const iconFeedback = usePressFeedback("icon");
-	const [page, setPage] = useState(0);
+	const [page, setPage] = useUnfinished(unfinished, `${model.sequence}:page`, () => 0);
 	const [forward, setForward] = useState(true);
-	const [values, setValues] = useState<Record<string, unknown>>({});
-	const [drafts, setDrafts] = useState<Record<string, string>>({});
+	const [values, setValues] = useUnfinished<Record<string, unknown>>(unfinished, `${model.sequence}:values`, () => ({}));
+	const [drafts, setDrafts] = useUnfinished<Record<string, string>>(unfinished, `${model.sequence}:drafts`, () => ({}));
 	const { busy, sending, error, setError, run, refuse } = useAnswer(model.busy);
 
 	const total = model.pages.length;
@@ -332,10 +342,10 @@ function LinkRequest({ model, growth, glide, onResolveInput, onDismiss }: Reques
 	);
 }
 
-function FormRequest({ model, growth, glide, onResolveInput, onDismiss }: RequestCardProps) {
+function FormRequest({ model, unfinished, growth, glide, onResolveInput, onDismiss }: RequestCardProps) {
 	const styles = useThemedStyles(makeStyles);
 	const fields = model.fields ?? [];
-	const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(fields.map(({ name, property }) => [name, initialInputValue(property)])));
+	const [values, setValues] = useUnfinished<Record<string, unknown>>(unfinished, `${model.sequence}:values`, () => Object.fromEntries(fields.map(({ name, property }) => [name, initialInputValue(property)])));
 	const { busy, sending, error, setError, run, refuse } = useAnswer(model.busy);
 	const send = () => {
 		const problem = inputProblem(fields.map(({ name, property }) => [name, property]), fields.flatMap(({ name, required }) => required ? [name] : []), values);
