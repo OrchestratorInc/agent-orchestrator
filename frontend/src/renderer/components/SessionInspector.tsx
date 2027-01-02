@@ -623,14 +623,15 @@ export const SessionInspector = memo(function SessionInspector({
 		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
 		: undefined;
 	const modularBrowserTabs = browserView !== undefined;
-	const [optimisticBrowserTab, setOptimisticBrowserTab] = useState<{ key: string; prevIds: Set<string> } | null>(null);
+	const [optimisticBrowserTab, setOptimisticBrowserTab] = useState<{ key: string; prevIds: Set<string>; settled: boolean } | null>(null);
 	const optimisticForSession = modularBrowserTabs && optimisticBrowserTab !== null && optimisticBrowserTab.key === uiKey
 		? optimisticBrowserTab
 		: null;
 	const createdRealBrowserTab = optimisticForSession
 		? browserView?.tabs.find((tab) => !optimisticForSession.prevIds.has(tab.id))
 		: undefined;
-	const hasOptimisticBrowserTab = optimisticForSession !== null && createdRealBrowserTab === undefined;
+	const optimisticSettled = optimisticForSession?.settled === true;
+	const hasOptimisticBrowserTab = optimisticForSession !== null && !optimisticSettled && createdRealBrowserTab === undefined;
 	const liveBrowserTabs = (() => {
 		if (!modularBrowserTabs) return NO_BROWSER_TABS;
 		if (!hasOptimisticBrowserTab) return browserView.tabs;
@@ -643,6 +644,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const activeBrowserTabId = hasOptimisticBrowserTab
 		? PENDING_BROWSER_TAB_ID
 		: (createdRealBrowserTab?.id ?? realActiveBrowserTabId);
+	const settledBrowserTabId = createdRealBrowserTab?.id ?? (optimisticSettled ? realActiveBrowserTabId : undefined);
 	const [browserFocusUrlRequest, setBrowserFocusUrlRequest] = useState(0);
 	const pendingNewBrowserTabRef = useRef(0);
 	const resolvedRequestedView: InspectorView = (() => {
@@ -651,8 +653,8 @@ export const SessionInspector = memo(function SessionInspector({
 			if (hasOptimisticBrowserTab && isBrowserInspectorView(requestedView)) {
 				return browserTabView(PENDING_BROWSER_TAB_ID);
 			}
-			if (createdRealBrowserTab && isBrowserInspectorView(requestedView)) {
-				return browserTabView(createdRealBrowserTab.id);
+			if (settledBrowserTabId && isBrowserInspectorView(requestedView)) {
+				return browserTabView(settledBrowserTabId);
 			}
 			if (requestedView === "browser") {
 				return activeBrowserTabId ? browserTabView(activeBrowserTabId) : "browser";
@@ -884,11 +886,12 @@ export const SessionInspector = memo(function SessionInspector({
 			pendingNewBrowserTabRef.current = 0;
 			return;
 		}
-		if (createdRealBrowserTab) {
+		if (createdRealBrowserTab || optimisticSettled) {
 			setOptimisticBrowserTab(null);
 			pendingNewBrowserTabRef.current = 0;
-			if (isBrowserInspectorView(requestedView)) {
-				setView(browserTabView(createdRealBrowserTab.id));
+			if (settledBrowserTabId && isBrowserInspectorView(requestedView)) {
+				const nextBrowserView = browserTabView(settledBrowserTabId);
+				if (requestedView !== nextBrowserView) setView(nextBrowserView);
 			}
 			return;
 		}
@@ -901,7 +904,7 @@ export const SessionInspector = memo(function SessionInspector({
 			return;
 		}
 		if (prev.tabId && chosenBrowserTabId) setView(browserTabView(nextTabId));
-	}, [browserView, chosenBrowserTabId, createdRealBrowserTab, hasOptimisticBrowserTab, modularBrowserTabs, realActiveBrowserTabId, requestedView, setView, uiKey]);
+	}, [browserView, chosenBrowserTabId, createdRealBrowserTab, hasOptimisticBrowserTab, modularBrowserTabs, optimisticSettled, realActiveBrowserTabId, requestedView, setView, settledBrowserTabId, uiKey]);
 	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
 	const closedTabsRef = useRef<InspectorView[]>([]);
 	const closeSidebar = useCallback((keepOpen = false) => {
@@ -1307,13 +1310,17 @@ export const SessionInspector = memo(function SessionInspector({
 			if (addingToBrowser || browserView.tabs.length === 0) {
 				const prevIds = new Set(browserView.tabs.map((tab) => tab.id));
 				if (!addingToBrowser) setView("browser");
-				setOptimisticBrowserTab({ key: uiKey, prevIds });
+				setOptimisticBrowserTab({ key: uiKey, prevIds, settled: false });
 				const clearOptimistic = () => {
 					setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? null : cur));
 				};
 				void browserView.openTab().then(
 					(opened) => {
-						if (!opened) clearOptimistic();
+						if (!opened) {
+							clearOptimistic();
+							return;
+						}
+						setOptimisticBrowserTab((cur) => (cur?.prevIds === prevIds ? { ...cur, settled: true } : cur));
 					},
 					clearOptimistic,
 				);

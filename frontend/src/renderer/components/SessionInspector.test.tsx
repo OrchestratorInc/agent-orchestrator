@@ -10454,6 +10454,7 @@ describe("SessionInspector modular sidebar", () => {
     let resolveOpenTab!: () => void;
     let openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
     let failNextOpen = false;
+    let reuseTabIdNextOpen: string | undefined;
     let nextTabNumber = 2;
 
     const openTabIpc = vi.fn(async ({ viewId, url }: { viewId: string; url?: string }) => {
@@ -10461,6 +10462,14 @@ describe("SessionInspector modular sidebar", () => {
       if (failNextOpen) {
         failNextOpen = false;
         throw new Error("tab cap reached");
+      }
+      if (reuseTabIdNextOpen) {
+        const reusedId = reuseTabIdNextOpen;
+        reuseTabIdNextOpen = undefined;
+        currentTabs = currentTabs.map((tab) => ({ ...tab, active: tab.id === reusedId }));
+        const state = { viewId, activeTabId: reusedId, tabs: currentTabs };
+        tabsListener?.(state);
+        return state;
       }
       const id = `t${nextTabNumber++}`;
       currentTabs = [
@@ -10613,6 +10622,22 @@ describe("SessionInspector modular sidebar", () => {
         await Promise.resolve();
       });
       expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t2");
+      expect(screen.queryByRole("tab", { name: "New tab" })).not.toBeInTheDocument();
+      assertNoPendingInStore(key);
+
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      reuseTabIdNextOpen = "t1";
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+      assertNoPendingInStore(key);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t1");
       expect(screen.queryByRole("tab", { name: "New tab" })).not.toBeInTheDocument();
       assertNoPendingInStore(key);
 
