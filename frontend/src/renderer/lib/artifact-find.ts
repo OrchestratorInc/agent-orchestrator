@@ -1,7 +1,7 @@
-import { createArtifactSearchEngine } from "../../../../backend/internal/renderpage/artifact_find.js";
+import { createArtifactSearchEngine, type ArtifactSearchOptions } from "../../../../backend/internal/renderpage/artifact_find.js";
 import foldExceptions from "./chat-find-fold.json";
 
-export const createArtifactFindEngine = () => createArtifactSearchEngine(foldExceptions);
+export const createArtifactFindEngine = (options?: ArtifactSearchOptions) => createArtifactSearchEngine(foldExceptions, options);
 /** Focus in these keeps its own Find and Escape: code editors, terminals, an editing view. */
 export const nativeFindSelector = createArtifactSearchEngine.nativeFindSelector;
 /** A page's own text fields. */
