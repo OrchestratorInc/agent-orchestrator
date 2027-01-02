@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
@@ -77,7 +78,7 @@ import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
 import { buildPairingOffer, PAIRING_LINK_BASE, pairingCodeUrl, parsePairingLink } from "../../lib/pairing-payload";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 
-const renderSettings = () => render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
+const renderSettings = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
 
 const useAddressForm = () => fireEvent.click(screen.getByRole("button", { name: "Enter address and code instead" }));
 
@@ -516,4 +517,56 @@ it("names the newer release this computer has downloaded as a self-hosted host's
 	expect(remotes.checkHostUpdate).not.toHaveBeenCalled();
 	localUpdate.status = { state: "idle" };
 	useHostUpdateStore.setState({ byUrl: {} });
+});
+
+/** Two machines on the account and one that isn't, with AO Cloud faked at the network edge. */
+async function withCloudHosts(levels: Record<string, string>, run: (cloud: { puts: string[]; refuse: boolean; listDown: boolean }) => Promise<void>) {
+	const cloud = { puts: [] as string[], refuse: false, listDown: false };
+	const bridge = (window as unknown as { ao: { cloudCp: { request: unknown } } }).ao.cloudCp;
+	const originalRequest = bridge.request;
+	bridge.request = async ({ path, method, body }: { path: string; method: string; body?: string }) => {
+		if (method === "GET") return cloud.listDown ? { status: 503, headers: {}, body: "" } : { status: 200, headers: {}, body: JSON.stringify({ hosts: Object.entries(levels).map(([hostId, cloudAccess]) => ({ hostId, label: hostId, url: "", cloudAccess })) }) };
+		cloud.puts.push(`${path} ${body}`);
+		if (cloud.refuse) return { status: 503, headers: {}, body: "" };
+		levels[/hosts\/([^/]+)\/cloud-sessions$/.exec(path)![1]!] = (JSON.parse(body!) as { level: string }).level;
+		return { status: 204, headers: {}, body: "" };
+	};
+	account.cloud = "https://cp.example.test";
+	saved.entries = [
+		{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" },
+		{ hostId: "studio", label: "Studio Mac", url: "http://studio:3011" },
+		{ hostId: "loose", label: "Loose", url: "http://loose:3001" },
+	];
+	try {
+		renderSettings();
+		await run(cloud);
+	} finally {
+		bridge.request = originalRequest;
+	}
+}
+
+it("sets what Cloud agents may do on the picked host only, and shows it even if the list can't be read again", async () => {
+	await withCloudHosts({ "box-a": "off", studio: "start" }, async (cloud) => {
+		await userEvent.click(await screen.findByRole("button", { name: "Remote execution: Off, Box A" }));
+		cloud.listDown = true;
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Always allow/ }));
+
+		await waitFor(() => expect(screen.getByRole("button", { name: "Remote execution: Always allow, Box A" })).toBeEnabled());
+		expect(cloud.puts).toEqual(['/api/cloud/v1/me/hosts/box-a/cloud-sessions {"level":"full"}']);
+		expect(screen.getByRole("button", { name: "Remote execution: Ask first, Studio Mac" })).toBeEnabled();
+		expect(screen.queryByRole("button", { name: /^Remote execution: .*, Loose$/ })).toBeNull();
+	});
+});
+
+it("says so and keeps the host's level when Cloud refuses the change", async () => {
+	await withCloudHosts({ "box-a": "full" }, async (cloud) => {
+		cloud.refuse = true;
+		cloud.listDown = true;
+		await userEvent.click(await screen.findByRole("button", { name: "Remote execution: Always allow, Box A" }));
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Off/ }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not change remote execution on Box A.");
+		expect(screen.getByRole("button", { name: "Remote execution: Always allow, Box A" })).toBeEnabled();
+		expect(cloud.puts).toEqual(['/api/cloud/v1/me/hosts/box-a/cloud-sessions {"level":"off"}']);
+	});
 });

@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { accountHostsKey, useAccountHosts } from "../hooks/useAccountHosts";
+import { useAccountHosts } from "../hooks/useAccountHosts";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { accountHostsQuery } from "../lib/account-hosts-query";
 import { setAccountHostCloudAccess } from "../lib/account-remote-hosts";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
@@ -35,9 +36,9 @@ export function CloudAccessPrompt() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const fadeRequest = useEdgeFadeRef<HTMLDivElement>();
-	const { client, ready, baseUrl } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const hosts = useAccountHosts(baseUrl, ready);
+	const hosts = useAccountHosts(baseUrl, userId, ready);
 	const status = useQuery({ queryKey: mobileStatusQueryKey, queryFn: fetchMobileStatus, enabled: ready });
 	const level = ready ? hosts.data?.find((host) => host.hostId === status.data?.hostId)?.cloudAccess : undefined;
 	const requests = useQuery({
@@ -79,7 +80,7 @@ export function CloudAccessPrompt() {
 		},
 		onSettled: () => Promise.all([
 			queryClient.invalidateQueries({ queryKey: requestsKey }),
-			queryClient.invalidateQueries({ queryKey: accountHostsKey(baseUrl) }),
+			queryClient.invalidateQueries({ queryKey: accountHostsQuery(baseUrl, userId).queryKey }),
 		]),
 	});
 
