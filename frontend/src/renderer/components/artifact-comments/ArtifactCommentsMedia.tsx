@@ -27,7 +27,7 @@ import {
 	type CommentsSelectionRect,
 } from "../../../shared/artifact-comments";
 import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime } from "../../lib/media-playback";
-import { bufferedRanges, dropQueuedSeek, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
+import { bufferedRanges, dropQueuedSeek, playbackUrl, releaseDetachedVideo, reloadVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
 import { artifactCommentAnchorText } from "./anchor-label";
 import { Pressable } from "../ui/pressable";
 
@@ -121,7 +121,9 @@ export function ArtifactVideoPlayer({ active = true, crossOrigin, onError, onSta
 	);
 }
 
-export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, selectedId, src, threads, title, tone: toneName = "thread", pinText }: {
+export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOrigin, getAddress, kind, onError, onPick, onSelect, onSelection, onStale, picked, positionKey, selected, selectedId, src, threads, title, tone: toneName = "thread", pinText }: {
+	/** Where a video that failed to load is now, when not at `src`, such as behind a link that expires. */
+	getAddress?: () => Promise<string | undefined>;
 	kind: "image" | "video";
 	src: string;
 	title: string;
@@ -161,6 +163,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	pinText?: (anchorKey: string) => string | undefined;
 }) {
 	const { t } = useTranslation();
+	// Only a daemon picks the copy; a Cloud address (no crossOrigin) is played as given.
+	const playSrc = kind === "video" && crossOrigin ? playbackUrl(src) : src;
 	const tone = TONES[toneName];
 	const rootRef = useRef<HTMLDivElement>(null);
 	const imageRef = useRef<HTMLImageElement>(null);
@@ -616,9 +620,12 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					}}
 					onCanPlayThrough={() => setLoading(false)}
 					onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
-					onError={() => {
-						setLoading(false);
-						onError?.();
+					onError={(event) => {
+						void reloadVideo(event.currentTarget, getAddress ?? (async () => playSrc)).then((reloaded) => {
+							if (reloaded) return;
+							setLoading(false);
+							onError?.();
+						});
 					}}
 					onLoadStart={(event) => {
 						// A reload aborts the seek a queued one waited behind; it would replay over the restored moment.
@@ -677,7 +684,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					// Only a player that starts on its own loads the whole file ahead; the comment workspace reads what it shows.
 					preload={autoPlay && shownNow ? "auto" : "metadata"}
 					ref={videoRef}
-					src={src}
+					src={playSrc}
 				/>
 				{/* A spinner while it loads (a video about to autoplay included); otherwise a play mark when paused, except in comment mode, where the frame stays clear to draw on. */}
 				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !shouldAutoplay)} waiting={loading} />
@@ -696,7 +703,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 						label={t("artifactComments.seek")}
 						markers={timeline}
 						onSeek={seekWithin}
-						src={src}
+						src={playSrc}
 						trackRef={seekTrackRef}
 						value={Math.min(time, duration)}
 						valueText={formatArtifactCommentTime(time)}

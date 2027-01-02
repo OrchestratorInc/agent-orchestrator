@@ -37,6 +37,33 @@ export function seekVideo(video: HTMLVideoElement, to: number): void {
 	queuedSeek.set(video, { target: to, timer });
 }
 
+/** Where a daemon answers an artifact video with the copy that plays best. */
+export function playbackUrl(src: string): string {
+	if (src.includes("artifactVersion=")) return src;
+	return `${src}${src.includes("?") ? "&" : "?"}playback=1`;
+}
+
+const reloadedAt = new WeakMap<HTMLVideoElement, number>();
+
+/**
+ * After a load error: gets the address again, reloads once and carries on from
+ * the same moment. Answers false when that moment has failed before.
+ */
+export async function reloadVideo(video: HTMLVideoElement, getAddress: () => Promise<string | undefined>): Promise<boolean> {
+	const at = seekTarget(video);
+	const playing = !video.paused;
+	const last = reloadedAt.get(video);
+	if (last !== undefined && Math.abs(last - at) < 1) return false;
+	reloadedAt.set(video, at);
+	const address = await getAddress().catch(() => undefined);
+	if (!video.isConnected) return true;
+	if (!address) return false;
+	if (at > 0) video.addEventListener("loadedmetadata", () => { video.currentTime = at; }, { once: true });
+	video.src = address;
+	if (playing) void Promise.resolve(video.play()).catch(() => {});
+	return true;
+}
+
 export function dropQueuedSeek(video: HTMLVideoElement): void {
 	const queued = queuedSeek.get(video);
 	if (!queued) return;
