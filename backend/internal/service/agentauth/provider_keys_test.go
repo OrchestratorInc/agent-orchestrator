@@ -543,3 +543,69 @@ func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
 		t.Fatalf("stored key after matching removal = %q, want empty", keys["COMMAND_CODE_API_KEY"])
 	}
 }
+
+func TestBitwardenLinks(t *testing.T) {
+	const item = "12345678-1234-1234-1234-123456789abc"
+	const links = `[{"project":"demo","agent":"claude-code","key":"ANTHROPIC_API_KEY","item":"` + item + `","field":"fields.token"}]`
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bw")
+	script := `#!/bin/sh
+[ "$BW_SESSION" = unlocked ] && [ "$*" = "get item ` + item + ` --nointeraction" ] || exit 1
+echo '{"id":"` + item + `","fields":[{"name":"token","value":"only-for-demo"}]}'
+`
+	if runtime.GOOS == "windows" {
+		path += ".cmd"
+		script = `@echo off
+if not "%BW_SESSION%"=="unlocked" exit /b 1
+if not "%*"=="get item ` + item + ` --nointeraction" exit /b 1
+echo {"id":"` + item + `","fields":[{"name":"token","value":"only-for-demo"}]}
+`
+	}
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("AO_BITWARDEN_LINKS", links)
+	t.Setenv("BW_SESSION", "unlocked")
+	resolve, err := BitwardenFromEnv()
+	if err != nil || os.Getenv("BW_SESSION") != "" || os.Getenv("AO_BITWARDEN_LINKS") != "" {
+		t.Fatalf("Bitwarden environment isolation failed: %v", err)
+	}
+	keys, err := resolve(t.Context(), "demo", "claude-code")
+	if err != nil || len(keys) != 1 || keys["ANTHROPIC_API_KEY"] != "only-for-demo" {
+		t.Fatalf("field resolution failed: %v", err)
+	}
+	t.Setenv("AO_BITWARDEN_LINKS", links)
+	t.Setenv("BW_SESSION", "locked")
+	locked, err := BitwardenFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := locked(t.Context(), "demo", "claude-code"); err == nil || keys != nil {
+		t.Fatal("locked vault supplied a credential")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range [][2]string{{"other", "claude-code"}, {"demo", "goose"}} {
+		if keys, err := resolve(t.Context(), scope[0], scope[1]); err != nil || keys != nil {
+			t.Fatal("unrelated launch accessed Bitwarden")
+		}
+	}
+	if keys, err := resolve(t.Context(), "demo", "claude-code"); err == nil || keys != nil {
+		t.Fatal("unavailable vault returned a cached key")
+	}
+}
+
+func TestBitwardenRejectsAmbiguousFields(t *testing.T) {
+	link := bitwardenLink{Item: "expected", Field: "fields.token"}
+	for _, data := range []string{
+		`{"id":"wrong","fields":[{"name":"token","value":"secret"}]}`,
+		`{"id":"expected","fields":[{"name":"token","value":"a"},{"name":"token","value":"b"}]}`,
+		`{"id":"expected","fields":[{"name":"token","value":"a\nb"}]}`,
+	} {
+		if value, ok := link.value([]byte(data)); ok || value != "" {
+			t.Fatal("accepted an invalid vault response")
+		}
+	}
+}

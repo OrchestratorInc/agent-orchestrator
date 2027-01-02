@@ -15309,3 +15309,23 @@ func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalKeysStayInLaunch(t *testing.T) {
+	m := New(Deps{TerminalKeys: func(context.Context, string, string) (map[string]string, error) {
+		return map[string]string{"ANTHROPIC_API_KEY": "private"}, nil
+	}})
+	env := map[string]string{"PATH": "bin"}
+	keys, err := m.resolveTerminalKeys(t.Context(), "demo", "claude-code", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := keys.apply(env)
+	delete(probe, "ANTHROPIC_API_KEY")
+	launch := keys.apply(env)
+	if launch["ANTHROPIC_API_KEY"] != "private" || len(env) != 1 {
+		t.Fatal("credential escaped its launch or was missing")
+	}
+	if _, err := m.resolveTerminalKeys(t.Context(), "demo", "claude-code", launch); err == nil {
+		t.Fatal("linked key overwrote an existing credential")
+	}
+}
