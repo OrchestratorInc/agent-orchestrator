@@ -31,7 +31,7 @@ func TestProjectMoveTakesTheOrchestratorFirstAndStopsAtTheFirstSessionThatStays(
 	f.live, f.failOn, f.intake = liveProject(), "web-1", domain.TrackerIntakeConfig{Enabled: true}
 	st := f.moveProject()
 
-	if want := "here enabled=false|move web-orchestrator|move web-1|cancel|resume|here enabled=true"; strings.Join(f.calls, "|") != want {
+	if want := "here enabled=false|move web-orchestrator|move web-1|destination cancel|cancel|resume|here enabled=true"; strings.Join(f.calls, "|") != want {
 		t.Fatalf("calls = %q, want %q", f.calls, want)
 	}
 	if st.State != "failed" || st.Moved != 1 || !strings.HasPrefix(st.Error, `Moved 1 of 3, then stopped: "Heron" did not move: Claude Code isn't signed in on MacBook B.`) {
