@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 const questionReportPrefix = "question:"
@@ -32,11 +33,11 @@ func asksOrchestrator(worker, orchestrator domain.SessionRecord) bool {
 	return asksInChat(worker) && orchestrator.ID != "" && (worker.ParentSessionID == "" || worker.ParentSessionID == orchestrator.ID)
 }
 
-// withOrchestrator reports a worker's question that is still its orchestrator's to answer. It is the user's when the worker
+// withOrchestrator reports a worker's question that is still its orchestrator's to answer. A secret card never is. It is the user's when the worker
 // asks for work of theirs or whether to review a pull request, or they wrote to it since, and once the wait is over, the wake failed, or the woken turn ended with
 // the question open.
 func (n *NeedsYou) withOrchestrator(ctx context.Context, project domain.ProjectRecord, orchestrator, worker domain.SessionRecord, ask domain.OpenInteraction) (bool, error) {
-	if !n.v2(ctx) || project.Config.Paused || !asksOrchestrator(worker, orchestrator) || ask.Kind != domain.ActivityKindUserInput ||
+	if !n.v2(ctx) || project.Config.Paused || !asksOrchestrator(worker, orchestrator) || ask.Kind != domain.ActivityKindUserInput || secretrequest.IsCard(ask.Detail) ||
 		strings.HasPrefix(ask.RequestID, domain.ReportQuestionPrefix) || ask.AsksForReview() || !n.now().Before(ask.CreatedAt.Add(needsyou.QuestionWait)) {
 		return false, nil
 	}

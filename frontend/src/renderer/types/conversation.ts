@@ -494,6 +494,7 @@ export interface UserInputDetail {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, Record<string, unknown>>;
+		secretRequest?: { reason: string; url?: string };
 		_meta?: Record<string, unknown>;
 	};
 	url?: string;
@@ -1321,6 +1322,10 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
 /** An ask_user question: the daemon, not the turn that asked it, waits for the answer. */
 export function outlivesTurn(item: ConversationActivity): boolean {
 	return item.detail?.inputAsync === true || Boolean(item.requestId?.startsWith("ao-ask-"));
+}
+
+export function secretRequest(item: ConversationActivity) {
+	return outlivesTurn(item) ? item.detail?.schema?.secretRequest : undefined;
 }
 
 /**

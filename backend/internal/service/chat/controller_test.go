@@ -28,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 // These run against a real SQLite store rather than a mock, because the point is
@@ -8383,7 +8384,7 @@ func TestAskUserReturnsTheAnswerOrSendsALateOneAsTheNextMessage(t *testing.T) {
 	})
 }
 
-func TestAnOpenAskUserQuestionIsAnsweredAfterADaemonRestart(t *testing.T) {
+func TestOpenAskUserAndSecretCardsAreAnsweredAfterADaemonRestart(t *testing.T) {
 	agentStopped := &nativeHistoryConversation{fakeConversation: newFakeConversation()}
 	agentRunning := &liveReconnectedConversation{&nativeHistoryConversation{fakeConversation: newFakeConversation()}}
 	for name, restarted := range map[string]ports.ChatConversation{"agent kept running": agentRunning, "agent stopped too": agentStopped} {
@@ -8392,12 +8393,14 @@ func TestAnOpenAskUserQuestionIsAnsweredAfterADaemonRestart(t *testing.T) {
 			ctx := context.Background()
 			signals := &recordingActivity{}
 			var ids atomic.Int32
+			files := &secretFiles{}
 			start := func(conv ports.ChatConversation, providerConversationID string) (*chatsvc.Service, *chatsvc.Controller) {
 				svc := chatsvc.New(chatsvc.Options{
 					Store: st, Reader: fullSnapshotReader(st), Sessions: st, Activity: signals, Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
 					Log: slog.New(slog.DiscardHandler), NewID: func() string { return fmt.Sprintf("ask-restart-%d", ids.Add(1)) },
 				})
 				t.Cleanup(func() { svc.StopAll(ctx) })
+				svc.SetSecretFiles(files)
 				controller, err := svc.Start(ctx, chatsvc.StartConfig{
 					SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
 					WorkspacePath: t.TempDir(), ProviderConversationID: providerConversationID,
@@ -8416,9 +8419,15 @@ func TestAnOpenAskUserQuestionIsAnsweredAfterADaemonRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			secret, err := controller.RequestSecret(ctx, secretrequest.Request{
+				Label: "Shop login", Reason: "To sign in.", Fields: []secretrequest.Field{{Name: "email", Label: "Email", Optional: true}, {Name: "password", Label: "Password"}},
+			}, files, 0)
+			if err != nil || secret.Status != secretrequest.StatusPending {
+				t.Fatalf("secret card = %+v, %v", secret, err)
+			}
 			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
 			awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
-				return s.Turns[0].State == domain.TurnStateCompleted && len(s.Activities) == 1 && s.Activities[0].TurnID == s.Turns[0].ID
+				return s.Turns[0].State == domain.TurnStateCompleted && len(s.Activities) == 2 && s.Activities[0].TurnID == s.Turns[0].ID
 			})
 			if restarted == ports.ChatConversation(agentStopped) {
 				err = first.TerminateAll(ctx)
@@ -8449,6 +8458,21 @@ func TestAnOpenAskUserQuestionIsAnsweredAfterADaemonRestart(t *testing.T) {
 			}
 			if err := controller.ResolveInput(ctx, open.RequestID, answer); errors.As(err, &asMessage) {
 				t.Fatal("the answer went out twice")
+			}
+
+			if err := controller.ResolveInput(ctx, secret.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"secret_0": "ada@example.com"}}); err == nil || errors.As(err, &asMessage) {
+				t.Fatalf("a restored card with its required value missing = %v, want it refused", err)
+			}
+			asMessage = nil
+			given := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"secret_1": "hunter2"}}
+			if err := controller.ResolveInput(ctx, secret.RequestID, given); !errors.As(err, &asMessage) || !strings.HasPrefix(asMessage.Text, "Password (saved in `/private/1`") {
+				t.Fatalf("secret after the restart = %v, want its file as the next message", err)
+			}
+			snapshot := awaitStoreSnapshot(t, st, controller.ConversationID(), func(s store.ConversationSnapshot) bool {
+				return s.Activities[1].Status == domain.ActivityStatusResolved
+			})
+			if strings.Contains(fmt.Sprintf("%+v %s", snapshot, snapshot.Activities[1].Detail), "hunter2") || !slices.Equal(files.saved, []string{"hunter2"}) {
+				t.Fatalf("the chat holds the secret, or it was not saved: %v", files.saved)
 			}
 		})
 	}
@@ -8639,5 +8663,86 @@ func TestUnconfirmedAnswerKeepsReceiptOnRetry(t *testing.T) {
 	}
 	if !errors.Is(outcome, ports.ErrChatReplyUnconfirmed) {
 		t.Fatalf("duplicate send reported as %v", outcome)
+	}
+}
+
+type secretFiles struct {
+	vault map[string]string
+	saved []string
+}
+
+func (f *secretFiles) SaveFile(_ context.Context, value string, reference *domain.SecretReference) (string, error) {
+	if reference != nil {
+		if value = f.vault[reference.Reference]; value == "" {
+			return "", errors.New("1Password is locked")
+		}
+	}
+	f.saved = append(f.saved, value)
+	return fmt.Sprintf("/private/%d", len(f.saved)), nil
+}
+
+func TestRequestSecretKeepsTheValueOutOfTheChat(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	files := &secretFiles{vault: map[string]string{}}
+	login := secretrequest.Request{Label: "Shop login", Reason: "To sign in.", Fields: []secretrequest.Field{{Name: "email", Label: "Email"}, {Name: "password", Label: "Password"}}}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) == 1 })
+
+	answered := make(chan secretrequest.Response, 1)
+	go func() {
+		response, err := h.ctrl.RequestSecret(ctx, login, files, time.Minute)
+		if err != nil {
+			t.Error(err)
+		}
+		answered <- response
+	}()
+	shown := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	accept := func(id string, content map[string]any) error {
+		return h.ctrl.ResolveInput(ctx, id, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: content})
+	}
+	if err := accept(shown.Activities[0].RequestID, map[string]any{"secret_0": "ada@example.com"}); err == nil {
+		t.Fatal("a card with a required value missing was accepted")
+	}
+	for _, kind := range []string{access.CallerSession, access.CallerToken} {
+		agent := access.WithCaller(ctx, access.Caller{Kind: kind})
+		if err := h.ctrl.ResolveInput(agent, shown.Activities[0].RequestID, ports.ChatInputResponse{
+			Action: ports.ChatInputActionAccept, Content: map[string]any{"secret_0": "ada@example.com", "secret_1": "from-an-agent"},
+		}); err == nil || !strings.Contains(err.Error(), "Only the user") {
+			t.Fatalf("a %s filled in the card: %v", kind, err)
+		}
+	}
+	if err := accept(shown.Activities[0].RequestID, map[string]any{"secret_0": "ada@example.com", "secret_1": " hunter2 "}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answered; got.Status != secretrequest.StatusSaved || !slices.Equal(got.Files, []secretrequest.File{{Name: "email", Path: "/private/1"}, {Name: "password", Path: "/private/2"}}) {
+		t.Fatalf("answer = %+v", got)
+	}
+
+	reference := domain.SecretReference{AccountID: "work", Reference: "op://Work/Shop/token"}
+	fromVault := map[string]any{"onePassword": map[string]any{"accountId": reference.AccountID, "reference": reference.Reference}}
+	late, err := h.ctrl.RequestSecret(ctx, secretrequest.Request{Label: "Shop token", Reason: "To deploy.", Fields: []secretrequest.Field{{Name: "token", Label: "Token"}}}, files, 0)
+	if err != nil || late.Status != secretrequest.StatusPending {
+		t.Fatalf("unanswered request = %+v, %v", late, err)
+	}
+	if err := accept(late.RequestID, fromVault); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Fatalf("locked 1Password = %v", err)
+	}
+	files.vault[reference.Reference] = "vault-token"
+	var asMessage *ports.ChatInputAnswerMessage
+	if err := accept(late.RequestID, fromVault); !errors.As(err, &asMessage) || !strings.Contains(asMessage.Text, "/private/3") {
+		t.Fatalf("late answer = %v, want the file as the next message", err)
+	}
+	if !slices.Equal(files.saved, []string{"ada@example.com", " hunter2 ", "vault-token"}) {
+		t.Fatalf("saved = %v", files.saved)
+	}
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 2 && s.Activities[1].Status == domain.ActivityStatusResolved
+	})
+	history := fmt.Sprintf("%+v %s %s %s", snapshot, snapshot.Activities[0].Detail, snapshot.Activities[1].Detail, asMessage.Text)
+	for _, value := range append(files.saved, reference.Reference) {
+		if strings.Contains(history, value) {
+			t.Fatalf("the chat holds %q", value)
+		}
 	}
 }

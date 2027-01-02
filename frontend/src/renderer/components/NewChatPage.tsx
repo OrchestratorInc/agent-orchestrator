@@ -731,6 +731,7 @@ export function NewChatPage({ projectId, hostId, report, home = false }: { proje
 				assetBaseUrl={remoteBase}
 				assetSessionId={preparedId ?? ""}
 				remoteHostId={hostId}
+				secretsEnabled={!task.isCloudProject}
 				startsInCloud={task.isCloudProject}
 				startsInProjectId={projectId}
 				// The pending launch below tracks its own unanswered send.

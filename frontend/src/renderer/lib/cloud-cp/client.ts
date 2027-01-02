@@ -812,6 +812,7 @@ export interface CloudCpClient {
 	}>;
 	decideChatApproval(orgId: string, sessionId: string, requestId: string, decisionId: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
 	resolveChatInput(orgId: string, sessionId: string, requestId: string, answer: { action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
+	createSessionSecretFile(orgId: string, sessionId: string, value: string, options?: CloudCpRequestOptions): Promise<{ path: string }>;
 	/** Takes a shared session's composer lease, or renews it when already held. */
 	acquireComposer(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
 	/** Extends a held grant; `typing` reports a keystroke since the last renewal. */
@@ -1757,6 +1758,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		resolveChatInput: (orgId, sessionId, requestId, answer, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/inputs/${seg(requestId)}/resolve`, {
 				body: answer, resourceForbidden: true, signal: o?.signal,
+			}),
+		createSessionSecretFile: (orgId, sessionId, value, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/secret-files`, {
+				body: { value }, resourceForbidden: true, signal: o?.signal,
 			}),
 		acquireComposer: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/acquire`, { signal: o?.signal }),

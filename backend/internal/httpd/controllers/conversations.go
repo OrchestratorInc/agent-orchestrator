@@ -31,6 +31,7 @@ import (
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -179,6 +180,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
 	r.Post("/sessions/{sessionId}/conversation/questions", c.askQuestions)
+	r.Post("/sessions/{sessionId}/conversation/secrets", c.requestSecret)
 	r.Post("/sessions/{sessionId}/conversation/quick-replies", c.suggestReplies)
 	r.Post("/sessions/{sessionId}/conversation/objective-suggestion", c.suggestObjective)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
@@ -1649,6 +1651,41 @@ func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, AskConversationQuestionsResponse{
 		Status: answer.Status, RequestID: answer.RequestID, Answers: answers,
 	})
+}
+
+func (c *ConversationsController) requestSecret(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		RequestSecret(context.Context, domain.SessionID, secretrequest.Request) (secretrequest.Response, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/secrets")
+		return
+	}
+	var req RequestConversationSecretRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	fields := make([]secretrequest.Field, 0, len(req.Fields))
+	for _, field := range req.Fields {
+		fields = append(fields, secretrequest.Field(field))
+	}
+	request, err := secretrequest.Validate(secretrequest.Request{
+		Label: req.Label, Reason: req.Reason, URL: req.URL, Placeholder: req.Placeholder, Fields: fields, Value: req.Value,
+	})
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "SECRET_REQUEST_INVALID", err.Error(), nil)
+		return
+	}
+	answer, err := svc.RequestSecret(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), request)
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	files := make([]ConversationSecretFile, 0, len(answer.Files))
+	for _, file := range answer.Files {
+		files = append(files, ConversationSecretFile(file))
+	}
+	envelope.WriteJSON(w, http.StatusOK, RequestConversationSecretResponse{Status: answer.Status, RequestID: answer.RequestID, Files: files})
 }
 
 func (c *ConversationsController) suggestReplies(w http.ResponseWriter, r *http.Request) {

@@ -13,12 +13,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 const askRequestPrefix = "ao-ask-"
 
 type askQuestion struct {
 	questions []askuser.Question
+	secret    *secretCard
 	review    *reviewOffer
 	answered  chan askuser.Response
 	waiting   bool
@@ -26,6 +28,14 @@ type askQuestion struct {
 	// settle acts on the user's answer before the question closes; an error keeps it open. Nil for the
 	// agent's own questions.
 	settle func(ctx context.Context, answers []askuser.Answer) error
+}
+
+func (question *askQuestion) input() *ports.ChatInputRequest {
+	if question.secret != nil {
+		message, schema := secretrequest.Form(question.secret.request)
+		return &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: message, Schema: schema}
+	}
+	return reviewInput(question.questions, question.review)
 }
 
 // AskQuestions shows an agent's ask_user questions in the session's chat and
@@ -72,12 +82,15 @@ func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Ques
 	if joined {
 		return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
 	}
+	return c.awaitAnswer(ctx, requestID, question, wait), nil
+}
 
+func (c *Controller) awaitAnswer(ctx context.Context, requestID string, question *askQuestion, wait time.Duration) askuser.Response {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case response := <-question.answered:
-		return response, nil
+		return response
 	case <-timer.C:
 	case <-ctx.Done():
 	}
@@ -85,11 +98,11 @@ func (c *Controller) askWithReview(ctx context.Context, questions []askuser.Ques
 	defer c.mu.Unlock()
 	select {
 	case response := <-question.answered:
-		return response, nil
+		return response
 	default:
 	}
 	question.waiting = false
-	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}, nil
+	return askuser.Response{Status: askuser.StatusPending, RequestID: requestID}
 }
 
 // showOrJoinQuestion draws question in the chat, or adds its review offer to the review question already open there.
@@ -134,7 +147,7 @@ func (c *Controller) showAskQuestion(ctx context.Context, requestID string, ques
 	event := ports.ChatEvent{
 		Kind: ports.ChatEventInputRequested, ProviderTurnID: providerTurnID, ProviderEventID: requestID, RequestID: requestID, ProviderItemID: requestID,
 		ActivityKind: domain.ActivityKindUserInput, ActivityStatus: domain.ActivityStatusPending,
-		Input: reviewInput(question.questions, question.review),
+		Input: question.input(),
 	}
 	projected, _, err := c.projectEvent(ctx, event)
 	if err != nil || !projected {
@@ -150,7 +163,7 @@ func (c *Controller) showAskQuestion(ctx context.Context, requestID string, ques
 // restoreAskQuestions takes over the ask_user questions left open by an earlier
 // daemon. The calls that asked them are gone, so an answer goes out as the
 // user's next message.
-func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivity) {
+func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivity, files SecretFiles) {
 	for _, activity := range activities {
 		if activity.Status != domain.ActivityStatusPending || !strings.HasPrefix(activity.RequestID, askRequestPrefix) {
 			continue
@@ -171,7 +184,11 @@ func (c *Controller) restoreAskQuestions(activities []domain.ConversationActivit
 		if json.Unmarshal(detail.Schema, &schema) == nil && schema.Meta[domain.ReviewQuestionMetaKey] != nil {
 			_ = json.Unmarshal(schema.Meta[domain.ReviewQuestionMetaKey], &review)
 		}
-		c.askQuestions[activity.RequestID] = &askQuestion{questions: askuser.FormQuestions(detail.Schema), review: review}
+		question := &askQuestion{questions: askuser.FormQuestions(detail.Schema), review: review}
+		if request, ok := secretrequest.FormRequest(detail.Schema); ok {
+			question = &askQuestion{secret: &secretCard{request: request, files: files}}
+		}
+		c.askQuestions[activity.RequestID] = question
 	}
 }
 
@@ -193,6 +210,11 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 	c.reviewAskMu.Lock()
 	c.mu.Lock()
 	question := c.askQuestions[requestID]
+	if question != nil && question.secret != nil {
+		c.mu.Unlock()
+		c.reviewAskMu.Unlock()
+		return true, c.resolveSecretCard(ctx, requestID, question, response)
+	}
 	fromAgent := question != nil && question.review != nil && (caller.From(ctx) != "" || access.CallerFrom(ctx).Kind == access.CallerToken)
 	changed := question != nil && response.Action == ports.ChatInputActionAccept && question.review.hasUnseenPR(response.Content)
 	if !changed && !fromAgent {
@@ -216,21 +238,24 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 			result = askuser.Response{Status: askuser.StatusAnswered, RequestID: requestID, Answers: answers}
 		}
 	}
-	reopen := func() {
-		c.mu.Lock()
-		c.askQuestions[requestID] = question
-		c.mu.Unlock()
-	}
 	if question.settle != nil && result.Status == askuser.StatusAnswered {
 		if err := question.settle(ctx, result.Answers); err != nil {
-			reopen()
+			c.reopenQuestion(requestID, question)
 			return true, err
 		}
 	}
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})
-	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, string(detail), c.now()); err != nil {
-		reopen()
-		return true, errors.Errorf("record input %s: %w", requestID, err)
+	message := ""
+	if result.Status == askuser.StatusAnswered {
+		message = askuser.MessageText(result.Answers)
+	}
+	return true, c.answerQuestion(ctx, requestID, question, string(detail), result, message)
+}
+
+func (c *Controller) answerQuestion(ctx context.Context, requestID string, question *askQuestion, detail string, result askuser.Response, message string) error {
+	if err := c.store.ResolveApproval(ctx, c.conversation.ID, requestID, detail, c.now()); err != nil {
+		c.reopenQuestion(requestID, question)
+		return errors.Errorf("record input %s: %w", requestID, err)
 	}
 	c.mu.Lock()
 	waiting := question.waiting
@@ -238,14 +263,20 @@ func (c *Controller) resolveAskQuestion(ctx context.Context, requestID string, r
 		question.answered <- result
 	}
 	c.mu.Unlock()
-	asMessage := !waiting && result.Status == askuser.StatusAnswered
+	asMessage := !waiting && message != ""
 	if !asMessage || c.busy() {
 		c.reportInteractionResolved(ctx, "chat.input.resolved", c.now())
 	}
 	if asMessage {
-		return true, &ports.ChatInputAnswerMessage{Text: askuser.MessageText(result.Answers)}
+		return &ports.ChatInputAnswerMessage{Text: message}
 	}
-	return true, nil
+	return nil
+}
+
+func (c *Controller) reopenQuestion(requestID string, question *askQuestion) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.askQuestions[requestID] = question
 }
 
 func anyAnswerGiven(answers []askuser.Answer) bool {

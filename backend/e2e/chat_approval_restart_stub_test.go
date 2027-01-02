@@ -321,7 +321,7 @@ func TestCancelledMoveHereLeavesNoAgentAfterDaemonSIGKILL(t *testing.T) {
 	useFakeApprovalAgent(t)
 	binDir, pidFile := t.TempDir(), filepath.Join(t.TempDir(), "agent.pid")
 	shim := "#!/bin/sh\ncase \"$1\" in\n  auth) printf '0 credentials\\n'; exit ;;\n  --version) printf '1.0.0\\n'; exit ;;\nesac\n" +
-		"echo $$ > \"$AO_E2E_AGENT_PID\"\n[ \"$1\" = acp ] && exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$'\nexec sleep 300\n"
+		"[ -n \"$AO_SESSION_ID\" ] && echo $$ > \"$AO_E2E_AGENT_PID\"\n[ \"$1\" = acp ] && exec \"$AO_E2E_TEST_BINARY\" -test.run='^TestFakeApprovalACP$'\nexec sleep 300\n"
 	if err := os.WriteFile(filepath.Join(binDir, "opencode"), []byte(shim), 0o700); err != nil {
 		t.Fatal(err)
 	}

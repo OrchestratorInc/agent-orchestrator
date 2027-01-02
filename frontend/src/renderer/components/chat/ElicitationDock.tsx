@@ -20,9 +20,11 @@ import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questio
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
 import { slackAnswerLabel } from "./slack-labels";
 import { AnsweredReview } from "./ReviewQuestion";
+import { SecretRequestForm, SecretRequestHistory } from "./SecretRequestForm";
+import { apiErrorMessage } from "../../lib/api-client";
 import { Folded } from "./WorkerUpdates";
 import { reviewOffer } from "../../lib/review-offer";
-import type { ConversationActivity } from "../../types/conversation";
+import { secretRequest, type ConversationActivity } from "../../types/conversation";
 import { Button } from "../ui/button";
 import { CloseButton } from "../ui/close-button";
 import { Input } from "../ui/input";
@@ -46,11 +48,15 @@ const ANSWER = "[data-elicitation-answer]";
 export function ElicitationDock({
 	activity,
 	harness,
+	hostId,
+	cloud,
 	draftScope,
 	currentPendingRequestIdRef,
 	onResolve,
 }: {
 	activity: ConversationActivity;
+	hostId?: string;
+	cloud?: boolean;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
 	draftScope?: ChatDraftScope;
@@ -80,7 +86,7 @@ export function ElicitationDock({
 			forgetQuestionDraft(activity.id);
 			if (draftScope) clearChatElicitationDraft(draftScope, requestId);
 		} catch (reason) {
-			setError(reason instanceof Error ? reason.message : "The answer could not be sent.");
+			setError(apiErrorMessage(reason, "The answer could not be sent."));
 		} finally {
 			setSubmitting(false);
 		}
@@ -95,7 +101,9 @@ export function ElicitationDock({
 			data-testid="elicitation-dock"
 			className="elicitation-dock outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
-			{activity.detail?.inputMode === "url" ? (
+			{secretRequest(activity) ? (
+				<SecretRequestForm activity={activity} hostId={hostId} cloud={cloud} submitting={submitting} disabled={submitting || unavailable} onResolve={resolve} />
+			) : activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
 				<FormRequest
@@ -135,6 +143,7 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	const { t } = useTranslation();
 	const bubbles = useContext(BubbleReplies);
 	const queued = useContext(QueuedAnswers).has(activity.requestId ?? "");
+	if (secretRequest(activity)) return <SecretRequestHistory activity={activity} />;
 	const response = activity.inputResponse;
 	const answered = !queued && (activity.status === "resolved" || activity.status === "completed") && response?.action === "accept";
 	const outcome = queued ? t("chat.input.queued") : activity.status === "failed" ? "Question expired"

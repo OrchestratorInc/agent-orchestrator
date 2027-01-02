@@ -8,6 +8,8 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { aoBridge } from "../lib/bridge";
 import { LOCAL_HOST } from "../lib/hosts";
 import type { AgentLoginMenuAction, AgentLoginRequest } from "../../main/agent-login-ipc";
+import { credentialFields, type KeyCredential } from "./useProviderKeys";
+import type { SecretReference } from "./useSecretAccounts";
 import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "./useShellTerminals";
 
 export type AgentAuthPlan = components["schemas"]["AgentAuthPlan"];
@@ -34,8 +36,8 @@ async function viaMain<T>(hostId: string | undefined, request: AgentLoginRequest
 // An empty secret on a provider-key method reuses the key AO already saved;
 // device publishes the key to the OS user environment or withdraws it; left
 // undefined, the key keeps its current setting.
-export async function startAgentUILogin(agentId: string, method: string, secret: string, hostId?: string, model?: string, device?: boolean): Promise<AgentLoginSnapshot> {
-	return startLogin(agentId, method, hostId, { ...(secret ? { secret } : {}), ...(model ? { model } : {}), ...(device !== undefined ? { device } : {}) });
+export async function startAgentUILogin(agentId: string, method: string, credential: KeyCredential, hostId?: string, model?: string, device?: boolean): Promise<AgentLoginSnapshot> {
+	return startLogin(agentId, method, hostId, { ...credentialFields(credential), ...(model ? { model } : {}), ...(device !== undefined ? { device } : {}) });
 }
 
 /** Saves a key for a provider picked from the harness's own catalog, in that harness's own store. */
@@ -43,7 +45,7 @@ export async function startCatalogKeyLogin(agentId: string, provider: string, se
 	return startLogin(agentId, "provider_key", hostId, { secret, provider });
 }
 
-async function startLogin(agentId: string, method: string, hostId: string | undefined, options: { secret?: string; model?: string; device?: boolean; provider?: string }): Promise<AgentLoginSnapshot> {
+async function startLogin(agentId: string, method: string, hostId: string | undefined, options: { secret?: string; model?: string; device?: boolean; provider?: string; reference?: SecretReference }): Promise<AgentLoginSnapshot> {
 	const { data, error } = await viaMain<AgentLoginSnapshot>(hostId, { action: "start", agentId, method, ...options })
 		?? await clientForSessionHost(hostId).POST("/api/v1/agents/{agent}/auth/operations", {
 			params: { path: { agent: agentId } }, body: { method, ...options },

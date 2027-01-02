@@ -17,6 +17,7 @@ import (
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 const workerPRLink = "https://github.com/acme/web/pull/7"
@@ -168,13 +169,24 @@ func (r *needsRig) forks() {
 
 func (r *needsRig) asks(conversation string, kind domain.ActivityKind, questions ...askuser.Question) string {
 	r.t.Helper()
-	id, summary, detail := r.next("ask"), "Run gh issue create", []byte(`{}`)
 	if kind == domain.ActivityKindUserInput {
 		message, schema := askuser.Form(questions)
-		raw, err := json.Marshal(map[string]any{"schema": schema})
-		r.must(err)
-		summary, detail = message, raw
+		return r.opens(conversation, kind, message, map[string]any{"schema": schema})
 	}
+	return r.opens(conversation, kind, "Run gh issue create", map[string]any{})
+}
+
+func (r *needsRig) asksSecret(conversation string) string {
+	r.t.Helper()
+	message, schema := secretrequest.Form(secretrequest.Request{Label: "Shop token", Reason: "To read the orders."})
+	return r.opens(conversation, domain.ActivityKindUserInput, message, map[string]any{"message": message, "schema": schema})
+}
+
+func (r *needsRig) opens(conversation string, kind domain.ActivityKind, summary string, form map[string]any) string {
+	r.t.Helper()
+	id := r.next("ask")
+	detail, err := json.Marshal(form)
+	r.must(err)
 	r.must(r.store.UpsertActivity(r.ctx, conversation, "", domain.ConversationActivity{
 		ID: id, Kind: kind, Status: domain.ActivityStatusPending, Summary: summary, Detail: detail, RequestID: id, ProviderItemID: id,
 	}, r.now))
@@ -846,6 +858,20 @@ func TestWorkerQuestionGoesStraightToTheUser(t *testing.T) {
 		r.userSees("beside a question the orchestrator has", 1, 1)
 		r.wants("beside a question the orchestrator has", domain.NeedsYouPermission)
 	})
+	t.Run("a secret card", func(t *testing.T) {
+		r := newQuestionRig(t)
+		r.asksSecret(r.chatID)
+		r.must(r.alerts.Notify(r.ctx, ports.NotificationIntent{Type: domain.NotificationNeedsInput, SessionID: r.worker, ProjectID: "proj"}))
+		r.pass()
+		r.userSees("asked", 1, 1)
+		r.wakes("asked", 0)
+		if item := r.items()[0]; item.Kind != domain.NeedsYouQuestion || item.Title != "Shop token" {
+			t.Fatalf("item = %+v", item)
+		}
+		if note, _ := r.needsYou().UserMessage(r.ctx, domain.SessionRecord{ID: r.orchestratorID(), ProjectID: "proj"}); note != "" {
+			t.Fatalf("the orchestrator is asked to pass a secret on: %q", note)
+		}
+	})
 }
 
 func TestBlockedReportLeftByTheOrchestratorBecomesAQuestion(t *testing.T) {
@@ -967,6 +993,8 @@ func TestASubagentsRequestShowsAsItsWorkers(t *testing.T) {
 			t.Fatalf("item = %+v", item)
 		}
 	}
+	r.asksSecret(working)
+	r.wants("a secret only the user can give", domain.NeedsYouPermission, domain.NeedsYouQuestion, domain.NeedsYouQuestion)
 }
 
 func TestATerminalWorkersPromptShowsARow(t *testing.T) {

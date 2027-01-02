@@ -206,7 +206,26 @@ export type SuggestionIcon =
 /** What a picked session or pull request puts in the message. */
 export type ComposerReference =
 	| { kind: "link"; href: string }
-	| { kind: "session"; href: string; title: string; provider: string; look?: string };
+	| { kind: "session"; href: string; title: string; provider: string; look?: string }
+	| { kind: "secret"; name: string; wire: string };
+
+const SECRET_MENTION = /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in "[^"\n]*"; read it inside commands and never print it\)/g;
+
+export const secretMention = (name: string, path: string) => `${name} (saved in "${path.replaceAll("\\", "/")}"; read it inside commands and never print it)`;
+
+export function splitSecretMentions(text: string): Array<string | Extract<ComposerReference, { kind: "secret" }>> {
+	const parts: ReturnType<typeof splitSecretMentions> = [];
+	let from = 0;
+	for (const match of text.matchAll(SECRET_MENTION)) {
+		if (match.index > from) parts.push(text.slice(from, match.index));
+		parts.push({ kind: "secret", name: match[1], wire: match[0] });
+		from = match.index + match[0].length;
+	}
+	if (from < text.length || parts.length === 0) parts.push(text.slice(from));
+	return parts;
+}
+
+export const mentionedSecretNames = (text: string) => [...text.matchAll(SECRET_MENTION)].map((match) => match[1]);
 
 export interface ComposerSessionCandidate {
 	/** The session's `ao://sessions/...` link. */

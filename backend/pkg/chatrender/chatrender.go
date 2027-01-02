@@ -19,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 // Limits and defaults of a published page, as `ao render` and html_render
@@ -86,7 +87,7 @@ func ServeMCP(ctx context.Context, in io.Reader, out io.Writer, publish Publishe
 	if publish == nil {
 		return errors.New("chatrender: a publisher is required")
 	}
-	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish}, version, true, false, false)
+	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: publish}, version, true, false, false, false)
 }
 
 // Asker shows an agent's questions in the chat of session sessionID and waits
@@ -108,27 +109,35 @@ func ServeMCPWithAsk(ctx context.Context, in io.Reader, out io.Writer, publish P
 // /api/v1/sessions/{sessionId}/conversation/quick-replies does.
 type Suggester func(ctx context.Context, sessionID string, req quickreply.Request) error
 
+// SecretRequester shows an agent's request_secret card in the chat of session
+// sessionID and waits for the user, as the daemon's POST
+// /api/v1/sessions/{sessionId}/conversation/secrets does.
+type SecretRequester func(ctx context.Context, sessionID string, req secretrequest.Request) (secretrequest.Response, error)
+
 // Tools answers the tools ServeTools offers; one left nil is not offered, and
 // Suggest is offered only beside Ask.
 type Tools struct {
 	Publish Publisher
 	Ask     Asker
 	Suggest Suggester
+	Secret  SecretRequester
 }
 
 // ServeTools answers MCP messages from in on out until in ends, offering
-// html_render, ask_user and suggest_replies as tools has them.
+// html_render, ask_user, suggest_replies and request_secret as tools has them.
 func ServeTools(ctx context.Context, in io.Reader, out io.Writer, tools Tools, version string) error {
-	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: tools.Publish, ask: tools.Ask, suggest: tools.Suggest}, version,
-		tools.Publish != nil, tools.Ask != nil, tools.Suggest != nil)
+	return mcpserver.ServeRender(ctx, in, out, publisherDaemon{publish: tools.Publish, ask: tools.Ask, suggest: tools.Suggest, secret: tools.Secret}, version,
+		tools.Publish != nil, tools.Ask != nil, tools.Suggest != nil, tools.Secret != nil)
 }
 
-// publisherDaemon is the daemon API html_render, ask_user and suggest_replies
-// call, answered by a Publisher, an Asker and a Suggester.
+// publisherDaemon is the daemon API html_render, ask_user, suggest_replies and
+// request_secret call, answered by a Publisher, an Asker, a Suggester and a
+// SecretRequester.
 type publisherDaemon struct {
 	publish Publisher
 	ask     Asker
 	suggest Suggester
+	secret  SecretRequester
 }
 
 func sessionRoute(path, suffix string) (string, bool) {
@@ -156,6 +165,16 @@ func (d publisherDaemon) PostJSON(ctx context.Context, path string, body, out an
 			return fmt.Errorf("chatrender: unexpected request %T", body)
 		}
 		answer, err := d.ask(ctx, sessionID, req)
+		if err != nil {
+			return err
+		}
+		resp = answer
+	} else if sessionID, ok := sessionRoute(path, "/conversation/secrets"); ok && d.secret != nil {
+		req, ok := body.(secretrequest.Request)
+		if !ok {
+			return fmt.Errorf("chatrender: unexpected request %T", body)
+		}
+		answer, err := d.secret(ctx, sessionID, req)
 		if err != nil {
 			return err
 		}

@@ -8753,7 +8753,12 @@ paths:
         request_user_input. accept carries the answers as content, keyed by
         the requested schema's properties; decline and cancel carry none.
         Allowed for the same people who may stop its turn (see cancelTurn).
-        409 once it is answered differently or its turn has ended.
+        409 once it is answered differently or its turn has ended. A schema
+        with secretRequest asks for secrets, so a client draws it as a private
+        card and keeps no draft of it: the values go to private files on the
+        session's machine, and neither the session's events nor its messages
+        hold them. Only a person may accept one (403 SECRET_ANSWER_FORBIDDEN
+        for a service key).
       requestBody:
         required: true
         content:
@@ -8767,6 +8772,50 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/WorkerOKResponse"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/secret-files:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    post:
+      operationId: createSessionSecretFile
+      tags: [Sessions]
+      description: >-
+        Keep a secret the person adds to a message in a private file on the
+        session's machine, and answer with the path to write in the message.
+        The file is there before the agent reads a message that names it, and
+        is deleted after 24 hours; no route returns the value. Allowed for
+        whoever may send a message. 409 SECRETS_UNSUPPORTED while the
+        session's connected worker predates it. Offered when
+        offering.features lists secret-files.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [value]
+              properties:
+                value:
+                  type: string
+                  minLength: 1
+                  writeOnly: true
+                  description: The secret, up to 64 KB.
+      responses:
+        "201":
+          description: The secret was kept for the session's machine.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [path]
+                properties:
+                  path:
+                    type: string
+                    description: The file's path on the session's machine.
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/chat-events:
@@ -14393,7 +14442,8 @@ components:
             be scheduled (createAutomation), automations.call when they can
             also run when called (trigger call, callAutomation), service-keys when members make
             API keys (createServiceKey), secrets when projects and people keep write-only
-            secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns
+            secrets for Cloud sessions (listProjectSecrets, listMySecrets), secret-files when a
+            person can add a secret to a message (createSessionSecretFile), session.commandRuns
             when a person can run a command the agent wrote on a session's
             computer (runSessionCommand), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too

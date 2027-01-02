@@ -329,6 +329,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PUSH_UNREGISTER":                     {},
 	"REMOTE_HOST_ACCOUNT_TOKEN":           {},
 	"SCM_UNSUPPORTED":                     {},
+	"SECRET_REQUEST_UNAVAILABLE":          {},
 	"SESSION_DELETE_UNSUPPORTED":          {},
 	"SESSION_FOLDERS_FAILED":              {},
 	"SESSION_FORK_FAILED":                 {},

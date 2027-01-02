@@ -53,6 +53,7 @@ const cloudMocks = vi.hoisted(() => ({
 	steerQueuedMessage: vi.fn(),
 	decideChatApproval: vi.fn(),
 	resolveChatInput: vi.fn(),
+	createSessionSecretFile: vi.fn(),
 	listChatModels: vi.fn(),
 	listChatSkills: vi.fn(),
 	listUserAgentModels: vi.fn(),
@@ -6624,6 +6625,26 @@ AssertionError: expected refusal telemetry to match
 		})));
 		await cloudMocks.chatProps.mock.lastCall?.[0].onResolveInput("input-1", "accept", { db: "pg" });
 		expect(cloudMocks.resolveChatInput).toHaveBeenCalledWith("org-1", session.id, "input-1", { action: "accept", content: { db: "pg" } });
+	});
+
+	it("saves a /secret value for the Cloud session, only where the control plane takes one", async () => {
+		cloudMocks.createSessionSecretFile.mockResolvedValue({ path: "~/.ao-secrets/requested/1" });
+		const show = () => {
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			return render(<QueryClientProvider client={queryClient}>
+				<CloudSessionChatSurface session={{ ...session, provider: "claude-code", cloud: { orgId: "org-1", permissionMode: "standard" } }} />
+			</QueryClientProvider>);
+		};
+		const older = show();
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall).toBeDefined());
+		expect(cloudMocks.chatProps.mock.lastCall?.[0].onSaveSecret).toBeUndefined();
+		older.unmount();
+
+		cloudSetup.features = ["secret-files"];
+		show();
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].onSaveSecret).toBeDefined());
+		await expect(cloudMocks.chatProps.mock.lastCall?.[0].onSaveSecret("sk-1")).resolves.toBe("~/.ao-secrets/requested/1");
+		expect(cloudMocks.createSessionSecretFile).toHaveBeenCalledWith("org-1", session.id, "sk-1");
 	});
 
 	it("draws an answered question as answered, and an unanswered one cancelled once its turn ends", () => {

@@ -32,7 +32,7 @@ func TestChatPreflightEnvDoesNotResolveAnAccountForTheUnbornSession(t *testing.T
 	manager.agentAccounts = accounts
 	for _, accountID := range []string{"", "acct-b"} {
 		cfg := ports.SpawnConfig{ProjectID: "mer", Harness: domain.HarnessDockerAgent, AgentAccountID: accountID}
-		env, err := manager.chatPreflightEnv(cfg, map[string]string{"OPENAI_API_KEY": "project-key"})
+		env, err := manager.chatPreflightEnv(t.Context(), cfg, map[string]string{"OPENAI_API_KEY": "project-key"})
 		if err != nil {
 			t.Fatal(err)
 		}

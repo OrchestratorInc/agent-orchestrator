@@ -95,6 +95,7 @@ type Service struct {
 	renders           RenderFiles
 	media             MediaFiles
 	dataDir           string
+	secretFiles       SecretFiles
 	skillSharing      func(context.Context) bool
 	reconcileOutput   func(context.Context, domain.SessionID) error
 	renderCheck       RenderCheck
@@ -1579,7 +1580,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, errors.Errorf("settle uncertain queued batch: %w", err)
 		}
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
-		controller.restoreAskQuestions(liveRows.Activities)
+		controller.restoreAskQuestions(liveRows.Activities, s.secretFiles)
 		s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
@@ -1611,7 +1612,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			// Independent context: retain only the current Terminal hook proof.
 			existing = ConversationRows{}
 		} else {
-			controller.restoreAskQuestions(existing.Activities)
+			controller.restoreAskQuestions(existing.Activities, s.secretFiles)
 			s.restoreObjectiveQuestions(controller, cfg.ProjectID)
 			existing, err = s.nativeReplayRows(ctx, activeBranch, existing)
 			if err != nil {

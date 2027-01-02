@@ -568,6 +568,8 @@ export interface ChatWorkspaceProps {
 	assetSessionId?: string;
 	/** Selected remote host, even while its connection has no proxy origin. */
 	remoteHostId?: string;
+	secretsEnabled?: boolean;
+	onSaveSecret?: (value: string) => Promise<string>;
 	sessionLinkSourceKind?: "cloud";
 	/** Session-level actions owned above the conversation surface. */
 	headerActions?: ReactNode;
@@ -1119,6 +1121,8 @@ function ChatWorkspaceContent({
 	assetBaseUrl,
 	assetSessionId,
 	remoteHostId,
+	secretsEnabled = false,
+	onSaveSecret,
 	sessionLinkSourceKind,
 	headerActions,
 	sessionTabAction,
@@ -2809,13 +2813,15 @@ function ChatWorkspaceContent({
 						key={`${draftScopeKey}:${draftPersistenceAvailable ? "saved" : "memory"}:${stablePendingUserInput.id}`}
 						activity={stablePendingUserInput}
 						harness={snapshot.harness}
+						hostId={activeRemoteHostId}
+						cloud={Boolean(session?.cloud)}
 						draftScope={draftPersistenceAvailable ? draftScope : undefined}
 						currentPendingRequestIdRef={currentPendingRequestIdRef}
 						onResolve={onResolveInput}
 					/>
 				</ComposerLinkProvider>
 			) : undefined,
-		[draftPersistenceAvailable, draftScope, draftScopeKey, onResolveInput, questionInChat, snapshot.harness, stablePendingUserInput],
+		[activeRemoteHostId, draftPersistenceAvailable, draftScope, draftScopeKey, onResolveInput, questionInChat, session?.cloud, snapshot.harness, stablePendingUserInput],
 	);
 	const workingPastQuestion =
 		turn?.state === "running" && stablePendingUserInput?.turnId === turn.id && outlivesTurn(stablePendingUserInput);
@@ -3761,6 +3767,8 @@ function ChatWorkspaceContent({
 										assetBaseUrl={assetBaseUrl}
 										assetSessionId={assetSessionId ?? snapshot.sessionId}
 										remoteHost={Boolean(activeRemoteHostId)}
+										secretHostId={(secretsEnabled || onSaveSecret) && !newWorkDisabled ? activeRemoteHostId ?? LOCAL_HOST : undefined}
+										onSaveSecret={onSaveSecret}
 										remoteHostId={activeRemoteHostId}
 										cloud={Boolean(session?.cloud)}
 										acceptedClientMessageIds={acceptedClientMessageIds}

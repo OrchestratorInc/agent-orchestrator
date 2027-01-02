@@ -2,13 +2,16 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-native", () => ({
-	StyleSheet: { create: (styles: object) => styles },
+	Platform: { OS: "ios" },
+	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 	Text: "Text",
+	TextInput: "TextInput",
 	View: "View",
 }));
 vi.mock("@expo/ui", () => ({ Host: "Host", Switch: "Switch" }));
 vi.mock("../ThemeProvider", () => ({
 	useThemedStyles: (factory: (theme: object) => object) => factory(new Proxy({}, { get: (_, key) => typeof key === "string" ? `theme.${key}` : undefined })),
+	useTheme: () => ({}),
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 vi.mock("./elicitation-native-controls", () => ({ ElicitationChoiceList: "ElicitationChoiceList", ElicitationTextField: "ElicitationTextField", switchModifiers: [] }));
@@ -39,6 +42,14 @@ function render(property: InputProperty, value: unknown, onChange = vi.fn(), req
 	act(() => { renderer = create(<ElicitationInputField name="run_tests" property={property} required={required} value={value} onChange={onChange} />); });
 	return onChange;
 }
+
+it("masks a secret field", () => {
+	const onChange = render({ type: "string", title: "API key", writeOnly: true }, "sk-1");
+	const input = renderer!.root.findByType("TextInput" as never);
+	expect(input.props).toMatchObject({ accessibilityLabel: "API key *", secureTextEntry: true, value: "sk-1" });
+	act(() => input.props.onChangeText("sk-2"));
+	expect(onChange).toHaveBeenLastCalledWith("sk-2");
+});
 
 describe("a yes/no field", () => {
 	const row = () => renderer!.root.find((node) => node.props.accessibilityRole === "switch");

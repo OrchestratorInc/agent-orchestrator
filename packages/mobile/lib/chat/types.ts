@@ -171,6 +171,7 @@ export type InputProperty = {
 	maximum?: number;
 	minLength?: number;
 	maxLength?: number;
+	writeOnly?: boolean;
 	_meta?: Record<string, unknown>;
 };
 
@@ -292,6 +293,7 @@ export type ActivityDetail = {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, InputProperty>;
+		secretRequest?: { reason: string; url?: string };
 		_meta?: Record<string, unknown>;
 	};
 	url?: string;

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../../lib/bridge";
 import { clearChatElicitationDraft, readChatElicitationDraft, writeChatElicitationDraft } from "../../lib/chat-drafts";
+import { useUiStore } from "../../stores/ui-store";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { reviewOffer, startedReviews } from "../../lib/review-offer";
@@ -47,6 +48,49 @@ function otherAnswerFor(questionId: string) {
 }
 
 describe("ElicitationDock", () => {
+	it("offers 1Password only on a secret card that asks for one value", async () => {
+		const user = userEvent.setup();
+		const onResolve = vi.fn();
+		useUiStore.setState({ developerMode: true });
+		const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+		client.setQueryData(["secret-accounts", "local"], [{ id: "work", name: "Work", account: "acme.1password.com" }]);
+		const card = (labels: string[]) => ({
+			...activity({
+				message: "Shop login",
+				schema: {
+					required: labels.map((_, index) => `secret_${index}`),
+					properties: Object.fromEntries(labels.map((title, index) => [`secret_${index}`, { type: "string", title, writeOnly: true }])),
+					secretRequest: { reason: "To sign in." },
+				},
+			}),
+			requestId: "ao-ask-1",
+		});
+		const dock = (labels: string[]) => <QueryClientProvider client={client}><ElicitationDock activity={card(labels)} onResolve={onResolve} /></QueryClientProvider>;
+		const view = render(dock(["Password", "PIN"]));
+		expect(screen.queryByRole("button", { name: /From/ })).not.toBeInTheDocument();
+		view.rerender(dock(["Password"]));
+		expect(screen.getByLabelText("Password")).toHaveAttribute("type", "password");
+		await user.click(screen.getByRole("button", { name: /From/ }));
+		await user.click(await screen.findByRole("menuitem", { name: "Work" }));
+		await user.type(screen.getByLabelText("Password"), "op://Work/Shop/password");
+		await user.click(screen.getByRole("button", { name: "Save securely" }));
+		expect(onResolve).toHaveBeenCalledExactlyOnceWith("ao-ask-1", "accept", { onePassword: { accountId: "work", reference: "op://Work/Shop/password" } });
+	});
+
+	it("never saves a half-typed secret with the chat drafts", async () => {
+		localStorage.clear();
+		const user = userEvent.setup();
+		const scope = { sessionId: "session-secret", incarnation: "inc-secret" };
+		const secret = {
+			...activity({ message: "Shop login", schema: { required: ["secret_0"], properties: { secret_0: { type: "string", title: "Password", writeOnly: true } }, secretRequest: { reason: "To sign in." } } }),
+			requestId: "ao-ask-1",
+		};
+		const view = render(<QueryClientProvider client={new QueryClient()}><ElicitationDock activity={secret} draftScope={scope} onResolve={vi.fn()} /></QueryClientProvider>);
+		await user.type(screen.getByLabelText("Password"), "hunter2");
+		view.unmount();
+		expect(readChatElicitationDraft(scope, "ao-ask-1")).toBeUndefined();
+	});
+
 	it("renders Codex question, header and option descriptions and submits the native question id", async () => {
 		const user = userEvent.setup();
 		const onResolve = vi.fn();

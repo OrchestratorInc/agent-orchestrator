@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 	rules "github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/secretrequest"
 )
 
 // NeedsYouStore is what NeedsYou reads. It writes nothing: what the user dealt with follows from their messages in the chat.
@@ -122,7 +123,7 @@ func (n *NeedsYou) UserMessage(ctx context.Context, orchestrator domain.SessionR
 	}
 	var open []needsyou.OpenQuestion
 	for _, item := range needs {
-		if item.Kind == domain.NeedsYouQuestion && !item.aside && item.ask.RequestID != "" && !item.ask.AsksForReview() {
+		if item.Kind == domain.NeedsYouQuestion && !item.aside && item.ask.RequestID != "" && !item.ask.AsksForReview() && !secretrequest.IsCard(item.ask.Detail) {
 			open = append(open, needsyou.OpenQuestion{
 				Worker: item.SessionName, Link: item.tie.WorkerLink, Since: item.Since, Schema: askSchema(item.ask.Detail), Summary: item.ask.Summary,
 				AnswerWith: fmt.Sprintf("pending_respond (sessionId %s, requestId %s; pending_list has its schema)", item.SessionID, item.ask.RequestID),
@@ -294,7 +295,7 @@ func workersSubagents(sessions []domain.SessionRecord, workers map[domain.Sessio
 
 type subagentOf struct {
 	worker domain.SessionRecord
-	// tab is a chat the user opened beside the worker's, whose questions are theirs. Any other subagent asks its parent.
+	// tab is a chat the user opened beside the worker's, whose questions are theirs. Any other subagent asks its parent, but never for a secret.
 	tab bool
 }
 
@@ -312,7 +313,7 @@ func (n *NeedsYou) asks(ctx context.Context, project domain.ProjectRecord, orche
 	for i, ask := range open {
 		rec, ok := workers[ask.SessionID]
 		sub, isSub := subagents[ask.SessionID]
-		if isSub && (sub.tab || ask.Kind == domain.ActivityKindApproval) {
+		if isSub && (sub.tab || ask.Kind == domain.ActivityKindApproval || secretrequest.IsCard(ask.Detail)) {
 			rec, ok = sub.worker, true
 		}
 		connector := i >= inChats
