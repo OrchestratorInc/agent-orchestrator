@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestFindSharedFixtures(t *testing.T) {
@@ -264,5 +266,42 @@ func TestFindPreservesInvalidAttachmentLabels(t *testing.T) {
 		if got := findMessageText(domain.ConversationMessage{Role: domain.MessageRoleUser, Text: text}); got != text {
 			t.Errorf("hidden prose for %s: %q", label, got)
 		}
+	}
+}
+
+func TestFindMatchesOnlyWholeHangulSyllables(t *testing.T) {
+	decomposed := "한 하"
+	decomposed = norm.NFD.String(decomposed)
+	cases := []struct {
+		name  string
+		text  string
+		query string
+		want  []FindOccurrence
+	}{
+		{name: "composed", text: "한 하", query: "하", want: []FindOccurrence{{Block: 0, Start: 2, End: 3}}},
+		{name: "decomposed", text: decomposed, query: "하", want: []FindOccurrence{{Block: 0, Start: 4, End: 6}}},
+		{name: "jamo in composed", text: "한", query: "\u1161", want: []FindOccurrence{}},
+		{name: "jamo in decomposed", text: norm.NFD.String("한"), query: "\u1161", want: []FindOccurrence{}},
+		{name: "folded sharp s prefix", text: "ß하", query: "s하", want: []FindOccurrence{{Block: 0, Start: 0, End: 2}}},
+		{name: "folded sharp s suffix", text: "하ß", query: "하s", want: []FindOccurrence{{Block: 0, Start: 0, End: 2}}},
+		{name: "combining accent on hangul", text: "한\u0301하", query: "\u0301하", want: []FindOccurrence{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := domain.ConversationMessage{ID: "m1", Revision: 1, Sequence: 1, Role: domain.MessageRoleUser, Text: tc.text}
+			res, err := findMessagesAt(t.Context(), domain.ConversationRecord{ID: "c1"}, []domain.ConversationMessage{msg}, tc.query, "r1", "", 20, 0, FindAnchor{})
+			if err != nil {
+				t.Fatalf("findMessagesAt: %v", err)
+			}
+			if res.Total != len(tc.want) {
+				t.Fatalf("Total = %d, want %d (occurrences=%+v)", res.Total, len(tc.want), res.Occurrences)
+			}
+			for i, w := range tc.want {
+				got := res.Occurrences[i]
+				if got.Start != w.Start || got.End != w.End {
+					t.Errorf("occurrence[%d] = {%d, %d}, want {%d, %d}", i, got.Start, got.End, w.Start, w.End)
+				}
+			}
+		})
 	}
 }

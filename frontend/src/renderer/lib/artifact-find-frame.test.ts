@@ -99,6 +99,33 @@ describe("local artifact sandbox find bridge", () => {
 		h.doc.body.dispatchEvent(new Event("keydown", { bubbles: true }));
 		expect(errors).not.toHaveBeenCalled();
 	});
+	it("matches only whole Hangul syllables across composed and decomposed text", async () => {
+		const h = frameHarness(); await h.configure();
+		const decomposed = "한 하".normalize("NFD");
+		h.doc.body.innerHTML = `<p>한 하</p>`;
+		await h.message("ao/find", { generation: 1, query: "하", active: 0, reveal: false });
+		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 1, total: 1, active: 0 } }, "*");
+		expect(h.highlights.get("artifact-find-active").values().next().value.toString()).toBe("하");
+
+		h.doc.body.innerHTML = `<p>${decomposed}</p>`;
+		await h.message("ao/find", { generation: 2, query: "하", active: 0, reveal: false });
+		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 2, total: 1, active: 0 } }, "*");
+		expect(h.highlights.get("artifact-find-active").values().next().value.toString()).toBe("하".normalize("NFD"));
+
+		h.doc.body.innerHTML = `<p>한</p>`;
+		await h.message("ao/find", { generation: 3, query: "\u1161", active: 0, reveal: false });
+		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 3, total: 0, active: 0 } }, "*");
+
+		h.doc.body.innerHTML = `<p>ß하 하ß</p>`;
+		await h.message("ao/find", { generation: 4, query: "s하", active: 0, reveal: false });
+		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 4, total: 1, active: 0 } }, "*");
+		await h.message("ao/find", { generation: 5, query: "하s", active: 0, reveal: false });
+		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 5, total: 1, active: 0 } }, "*");
+
+		h.doc.body.innerHTML = `<p>한\u0301하</p>`;
+		await h.message("ao/find", { generation: 6, query: "\u0301하", active: 0, reveal: false });
+		expect(h.sent).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/find-result", params: { generation: 6, total: 0, active: 0 } }, "*");
+	});
 	it("tells the host when focus enters and leaves the page's own fields", async () => {
 		vi.useFakeTimers();
 		const h = frameHarness(); await h.configure(); h.sent.mockClear();

@@ -269,8 +269,41 @@ func findMessagesLimit(ctx context.Context, conversation domain.ConversationReco
 	return findMessagesAt(ctx, conversation, messages, query, revision, cursor, limit, anchorSequence, anchor)
 }
 
+func splitsHangulGrapheme(folded findText, start, end int, startCache, endCache map[int]bool) bool {
+	spanHasHangul := func(pos int, at func(int) int, cache map[int]bool) bool {
+		target := at(pos)
+		if has, ok := cache[target]; ok {
+			return has
+		}
+		a, b := pos, pos
+		for a > 0 && at(a-1) == target {
+			a--
+		}
+		for b < len(folded.text) && at(b) == target {
+			b++
+		}
+		has := false
+		for _, r := range folded.text[a:b] {
+			if unicode.Is(unicode.Hangul, r) {
+				has = true
+				break
+			}
+		}
+		cache[target] = has
+		return has
+	}
+	if start > 0 && folded.startAt(start-1) == folded.startAt(start) && spanHasHangul(start, folded.startAt, startCache) {
+		return true
+	}
+	if end < len(folded.text) && folded.endAt(end-1) == folded.endAt(end) && spanHasHangul(end, folded.endAt, endCache) {
+		return true
+	}
+	return false
+}
+
 func findMessagesAt(ctx context.Context, conversation domain.ConversationRecord, messages []domain.ConversationMessage, query, revision, cursor string, limit int, anchorSequence int64, anchor FindAnchor) (FindResult, error) {
 	needle := strings.TrimSpace(foldFindText(query).text)
+	hangul := strings.IndexFunc(needle, func(r rune) bool { return unicode.Is(unicode.Hangul, r) }) >= 0
 	offset, err := findCursorOffset(cursor, revision)
 	if err != nil {
 		return FindResult{}, err
@@ -295,6 +328,10 @@ func findMessagesAt(ctx context.Context, conversation domain.ConversationRecord,
 		}
 		for block, value := range findMessageBlocks(message) {
 			folded := foldFindText(value)
+			var startCache, endCache map[int]bool
+			if hangul {
+				startCache, endCache = make(map[int]bool), make(map[int]bool)
+			}
 			for from := 0; from < len(folded.text); {
 				index := strings.Index(folded.text[from:], needle)
 				if index < 0 {
@@ -308,6 +345,11 @@ func findMessagesAt(ctx context.Context, conversation domain.ConversationRecord,
 						from = end
 						continue
 					}
+				}
+				if hangul && splitsHangulGrapheme(folded, start, end, startCache, endCache) {
+					_, size := utf8.DecodeRuneInString(folded.text[start:])
+					from = start + size
+					continue
 				}
 				hit := FindOccurrence{MessageID: message.ID, Revision: message.Revision, Sequence: message.Sequence, Block: block, Start: folded.startAt(start), End: folded.endAt(end - 1)}
 				if anchored && result.InitialIndex < 0 {

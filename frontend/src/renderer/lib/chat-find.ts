@@ -78,15 +78,34 @@ export function findTextOccurrences(source: string, query: string): Array<{ star
 	return [...findTextRanges(source, query)];
 }
 
+function splitsHangulGrapheme(folded: { text: string; starts: number[]; ends: number[] }, start: number, end: number, cache: { starts: Map<number, boolean>; ends: Map<number, boolean> }): boolean {
+	const isHangul = /\p{Script=Hangul}/u;
+	const spanHasHangul = (map: number[], pos: number, target: number, bucket: Map<number, boolean>) => {
+		const cached = bucket.get(target);
+		if (cached !== undefined) return cached;
+		let a = pos, b = pos;
+		while (a > 0 && map[a - 1] === target) a--;
+		while (b < folded.text.length && map[b] === target) b++;
+		const has = isHangul.test(folded.text.slice(a, b));
+		bucket.set(target, has);
+		return has;
+	};
+	return (start > 0 && folded.starts[start - 1] === folded.starts[start] && spanHasHangul(folded.starts, start, folded.starts[start], cache.starts)) ||
+		(end < folded.text.length && folded.ends[end - 1] === folded.ends[end] && spanHasHangul(folded.ends, end, folded.ends[end], cache.ends));
+}
+
 export function* findTextRanges(source: string, query: string): Generator<{ start: number; end: number }> {
 	const needle = foldFindText(query).text.trim();
 	if (!needle) return;
 	const folded = foldFindText(source);
+	const hangul = !folded.identity && /\p{Script=Hangul}/u.test(needle);
+	const cache = hangul ? { starts: new Map<number, boolean>(), ends: new Map<number, boolean>() } : null;
 	for (let from = 0; from < folded.text.length;) {
 		const start = folded.text.indexOf(needle, from);
 		if (start < 0) break;
 		const end = start + needle.length;
 		if (/^\p{M}/u.test(folded.text.slice(end))) { from = end; continue; }
+		if (hangul && cache && splitsHangulGrapheme(folded, start, end, cache)) { from = start + 1; continue; }
 		yield { start: folded.identity ? start : folded.starts[start], end: folded.identity ? end : folded.ends[end - 1] };
 		from = end;
 		while (!folded.identity && from < folded.text.length && folded.starts[from] < folded.ends[end - 1]) from++;
