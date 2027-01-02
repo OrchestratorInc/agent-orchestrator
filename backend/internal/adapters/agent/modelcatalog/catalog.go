@@ -683,6 +683,9 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 		defer cancel()
 		output, stderr, err = runModelCommand(spec.command(runCtx, binary, workingDir, env))
 	}
+	if agentID == "agy" && runCtx.Err() == nil && agySignedOut(output, stderr) {
+		return base, errors.Errorf("%s model discovery: %w", agentID, ports.ErrAgentModelDiscoverySignInRequired)
+	}
 	if err != nil {
 		return base, modelDiscoveryError(runCtx, agentID, err, combineCommandOutput(output, stderr))
 	}
@@ -1485,6 +1488,16 @@ func parseAgyModels(output []byte) ([]ports.AgentModelInfo, error) {
 		models = append(models, ports.AgentModelInfo{ID: id, Label: label})
 	}
 	return normalize(models), nil
+}
+
+// agySignedOut reports whether `agy models` asked for a sign-in instead of listing; its exit code varies by version.
+func agySignedOut(stdout, stderr []byte) bool {
+	text := ansiPattern.ReplaceAllString(string(combineCommandOutput(stdout, stderr)), "")
+	if !strings.Contains(strings.ToLower(text), "please sign in to view available models") {
+		return false
+	}
+	models, err := parseAgyModels(stdout)
+	return err == nil && len(models) == 0
 }
 
 // parseCommandCodeModels parses `cmd --list-models`, whose rows look like
