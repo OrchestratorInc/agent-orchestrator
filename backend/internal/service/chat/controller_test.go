@@ -8515,7 +8515,8 @@ func TestMoveWaitsForAQuestionAndTakesTheQueueWhenStopped(t *testing.T) {
 }
 
 func TestMoveStopsASendStuckInTheProviderAndKeepsTheQueue(t *testing.T) {
-	t.Cleanup(chatsvc.SetForcedHandoffInterruptLimit(200 * time.Millisecond))
+	restoreLimit := chatsvc.SetForcedHandoffInterruptLimit(200 * time.Millisecond)
+	t.Cleanup(restoreLimit)
 	h := newHarness(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -8524,6 +8525,7 @@ func TestMoveStopsASendStuckInTheProviderAndKeepsTheQueue(t *testing.T) {
 	h.conv.closeStarted = make(chan struct{})
 	released := h.conv.closeStarted
 	h.conv.onSend = func(string) { <-released }
+	h.conv.onClose = restoreLimit
 	h.conv.mu.Unlock()
 	sent := make(chan struct{})
 	go func() {
