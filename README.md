@@ -65,7 +65,7 @@ Pick the agent and model per task, then work in structured chat or the agent's o
 
 #### Supported agents
 
-Orchestrator ships adapters for the 45 agents below. Worker, Chat, and reviewer support differ by agent; the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) have the current matrix.
+The table lists agents you can use as workers. See the [agent setup guides](https://docs.orchestrator.inc/plugins/agents) for each agent’s Terminal UI, Chat, and code review support.
 
 <table>
   <tr valign="middle">
@@ -149,7 +149,7 @@ Orchestrator ships adapters for the 45 agents below. Worker, Chat, and reviewer 
 
 ### Orchestrator for Mobile
 
-Control the agents running on your desktop from your phone. Install the app for [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) or [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Scan the QR code in **Settings → Mobile** to pair it with your desktop. It works on your home Wi-Fi and away from home.
+Control the agents running on your desktop from your phone. Install the app for [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) or [Android](https://play.google.com/store/apps/details?id=aoagents.dev). On your desktop, open **Settings → Mobile** and select **Generate** if needed. Scan the QR code with your phone to pair it. Away from home, your phone needs remote access to your computer.
 
 - **Get alerts.** A push notification tells you when an agent has a question or needs approval.
 - **Reply.** Answer in chat, approve the request, or open the agent's terminal.
@@ -160,11 +160,11 @@ Control the agents running on your desktop from your phone. Install the app for 
 
 ### Cloud Agents
 
-Run workers in hosted workspaces instead of on your machine. Choose **New cloud project** and pick a GitHub repository to start.
+Run workers in hosted workspaces. If Cloud is available, open **New project** and choose **Cloud** or **Orchestrator Cloud**. Sign in if prompted and select a GitHub repository that Orchestrator can access.
 
-- **Keep running.** Tasks keep going with your laptop closed.
-- **Follow along.** Open the chat, files, and terminal from the desktop app.
-- **Nothing on your machine.** The code, worktrees, and agents all live in the cloud.
+- **Keep running.** Cloud tasks can continue while your laptop is closed.
+- **Follow along.** Use the desktop app to view chat and files and open the terminal when available.
+- **No local checkout required.** Orchestrator clones the repository in the remote workspace.
 
 See the [Cloud guide](https://docs.orchestrator.inc/guides/cloud) for setup.
 
@@ -252,7 +252,9 @@ Join [Discord](https://discord.com/invite/UZv7JjxbwG) for help and contributor d
 
 ## Product telemetry
 
-Orchestrator.inc collects limited usage and reliability telemetry, never your code, prompts, agent conversations, or credentials. It includes an installation ID and your GitHub username; if you sign in to AO Cloud it also includes your AO Cloud user ID and the email address of that account, set once as a PostHog person property (never read from git config). Turn it all off in Settings > General > Privacy > Share usage analytics, which covers the desktop, the daemon, and a paired phone. [Learn exactly what we collect and how to opt out](docs/telemetry.md).
+Orchestrator.inc collects limited usage and reliability telemetry, never your code, prompts, agent conversations, or credentials. It includes an installation ID and your GitHub username when available. With analytics enabled, the desktop app sends your AO Cloud user ID and account email to PostHog when you sign in and when you reopen the app while signed in. The email is a person property and comes from your account, never from Git settings.
+
+In **Settings → General → Privacy**, turn off **Share usage analytics** to stop usage analytics on the desktop and daemon. When your paired phone reconnects, it stops sending both usage data and error reports. Turn off **Share error events** separately to stop error reports from the desktop and daemon. [Learn exactly what we collect and how to opt out](docs/telemetry.md).
 
 ## License
 

@@ -19,7 +19,8 @@
 
 <br />
 
-[**获取 Orchestrator.inc**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [文档](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [版本](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [参与贡献](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**获取 Orchestrator.inc**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [快速开始](#快速开始)<br />
+[文档](https://docs.orchestrator.inc) · [版本](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [参与贡献](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -33,7 +34,30 @@
 
 ## 为什么选择 Orchestrator.inc
 
-一个编程智能体可以完成一项任务。同时运行多个智能体，就意味着要拆分工作、避免分支冲突，并跟踪每项变更走完 CI、评审和合并。Orchestrator.inc 正是为此打造的本地桌面工作区：每项任务都有自己的智能体、分支和 worktree，你的代码始终留在你自己的机器上。
+一个编程智能体可以完成一项任务。同时运行多个智能体，就意味着要拆分工作、避免分支冲突，并跟踪每项变更走完 CI、评审和合并。Orchestrator.inc 正是为此打造的桌面工作区。在本地项目中，每个 worker 都在你的电脑上使用独立的 Git worktree。
+
+## 快速开始
+
+在本地启动一个 worker，查看它的首次改动。你需要 Git 2.25 或更高版本。请选择一个本地克隆，确保 worker 的基准分支（通常是远程仓库的默认分支）中已有 `README.md`。仅存在于本地的提交可能不会出现在 worker 的 worktree 中。
+
+1. **[下载桌面应用](https://orchestrator.inc/download/)**，选择适用于 macOS、Windows 或 Linux 的版本，安装后打开 Orchestrator。应用会启动本地守护进程，无需使用 `ao` 命令行工具。
+2. **连接编程智能体。** 在初始设置的 **Harnesses** 或 **Settings → Agents** 中安装并登录[支持的智能体](#支持的智能体)，例如 Claude Code 或 Codex。
+3. **添加仓库。** 使用初始设置完成后弹出的对话框，或点击 **Projects** 或 **Orchestrators** 旁的 **+**。如果看到 **On this computer**，请选择它。如果 **New orchestrator** 中没有 **Start from scratch**，请改用 **New project**。如果也没有这个选项，请更新桌面应用。
+
+   - **New project** — 选择 **Open a local folder**（**打开本地仓库**），然后选中克隆到本地的仓库。若有提示，点击 **Create and start**。
+   - **New orchestrator** — 选择 **Start from scratch**，然后点击 **Continue**。确认名称和目标后，再次点击 **Continue**。选择 **Add a local folder**（**添加本地文件夹**），确保只选中了你克隆的仓库，然后点击 **Continue**。
+
+   使用 **New orchestrator** 时，需要配置名为 `origin` 的远程仓库。如果系统提示你创建 GitHub 仓库并推送代码，请选择 **Pick another repo**，以免发布代码。
+
+4. **启动一个 worker。** 在侧边栏中右键点击项目或编排器，选择 **New task**（在项目看板上点击 **+ Task**）。确认任务的执行位置和智能体后，发送以下提示词。
+
+   > 如果 REPOS.md 列出了仓库目录，请在该目录中工作。在 README.md 开头附近添加一句话，说明这个项目的用途。只修改这个文件。不要提交、推送或创建拉取请求。
+
+5. **查看差异。** 在 worker 会话中打开 **Files → Changes → Uncommitted**，选择仓库中的 `README.md`。确认只新增了一句话，并且原来的工作目录没有变化。
+
+**访问 GitHub（可选）** 如需让智能体在 GitHub 上阅读议题或创建拉取请求，请安装 [GitHub CLI](https://cli.github.com/)，然后运行 `gh auth login` 登录。
+
+直接下载链接见[安装](#安装)。如需将任务推进到拉取请求评审阶段，请参阅[完整的快速开始指南](https://docs.orchestrator.inc/quickstart/)。
 
 ## 功能
 
@@ -61,7 +85,7 @@
 
 #### 支持的智能体
 
-各智能体对 Worker、Chat 和评审者的支持情况不同；当前的支持矩阵请查看[智能体设置指南](https://docs.orchestrator.inc/plugins/agents)。
+下表列出了可用作 Worker 的智能体。各智能体对 Terminal UI、Chat 和代码评审的支持情况请参阅[智能体设置指南](https://docs.orchestrator.inc/plugins/agents)。
 
 <table>
   <tr valign="middle">
@@ -145,7 +169,7 @@
 
 ### Orchestrator for Mobile
 
-用手机操控在桌面端运行的智能体。安装适用于 [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) 或 [Android](https://play.google.com/store/apps/details?id=aoagents.dev) 的应用，在 **Settings → Mobile** 中扫描二维码即可与桌面端配对。在家里的 Wi-Fi 和外出时都能使用。
+用手机操控在桌面端运行的智能体。安装适用于 [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) 或 [Android](https://play.google.com/store/apps/details?id=aoagents.dev) 的应用。在桌面应用中打开 **Settings → Mobile**，如有需要，点击 **Generate**，然后用手机扫描二维码。外出时需要能远程访问这台电脑。
 
 - **接收提醒**：智能体有问题或需要批准时，会收到推送通知。
 - **回复**：在聊天中回答、批准请求，或打开智能体的终端。
@@ -156,7 +180,7 @@
 
 ### Cloud Agents
 
-让工作者在托管的工作区中运行，而不是在你的机器上。选择 **New cloud project** 并挑选一个 GitHub 仓库即可开始。
+你也可以在托管的工作区中运行 worker。如果已开通云端功能，请在 **New project** 中选择 **Cloud** 或 **Orchestrator Cloud**，登录后选择已授权的 GitHub 仓库。
 
 - **持续运行**：合上笔记本，任务也会继续。
 - **随时跟进**：在桌面应用中打开聊天、文件和终端。
@@ -177,7 +201,51 @@
 | **Linux**（Debian/Ubuntu） | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux**（Fedora/RHEL） | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-打开 Orchestrator.inc，并选择你希望它管理的仓库。桌面应用会为你运行守护进程，因此无需使用 CLI。有关智能体 CLI 的设置和故障排除，请参阅[安装指南](https://docs.orchestrator.inc/installation)。
+打开应用后，[启动第一个 worker](#快速开始)。有关智能体配置和故障排除，请参阅[安装指南](https://docs.orchestrator.inc/installation/)。
+
+### 使用包管理器安装
+
+以下命令安装的是同一个桌面应用。
+
+```bash
+# macOS 安装桌面应用并将 `ao` 加入 `PATH`
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### 让编程智能体协助安装
+
+要配置 CLI，请让编程智能体“设置 Orchestrator”，并向它提供 [orchestrator.inc/install.md](https://orchestrator.inc/install.md) 或[智能体设置指南](https://docs.orchestrator.inc/agent-setup/)。如果系统提示登录，请自行完成。
+
+桌面应用内置了 `ao` 命令行工具。首次启动时，应用会尽可能在 `PATH` 中的目录里创建指向 `ao` 的链接。在 macOS 上，如果你将应用安装在“应用程序”文件夹中，可执行文件的路径是 `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`。其他安装方式请参阅[如何找到 `ao`](https://docs.orchestrator.inc/installation/#where-ao-is)。
+
+在 macOS 和 Linux 上，你可以单独安装 `ao`，无需安装桌面应用。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+安装脚本会将 CLI 安装到 `~/.ao/host`，并创建启动脚本 `~/.local/bin/ao`。如果其他程序已占用该路径，安装脚本会保留原文件。如果 `~/.local/bin` 不在 `PATH` 中，或另一个 `ao` 的优先级更高，请将下方命令中的 `ao` 替换为安装脚本输出的完整路径。
+
+在 Orchestrator 会话之外，进入仓库目录并运行以下命令。
+
+```bash
+ao setup --json
+```
+
+`ao setup` 会启动守护进程或复用正在运行的守护进程，检查工具、选择智能体并注册项目。确认设置成功（`"ready": true`）后再启动任务。请将示例中的任务描述替换为你自己的需求。
+
+```bash
+ao task start "修复偶尔失败的登录测试" --worker --wait
+```
+
+与看板上的 **New task** 一样，`--worker` 会将任务直接交给一个 worker。省略 `--worker` 时，项目的编排器会接收任务，并可将其分配给多个 worker。`--wait` 只等到任务确认启动，任务此时可能仍在运行。
+
+在 Orchestrator 会话内切换仓库时，`AO_PROJECT_ID` 的优先级高于当前目录。请参照 `install.md`，用新仓库的绝对路径运行 `ao setup --path /absolute/path/to/repo --json`。设置成功后，在 `ao task start` 命令中添加 `--project <project-id>`，并将 `<project-id>` 替换为设置命令输出的 `project.id` 值。
 
 ## 文档
 
@@ -218,7 +286,7 @@
 
 ## 产品遥测
 
-Orchestrator.inc 收集有限的使用情况和可靠性遥测数据，绝不收集你的代码、提示词、智能体对话或凭据。这些数据包括安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的 AO Cloud 用户 ID 和该账号的电子邮件地址，它们只会作为 PostHog 人员属性设置一次（绝不从 git config 读取）。你可以在 Settings > General > Privacy > Share usage analytics 中将其全部关闭，该设置同时适用于桌面端、守护进程和已配对的手机。[详细了解我们收集哪些数据以及如何选择退出](../docs/telemetry.md)。
+Orchestrator.inc 收集有限的使用情况和可靠性遥测数据，绝不收集你的代码、提示词、智能体对话或凭据。这些数据包括安装 ID 和你的 GitHub 用户名；如果你登录了 AO Cloud，还会包括你的 AO Cloud 用户 ID 和该账号的电子邮件地址。邮箱地址会作为用户属性记录在 PostHog 中（绝不会从 Git 配置中读取）。在 Settings > General > Privacy 中关闭 **Share usage analytics**，即可停止共享桌面端和守护进程的使用数据。已配对的手机下次连接时会停止发送使用数据和错误报告。要停止发送桌面端和守护进程的错误报告，还需关闭 **Share error events**。[详细了解我们收集哪些数据以及如何选择退出](../docs/telemetry.md)。
 
 ## 许可证
 

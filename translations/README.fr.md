@@ -19,7 +19,8 @@
 
 <br />
 
-[**Télécharger Orchestrator.inc**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [Documentation](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [Versions](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Contribuer](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Télécharger Orchestrator.inc**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [Démarrage rapide](#démarrage-rapide)<br />
+[Documentation](https://docs.orchestrator.inc) · [Versions](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [Contribuer](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · **Français** · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -33,7 +34,30 @@
 
 ## Pourquoi Orchestrator.inc
 
-Un agent de développement peut prendre en charge une tâche. En faire tourner plusieurs implique de découper le travail, d'éviter les collisions entre branches et de suivre chaque changement à travers la CI, la revue et la fusion. Orchestrator.inc est un espace de travail de bureau local conçu pour cela : chaque tâche reçoit son propre agent, sa propre branche et son propre worktree, et votre code reste sur votre machine.
+Un agent de développement peut prendre en charge une tâche. En faire tourner plusieurs implique de découper le travail, d'éviter les collisions entre branches et de suivre chaque changement à travers la CI, la revue et la fusion. Orchestrator.inc propose un espace de travail de bureau conçu pour cela. Pour les projets locaux, chaque worker travaille dans son propre worktree Git sur votre machine.
+
+## Démarrage rapide
+
+Lancez un worker local et vérifiez son premier diff. Il vous faut Git 2.25 ou une version ultérieure. Choisissez un clone local où la branche de base du worker (généralement la branche par défaut du dépôt distant) contient déjà `README.md`. Les commits uniquement locaux peuvent être absents du worktree du worker.
+
+1. **[Téléchargez l'application de bureau](https://orchestrator.inc/download/)** pour macOS, Windows ou Linux, installez-la et ouvrez Orchestrator. L'application démarre le daemon local. Vous n'avez pas besoin de la CLI `ao`.
+2. **Connectez un agent de développement.** Installez un [agent pris en charge](#agents-pris-en-charge) comme Claude Code ou Codex et connectez-vous à votre compte dans **Harnesses** lors de la configuration ou dans **Settings → Agents**.
+3. **Ajoutez votre dépôt.** Utilisez la boîte de dialogue qui s'ouvre après la configuration ou cliquez sur **+** à côté de **Projects** ou de **Orchestrators**. Choisissez **On this computer** si cette option est proposée. Si **New orchestrator** ne propose pas **Start from scratch**, utilisez **New project** si cette option est disponible ou mettez à jour l’application de bureau.
+
+   - **New project** — Choisissez **Open a local folder** (**Ouvrir un dépôt local**) et sélectionnez votre clone. Cliquez sur **Create and start** si l'application vous le demande.
+   - **New orchestrator** — Sélectionnez **Start from scratch**, puis cliquez sur **Continue**. Vérifiez le nom et l’objectif, puis cliquez à nouveau sur **Continue**. Choisissez **Add a local folder** (**Ajouter un dossier local**). Gardez uniquement votre clone sélectionné et cliquez sur **Continue**.
+
+   **New orchestrator** nécessite un dépôt distant nommé `origin`. Si l'application vous propose de créer un dépôt GitHub et d'y pousser votre code, choisissez **Pick another repo** pour éviter de le publier.
+
+4. **Lancez un seul worker.** Dans la barre latérale, faites un clic droit sur votre projet ou votre orchestrateur et choisissez **New task** (**+ Task** sur le tableau du projet). Vérifiez la destination et l'agent, puis envoyez ce message.
+
+   > Si REPOS.md indique un dossier pour le dépôt, travaille dans ce dossier. Ajoute au début de README.md une phrase qui explique ce que fait le projet. Ne modifie que ce fichier. Ne fais ni commit ni push et n'ouvre pas de pull request.
+
+5. **Vérifiez le diff.** Dans la session du worker, ouvrez **Files → Changes → Uncommitted** et sélectionnez le fichier `README.md` de votre dépôt. Le diff devrait montrer une nouvelle phrase. Votre copie de travail d'origine devrait rester intacte.
+
+**Accès facultatif à GitHub.** Pour que votre agent puisse lire des issues ou ouvrir des pull requests sur GitHub, installez la [CLI GitHub](https://cli.github.com/) et connectez-vous avec `gh auth login`.
+
+Consultez la section [Installation](#installation) pour les téléchargements directs ou suivez le [guide de démarrage rapide complet](https://docs.orchestrator.inc/quickstart/) pour mener une tâche jusqu'à la revue de la pull request.
 
 ## Fonctionnalités
 
@@ -61,7 +85,7 @@ Choisissez l'agent et le modèle pour chaque tâche, puis travaillez dans le Cha
 
 #### Agents pris en charge
 
-La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les [guides de configuration des agents](https://docs.orchestrator.inc/plugins/agents) présentent la matrice à jour.
+Le tableau présente les agents que vous pouvez utiliser comme workers. Consultez les [guides de configuration des agents](https://docs.orchestrator.inc/plugins/agents) pour savoir lesquels prennent en charge Terminal UI, Chat et la revue de code.
 
 <table>
   <tr valign="middle">
@@ -145,7 +169,7 @@ La prise en charge des modes worker, Chat et relecteur varie selon l'agent ; les
 
 ### Orchestrator for Mobile
 
-Pilotez depuis votre téléphone les agents qui tournent sur votre ordinateur. Installez l'application pour [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) ou [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Scannez le QR code dans **Settings → Mobile** pour l'associer à votre ordinateur. Elle fonctionne sur le Wi-Fi de la maison comme en déplacement.
+Pilotez depuis votre téléphone les agents qui tournent sur votre ordinateur. Installez l'application pour [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) ou [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Dans l'application de bureau, ouvrez **Settings → Mobile**, cliquez sur **Generate** si nécessaire et scannez le QR code avec votre téléphone. En déplacement, il vous faut un accès à distance à votre ordinateur.
 
 - **Alertes.** Une notification push vous prévient quand un agent a une question ou attend une approbation.
 - **Réponses.** Répondez dans le chat, approuvez la demande ou ouvrez le terminal de l'agent.
@@ -156,7 +180,7 @@ Pilotez depuis votre téléphone les agents qui tournent sur votre ordinateur. I
 
 ### Cloud Agents
 
-Exécutez des workers dans des espaces de travail hébergés plutôt que sur votre machine. Choisissez **New cloud project** puis un dépôt GitHub pour commencer.
+Vous pouvez exécuter des workers dans des espaces de travail hébergés. Si le cloud est disponible, ouvrez **New project** et choisissez **Cloud** ou **Orchestrator Cloud**. Connectez-vous et sélectionnez un dépôt GitHub autorisé.
 
 - **Toujours actif.** Les tâches continuent, même ordinateur portable fermé.
 - **Suivi en direct.** Ouvrez le chat, les fichiers et le terminal depuis l'application de bureau.
@@ -177,7 +201,51 @@ Téléchargez l'application depuis [orchestrator.inc/download](https://orchestra
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Ouvrez Orchestrator.inc et sélectionnez le dépôt qu'il doit gérer. L'application de bureau exécute le daemon pour vous, aucune CLI n'est donc nécessaire. Consultez le [guide d'installation](https://docs.orchestrator.inc/installation) pour configurer les CLI des agents et résoudre les problèmes.
+Ouvrez l’application et [lancez votre premier worker](#démarrage-rapide). Le [guide d’installation](https://docs.orchestrator.inc/installation/) explique comment configurer les agents et résoudre les problèmes courants.
+
+### Installer avec un gestionnaire de paquets
+
+Ces commandes installent la même application de bureau.
+
+```bash
+# macOS – installe l’application et ajoute `ao` au `PATH`
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### Installer avec votre agent de développement
+
+Pour configurer la CLI, demandez à votre agent de développement de configurer Orchestrator et indiquez-lui [orchestrator.inc/install.md](https://orchestrator.inc/install.md) ou le [guide de configuration pour les agents](https://docs.orchestrator.inc/agent-setup/). Si une connexion est requise, authentifiez-vous vous-même.
+
+L’application de bureau inclut la CLI `ao` et l’ajoute si possible au `PATH` au premier lancement. Sous macOS, si vous avez installé l’application dans Applications, l’exécutable se trouve dans `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`. Pour les autres installations, consultez la section [Où trouver `ao`](https://docs.orchestrator.inc/installation/#where-ao-is).
+
+Sous macOS et Linux, vous pouvez installer `ao` sans l’application de bureau.
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+Le programme d’installation place la CLI dans `~/.ao/host` et crée `~/.local/bin/ao` sauf si un autre programme occupe déjà ce chemin. Si `~/.local/bin` ne figure pas dans le `PATH` ou si un autre `ao` est prioritaire, remplacez `ao` dans les commandes suivantes par le chemin complet affiché par le programme d’installation.
+
+En dehors d’une session Orchestrator, exécutez cette commande depuis votre dépôt.
+
+```bash
+ao setup --json
+```
+
+`ao setup` démarre le daemon ou réutilise celui qui est déjà en cours d’exécution, vérifie vos outils, sélectionne un agent et enregistre le projet. Ne lancez la tâche qu’une fois la configuration réussie (`"ready": true`). Remplacez la tâche d’exemple par la vôtre.
+
+```bash
+ao task start "Corrige le test de connexion qui échoue par intermittence" --worker --wait
+```
+
+Comme **New task** sur le tableau, `--worker` confie la tâche directement à un seul worker. Sans `--worker`, l’orchestrateur du projet reçoit la tâche et peut la répartir entre plusieurs workers. `--wait` attend la confirmation du démarrage de la tâche. Celle-ci peut encore être en cours.
+
+Si vous changez de dépôt pendant une session Orchestrator, `AO_PROJECT_ID` a priorité sur le répertoire courant. Exécutez `ao setup --path /absolute/path/to/repo --json` avec le chemin absolu du nouveau dépôt comme indiqué dans `install.md`. Une fois la configuration réussie, ajoutez `--project <project-id>` à `ao task start` et remplacez `<project-id>` par la valeur de `project.id` renvoyée par la commande de configuration.
 
 ## Documentation
 
@@ -218,7 +286,7 @@ Rejoignez [Discord](https://discord.com/invite/UZv7JjxbwG) pour obtenir de l'aid
 
 ## Télémétrie produit
 
-Orchestrator.inc collecte une télémétrie limitée d'usage et de fiabilité, jamais votre code, vos prompts, vos conversations avec les agents ni vos identifiants de connexion. Elle inclut un identifiant d'installation et votre nom d'utilisateur GitHub ; si vous vous connectez à AO Cloud, elle inclut aussi votre identifiant utilisateur AO Cloud et l'adresse e-mail de ce compte, définie une seule fois comme propriété de personne PostHog (jamais lue depuis la configuration git). Désactivez-la entièrement dans Settings > General > Privacy > Share usage analytics, ce qui couvre l'application de bureau, le daemon et un téléphone associé. [Découvrez précisément ce que nous collectons et comment la désactiver](../docs/telemetry.md).
+Orchestrator.inc collecte une télémétrie limitée d'usage et de fiabilité, jamais votre code, vos prompts, vos conversations avec les agents ni vos identifiants de connexion. Elle inclut un identifiant d'installation et votre nom d'utilisateur GitHub ; si vous vous connectez à AO Cloud, elle inclut aussi votre identifiant utilisateur AO Cloud et l'adresse e-mail de ce compte, enregistrée comme propriété de personne dans PostHog (jamais lue depuis la configuration Git). Dans Settings > General > Privacy, désactivez **Share usage analytics** pour arrêter le partage des données d'usage de l'application de bureau et du daemon. À sa prochaine connexion, le téléphone associé cessera d'envoyer les données d'usage et les rapports d'erreur. Pour arrêter l'envoi des rapports d'erreur de l'application de bureau et du daemon, désactivez **Share error events**. [Découvrez précisément ce que nous collectons et comment la désactiver](../docs/telemetry.md).
 
 ## Licence
 

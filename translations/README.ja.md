@@ -19,7 +19,8 @@
 
 <br />
 
-[**Orchestrator.inc を入手**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [ドキュメント](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [リリース](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [コントリビューション](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Orchestrator.inc を入手**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [クイックスタート](#クイックスタート)<br />
+[ドキュメント](https://docs.orchestrator.inc) · [リリース](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [コントリビューション](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -33,7 +34,30 @@
 
 ## Orchestrator.inc を使う理由
 
-1 つのコーディングエージェントなら、1 つのタスクを処理できます。しかし複数を動かすとなると、作業を分割し、ブランチの衝突を防ぎ、すべての変更を CI、レビュー、マージまで見届ける必要があります。Orchestrator.inc はそのためのローカルのデスクトップワークスペースです。タスクごとに専用のエージェント、ブランチ、worktree が用意され、コードは手元のマシンから出ません。
+1 つのコーディングエージェントなら、1 つのタスクを処理できます。しかし複数を動かすとなると、作業を分割し、ブランチの衝突を防ぎ、すべての変更を CI、レビュー、マージまで見届ける必要があります。Orchestrator.inc はそのためのデスクトップワークスペースです。ローカルプロジェクトでは、各ワーカーが手元のマシン上で専用の Git worktree を使って作業します。
+
+## クイックスタート
+
+ローカルでワーカーを 1 つ起動し、最初の差分を確認します。Git 2.25 以降が必要です。ワーカーのベースブランチ（通常はリモートのデフォルトブランチ）にすでに `README.md` があるローカルクローンを選んでください。ローカルにしかないコミットはワーカーの worktree に反映されないことがあります。
+
+1. **[デスクトップアプリをダウンロード](https://orchestrator.inc/download/)** します。macOS、Windows、Linux 用のいずれかをインストールし、Orchestrator を開きます。アプリがローカルのデーモンを起動するので、`ao` CLI を使う必要はありません。
+2. **コーディングエージェントを接続します。** 初期設定の **Harnesses** または **Settings → Agents** で、Claude Code や Codex などの[対応エージェント](#対応エージェント)をインストールし、サインインします。
+3. **リポジトリを追加します。** 初期設定後に開くダイアログを使うか、**Projects** または **Orchestrators** の横にある **+** をクリックします。**On this computer** が表示されたら選択します。**New orchestrator** に **Start from scratch** がない場合は、**New project** があればそちらを使い、なければデスクトップアプリを更新してください。
+
+   - **New project** — **Open a local folder**（**ローカルリポジトリを開く**）を選び、クローンしたフォルダーを指定します。必要に応じて **Create and start** をクリックします。
+   - **New orchestrator** — **Start from scratch** を選び、**Continue** をクリックします。名前と目標を確認し、もう一度 **Continue** をクリックします。**Add a local folder**（**ローカルフォルダを追加**）を選び、クローンしたフォルダーだけを選択した状態で **Continue** をクリックします。
+
+   **New orchestrator** には `origin` という名前のリモートが必要です。GitHub リポジトリを作成してコードをプッシュするよう求められたら、公開を避けるために **Pick another repo** を選びます。
+
+4. **ワーカーを 1 つ起動します。** サイドバーでプロジェクトまたはオーケストレーターを右クリックし、**New task**（プロジェクトのボードでは **+ Task**）を選びます。実行先とエージェントを確認して、次のメッセージを送信します。
+
+   > REPOS.md にリポジトリのフォルダーが記載されている場合は、その中で作業してください。README.md の冒頭付近に、このプロジェクトが何をするものかを説明する文を 1 文追加してください。変更するのはこのファイルだけです。コミット、プッシュ、プルリクエストの作成はしないでください。
+
+5. **差分を確認します。** ワーカーのセッションで **Files → Changes → Uncommitted** を開き、リポジトリの `README.md` を選びます。差分に 1 文だけ追加され、元のチェックアウトに変更がないことを確認します。
+
+**GitHub へのアクセス（任意）** エージェントが GitHub で Issue を読んだりプルリクエストを作成したりできるようにするには、[GitHub CLI](https://cli.github.com/) をインストールし、`gh auth login` でサインインしてください。
+
+直接ダウンロードするには[インストール](#インストール)をご覧ください。タスクをプルリクエストのレビューまで進める手順は[クイックスタートの詳細版](https://docs.orchestrator.inc/quickstart/)にあります。
 
 ## 機能
 
@@ -61,7 +85,7 @@
 
 #### 対応エージェント
 
-ワーカー、Chat、レビュアーとしての対応状況はエージェントによって異なります。最新の対応表は[エージェントのセットアップガイド](https://docs.orchestrator.inc/plugins/agents)をご覧ください。
+以下の表はワーカーとして使えるエージェントの一覧です。各エージェントの Terminal UI、Chat、コードレビューへの対応状況は、[エージェントのセットアップガイド](https://docs.orchestrator.inc/plugins/agents)をご覧ください。
 
 <table>
   <tr valign="middle">
@@ -145,7 +169,7 @@
 
 ### Orchestrator for Mobile
 
-デスクトップで動くエージェントをスマートフォンから操作できます。[iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) または [Android](https://play.google.com/store/apps/details?id=aoagents.dev) 用のアプリをインストールし、**Settings → Mobile** の QR コードをスキャンしてデスクトップとペアリングします。自宅の Wi-Fi でも外出先でも使えます。
+デスクトップで動くエージェントをスマートフォンから操作できます。[iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) または [Android](https://play.google.com/store/apps/details?id=aoagents.dev) 用のアプリをインストールしてください。デスクトップアプリで **Settings → Mobile** を開き、必要に応じて **Generate** を押して、スマートフォンで QR コードをスキャンします。外出先から使うには、パソコンへのリモートアクセスが必要です。
 
 - **通知を受け取る**：エージェントに質問があるときや承認が必要なときに、プッシュ通知が届きます。
 - **返信する**：チャットで答える、リクエストを承認する、またはエージェントのターミナルを開きます。
@@ -156,7 +180,7 @@
 
 ### Cloud Agents
 
-ワーカーを自分のマシンではなく、ホストされたワークスペースで実行します。**New cloud project** を選び、GitHub リポジトリを選択すれば始められます。
+ホストされたワークスペースでもワーカーを実行できます。クラウドが利用できる場合は、**New project** で **Cloud** または **Orchestrator Cloud** を選びます。サインインして、アクセスが許可された GitHub リポジトリを選択します。
 
 - **動き続ける**：ノート PC を閉じてもタスクは続きます。
 - **進捗を追う**：デスクトップアプリからチャット、ファイル、ターミナルを開けます。
@@ -177,7 +201,51 @@
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Orchestrator.inc を開き、管理させたいリポジトリを指定します。デスクトップアプリがデーモンを実行するため、CLI は不要です。エージェント CLI のセットアップとトラブルシューティングは[インストールガイド](https://docs.orchestrator.inc/installation)を参照してください。
+アプリを開いたら、[最初のワーカーを起動](#クイックスタート)しましょう。エージェントの設定方法やトラブルシューティングについては、[インストールガイド](https://docs.orchestrator.inc/installation/)をご覧ください。
+
+### パッケージマネージャーでインストールする
+
+以下のコマンドでも同じデスクトップアプリをインストールできます。
+
+```bash
+# macOS ではアプリをインストールし、`ao` にパスを通します
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### コーディングエージェントにインストールを依頼する
+
+CLI を設定するには、コーディングエージェントに「Orchestrator をセットアップして」と頼み、[orchestrator.inc/install.md](https://orchestrator.inc/install.md) または[エージェント向けのセットアップガイド](https://docs.orchestrator.inc/agent-setup/)を渡します。サインインを求められたら、自分で行ってください。
+
+デスクトップアプリには `ao` CLI が同梱されています。初回起動時に、可能であれば `PATH` の通った場所に `ao` へのリンクが作成されます。macOS で「アプリケーション」フォルダにインストールした場合、実行ファイルは `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao` にあります。それ以外の場合は、[`ao` の場所](https://docs.orchestrator.inc/installation/#where-ao-is)をご覧ください。
+
+macOS と Linux では、デスクトップアプリなしで `ao` をインストールできます。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+インストーラーは CLI を `~/.ao/host` に配置し、ほかのプログラムが使用していなければ `~/.local/bin/ao` を作成します。`~/.local/bin` が `PATH` に含まれていない場合や別の `ao` が優先される場合は、以降のコマンドの `ao` をインストーラーが表示したフルパスに置き換えてください。
+
+Orchestrator のセッション外で、リポジトリのディレクトリから次のコマンドを実行します。
+
+```bash
+ao setup --json
+```
+
+`ao setup` はデーモンを起動します。すでに起動している場合はそのまま利用します。続いてツールを確認し、エージェントを選び、プロジェクトを登録します。セットアップの成功（`"ready": true`）を確認してから、次の例の依頼文を自分のタスクに書き換えて実行してください。
+
+```bash
+ao task start "ときどき失敗するログインテストを修正してください" --worker --wait
+```
+
+ボードの **New task** と同様に、`--worker` を付けると、1 つのワーカーに直接タスクを渡します。省略するとプロジェクトのオーケストレーターがタスクを受け取り、必要に応じて複数のワーカーに分担させます。`--wait` はタスクの開始を確認するまで待ちます。タスクの完了までは待ちません。
+
+Orchestrator のセッション内でリポジトリを切り替えても、カレントディレクトリより `AO_PROJECT_ID` が優先されます。`install.md` の例に従い、新しいリポジトリの絶対パスを指定して `ao setup --path /absolute/path/to/repo --json` を実行します。成功したら、`ao task start` に `--project <project-id>` を追加し、`<project-id>` を出力の `project.id` の値に置き換えてください。
 
 ## ドキュメント
 
@@ -218,7 +286,7 @@ Orchestrator.inc を開き、管理させたいリポジトリを指定します
 
 ## 製品テレメトリ
 
-Orchestrator.inc は限定的な利用状況と信頼性のテレメトリを収集しますが、コード、プロンプト、エージェントとの会話、認証情報を収集することはありません。収集対象にはインストール ID と GitHub ユーザー名が含まれます。AO Cloud にサインインしている場合は、AO Cloud のユーザー ID とそのアカウントのメールアドレスも含まれ、PostHog の person プロパティとして一度だけ設定されます（git config から読み取ることはありません）。Settings > General > Privacy > Share usage analytics ですべてオフにでき、この設定はデスクトップ、デーモン、ペアリングしたスマートフォンに適用されます。[収集内容とオプトアウト方法の詳細](../docs/telemetry.md)。
+Orchestrator.inc は限定的な利用状況と信頼性のテレメトリを収集しますが、コード、プロンプト、エージェントとの会話、認証情報を収集することはありません。収集対象にはインストール ID と GitHub ユーザー名が含まれます。AO Cloud にサインインしている場合は、AO Cloud のユーザー ID とそのアカウントのメールアドレスも含まれます。メールアドレスは PostHog の person プロパティとして設定されます（Git の設定から読み取ることはありません）。Settings > General > Privacy で **Share usage analytics** をオフにすると、デスクトップとデーモンの利用状況の共有が停止します。ペアリングしたスマートフォンでは、次回の接続時に利用状況とエラー報告の送信が停止します。デスクトップとデーモンのエラー報告を停止するには、**Share error events** もオフにしてください。[収集内容とオプトアウト方法の詳細](../docs/telemetry.md)。
 
 ## ライセンス
 

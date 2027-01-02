@@ -19,7 +19,8 @@
 
 <br />
 
-[**Orchestrator.inc holen**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [Dokumentation](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [Mitwirken](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Orchestrator.inc holen**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [Schnellstart](#schnellstart)<br />
+[Dokumentation](https://docs.orchestrator.inc) · [Releases](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [Mitwirken](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · **Deutsch** · [Português (Brasil)](README.pt-BR.md)
 
@@ -33,7 +34,30 @@
 
 ## Warum Orchestrator.inc
 
-Ein Coding-Agent kann eine Aufgabe erledigen. Mehrere parallel zu betreiben heißt: die Arbeit aufteilen, Branch-Konflikte vermeiden und jede Änderung durch CI, Review und Merge begleiten. Orchestrator.inc ist ein lokaler Desktop-Workspace genau dafür: Jede Aufgabe erhält einen eigenen Agenten, Branch und Worktree, und dein Code bleibt auf deinem Rechner.
+Ein Coding-Agent kann eine Aufgabe erledigen. Mehrere parallel zu betreiben heißt: die Arbeit aufteilen, Branch-Konflikte vermeiden und jede Änderung durch CI, Review und Merge begleiten. Orchestrator.inc bietet dafür einen Desktop-Workspace. Bei lokalen Projekten arbeiten die Worker in separaten Git-Worktrees auf deinem Rechner.
+
+## Schnellstart
+
+Starte einen lokalen Worker und prüfe seinen ersten Diff. Du brauchst Git ab Version 2.25. Wähle einen lokalen Klon, bei dem der Basisbranch des Workers (meist der Standardbranch des Remotes) bereits die Datei `README.md` enthält. Rein lokale Commits können im Worktree des Workers fehlen.
+
+1. **[Lade die Desktop-App herunter](https://orchestrator.inc/download/)** (macOS, Windows oder Linux), installiere sie und öffne Orchestrator. Die App startet den lokalen Daemon. Die CLI `ao` brauchst du dafür nicht.
+2. **Verbinde einen Coding-Agenten.** Installiere einen [unterstützten Agenten](#unterstützte-agenten) wie Claude Code oder Codex und melde dich bei ihm an. Das geht bei der Einrichtung unter **Harnesses** oder später unter **Settings → Agents**.
+3. **Füge dein Repository hinzu.** Nutze den Dialog, der sich nach der Einrichtung öffnet, oder klicke auf **+** neben **Projects** oder **Orchestrators**. Wähle **On this computer**, falls die Option erscheint. Fehlt bei **New orchestrator** die Option **Start from scratch**, nutze **New project**, falls verfügbar, oder aktualisiere die Desktop-App.
+
+   - **New project** — Wähle **Open a local folder** (**Lokales Repository öffnen**) und dann deinen Klon. Klicke auf **Create and start**, wenn du dazu aufgefordert wirst.
+   - **New orchestrator** — Wähle **Start from scratch** und klicke auf **Continue**. Prüfe den Namen und das Ziel und klicke erneut auf **Continue**. Wähle **Add a local folder** (**Lokalen Ordner hinzufügen**). Lass nur deinen Klon ausgewählt und klicke auf **Continue**.
+
+   Für **New orchestrator** brauchst du ein Remote namens `origin`. Wenn Orchestrator anbietet, ein GitHub-Repository zu erstellen und deinen Code dorthin zu pushen, wähle **Pick another repo**, damit du nichts veröffentlichst.
+
+4. **Starte einen einzelnen Worker.** Klicke in der Seitenleiste mit der rechten Maustaste auf dein Projekt oder deinen Orchestrator und wähle **New task** (auf dem Projektboard **+ Task**). Prüfe das Ziel und den Agenten und sende dann diesen Prompt.
+
+   > Wenn REPOS.md einen Repository-Ordner auflistet, arbeite in diesem Ordner. Ergänze am Anfang der README.md einen Satz, der erklärt, was dieses Projekt macht. Ändere nur diese Datei. Erstelle keinen Commit, pushe nichts und öffne keinen Pull Request.
+
+5. **Prüfe den Diff.** Öffne in der Session des Workers **Files → Changes → Uncommitted** und wähle die `README.md` deines Repositorys. Der Diff sollte einen neuen Satz zeigen. Dein ursprünglicher Checkout sollte unverändert sein.
+
+**Optionaler GitHub-Zugriff.** Damit dein Agent auf GitHub Issues lesen oder Pull Requests öffnen kann, installiere die [GitHub CLI](https://cli.github.com/) und melde dich mit `gh auth login` an.
+
+Direkte Downloads findest du unter [Installation](#installation). Der [ausführliche Schnellstart](https://docs.orchestrator.inc/quickstart/) führt dich bis zum Review des Pull Requests.
 
 ## Funktionen
 
@@ -61,7 +85,7 @@ Wähle Agent und Modell pro Aufgabe und arbeite dann im strukturierten Chat oder
 
 #### Unterstützte Agenten
 
-Die Unterstützung für Worker, Chat und Reviewer unterscheidet sich je nach Agent; die aktuelle Übersicht steht in den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents).
+Die Tabelle zeigt, welche Agenten du als Worker einsetzen kannst. In den [Einrichtungsanleitungen für Agenten](https://docs.orchestrator.inc/plugins/agents) erfährst du, welche davon Terminal UI, Chat und Code-Reviews unterstützen.
 
 <table>
   <tr valign="middle">
@@ -145,7 +169,7 @@ Die Unterstützung für Worker, Chat und Reviewer unterscheidet sich je nach Age
 
 ### Orchestrator for Mobile
 
-Steuere die Agenten auf deinem Desktop vom Smartphone aus. Installiere die App für [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) oder [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Scanne den QR-Code unter **Settings → Mobile**, um sie mit deinem Desktop zu koppeln. Das funktioniert im heimischen WLAN und unterwegs.
+Steuere die Agenten auf deinem Desktop vom Smartphone aus. Installiere die App für [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) oder [Android](https://play.google.com/store/apps/details?id=aoagents.dev). Öffne **Settings → Mobile** auf dem Desktop, klicke bei Bedarf auf **Generate** und scanne den QR-Code mit dem Smartphone. Unterwegs brauchst du Fernzugriff auf deinen Rechner.
 
 - **Benachrichtigungen.** Eine Push-Nachricht meldet sich, wenn ein Agent eine Frage hat oder eine Freigabe braucht.
 - **Antworten.** Antworte im Chat, gib die Anfrage frei oder öffne das Terminal des Agenten.
@@ -156,7 +180,7 @@ Steuere die Agenten auf deinem Desktop vom Smartphone aus. Installiere die App f
 
 ### Cloud Agents
 
-Lass Worker in gehosteten Workspaces statt auf deinem Rechner laufen. Wähle **New cloud project** und ein GitHub-Repository, um loszulegen.
+Worker können auch in gehosteten Workspaces laufen. Wenn Cloud verfügbar ist, wähle unter **New project** die Option **Cloud** oder **Orchestrator Cloud**. Melde dich an und wähle ein freigegebenes GitHub-Repository.
 
 - **Läuft weiter.** Aufgaben laufen auch bei zugeklapptem Laptop weiter.
 - **Mitverfolgen.** Öffne Chat, Dateien und Terminal in der Desktop-App.
@@ -177,7 +201,51 @@ Lade die App von [orchestrator.inc/download](https://orchestrator.inc/download/)
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Öffne Orchestrator.inc und wähle das Repository aus, das es verwalten soll. Die Desktop-App führt den Daemon für dich aus, eine CLI ist daher nicht erforderlich. Im [Installationsleitfaden](https://docs.orchestrator.inc/installation) findest du Hinweise zur Einrichtung der Agenten-CLI und zur Fehlerbehebung.
+Öffne die App und [starte deinen ersten Worker](#schnellstart). Der [Installationsleitfaden](https://docs.orchestrator.inc/installation/) hilft dir bei der Einrichtung der Agenten und der Fehlerbehebung.
+
+### Installation mit einem Paketmanager
+
+Diese Befehle installieren dieselbe Desktop-App.
+
+```bash
+# macOS – installiert die App und macht `ao` über den `PATH` verfügbar
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### Installation mit deinem Coding-Agenten
+
+Bitte deinen Coding-Agenten, Orchestrator einzurichten, und gib ihm für die CLI-Einrichtung [orchestrator.inc/install.md](https://orchestrator.inc/install.md) oder die [Anleitung für Agenten](https://docs.orchestrator.inc/agent-setup/). Wenn du zur Anmeldung aufgefordert wirst, melde dich selbst an.
+
+Die Desktop-App enthält die CLI `ao` und macht sie beim ersten Start nach Möglichkeit über den `PATH` verfügbar. Wenn du die App unter macOS im Ordner „Programme“ installiert hast, findest du `ao` unter `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`. Für andere Installationen siehe [Speicherort von `ao`](https://docs.orchestrator.inc/installation/#where-ao-is).
+
+Unter macOS und Linux kannst du `ao` auch ohne die Desktop-App installieren.
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+Das Installationsskript legt die CLI unter `~/.ao/host` ab und erstellt `~/.local/bin/ao`, sofern dieser Pfad nicht schon von einem anderen Programm belegt ist. Fehlt `~/.local/bin` im `PATH` oder hat ein anderes `ao` Vorrang, ersetze `ao` in den folgenden Befehlen durch den vollständigen Pfad, den das Skript ausgibt.
+
+Führe außerhalb einer Orchestrator-Sitzung diesen Befehl im Repository aus.
+
+```bash
+ao setup --json
+```
+
+`ao setup` startet den Daemon oder nutzt einen bereits laufenden Daemon, prüft deine Werkzeuge, wählt einen Agenten aus und registriert das Projekt. Starte die Aufgabe erst, wenn die Einrichtung erfolgreich war (`"ready": true`). Ersetze die Beispielaufgabe durch deine eigene.
+
+```bash
+ao task start "Behebe den sporadischen Fehler im Anmeldetest" --worker --wait
+```
+
+Wie **New task** auf dem Board übergibt `--worker` die Aufgabe direkt an einen einzelnen Worker. Ohne `--worker` erhält sie der Orchestrator des Projekts und kann sie auf mehrere Worker verteilen. `--wait` wartet auf die Bestätigung, dass die Aufgabe gestartet wurde. Sie kann danach noch laufen.
+
+Wenn du innerhalb einer Orchestrator-Sitzung das Repository wechselst, hat `AO_PROJECT_ID` Vorrang vor dem aktuellen Verzeichnis. Führe für das neue Repository wie in `install.md` beschrieben `ao setup --path /absolute/path/to/repo --json` mit dessen absolutem Pfad aus. Füge nach erfolgreicher Einrichtung `--project <project-id>` zu `ao task start` hinzu und ersetze `<project-id>` durch den Wert von `project.id` aus der Ausgabe.
 
 ## Dokumentation
 
@@ -218,7 +286,7 @@ Komm auf unseren [Discord](https://discord.com/invite/UZv7JjxbwG), wenn du Hilfe
 
 ## Produkttelemetrie
 
-Orchestrator.inc erfasst begrenzte Nutzungs- und Zuverlässigkeitstelemetrie, niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten. Sie umfasst eine Installations-ID und deinen GitHub-Benutzernamen; wenn du dich bei AO Cloud anmeldest, zusätzlich deine AO-Cloud-Benutzer-ID und die E-Mail-Adresse dieses Kontos, einmalig als PostHog-Personeneigenschaft gesetzt (niemals aus der Git-Konfiguration gelesen). Unter Settings > General > Privacy > Share usage analytics schaltest du alles ab, für Desktop, Daemon und ein gekoppeltes Smartphone. [Genau nachlesen, was wir erfassen und wie du widersprichst](../docs/telemetry.md).
+Orchestrator.inc erfasst begrenzte Nutzungs- und Zuverlässigkeitstelemetrie, niemals deinen Code, deine Prompts, Agenten-Konversationen oder Zugangsdaten. Sie umfasst eine Installations-ID und deinen GitHub-Benutzernamen; wenn du dich bei AO Cloud anmeldest, zusätzlich deine AO-Cloud-Benutzer-ID und die E-Mail-Adresse dieses Kontos, die als PostHog-Personeneigenschaft gespeichert wird (niemals aus der Git-Konfiguration gelesen). Unter Settings > General > Privacy deaktivierst du mit **Share usage analytics** die Nutzungsanalyse für Desktop und Daemon. Sobald sich dein gekoppeltes Smartphone wieder verbindet, sendet es weder Nutzungsdaten noch Fehlerberichte. Fehlerberichte von Desktop und Daemon schaltest du separat über **Share error events** ab. [Genau nachlesen, was wir erfassen und wie du widersprichst](../docs/telemetry.md).
 
 ## Lizenz
 

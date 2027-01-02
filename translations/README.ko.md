@@ -19,7 +19,8 @@
 
 <br />
 
-[**Orchestrator.inc 받기**](https://orchestrator.inc) &nbsp;&bull;&nbsp; [문서](https://docs.orchestrator.inc) &nbsp;&bull;&nbsp; [릴리스](https://github.com/OrchestratorInc/agent-orchestrator/releases) &nbsp;&bull;&nbsp; [기여하기](../CONTRIBUTING.md) &nbsp;&bull;&nbsp; [Discord](https://discord.com/invite/UZv7JjxbwG)
+[**Orchestrator.inc 받기**](https://orchestrator.inc/download/) &nbsp;&bull;&nbsp; [빠른 시작](#빠른-시작)<br />
+[문서](https://docs.orchestrator.inc) · [릴리스](https://github.com/OrchestratorInc/agent-orchestrator/releases) · [기여하기](../CONTRIBUTING.md) · [Discord](https://discord.com/invite/UZv7JjxbwG)
 
 [English](../README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · **한국어** · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português (Brasil)](README.pt-BR.md)
 
@@ -33,7 +34,30 @@
 
 ## 왜 Orchestrator.inc인가
 
-코딩 에이전트 하나는 작업 하나를 처리할 수 있습니다. 여러 에이전트를 실행하려면 작업을 나누고, 브랜치 충돌을 막고, 모든 변경 사항을 CI, 리뷰, 머지까지 추적해야 합니다. Orchestrator.inc는 이를 위한 로컬 데스크톱 워크스페이스입니다. 모든 작업은 전용 에이전트, 브랜치, worktree를 가지며, 코드는 내 컴퓨터를 벗어나지 않습니다.
+코딩 에이전트 하나는 작업 하나를 처리할 수 있습니다. 여러 에이전트를 실행하려면 작업을 나누고, 브랜치 충돌을 막고, 모든 변경 사항을 CI, 리뷰, 머지까지 추적해야 합니다. Orchestrator.inc는 이를 위한 데스크톱 워크스페이스입니다. 로컬 프로젝트에서는 각 워커가 내 컴퓨터의 별도 Git worktree에서 작업합니다.
+
+## 빠른 시작
+
+로컬 워커 하나를 실행하고 첫 번째 변경 사항을 확인해 보세요. Git 2.25 이상이 필요합니다. 워커의 기준 브랜치(일반적으로 원격 저장소의 기본 브랜치)에 이미 `README.md`가 있는 로컬 복제본을 선택하세요. 로컬에만 있는 커밋은 워커의 worktree에 반영되지 않을 수 있습니다.
+
+1. **[데스크톱 앱을 다운로드하세요.](https://orchestrator.inc/download/)** macOS, Windows 또는 Linux용 앱을 설치하고 Orchestrator를 여세요. 앱이 로컬 데몬을 시작하므로 `ao` CLI를 사용할 필요가 없습니다.
+2. **코딩 에이전트를 연결하세요.** 초기 설정의 **Harnesses** 또는 **Settings → Agents**에서 Claude Code나 Codex 같은 [지원 에이전트](#지원-에이전트)를 설치하고 로그인하세요.
+3. **저장소를 추가하세요.** 초기 설정 후 열리는 대화 상자를 사용하거나 **Projects** 또는 **Orchestrators** 옆의 **+** 버튼을 클릭하세요. **On this computer**가 보이면 선택하세요. **New orchestrator**에 **Start from scratch**가 없으면 **New project**를 사용하세요. 이 옵션도 없으면 데스크톱 앱을 업데이트하세요.
+
+   - **New project** — **Open a local folder**(**로컬 저장소 열기**)를 선택하고 로컬 복제본을 지정하세요. 메시지가 표시되면 **Create and start**를 클릭하세요.
+   - **New orchestrator** — **Start from scratch**를 선택하고 **Continue**를 클릭하세요. 이름과 목표를 확인한 뒤 **Continue**를 다시 클릭하세요. **Add a local folder**(**로컬 폴더 추가**)를 선택하세요. 로컬 복제본만 선택한 상태에서 **Continue**를 클릭하세요.
+
+   **New orchestrator**에는 `origin`이라는 원격 저장소가 필요합니다. GitHub 저장소를 만들고 코드를 푸시하라는 메시지가 표시되면 **Pick another repo**를 선택해 코드가 게시되지 않도록 하세요.
+
+4. **워커 하나를 시작하세요.** 사이드바에서 프로젝트나 오케스트레이터를 마우스 오른쪽 버튼으로 클릭하고 **New task**를 선택하세요. 프로젝트 보드에서는 **+ Task**를 클릭하세요. 실행 대상과 에이전트를 확인한 뒤 다음 메시지를 보내세요.
+
+   > REPOS.md에 저장소 폴더가 나와 있으면 그 안에서 작업하세요. README.md 앞부분에 이 프로젝트가 하는 일을 설명하는 문장 하나를 추가하세요. 이 파일만 수정하세요. 커밋하거나 푸시하거나 풀 리퀘스트를 열지 마세요.
+
+5. **변경 사항을 확인하세요.** 워커 세션에서 **Files → Changes → Uncommitted**를 열고 저장소의 `README.md`를 선택하세요. 문장 하나만 추가되었고 원래 체크아웃한 작업 폴더에는 변경 사항이 없는지 확인하세요.
+
+**GitHub 액세스(선택 사항)** 에이전트가 GitHub에서 이슈를 읽거나 풀 리퀘스트를 열 수 있도록 하려면 [GitHub CLI](https://cli.github.com/)를 설치하고 `gh auth login`으로 로그인하세요.
+
+직접 다운로드 링크는 [설치](#설치)를 참고하세요. 작업을 풀 리퀘스트 리뷰까지 진행하려면 [전체 빠른 시작 가이드](https://docs.orchestrator.inc/quickstart/)를 따라 하세요.
 
 ## 기능
 
@@ -61,7 +85,7 @@
 
 #### 지원 에이전트
 
-워커, Chat, 리뷰어 지원 여부는 에이전트마다 다릅니다. 최신 지원 현황은 [에이전트 설정 가이드](https://docs.orchestrator.inc/plugins/agents)를 확인하세요.
+아래 표는 워커로 사용할 수 있는 에이전트 목록입니다. 에이전트별 Terminal UI, Chat, 코드 리뷰 지원 여부는 [에이전트 설정 가이드](https://docs.orchestrator.inc/plugins/agents)에서 확인하세요.
 
 <table>
   <tr valign="middle">
@@ -145,7 +169,7 @@
 
 ### Orchestrator for Mobile
 
-데스크톱에서 실행 중인 에이전트를 휴대폰으로 제어하세요. [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) 또는 [Android](https://play.google.com/store/apps/details?id=aoagents.dev)용 앱을 설치하세요. **Settings → Mobile**의 QR 코드를 스캔해 데스크톱과 페어링하세요. 집 Wi-Fi에서도, 외부에서도 작동합니다.
+데스크톱에서 실행 중인 에이전트를 휴대폰으로 제어하세요. [iPhone](https://apps.apple.com/app/ao-mobile/id6792552173) 또는 [Android](https://play.google.com/store/apps/details?id=aoagents.dev)용 앱을 설치하세요. 데스크톱 앱에서 **Settings → Mobile**을 열고 필요하면 **Generate**를 누른 뒤 휴대폰으로 QR 코드를 스캔하세요. 외부에서 사용하려면 컴퓨터에 원격으로 접속할 수 있어야 합니다.
 
 - **알림 받기.** 에이전트에게 질문이 있거나 승인이 필요하면 푸시 알림이 옵니다.
 - **답하기.** 채팅으로 답하거나, 요청을 승인하거나, 에이전트의 터미널을 여세요.
@@ -156,7 +180,7 @@
 
 ### Cloud Agents
 
-워커를 내 컴퓨터가 아닌 호스팅된 작업 공간에서 실행하세요. **New cloud project**를 선택하고 GitHub 저장소를 고르면 시작됩니다.
+호스팅된 작업 공간에서도 워커를 실행할 수 있습니다. 클라우드를 사용할 수 있다면 **New project**에서 **Cloud** 또는 **Orchestrator Cloud**를 선택하세요. 로그인한 뒤 접근이 허용된 GitHub 저장소를 선택하세요.
 
 - **계속 실행.** 노트북을 덮어도 작업이 계속됩니다.
 - **진행 상황 확인.** 데스크톱 앱에서 채팅, 파일, 터미널을 여세요.
@@ -177,7 +201,51 @@
 | **Linux** (Debian/Ubuntu) | [`agent-orchestrator-linux-x64.deb`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.deb) |
 | **Linux** (Fedora/RHEL) | [`agent-orchestrator-linux-x64.rpm`](https://github.com/OrchestratorInc/agent-orchestrator/releases/latest/download/agent-orchestrator-linux-x64.rpm) |
 
-Orchestrator.inc를 열고 관리할 저장소를 지정하세요. 데스크톱 앱이 데몬을 실행하므로 CLI는 필요하지 않습니다. 에이전트 CLI 설정 및 문제 해결은 [설치 가이드](https://docs.orchestrator.inc/installation)를 참고하세요.
+앱을 열고 [첫 워커를 시작하세요](#빠른-시작). 에이전트 설정과 문제 해결 방법은 [설치 가이드](https://docs.orchestrator.inc/installation/)를 참고하세요.
+
+### 패키지 관리자로 설치하기
+
+다음 명령으로도 같은 데스크톱 앱을 설치할 수 있습니다.
+
+```bash
+# macOS에서 앱을 설치하고 `ao`를 `PATH`에 추가합니다
+brew install --cask agent-orchestrator
+```
+
+```powershell
+# Windows
+winget install --id OrchestratorInc.AgentOrchestrator -e
+```
+
+### 코딩 에이전트로 설치하기
+
+CLI를 설정하려면 코딩 에이전트에게 “Orchestrator를 설정해 줘”라고 요청하고 [orchestrator.inc/install.md](https://orchestrator.inc/install.md) 또는 [에이전트용 설정 가이드](https://docs.orchestrator.inc/agent-setup/)를 전달하세요. 로그인 요청이 표시되면 직접 로그인하세요.
+
+데스크톱 앱에는 `ao` CLI가 포함되어 있습니다. 앱을 처음 실행할 때 가능한 경우 `PATH`에 있는 디렉터리에 `ao` 링크를 만듭니다. macOS의 응용 프로그램 폴더에 앱을 설치했다면 실행 파일은 `/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao`에 있습니다. 다른 방식으로 설치했다면 [`ao` 위치 찾기](https://docs.orchestrator.inc/installation/#where-ao-is)를 참고하세요.
+
+macOS와 Linux에서는 데스크톱 앱 없이 `ao`를 설치할 수 있습니다.
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+설치 프로그램은 CLI를 `~/.ao/host`에 설치하고 다른 프로그램이 해당 경로를 사용하지 않는 경우 `~/.local/bin/ao`를 만듭니다. `~/.local/bin`이 `PATH`에 없거나 다른 `ao`가 우선 실행된다면 아래 명령의 `ao`를 설치 프로그램이 표시한 전체 경로로 바꾸세요.
+
+Orchestrator 세션 밖에서 저장소 디렉터리로 이동해 다음 명령을 실행하세요.
+
+```bash
+ao setup --json
+```
+
+`ao setup`은 데몬을 시작하거나 실행 중인 데몬을 재사용하고, 도구를 확인한 뒤 에이전트를 선택하고 프로젝트를 등록합니다. 설정이 성공적으로 끝난 것을 확인한 뒤(`"ready": true`) 작업을 시작하세요. 예시의 작업 설명은 원하는 내용으로 바꾸세요.
+
+```bash
+ao task start "간헐적으로 실패하는 로그인 테스트를 수정해 줘" --worker --wait
+```
+
+`--worker`를 사용하면 보드의 **New task**와 마찬가지로 워커 하나에 작업을 직접 전달합니다. `--worker`를 생략하면 프로젝트 오케스트레이터가 작업을 받아 여러 워커에게 나눠 줄 수 있습니다. `--wait`는 작업 시작이 확인될 때까지만 기다립니다. 작업은 그 후에도 계속될 수 있습니다.
+
+Orchestrator 세션 안에서 저장소를 바꾸면 현재 디렉터리보다 `AO_PROJECT_ID`가 우선합니다. `install.md`의 예시처럼 새 저장소의 절대 경로를 지정해 `ao setup --path /absolute/path/to/repo --json`을 실행하세요. 설정에 성공하면 `ao task start`에 `--project <project-id>`를 추가하고 `<project-id>`를 출력에 표시된 `project.id` 값으로 바꾸세요.
 
 ## 문서
 
@@ -218,7 +286,7 @@ Orchestrator.inc를 열고 관리할 저장소를 지정하세요. 데스크톱 
 
 ## 제품 텔레메트리
 
-Orchestrator.inc는 제한된 사용 및 안정성 텔레메트리를 수집하며, 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 수집하지 않습니다. 여기에는 설치 ID와 GitHub 사용자 이름이 포함됩니다. AO Cloud에 로그인하면 AO Cloud 사용자 ID와 해당 계정의 이메일 주소도 포함되며, 이는 PostHog person 속성으로 한 번 설정됩니다(git config에서 읽지 않음). Settings > General > Privacy > Share usage analytics에서 모두 끌 수 있으며, 이 설정은 데스크톱, 데몬, 페어링된 휴대폰에 모두 적용됩니다. [수집 항목과 옵트아웃 방법 자세히 보기](../docs/telemetry.md).
+Orchestrator.inc는 제한된 사용 및 안정성 텔레메트리를 수집하며, 코드, 프롬프트, 에이전트 대화, 자격 증명은 절대 수집하지 않습니다. 여기에는 설치 ID와 GitHub 사용자 이름이 포함됩니다. AO Cloud에 로그인하면 AO Cloud 사용자 ID와 해당 계정의 이메일 주소도 포함됩니다. 이메일 주소는 PostHog의 사용자 속성으로 설정됩니다(Git 설정에서 읽지 않음). Settings > General > Privacy에서 **Share usage analytics**를 끄면 데스크톱과 데몬의 사용 데이터 공유가 중단됩니다. 페어링된 휴대폰은 다시 연결될 때부터 사용 데이터와 오류 보고서를 모두 전송하지 않습니다. 데스크톱과 데몬의 오류 보고를 중단하려면 **Share error events**도 끄세요. [수집 항목과 옵트아웃 방법 자세히 보기](../docs/telemetry.md).
 
 ## 라이선스
 
