@@ -1,3 +1,4 @@
+import { truncateEnd } from "../text/truncate-end";
 import type { StepActivity } from "./step-activity";
 import { urlHost } from "./url-host";
 
@@ -408,8 +409,7 @@ function keyLabel(key: unknown, modifiers: unknown): string | undefined {
 }
 
 function shorten(value: string): string {
-	const line = value.replace(/\s+/g, " ").trim();
-	return line.length > 40 ? `${line.slice(0, 39)}…` : line;
+	return truncateEnd(value.replace(/\s+/g, " ").trim(), 40);
 }
 
 function plural(count: number, noun: string): string {

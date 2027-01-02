@@ -34,6 +34,7 @@ import {
 } from "../../lib/model-variants";
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { cn } from "../../lib/utils";
+import { truncateEnd } from "../../../../../packages/shared/text/truncate-end";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import type { ApprovalMode, TurnSettings } from "../../types/conversation";
 import { EffortMenuItems, formatEffortLabel } from "../settings/EffortPicker";
@@ -1289,7 +1290,7 @@ function IconToggle({ icon: Icon, label, hint, checked, onChange }: {
 export function catalogProblem(catalog: Pick<AgentModelCatalog, "refreshError" | "warning"> | undefined): string | undefined {
 	const text = (catalog?.refreshError || catalog?.warning)?.trim().split("\n")[0]?.trim();
 	if (!text) return undefined;
-	return text.length > 200 ? `${text.slice(0, 199)}…` : text;
+	return truncateEnd(text, 200);
 }
 
 /**
