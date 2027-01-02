@@ -76,7 +76,7 @@ function createRemoteSideChatBackend(hostId: HostId): SideChatBackend {
 		},
 		snapshot: (sessionId, sideId, page) => page
 			? requests.snapshot(sessionId, sideId, page)
-			: orUnreachable(() => requests.snapshot(sessionId, sideId)),
+			: orUnreachable(() => requests.snapshot(sessionId, sideId, page)),
 		files: { baseUrl: () => baseUrlForHost(hostId), subscribe: subscribeConnectedHosts },
 		watch: (sessionId, sideId, baseUrl, onChange) => !baseUrl || typeof EventSource === "undefined" ? undefined : watchChanges(
 			`${baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/conversation/side-chats/${encodeURIComponent(sideId)}/events`, onChange,
