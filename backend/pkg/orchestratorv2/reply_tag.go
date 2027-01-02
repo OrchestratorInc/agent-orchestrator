@@ -45,7 +45,10 @@ func CorrectWakeReply(reply string) string {
 		return reply
 	}
 	at := openingWord.FindStringSubmatchIndex(reply)
-	if at == nil || strings.HasPrefix(reply[at[3]+1:], "(") {
+	if at == nil {
+		return reply
+	}
+	if link := strings.HasPrefix(reply[at[3]+1:], "("); link {
 		return reply
 	}
 	word, text := strings.ToLower(reply[at[2]:at[3]]), strings.TrimSpace(reply[at[1]:])
