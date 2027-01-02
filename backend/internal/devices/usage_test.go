@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 // storeProvider is a makerProvider that can also say what every device takes

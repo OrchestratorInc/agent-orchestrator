@@ -3,8 +3,8 @@ package ports
 import (
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/prwatch"
 )
 
 // WatchedPRRead is how reading one watched PR went.

@@ -1,6 +1,6 @@
 package cursoracp
 
-import acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+import acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 
 // hiddenCommands are Cursor CLI built-ins kept out of the `/` menu.
 //

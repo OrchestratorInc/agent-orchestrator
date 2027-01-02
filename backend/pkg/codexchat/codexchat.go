@@ -6,8 +6,8 @@ package codexchat
 import (
 	"encoding/json"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/codexreader"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 // Event is one change to the chat.

@@ -24,7 +24,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // AuthStyle selects which of a harness's credential variables carries the key.

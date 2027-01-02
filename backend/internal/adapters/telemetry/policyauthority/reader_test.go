@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 const generation = "7f80c8a9-ec67-4a16-a067-a444ffcc5cca"

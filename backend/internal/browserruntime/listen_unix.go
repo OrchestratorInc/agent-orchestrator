@@ -14,7 +14,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // Darwin's sockaddr_un.sun_path is 104 bytes including the trailing NUL. Keep

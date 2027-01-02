@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/access"
 )
 
 const testAgentToken = "aoa_0123456789abcdef"

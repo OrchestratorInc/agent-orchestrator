@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
-	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/filesnapshot"
 )
 
 func TestPlanOutsideARepositoryCarriesOriginStack(t *testing.T) {

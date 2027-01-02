@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/gitrun"
 )
 
 func TestMoveToCloudAndBack(t *testing.T) {

@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/helpererrors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/helpererrors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/observe/sentryobs"
 )
 
 // helperErrorDrainInterval is how often the daemon picks up failures that

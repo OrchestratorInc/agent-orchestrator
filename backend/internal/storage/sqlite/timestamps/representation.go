@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // RepresentationDB is the caller's transaction or reserved connection.

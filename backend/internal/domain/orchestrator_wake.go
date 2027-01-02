@@ -4,8 +4,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // Wake outcome defaults.

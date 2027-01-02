@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 const testUDID = "F3C9970E-8553-4680-A2FA-0AEC7590B789"

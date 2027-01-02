@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/browserstream"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/browserstream"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
 )
 
 func TestSubscribeWithoutSessionCarriesOriginStack(t *testing.T) {

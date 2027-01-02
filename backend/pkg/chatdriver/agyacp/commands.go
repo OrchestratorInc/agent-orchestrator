@@ -1,6 +1,6 @@
 package agyacp
 
-import acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+import acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 
 // hiddenCommands are Antigravity built-ins kept out of the `/` menu.
 //

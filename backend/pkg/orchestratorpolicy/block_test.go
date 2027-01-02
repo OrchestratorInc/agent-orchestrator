@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
 // testAO stands for a host's ao commands.

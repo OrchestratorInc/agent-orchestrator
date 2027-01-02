@@ -16,7 +16,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // BundleInfo describes a bundle: one skill folder as a gzipped tar of regular

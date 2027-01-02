@@ -3,7 +3,7 @@ package prwatchtest
 import (
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/prwatch"
 )
 
 // Case is a shared watch input and its expected decision.

@@ -16,8 +16,8 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
-	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/datadirlock"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/runfile"
 )
 
 func TestBuildServiceSpec(t *testing.T) {

@@ -4,8 +4,8 @@
 package localshell
 
 import (
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorpolicy"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorpolicy"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
 // Policy is what an orchestrator working in workDir, with its own folder at

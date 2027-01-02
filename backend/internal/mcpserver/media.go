@@ -12,11 +12,11 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/mediadetect"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/mediadetect"
 )
 
 // Limits for inline photos and videos posted into a chat thread.

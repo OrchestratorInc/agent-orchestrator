@@ -5,8 +5,8 @@ import { AppBrowserLinkContext, AppLink } from "./AppLink";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { aoBridge } from "../lib/bridge";
 
-const url = "https://github.com/aoagents/agent-orchestrator/pull/42";
-const page = "https://github.com/aoagents/agent-orchestrator/issues/42";
+const url = "https://github.com/OrchestratorInc/agent-orchestrator/pull/42";
+const page = "https://github.com/OrchestratorInc/agent-orchestrator/issues/42";
 afterEach(() => vi.restoreAllMocks());
 
 describe("AppLink", () => {

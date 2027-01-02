@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 const ciSteerPreamble = "[Automated CI update delivered mid-turn. Do not abandon your current task or override explicit user constraints on unrelated files. Address this CI failure during this turn. If the CI fix is independent of your in-progress edits, commit and push the CI fix as its own clean commit when possible; otherwise verify and push once your edits are consistent.]\n\n"

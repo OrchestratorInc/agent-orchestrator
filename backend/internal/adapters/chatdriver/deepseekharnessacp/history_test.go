@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/deepseekharness"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func replayEvent(seq int64, kind, data, op string) deepseekharness.NativeHistoryEvent {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // QuestionWait is how long an orchestrator has to answer its worker's question before the user is asked.

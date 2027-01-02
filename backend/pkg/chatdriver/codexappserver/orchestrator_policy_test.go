@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorpolicy/policytest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorpolicy/policytest"
 )
 
 // AO Cloud runs the same cases, so the two can't drift apart.

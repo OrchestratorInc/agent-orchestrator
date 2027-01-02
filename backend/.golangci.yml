@@ -180,7 +180,7 @@ linters:
             - "!**/internal/daemon/**"
             - "!$test"
           deny:
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/adapters
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters
               desc: "layering: depend on internal/ports and let internal/daemon wire the adapter"
         layering-storage:
           files:
@@ -189,43 +189,43 @@ linters:
             - "!**/internal/daemon/**"
             - "!$test"
           deny:
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/storage
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage
               desc: "layering: depend on a store interface and let internal/daemon wire SQLite"
         layering-httpd:
           files:
             - "**/internal/httpd/**"
             - "!$test"
           deny:
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/session_manager
               desc: "layering: controllers call internal/service"
         layering-adapter-imports:
           files:
             - "**/internal/adapters/**"
             - "!$test"
           deny:
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/cli$
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/cli$
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/cli/
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/cli/
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/daemon$
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/daemon$
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/daemon/
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/daemon/
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/httpd$
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd$
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/httpd/
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/lifecycle$
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/lifecycle$
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/lifecycle/
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/lifecycle/
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/service$
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/service$
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/service/
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager$
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/session_manager$
               desc: "layering: adapters implement internal/ports and do not call back into core"
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal/session_manager/
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal/session_manager/
               desc: "layering: adapters implement internal/ports and do not call back into core"
         layering-domain:
           files:
@@ -234,14 +234,14 @@ linters:
             - "!$test"
           list-mode: lax
           allow:
-            - github.com/aoagents/agent-orchestrator/backend/internal/domain$
-            - github.com/aoagents/agent-orchestrator/backend/internal/domain/
-            - github.com/aoagents/agent-orchestrator/backend/internal/errors$
-            - github.com/aoagents/agent-orchestrator/backend/internal/errors/
-            - github.com/aoagents/agent-orchestrator/backend/internal/ports$
-            - github.com/aoagents/agent-orchestrator/backend/internal/ports/
+            - github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain$
+            - github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain/
+            - github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors$
+            - github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/
+            - github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports$
+            - github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports/
           deny:
-            - pkg: github.com/aoagents/agent-orchestrator/backend/internal
+            - pkg: github.com/OrchestratorInc/agent-orchestrator/backend/internal
               desc: "layering: domain and ports import no other internal package"
     forbidigo:
       analyze-types: true
@@ -347,4 +347,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/aoagents/agent-orchestrator
+        - github.com/OrchestratorInc/agent-orchestrator

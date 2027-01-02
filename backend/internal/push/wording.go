@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 // PullRequests gives a notification's pull request, for its number and title.

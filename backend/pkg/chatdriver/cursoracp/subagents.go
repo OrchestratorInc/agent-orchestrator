@@ -3,7 +3,7 @@ package cursoracp
 import (
 	"strings"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // Cursor subagents, filed the way the chat reads Claude's.

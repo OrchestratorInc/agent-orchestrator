@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/playbackcopy"
-	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/playbackcopy"
+	previewutil "github.com/OrchestratorInc/agent-orchestrator/backend/internal/preview"
 )
 
 // playbackQuery asks for the file a video is best played from.

@@ -8,8 +8,8 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
-	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
+	previewutil "github.com/OrchestratorInc/agent-orchestrator/backend/internal/preview"
 )
 
 // corsMiddleware grants cross-origin read access to the allowlisted browser

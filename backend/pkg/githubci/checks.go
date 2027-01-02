@@ -3,7 +3,7 @@ package githubci
 import (
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/contract"
 )
 
 // Check is one provider check; Workflow includes its event and is empty without complete run metadata.

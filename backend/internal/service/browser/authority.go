@@ -6,9 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 // Authority issues and verifies unguessable per-session browser capabilities.

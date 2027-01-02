@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // CreateOrchestratorDigestItem queues one digest line; false when its report is already queued.

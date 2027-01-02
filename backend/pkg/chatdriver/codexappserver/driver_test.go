@@ -20,12 +20,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors/errorstest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/codexappserver/codexproto"
 )
 
 type fakePlugin struct {
@@ -2825,7 +2825,7 @@ func TestFailureOriginStack(t *testing.T) {
 		t.Fatalf("%T carries no creation stack", err)
 	}
 	frame, _ := runtime.CallersFrames(stacked.StackTrace()).Next()
-	if want := "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/codexappserver."; !strings.HasPrefix(frame.Function, want) {
+	if want := "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/codexappserver."; !strings.HasPrefix(frame.Function, want) {
 		t.Fatalf("stack starts in %s, want a %s function", frame.Function, want)
 	}
 	errorstest.RequireStackless(t, errConversationClosed)

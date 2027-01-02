@@ -9,7 +9,7 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 type silentClient struct{}

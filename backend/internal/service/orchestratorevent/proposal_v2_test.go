@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	reportsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/report"
 )
 
 // These tests cover the coordinator/worker proposal for Orchestrator V2: reports are done,

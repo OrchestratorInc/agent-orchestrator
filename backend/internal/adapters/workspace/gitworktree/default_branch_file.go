@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // ReadDefaultBranchFile reads a committed regular file from the resolved default branch (remote-tracking when present, or local branch fallback), never a PR's head or worktree.

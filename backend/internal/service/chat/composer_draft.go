@@ -3,7 +3,7 @@ package chat
 import (
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 // composerDraftTTL is how long a report that the composer holds a draft

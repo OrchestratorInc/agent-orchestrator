@@ -6,7 +6,7 @@ import (
 	"context"
 	"os/exec"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )
 
 func lowPriority(ctx context.Context, path string, args []string) *exec.Cmd {

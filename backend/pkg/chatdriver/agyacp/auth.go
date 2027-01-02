@@ -10,10 +10,10 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/agy"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	aoprocess "github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // oauthPersonal is Antigravity's "Log in with Google" ACP auth method.

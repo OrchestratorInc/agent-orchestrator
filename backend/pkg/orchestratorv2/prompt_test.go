@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/quickreply"
 )
 
 func TestCloudPromptNamesOnlyWhatCloudHas(t *testing.T) {

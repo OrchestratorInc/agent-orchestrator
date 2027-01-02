@@ -11,13 +11,13 @@ import (
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
 )
 
 // New launches `opencode acp` from the exact major-two binary resolved by the

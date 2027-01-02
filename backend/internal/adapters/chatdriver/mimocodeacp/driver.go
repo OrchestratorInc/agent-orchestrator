@@ -5,10 +5,10 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
 )
 
 // launch refuses text-only background calls (task naming): MiMo Code has no

@@ -1,6 +1,6 @@
 package codex
 
-import "github.com/aoagents/agent-orchestrator/backend/internal/domain"
+import "github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 
 // ReviewerShellArgs preserves the AO reviewer identity and daemon location
 // when Codex's shell environment policy does not inherit the process env.

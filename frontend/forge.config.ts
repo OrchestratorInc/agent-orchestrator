@@ -591,7 +591,7 @@ const config: ForgeConfig = {
 					categories: LINUX_DESKTOP_CATEGORIES,
 					maintainer: appPackage.author,
 					depends: ["libasound2t64 | libasound2"],
-					homepage: "https://github.com/aoagents/agent-orchestrator",
+					homepage: "https://github.com/OrchestratorInc/agent-orchestrator",
 					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},
 			},
@@ -606,7 +606,7 @@ const config: ForgeConfig = {
 					// rpmbuild rejects a spec with an empty License field.
 					// The installer has no spec option, so the build-id macro rides on the License line.
 					license: "MIT\n%define _build_id_links none",
-					homepage: "https://github.com/aoagents/agent-orchestrator",
+					homepage: "https://github.com/OrchestratorInc/agent-orchestrator",
 					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},
 			},

@@ -11,7 +11,7 @@ import (
 
 	moderncsqlite "modernc.org/sqlite"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // databaseCopyPath is where the only copy of ao.db this package makes is kept.

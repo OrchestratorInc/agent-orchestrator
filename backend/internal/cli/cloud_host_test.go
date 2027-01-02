@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/messagefiles"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/messagefiles"
 )
 
 type cloudFakeEvent struct {

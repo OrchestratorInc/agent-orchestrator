@@ -3,8 +3,8 @@ package automation
 import (
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/automationschedule"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/automationschedule"
 )
 
 // ScheduleInput is the user-facing schedule choice. Exactly one source is set.

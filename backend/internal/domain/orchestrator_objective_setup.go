@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 // ObjectiveSetup is how an orchestrator worked toward an objective it no longer has. Saving that objective again brings it back.

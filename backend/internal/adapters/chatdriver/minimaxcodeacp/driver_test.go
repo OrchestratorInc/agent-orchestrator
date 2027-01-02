@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 func TestConfigureAppendsStandingInstructionsFromAFile(t *testing.T) {

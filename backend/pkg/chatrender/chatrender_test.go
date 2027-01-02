@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/askuser"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // The control plane's tool server offers html_render alone, with the

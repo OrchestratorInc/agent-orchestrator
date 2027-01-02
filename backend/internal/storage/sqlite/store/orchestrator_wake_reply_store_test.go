@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 )
 
 // A wake's final reply is what the orchestrator wrote after its last tool call, once its turn has ended.

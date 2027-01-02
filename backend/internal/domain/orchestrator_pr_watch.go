@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/prwatch"
 )
 
 // PR events a PR watch waits for.

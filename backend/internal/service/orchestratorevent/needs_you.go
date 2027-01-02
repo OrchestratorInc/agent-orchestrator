@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/access"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
-	rules "github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/access"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/needsyou"
+	rules "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/prwatch"
 )
 
 // NeedsYouStore is what NeedsYou reads. It writes nothing: what the user dealt with follows from their messages in the chat.

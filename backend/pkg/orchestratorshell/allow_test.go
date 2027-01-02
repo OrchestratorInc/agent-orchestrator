@@ -3,7 +3,7 @@ package orchestratorshell_test
 import (
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/localshell"
 )
 
 func TestAllowed(t *testing.T) {

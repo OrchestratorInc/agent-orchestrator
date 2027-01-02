@@ -25,7 +25,7 @@ TARGETS=(
 
 TELEMETRY_LDFLAGS=""
 if [[ -n "${AO_RELEASE_POSTHOG_KEY:-}" ]]; then
-  CLI_PACKAGE="github.com/aoagents/agent-orchestrator/backend/internal/cli"
+  CLI_PACKAGE="github.com/OrchestratorInc/agent-orchestrator/backend/internal/cli"
   TELEMETRY_LDFLAGS="-X ${CLI_PACKAGE}.servePostHogKey=${AO_RELEASE_POSTHOG_KEY} -X ${CLI_PACKAGE}.officialBuild=true"
 fi
 

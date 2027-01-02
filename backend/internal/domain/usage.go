@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // UsageSourceKind identifies the native artifact shape that produced usage

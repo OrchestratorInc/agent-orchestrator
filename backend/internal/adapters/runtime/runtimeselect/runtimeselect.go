@@ -6,8 +6,8 @@ import (
 	"context"
 	"runtime"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/conpty"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/runtime/conpty"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 // handlePrefix is saved in front of macOS and Linux handles. An older version

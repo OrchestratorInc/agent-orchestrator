@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/process"
 )
 
 // StopTmuxPanes stops what an older version left running in tmux for dataDir.

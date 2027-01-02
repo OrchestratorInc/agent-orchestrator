@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/cli"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/cli"
 )
 
 func main() {

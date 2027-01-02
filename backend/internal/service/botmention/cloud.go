@@ -4,8 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 // CloudOutcome is what the desktop app saw become of a message it took to an orchestrator in Cloud.

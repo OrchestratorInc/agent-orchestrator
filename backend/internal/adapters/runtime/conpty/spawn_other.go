@@ -6,7 +6,7 @@ package conpty
 import (
 	"context"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // defaultSpawnHost is a stub on unsupported platforms. Tests inject their own

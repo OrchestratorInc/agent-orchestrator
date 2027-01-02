@@ -3,8 +3,8 @@ package prwatch_test
 import (
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch/prwatchtest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/prwatch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/prwatch/prwatchtest"
 )
 
 func TestSharedLifecycleCases(t *testing.T) {

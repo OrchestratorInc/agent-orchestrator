@@ -9,7 +9,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
 // Header names the calling AO session on a CLI request to the daemon.

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/needsyou"
 )
 
 // NeedsYouKind is why a project's work waits for the user.

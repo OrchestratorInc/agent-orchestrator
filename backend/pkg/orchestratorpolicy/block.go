@@ -15,7 +15,7 @@ import (
 
 	"mvdan.cc/sh/v3/syntax"
 
-	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/orchestratorshell"
 )
 
 // Policy blocks what a V2 orchestrator leaves to its workers: changing

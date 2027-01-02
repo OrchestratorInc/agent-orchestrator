@@ -5,7 +5,7 @@ package codexreader
 import (
 	"encoding/json"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // Notification is a server->client message with no id.

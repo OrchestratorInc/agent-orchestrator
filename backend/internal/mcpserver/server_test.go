@@ -16,9 +16,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/config"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/askuser"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/quickreply"
 )
 
 type mcpReply struct {

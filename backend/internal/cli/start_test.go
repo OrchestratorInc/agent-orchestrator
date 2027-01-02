@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/daemonmeta"
 )
 
 // writeMarker writes a ~/.ao/app-state.json marker pointing at appPath into the

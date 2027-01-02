@@ -1,6 +1,6 @@
 package githubcitest
 
-import "github.com/aoagents/agent-orchestrator/backend/pkg/contract"
+import "github.com/OrchestratorInc/agent-orchestrator/backend/pkg/contract"
 
 // Case is a CI rollup both provider adapters must summarize alike.
 type Case struct {

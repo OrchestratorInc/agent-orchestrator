@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci/githubcitest"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/prwatch"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/contract"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/githubci/githubcitest"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/pkg/prwatch"
 )
 
 func TestWatchedPRCurrentChecks(t *testing.T) {

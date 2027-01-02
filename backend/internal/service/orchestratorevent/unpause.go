@@ -4,8 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // PausedCheck reports, from the store on every call, whether a project's V2 orchestrator is paused.

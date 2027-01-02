@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 // Schedule is a parsed 5-field cron expression: minute hour day-of-month month day-of-week.

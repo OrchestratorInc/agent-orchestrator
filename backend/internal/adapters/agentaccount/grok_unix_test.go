@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	grokagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	grokagent "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/grok"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/ports"
 )
 
 const (

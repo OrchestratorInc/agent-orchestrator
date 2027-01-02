@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/grok"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hermes"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/grok"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/agent/hermes"
 )
 
 var (

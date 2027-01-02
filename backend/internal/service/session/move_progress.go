@@ -7,12 +7,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/gitrun"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
-	"github.com/aoagents/agent-orchestrator/backend/internal/sessionmove"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/gitrun"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd/apierr"
+	projectsvc "github.com/OrchestratorInc/agent-orchestrator/backend/internal/service/project"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/sessionmove"
 )
 
 // MoveRepositoryProgress is how far a move is with one repository here.
