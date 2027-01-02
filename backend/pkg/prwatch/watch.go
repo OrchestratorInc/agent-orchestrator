@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-// Judge compares a watch with its pull request.
+// Judge compares a watch with its pull request. Seen after an outcome is what the next look compares with, so a watch kept
+// open tells each thing once.
 func Judge(event string, before Seen, pr WatchedPR, threads WatchedThreads, threadsRead bool, now time.Time) Verdict {
 	seen := before
 	if pr.Read != WatchedPRFound {
@@ -27,6 +28,8 @@ func Judge(event string, before Seen, pr WatchedPR, threads WatchedThreads, thre
 		}
 		return Verdict{Seen: seen, Outcome: outcome}
 	}
+	// A request that was withdrawn and made again counts as new, so its absence is stored too.
+	seen.Looked, seen.ReviewRequest = true, pr.ReviewRequestID
 	// A head with no checks may get its first one in a moment, so CI counts as finished only once it stayed without any.
 	seen.NoChecks, seen.NoChecksAt = "", time.Time{}
 	if pr.CI == WatchedCINone && pr.HeadSHA != "" {
@@ -52,24 +55,23 @@ func Judge(event string, before Seen, pr WatchedPR, threads WatchedThreads, thre
 			return Verdict{Seen: seen, Outcome: outcome}
 		}
 	}
-	if outcome := happened(event, before, pr, threads, threadsRead); outcome != "" {
-		if event == PRWatchCIFinished {
-			seen.ReportedCI = ciResult(pr)
-		}
-		return Verdict{Seen: seen, Outcome: outcome}
+	outcome := happened(event, before, pr, threads, threadsRead)
+	if outcome != "" && event == PRWatchCIFinished {
+		seen.ReportedCI = ciResult(pr)
 	}
-	if !before.Looked {
+	if !before.Looked || (outcome != "" && pr.HeadSHA != "") {
 		seen.Head = pr.HeadSHA
 	}
-	// A request that was withdrawn and made again counts as new, so its absence is stored too.
-	seen.Looked, seen.ReviewRequest = true, pr.ReviewRequestID
+	if outcome != "" && threadsRead {
+		seen.SawOpen = false
+	}
 	if threadsRead && threads.Open() > 0 {
 		seen.SawOpen = true
 	}
 	if threadsRead && !threads.Partial {
 		seen.ThreadsFor, seen.ThreadsAt = pr.UpdatedAt, now
 	}
-	return Verdict{Seen: seen}
+	return Verdict{Seen: seen, Outcome: outcome}
 }
 
 func ciResult(pr WatchedPR) string {

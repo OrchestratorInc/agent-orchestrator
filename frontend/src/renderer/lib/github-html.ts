@@ -3,6 +3,9 @@ import { rehypeGithubAlerts } from "rehype-github-alerts";
 import type { Options } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import rehypeSlug from "rehype-slug";
+import { rehypeGitHubEmoji } from "./github-emoji";
+import { rehypeGitHubText } from "./github-references";
 
 /**
  * The HTML GitHub itself allows in descriptions and comments, as GitHub renders it: bots like
@@ -81,12 +84,13 @@ function prepareComment(theme: string) {
 	};
 }
 
-export function commentPlugins(theme: string): Options["rehypePlugins"] {
-	return [rehypeRaw, [rehypeSanitize, {
+export function commentPlugins(theme: string, prUrl?: string, emoji?: Record<string, string>): Options["rehypePlugins"] {
+	// Headings get their ids before sanitizing, which prefixes every id as GitHub does.
+	return [rehypeRaw, rehypeSlug, [rehypeSanitize, {
 		...schema,
 		tagNames: [...(schema.tagNames ?? []), "picture", "source", "video"],
 		attributes: { ...schema.attributes, img: ["src", "alt", "width", "height"], source: ["media", "src", "srcSet"], video: ["src"] },
-	}], [prepareComment, theme], [rehypeGithubAlerts, {}]];
+	}], [prepareComment, theme], [rehypeGithubAlerts, {}], [rehypeGitHubText, prUrl], [rehypeGitHubEmoji, emoji]];
 }
 
 /** For chat, which never loads remote images: an `<img>` keeps no attributes. */

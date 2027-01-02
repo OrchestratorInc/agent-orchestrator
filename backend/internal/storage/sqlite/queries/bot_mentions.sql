@@ -1,7 +1,7 @@
 -- name: InsertBotMention :execrows
 INSERT INTO bot_mentions (origin_session_id, origin_project_id, client_message_id, origin_name,
-    target_project_id, target_session_id, target_name, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    target_project_id, target_session_id, target_name, cloud_org_id, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT DO NOTHING;
 
 -- name: ListPendingBotMentions :many
@@ -18,6 +18,10 @@ WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?;
 
 -- name: SetBotMentionNeedsInputTold :exec
 UPDATE bot_mentions SET needs_input_told = ?
+WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?;
+
+-- name: SetBotMentionCloudSequence :exec
+UPDATE bot_mentions SET cloud_sequence = ?
 WHERE origin_session_id = ? AND client_message_id = ? AND target_project_id = ?;
 
 -- name: MarkBotReplyShared :exec

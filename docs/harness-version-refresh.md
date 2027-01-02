@@ -152,9 +152,16 @@ disabled management, rejected capabilities and in-place recipes stay blocked.
 Release cleanup also checks live process references independently of session
 rows. A real Cline hub remained alive after its foreground session moved and
 exposed why leases alone are insufficient. Managed releases and deferred
-Homebrew kegs stay on disk while a detached process references them; mutable
-launcher aliases are retained conservatively until the process exits. Failed,
-empty, malformed or truncated inventories defer cleanup. Windows uses local
+Homebrew kegs stay on disk while a detached process references them. For a
+process started through a mutable launcher, AO asks the operating system which
+program it runs and keeps that release. A script agent runs its interpreter, so
+it cannot be matched to a release. Every release stays when an unmatched process
+started before the last switch or within a minute after it, on Linux at any
+time, because process ages there stop while a VM is paused. Every release also
+stays while a reviewer of a harness other than Claude Code and Codex runs.
+Exited processes that were not
+reaped, and other users' processes that do not name a launcher, are ignored.
+Failed, empty, malformed or truncated inventories defer cleanup. Windows uses local
 process command/image metadata, retaining opaque script-runtime references;
 that branch is fixture-tested here, not claimed as native Windows validation.
 

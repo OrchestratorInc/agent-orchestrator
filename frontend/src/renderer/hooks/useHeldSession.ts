@@ -4,6 +4,8 @@ import { blurSessionWorkspace, SESSION_WORKSPACE_ID, setSessionSwitchHeld } from
 export { SESSION_WORKSPACE_ID };
 /** Longest a switch keeps the previous session before rendering the destination directly. */
 export const SESSION_HOLD_LIMIT_MS = 500;
+/** Longest a switch waits for the destination's history: the destination takes typing while it loads, the held session does not. */
+export const HISTORY_HOLD_LIMIT_MS = 150;
 
 /**
  * Route state reaches React as a synchronous store update. Deferring it lets
@@ -13,7 +15,7 @@ export const SESSION_HOLD_LIMIT_MS = 500;
  * route has nothing to keep, so it renders directly.
  *
  * `destinationPending` says the destination's chat history is still on its
- * first read. The session on screen stays for that too, within the same limit,
+ * first read. The session on screen stays for that too, for HISTORY_HOLD_LIMIT_MS,
  * so the destination's first frame has its history instead of its chrome over
  * a loading chat that fills in a moment later. Past the limit it renders with
  * the chat's own loading state, as before.
@@ -54,13 +56,13 @@ export function useHeldSession(liveSessionId: string | undefined, liveProjectId:
 	}, [switching]);
 	useEffect(() => {
 		if (!switching || !liveSessionId) return;
-		const timer = window.setTimeout(() => setForcedSessionId(liveSessionId), SESSION_HOLD_LIMIT_MS);
+		const timer = window.setTimeout(() => setForcedSessionId(liveSessionId), destinationPending ? HISTORY_HOLD_LIMIT_MS : SESSION_HOLD_LIMIT_MS);
 		return () => {
 			window.clearTimeout(timer);
 			// The shown session has moved on, so a stale force cannot affect a later switch.
 			setForcedSessionId(undefined);
 		};
-	}, [switching, liveSessionId]);
+	}, [switching, liveSessionId, destinationPending]);
 	useEffect(() => () => setSessionSwitchHeld(false), []);
 	return { ...current, switching };
 }

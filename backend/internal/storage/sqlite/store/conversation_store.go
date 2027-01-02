@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // Conversation persistence for Chat sessions.
@@ -3456,7 +3457,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 	}
 	return domain.QueuedTurn{
 		TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
-		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
+		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0, Edited: row.Revision > 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
 		SenderDisplayName:   row.SenderDisplayName,
 		SenderHost:          senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
@@ -4476,6 +4477,29 @@ func (s *Store) SetTurnArtifacts(
 	})
 	if err != nil {
 		return false, errors.Errorf("set turn artifacts for %s: %w", providerTurnID, err)
+	}
+	return rows > 0, nil
+}
+
+// SetTurnQuickReplies records the one-click replies offered with a provider
+// turn's message, replacing any earlier ones. It reports whether a turn matched.
+func (s *Store) SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error) {
+	if providerTurnID == "" {
+		return false, nil
+	}
+	encoded, err := json.Marshal(domain.ConversationQuickReplies{Replies: replies})
+	if err != nil {
+		return false, errors.Errorf("encode quick replies for %s: %w", providerTurnID, err)
+	}
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	rows, err := q.UpdateConversationTurnQuickReplies(ctx, gen.UpdateConversationTurnQuickRepliesParams{
+		QuickRepliesJson: string(encoded),
+		ConversationID:   conversationID,
+		ProviderTurnID:   providerTurnID,
+	})
+	if err != nil {
+		return false, errors.Errorf("set quick replies for %s: %w", providerTurnID, err)
 	}
 	return rows > 0, nil
 }
@@ -6042,6 +6066,12 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 			turn.Artifacts = &artifacts
 		}
 	}
+	if row.QuickRepliesJson != "" {
+		var quick domain.ConversationQuickReplies
+		if err := json.Unmarshal([]byte(row.QuickRepliesJson), &quick); err == nil && len(quick.Replies) > 0 {
+			turn.QuickReplies = &quick
+		}
+	}
 	if row.PlanJson != "" {
 		var plan domain.ConversationPlan
 		// Dropped rather than surfaced half decoded, the same rule the diff follows: a
@@ -6215,7 +6245,15 @@ func (s *Store) UserSteeredTurn(ctx context.Context, turnID string) (bool, error
 	return false, nil
 }
 
+// turnPrompt is what a turn was asked, to send it again.
 func (s *Store) turnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
+	prompt, err := s.sentTurnPrompt(ctx, conversationID, turnID, state)
+	prompt.Text = domain.WithoutSlackReply(prompt.Text)
+	prompt.ProviderInputText = domain.WithoutSlackReply(prompt.ProviderInputText)
+	return prompt, err
+}
+
+func (s *Store) sentTurnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
 	row, err := s.qr.SelectRetryableConversationPrompt(ctx, gen.SelectRetryableConversationPromptParams{
 		ID: turnID, ConversationID: conversationID, State: state,
 	})

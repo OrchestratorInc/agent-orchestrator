@@ -80,7 +80,7 @@ export function createArtifactSearchEngine(exceptions) {
       }
       if (node.nodeType !== 1 && node.nodeType !== 11) continue;
       if (node.nodeType === 1) {
-        if (node.matches(excluded) || (node.matches("button,[role='button']") && !node.closest("th"))) { current = undefined; continue; }
+        if ((node.matches(excluded) && !node.matches("[data-artifact-find-include]")) || (node.matches("button,[role='button']") && !node.closest("th"))) { current = undefined; continue; }
         var style = node.ownerDocument.defaultView.getComputedStyle(node);
         if (style.display === "none" || style.opacity === "0" || style.contentVisibility === "hidden") { current = undefined; continue; }
         invisible = style.visibility === "hidden" || style.visibility === "collapse";

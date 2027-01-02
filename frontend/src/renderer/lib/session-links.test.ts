@@ -23,12 +23,19 @@ describe("session links", () => {
 		"ao://sessions/project/session/kill", "ao://sessions/%20/%20", "ao://sessions/project/%09",
 	])("rejects unsupported value %s", (url) => expect(parseSessionLink(url)).toBeUndefined());
 
-	it("maps only a listed session's exact web link to its in-app route", () => {
+	it("maps a web link to its in-app route, naming the machine or Cloud unless the session is listed", () => {
 		const url = "https://orchestrator.inc/open/session/__standalone__/s-1?host=h_1";
 		const workspaces = [{ id: "__standalone__", sessions: [{ id: "s-1", url }] }];
 		expect(sessionLinkForWebLink(url, workspaces)).toBe("ao://sessions/__standalone__/s-1");
-		expect(sessionLinkForWebLink(url.replace("h_1", "h_2"), workspaces)).toBeUndefined();
+		expect(sessionLinkForWebLink(url.replace("h_1", "h_2"), workspaces)).toBe("ao://sessions/__standalone__/s-1?host=h_2");
+		expect(sessionLinkForWebLink(cloudSessionWebLink("prj_1", "ses_1", "org_1"), workspaces)).toBe("ao://sessions/prj_1/ses_1?host=cloud");
 	});
+
+	it.each([
+		"https://orchestrator.inc/open/session/p/s", "https://orchestrator.inc/open/session/p/s?host=", "https://orchestrator.inc/open/session/p?host=cloud",
+		"https://orchestrator.inc/open/session/p/s/kill?host=cloud", "https://orchestrator.inc/open/session/p/%2Faction?host=cloud", "https://orchestrator.inc/open/session/../../x/y?host=cloud",
+		"https://orchestrator.inc.evil.example/open/session/p/s?host=cloud", "https://orchestrator.inc/open/project/p?host=cloud",
+	])("leaves %s a web link", (url) => expect(sessionLinkForWebLink(url, [])).toBeUndefined());
 
 	it("builds the Cloud web link the CLI prints", () => {
 		expect(cloudSessionWebLink("prj_1", "ses_1", "org_1")).toBe("https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1");

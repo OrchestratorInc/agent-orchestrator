@@ -4,6 +4,7 @@ import { TriangleAlert } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCoderTemplates } from "../hooks/useCoderTemplates";
 import { useCoderTemplateParameters } from "../hooks/useCoderTemplateParameters";
@@ -16,8 +17,8 @@ import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
 import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope, offeredCloudAgentProviders } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { CODER_PROVIDER, ORCHESTRATOR_OBJECTIVES_FEATURE, ORCHESTRATOR_ON_CODER_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
-import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
+import { CODER_PROVIDER, ORCHESTRATOR_ON_CODER_FEATURE, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
+import { isCloudWorkspaceProject, isStandaloneCloudProject, projectAdditionalRepos, projectConfigText, projectRepositoryUrls, repoDirName, MAX_PROJECT_RULES_BYTES, utf8Bytes } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpOrchestratorSandboxProvider, type CloudCpProject, type CloudCpProjectCoderConfig, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { cloudProjectSettingsDraft, cloudProjectSettingsPatch, type CloudProjectRoleDraft, type CloudProjectSettingsDraft } from "../lib/cloud-project-settings";
 import { AgentAvatar } from "./AgentAvatar";
@@ -25,6 +26,7 @@ import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSectio
 import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettingsDraft } from "./ProjectSettingsEditor";
 import { OrchestratorObjectiveSettings } from "./projectbots/OrchestratorObjectiveSettings";
 import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings";
+import { OrchestratorInstructionsField } from "./ProjectInstructionsSettings";
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { AgentSelectMenuItem } from "./settings/AgentSelectMenuItem";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
@@ -85,11 +87,17 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 	// repository (the local daemon's AO_TRACKER_INTAKE gate is about its own
 	// poller); a project without a repository has no issues.
 	const intakeVisible = !standalone;
+	const { org } = useCloudOrg();
+	const instructionsReadOnly = org?.id === project.orgId && org.role !== undefined && !canManageBilling(org) && !project.privateOrchestrator;
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	if (section === "sandbox") return <CloudProjectSandboxSettings project={project} showDocker={usesCoder} />;
 	const publish = (updated: CloudCpProject) => {
 		queryClient.setQueryData(cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), updated);
 		void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
+	};
+	const publishLatest = async (updated: CloudCpProject) => {
+		await queryClient.cancelQueries({ queryKey: cloudProjectSettingsQueryKey(baseUrl, project.orgId, project.id), exact: true });
+		publish(updated);
 	};
 	const save = async (values: ProjectSettingsDraft) => {
 		const patch = cloudProjectSettingsPatch(saved.current, { ...toCloudDraft(values), ...(asOrchestrator ? { displayName: saved.current.displayName } : {}) });
@@ -129,6 +137,18 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		{intakeVisible ? <CloudIntakeStatus project={project} /> : null}
 		{usesCoder ? <CloudProjectCoderSettings project={project} /> : null}
 	</> : undefined;
+	const instructionsField = (field: "agentRules" | "orchestratorRules") => asOrchestrator ? <OrchestratorInstructionsField
+		field={field}
+		draftKey={`${project.orgId}/${project.id}`}
+		value={projectConfigText(project.config, field)}
+		readOnlyMessage={instructionsReadOnly ? t("settings.cloudProject.instructionsAdminOnly") : undefined}
+		validate={(text) => utf8Bytes(text) > MAX_PROJECT_RULES_BYTES ? t("settings.cloudProject.instructionsTooLong") : undefined}
+		save={async (config) => {
+			const { project: updated } = await client.updateProjectSettings(project.orgId, project.id, { config });
+			await publishLatest(updated);
+			return projectConfigText(updated.config, field);
+		}}
+	/> : undefined;
 	// An orchestrator made without a repository has pull requests once one is added.
 	const hasRepository = !standalone || (asOrchestrator && additionalRepos.length > 0);
 	return <ProjectSettingsEditor initialValues={editorDraft(cloudProjectSettingsDraft(project))} section={section}
@@ -149,8 +169,10 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={project.id} target={{ cloudOrgId: project.orgId }} look={project.identity?.color}
 			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
 		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={project.id} target={{ cloudOrgId: project.orgId }} identity={project.identity}
-			editsRules={offering.features.includes(ORCHESTRATOR_OBJECTIVES_FEATURE)}
-			onSaved={(updated) => { if (updated) publish(updated as CloudCpProject); }} /> : undefined}
+			readOnlyMessage={instructionsReadOnly ? t("settings.cloudProject.objectiveAdminOnly") : undefined}
+			onSaved={async (updated) => { if (updated) await publishLatest(updated as CloudCpProject); }} /> : undefined}
+		instructions={instructionsField("orchestratorRules")}
+		workerInstructions={instructionsField("agentRules")}
 		repositories={!asOrchestrator ? undefined : row
 			? <OrchestratorReposSettings workspace={row} name={project.identity?.name ?? project.displayName} color={project.identity?.color} target={{ cloudOrgId: project.orgId }} />
 			: projectList.isLoading

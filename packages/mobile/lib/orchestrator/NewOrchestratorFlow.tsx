@@ -7,6 +7,7 @@ import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
+import { shuffledOrchestratorNames } from "../../../shared/orchestrator/names";
 import type { ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
@@ -89,6 +90,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 	const usedLooks = useMemo(() => places.flatMap(({ projects }) => projects.flatMap((project) => (project.identity?.color ? [project.identity.color] : []))), [places]);
 	const [step, setStep] = useState<Step>("objective");
 	const [objective, setObjective] = useState<OrchestratorObjective>();
+	const [nameOrder] = useState(() => shuffledOrchestratorNames());
 	const [suggestedName, setSuggestedName] = useState("");
 	const [editedName, setEditedName] = useState<string>();
 	const name = editedName ?? suggestedName;
@@ -108,7 +110,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
 		const taken = places.flatMap(({ projects }) => projects.flatMap((project) => [project.name, project.identity?.name ?? ""])).filter(Boolean);
-		const start = startingIdentity(picked, taken, usedLooks);
+		const start = startingIdentity(picked, taken, usedLooks, nameOrder);
 		setObjective(picked);
 		setSuggestedName(start.name);
 		setColor(start.color);

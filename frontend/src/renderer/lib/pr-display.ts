@@ -56,7 +56,7 @@ export type {
 	PRSummaryPartKey,
 } from "@aoagents/product-ui";
 
-function detectProviderFromUrl(url: string): "github" | "gitlab" {
+export function detectProviderFromUrl(url: string): "github" | "gitlab" {
 	if (url.includes("/-/merge_requests/")) return "gitlab";
 	return "github";
 }
@@ -208,7 +208,18 @@ export function sessionPRLookup(current?: WorkspaceSession, sessions: readonly W
 		const { session, pr } = owner;
 		return { session, pr: "headSha" in pr ? pr : sessionPRFactToSummary(session, pr) };
 	}
-	return { prs, findPR };
+	/** The address of the pull request `#number` names here: in `repo`, or else the chat's own before its project's. */
+	function findMention(number: number, repo?: string): string | undefined {
+		if (repo) {
+			const url = `https://github.com/${repo}/pull/${number}`;
+			return findPR(url) && url;
+		}
+		const named = [...byUrl].filter(([key]) => key.startsWith("https://github.com/") && key.endsWith(`/pull/${number}`));
+		const own = named.filter(([, owners]) => owners.some(({ session }) => session === current));
+		const [only, ...others] = own.length > 0 ? own : named;
+		return others.length === 0 ? only?.[0] : undefined;
+	}
+	return { prs, findPR, findMention };
 }
 
 /** The live sessions that have claimed the PR, on any machine or Cloud org, in the order given after the chat's own. */
@@ -413,7 +424,8 @@ export function readinessSignals(pr: SessionPRSummary): PRCardSignal[] {
 
 function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean }): PRCardPresentation {
 	// CI "unknown" means checks are still being read, unless the PR has none.
-	const awaitingChecks = pr.ci.state === "unknown" && !options.noChecks;
+	const checksIncomplete = pr.unavailableSections?.includes("checks");
+	const awaitingChecks = pr.ci.state === "unknown" && !options.noChecks && !checksIncomplete;
 	const queued = prMergeQueueEntry(pr);
 	let primary: PRCardStatus;
 	if (pr.state === "merged") {
@@ -436,6 +448,8 @@ function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean })
 		primary = cardStatus("ci", "pr.card.checksPending", "neutral", undefined, [], prChecksUrl(pr), true);
 	} else if (ciCancelled(pr)) {
 		primary = cardStatus("ci", "pr.card.checksCancelled", "passive", undefined, [], prChecksUrl(pr));
+	} else if (checksIncomplete) {
+		primary = cardStatus("ci", "pr.card.checksUnavailable", "warning");
 	} else if (awaitingChecks) {
 		primary = cardStatus("ci", "pr.card.checksLoading", "passive", undefined, [], prChecksUrl(pr), true);
 	} else if (pr.mergeability.state === "blocked" || pr.mergeability.state === "unstable") {
@@ -480,14 +494,16 @@ function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean })
 			statusRows.push(cardStatus("ci", "pr.card.checksPassing", "success", undefined, [], prChecksUrl(pr)));
 		} else if (pr.ci.state === "failing") {
 			statusRows.push(cardStatus("ci", "pr.card.checksFailing", "error", undefined, [], prChecksUrl(pr)));
-		} else if (mergeReasons(pr).includes("github_checks_unavailable")) {
+		} else if (checksIncomplete || mergeReasons(pr).includes("github_checks_unavailable")) {
 			statusRows.push(cardStatus("ci", "pr.card.checksUnavailable", "warning", undefined, [], prChecksUrl(pr)));
 		} else if (ciCancelled(pr)) {
 			statusRows.push(cardStatus("ci", "pr.card.checksCancelled", "neutral", undefined, [], prChecksUrl(pr)));
 		} else if (pr.ci.state === "pending" || awaitingChecks) {
 			statusRows.push(cardStatus("ci", pr.ci.state === "pending" ? "pr.card.checksPending" : "pr.card.checksLoading", "neutral", undefined, [], prChecksUrl(pr), true));
 		}
-		statusRows.push(cardStatus("review", "pr.card.reviewStatus", reviewTone(pr.review.decision, pr.review.hasUnresolvedHumanComments), reviewStatusDetail(pr)));
+		statusRows.push(pr.unavailableSections?.includes("reviews")
+			? cardStatus("review", "pr.card.reviewStatus", "passive", appI18n.t("pr.fact.unknown"))
+			: cardStatus("review", "pr.card.reviewStatus", reviewTone(pr.review.decision, pr.review.hasUnresolvedHumanComments), reviewStatusDetail(pr)));
 		const readinessRows = mergeReadinessRows(pr, options);
 		const mergeable = prCanMerge(pr, options);
 		if (queued) {
@@ -553,7 +569,7 @@ function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean 
 	// link of its own; it says the counts at each state in place of its label.
 	const checks = prChecksTally(pr);
 	const withChecks = (status: PRCardStatus): PRCardStatus => (checks ? { ...status, checks } : status);
-	if (mergeReasons(pr).includes("github_checks_unavailable")) {
+	if (pr.unavailableSections?.includes("checks") || mergeReasons(pr).includes("github_checks_unavailable")) {
 		rows.push(cardStatus("ci", "pr.card.checksUnavailable", "warning"));
 	} else if (pr.ci.state === "passing") {
 		rows.push(withChecks(cardStatus("ci", "pr.card.checksPassing", "success")));
@@ -614,6 +630,7 @@ export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
  * GitHub drops a reviewer from the requested list once they review.
  */
 function askedReviewerCount(pr: SessionPRSummary, approvedBy: string[]): number {
+	if (pr.unavailableSections?.includes("requestedReviewers")) return 0;
 	const waiting = (pr.requestedReviewers ?? []).filter((reviewer) => !approvedBy.includes(reviewer.login)).length;
 	return approvedBy.length + waiting;
 }
@@ -631,6 +648,7 @@ function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 	// The label is the whole fact in words; `value` is what follows "Review" on a row that splits it.
 	const row = (label: string, tone: PRDisplayTone, detail: string | undefined, state: PRCheckState, value = label): PRCardStatus =>
 		({ key: "review", label, detail, links: [], tone, fact: { title: appI18n.t("pr.fact.review"), value, state } });
+	if (pr.unavailableSections?.includes("reviews")) return row(appI18n.t("pr.fact.unknown"), "warning", unresolved, "pending");
 	const decision = pr.review.decision;
 	if (decision === "changes_requested" || (decision === "none" && changesRequestedBy.length > 0)) {
 		return row(

@@ -38,6 +38,8 @@ type PromptInput struct {
 	ExactReviews bool
 	// Questions is set by a Cloud control plane that asks the orchestrator its workers' questions first. Local always does.
 	Questions bool
+	// Slack says AO Cloud offers Slack bots, so `ao slack send` works once the user adds one.
+	Slack bool
 }
 
 // SystemPrompt is the V2 orchestrator's standing prompt, before its identity, rules and objective.

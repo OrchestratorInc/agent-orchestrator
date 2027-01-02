@@ -1,4 +1,5 @@
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
+import { isReactionId, REACTION_NOTE } from "../../../../../packages/shared/chat/reaction";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
@@ -42,7 +43,7 @@ import { useCloudSessionEventStream } from "../../hooks/useCloudSessionEvents";
 import { cloudFileReferenceQueryKey, resolveCloudFileReference, useCloudFileReferenceEvents } from "../../hooks/useCloudFileReferences";
 import { useComposerLease } from "../../hooks/useComposerLease";
 import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, retryCloudArtifactFiles, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
-import { inspectorIsOpen, useUiStore } from "../../stores/ui-store";
+import { inspectorIsOpen, shownInspectorView, useUiStore } from "../../stores/ui-store";
 import { CLOUD_LINK_HOST, parseArtifactLink, sessionArtifactPath } from "../../lib/session-links";
 import { readCloudRenderRef } from "../../lib/render-frame";
 import { appI18n } from "../../i18n";
@@ -1075,7 +1076,8 @@ export function cloudComposerMessage(
 	const message = numbered
 		? cloudMessageAttachments(displayText ?? text, displayText, [])
 		: cloudMessageAttachments(text, displayText, fileReferences);
-	const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	const quoted = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	const agentText = excerpts?.some((excerpt) => isReactionId(excerpt.id)) ? `${quoted}\n\n${REACTION_NOTE}` : quoted;
 	return {
 		sentText: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
 		displayText: message.displayText,
@@ -3138,9 +3140,11 @@ export function CloudSessionChatSurface({
 	], [fallbackCatalog, listedModels, session.provider, unavailablePick, unavailablePickReason, unnamedPick]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
 	const { models, configOptions } = useChatModelChoices(session.provider, pickerModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
+	// A chat that could not be read is empty here, which says nothing of its subagents.
+	const chatRead = eventsQuery.data !== undefined;
 	const reportSubagents = useCallback(
-		(available: boolean) => useUiStore.getState().setSubagentsAvailable(sessionUiKey(session.id), available),
-		[session.id],
+		(available: boolean | undefined) => useUiStore.getState().setSubagentsAvailable(sessionUiKey(session.id), available || (chatRead ? available : undefined)),
+		[chatRead, session.id],
 	);
 	const subagentPanel = useMemo(
 		() => subagentContainer === undefined || !onRevealSubagents
@@ -3200,7 +3204,7 @@ export function CloudSessionChatSurface({
 	}, [attachmentSource, cloudAttachments]);
 	const sideUiSessionId = sessionUiKey(session.id);
 	const sidebarShowsSideChat = useUiStore((state) =>
-		inspectorIsOpen(state.inspectorSessions, sideUiSessionId) && state.inspectorSessions[sideUiSessionId]?.view === "sideChat");
+		inspectorIsOpen(state.inspectorSessions, sideUiSessionId) && shownInspectorView(state.inspectorSessions, sideUiSessionId) === "sideChat");
 	const { open: dockedTabs, active: activeDockedTab } = usePRTabs(sideUiSessionId);
 	const sideChatTab = panelTabId("sideChat");
 	const mainViewVisible = useMainViewVisible();
@@ -3290,9 +3294,11 @@ export function CloudSessionChatSurface({
 		const timer = window.setTimeout(() => setSettledMentionQuery(mentionQuery), mentionQuery ? 150 : 0);
 		return () => window.clearTimeout(timer);
 	}, [mentionQuery]);
+	const orchestratorMentionsOn = mentionsOn && offering.features.includes(ORCHESTRATOR_MENTIONS_FEATURE);
+	// With orchestrators to offer, the bare list is read up front so the @ menu's Orchestrators row is there when it opens.
 	const mentionCandidates = useQuery<CloudCpMentionCandidates>({
 		queryKey: ["cloud-mention-candidates", baseUrl, cloud?.orgId ?? "", session.id, (settledMentionQuery ?? "").trim()],
-		enabled: mentionsOn && settledMentionQuery !== undefined,
+		enabled: mentionsOn && (settledMentionQuery !== undefined || orchestratorMentionsOn),
 		staleTime: 30_000,
 		retry: false,
 		// Another chat's list never stands in for this one's: it can offer this chat's own orchestrator.
@@ -3308,9 +3314,9 @@ export function CloudSessionChatSurface({
 	} : undefined, [activeOrg?.displayName, activeOrg?.id, cloud?.orgId, me, mentionCandidates.data, mentionsOn]);
 	// The organization's other Cloud orchestrators this person can write to; never this computer's or another machine's.
 	const composerBots = useMemo<ComposerBot[] | undefined>(() => {
-		const orchestrators = mentionsOn && offering.features.includes(ORCHESTRATOR_MENTIONS_FEATURE) ? mentionCandidates.data?.orchestrators : undefined;
+		const orchestrators = orchestratorMentionsOn ? mentionCandidates.data?.orchestrators : undefined;
 		return orchestrators?.length ? orchestrators.map(({ projectId, name, look }) => ({ id: projectId, name, look })) : undefined;
-	}, [mentionCandidates.data?.orchestrators, mentionsOn, offering.features]);
+	}, [mentionCandidates.data?.orchestrators, orchestratorMentionsOn]);
 	// A chip naming this person, or a team a mention reached them through, is tinted.
 	// Read from the cache: the shell's bell is the inbox's one fetching observer.
 	const inbox = useCachedQueryData<CloudCpNotificationListResponse>(cloudInboxQueryKey(baseUrl, userId), true);
@@ -3517,6 +3523,7 @@ export function CloudSessionChatSurface({
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
 			historyPending={historyPending}
+			historyUnknown={eventsQuery.data === undefined}
 			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}

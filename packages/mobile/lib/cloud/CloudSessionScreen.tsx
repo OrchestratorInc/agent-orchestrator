@@ -96,12 +96,12 @@ import { useOnScreen } from "../chat/useChatViewLease";
 import { useForeground } from "../useForeground";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import type { ResponseQuoteRequest } from "../chat/responseQuotes";
-import { useExperiment } from "../experiments/store";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { latestShownMessage } from "../orchestrator/latestMessage";
 import { markCloudRepliesRead, readUntilOf } from "../orchestrator/unreadReplies";
 import { useMarkChatRead } from "../chat/useMarkChatRead";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
+import { useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
+import { useOrchestratorV2 } from "../orchestrator/v2Setting";
 import { queuedMessageActions } from "./queuedMessages";
 import { ARCHIVE_CLOUD_SESSION_CONFIRM, cloudSessionMenuGroups, SHARE_FEATURE } from "./sessionMenu";
 import { useCloudStartup } from "./startup";
@@ -133,6 +133,18 @@ const CLEAR_HEADER = SYSTEM_GLASS_HEADER || Platform.OS === "android";
 /** The worker's Plan mode, as the composer's settings show a provider's switch. */
 const PLAN_OPTION_ID = "plan";
 
+type CloudSessionScreenProps = {
+	sessionId: string;
+	/** Opened from the page that made its orchestrator, still showing its face. */
+	justMade?: boolean;
+	/**
+	 * The session's organization, when a link or list named it: a session
+	 * someone in another organization shared with this person lives in theirs.
+	 * Omitted, the shared list says, else the organization the phone works in.
+	 */
+	orgId?: string;
+};
+
 /**
  * An Orchestrator Cloud session, drawn with the local chat's own parts: the
  * glass header with the agent's name and state, the timeline, the floating
@@ -143,17 +155,12 @@ const PLAN_OPTION_ID = "plan";
  * between Chat and Terminal UI, as a machine session's screens do. Opening it
  * wakes a paused sandbox and keeps it awake while read.
  */
-export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = false }: {
-	sessionId: string;
-	/** Opened from the page that made its orchestrator, still showing its face. */
-	justMade?: boolean;
-	/**
-	 * The session's organization, when a link or list named it: a session
-	 * someone in another organization shared with this person lives in theirs.
-	 * Omitted, the shared list says, else the organization the phone works in.
-	 */
-	orgId?: string;
-}) {
+export function CloudSessionScreen(props: CloudSessionScreenProps) {
+	const { account } = useCloud();
+	return <CloudSessionChat key={account?.id ?? ""} {...props} />;
+}
+
+function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: CloudSessionScreenProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const navigation = useNavigation();
@@ -319,8 +326,8 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 	const standaloneAgent = sessionProject?.standaloneAgent === true;
 	const project = standaloneAgent ? undefined : sessionProject;
 	const harness = session?.harness ?? "";
-	// A V2 project's orchestrator, with the Orchestrator V2 experiment on: its own name and face, and a chat of its messages.
-	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	// A V2 project's orchestrator, with Orchestrator V2 on: its own name and face, and a chat of its messages.
+	const orchestratorOn = useOrchestratorV2();
 	const identity = useMemo(() => (session?.kind === "orchestrator" && sessionProject ? cloudOrchestratorIdentity(sessionProject) : undefined), [session?.kind, sessionProject]);
 	const presentation = useOrchestratorPresentation(CLOUD_HOST_ID, sessionProject?.displayName ?? "", identity);
 	const nameOf = useOrchestratorNames();
@@ -977,7 +984,7 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId, justMade = fa
 			).then((found) => setBareFiles((known) => ({ ...known, [name]: found })));
 		},
 	}), [bareFiles, fileOpenStillHere, filesBackend, router, sessionId, title, workspaceLive]);
-	const changeSummary = useBackendChangeSummary(workspaceLive ? filesBackend : null, sessionId, changeSignal);
+	const changeSummary = useBackendChangeSummary(workspaceLive && snapshot ? filesBackend : null, sessionId, changeSignal);
 	const nameOfSession = useCallback((id: string) => {
 		const named = sessions.find((item) => item.id === id) ?? sharedProject?.sessions.find((item) => item.id === id);
 		return named?.displayName?.trim() || (named ? cloudAgentLabel(named.harness) : undefined);

@@ -1,3 +1,4 @@
+import { useArtifactName } from "../hooks/useMoreArtifacts";
 import { artifactFileIcon, artifactTypeLabel } from "./artifact-file-icon";
 import { ChevronDown, ChevronRight, File, Filter, List, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
 import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
@@ -139,6 +140,7 @@ function ArtifactProjectIcon({ workspace, avatarUrl }: { workspace: Pick<Workspa
  * in cloud sessions when the control plane keeps artifacts.
  */
 export function ArtifactsView() {
+	const nameOf = useArtifactName();
 	const edgeFadeRef = useEdgeFadeRef<HTMLDivElement>();
 	const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
 	const fadeRef = useCallback((node: HTMLDivElement | null) => {
@@ -415,7 +417,7 @@ export function ArtifactsView() {
 		return {
 			selected: selectedIds.has(id),
 			disabledReason: deleteBlockedReason(row),
-			label: t("artifacts.selectArtifact", { name: row.name }),
+			label: t("artifacts.selectArtifact", { name: nameOf(row.name) }),
 			description: `${projectName} · ${row.sessionTitle} · ${row.path}`,
 			onToggle: () => toggleSelected(id),
 		};

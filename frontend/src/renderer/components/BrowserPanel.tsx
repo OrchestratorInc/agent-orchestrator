@@ -916,13 +916,14 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		});
 		const offCancel = window.ao?.browser.onAnnotationCancel((payload) => {
 			if (payload.viewId !== viewId) return;
-			cancelPicking();
+			if (payload.reason === "failed") failPicking(appI18n.t("browser.unableStartAnnotation"));
+			else cancelPicking();
 		});
 		return () => {
 			offSubmit?.();
 			offCancel?.();
 		};
-	}, [cancelPicking, enqueue, viewId]);
+	}, [cancelPicking, enqueue, failPicking, viewId]);
 
 	const navigateFromAddressBar = (url: string) => {
 		historyRequestGenerationRef.current += 1;
@@ -1075,7 +1076,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 	);
 
 	const annotationStatusLabel =
-		status === "picking"
+		status === "picking" || (status === "idle" && annotationMode)
 			? t("browser.pickElement")
 			: status === "queued"
 				? queuedCount > 1
@@ -1534,7 +1535,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 								: t("browser.annotate"))
 					}
 				>
-					<span className="inline-flex">
+					<span className="inline-flex" onFocus={(event) => { if (!event.target.matches(":focus-visible")) event.preventDefault(); }}>
 							<Button
 								aria-label={
 									canRetryAnnotation
@@ -1721,7 +1722,10 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 									{profileState.profileName ?? t("browser.profile.temporary")}
 								</span>
 							</DropdownMenuSubTrigger>
-							<DropdownMenuSubContent className="w-64" data-browser-native-overlay="true">
+							<DropdownMenuSubContent
+								className="max-h-(--radix-dropdown-menu-content-available-height) w-64 overflow-y-auto [&>*]:shrink-0"
+								data-browser-native-overlay="true"
+							>
 								<DropdownMenuItem className="gap-2" disabled={agentBrowserActive} onSelect={() => selectBrowserProfile(null)}>
 									<span className="flex size-4 shrink-0 items-center justify-center">
 										{profileState.profileId === null ? <Check aria-hidden="true" className="text-accent" /> : null}

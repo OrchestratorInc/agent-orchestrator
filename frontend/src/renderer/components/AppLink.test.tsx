@@ -6,6 +6,7 @@ import { ProductExternalLink } from "./ProductExternalLink";
 import { aoBridge } from "../lib/bridge";
 
 const url = "https://github.com/aoagents/agent-orchestrator/pull/42";
+const page = "https://github.com/aoagents/agent-orchestrator/issues/42";
 afterEach(() => vi.restoreAllMocks());
 
 describe("AppLink", () => {
@@ -23,21 +24,21 @@ describe("AppLink", () => {
 	it("offers ao, external, and copy actions without opening on right-click", async () => {
 		const user = userEvent.setup();
 		const open = vi.fn();
-		render(<AppBrowserLinkContext.Provider value={open}><AppLink href={url}>PR</AppLink></AppBrowserLinkContext.Provider>);
+		render(<AppBrowserLinkContext.Provider value={open}><AppLink href={page}>PR</AppLink></AppBrowserLinkContext.Provider>);
 		fireEvent.contextMenu(screen.getByRole("link"));
 		expect(open).not.toHaveBeenCalled();
 		expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual([
 			"Open in Orchestrator Browser", "Open in external browser", "Copy link",
 		]);
 		await user.click(screen.getByRole("menuitem", { name: "Open in Orchestrator Browser" }));
-		expect(open).toHaveBeenCalledExactlyOnceWith(url);
+		expect(open).toHaveBeenCalledExactlyOnceWith(page);
 	});
 
 	it("falls back externally and disables ao when no active browser is available", () => {
 		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		render(<AppLink href={url}>PR</AppLink>);
+		render(<AppLink href={page}>PR</AppLink>);
 		fireEvent.click(screen.getByRole("link"));
-		expect(external).toHaveBeenCalledExactlyOnceWith(url);
+		expect(external).toHaveBeenCalledExactlyOnceWith(page);
 		fireEvent.contextMenu(screen.getByRole("link"));
 		expect(screen.getByRole("menuitem", { name: "Open in Orchestrator Browser" })).toHaveAttribute("aria-disabled", "true");
 	});
@@ -47,7 +48,7 @@ describe("AppLink", () => {
 		const open = vi.fn();
 		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(<AppBrowserLinkContext.Provider value={open}>
-			<AppLink href={url} systemBrowser target="_blank">PR</AppLink>
+			<AppLink href={page} systemBrowser target="_blank">PR</AppLink>
 		</AppBrowserLinkContext.Provider>);
 		const link = screen.getByRole("link", { name: "PR" });
 
@@ -59,7 +60,7 @@ describe("AppLink", () => {
 		fireEvent(link, middle);
 		expect(middle.defaultPrevented).toBe(true);
 		expect(external).toHaveBeenCalledTimes(4);
-		expect(external.mock.calls.every(([target]) => target === url)).toBe(true);
+		expect(external.mock.calls.every(([target]) => target === page)).toBe(true);
 		expect(open).not.toHaveBeenCalled();
 
 		fireEvent.contextMenu(link);
