@@ -7,6 +7,7 @@ package orchestratorshell
 
 import (
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,11 +31,15 @@ func New(aoCommands map[string][]string) Shell {
 // Allowed reports whether command may run for an orchestrator whose writable
 // folder is artifactsDir, and why not when it may not.
 func (s Shell) Allowed(command, artifactsDir string) (bool, string) {
+	return s.allowed(command, artifactsDir, false)
+}
+
+func (s Shell) allowed(command, artifactsDir string, cmd bool) (bool, string) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil {
 		return false, "the command could not be parsed"
 	}
-	c := checker{shell: s, artifactsDir: artifactsDir}
+	c := checker{shell: s, artifactsDir: artifactsDir, cmd: cmd}
 	syntax.Walk(file, c.visit)
 	if c.reason != "" {
 		return false, c.reason
@@ -45,6 +50,7 @@ func (s Shell) Allowed(command, artifactsDir string) (bool, string) {
 type checker struct {
 	shell        Shell
 	artifactsDir string
+	cmd          bool
 	reason       string
 }
 
@@ -118,8 +124,8 @@ func (c *checker) visit(node syntax.Node) bool {
 		if len(n.Args) == 0 {
 			return true
 		}
-		if inner, ok := shellWrapper(n.Args); ok {
-			if allowed, reason := c.shell.Allowed(inner, c.artifactsDir); !allowed {
+		if inner, ok := c.shellWrapper(n.Args); ok {
+			if allowed, reason := c.shell.allowed(inner, c.artifactsDir, isCmdWrapper(n.Args)); !allowed {
 				return c.refuse(reason)
 			}
 			return false
@@ -265,9 +271,18 @@ var checkedCommands = map[string]commandCheck{
 	"rg": {fn: func(_ *checker, args []arg) string {
 		return refuseFlags(args, "--pre", "--hostname-bin")
 	}},
-	"sort": {fn: func(_ *checker, args []arg) string {
+	"sort": {fn: func(c *checker, args []arg) string {
 		if bundledShortFlag(args, 'o') {
 			return "-o is not allowed"
+		}
+		if c.cmd {
+			// Windows sort.exe reads /O as its output file, and the other
+			// slash switches change which files it reads.
+			for _, a := range args {
+				if strings.HasPrefix(a.text, "/") {
+					return a.text + " is not allowed"
+				}
+			}
 		}
 		return refuseFlags(args, "--output", "--compress-program")
 	}},
@@ -676,8 +691,35 @@ func isDigits(s string) bool {
 // Codex's /bin/zsh -lc.
 var systemBinDirs = []string{"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"}
 
-// shellWrapper unwraps `sh|bash|zsh -c|-lc '<literal>'`.
-func shellWrapper(words []*syntax.Word) (string, bool) {
+// windowsShells are the Windows shells a command wrapper may name.
+var windowsShells = map[string]bool{
+	"pwsh": true, "pwsh.exe": true, "powershell": true, "powershell.exe": true,
+	"cmd": true, "cmd.exe": true,
+}
+
+// shellWrapper unwraps the shell an agent's command wrapper names.
+func (c *checker) shellWrapper(words []*syntax.Word) (string, bool) {
+	if inner, ok := posixShellWrapper(words); ok {
+		return inner, true
+	}
+	return c.windowsShellWrapper(words)
+}
+
+// isCmdWrapper reports whether words name cmd.exe.
+func isCmdWrapper(words []*syntax.Word) bool {
+	if len(words) == 0 {
+		return false
+	}
+	name, ok := wordText(words[0])
+	if !ok {
+		return false
+	}
+	base := pathpkg.Base(strings.ToLower(strings.ReplaceAll(name, `\`, "/")))
+	return base == "cmd" || base == "cmd.exe"
+}
+
+// posixShellWrapper unwraps `sh|bash|zsh -c|-lc '<literal>'`.
+func posixShellWrapper(words []*syntax.Word) (string, bool) {
 	if len(words) != 3 {
 		return "", false
 	}
@@ -700,6 +742,178 @@ func shellWrapper(words []*syntax.Word) (string, bool) {
 		return "", false
 	}
 	return inner, true
+}
+
+// windowsShellWrapper unwraps `pwsh|powershell [-flags] -Command '<literal>'`
+// and `cmd [/flags] /c '<literal>'`. Codex runs every Windows shell command
+// through one of these, so without unwrapping them the checker only sees the
+// shell itself and refuses everything.
+func (c *checker) windowsShellWrapper(words []*syntax.Word) (string, bool) {
+	if len(words) < 3 {
+		return "", false
+	}
+	name, ok := wordText(words[0])
+	if !ok {
+		return "", false
+	}
+	shell := pathpkg.Base(strings.ToLower(strings.ReplaceAll(name, `\`, "/")))
+	if !windowsShells[shell] || !c.windowsShellPath(name) {
+		return "", false
+	}
+	rest := words[1:]
+	if shell == "cmd" || shell == "cmd.exe" {
+		for len(rest) > 0 {
+			flag, ok := wordText(rest[0])
+			if !ok {
+				return "", false
+			}
+			switch strings.ToLower(flag) {
+			case "/d", "/s", "/q":
+				rest = rest[1:]
+			case "/c":
+				script, ok := scriptArg(rest[1:])
+				if !ok || strings.ContainsAny(script, "&|<>^%!#;'") {
+					return "", false
+				}
+				return script, true
+			default:
+				return "", false
+			}
+		}
+		return "", false
+	}
+	for len(rest) > 0 {
+		flag, ok := wordText(rest[0])
+		if !ok {
+			return "", false
+		}
+		switch strings.ToLower(flag) {
+		case "-noprofile", "-nologo", "-noninteractive":
+			rest = rest[1:]
+		case "-executionpolicy":
+			if len(rest) < 2 {
+				return "", false
+			}
+			if _, ok := wordText(rest[1]); !ok {
+				return "", false
+			}
+			rest = rest[2:]
+		case "-command", "-c":
+			script, ok := scriptArg(rest[1:])
+			if !ok || !powerShellScript(script) {
+				return "", false
+			}
+			return script, true
+		default:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// windowsShellPath accepts a bare shell name or one under a Windows system
+// folder, never one in a writable folder where the agent could put a script.
+func (c *checker) windowsShellPath(name string) bool {
+	normalized := strings.ToLower(strings.ReplaceAll(name, `\`, "/"))
+	dir := pathpkg.Dir(normalized)
+	if dir == "." {
+		return !strings.Contains(normalized, "/")
+	}
+	return windowsShellDir(dir) && !c.writable(name)
+}
+
+// windowsShellDir reports whether dir is a Windows folder a shell is installed
+// in. Components match exactly, so a repository path that merely ends in
+// "windows/system32" is not trusted.
+func windowsShellDir(dir string) bool {
+	parts := strings.Split(dir, "/")
+	if len(parts) < 2 || len(parts[0]) != 2 || parts[0][1] != ':' || parts[0] != systemDrive() {
+		return false
+	}
+	switch parts[1] {
+	case "windows":
+		if len(parts) == 3 && parts[2] == "system32" {
+			return true
+		}
+		return len(parts) == 5 && parts[2] == "system32" && parts[3] == "windowspowershell" && parts[4] == "v1.0"
+	case "program files", "program files (x86)":
+		if len(parts) < 3 || parts[2] != "powershell" {
+			return false
+		}
+		return len(parts) == 3 || (len(parts) == 4 && versionComponent(parts[3]))
+	case "users":
+		return len(parts) == 7 && parts[3] == "appdata" && parts[4] == "local" && parts[5] == "microsoft" && parts[6] == "windowsapps"
+	}
+	return false
+}
+
+// versionComponent matches PowerShell's versioned install folders, such as 7,
+// 7.4.1 or 7-preview.
+func versionComponent(s string) bool {
+	if s == "" || s[0] < '0' || s[0] > '9' {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && r != '.' && r != '-' && (r < 'a' || r > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+// systemDrive is the drive Windows is installed on, lower case, read from
+// SystemRoot. An unknown drive trusts nothing.
+func systemDrive() string {
+	root := os.Getenv("SystemRoot")
+	if len(root) >= 2 && root[1] == ':' {
+		return strings.ToLower(root[:2])
+	}
+	return ""
+}
+
+// scriptArg accepts exactly one literal script argument, the shape Codex sends.
+func scriptArg(words []*syntax.Word) (string, bool) {
+	if len(words) != 1 {
+		return "", false
+	}
+	return wordText(words[0])
+}
+
+// powerShellScript reports whether the bash-based checker can trust its reading
+// of script. PowerShell quotes, escapes and aliases differ from bash: script
+// blocks, array/here-string literals, backticks, double quotes and backslashes
+// are refused, only ASCII with tabs and newlines is read, and cp and mkdir are
+// refused because PowerShell rebinds them to other commands.
+func powerShellScript(script string) bool {
+	if strings.ContainsAny(script, "`@{}\"\\%") {
+		return false
+	}
+	for _, r := range script {
+		if r != '\t' && r != '\n' && (r < 0x20 || r > 0x7e) {
+			return false
+		}
+	}
+	return !powerShellAlias(script)
+}
+
+// powerShellAlias reports a cp or mkdir command, whose PowerShell aliases bind
+// arguments differently from the POSIX commands the checker knows.
+func powerShellAlias(script string) bool {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(script), "")
+	if err != nil {
+		return true
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return !found
+		}
+		name, literal := wordText(call.Args[0])
+		found = literal && (name == "cp" || name == "mkdir")
+		return !found
+	})
+	return found
 }
 
 // protectedVariable names variables that change which program runs or which
