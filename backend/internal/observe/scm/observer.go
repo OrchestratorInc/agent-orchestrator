@@ -227,6 +227,9 @@ type Config struct {
 	// BranchStates refreshes sessions' local commit and push facts on this
 	// tick. Nil skips it.
 	BranchStates BranchStateReconciler
+	// Watched reports that something else already looks at a PR and asks for a
+	// session refresh when it changes, so its checks need no guard. Nil is never.
+	Watched func(prURL string) bool
 	// AfterPoll is called after every poll of the loop and must not block. Nil skips it.
 	AfterPoll func()
 	// Telemetry receives aggregated poll and provider request durations and
@@ -362,6 +365,7 @@ type Observer struct {
 	telemetry ports.EventSink
 	stats     scmStats
 	afterPoll func()
+	watched   func(prURL string) bool
 }
 
 // New constructs an Observer with default cadence/cache settings for zero
@@ -382,6 +386,7 @@ func New(provider Provider, store Store, lifecycle Lifecycle, cfg Config) *Obser
 		branchStates:             cfg.BranchStates,
 		telemetry:                cfg.Telemetry,
 		afterPoll:                cfg.AfterPoll,
+		watched:                  cfg.Watched,
 		lifecycleTimeout:         DefaultLifecycleTimeout,
 		forcedReviews:            map[string]bool{},
 		pendingLifecycle:         map[string]bool{},
@@ -2319,7 +2324,7 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 		}
 		terminal := s.known.Merged || s.known.Closed
 		// Candidates need the guard too: a stale ETag would refetch them next poll.
-		if s.known.HeadSHA != "" && !terminal {
+		if s.known.HeadSHA != "" && !terminal && (o.watched == nil || !o.watched(s.known.URL)) {
 			commitKey := commitKey(s.repo, s.known.HeadSHA)
 			prev := o.Cache.CommitChecksETag[commitKey]
 			started := time.Now()

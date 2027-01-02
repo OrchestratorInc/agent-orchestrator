@@ -203,6 +203,27 @@ func (s *Store) writePR(ctx context.Context, pr domain.PullRequest, checks []dom
 	})
 }
 
+// keepNewerPRState keeps the stored lifecycle state when it was reached after pr's read began.
+func keepNewerPRState(ctx context.Context, q *gen.Queries, pr domain.PullRequest) (domain.PullRequest, error) {
+	if pr.Merged || pr.ObservedAt.IsZero() {
+		return pr, nil
+	}
+	stored, err := q.GetPR(ctx, pr.URL)
+	if errors.Is(err, sql.ErrNoRows) {
+		return pr, nil
+	}
+	if err != nil {
+		return pr, err
+	}
+	if stored.StateChangedAt.Valid && stored.StateChangedAt.Time.After(pr.ObservedAt) {
+		pr.Closed, pr.Draft = stored.IsClosed != 0, stored.IsDraft != 0
+		if stored.UpdatedAt.After(pr.UpdatedAt) {
+			pr.UpdatedAt = stored.UpdatedAt
+		}
+	}
+	return pr, nil
+}
+
 func writePRRows(ctx context.Context, q *gen.Queries, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode, replaceLegacyComments, rejectReassignment, exportAllowed bool) error {
 	pr = normalizedPRIdentity(pr)
 	var err error
@@ -224,6 +245,9 @@ func writePRRows(ctx context.Context, q *gen.Queries, pr domain.PullRequest, che
 			return err
 		}
 	} else {
+		if pr, err = keepNewerPRState(ctx, q, pr); err != nil {
+			return err
+		}
 		if err := upsertPRWithIdentity(ctx, q, pr, rejectReassignment); err != nil {
 			return err
 		}

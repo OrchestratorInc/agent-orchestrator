@@ -118,6 +118,7 @@ import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
 import { canonicalPRUrl, prAwaitingChecks, prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prRepositoryLabels, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, sessionPRLookup, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
+import { onScreenPR } from "../lib/on-screen-prs";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -2431,7 +2432,7 @@ export function PRSummaryCard({
 	// where the title can't open a tab (AO Cloud, a guest), the logo still links out.
 	const action = opensTab ? undefined : providerLink;
 	return (
-		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus">
+		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus" ref={onScreenPR(pr.url, hostId)}>
 			{/* The title opens the PR's tab, where its description already is. Dragged onto a chat, it is the PR's chip. */}
 			<div className="min-w-0" {...(pr.url ? pullRequestDragProps(pr.url) : {})}>
 				{opensTab ? (

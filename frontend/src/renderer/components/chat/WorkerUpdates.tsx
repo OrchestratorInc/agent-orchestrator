@@ -21,7 +21,8 @@ import { getSessionRowMarker, sessionNeedsInput } from "../../lib/session-presen
 import { isSessionLink, remarkPlainReferences } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem, type ConversationMessage, type SenderHost } from "../../types/conversation";
-import type { WorkspaceSession, WorkspaceSummary } from "../../types/workspace";
+import { openPRs, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
+import { onScreenPRs } from "../../lib/on-screen-prs";
 import { useChatAttachmentSource } from "./chat-image-source";
 import { stagedAttachmentParts } from "./messageAttachments";
 import { AttachmentStrip, StagedAttachmentItems } from "./StagedAttachmentItems";
@@ -1656,7 +1657,7 @@ export function SpawnedAgentRow({ spawn, as: Row = "li", arrow = true }: {
 			>
 				{name}
 			</span>
-			<span className={cn("ml-1 flex shrink-0 items-center text-muted-foreground", state.glyph === "alert" && "text-status-needs-you")}>
+			<span ref={session ? onScreenPRs(openPRs(session), session.hostId) : undefined} className={cn("ml-1 flex shrink-0 items-center text-muted-foreground", state.glyph === "alert" && "text-status-needs-you")}>
 				<SpawnStateGlyph glyph={state.glyph} />
 				<span className="sr-only">{state.label}</span>
 			</span>

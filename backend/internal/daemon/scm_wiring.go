@@ -56,7 +56,7 @@ func startSCMObserver(ctx context.Context, store *sqlite.Store, lcm *lifecycle.M
 		})
 		afterPoll = watcher.AfterWorkerPoll
 	}
-	observer = scmobserve.New(provider, store, lcm, scmobserve.Config{StartDelay: 2 * time.Second, Logger: logger, ScopedIdentityResolver: provider, BranchStates: branchStates, Telemetry: telemetry, AfterPoll: afterPoll})
+	observer = scmobserve.New(provider, store, lcm, scmobserve.Config{StartDelay: 2 * time.Second, Logger: logger, ScopedIdentityResolver: provider, BranchStates: branchStates, Telemetry: telemetry, AfterPoll: afterPoll, Watched: prWatch.onScreen})
 	lcm.SetReviewThreadReader(observer)
 	reviewRefresher.Bind(observer)
 	if watcher == nil {
@@ -80,6 +80,8 @@ type prWatchWiring struct {
 	allowed bool
 	enabled func(context.Context) bool
 	matched func()
+	// onScreen reports that the looks at PRs on screen cover a PR. Nil is never.
+	onScreen func(prURL string) bool
 	// watching is told that watched PRs are looked at from now on.
 	watching func(func(context.Context, domain.PRWatchRef, domain.FollowUpEvent) (string, error))
 }
@@ -171,6 +173,7 @@ func newMultiSCMMerger(gitlabCfg config.GitLabConfig, logger *slog.Logger) *scmm
 type scmRefreshTarget interface {
 	reviewsvc.ThreadRefresher
 	RequestSessionRefresh(sessionID domain.SessionID)
+	RateLimited(providerKey string) bool
 }
 
 // scmReviewRefresher hands early-refresh requests to the SCM observer once it
@@ -212,6 +215,14 @@ func (r *scmReviewRefresher) RequestSessionRefresh(id domain.SessionID) {
 	if target != nil {
 		target.RequestSessionRefresh(id)
 	}
+}
+
+// RateLimited reports whether the bound observer is being refused by the provider now.
+func (r *scmReviewRefresher) RateLimited(providerKey string) bool {
+	r.mu.RLock()
+	target := r.target
+	r.mu.RUnlock()
+	return target != nil && target.RateLimited(providerKey)
 }
 
 func closedDone() <-chan struct{} {

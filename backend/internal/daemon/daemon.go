@@ -1584,22 +1584,34 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			wired.SetUsageFlusher(usagePipeline)
 		}
 	}
+	prReader := newMultiSCMProvider(cfg.GitLab, log)
+	// A nil service leaves the route answering 501, so chat PR links fall
+	// back to their plain chip; an interface holding a nil pointer would not.
+	var prPreview controllers.PRPreviewService
+	var onScreenPR func(prURL string) bool
+	var prChanges func() (<-chan prpreviewsvc.Preview, func())
+	if prReader != nil {
+		previews := prpreviewsvc.New(prReader)
+		prPreview = previews
+		if gh, err := newGitHubSCMProvider(log); err == nil {
+			previews.EnableLive(prpreviewsvc.LiveDeps{Reader: gh, Store: store, Refresher: reviewRefresher, Logger: log})
+			prChanges, onScreenPR = previews.Subscribe, previews.Watching
+			go func() {
+				defer sentryobs.RecoverBackground()
+				previews.Run(backgroundForgeCtx)
+			}()
+		}
+	}
 	lcStack.scmDone = startSCMObserver(backgroundForgeCtx, store, lcStack.LCM, sessionSvc, cfg.GitLab, reviewRefresher, telemetrySink, prWatchWiring{
 		allowed: cfg.PRWatch,
 		enabled: func(ctx context.Context) bool {
 			return settingsSvc.OrchestratorMode(ctx).WithDefault() == domain.OrchestratorModeV2
 		},
 		matched:  healthLoop.Poke,
+		onScreen: onScreenPR,
 		watching: followUpSvc.SetPRWatching,
 	}, log)
 	var prActions prsvc.ActionManager
-	prReader := newMultiSCMProvider(cfg.GitLab, log)
-	// A nil service leaves the route answering 501, so chat PR links fall
-	// back to their plain chip; an interface holding a nil pointer would not.
-	var prPreview controllers.PRPreviewService
-	if prReader != nil {
-		prPreview = prpreviewsvc.New(prReader)
-	}
 	prMerger := newMultiSCMMerger(cfg.GitLab, log)
 	if prReader != nil && prMerger != nil {
 		prActions = prsvc.NewActionService(prsvc.ActionDeps{
@@ -1615,6 +1627,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 			Commenter:     prReader,
 			CommentWriter: store,
 			Refresher:     reviewRefresher,
+			RereadSession: reviewRefresher.RequestSessionRefresh,
 			Attachments:   prReader,
 			Stacker:       prReader,
 			HeadChecks:    prReader,
@@ -1892,6 +1905,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,
 		TaskChanges:        chatSvc.SubscribeBackgroundTasks,
+		PRChanges:          prChanges,
 		ChatDeltas:         chatSvc.SubscribeChatDeltas,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,

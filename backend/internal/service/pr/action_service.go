@@ -108,6 +108,8 @@ type ActionDeps struct {
 	Commenter     ports.SCMCommenter
 	CommentWriter CommentWriter
 	Refresher     ReviewRefresher
+	// RereadSession reads a session's PRs again now. Nil leaves it to the next poll.
+	RereadSession func(domain.SessionID)
 	Attachments   ports.SCMAttachmentStore
 	// Stacker is nil where no provider supports stacks.
 	Stacker ports.SCMStacker
@@ -145,6 +147,7 @@ type ActionService struct {
 	commenter     ports.SCMCommenter
 	commentWriter CommentWriter
 	refresher     ReviewRefresher
+	rereadSession func(domain.SessionID)
 	attachments   ports.SCMAttachmentStore
 	stacker       ports.SCMStacker
 	stackBehind   stackBehindCache
@@ -234,6 +237,7 @@ func NewActionService(deps ActionDeps) *ActionService {
 		commenter:     deps.Commenter,
 		commentWriter: deps.CommentWriter,
 		refresher:     deps.Refresher,
+		rereadSession: deps.RereadSession,
 		attachments:   deps.Attachments,
 		stacker:       deps.Stacker,
 		headChecks:    deps.HeadChecks,
@@ -966,15 +970,22 @@ func (s *ActionService) ChangeState(ctx context.Context, request StateRequest) (
 	if !ok || tracked.Number != prNumber {
 		return StateResult{}, ErrPRNotFound
 	}
-	target, err := stateTransitionTarget(tracked, action)
-	if err != nil {
-		return StateResult{}, err
-	}
 	repo, ok := scmRepoForPR(tracked)
 	if !ok {
 		return StateResult{}, errors.Errorf("%w: pull request repository is unknown", ErrPRPreconditions)
 	}
 	ref := ports.SCMPRRef{Repo: repo, Number: tracked.Number, URL: tracked.URL}
+	target, err := stateTransitionTarget(tracked, action)
+	if err != nil && s.reader != nil {
+		// The person may have seen a change on the provider that is not stored yet.
+		if fresh, readErr := s.reader.FetchPullRequests(ctx, []ports.SCMPRRef{ref}); readErr == nil && len(fresh) == 1 && fresh[0].Fetched {
+			tracked.Merged, tracked.Closed, tracked.Draft = fresh[0].PR.Merged, fresh[0].PR.Closed, fresh[0].PR.Draft
+			target, err = stateTransitionTarget(tracked, action)
+		}
+	}
+	if err != nil {
+		return StateResult{}, err
+	}
 	scmRequest := ports.SCMPRStateRequest{PR: ref, Action: action}
 	if repo.Provider == "github" {
 		scmRequest.NodeID = strings.TrimSpace(tracked.ProviderID)
@@ -996,6 +1007,10 @@ func (s *ActionService) ChangeState(ctx context.Context, request StateRequest) (
 	}
 	if persisted {
 		s.notifyStateChange(ctx, tracked, ref, target, changedAt)
+	}
+	// Whether it can merge changes with its state.
+	if s.rereadSession != nil && tracked.SessionID != "" && target != domain.PRStateClosed {
+		s.rereadSession(tracked.SessionID)
 	}
 	return StateResult{PRNumber: tracked.Number, State: target, StateChangedAt: changedAt}, nil
 }

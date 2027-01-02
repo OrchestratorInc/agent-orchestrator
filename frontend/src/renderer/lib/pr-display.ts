@@ -973,7 +973,7 @@ function reviewLinkTotal(pr: SessionPRSummary): number {
 	return pr.review.unresolvedBy.length > 0 ? pr.review.unresolvedBy.length : reviewLinks(pr).length;
 }
 
-function toCIState(value: string): SessionPRSummary["ci"]["state"] {
+export function toCIState(value: string): SessionPRSummary["ci"]["state"] {
 	return ciStates.has(value as SessionPRSummary["ci"]["state"])
 		? (value as SessionPRSummary["ci"]["state"])
 		: "unknown";

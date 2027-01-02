@@ -107,7 +107,7 @@ function fakeQueryClient(openChats: Array<[string, string]> = [], openLocalChats
 		getQueryData: vi.fn(),
 		getQueryCache: () => ({
 			find: ({ queryKey }: { queryKey: readonly unknown[] }) => queries().find((query) => query.queryKey.length === queryKey.length && matches(query.queryKey, queryKey)),
-			findAll: ({ queryKey }: { queryKey: readonly unknown[] }) => queries().filter((query) => matches(query.queryKey, queryKey)),
+			findAll: ({ queryKey = [], predicate = () => true }: { queryKey?: readonly unknown[]; predicate?: (query: { queryKey: readonly unknown[] }) => boolean }) => queries().filter((query) => matches(query.queryKey, queryKey) && predicate(query)),
 			subscribe: (listener: (event: unknown) => void) => {
 				cacheListeners.push(listener);
 				return () => cacheListeners.splice(cacheListeners.indexOf(listener), 1);

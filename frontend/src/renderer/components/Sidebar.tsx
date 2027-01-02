@@ -205,6 +205,7 @@ import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { labelForHost } from "../lib/host-clients";
+import { onScreenPRs } from "../lib/on-screen-prs";
 import { openPR } from "../lib/pr-tabs";
 import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { liftSidebarSession } from "../lib/reference-drag";
@@ -693,6 +694,7 @@ export function SessionStatusDot({ session, indicator }: {
 	return (
 		<span
 			aria-hidden="true"
+			ref={onScreenPRs(openPRs(session), session.hostId)}
 			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
 		>
 			{marker ? (

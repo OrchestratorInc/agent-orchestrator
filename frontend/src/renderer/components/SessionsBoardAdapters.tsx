@@ -31,6 +31,7 @@ import { closeSessionLinks, countActiveLinks, sessionLinks, sessionLinksToDelete
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
 import { formatTimeCompact } from "../lib/format-time";
+import { onScreenPRs } from "../lib/on-screen-prs";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
@@ -452,7 +453,7 @@ function DesktopSessionCard({
 		/>
 	);
 	const card = openPRFor ? <CardPRLinkContext.Provider value={openPRFor}>{sessionCard}</CardPRLinkContext.Provider> : sessionCard;
-	if (!interactive) return card;
+	if (!interactive) return <div ref={onScreenPRs(session.prs, session.hostId)}>{card}</div>;
 	return (
 		<>
 			<ContextMenu>
@@ -467,6 +468,7 @@ function DesktopSessionCard({
 							menuPrefetchTimer.current = setTimeout(() => prefetchEditorHandoffState(queryClient, session), 100);
 						}}
 						onPointerLeave={() => clearTimeout(menuPrefetchTimer.current)}
+						ref={onScreenPRs(session.prs, session.hostId)}
 					>
 						{card}
 					</div>

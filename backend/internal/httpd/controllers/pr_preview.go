@@ -17,6 +17,7 @@ import (
 // PRPreviewService reads any GitHub pull request a chat links to.
 type PRPreviewService interface {
 	Preview(ctx context.Context, rawURL string) (prpreview.Preview, error)
+	SetOnScreen(viewer string, urls []string)
 }
 
 // PRPreviewController serves the pull request preview endpoint.
@@ -27,6 +28,25 @@ type PRPreviewController struct {
 // Register mounts the pr-preview route on the supplied router.
 func (c *PRPreviewController) Register(r chi.Router) {
 	r.Get("/pr-preview", c.preview)
+	r.Put("/pr-preview/on-screen", c.setOnScreen)
+}
+
+func (c *PRPreviewController) setOnScreen(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPut, "/api/v1/pr-preview/on-screen")
+		return
+	}
+	var in SetOnScreenPRsRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if in.Viewer == "" || len(in.Viewer) > 64 || len(in.URLs) > prpreview.MaxOnScreen {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_ON_SCREEN_PRS", "viewer is required and at most 100 urls are allowed", nil)
+		return
+	}
+	c.Svc.SetOnScreen(in.Viewer, in.URLs)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (c *PRPreviewController) preview(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +73,11 @@ func (c *PRPreviewController) preview(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
+	envelope.WriteJSON(w, http.StatusOK, NewPRPreviewResponse(p))
+}
+
+// NewPRPreviewResponse is the wire form of a preview, also sent as the event stream's pull_request_changed frame.
+func NewPRPreviewResponse(p prpreview.Preview) PRPreviewResponse {
 	resp := PRPreviewResponse{
 		URL:          p.URL,
 		Repo:         p.Repo,
@@ -71,5 +96,13 @@ func (c *PRPreviewController) preview(w http.ResponseWriter, r *http.Request) {
 		at := p.StateChangedAt.UTC()
 		resp.StateChangedAt = &at
 	}
-	envelope.WriteJSON(w, http.StatusOK, resp)
+	if !p.UpdatedAt.IsZero() {
+		at := p.UpdatedAt.UTC()
+		resp.UpdatedAt = &at
+	}
+	if !p.ObservedAt.IsZero() {
+		at := p.ObservedAt.UTC()
+		resp.ObservedAt = &at
+	}
+	return resp
 }

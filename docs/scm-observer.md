@@ -143,6 +143,8 @@ Stage notes:
 - **Candidate selection** is incremental: once a repo has a sync cursor, only
   PRs in the updated listing, PRs with a changed commit-check ETag, or PRs
   older than `DefaultPRMaxAge` are re-fetched.
+  A PR on screen skips the commit-check question: `prpreview` already looks at
+  it every 10 s and asks for a session refresh when it changes.
 - **Terminal reconciliation** exists because GitHub's `state=open` listing
   drops merged/closed PRs before their terminal transition can be observed;
   GitLab lists `state=all` and does not need it.

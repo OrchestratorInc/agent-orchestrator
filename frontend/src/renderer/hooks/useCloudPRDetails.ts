@@ -6,6 +6,7 @@ import { PULL_REQUEST_ACTIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOffering } from "./useCloudOffering";
 import { canonicalPRUrl, newerPRState, prCanMerge, prMergeRoute, samePRUrl } from "../lib/pr-display";
+import { isPRStateEarly } from "../lib/pr-facts";
 import { cloudPRSummaryToSessionPRSummary, type SessionPRSummary } from "./useSessionScmSummary";
 
 export const cloudPRDetailsQueryKey = (orgId: string | undefined, sessionId: string | undefined, url?: string) =>
@@ -159,7 +160,7 @@ export function useCloudPRDetailsOptions(session: WorkspaceSession | undefined) 
 	return (pr: SessionPRSummary | undefined) => {
 		const identity = [...cloudPRDetailsQueryKey(orgId, session?.id, canonicalPRUrl(pr?.url ?? "") ?? pr?.url), baseUrl, userId, pr?.number];
 		const revision = [...identity, pr?.repo?.toLowerCase(), pr?.headSha, pr?.state, session?.cloud?.shared === true];
-		const enabled = Boolean(orgId && session && ready && access.details && pr?.url && pr.provider === "github");
+		const enabled = Boolean(orgId && session && ready && access.details && pr?.url && pr.provider === "github" && !isPRStateEarly(queryClient, pr.url));
 		return {
 			queryKey: [...revision, pr?.updatedAt],
 			placeholderData: () => {

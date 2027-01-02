@@ -99,6 +99,7 @@ import { spawnOrchestrator } from "../lib/spawn-orchestrator";
 import { useShell } from "../lib/shell-context";
 import { sessionUiKey } from "../lib/hosts";
 import { beginModalHandoff } from "../lib/modal-handoff";
+import { onScreenPR } from "../lib/on-screen-prs";
 import { cn } from "../lib/utils";
 import { getSessionRowIndicator, getSessionRowMarker } from "../lib/session-presentation";
 import { SessionStatusDot } from "./Sidebar";
@@ -1902,7 +1903,7 @@ function PaletteRow({
 			onSelect={onSelect}
 			className={item.snippet ? "items-start" : undefined}
 		>
-			<span className={cn("flex size-icon-md shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
+			<span ref={prState ? onScreenPR(item.pullRequest?.url, item.pullRequest?.hostId) : undefined} className={cn("flex size-icon-md shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
 				{item.botLook ? (
 					<BotMascot color={item.botLook} size="xs" />
 				) : item.status ? (
