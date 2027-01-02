@@ -1105,7 +1105,7 @@ is no longer running sends nothing.
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.chat.turn_failed` | A Chat turn, event projection, provider error or hibernation wake fails. The same failures go to Sentry | `harness`, `operation`, `reason`, `error_code` |
-| `ao.acp.failed` | An ACP agent fails a start stage or a prompt | `harness`, `stage`, `error_code`, `rpc_code` |
+| `ao.acp.failed` | An ACP agent fails a start stage or a prompt | `harness`, `stage`, `error_code`, `rpc_code`, `provider_error` |
 | `ao.agents.login_failed` | A sign-in started from AO ends failed or timed out | `harness`, `method`, `outcome`, `account` |
 | `ao.agents.check_failed` | An agent's installation or sign-in check could not finish, or the agent's CLI is signed in but its provider rejected the login | `harness`, `check`, `error_code` |
 | `ao.models.failed` | An agent's model list could not be loaded | `harness`, `error_code`, `stale_fallback`, `explicit_refresh` |
@@ -1118,7 +1118,10 @@ is no longer running sends nothing.
 - `stage` is `process_open`, `connect`, `initialize`, `initialize_replaced`,
   `initialize_retry`, `session_new`, `session_load`, `session_resume`,
   `initial_settings` or `session_prompt`. `rpc_code` is the JSON-RPC error code
-  the agent answered with, when it answered with one.
+  the agent answered with, when it answered with one. `provider_error` is sent
+  only for OpenCode 2 (`opencode-v2`), when its answer names the error: one of a
+  fixed list of its own names (for example `provider.transport`,
+  `provider.invalid-request` or `ServerUnavailable`), or `other`.
 - `error_code` on the Chat, ACP and model events is `prompt_stalled`,
   `history_load_failed`, `resume_failed`, `timeout`, `auth_required`,
   `auth_expired`, `config_missing` (an agent that lists models only from its

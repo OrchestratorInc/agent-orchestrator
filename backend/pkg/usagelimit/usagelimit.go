@@ -19,6 +19,23 @@ type Limit struct {
 	ResetsAt *time.Time
 }
 
+const openCodeLead = "Usage limit reached for "
+
+// Titles for OpenCode 2 refusals recognized by error name. Its own text follows a blank line.
+const (
+	OpenCodeFreeTier  = openCodeLead + "OpenCode's free tier"
+	OpenCodeGo        = openCodeLead + "OpenCode Go"
+	OpenCodeWorkspace = openCodeLead + "your OpenCode workspace"
+	OpenCodeModel     = openCodeLead + "this model"
+)
+
+// OutsidePlan reports a refusal by a limit the account's plan usage does not
+// cover, so neither the plan's reset time nor another account's room applies.
+func OutsidePlan(message string) bool {
+	title, _, _ := strings.Cut(message, "\n")
+	return title == OpenCodeFreeTier || title == OpenCodeWorkspace || title == OpenCodeModel
+}
+
 var claudePrefixes = []string{
 	"You've hit your",
 	"You've reached your",
@@ -195,6 +212,10 @@ func StripErrorWrapper(text string) string {
 // Kind names the limit a recognized refusal states, so a refusal can be
 // counted without its text: credits, plan, weekly, daily, session, model or usage.
 func Kind(message string) string {
+	// The advice after the first sentence names other limits and models.
+	if strings.HasPrefix(message, openCodeLead) {
+		message, _, _ = strings.Cut(message, ". ")
+	}
 	m := strings.ToLower(message)
 	switch {
 	case strings.Contains(m, "seat type") || strings.Contains(m, "disabled by your admin") || strings.Contains(m, "set to $0"):
@@ -209,7 +230,7 @@ func Kind(message string) string {
 		return "weekly"
 	case strings.Contains(m, "daily"):
 		return "daily"
-	case strings.Contains(m, "session") || strings.Contains(m, "5-hour") || strings.Contains(m, "five-hour"):
+	case strings.Contains(m, "session") || strings.Contains(m, "5-hour") || strings.Contains(m, "5 hour") || strings.Contains(m, "five-hour"):
 		return "session"
 	case strings.Contains(m, "opus") || strings.Contains(m, "sonnet") || strings.Contains(m, "fable") || strings.Contains(m, "model"):
 		return "model"

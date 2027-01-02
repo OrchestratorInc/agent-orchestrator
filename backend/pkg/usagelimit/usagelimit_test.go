@@ -197,6 +197,9 @@ func TestKind(t *testing.T) {
 		{"The Claude account has no available quota.", "usage"},
 		{"You've hit your usage limit · resets 12am (Asia/Kolkata)", "usage"},
 		{"You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again later.", "usage"},
+		{OpenCodeFreeTier + "\n\nFree usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", "usage"},
+		{OpenCodeGo + "\n\nOpenCode Go 5 hour usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.", "session"},
+		{OpenCodeModel + "\n\nYou've reached the spend limit for this model. Switch models to keep going.", "model"},
 		{"Your workspace is out of credits. Add credits to continue.", "credits"},
 	} {
 		if got := Kind(tc.message); got != tc.kind {

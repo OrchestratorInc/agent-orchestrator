@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 type usageLimitAccountReaderFunc func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error)
@@ -416,6 +417,39 @@ func TestUsageLimitLateProbeAfterConsentChange(t *testing.T) {
 			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || calls != 3 || len(h.conv.sentMessages()) != 2 {
 				t.Fatalf("verified rearm: calls=%d sends=%d err=%v", calls, len(h.conv.sentMessages()), err)
 			}
+		})
+	}
+}
+
+func TestOpenCodeLimitOutsideItsPlanIgnoresPlanUsage(t *testing.T) {
+	for _, tc := range []struct {
+		title  string
+		inPlan bool
+	}{
+		{usagelimit.OpenCodeGo, true},
+		{usagelimit.OpenCodeFreeTier, false},
+		{usagelimit.OpenCodeWorkspace, false},
+		{usagelimit.OpenCodeModel, false},
+	} {
+		t.Run(tc.title, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				hh := newHandoffHarness(t, domain.HarnessOpenCodeV2)
+				hh.accounts.target = handoffTarget
+				reset := hh.now().Add(48 * time.Hour)
+				hh.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+					return handoffSource, domain.AgentAccountLimits{FetchedAt: hh.now(), AutoResumeResetsAt: &reset}, nil
+				}))
+				source := failUsageLimitedTurn(t, hh.harness, tc.title+"\n\nOpenCode's own text.")
+				synctest.Wait()
+				hh.tick(t)
+				stored, err := hh.st.TurnByID(t.Context(), source.ID)
+				if err != nil || stored.UsageLimit == nil || (stored.UsageLimit.ResetsAt != nil) != tc.inPlan {
+					t.Errorf("usage limit = %+v, %v; want the plan's reset: %v", stored.UsageLimit, err, tc.inPlan)
+				}
+				if moved := len(hh.mover.moves()) == 1; moved != tc.inPlan {
+					t.Errorf("moved to another account = %v, want %v", moved, tc.inPlan)
+				}
+			})
 		})
 	}
 }

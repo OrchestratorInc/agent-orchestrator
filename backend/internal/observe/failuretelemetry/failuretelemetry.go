@@ -37,7 +37,7 @@ const (
 // Keys lists the properties each event may export.
 var Keys = map[string][]string{
 	ChatTurnFailed:         {"harness", "operation", "reason", "error_code"},
-	ACPFailed:              {"harness", "stage", "error_code", "rpc_code"},
+	ACPFailed:              {"harness", "stage", "error_code", "rpc_code", "provider_error"},
 	LoginFailed:            {"harness", "method", "outcome", "account"},
 	CheckFailed:            {"harness", "check", "error_code"},
 	ModelsFailed:           {"harness", "error_code", "stale_fallback", "explicit_refresh"},
@@ -57,6 +57,14 @@ var (
 	chatReasons    = set("send", "stop", "wake", "drain")
 	acpStages      = set("process_open", "connect", "initialize", "initialize_replaced", "initialize_retry",
 		"session_new", "session_load", "session_resume", "initial_settings", "session_prompt")
+	openCodeErrors = set("provider.auth", "provider.chatgpt-limit", "provider.chatgpt-workspace-limit",
+		"provider.content-filter", "provider.go-access", "provider.internal", "provider.invalid-output",
+		"provider.invalid-request", "provider.no-route", "provider.quota", "provider.rate-limit",
+		"provider.timeout", "provider.transport", "provider.unknown", "provider.unsupported-operation",
+		"compaction.failed", "compaction.interrupted", "compaction.unavailable", "empty-response",
+		"output-limit", "permission.rejected", "tool.execution", "tool.input-incomplete", "tool.input-json",
+		"tool.interrupted", "tool.result-missing", "unknown",
+		"CatalogNotReady", "CommandExecutionError", "ServerUnavailable")
 	failingStopReasons = set("max_tokens", "max_turn_requests", "refusal")
 	loginOutcomes      = set("failed", "timed_out")
 	checks             = set("install", "auth")
@@ -112,8 +120,9 @@ func ChatFault(ctx context.Context, harness domain.AgentHarness, operation, reas
 }
 
 // ACP records a failed ACP start stage or prompt. rpcCode is the JSON-RPC
-// error code the agent answered with, or 0 when there was none.
-func ACP(harness domain.AgentHarness, stage string, rpcCode int, err error) {
+// error code the agent answered with, or 0 when there was none. providerError
+// is the agent's own name for the error; only OpenCode 2's are exported.
+func ACP(harness domain.AgentHarness, stage string, rpcCode int, providerError string, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
@@ -124,6 +133,9 @@ func ACP(harness domain.AgentHarness, stage string, rpcCode int, err error) {
 	}
 	if rpcCode != 0 {
 		payload["rpc_code"] = rpcCode
+	}
+	if harness == domain.HarnessOpenCodeV2 && providerError != "" {
+		payload["provider_error"] = oneOf(openCodeErrors, providerError)
 	}
 	emit(context.Background(), ACPFailed, payload)
 }
