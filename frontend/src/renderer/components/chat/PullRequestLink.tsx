@@ -152,7 +152,8 @@ function otherRepositoryLabel(repo: string, projectRepos: readonly (string | und
 	return own.some((path) => prRepositoryShortName(path) === short.toLowerCase()) ? repo : short;
 }
 
-function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview: PullRequestPreview; onBrowserOpen?: (url: string) => void }) {
+function PullRequestCard({ url, preview }: { url: string; preview: PullRequestPreview }) {
+
 	const { t, i18n } = useTranslation();
 	const owners = useContext(ChatPROwners);
 	const workspaces = useWorkspaceQuery({ enabled: false }).data;
@@ -170,8 +171,7 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 	const when = preview.stateChangedAt ? formatRelativeTime(preview.stateChangedAt, new Date(), i18n.language) : "";
 	const open = (event: React.MouseEvent<HTMLAnchorElement>) => {
 		event.preventDefault();
-		if (onBrowserOpen && !event.ctrlKey && !event.metaKey && !event.altKey) onBrowserOpen(url);
-		else void openLinkInSystemBrowser(url);
+		void openLinkInSystemBrowser(url);
 	};
 	const facts = [
 		listsRepos && !listedRepos ? undefined : otherRepositoryLabel(preview.repo, projectRepos),
@@ -211,15 +211,15 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
  * cannot read the PR (no GitHub account, no access, or it does not exist), it
  * shows the page's own preview, as any other web link does.
  */
-export function PullRequestHoverCard({ url, onBrowserOpen }: { url: string; onBrowserOpen?: (url: string) => void }) {
+export function PullRequestHoverCard({ url }: { url: string }) {
 	const query = usePullRequestCardPreview(url);
 	const unreadable = !query.data && query.isError;
 	const pageQuery = useLinkPreview(url, unreadable);
-	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} onBrowserOpen={onBrowserOpen} />;
+	if (unreadable) return <LinkPreviewHoverCard url={url} query={pageQuery} />;
 	return (
 		<PreviewCardContent>
 			{query.data ? (
-				<PullRequestCard url={url} preview={query.data} onBrowserOpen={onBrowserOpen} />
+				<PullRequestCard url={url} preview={query.data} />
 			) : (
 				<LinkPreviewCardLoading url={url} />
 			)}

@@ -20,7 +20,7 @@
 import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
-import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { getCachedMermaidDiagram, isRenderableDiagram, renderMermaidDiagram, type DiagramTheme } from "../../lib/mermaid-diagram";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
@@ -59,20 +59,12 @@ export const MermaidBlock = memo(function MermaidBlock({
 	code,
 	interactive = true,
 	fill = false,
-	onLinkOpen,
 }: {
 	code: string;
 	/** Passive document thumbnails render the diagram without buttons or link actions. */
 	interactive?: boolean;
 	/** Draws the diagram alone, scaled to fit its box, as a hover card shows it. */
 	fill?: boolean;
-	/**
-	 * Where a web link inside the diagram goes. Chat passes its AO Browser
-	 * handler; surfaces without one (file preview) leave it undefined and
-	 * links open in the system browser instead. Either way a click never
-	 * navigates the renderer itself.
-	 */
-	onLinkOpen?: (url: string) => void;
 }) {
 	const theme = useDiagramTheme();
 	const cachedSvg = useMemo(() => getCachedMermaidDiagram(code, theme), [code, theme]);
@@ -102,9 +94,9 @@ export const MermaidBlock = memo(function MermaidBlock({
 
 	// A `click A https://…` directive in the source becomes a live anchor in
 	// the SVG. Letting it navigate would drive the whole renderer to that
-	// URL, so it goes through the same policy as chat links instead.
-	// Non-web schemes end at `openLinkInSystemBrowser` too, but that IPC is
-	// allowlisted main-side (`main/external-open.ts`: http/https/mailto
+	// URL, so it goes to the OS browser instead, like every other web link in
+	// a chat. Non-web schemes end at `openLinkInSystemBrowser` too, but that
+	// IPC is allowlisted main-side (`main/external-open.ts`: http/https/mailto
 	// only), so `file://` and custom schemes from a `click` directive are
 	// rejected there and never reach `shell.openExternal`.
 	const onDiagramClick = useCallback(
@@ -114,15 +106,9 @@ export const MermaidBlock = memo(function MermaidBlock({
 			const href = anchor.getAttribute("href");
 			if (!href) return;
 			event.preventDefault();
-			const toSystemBrowser =
-				event.metaKey || event.ctrlKey || event.altKey || !onLinkOpen || !isWebLink(href);
-			if (toSystemBrowser) {
-				void openLinkInSystemBrowser(href);
-				return;
-			}
-			onLinkOpen(href);
+			void openLinkInSystemBrowser(href);
 		},
-		[onLinkOpen],
+		[],
 	);
 
 	// Middle-click fires `auxclick`, not `click`: without this a middle-click

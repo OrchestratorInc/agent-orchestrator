@@ -61,7 +61,7 @@ import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
 import { FileChip } from "./ChatFileIcon";
 import { CopyButton } from "./CopyButton";
-import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
+import { ChatMarkdown, FileReference, SessionLabelLink, useWorkspaceFile } from "./ChatMarkdown";
 import { firstOwnComment, formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
 import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type PullRequestState, type ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
@@ -1049,7 +1049,6 @@ function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: R
 	const bodyId = useId();
 	const headline = useMemo(() => commentHeadline(comment.body), [comment.body]);
 	const file = useWorkspaceFile(comment.path);
-	const browserOpen = useChatBrowserOpen();
 	const pr = forgeURL(prUrl);
 	const prBase = pr?.replace(/[?#].*$/, "").replace(/\/+$/, "");
 	const changes = comment.path && prBase ? `${prBase}/${new URL(prBase).hostname === "gitlab.com" ? "diffs" : "files"}` : undefined;
@@ -1057,7 +1056,7 @@ function FeedbackComment({ comment, prUrl, open: shown, onToggle }: { comment: R
 	const open = file
 		? () => file.open(comment.line)
 		: changes
-			? () => (browserOpen ? browserOpen(changes) : void openLinkInSystemBrowser(changes))
+			? () => void openLinkInSystemBrowser(changes)
 			: undefined;
 	const expands = Boolean(headline?.rest || headline?.prompt);
 	const toggleFromRow = (event: MouseEvent<HTMLDivElement>) => {

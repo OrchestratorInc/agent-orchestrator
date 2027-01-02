@@ -1688,9 +1688,9 @@ describe("SessionView", () => {
 	});
 
 	it.each([
-		["opens a running Cloud worker's links in its own Browser tab", undefined, true],
-		["leaves an ended Cloud worker's links to the system browser, as a local one's", true, false],
-	] as const)("%s", (_name, isTerminated, inApp) => {
+		["a running Cloud worker", undefined],
+		["an ended Cloud worker", true],
+	] as const)("opens %s's links in the system browser", (_name, isTerminated) => {
 		browserOpenLink.mockClear();
 		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const cloudWorker: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", isTerminated, cloud: { orgId: "cloud-org" } };
@@ -1702,8 +1702,8 @@ describe("SessionView", () => {
 		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("link", { name: "open pr on github" }));
 		const url = "https://github.com/acme/app/pull/7";
-		expect(browserOpenLink.mock.calls).toEqual(inApp ? [[url]] : []);
-		expect(openExternal.mock.calls).toEqual(inApp ? [] : [[url]]);
+		expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
+		expect(browserOpenLink).not.toHaveBeenCalled();
 		openExternal.mockRestore();
 	});
 

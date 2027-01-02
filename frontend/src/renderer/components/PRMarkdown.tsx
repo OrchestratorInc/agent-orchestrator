@@ -14,7 +14,7 @@ import { remarkSoftBreaks } from "../lib/remark-soft-breaks";
 import { cn } from "../lib/utils";
 import { decodePath } from "../lib/workspace-file-path";
 import { useResolvedTheme } from "../stores/ui-store";
-import { AppBrowserLinkContext, AppLink } from "./AppLink";
+import { AppLink } from "./AppLink";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./chat/ChatBox";
 import { CopyButton } from "./chat/CopyButton";
 import { HighlightedCode } from "./chat/HighlightedCode";
@@ -145,8 +145,7 @@ const boxClass = cn(
 );
 
 function MermaidFence({ code }: { code: string }) {
-	const openBrowser = useContext(AppBrowserLinkContext);
-	return <div className={boxClass}><MermaidBlock code={code} onLinkOpen={openBrowser} /></div>;
+	return <div className={boxClass}><MermaidBlock code={code} /></div>;
 }
 
 function CodeFence({ code, language }: { code: string; language?: string }) {

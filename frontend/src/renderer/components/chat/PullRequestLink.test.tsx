@@ -7,6 +7,7 @@ import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
 import { ChatPROwners, useChatPROwners, preloadPullRequestPreview, pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { remoteProjectsQueryKey, remoteSessionsQueryKey } from "../../hooks/useWorkspaceQuery";
 import { queryClient } from "../../lib/query-client";
+import { aoBridge } from "../../lib/bridge";
 import { ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { pullRequestChipLabel } from "./PullRequestLink";
 
@@ -102,12 +103,15 @@ describe("pull request links in chat", () => {
 		seed(PR, { state: "merged" });
 		const onPullRequestOpen = vi.fn(() => true);
 		const onLinkOpen = vi.fn();
+		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}><ChatMarkdown text={`See ${PR}${page}`} /></ChatLinkProvider>, { wrapper: Wrapper });
 		const chip = screen.getByRole("link", { name: "#12, merged" });
 		expect(chip).toHaveAttribute("title", `${PR}${page}`);
 		await userEvent.click(chip);
 		expect(onPullRequestOpen).not.toHaveBeenCalled();
-		expect(onLinkOpen).toHaveBeenCalledWith(`${PR}${page}`);
+		expect(openExternal).toHaveBeenCalledWith(`${PR}${page}`);
+		expect(onLinkOpen).not.toHaveBeenCalled();
+		openExternal.mockRestore();
 	});
 
 	it("colours a chip by its PR's state once read", () => {
