@@ -182,9 +182,8 @@ const anthropicAPIVersion = "2023-06-01"
 // covers a bad network without stalling anything that waits on it.
 const DefaultTimeout = 3 * time.Second
 
-// maxBodyBytes caps how much of a provider response is read. Model lists are
-// small; anything larger is a misrouted request, not a catalog.
-const maxBodyBytes = 256 << 10
+// maxBodyBytes bounds provider responses while accommodating large model catalogs.
+const maxBodyBytes = 4 << 20
 
 // Validator performs credential probes. The zero value is not usable; call
 // New.
@@ -258,7 +257,7 @@ func (v *Validator) probe(result Result, spec requestSpec) Result {
 	}
 	defer func() { _ = response.Body.Close() }()
 	result.HTTPStatus = response.StatusCode
-	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes))
+	body, readErr := readResponseBody(response.Body)
 	if readErr != nil {
 		result.State = StateUnknown
 		result.Err = readErr
@@ -317,6 +316,17 @@ func (v *Validator) probe(result Result, spec requestSpec) Result {
 	return result
 }
 
+func readResponseBody(reader io.Reader) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(reader, maxBodyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > maxBodyBytes {
+		return nil, errors.Errorf("provider response exceeds %d bytes", maxBodyBytes)
+	}
+	return body, nil
+}
+
 func (v *Validator) followAnthropicPages(spec requestSpec, body []byte, models []Model) ([]Model, error) {
 	seen := map[string]struct{}{}
 	for {
@@ -340,7 +350,7 @@ func (v *Validator) followAnthropicPages(spec requestSpec, body []byte, models [
 		if err != nil {
 			return nil, err
 		}
-		pageBody, readErr := io.ReadAll(io.LimitReader(response.Body, maxBodyBytes))
+		pageBody, readErr := readResponseBody(response.Body)
 		_ = response.Body.Close()
 		if readErr != nil {
 			return nil, readErr

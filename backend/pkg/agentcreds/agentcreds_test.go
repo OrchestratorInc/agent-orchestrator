@@ -243,3 +243,32 @@ func TestUnparsableBodyDoesNotRetractAnAcceptance(t *testing.T) {
 		})
 	}
 }
+
+func TestGatewayModelsAboveOldBodyLimit(t *testing.T) {
+	body := `{"data":[{"id":"other-model","description":"` + strings.Repeat("x", 300<<10) + `"},{"id":"claude-test"}]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	result := New(server.Client()).Validate(context.Background(), Credential{
+		Kind: KindAPIKey, Secret: "test-key", Provider: ProviderGateway, BaseURL: server.URL,
+	})
+	if result.State != StateValid || len(result.Models) != 2 || result.Models[1].ID != "claude-test" {
+		t.Fatalf("state = %q, models = %v, detail = %q", result.State, result.Models, result.Detail)
+	}
+}
+
+func TestGatewayModelResponseOverLimitIsUnknown(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", maxBodyBytes+1)))
+	}))
+	defer server.Close()
+
+	result := New(server.Client()).Validate(context.Background(), Credential{
+		Kind: KindAPIKey, Secret: "test-key", Provider: ProviderGateway, BaseURL: server.URL,
+	})
+	if result.State != StateUnknown || result.Err == nil || !strings.Contains(result.Detail, "exceeds") {
+		t.Fatalf("state = %q, error = %v, detail = %q", result.State, result.Err, result.Detail)
+	}
+}
