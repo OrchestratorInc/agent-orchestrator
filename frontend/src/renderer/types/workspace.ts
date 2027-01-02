@@ -328,6 +328,8 @@ export type WorkspaceSession = {
 	artifactDeleteKeepsOtherFiles?: boolean;
 	/** A cloud session counts artifacts whose list has not loaded yet. */
 	artifactFilesPending?: boolean;
+	/** True when a cloud session's first artifact list read failed and no cached list exists. */
+	artifactFilesError?: boolean;
 	/**
 	 * Present only for sessions that run in a control-plane sandbox. Carries the
 	 * org the session is scoped to so its terminal can be opened against the CP;

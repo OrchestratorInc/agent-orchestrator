@@ -75,6 +75,9 @@ describe("toCloudWorkspaceSession artifacts", () => {
 		expect(toCloudWorkspaceSession(cloudSession({ artifactCount: 1, artifactFiles: [file] }), project, "org-1").artifactFilesPending).toBeUndefined();
 		expect(toCloudWorkspaceSession(cloudSession({ artifactCount: 0 }), project, "org-1").artifactFilesPending).toBeUndefined();
 		expect(toCloudWorkspaceSession(cloudSession({ artifactCount: 1, isTerminated: true }), project, "org-1").artifactFilesPending).toBe(true);
+		const failed = toCloudWorkspaceSession(cloudSession({ artifactCount: 1, artifactFilesError: true }), project, "org-1");
+		expect(failed.artifactFilesPending).toBeUndefined();
+		expect(failed.artifactFilesError).toBe(true);
 	});
 });
 
