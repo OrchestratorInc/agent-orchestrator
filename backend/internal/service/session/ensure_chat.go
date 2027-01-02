@@ -184,11 +184,25 @@ func (s *Service) markOrchestratorV2(ctx context.Context, projectID domain.Proje
 			s.GreetSetUpOrchestrator(ctx, projectID)
 		} else if project.Config.Identity.FirstFocus == domain.FirstFocusAsked {
 			s.reopenLostFirstFocus(ctx, projectID, sess.ID)
+		} else {
+			s.greetEmptyChat(ctx, project, sess)
 		}
 		return
 	}
 	if empty, due := s.writeOrchestratorV2Marker(ctx, project, sess); due {
 		s.greetMovedOrchestrator(ctx, project, sess, empty)
+	}
+}
+
+// greetEmptyChat greets in a V2 chat whose greeting never arrived, as after a restart or a start while paused.
+func (s *Service) greetEmptyChat(ctx context.Context, project domain.ProjectRecord, sess domain.Session) {
+	marker, ok := s.store.(orchestratorV2Marker)
+	if _, greeted := s.greetedInV2.Load(project.ID); !ok || greeted || !s.greets(ctx, project, sess) {
+		return
+	}
+	conversation, err := marker.ConversationForSession(ctx, sess.ID)
+	if errors.Is(err, domain.ErrNoConversation) || err == nil && conversation.LatestSequence == 0 {
+		s.greetMovedOrchestrator(ctx, project, sess, true)
 	}
 }
 
@@ -251,6 +265,9 @@ func (s *Service) SavedTerminal(ctx context.Context, id domain.SessionID) (Saved
 func (s *Service) writeOrchestratorV2Marker(ctx context.Context, project domain.ProjectRecord, sess domain.Session) (empty, due bool) {
 	s.v2MarkMu.Lock()
 	defer s.v2MarkMu.Unlock()
+	if s.orchestratorMode != nil && s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return false, false
+	}
 	if latest, err := s.requireProject(ctx, domain.ProjectID(project.ID)); err == nil {
 		project = latest
 	}
@@ -317,11 +334,18 @@ func (s *Service) MarkOrchestratorsV1(ctx context.Context) {
 		return
 	}
 	for _, project := range projects {
-		if project.Config.Identity == nil || !project.Config.Identity.V2Marked {
-			continue
+		if s.markedV2(ctx, domain.ProjectID(project.ID)) {
+			s.markOrchestratorV1(ctx, marker, domain.ProjectID(project.ID))
 		}
-		s.markOrchestratorV1(ctx, marker, domain.ProjectID(project.ID))
 	}
+}
+
+// markedV2 waits for a mark being written, never for an orchestrator that is starting.
+func (s *Service) markedV2(ctx context.Context, projectID domain.ProjectID) bool {
+	s.v2MarkMu.Lock()
+	defer s.v2MarkMu.Unlock()
+	project, err := s.requireProject(ctx, projectID)
+	return err == nil && project.Config.Identity != nil && project.Config.Identity.V2Marked
 }
 
 func (s *Service) markOrchestratorV1(ctx context.Context, marker orchestratorV1Marker, projectID domain.ProjectID) {
@@ -660,12 +684,13 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 	if err != nil {
 		return EnsureChatResult{}, err
 	}
+	ctx = context.WithoutCancel(ctx)
 	// The user may have answered the first-open setup while this orchestrator started.
 	if latest, err := s.requireProject(ctx, domain.ProjectID(project.ID)); err == nil {
 		project = latest
 	}
 	resumes := s.resumeStoppedWork(ctx, project, sess)
-	if domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat && s.startsInV2(ctx, project.ID) && !resumes {
+	if domain.NormalizeSessionMode(sess.Mode) == domain.SessionModeChat && !resumes {
 		s.greetMovedOrchestrator(ctx, project, sess, true)
 	}
 	// Another live orchestrator may still be the newest; the next call
@@ -677,18 +702,20 @@ func (s *Service) startChatOrchestratorWith(ctx context.Context, project domain.
 }
 
 // startsInV2 records a new orchestrator's chat as V2 from its first message, so no switch line lands in it later.
-func (s *Service) startsInV2(ctx context.Context, projectID string) bool {
+func (s *Service) startsInV2(ctx context.Context, sess domain.Session) {
 	marker, ok := s.store.(orchestratorV2Marker)
-	if !ok || s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
-		return false
+	if !ok || domain.NormalizeSessionMode(sess.Mode) != domain.SessionModeChat {
+		return
 	}
-	if _, err := marker.MarkProjectOrchestratorV2(ctx, projectID); err != nil {
-		if s.logger != nil {
-			s.logger.Warn("ensure-chat: record a new orchestrator as V2", "project", projectID, "err", err)
-		}
-		return false
+	ctx = context.WithoutCancel(ctx)
+	s.v2MarkMu.Lock()
+	defer s.v2MarkMu.Unlock()
+	if s.orchestratorMode == nil || s.orchestratorMode(ctx) != domain.OrchestratorModeV2 {
+		return
 	}
-	return true
+	if _, err := marker.MarkProjectOrchestratorV2(ctx, string(sess.ProjectID)); err != nil && s.logger != nil {
+		s.logger.Warn("record a new orchestrator as V2", "project", sess.ProjectID, "err", err)
+	}
 }
 
 // orchestratorReplaceLimit bounds starting the orchestrator that replaces a stopped one, besides the project's Setup.

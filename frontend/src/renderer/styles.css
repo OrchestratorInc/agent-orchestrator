@@ -1314,6 +1314,15 @@ html[data-window-translucent="true"] [data-orchestrators-list] {
 	);
 }
 
+/* The width the V2 line's words end at, so they never rewrap while sliding out. */
+.v2-marker-words {
+	max-width: calc(100cqw - var(--size-icon-md) - 3.875rem);
+}
+
+.v2-marker-words--faceless {
+	max-width: calc(100cqw - 3.5rem);
+}
+
 /* Preserve the established tab chrome while preventing flex pressure from
  * erasing the agent icon. This class controls sizing only. */
 .session-tab-icon-floor {

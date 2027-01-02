@@ -831,14 +831,16 @@ export const PendingV2Marker = createContext<string | undefined>(undefined);
 /**
  * Where a project's orchestrator became a bot (Orchestrator V2): one line across
  * the chat, like a harness switch, with the chat above it as it was and the bot's
- * bubbles below. A line only seconds old is the switch just made, so the bot's
- * name opens from closed; older ones start open.
+ * bubbles below. A line only seconds old is the switch just made, so the
+ * line's words open from closed; older ones start open.
  */
 export function OrchestratorV2Marker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
 	const bot = useContext(ChatBotIdentity);
+	const name = bot?.name.trim();
 	const pending = useContext(PendingV2Marker) === activity.id;
-	const label = pending ? t("projectBots.switchMarker.pending") : bot && activity.detail?.continues ? t("projectBots.switchMarker.continues", { name: bot.name }) : bot ? t("projectBots.switchMarker.named", { name: bot.name }) : t("projectBots.switchMarker.label");
+	const text = activity.detail?.continues ? "continues" : "named";
+	const label = pending ? t("projectBots.switchMarker.pending") : name ? t(`projectBots.switchMarker.${text}`, { name }) : t(text === "continues" ? "projectBots.switchMarker.continuesUnnamed" : "projectBots.switchMarker.label");
 	const reducedMotion = useReducedMotion();
 	const [reveal, setReveal] = useState<"closed" | "opening" | "open">(() => {
 		const age = Date.now() - Date.parse(activity.createdAt);
@@ -859,7 +861,7 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 		<div
 			role="separator"
 			aria-label={label}
-			className="flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground"
+			className="@container flex min-w-0 items-center gap-3 py-2 text-caption text-muted-foreground"
 		>
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div aria-hidden="true" className="flex min-w-0 items-center">
@@ -870,8 +872,8 @@ export function OrchestratorV2Marker({ activity }: { activity: ConversationActiv
 						onTransitionEnd={() => setReveal("open")}
 					>
 						<div className="min-w-0 overflow-hidden">
-							{/* Whole while it slides out, so the reveal clips it; truncated once open. */}
-							<span className={cn("block whitespace-nowrap", reveal === "open" ? "truncate" : "w-max")}>{label}</span>
+							{/* Wrapped at its final width while it slides out, so the chat below never moves. */}
+							<span className={cn("block text-center wrap-break-word", reveal !== "open" && (pending ? "w-max v2-marker-words--faceless" : "w-max v2-marker-words"))}>{label}</span>
 						</div>
 					</div>
 				) : (

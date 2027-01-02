@@ -733,7 +733,11 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 			return domain.Session{}, 0, 0, err
 		}
 	}
-	return s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+	sess, promptBytes, systemPromptBytes, err := s.spawnUnlessAutoPaused(ctx, cfg, func(spawnCtx context.Context) (domain.Session, int, int, error) { return s.spawn(spawnCtx, cfg) })
+	if err == nil && cfg.Kind == domain.KindOrchestrator {
+		s.startsInV2(ctx, sess)
+	}
+	return sess, promptBytes, systemPromptBytes, err
 }
 
 // placeInFolder resolves cfg.Folder in the list that will show the worker: its orchestrator's project when an
@@ -1417,6 +1421,8 @@ func (s *Service) spawnOrchestratorLocked(
 	if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 		return domain.Session{}, err
 	}
+	ctx = context.WithoutCancel(ctx)
+	s.startsInV2(ctx, sess)
 	// Only a new orchestrator's first chat is greeted here; a clean start or a
 	// replacement chat already has its objective in the prompt.
 	if greet {

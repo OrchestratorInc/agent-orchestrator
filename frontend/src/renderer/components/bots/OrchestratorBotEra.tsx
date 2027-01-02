@@ -9,7 +9,7 @@ import { BotMascot } from "./BotMascot";
 /**
  * Around the orchestrator's own chat (Orchestrator V2 off) of a project that
  * has been a bot: the stretch of the chat written as the bot keeps the bot's
- * name, face and chat style, between its "Switched to" and "Switched back" lines.
+ * name, face and chat style, between its "moved to Orchestrator V2" and "Switched back" lines.
  */
 export function OrchestratorBotEra({ session, children }: { session: WorkspaceSession; children: ReactNode }) {
 	// A remote host's chat reads that host's projects, never this machine's.
