@@ -13,6 +13,13 @@ read the issue or opened the diff.
 the impact in one line. Give them enough context to tell what happens
 today and what would change if they merged. Either can come first.
 
+**What prompted this PR?** Tell that story in the first few lines. If
+someone raised it, say who and what they ran into or asked for. A role
+like “a maintainer” is often enough. If a check, investigation or design
+review surfaced it, describe the observation that led to the work.
+Link a shareable source when useful. If the origin is unclear, stick to
+what you know. Keep private details out.
+
 **Assume they stop after the first few lines.** Could they explain to a
 teammate who’s affected, why the change matters and what might give them
 pause? Use the rest to back it up and help them decide whether to merge.
