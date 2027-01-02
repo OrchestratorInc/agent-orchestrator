@@ -119,7 +119,7 @@ describe("cloud control-plane binary requests", () => {
 	});
 
 	it("answers 401 without a request when signed out", async () => {
-		tokenMock.mockResolvedValue(null);
+		credentialMock.mockResolvedValue(null);
 		const fetchImpl = vi.fn();
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 		const response = await proxy.requestBinary(base);
@@ -143,6 +143,7 @@ describe("cloud control-plane URL pinning", () => {
 			await expect(proxy.openStream(sender, { ...base, baseUrl, method: "GET" })).rejects.toThrow(/configured Orchestrator Cloud control plane/);
 		}
 		expect(fetchImpl).not.toHaveBeenCalled();
+		expect(credentialMock).not.toHaveBeenCalled();
 		expect(tokenMock).not.toHaveBeenCalled();
 	});
 
@@ -265,7 +266,7 @@ describe("public control-plane reads", () => {
 	const answer = () => new Response(JSON.stringify({ enabled: true, minutesTotal: 60 }), { status: 200, headers: { "content-type": "application/json" } });
 
 	it("reads the public free hour signed out, without a token", async () => {
-		tokenMock.mockResolvedValue(null);
+		credentialMock.mockResolvedValue(null);
 		const fetchImpl = vi.fn(async () => answer());
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 		const response = await proxy.request(publicRead);
@@ -273,16 +274,16 @@ describe("public control-plane reads", () => {
 		expect(JSON.parse(response.body)).toEqual({ enabled: true, minutesTotal: 60 });
 		expect(fetchImpl).toHaveBeenCalledWith("https://cp.example.com/api/cloud/v1/public/free-cloud", expect.anything());
 		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
-		expect(tokenMock).not.toHaveBeenCalled();
+		expect(credentialMock).not.toHaveBeenCalled();
 	});
 
 	it("reads the public plans signed out, without a token", async () => {
-		tokenMock.mockResolvedValue(null);
+		credentialMock.mockResolvedValue(null);
 		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ enabled: true, plans: [] }), { status: 200, headers: { "content-type": "application/json" } }));
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 		expect((await proxy.request({ ...publicRead, path: "/api/cloud/v1/public/plans" })).status).toBe(200);
 		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
-		expect(tokenMock).not.toHaveBeenCalled();
+		expect(credentialMock).not.toHaveBeenCalled();
 	});
 
 	it("does not send the token to it while signed in, nor a forged one", async () => {
@@ -293,7 +294,7 @@ describe("public control-plane reads", () => {
 	});
 
 	it("still needs a sign-in for anything but a GET of a public route", async () => {
-		tokenMock.mockResolvedValue(null);
+		credentialMock.mockResolvedValue(null);
 		const fetchImpl = vi.fn();
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
 		expect((await proxy.request({ ...publicRead, method: "POST" })).status).toBe(401);
@@ -323,7 +324,7 @@ describe("network failures keep the proxy frame that made the request", () => {
 	});
 
 	it("when the response body fails mid-read", async () => {
-		const original = undiciFailure("terminated", "UND_ERR_SOCKET");
+		const original = undiciFailure("terminated", "EADDRNOTAVAIL");
 		const response = { status: 200, headers: new Headers(), text: async () => { throw original; } } as unknown as Response;
 		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: (async () => response) as typeof fetch });
 		expectRethrownFromProxy(await proxy.request(init).catch((error: unknown) => error), original);
@@ -359,6 +360,8 @@ describe("requests on the connection that may send one twice", () => {
 	it.each([
 		{ ...base, path: `${org}/sessions/s/messages` },
 		{ ...base, path: `${org}/automations/a/runs`, headers: keyed },
+		{ ...base, path: `${org}/other/messages`, headers: keyed },
+		{ ...base, path: `${org}/sessions`, headers: { "idempotency-key": " " } },
 	])("never carries $path with headers $headers", async (init) => {
 		const { fetchImpl, repeatableFetchImpl, proxy } = transports();
 		await proxy.request(init);
@@ -373,5 +376,227 @@ describe("requests on the connection that may send one twice", () => {
 		const error = await proxy.request({ ...base, method: "GET" }).catch((cause: unknown) => cause);
 		expect(error).toBeInstanceOf(ExpectedIpcError);
 		expect((error as Error).message).toBe("fetch failed");
+	});
+
+	it("falls back to Node fetch on ERR_INSUFFICIENT_RESOURCES and records route template and open request count", async () => {
+		const { resetMainErrorCaptureForTests, setMainErrorSink } = await import("./main-error-capture");
+		resetMainErrorCaptureForTests();
+		const captured: Array<Record<string, unknown>> = [];
+		setMainErrorSink((capture) => captured.push(capture));
+		try {
+			let releaseFirst!: () => void;
+			let callCount = 0;
+			const repeatableFetchImpl = vi.fn(async () => {
+				callCount++;
+				if (callCount === 1) {
+					await new Promise<void>((resolve) => { releaseFirst = resolve; });
+					return new Response("{}");
+				}
+				throw new Error("net::ERR_INSUFFICIENT_RESOURCES");
+			}) as typeof fetch;
+			const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as typeof fetch;
+			const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+
+			const first = proxy.request({ ...base, method: "GET", path: "/api/cloud/v1/orgs/org-123/sessions" });
+			const second = await proxy.request({ ...base, method: "GET", path: "/api/cloud/v1/orgs/org-123/sessions/sess-456?cursor=abc" });
+			releaseFirst();
+			await first;
+
+			expect(second.status).toBe(200);
+			expect(fetchImpl).toHaveBeenCalledOnce();
+			expect(captured).toHaveLength(1);
+			expect(captured[0]).toMatchObject({
+				category: "ipc",
+				reason: "handler",
+				detail: "channel:cloudCp:request",
+				route: "GET /api/cloud/v1/orgs/:id/sessions/:id",
+				openRequests: 2,
+			});
+			await proxy.request({ ...base, method: "GET", path: `${org}/teams/team-private?secret=s` });
+			await proxy.request({ ...base, method: "GET", path: `${org}/unknown/private-name` });
+			expect(captured[1]).toMatchObject({ route: "GET /api/cloud/v1/orgs/:id/teams/:id", openRequests: 1 });
+			expect(captured[2]).not.toHaveProperty("route");
+		} finally {
+			resetMainErrorCaptureForTests();
+		}
+	});
+
+	it.each(["text", "binary"])("cancels a %s request while reading a 401 body", async (channel) => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		let failBody!: (reason: unknown) => void;
+		const response = new Response(new ReadableStream({
+			start(controller) { failBody = (reason) => controller.error(reason); },
+		}), { status: 401 });
+		const fetchImpl = async (_url: RequestInfo | URL, init?: RequestInit) => {
+			init?.signal?.addEventListener("abort", () => failBody(init.signal?.reason), { once: true });
+			return response;
+		};
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl });
+		const sender = { id: 1, once: () => undefined };
+		const init = { ...base, method: "GET", requestId: "read" };
+		const pending = channel === "text" ? proxy.request(init, undefined, sender) : proxy.requestBinary(init, sender);
+		await vi.waitFor(() => expect(response.bodyUsed).toBe(true));
+		if (channel === "text") proxy.cancelRequest(sender, "read");
+		else proxy.cancelBinary(sender, "read");
+		await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
+	});
+
+	it.each(["text", "binary"])("does not send a cancelled %s write after a credential refresh", async (channel) => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		let finish!: () => void;
+		credentialMock.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ token: "token-1", userId: "user-1" }); }));
+		const { proxy, fetchImpl } = transports();
+		const sender = { id: 1, once: () => undefined };
+		const init = { ...base, requestId: "refresh" };
+		const pending = channel === "text" ? proxy.request(init, undefined, sender) : proxy.requestBinary(init, sender);
+		await vi.waitFor(() => expect(credentialMock).toHaveBeenCalled());
+		if (channel === "text") proxy.cancelRequest(sender, "refresh");
+		else proxy.cancelBinary(sender, "refresh");
+		await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
+		finish();
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("keeps the original deadline and key through a refused write and never replays a body failure", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const deadline = new AbortController();
+		const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+		try {
+			const writes: string[] = [];
+			const repeatableFetchImpl = vi.fn(async () => { throw new Error("net::ERR_INSUFFICIENT_RESOURCES"); });
+			const fetchImpl = async (_url: RequestInfo | URL, init?: RequestInit) => {
+				writes.push(new Headers(init?.headers).get("Idempotency-Key") + ":" + String(init?.body));
+				return new Response(new ReadableStream({
+					start(controller) {
+						init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+					},
+				}));
+			};
+			const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+			const pending = proxy.request({ ...base, path: `${org}/sessions/s/messages`, headers: keyed, body: "once" });
+			await vi.waitFor(() => expect(writes).toHaveLength(1));
+			expect(timeout).toHaveBeenCalledOnce();
+			expect(timeout).toHaveBeenCalledWith(300_000);
+			deadline.abort(new DOMException("deadline", "TimeoutError"));
+			await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
+			expect(writes).toEqual(["send-1:once"]);
+		} finally {
+			timeout.mockRestore();
+		}
+	});
+
+	it.each(["user-1", undefined])("refuses a fallback write after a change of account (account: %s)", async (account) => {
+		const fetchImpl = vi.fn();
+		const repeatableFetchImpl = async () => {
+			credentialMock.mockResolvedValue({ token: "other-token", userId: "other" });
+			throw new Error("net::ERR_INSUFFICIENT_RESOURCES");
+		};
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+		const response = await proxy.request({ ...base, path: `${org}/sessions`, headers: keyed, body: "once", account });
+		expect(response.status).toBe(409);
+		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it("uses a rotated token for the same account on fallback", async () => {
+		const fetchImpl = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => new Response(new Headers(init?.headers).get("authorization")));
+		const repeatableFetchImpl = async () => {
+			credentialMock.mockResolvedValue({ token: "rotated", userId: "user-1" });
+			throw new Error("net::ERR_INSUFFICIENT_RESOURCES");
+		};
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+		const response = await proxy.request({ ...base, method: "GET", path: "/api/cloud/v1/me/hosts" }, { hostTokens: true });
+		expect(response.body).toBe("Bearer rotated");
+		expect(fetchImpl).toHaveBeenCalledOnce();
+	});
+
+	it("releases the fallback body budget on cancellation without waiting for shared refresh", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const fetchImpl = vi.fn(async () => new Response("ok"));
+		const repeatableFetchImpl = async () => { throw new Error("net::ERR_INSUFFICIENT_RESOURCES"); };
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+		const sender = { id: 1, once: () => undefined };
+		const send = (requestId: string, body: string) => proxy.request({ ...base, path: `${org}/sessions`, headers: keyed, body, requestId }, undefined, sender);
+		let finish!: () => void;
+		credentialMock.mockResolvedValueOnce({ token: "token-1", userId: "user-1" })
+			.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve(null); }));
+		const pending = send("large", "é".repeat(16 * 1024 * 1024));
+		await vi.waitFor(() => expect(credentialMock).toHaveBeenCalledTimes(2));
+		await expect(send("overflow", "x")).rejects.toBeInstanceOf(ExpectedIpcError);
+		proxy.cancelRequest(sender, "large");
+		await expect(pending).rejects.toBeInstanceOf(ExpectedIpcError);
+		expect((await send("next", "x")).status).toBe(200);
+		finish();
+		expect(fetchImpl).toHaveBeenCalledOnce();
+	});
+
+	it("limits fallback through body consumption and removes cancelled waiters", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const started: string[] = [];
+		const finish: Array<() => void> = [];
+		const fetchImpl = async (url: RequestInfo | URL) => {
+			started.push(String(url));
+			return new Response(new ReadableStream({ start(controller) { finish.push(() => controller.close()); } }));
+		};
+		const repeatableFetchImpl = async () => { throw new Error("net::ERR_INSUFFICIENT_RESOURCES"); };
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl });
+		const sender = { id: 1, once: () => undefined };
+		const send = (id: string) => proxy.request({ ...base, path: `${org}/sessions/${id}`, method: "GET", requestId: id }, undefined, sender);
+		const pending = Array.from({ length: 16 }, (_, i) => send(String(i)));
+		const cancelled = send("cancelled");
+		pending.push(send("next"));
+		await vi.waitFor(() => expect(started).toHaveLength(16));
+		pending.push(proxy.request({ ...base, method: "GET" }, { hostTokens: true }));
+		await vi.waitFor(() => expect(started).toHaveLength(17));
+		proxy.cancelRequest(sender, "cancelled");
+		await expect(cancelled).rejects.toBeInstanceOf(ExpectedIpcError);
+		finish[0]();
+		await vi.waitFor(() => expect(started.at(-1)).toMatch(/\/next$/));
+		for (const close of finish.slice(1)) close();
+		await Promise.all(pending);
+		expect(started).toHaveLength(18);
+	});
+
+	it("cancels an in-flight request via cancelRequest or sender destruction and rejects with ExpectedIpcError", async () => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const signals: AbortSignal[] = [];
+		const fetchImpl = vi.fn((_input: unknown, init?: RequestInit) => {
+			if (init?.signal) signals.push(init.signal);
+			return new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted", "AbortError")), { once: true });
+			});
+		}) as typeof fetch;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl, repeatableFetchImpl: fetchImpl });
+
+		const destroyedListeners: Array<() => void> = [];
+		const sender = { id: 10, once: (_event: "destroyed", listener: () => void) => { destroyedListeners.push(listener); } };
+		const otherSender = { id: 20, once: () => undefined };
+
+		const req1 = proxy.request({ ...base, method: "GET", requestId: "req-1" }, undefined, sender);
+		await vi.waitFor(() => expect(signals).toHaveLength(1));
+
+		// Another WebContents cannot cancel this sender's request.
+		proxy.cancelRequest(otherSender, "req-1");
+		expect(signals[0]?.aborted).toBe(false);
+
+		proxy.cancelRequest(sender, "req-1");
+		expect(signals[0]?.aborted).toBe(true);
+		await expect(req1).rejects.toBeInstanceOf(ExpectedIpcError);
+
+		const req2 = proxy.request({ ...base, method: "GET", requestId: "req-2" }, undefined, sender);
+		await vi.waitFor(() => expect(signals).toHaveLength(2));
+		for (const listener of destroyedListeners) listener();
+		expect(signals[1]?.aborted).toBe(true);
+		await expect(req2).rejects.toBeInstanceOf(ExpectedIpcError);
+	});
+
+	it.each([
+		new Error("net::ERR_CONNECTION_RESET"),
+		undiciFailure("terminated", "ECONNRESET"),
+	])("treats connection reset during response.text() as ExpectedIpcError", async (bodyError) => {
+		const { ExpectedIpcError } = await import("./main-error-capture");
+		const broken = { status: 200, headers: new Headers(), text: async () => { throw bodyError; } } as unknown as Response;
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, repeatableFetchImpl: (async () => broken) as typeof fetch });
+		const error = await proxy.request({ ...base, method: "GET" }).catch((cause: unknown) => cause);
+		expect(error).toBeInstanceOf(ExpectedIpcError);
 	});
 });

@@ -663,4 +663,29 @@ describe("preload cloud binary requests", () => {
 		window.dispatchEvent(new Event("pagehide"));
 		expect(electronMocks.send).not.toHaveBeenCalled();
 	});
+
+	it("cancels in-flight text requests by id and on pagehide", async () => {
+		let finish!: (value: unknown) => void;
+		electronMocks.invoke.mockReturnValueOnce(new Promise(() => undefined)).mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+		const bridge = exposedBridge().cloudCp;
+		const reqInit = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/me", method: "GET" };
+		void bridge.request({ ...reqInit, requestId: "running-req" });
+		const done = bridge.request({ ...reqInit, requestId: "reused-req" });
+		expect(electronMocks.invoke).toHaveBeenCalledWith("cloudCp:request", expect.objectContaining({ requestId: "running-req" }));
+		electronMocks.invoke.mockResolvedValueOnce({ status: 200, headers: {}, body: "{}" });
+		await bridge.request({ ...reqInit, requestId: "complete" });
+		electronMocks.invoke.mockReturnValueOnce(new Promise(() => undefined));
+		void bridge.request({ ...reqInit, requestId: "reused-req" });
+		finish({ status: 200, headers: {}, body: "{}" });
+		await done;
+
+		bridge.cancelRequest("other-req");
+		expect(electronMocks.send).toHaveBeenCalledWith("cloudCp:cancelRequest", "other-req");
+		electronMocks.send.mockClear();
+		window.dispatchEvent(new Event("pagehide"));
+		expect(electronMocks.send.mock.calls).toEqual([["cloudCp:cancelRequest", "running-req"], ["cloudCp:cancelRequest", "reused-req"]]);
+		electronMocks.send.mockClear();
+		window.dispatchEvent(new Event("pagehide"));
+		expect(electronMocks.send).not.toHaveBeenCalled();
+	});
 });

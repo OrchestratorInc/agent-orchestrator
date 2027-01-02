@@ -634,6 +634,7 @@ export const aoBridge: AoBridge =
 			request: async () => {
 				throw new Error("Orchestrator Cloud requests require the desktop app.");
 			},
+			cancelRequest: () => undefined,
 			requestBinary: async () => {
 				throw new Error("Orchestrator Cloud requests require the desktop app.");
 			},

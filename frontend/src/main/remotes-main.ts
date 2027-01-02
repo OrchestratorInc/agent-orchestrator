@@ -619,7 +619,7 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:syncAccountHosts", async (_event, expectedAccountId: string) => {
 		if (await cloudAccountID() !== expectedAccountId) throw new ExpectedIpcError("Account changed during host sync.");
 		const sync = ++startedSyncs;
-		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
+		const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs, account: expectedAccountId });
 		const applied = await commits.run(async () => {
 			if (sync < appliedSync) return false;
 			const account = await accountID();
@@ -648,7 +648,7 @@ export function registerRemotesIpc(
 		const { hostId } = entry;
 		const label = fitHostLabel(name);
 		const outcome = await publishInOrder(account, hostId, async () => {
-			const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
+			const { hosts = [] } = await accountHosts<{ hosts?: AccountHost[] }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs, account });
 			if (await accountID() !== account) throw new ExpectedIpcError("Account changed during host sync.");
 			const listed = hosts.find((host) => host.hostId === hostId);
 			if (!listed) return "unlisted";
@@ -668,11 +668,12 @@ export function registerRemotesIpc(
 	});
 	ipcMain.handle("remotes:linkAccountHost", async (_event, url: string) => {
 		const earlierRemovals = removals.length;
-		await cloudAccountID();
+		const expectedAccount = await cloudAccountID();
 		// Read before issuing: issuing the token moves it from any other account.
-		const { hostKeys } = await accountHosts<{ hostKeys?: boolean }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs });
+		const { hostKeys } = await accountHosts<{ hostKeys?: boolean }>("GET", "", { timeoutMs: accountDirectoryTimeoutMs, account: expectedAccount });
 		const issued = await orderedForHosts([url], async () => {
 			const account = await cloudAccountID();
+			if (account !== expectedAccount) throw new ExpectedIpcError("Account changed during remote connection.");
 			const entry = (await readRemotes(file)).find((saved) => saved.url === url && (!saved.accountUserId || saved.accountUserId === account));
 			if (!entry?.hostId) throw new ExpectedIpcError("Pair this host before linking it to your account.");
 			const localHostId = await requireLocalIdentity();

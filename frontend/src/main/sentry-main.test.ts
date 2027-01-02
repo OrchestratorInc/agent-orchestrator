@@ -224,6 +224,25 @@ describe("Electron main Sentry configuration", () => {
 		resetMainErrorCaptureForTests();
 	});
 
+	it("emits route and open_requests tags on handled main errors without changing fingerprint or message", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
+		const error = new TypeError("fetch failed", { cause: Object.assign(new Error("net::ERR_INSUFFICIENT_RESOURCES"), { code: "ERR_INSUFFICIENT_RESOURCES" }) });
+		transport.captureMain?.({ category: "ipc", reason: "handler", detail: "channel:cloudCp:request", error });
+		const baseline = beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+
+		transport.captureMain?.({ category: "ipc", reason: "handler", detail: "channel:cloudCp:request", error, route: "GET /api/cloud/v1/orgs/:id/sessions/:id", openRequests: 1350 });
+		const tagged = beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		expect(tagged?.tags).toMatchObject({ route: "GET /api/cloud/v1/orgs/:id/sessions/:id", open_requests: "1350" });
+		expect(tagged?.fingerprint).toEqual(baseline?.fingerprint);
+		expect(tagged?.message).toBe(baseline?.message);
+
+		transport.captureMain?.({ category: "ipc", reason: "handler", detail: "channel:cloudCp:request", error, route: "GET /api/cloud/v1/orgs/:id/teams/team-private", openRequests: -5 });
+		const dropped = beforeSend(sdk.captureEvent.mock.calls.at(-1)?.[0] as ErrorEvent);
+		expect(dropped?.tags?.route).toBeUndefined();
+		expect(dropped?.tags?.open_requests).toBeUndefined();
+	});
+
 	it("carries the renderer call site on API errors and onboarding failures without changing their titles or groups", async () => {
 		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
 		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent;

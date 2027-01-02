@@ -986,6 +986,7 @@ describe("registerRemotesIpc", () => {
 		registerRemotes(ipc.ipcMain, { file: await tempFile(), registry: new RemoteRegistry(async () => { throw new Error("unused"); }), requireAccount: signedIn, cloudRequest });
 		const synced = ipc.invoke("remotes:syncAccountHosts", TEST_ACCOUNT);
 		await vi.waitFor(() => expect(cloudRequest).toHaveBeenCalledOnce());
+		expect(cloudRequest.mock.calls[0][2]?.account).toBe(TEST_ACCOUNT);
 		expect(cloudRequest.mock.calls[0][2]?.signal).toBeInstanceOf(AbortSignal);
 		await expect(ipc.invoke("remotes:list")).resolves.toHaveLength(1);
 		answer({ status: 200, body: JSON.stringify({ hosts: [{ hostId: "h_cloud", label: "Cloud", url: "https://cloud.example", token: "a".repeat(64) }] }) });

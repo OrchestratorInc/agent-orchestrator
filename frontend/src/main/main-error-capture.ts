@@ -1,3 +1,4 @@
+import { isSafeMainErrorRoute } from "./cloud-cp-routes";
 import type { DaemonFailureCode, DaemonStatus } from "../shared/daemon-status";
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 
@@ -32,12 +33,15 @@ export type MainErrorCapture = {
 	// A short fixed detail such as "signal:SIGKILL" or "code:1". Exit codes allow
 	// ten digits for Windows NTSTATUS codes such as 3221225477 (0xC0000005).
 	detail?: string;
+	route?: string;
+	openRequests?: number;
 	callSite?: string;
 };
 
 const CATEGORIES = new Set<string>(MAIN_ERROR_CATEGORIES);
 const REASONS = new Set<string>(MAIN_ERROR_REASONS);
 const SAFE_DETAIL = /^(?:signal:SIG[A-Z0-9]{1,10}|code:-?\d{1,10}(?::[a-z_]{1,32})?|channel:[a-z][A-Za-z0-9:_-]{0,63}|kind:[a-z-]{1,24})$/;
+const MAX_OPEN_REQUESTS = 1_000_000;
 const PENDING_LIMIT = 20;
 
 type Sink = (capture: MainErrorCapture) => void;
@@ -59,6 +63,10 @@ export function isSafeMainErrorDetail(value: unknown): value is string {
 	return typeof value === "string" && SAFE_DETAIL.test(value);
 }
 
+export function isSafeOpenRequests(value: unknown): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_OPEN_REQUESTS;
+}
+
 export function sanitizeMainErrorCapture(capture: MainErrorCapture): MainErrorCapture | null {
 	if (!CATEGORIES.has(capture.category) || !REASONS.has(capture.reason)) return null;
 	return {
@@ -66,6 +74,8 @@ export function sanitizeMainErrorCapture(capture: MainErrorCapture): MainErrorCa
 		reason: capture.reason,
 		...(capture.error === undefined ? {} : { error: capture.error }),
 		...(isSafeMainErrorDetail(capture.detail) ? { detail: capture.detail } : {}),
+		...(isSafeMainErrorRoute(capture.route) ? { route: capture.route } : {}),
+		...(isSafeOpenRequests(capture.openRequests) ? { openRequests: capture.openRequests } : {}),
 		...(typeof capture.callSite === "string" ? { callSite: capture.callSite } : {}),
 	};
 }

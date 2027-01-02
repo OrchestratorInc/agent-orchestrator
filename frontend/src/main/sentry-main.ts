@@ -12,7 +12,8 @@ import { AoError, safeSentryCode, sentryErrorCode } from "../../../packages/shar
 import { sentryIdentityTitle, sentryMessageIdentity, sentryExceptionValue } from "../../../packages/shared/telemetry/sentry-message";
 import { loadOrCreateTelemetryInstallId } from "../shared/telemetry";
 import type { DesktopTelemetryTransport } from "./desktop-telemetry-controller";
-import { isSafeMainErrorDetail, MAIN_ERROR_CATEGORIES, MAIN_ERROR_REASONS, sanitizeMainErrorCapture, type MainErrorCapture } from "./main-error-capture";
+import { isSafeMainErrorRoute } from "./cloud-cp-routes";
+import { isSafeOpenRequests, isSafeMainErrorDetail, MAIN_ERROR_CATEGORIES, MAIN_ERROR_REASONS, sanitizeMainErrorCapture, type MainErrorCapture } from "./main-error-capture";
 import { onboardingFailureCause, onboardingInstallMethod, onboardingSentryTarget, parseOnboardingFailureCode } from "../shared/onboarding-failures";
 import { cloudPlan, isPaidCloudPlan, type CloudPlan } from "../shared/cloud-plan";
 
@@ -133,6 +134,7 @@ const MAIN_REASONS = new Set<string>(MAIN_ERROR_REASONS);
 const SAFE_OPERATION = /^[a-z][a-z0-9_-]{0,63}$/;
 // A normalized API route template ("GET /api/v1/sessions/:id"): the renderer swaps every identifier for a placeholder before it gets here.
 const SAFE_ROUTE = /^(?:GET|POST|PUT|PATCH|DELETE) \/[A-Za-z0-9_\-\/{}:.]{1,110}$/;
+const SAFE_OPEN_REQUESTS = /^\d{1,7}$/;
 const SAFE_HTTP_STATUS = /^[1-5]\d\d$/;
 // Flows a renderer event can be tagged with while they show.
 const SAFE_FLOWS = new Set(["onboarding"]);
@@ -361,6 +363,9 @@ function scrubMainHandledEvent(event: Sentry.ErrorEvent, installId: string, vers
 	const debugImages = values.some((value) => value.frames.length) ? safeDebugImages(event, false) : [];
 	const channel = category === "ipc" && isSafeMainErrorDetail(detail) && detail.startsWith("channel:") ? detail.slice(8) : undefined;
 	if (channel) identity.channel = channel;
+	const route = isSafeMainErrorRoute(event.tags?.["ao.route"]) ? event.tags["ao.route"] : undefined;
+	const rawOpenRequests = event.tags?.["ao.open_requests"];
+	const openRequests = typeof rawOpenRequests === "string" && SAFE_OPEN_REQUESTS.test(rawOpenRequests) && isSafeOpenRequests(Number(rawOpenRequests)) ? rawOpenRequests : undefined;
 	return {
 		type: undefined,
 		platform: "node",
@@ -369,7 +374,7 @@ function scrubMainHandledEvent(event: Sentry.ErrorEvent, installId: string, vers
 		level: event.level === "fatal" || event.level === "warning" ? event.level : "error",
 		message: sentryIdentityTitle(identity, title),
 		fingerprint: errorFingerprint(identity, ["electron", "handled", category, reason, "electron-main"]),
-		tags: { surface: "electron-main", kind: "handled", category, reason, ...(messageHash(identity) ? { message_hash: messageHash(identity) as string } : {}), ...(isSafeMainErrorDetail(detail) ? { detail } : {}), ...(identity.code ? { error_code: identity.code } : {}) },
+		tags: { surface: "electron-main", kind: "handled", category, reason, ...(messageHash(identity) ? { message_hash: messageHash(identity) as string } : {}), ...(isSafeMainErrorDetail(detail) ? { detail } : {}), ...(route ? { route } : {}), ...(openRequests !== undefined ? { open_requests: openRequests } : {}), ...(identity.code ? { error_code: identity.code } : {}) },
 		user: { id: installId },
 		release: version,
 		environment,
@@ -509,6 +514,8 @@ export async function initMainSentry(version: string, dataDir: string, cacheRoot
 					"ao.reason": safe.reason,
 					...(code ? { "ao.error_code": code } : {}),
 					...(safe.detail ? { "ao.detail": safe.detail } : {}),
+					...(safe.route ? { "ao.route": safe.route } : {}),
+					...(safe.openRequests !== undefined ? { "ao.open_requests": String(safe.openRequests) } : {}),
 				},
 			});
 		},

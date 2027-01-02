@@ -114,8 +114,6 @@ describe("cloudCpFetch", () => {
 		}
 	});
 
-	// The main process cannot be told to stop, but the caller stops waiting
-	// when its signal fires, as with fetch.
 	it("gives up when the caller's signal fires", async () => {
 		const w = window as unknown as { ao?: { cloudCp?: { request: () => Promise<never> } } };
 		const before = w.ao;
@@ -127,6 +125,52 @@ describe("cloudCpFetch", () => {
 			await expect(pending).rejects.toThrow("timed out");
 		} finally {
 			w.ao = before;
+		}
+	});
+
+	it.each(["during", "after"])("forwards cancellation %s bridge dispatch", async (timing) => {
+		const w = window as unknown as { ao?: { cloudCp?: { request: (init: { requestId?: string }) => Promise<never>; cancelRequest?: (requestId: string) => void } } };
+		const before = w.ao;
+		const controller = new AbortController();
+		const request = vi.fn((_init: { requestId?: string }) => {
+			if (timing === "during") controller.abort();
+			return new Promise<never>(() => undefined);
+		});
+		const cancelRequest = vi.fn();
+		w.ao = { ...before, cloudCp: { request, cancelRequest } };
+		try {
+			const pending = cloudCpFetch("https://cp.test/api/cloud/v1/me", { signal: controller.signal });
+			const requestId = request.mock.calls[0]?.[0]?.requestId;
+			expect(typeof requestId).toBe("string");
+			if (timing === "after") controller.abort();
+			await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+			expect(cancelRequest).toHaveBeenCalledOnce();
+			expect(cancelRequest).toHaveBeenCalledWith(requestId);
+		} finally {
+			w.ao = before;
+		}
+	});
+
+	it("tracks unsignalled reads for page teardown and preserves Request inputs", async () => {
+		const before = window.ao;
+		const request = vi.fn(async () => ({ status: 200, headers: {}, body: "{}" }));
+		const cancelRequest = vi.fn();
+		window.ao = { ...before!, cloudCp: { ...before!.cloudCp, request, cancelRequest } };
+		try {
+			const url = "https://cp.test/mount/api/cloud/v1/orgs/o/sessions";
+			await cloudCpFetch(url, { method: "HEAD" });
+			const controller = new AbortController();
+			await cloudCpFetch(new Request(url, { method: "POST", body: "once", headers: { "Idempotency-Key": "key" }, signal: controller.signal }));
+			controller.abort();
+			await cloudCpFetch(new Request(url, { signal: controller.signal }), { signal: null });
+			expect(request).toHaveBeenNthCalledWith(1, expect.objectContaining({ method: "HEAD", requestId: expect.any(String) }));
+			expect(request).toHaveBeenNthCalledWith(2, expect.objectContaining({
+				baseUrl: "https://cp.test/mount", path: "/api/cloud/v1/orgs/o/sessions", method: "POST", body: "once",
+				headers: expect.objectContaining({ "idempotency-key": "key" }), requestId: expect.any(String),
+			}));
+			expect(cancelRequest).not.toHaveBeenCalled();
+		} finally {
+			window.ao = before;
 		}
 	});
 

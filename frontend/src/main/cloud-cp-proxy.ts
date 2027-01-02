@@ -15,7 +15,8 @@
 import { app, ipcMain, net } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken, getCloudCredential } from "./cloud-auth";
-import { ExpectedIpcError } from "./main-error-capture";
+import { cloudCpRouteTemplate, isRepeatableCloudWrite } from "./cloud-cp-routes";
+import { captureMainError, ExpectedIpcError } from "./main-error-capture";
 import { withAppOrigin } from "./fetch-origin";
 import { chromiumFetchError, isUnreachableFetchError } from "./network-unreachable";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
@@ -29,6 +30,7 @@ import {
 } from "../shared/cloud-binary";
 
 export const CLOUD_CP_REQUEST_CHANNEL = "cloudCp:request";
+export const CLOUD_CP_CANCEL_REQUEST_CHANNEL = "cloudCp:cancelRequest";
 export const CLOUD_CP_REQUEST_BINARY_CHANNEL = "cloudCp:requestBinary";
 export const CLOUD_CP_CANCEL_BINARY_CHANNEL = "cloudCp:cancelBinary";
 export const CLOUD_CP_OPEN_STREAM_CHANNEL = "cloudCp:openStream";
@@ -70,6 +72,7 @@ export interface CloudCpProxyRequestInit {
 	method: string;
 	headers?: Record<string, string>;
 	body?: string;
+	requestId?: string;
 	/** As CloudCpProxyBinaryRequestInit.account: another account's sign-in answers 409, unsent. */
 	account?: string;
 }
@@ -129,7 +132,9 @@ export interface CloudCpStreamSender {
 
 export interface CloudCpProxy {
 	/** internal is for the main process only: renderer requests never carry it. */
-	request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse>;
+	request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }, sender?: CloudCpBinarySender): Promise<CloudCpProxyResponse>;
+	/** Abort one of a WebContents' text requests; another's is never touched. */
+	cancelRequest(sender: Pick<CloudCpBinarySender, "id">, requestId: unknown): void;
 	/** sender is the WebContents that asked: its requests end when it goes away. */
 	requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse>;
 	/** Abort one of a WebContents' binary requests; another's is never touched. */
@@ -149,14 +154,9 @@ export interface CloudCpProxyOptions {
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	/** Transport override for tests; defaults to the main-process global fetch. */
 	fetchImpl?: typeof fetch;
-	/** Transport for reads and REPEATABLE_WRITE, which may send one twice; defaults to fetchImpl. */
+	/** Transport for reads and deduplicated writes, which may send one twice; defaults to fetchImpl. */
 	repeatableFetchImpl?: typeof fetch;
 }
-
-// Writes the control plane answers with the first result when their
-// Idempotency-Key comes again: a message, a steer, a new session. A key alone
-// does not say so: a second "Run now" with the same one starts another run.
-const REPEATABLE_WRITE = /\/(?:messages|steer|sessions)$/;
 
 function invalid(detail: string): Error {
 	return new Error(`Invalid cloud control-plane request: ${detail}`);
@@ -192,9 +192,14 @@ export function parseCloudBaseUrl(baseUrl: unknown): URL {
 }
 
 function validateInit(init: unknown): CloudCpProxyRequestInit {
-	const { body, account } = (typeof init === "object" && init !== null ? init : {}) as Record<string, unknown>;
+	const { body, requestId, account } = (typeof init === "object" && init !== null ? init : {}) as Record<string, unknown>;
 	if (body !== undefined && typeof body !== "string") throw invalid("body must be a string when present.");
-	return { ...(validateRequestTarget(init) as CloudCpProxyRequestInit), account: validateAccount(account) };
+	if (requestId !== undefined && (typeof requestId !== "string" || !REQUEST_ID.test(requestId))) throw invalid("requestId must be a short token.");
+	return {
+		...(validateRequestTarget(init) as CloudCpProxyRequestInit),
+		requestId: requestId as string | undefined,
+		account: validateAccount(account),
+	};
 }
 
 function validateAccount(account: unknown): string | undefined {
@@ -344,6 +349,10 @@ function buildHeaders(requested: Record<string, string> | undefined, token: stri
 	return headers;
 }
 
+function accountChangedResponse(): CloudCpProxyResponse {
+	return { status: 409, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: CLOUD_CP_BINARY_ACCOUNT_CHANGED, code: CLOUD_CP_BINARY_ACCOUNT_CHANGED, message: ACCOUNT_CHANGED_MESSAGE }) };
+}
+
 function unauthorizedResponse(): CloudCpProxyResponse {
 	return {
 		status: 401,
@@ -392,6 +401,16 @@ export async function pinnedTargetUrl(
 	return resolveTargetUrl({ baseUrl: configured, path: init.path, method: init.method });
 }
 
+function waitForSetup<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return pending;
+	return new Promise<T>((resolve, reject) => {
+		const stop = () => reject(new ExpectedIpcError("fetch failed", { cause: signal.reason }));
+		pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+		if (signal.aborted) return stop();
+		signal.addEventListener("abort", stop, { once: true });
+	});
+}
+
 export function createCloudCpProxy(getDataDir: () => string, options: CloudCpProxyOptions): CloudCpProxy {
 	// Wrap the default so the global fetch is never invoked detached from its
 	// realm (Chromium/Node throw "Illegal invocation" for a bare reference).
@@ -407,12 +426,6 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			throw withAppOrigin(error);
 		}
 	};
-
-	// Work started for one account is never sent with another's token: the
-	// token and the account it belongs to are read together.
-	async function credentialFor(account: string | undefined): Promise<{ token: string | null; userId?: string } | null> {
-		return account === undefined ? { token: await getCloudAccessToken(getDataDir()) } : getCloudCredential(getDataDir());
-	}
 
 	const streams = new Map<string, ActiveStream>();
 	const streamIdsBySender = new Map<number, Set<string>>();
@@ -472,59 +485,74 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	async function request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse> {
-		const valid = validateInit(init);
-		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
-		const redact = internal?.hostTokens !== true && isAccountHostsUrl(url);
-		// A public route is read signed out too, and never carries the token.
-		const publicRead = isPublicRead(url, valid.method);
-		const credential = publicRead ? null : await credentialFor(valid.account);
-		const token = credential?.token;
-		// 401-shaped without touching the network, so the renderer client's
-		// standard auth-error path handles signed-out exactly like a server 401.
-		if (!publicRead && (token === null || token === undefined || token === "")) return unauthorizedResponse();
-		if (!publicRead && valid.account !== undefined && credential?.userId !== valid.account) {
-			return { status: 409, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: CLOUD_CP_BINARY_ACCOUNT_CHANGED, code: CLOUD_CP_BINARY_ACCOUNT_CHANGED, message: ACCOUNT_CHANGED_MESSAGE }) };
-		}
-		const method = valid.method.toUpperCase();
-		const requestHeaders = buildHeaders(valid.headers, token ?? undefined);
-		const repeatable = method === "GET" || method === "HEAD" ||
-			(method === "POST" && requestHeaders.has("Idempotency-Key") && REPEATABLE_WRITE.test(new URL(url).pathname));
-		const response = await doFetch(url, {
-			method,
-			headers: requestHeaders,
-			body: valid.body,
-			signal: internal?.signal,
-		}, repeatable ? options.repeatableFetchImpl : undefined);
-		const headers: Record<string, string> = {};
-		response.headers.forEach((value, key) => {
-			headers[key] = value;
-		});
-		let body: string;
-		try {
-			body = await response.text();
-		} catch (error) {
-			// An abort nobody here asked for is the transport's own time limit.
-			if ((error as Error).name === "AbortError" && !internal?.signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
-			throw withAppOrigin(chromiumFetchError(error));
-		}
-		return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
+	function isInsufficientResourcesError(error: unknown): boolean {
+		const normalized = chromiumFetchError(error);
+		return normalized instanceof TypeError &&
+			(normalized.cause as { code?: unknown } | undefined)?.code === "ERR_INSUFFICIENT_RESOURCES";
 	}
 
-	// In-flight binary requests by WebContents and request id, so a cancel
-	// or the WebContents going away (a reload included: preload cancels on
-	// pagehide) ends them instead of leaving an upload running unseen.
-	const binaryRequests = new Map<number, Map<string, AbortController>>();
+	let openRequests = 0;
+	let rendererFallbacks = 0;
+	let fallbackBodyBytes = 0;
+	const activeFallbacks = new Map<number | undefined, number>();
+	const waitingFallbacks = new Map<() => void, number | undefined>();
 
-	function trackBinaryRequest(sender: CloudCpBinarySender | undefined, requestId: string | undefined, controller: AbortController): () => void {
+	function hasFallbackSlot(senderId: number | undefined): boolean {
+		const active = activeFallbacks.get(senderId) ?? 0;
+		if (senderId === undefined) return active < MAIN_FALLBACK_SLOTS;
+		return rendererFallbacks < RENDERER_FALLBACK_SLOTS && active < FALLBACK_SLOTS_PER_WINDOW;
+	}
+
+	function releaseFallback(senderId: number | undefined): void {
+		const remaining = (activeFallbacks.get(senderId) ?? 1) - 1;
+		if (remaining > 0) activeFallbacks.set(senderId, remaining);
+		else activeFallbacks.delete(senderId);
+		if (senderId !== undefined) rendererFallbacks--;
+		for (const [start, owner] of waitingFallbacks) {
+			if (!hasFallbackSlot(owner)) continue;
+			start();
+			break;
+		}
+	}
+
+	async function acquireFallback(senderId: number | undefined, signal: AbortSignal): Promise<void> {
+		if (signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: signal.reason });
+		await new Promise<void>((resolve, reject) => {
+			const start = () => {
+				waitingFallbacks.delete(start);
+				signal.removeEventListener("abort", cancel);
+				activeFallbacks.set(senderId, (activeFallbacks.get(senderId) ?? 0) + 1);
+				if (senderId !== undefined) rendererFallbacks++;
+				resolve();
+			};
+			const cancel = () => {
+				waitingFallbacks.delete(start);
+				reject(new ExpectedIpcError("fetch failed", { cause: signal.reason }));
+			};
+			if (hasFallbackSlot(senderId)) return start();
+			if (waitingFallbacks.size >= MAX_WAITING_FALLBACKS ||
+				Array.from(waitingFallbacks.values()).filter((owner) => owner === senderId).length >= MAX_WAITING_PER_SENDER) {
+				reject(new ExpectedIpcError("fetch failed"));
+				return;
+			}
+			waitingFallbacks.set(start, senderId);
+			signal.addEventListener("abort", cancel, { once: true });
+		});
+	}
+
+	type RequestTable = Map<number, Map<string, AbortController>>;
+	const inFlightRequests: RequestTable = new Map();
+	const binaryRequests: RequestTable = new Map();
+
+	function trackRequest(table: RequestTable, sender: CloudCpBinarySender | undefined, requestId: string | undefined, controller: AbortController): () => void {
 		if (sender === undefined || requestId === undefined) return () => undefined;
-		let requests = binaryRequests.get(sender.id);
-		if (requests === undefined) {
-			requests = new Map();
-			binaryRequests.set(sender.id, requests);
+		const senderId = sender.id;
+		const requests = table.get(senderId) ?? new Map<string, AbortController>();
+		if (!table.has(senderId)) {
+			table.set(senderId, requests);
 			sender.once("destroyed", () => {
-				for (const pending of binaryRequests.get(sender.id)?.values() ?? []) pending.abort();
-				binaryRequests.delete(sender.id);
+				for (const pending of requests.values()) pending.abort();
+				table.delete(senderId);
 			});
 		}
 		requests.get(requestId)?.abort();
@@ -534,6 +562,111 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		};
 	}
 
+	function cancelRequest(sender: Pick<CloudCpBinarySender, "id">, requestId: unknown): void {
+		if (typeof requestId !== "string") return;
+		inFlightRequests.get(sender.id)?.get(requestId)?.abort();
+	}
+
+	async function request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }, sender?: CloudCpBinarySender): Promise<CloudCpProxyResponse> {
+		const valid = validateInit(init);
+		const cancelled = sender && valid.requestId ? new AbortController() : undefined;
+		const untrack = cancelled && trackRequest(inFlightRequests, sender, valid.requestId, cancelled);
+		const signal = internal?.signal && cancelled
+			? AbortSignal.any([internal.signal, cancelled.signal])
+			: cancelled?.signal ?? internal?.signal;
+		try {
+			return await sendRequest(valid, internal?.hostTokens === true, signal, sender?.id);
+		} catch (error) {
+			if (cancelled?.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+			throw error;
+		} finally {
+			untrack?.();
+		}
+	}
+
+	async function sendRequest(valid: CloudCpProxyRequestInit, hostTokens: boolean, signal?: AbortSignal, senderId?: number): Promise<CloudCpProxyResponse> {
+		const url = await waitForSetup(pinnedTargetUrl(valid, options.controlPlaneUrl), signal);
+		signal?.throwIfAborted();
+		const redact = !hostTokens && isAccountHostsUrl(url);
+		// A public route is read signed out too, and never carries the token.
+		const publicRead = isPublicRead(url, valid.method);
+		const credential = publicRead ? null : await waitForSetup(getCloudCredential(getDataDir()), signal);
+		signal?.throwIfAborted();
+		const token = credential?.token;
+		// 401-shaped without touching the network, so the renderer client's
+		// standard auth-error path handles signed-out exactly like a server 401.
+		if (!publicRead && (token === null || token === undefined || token === "")) return unauthorizedResponse();
+		if (!publicRead && valid.account !== undefined && credential?.userId !== valid.account) {
+			return accountChangedResponse();
+		}
+		const method = valid.method.toUpperCase();
+		const requestHeaders = buildHeaders(valid.headers, token ?? undefined);
+		const path = () => new URL(url).pathname.slice(new URL(valid.baseUrl).pathname.replace(/\/+$/, "").length);
+		const repeatable = method === "GET" || method === "HEAD" ||
+			(method === "POST" && !!requestHeaders.get("Idempotency-Key") && isRepeatableCloudWrite(path()));
+		const chromium = repeatable ? options.repeatableFetchImpl : undefined;
+		const timeout = chromium && AbortSignal.timeout(CHROMIUM_REQUEST_LIMIT_MS);
+		const reqInit: RequestInit = {
+			method, headers: requestHeaders, body: valid.body,
+			signal: timeout && signal ? AbortSignal.any([signal, timeout]) : timeout ?? signal,
+		};
+		let fallback = false;
+		let reservedBytes = 0;
+		openRequests++;
+		try {
+			let response: Response;
+			try {
+				response = await doFetch(url, reqInit, chromium);
+			} catch (error) {
+				if (!chromium || !reqInit.signal || reqInit.signal.aborted || !isInsufficientResourcesError(error)) throw error;
+				captureMainError({
+					category: "ipc",
+					reason: "handler",
+					detail: "channel:cloudCp:request",
+					error: chromiumFetchError(error),
+					route: cloudCpRouteTemplate(method, path()),
+					openRequests,
+				});
+				const bytes = Buffer.byteLength(valid.body ?? "");
+				if (bytes > MAX_FALLBACK_BODY_BYTES - fallbackBodyBytes) throw new ExpectedIpcError("fetch failed");
+				fallbackBodyBytes += bytes;
+				reservedBytes = bytes;
+				await acquireFallback(senderId, reqInit.signal);
+				fallback = true;
+				if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
+				await waitForSetup(pinnedTargetUrl(valid, options.controlPlaneUrl), reqInit.signal);
+				if (!publicRead && !reqInit.signal.aborted) {
+					const current = await waitForSetup(getCloudCredential(getDataDir()), reqInit.signal);
+					if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
+					if (!current?.token) return unauthorizedResponse();
+					if (current.userId !== credential?.userId) return accountChangedResponse();
+					requestHeaders.set("Authorization", `Bearer ${current.token}`);
+				}
+				if (reqInit.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: reqInit.signal.reason });
+				response = await doFetch(url, reqInit);
+			}
+			const headers: Record<string, string> = {};
+			response.headers.forEach((value, key) => {
+				headers[key] = value;
+			});
+			let body: string;
+			try {
+				body = await response.text();
+			} catch (error) {
+				// An abort nobody here asked for is the transport's own time limit.
+				if ((error as Error).name === "AbortError" && !signal?.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+				const normalized = chromiumFetchError(error);
+				if (isUnreachableFetchError(normalized)) throw new ExpectedIpcError((normalized as Error).message, { cause: normalized });
+				throw withAppOrigin(normalized);
+			}
+			return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
+		} finally {
+			fallbackBodyBytes -= reservedBytes;
+			if (fallback) releaseFallback(senderId);
+			openRequests--;
+		}
+	}
+
 	function cancelBinary(sender: Pick<CloudCpBinarySender, "id">, requestId: unknown): void {
 		if (typeof requestId !== "string") return;
 		binaryRequests.get(sender.id)?.get(requestId)?.abort();
@@ -541,28 +674,31 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 
 	async function requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse> {
 		const valid = validateBinaryInit(init);
-		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
-		if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
-		// Over the channel's limit is a refusal with a message the person can
-		// read, not a request.
-		if (valid.body !== undefined && valid.body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) {
-			return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
-				`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
-		}
-		const credential = await credentialFor(valid.account);
-		const token = credential?.token ?? null;
-		if (token === null || token === "") {
-			const unauthorized = unauthorizedResponse();
-			return { ...unauthorized, body: new TextEncoder().encode(unauthorized.body) };
-		}
-		if (valid.account !== undefined && credential?.userId !== valid.account) {
-			return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, ACCOUNT_CHANGED_MESSAGE);
-		}
 		const timeoutMs = Math.min(valid.timeoutMs ?? DEFAULT_CLOUD_CP_BINARY_TIMEOUT_MS, MAX_CLOUD_CP_BINARY_TIMEOUT_MS);
 		const cancelled = new AbortController();
-		const timeout = AbortSignal.timeout(timeoutMs);
-		const untrack = trackBinaryRequest(sender, valid.requestId, cancelled);
+		let timeout: AbortSignal | undefined;
+		const untrack = trackRequest(binaryRequests, sender, valid.requestId, cancelled);
 		try {
+			const url = await waitForSetup(pinnedTargetUrl(valid, options.controlPlaneUrl), cancelled.signal);
+			cancelled.signal.throwIfAborted();
+			if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
+			// Over the channel's limit is a refusal with a message the person can
+			// read, not a request.
+			if (valid.body !== undefined && valid.body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) {
+				return binaryError(413, CLOUD_CP_BINARY_TOO_LARGE,
+					`The file is larger than ${MAX_CLOUD_CP_BINARY_BYTES / MiB} MiB, the most the app sends to Orchestrator Cloud at once.`);
+			}
+			const credential = await waitForSetup(getCloudCredential(getDataDir()), cancelled.signal);
+			cancelled.signal.throwIfAborted();
+			const token = credential?.token ?? null;
+			if (token === null || token === "") {
+				const unauthorized = unauthorizedResponse();
+				return { ...unauthorized, body: new TextEncoder().encode(unauthorized.body) };
+			}
+			if (valid.account !== undefined && credential?.userId !== valid.account) {
+				return binaryError(409, CLOUD_CP_BINARY_ACCOUNT_CHANGED, ACCOUNT_CHANGED_MESSAGE);
+			}
+			timeout = AbortSignal.timeout(timeoutMs);
 			const response = await doFetch(url, {
 				method: valid.method.toUpperCase(),
 				headers: buildHeaders(valid.headers, token),
@@ -586,7 +722,8 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 			if (body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) return tooLarge();
 			return { status: response.status, headers, body };
 		} catch (error) {
-			if (timeout.aborted && !cancelled.signal.aborted) {
+			if (cancelled.signal.aborted) throw new ExpectedIpcError("fetch failed", { cause: error });
+			if (timeout?.aborted) {
 				return binaryError(504, CLOUD_CP_BINARY_TIMEOUT,
 					`Orchestrator Cloud did not answer within ${Math.round(timeoutMs / 1000)} seconds. Try again.`);
 			}
@@ -650,10 +787,16 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		teardown(streamId, stream);
 	}
 
-	return { request, requestBinary, cancelBinary, openStream, closeStream };
+	return { request, cancelRequest, requestBinary, cancelBinary, openStream, closeStream };
 }
 
 const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
+const MAIN_FALLBACK_SLOTS = 4;
+const RENDERER_FALLBACK_SLOTS = 28;
+const FALLBACK_SLOTS_PER_WINDOW = 16;
+const MAX_WAITING_FALLBACKS = 128;
+const MAX_WAITING_PER_SENDER = 64;
+const MAX_FALLBACK_BODY_BYTES = 32 * MiB;
 
 // Chromium keeps one HTTP/2 connection open for these; Node's fetch drops an idle
 // one after 4 s, so most requests paid for a new one. Chromium may resend a request
@@ -661,10 +804,8 @@ const CHROMIUM_REQUEST_LIMIT_MS = 300_000;
 // unrepeatable writes and streams stay on Node's fetch. Chromium sets no time
 // limit of its own; this is the one Node's fetch has.
 const chromiumFetch: typeof fetch = async (input, init) => {
-	const limit = AbortSignal.timeout(CHROMIUM_REQUEST_LIMIT_MS);
-	const signal = init?.signal ? AbortSignal.any([init.signal, limit]) : limit;
 	try {
-		return await net.fetch(String(input), { ...init, signal, cache: "no-store", credentials: "omit" });
+		return await net.fetch(String(input), { ...init, cache: "no-store", credentials: "omit" });
 	} catch (error) {
 		throw chromiumFetchError(error);
 	}
@@ -672,7 +813,10 @@ const chromiumFetch: typeof fetch = async (input, init) => {
 
 export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
 	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl, repeatableFetchImpl: chromiumFetch });
-	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (_event, init: unknown) => proxy.request(init));
+	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (event, init: unknown) => proxy.request(init, undefined, event.sender));
+	ipcMain.on(CLOUD_CP_CANCEL_REQUEST_CHANNEL, (event, requestId: unknown) => {
+		proxy.cancelRequest(event.sender, requestId);
+	});
 	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown) => proxy.requestBinary(init, event.sender));
 	ipcMain.on(CLOUD_CP_CANCEL_BINARY_CHANNEL, (event, requestId: unknown) => {
 		proxy.cancelBinary(event.sender, requestId);

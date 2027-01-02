@@ -1,3 +1,4 @@
+import type { AoBridge } from "../../../preload";
 import { useUiStore } from "../../stores/ui-store";
 import { createCloudCpClient, type CloudCpClient } from "./index";
 import { queryClient } from "../query-client";
@@ -9,50 +10,43 @@ import { openCloudUpgrade } from "../cloud-upgrade";
 import { subscribeSideChatEventsBridged } from "./stream-bridge";
 import { raceAbort } from "./transport";
 
-type CloudCpBridgeRequest = (init: {
-	baseUrl: string;
-	path: string;
-	method: string;
-	headers?: Record<string, string>;
-	body?: string;
-	account?: string;
-}) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
-
 const API_PREFIX = "/api/cloud/v1";
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 const MAIN_PROCESS_TOKEN = "delegated-to-main-process";
 
-function bridgeRequest(): CloudCpBridgeRequest | undefined {
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const w = window as any;
-	return (w.aoBridge?.cloudCp?.request ?? w.ao?.cloudCp?.request) as CloudCpBridgeRequest | undefined;
-}
-
 /** With `account`, the main process sends the request only while that account is signed in. */
 export const cloudCpFetch = async (input: RequestInfo | URL, init?: RequestInit, account?: string): Promise<Response> => {
-	const request = bridgeRequest();
-	if (request === undefined) return window.fetch(input, init);
+	const legacy = (window as Window & { aoBridge?: AoBridge }).aoBridge?.cloudCp;
+	const bridge: Partial<AoBridge["cloudCp"]> | undefined = legacy?.request ? legacy : window.ao?.cloudCp;
+	if (!bridge?.request) return window.fetch(input, init);
+	const { request, cancelRequest } = bridge;
 	const source = input instanceof Request ? input : undefined;
-	const signal = init?.signal ?? source?.signal;
+	const signal = init?.signal === undefined ? source?.signal : init.signal;
 	const url = new URL(source ? source.url : String(input));
 	const prefixIndex = url.pathname.indexOf(API_PREFIX);
 	const mount = prefixIndex > 0 ? url.pathname.slice(0, prefixIndex) : "";
 	const body = typeof init?.body === "string" ? init.body : source?.body ? await source.text() : undefined;
 	// An aborted caller sends nothing, as with fetch.
 	if (signal?.aborted) throw signal.reason;
-	const pending = request({
-		baseUrl: url.origin + mount,
-		path: url.pathname.slice(mount.length) + url.search,
-		method: init?.method ?? source?.method ?? "GET",
-		headers: Object.fromEntries(new Headers(init?.headers ?? source?.headers).entries()),
-		body,
-		...(account === undefined ? {} : { account }),
-	});
-	// The main process finishes the request regardless; the caller stops
-	// waiting when its signal fires, as with fetch.
-	const result = signal ? await raceAbort(pending, signal) : await pending;
-	const answer = NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
-	return new Response(answer, { status: result.status, headers: result.headers });
+	const requestId = cancelRequest ? crypto.randomUUID() : undefined;
+	const onAbort = requestId && cancelRequest ? () => cancelRequest(requestId) : undefined;
+	if (onAbort && signal) signal.addEventListener("abort", onAbort, { once: true });
+	try {
+		const pending = request({
+			baseUrl: url.origin + mount,
+			path: url.pathname.slice(mount.length) + url.search,
+			method: init?.method ?? source?.method ?? "GET",
+			headers: Object.fromEntries(new Headers(init?.headers ?? source?.headers).entries()),
+			body,
+			...(requestId === undefined ? {} : { requestId }),
+			...(account === undefined ? {} : { account }),
+		});
+		const result = signal ? await raceAbort(pending, signal) : await pending;
+		const answer = NULL_BODY_STATUSES.has(result.status) || result.body === "" ? null : result.body;
+		return new Response(answer, { status: result.status, headers: result.headers });
+	} finally {
+		if (onAbort && signal) signal.removeEventListener("abort", onAbort);
+	}
 };
 
 export function createRendererCloudCpClient(baseUrl: string, account?: string): CloudCpClient {
