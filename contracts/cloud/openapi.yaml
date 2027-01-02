@@ -14402,7 +14402,8 @@ components:
             also run when called (trigger call, callAutomation), service-keys when members make
             API keys (createServiceKey), session-sign-in when agentAccounts is
             true and an account may be session_sign_in, so Perplexity can be
-            offered, secrets when
+            offered (without it, connecting Perplexity or starting a session on
+            it is refused with 422 agent_not_offered), secrets when
             projects and people keep write-only secrets for Cloud sessions
             (listProjectSecrets, listMySecrets), session.commandRuns when a
             person can run a command the agent wrote on a session's computer
@@ -15578,7 +15579,7 @@ components:
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]
-          description: Native approval policy. OpenCode and Perplexity do not accept accept-edits. Empty uses the session execution policy.
+          description: Native approval policy. OpenCode does not accept accept-edits. Perplexity runs every command without asking, so it accepts only bypass-permissions or empty. Empty uses the session execution policy.
     ProjectRoleConfig:
       type: object
       additionalProperties: false
@@ -23037,6 +23038,9 @@ components:
             Approval mode the opening prompt's turn runs with in a session that
             starts in chat. Optional; empty lets the worker derive it from the
             session's mode, as for any turn sent without one.
+            Perplexity never asks: its sessions start only in trusted mode with
+            this empty or bypass-permissions, and are refused otherwise (422
+            unsupported_policy).
         provider:
           type: string
           description: >-
@@ -23210,6 +23214,9 @@ components:
             Approval mode the opening prompt's turn runs with in a session that
             starts in chat. Optional; empty lets the worker derive it from the
             session's mode, as for any turn sent without one.
+            Perplexity never asks: its sessions start only in trusted mode with
+            this empty or bypass-permissions, and are refused otherwise (422
+            unsupported_policy).
         provider:
           type: string
           description: >-
