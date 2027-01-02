@@ -79,7 +79,8 @@ type NewChatPageProps = { projectId: string; hostId?: string; report?: boolean; 
 /**
  * The new chat page on the computer its address names. One that names none goes
  * to the host chosen in Settings, before the page shows when that host is ready.
- * A chat already said to start here stays once something is typed.
+ * A chat already said to start here stays once something is typed. One that went
+ * there comes back when Settings no longer name that host.
  */
 export function NewChatPage({ projectId, hostId: namedHost, report, home = false }: NewChatPageProps) {
 	// Reads the saved draft while rendering.
@@ -91,15 +92,20 @@ export function NewChatPage({ projectId, hostId: namedHost, report, home = false
 	const sending = useUiStore((state) => state.newChatSending);
 	const [saidHere, setSaidHere] = useState<string>();
 	if ((machine?.problem === "offline" || machine?.problem === "noProject") && saidHere !== projectId) setSaidHere(projectId);
-	const target = !namedHost && !report && !sending && machine?.projectId !== undefined && newChatDraftCanMove(saidHere === projectId) ? machine : undefined;
-	const targetHost = target?.hostId;
-	const targetProject = target?.projectId;
+	const sentTo = useUiStore((state) => state.newChatSentTo);
+	const chosen = useDefaultHost();
+	const back = hostId !== undefined && sentTo?.hostId === hostId && sentTo.projectId === projectId && chosen !== hostId && !sending && newChatDraftCanMove(false, hostId);
+	const there = !namedHost && !report && !sending && machine?.projectId !== undefined && newChatDraftCanMove(saidHere === projectId) ? machine : undefined;
+	const moves = back || there !== undefined;
+	const targetHost = there?.hostId;
+	const targetProject = back ? sentTo.from : there?.projectId;
 	useEffect(() => {
-		if (!targetHost) return;
-		if (!moveNewChatDraft(undefined, targetHost)) useUiStore.getState().showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
+		if (!moves) return;
+		if (!moveNewChatDraft(hostId, targetHost)) useUiStore.getState().showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");
+		if (targetHost && targetProject) useUiStore.setState({ newChatSentTo: { hostId: targetHost, projectId: targetProject, from: projectId } });
 		void navigate({ to: home ? "/" : "/new", search: { project: targetProject, host: targetHost }, replace: true });
-	}, [home, navigate, t, targetHost, targetProject]);
-	if (target) return null;
+	}, [home, hostId, moves, navigate, projectId, t, targetHost, targetProject]);
+	if (moves) return null;
 	return <NewChat projectId={projectId} hostId={hostId} namedHost={namedHost} defaultMachine={report ? undefined : machine} report={report} home={home} />;
 }
 
@@ -191,6 +197,7 @@ function NewChat({ projectId, hostId, namedHost, defaultMachine, report, home = 
 			}
 			if (attachments.length > 0) showGlobalToast(t("newTask.attachmentsStay", { count: attachments.length }));
 		}
+		useUiStore.setState({ newChatSentTo: undefined });
 		const staysHere = choosesDefaultHost && (pickedHere || namedHost === LOCAL_HOST);
 		void navigate({ to: pagePath, search: { project: nextProject, host: nextHost ?? (staysHere ? LOCAL_HOST : undefined) }, replace: true });
 	};
@@ -957,12 +964,12 @@ function briefName(text: string): string {
 // Each host's open new chat composer, so a restore never replaces typing that was not saved.
 const openNewChatComposers = new Map<string, RefObject<ChatComposerHandle | null>>();
 
-/** Whether this computer's new chat holds nothing but text: files, and a send still unanswered, stay where they are. */
-function newChatDraftCanMove(keepTyped: boolean): boolean {
-	const scope = newChatDraftScope();
+/** Whether a computer's new chat holds nothing but text: files, and a send still unanswered, stay where they are. */
+function newChatDraftCanMove(keepTyped: boolean, hostId?: string): boolean {
+	const scope = newChatDraftScope(hostId);
 	const { attachments, delivery } = readChatSessionDraft(scope).composer;
 	if (delivery || attachments.length > 0 || hasFileAttachments(chatDraftScopeKey(scope))) return false;
-	return !keepTyped || openNewChatComposers.get("local")?.current?.isEmpty() !== false;
+	return !keepTyped || openNewChatComposers.get(hostId ?? "local")?.current?.isEmpty() !== false;
 }
 
 /** Moves the typed brief to another computer's draft, below any brief already waiting there. */

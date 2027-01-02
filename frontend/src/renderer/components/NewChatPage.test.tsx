@@ -975,10 +975,11 @@ describe("New chats on the host chosen in Settings", () => {
 	const REPO = "github.com/acme/app";
 	type Search = { project?: string; host?: string };
 	let testSuite = true;
+	let client: QueryClient;
 
 	/** The page at an address, following its own navigations as the /new route does. */
 	function openAt(start: Search) {
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		client.setQueryData(["settings"], { testSuite });
 		function Address() {
 			const [search, setSearch] = useState(start);
@@ -1014,7 +1015,7 @@ describe("New chats on the host chosen in Settings", () => {
 		host("connected");
 	});
 	afterEach(() => {
-		useUiStore.setState({ defaultHost: "local", developerMode: false });
+		useUiStore.setState({ defaultHost: "local", developerMode: false, newChatSentTo: undefined });
 		act(() => publishSavedRemoteHosts([]));
 		h.navigate.mockReset();
 	});
@@ -1057,6 +1058,34 @@ describe("New chats on the host chosen in Settings", () => {
 		expect([draftOn("box"), draftOn("local")]).toEqual(["Fix the build", ""]);
 		page.tray();
 		expect(screen.getByRole("button", { name: "Run on Build box" })).toBeInTheDocument();
+	});
+
+	it.each([
+		["Test suite is switched off", () => client.setQueryData(["settings"], { testSuite: false })],
+		["Developer mode is switched off", () => useUiStore.setState({ developerMode: false })],
+		["this computer is chosen again", () => useUiStore.setState({ defaultHost: "local" })],
+	])("comes back with the typed brief when %s", async (_, change) => {
+		writeChatComposerText(draftScope, "Fix the build");
+		openAt({ project: "proj-1" });
+		expect(h.workspace?.remoteHostId).toBe("box");
+		act(() => { change(); });
+		await waitFor(() => expect(h.navigate).toHaveBeenLastCalledWith({ to: "/new", search: { project: "proj-1", host: undefined }, replace: true }));
+		expect(h.workspace?.remoteHostId).toBeUndefined();
+		expect([draftOn("box"), draftOn("local")]).toEqual(["", "Fix the build"]);
+		expect(h.navigate).toHaveBeenCalledTimes(2);
+	});
+
+	it("stays on a host that the person opened, or with files on it, when Test suite is switched off", () => {
+		openAt({ project: "app-there", host: "box" });
+		act(() => useUiStore.setState({ developerMode: false }));
+		expect(h.workspace?.remoteHostId).toBe("box");
+		cleanup();
+
+		useUiStore.setState({ developerMode: true });
+		openAt({ project: "proj-1" });
+		writeChatAttachments({ sessionId: "new-chat:box", incarnation: "new-chat:box" }, [{ id: "a", path: ".ao/attachments/a.png", name: "a.png", mimeType: "image/png", bytes: 1 }]);
+		act(() => useUiStore.setState({ developerMode: false }));
+		expect(h.workspace?.remoteHostId).toBe("box");
 	});
 
 	it("keeps this computer once it is picked for the chat, whichever project the chat then moves to", async () => {

@@ -341,6 +341,8 @@ export type UiState = {
 	isCommandPaletteOpen: boolean;
 	/** The new chat page has sent its first message and is waiting to hand off to the session. */
 	newChatSending: boolean;
+	/** The new chat page that the choice under New agents start on moved to a host, and the project it came from. */
+	newChatSentTo?: { hostId: HostId; projectId: string; from: string };
 	startingStandaloneTitle?: string;
 	settingsModal: SettingsModal | null;
 	accountLogin: string | null;
