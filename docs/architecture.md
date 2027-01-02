@@ -547,6 +547,12 @@ that cutoff. Opening-turn IDs and timestamps travel with the side's recovery
 state; the shared chat timeline shows that opening question and its lattice
 loader while later questions remain in the queue dock.
 
+A session on another machine keeps its side chats in that machine's daemon and
+runs them there, in the session's own worktree. The desktop reaches them through
+the signed-in listener and never sees their launch state. A draft typed while
+that machine is away stays on this computer until the machine has it; a question
+is sent only after its receipt is saved there.
+
 The renderer loads each saved side draft before freezing a Send or copying a
 replacement. Typing alone does not mark that draft as loaded, and autosaves wait
 for the read so they cannot erase saved files or delivery receipts. Edits made

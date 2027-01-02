@@ -1617,10 +1617,25 @@ type SetSessionAutoInjectReviewResponse struct {
 	Session          SessionView      `json:"session"`
 }
 
-// SetSessionAutoInjectCIRequest updates automatic CI delivery for a session
+// SetSessionAutoInjectCIRequest updates automatic CI and merge-conflict delivery for a session
 // and every PR currently owned by it.
 type SetSessionAutoInjectCIRequest struct {
 	AutoInjectCI bool `json:"autoInjectCI"`
+}
+
+// SetSessionAutoFixRequest is the body of PATCH /api/v1/sessions/{sessionId}/auto-fix.
+// Only the switches it names change, and they are saved together.
+type SetSessionAutoFixRequest struct {
+	AutoInjectCI        *bool `json:"autoInjectCI,omitempty" nullable:"false"`
+	AutoInjectReview    *bool `json:"autoInjectReview,omitempty" nullable:"false"`
+	AutoInjectConflicts *bool `json:"autoInjectConflicts,omitempty" nullable:"false"`
+}
+
+// SetSessionAutoFixResponse is the session with its saved automatic fixing switches.
+type SetSessionAutoFixResponse struct {
+	OK        bool             `json:"ok"`
+	SessionID domain.SessionID `json:"sessionId"`
+	Session   SessionView      `json:"session"`
 }
 
 // SetSessionAutoInjectCIResponse confirms the persisted session policy.

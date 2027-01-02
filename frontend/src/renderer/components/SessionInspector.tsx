@@ -26,7 +26,7 @@ import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../.
 import { ReviewCommentsSection, type CloudReviewRead, type ReviewCommentActions } from "./review/ReviewComments";
 import { ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 import { artifactTitle, type ArtifactRow } from "../lib/artifacts";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
@@ -51,6 +51,8 @@ import {
 import {
 	Archive,
 	ArrowUpRight,
+	ChevronDown,
+	ChevronRight,
 	CircleStop,
 	GitPullRequest,
 	GitMerge,
@@ -76,7 +78,7 @@ import { supportsBackgroundTasks } from "./BackgroundTasks";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { inheritedReviewerConfig, projectConfigQueryOptions, resolveDefaultReviewerHarness, type ReviewerModelConfig } from "../lib/reviewer-defaults";
 import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
-import { cloudSessionsQueryKey, noteSessionStopRequested, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, noteSessionStopRequested, refreshCloudSessionLifecycle, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
 import { AgentAvatar } from "./AgentAvatar";
@@ -154,6 +156,7 @@ import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/sh
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
+import { Switch } from "./ui/switch";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -1903,114 +1906,132 @@ function LinkedPRCard({ external, pr }: { external: boolean; pr: SessionPRRefere
 	);
 }
 
-function AutoInjectCIPolicyControl({ session, hostId, compact = false }: { session: WorkspaceSession; hostId?: string; compact?: boolean }) {
+type AutoFixKey = "autoInjectCI" | "autoInjectReview" | "autoInjectConflicts";
+type AutoFixPatch = Partial<Record<AutoFixKey, boolean>>;
+
+/** One switch for every automatic PR fix, opening to a switch for each. */
+function AutoFixPRControl({ session, hostId }: { session: WorkspaceSession; hostId?: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient } = useCloudCp();
-	const [enabled, setEnabled] = useState(session.autoInjectCI ?? true);
-	useEffect(() => {
-		setEnabled(session.autoInjectCI ?? true);
-	}, [hostId, session.id, session.autoInjectCI]);
+	const uiKey = sessionUiKey(session.id, hostId);
+	const rowsId = useId();
+	const [open, setOpen] = useState(false);
+	const [draft, setDraft] = useState<AutoFixPatch>({});
+	const [error, setError] = useState<string>();
+	useEffect(() => setDraft((current) => ({ ...current, autoInjectCI: undefined })), [session.autoInjectCI]);
+	useEffect(() => setDraft((current) => ({ ...current, autoInjectReview: undefined })), [session.autoInjectReview]);
+	useEffect(() => setDraft((current) => ({ ...current, autoInjectConflicts: undefined })), [session.autoInjectConflicts]);
+	// An older daemon, and Cloud, have no switch for conflicts: they follow the CI one.
+	const ownConflicts = session.autoInjectConflicts !== undefined;
+	const mutationKey = ["session-auto-fix", uiKey];
 	const save = useMutation({
-		mutationFn: async (autoInjectCI: boolean) => {
+		mutationKey,
+		scope: { id: `session-auto-fix-${uiKey}` },
+		mutationFn: async (patch: AutoFixPatch) => {
 			if (usePreviewData) return;
 			if (session.cloud) {
-				await cloudClient.setSessionAutoInjectCI(session.cloud.orgId, session.id, autoInjectCI);
+				await cloudClient.updateSessionPreferences(session.cloud.orgId, session.id, patch);
 				return;
 			}
-			const { error, response } = await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/auto-inject-ci", {
-				params: { path: { sessionId: session.id } },
-				body: { autoInjectCI },
-			});
-			if (error) throw apiErrorException(error, t("inspector.ci.autoInjectError", { status: response.status }));
+			const client = clientForSessionHost(hostId);
+			const params = { path: { sessionId: session.id } };
+			const check = ({ error, response }: { error?: unknown; response: Response }) => {
+				if (error) throw apiErrorException(error, t("inspector.autoFix.error", { status: response.status }));
+			};
+			if (ownConflicts) {
+				check(await client.PATCH("/api/v1/sessions/{sessionId}/auto-fix", { params, body: patch }));
+				return;
+			}
+			const { autoInjectCI, autoInjectReview } = patch;
+			const saveCI = (next: boolean) => client.PATCH("/api/v1/sessions/{sessionId}/auto-inject-ci", { params, body: { autoInjectCI: next } });
+			if (autoInjectCI !== undefined) check(await saveCI(autoInjectCI));
+			if (autoInjectReview === undefined) return;
+			try {
+				check(await client.PATCH("/api/v1/sessions/{sessionId}/auto-inject-review", { params, body: { autoInjectReview } }));
+			} catch (cause) {
+				if (autoInjectCI !== undefined) await saveCI(session.autoInjectCI ?? true).catch(() => undefined);
+				throw cause;
+			}
 		},
-		onMutate: async (autoInjectCI) => {
-			await queryClient.cancelQueries({ queryKey: workspaceKey });
-			const previous = queryClient.getQueryData<WorkspaceSummary[]>(workspaceKey);
-			queryClient.setQueryData<WorkspaceSummary[]>(workspaceKey, (current) =>
-				updateSessionAutoInjectCI(current, session.id, autoInjectCI),
-			);
-			return { previous };
+		onMutate: (patch) => {
+			setError(undefined);
+			setDraft((current) => ({ ...current, ...patch }));
 		},
-		onError: (_error, _next, context) => {
-			setEnabled(session.autoInjectCI ?? true);
-			if (context?.previous) queryClient.setQueryData(workspaceKey, context.previous);
+		onError: (cause, patch) => {
+			setError(cause.message);
+			setDraft((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !(key in patch))));
 		},
 		onSettled: () => {
-			void queryClient.invalidateQueries({ queryKey: workspaceKey });
+			if (session.cloud) void refreshCloudSessionLifecycle(queryClient);
+			else void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 		},
 	});
-	const error = save.error instanceof Error ? save.error.message : null;
+	const saving = useMutationState({
+		filters: { mutationKey, status: "pending" },
+		select: (mutation) => mutation.state.variables as AutoFixPatch,
+	});
+	const rows = [
+		{
+			key: "autoInjectCI",
+			label: t("inspector.ci.autoInjectShort"),
+			ariaLabel: t("inspector.ci.autoInject"),
+			description: t(ownConflicts ? "inspector.ci.autoInjectDescription" : "inspector.ci.autoInjectWithConflictsDescription"),
+		},
+		{
+			key: "autoInjectReview",
+			label: t("inspector.review.autoInjectShort"),
+			ariaLabel: t("inspector.review.autoInject"),
+			description: t("inspector.review.autoInjectDescription"),
+		},
+		...(ownConflicts ? [{
+			key: "autoInjectConflicts",
+			label: t("inspector.conflicts.autoInjectShort"),
+			ariaLabel: t("inspector.conflicts.autoInject"),
+			description: t("inspector.conflicts.autoInjectDescription"),
+		} as const] : []),
+	] as const;
+	const isOn = (key: AutoFixKey) => draft[key] ?? session[key] ?? true;
+	const on = rows.filter((row) => isOn(row.key)).length;
+	const Chevron = open ? ChevronDown : ChevronRight;
 
 	return (
 		<>
-			<InspectorPolicyRow
-				checked={enabled}
-				description={t("inspector.ci.autoInjectDescription")}
-				disabled={save.isPending}
-				id={`auto-inject-ci-${sessionUiKey(session.id, hostId)}`}
-				label={t(compact ? "inspector.ci.autoInjectShort" : "inspector.ci.autoInject")}
-				onCheckedChange={(next) => {
-					setEnabled(next);
-					save.mutate(next);
-				}}
-				tooltipClassName="max-w-64"
-			/>
-			{error ? (
-				<p className="mt-1 text-xs leading-normal text-error" role="status">
-					{error}
-				</p>
+			<div className="flex min-h-8 items-center justify-between gap-3 py-1">
+				<Pressable
+					aria-controls={open ? rowsId : undefined}
+					aria-expanded={open}
+					className="group flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-sm text-settings-label focus-visible:ring-1 focus-visible:ring-ring"
+					onClick={() => setOpen((current) => !current)}
+				>
+					<span className="min-w-0">{t("inspector.autoFix.label")}</span>
+					<Chevron aria-hidden="true" className="size-icon-xs shrink-0 text-passive group-hover:text-foreground" />
+					{!open && on > 0 && on < rows.length ? (
+						<span className="shrink-0 text-xs text-passive">{t("inspector.autoFix.someOn", { on, total: rows.length })}</span>
+					) : null}
+				</Pressable>
+				<Switch
+					aria-label={t("inspector.autoFix.label")}
+					checked={on > 0}
+					disabled={saving.length > 0}
+					onCheckedChange={(next) => save.mutate(Object.fromEntries(rows.map((row) => [row.key, next])))}
+				/>
+			</div>
+			{open ? (
+				<div className="ps-3" id={rowsId}>
+					{rows.map(({ key, ...row }) => (
+						<InspectorPolicyRow
+							{...row}
+							checked={isOn(key)}
+							disabled={saving.some((patch) => key in patch)}
+							id={`${key}-${uiKey}`}
+							key={key}
+							onCheckedChange={(next) => save.mutate({ [key]: next })}
+							tooltipClassName="max-w-64"
+						/>
+					))}
+				</div>
 			) : null}
-		</>
-	);
-}
-
-function AutoInjectReviewPolicyControl({ session, hostId, compact = false }: { session: WorkspaceSession; hostId?: string; compact?: boolean }) {
-	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const workspaceKey = workspaceQueryKeyForHost(hostId);
-	const { client: cloudClient } = useCloudCp();
-	const [enabled, setEnabled] = useState(session.autoInjectReview ?? true);
-	useEffect(() => {
-		setEnabled(session.autoInjectReview ?? true);
-	}, [hostId, session.id, session.autoInjectReview]);
-	const save = useMutation({
-		mutationFn: async (autoInjectReview: boolean) => {
-			if (usePreviewData) return;
-			if (session.cloud) {
-				await cloudClient.setSessionAutoInjectReview(session.cloud.orgId, session.id, autoInjectReview);
-				return;
-			}
-			const { error } = await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/auto-inject-review", {
-				params: { path: { sessionId: session.id } },
-				body: { autoInjectReview },
-			});
-			if (error) throw apiErrorException(error, t("inspector.review.autoInjectError"));
-		},
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: workspaceKey });
-		},
-		onError: () => {
-			setEnabled(session.autoInjectReview ?? true);
-		},
-	});
-	const error = save.error instanceof Error ? save.error.message : null;
-
-	return (
-		<>
-			<InspectorPolicyRow
-				checked={enabled}
-				description={t("inspector.review.autoInjectDescription")}
-				disabled={save.isPending}
-				id={`auto-inject-review-${sessionUiKey(session.id, hostId)}`}
-				label={t(compact ? "inspector.review.autoInjectShort" : "inspector.review.autoInject")}
-				onCheckedChange={(next) => {
-					setEnabled(next);
-					save.mutate(next);
-				}}
-				tooltipClassName="max-w-60"
-			/>
 			{error ? (
 				<p className="mt-1 text-xs leading-normal text-error" role="status">
 					{error}
@@ -2046,19 +2067,6 @@ function PRSettingsHint({ session, hostId }: { session: WorkspaceSession; hostId
 	);
 }
 
-function updateSessionAutoInjectCI(
-	workspaces: WorkspaceSummary[] | undefined,
-	sessionId: string,
-	autoInjectCI: boolean,
-): WorkspaceSummary[] | undefined {
-	return workspaces?.map((workspace) => ({
-		...workspace,
-		sessions: workspace.sessions.map((candidate) =>
-			candidate.id === sessionId ? { ...candidate, autoInjectCI } : candidate,
-		),
-	}));
-}
-
 function canStopTurn(session: WorkspaceSession): boolean {
 	return !session.isTerminated && !session.cloud && session.mode !== "chat" && session.activity?.state === "active";
 }
@@ -2073,10 +2081,10 @@ export function QuickSessionControls({ session, hostId, frame }: { session: Work
 	const agentsQuery = useAgentReadinessQuery(stopEligible, hostId);
 	const stopTurn = stopEligible && agentsQuery.data?.agents.some((agent) => agent.id === session.provider && agent.canStopTurn) === true;
 	if (session.cloud?.shared === true || session.isTerminated === true || !(policies || scratchpad || stopTurn)) return null;
-	return <SessionControls compact frame={frame} hostId={hostId} policies={policies} scratchpad={scratchpad} session={session} stopTurn={stopTurn} />;
+	return <SessionControls frame={frame} hostId={hostId} policies={policies} scratchpad={scratchpad} session={session} stopTurn={stopTurn} />;
 }
 
-function SessionControls({ session, hostId, policies, scratchpad, stopTurn, compact = false, frame: Frame = Section }: { session: WorkspaceSession; hostId?: string; policies: boolean; scratchpad: boolean; stopTurn: boolean; compact?: boolean; frame?: SessionControlsFrame }) {
+function SessionControls({ session, hostId, policies, scratchpad, stopTurn, frame: Frame = Section }: { session: WorkspaceSession; hostId?: string; policies: boolean; scratchpad: boolean; stopTurn: boolean; frame?: SessionControlsFrame }) {
 	const { t } = useTranslation();
 	const workerLabels = useWorkerLabels();
 	const navigate = useNavigate();
@@ -2218,8 +2226,7 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn, comp
 	return (
 		<Frame title={t(workerLabels ? "worker.actions" : "inspector.sessionControls")}>
 			{interruptAction}
-			<AutoInjectCIPolicyControl compact={compact} hostId={hostId} session={session} />
-			<AutoInjectReviewPolicyControl compact={compact} hostId={hostId} session={session} />
+			<AutoFixPRControl hostId={hostId} key={sessionUiKey(session.id, hostId)} session={session} />
 			<PRSettingsHint hostId={hostId} session={session} />
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
 				terminateAction
