@@ -18,7 +18,7 @@ const FAILED_SYMBOL: PlatformSymbol = { ios: "exclamationmark.circle", android: 
 /**
  * WorkOS ended this phone's session. Its machines are still here, so nothing
  * else on the board would say so: Cloud workers just stop showing. One quiet
- * line under the title says it, with the way back at its end, and follows
+ * notice under the title says it, with the way back at its end, and follows
  * that sign-in through: still open in the browser, or not finished.
  *
  * Drawn the way each platform draws an inset notice: on iOS a grouped surface
@@ -61,7 +61,7 @@ type NoticeAction = { label: string; onPress(): void };
 export function AccountNotice({ icon, label, hint, tone = "default", action, secondary, busy = false }: {
 	icon: PlatformSymbol;
 	label: string;
-	/** Why, read by screen readers; the line itself stays one line. */
+	/** Why, read by screen readers. */
 	hint?: string;
 	tone?: "default" | "bad";
 	action?: NoticeAction;
@@ -73,11 +73,17 @@ export function AccountNotice({ icon, label, hint, tone = "default", action, sec
 	const glyph = tone === "bad" ? t.red : t.textSecondary;
 	return (
 		<View style={styles.notice} accessibilityRole="alert" accessibilityHint={hint}>
-			<AppSymbol name={icon} size={iconSize.md} color={glyph} />
-			<Text style={styles.label} numberOfLines={1}>{label}</Text>
-			{busy ? <Spinner size={iconSize.md} color={t.textSecondary} accessibilityLabel="Signing in" /> : null}
-			{secondary ? <NoticeButton {...secondary} muted /> : null}
-			{action ? <NoticeButton {...action} /> : null}
+			<View style={[styles.message, busy && styles.fill]}>
+				<AppSymbol name={icon} size={iconSize.md} color={glyph} />
+				<Text style={[styles.label, busy && styles.fill]}>{label}</Text>
+				{busy ? <Spinner size={iconSize.md} color={t.textSecondary} accessibilityLabel="Signing in" /> : null}
+			</View>
+			{secondary || action ? (
+				<View style={styles.actions}>
+					{secondary ? <NoticeButton {...secondary} muted /> : null}
+					{action ? <NoticeButton {...action} /> : null}
+				</View>
+			) : null}
 		</View>
 	);
 }
@@ -101,11 +107,13 @@ function NoticeButton({ label, onPress, muted = false }: NoticeAction & { muted?
 
 const makeStyles = (t: Theme) => {
 	const ios = Platform.OS === "ios";
+	const gap = ios ? space.sm : space.md;
 	return StyleSheet.create({
 		notice: {
 			flexDirection: "row",
+			flexWrap: "wrap",
 			alignItems: "center",
-			gap: ios ? space.sm : space.md,
+			columnGap: gap,
 			marginHorizontal: space.lg,
 			marginBottom: space.md,
 			paddingLeft: ios ? space.md : space.lg,
@@ -117,9 +125,24 @@ const makeStyles = (t: Theme) => {
 			// from the page in dark and light (Material's tonal container on Android).
 			backgroundColor: t.bgElevated,
 		},
+		fill: { flexGrow: 1 },
+		message: {
+			flexDirection: "row",
+			alignItems: "center",
+			gap,
+			maxWidth: "100%",
+			paddingVertical: space.sm,
+		},
+		actions: {
+			flexDirection: "row",
+			flexWrap: "wrap",
+			justifyContent: "flex-end",
+			columnGap: gap,
+			marginLeft: "auto",
+			maxWidth: "100%",
+		},
 		label: {
-			flex: 1,
-			minWidth: 0,
+			flexShrink: 1,
 			color: t.textPrimary,
 			fontFamily: ios ? font.regular : font.medium,
 			fontSize: ios ? type.callout.fontSize : type.subheadline.fontSize,

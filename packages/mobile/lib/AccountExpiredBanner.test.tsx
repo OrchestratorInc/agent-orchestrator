@@ -47,11 +47,11 @@ it.each([["signed-in"], ["signed-out"], ["loading"], ["refreshing"]])("says noth
 	expect(render().findAll((node) => node.props.accessibilityRole === "alert")).toEqual([]);
 });
 
-// One quiet line: what happened, and the way back at its end.
-it("says the phone is signed out, with Sign in at the end of the line", () => {
+it("keeps the signed-out message readable beside or above Sign in", () => {
 	fixtures.state = { kind: "expired", account: PERSON };
 	const root = render();
 	expect(texts(root)).toEqual(["Signed out of Orchestrator", "Sign in"]);
+	expect(root.findByProps({ children: "Signed out of Orchestrator" }).props.numberOfLines).toBeUndefined();
 	act(() => button(root, "Sign in").props.onPress());
 	expect(fixtures.signIn).toHaveBeenCalledOnce();
 	expect(fixtures.tap).toHaveBeenCalledOnce();
@@ -61,7 +61,7 @@ it("shows the sign-in under way instead of its action", () => {
 	fixtures.state = { kind: "signing-in", account: PERSON };
 	const root = render();
 	expect(texts(root)).toEqual(["Signed out of Orchestrator"]);
-	expect(root.findAll((node) => (node.type as unknown) === "Spinner")).toHaveLength(1);
+	expect(root.find((node) => (node.type as unknown) === "Spinner").props.accessibilityLabel).toBe("Signing in");
 });
 
 it("does not appear for a first sign-in", () => {
@@ -79,12 +79,13 @@ it.each([["ios"], ["android"]])("presses the way %s does", (os) => {
 	expect(pressed).toContainEqual(os === "ios" ? { opacity: 0.35 } : { opacity: 0.7 });
 });
 
-// Back in the app with the sign-in still open in the browser: the same line,
-// with Continue (the same sign-in) and Cancel.
-it("follows a sign-in left in the browser: continue it, or cancel", () => {
+it.each([["ios"], ["android"]])("allows the browser instruction and actions to wrap on %s", (os) => {
+	fixtures.os = os;
 	fixtures.state = { kind: "signing-in", account: PERSON, waitingForBrowser: true };
 	const root = render();
 	expect(texts(root)).toEqual(["Finish signing in", "Cancel", "Continue"]);
+	expect(root.findByProps({ children: "Finish signing in" }).props.numberOfLines).toBeUndefined();
+	expect(root.findByProps({ accessibilityRole: "alert" }).props.style.flexWrap).toBe("wrap");
 	act(() => button(root, "Continue").props.onPress());
 	expect(fixtures.signIn).toHaveBeenCalledWith({ resume: true });
 	act(() => button(root, "Cancel").props.onPress());
