@@ -42,7 +42,7 @@ func turnEnd(event string, failedTurn bool) (ends, failed bool) {
 	switch {
 	case failedTurn || event == "stop-failure" || event == "chat.turn.failed":
 		return true, true
-	case event == "stop" || event == "post-agent" || event == "terminal-idle" || event == "chat.turn.completed":
+	case event == "stop" || event == "continuation-stop" || event == "post-agent" || event == "terminal-idle" || event == "chat.turn.completed":
 		return true, false
 	}
 	return false, false
