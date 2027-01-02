@@ -6247,6 +6247,75 @@ describe("agent browser runtime", () => {
 			expect(order).toEqual(["throttle:false", "show:true"]);
 		});
 
+		it("uncovers AO's empty page while the agent page in front is blank, and covers it once that page is a real one", async () => {
+			const { emit, invoke, agent, viewId, views } = await openAgent();
+			const covers = (view = views[1]) => view.setVisible.mock.calls.at(-1)?.[0];
+			const page = (url: string, title: string) => {
+				agent.emitConsoleMessage(0, report({ url, title, tabs: [{ id: "R1", title, url }] }));
+				return settle();
+			};
+			emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			await page("about:blank", "about:blank");
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await vi.waitFor(() => expect(covers()).toBe(false));
+			await page("https://example.com/", "Example");
+			expect(covers()).toBe(true);
+			// A viewer that has just connected lists no pages yet.
+			agent.emitConsoleMessage(0, report({ url: "", title: "", tabs: [] }));
+			await settle();
+			expect(covers()).toBe(true);
+			await page("about:blank", "");
+			await vi.waitFor(() => expect(covers()).toBe(false));
+			// A file the agent opened has no address to show, but is a page.
+			await page("file:///work/index.html", "index.html");
+			expect(covers()).toBe(true);
+
+			await page("about:blank", "about:blank");
+			await invoke("browser:selectTab", { viewId, tabId: "t1" });
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await vi.waitFor(() => expect(covers()).toBe(false));
+			// Another tab's viewer can be the first to list the new page.
+			const listed = (url: string, title: string) => ({ tabs: [{ id: "R1", title, url }, both[1]] });
+			agent.emitConsoleMessage(0, report({ url: "about:blank", title: "", ...listed("about:blank", "") }));
+			await settle();
+			await invoke("browser:selectTab", { viewId, tabId: "a2" });
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await vi.waitFor(() => expect(covers()).toBe(false));
+			views[2].webContents.emitConsoleMessage(0, report({ tabId: "R2", url: both[1].url, ...listed("https://example.com/", "Example") }));
+			agent.emitConsoleMessage(0, report({ url: "https://example.com/", title: "Example", ...listed("https://example.com/", "Example") }));
+			await settle();
+			expect(covers()).toBe(true);
+		});
+
+		it("keeps a page that an agent page opened blank on screen until it goes to an address, unlike the person's own new tab", async () => {
+			const { emit, invoke, agent, viewId, views } = await openAgent();
+			running(agent);
+			const covers = (view: number) => views[view].setVisible.mock.calls.at(-1)?.[0];
+			const opener = { id: "R1", title: "Shop", url: "https://shop.example/" };
+			const list = (...pages: { id: string; title: string; url: string }[]) => {
+				agent.emitConsoleMessage(0, report({ url: opener.url, title: opener.title, tabs: [opener, ...pages] }));
+				return settle();
+			};
+			const blank = (id: string) => ({ id, title: "about:blank", url: "about:blank" });
+			emit("browser:setBounds", { viewId, revision: 1, rect: { x: 0, y: 0, width: 800, height: 600 }, visible: true });
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await list(blank("R2"));
+			await invoke("browser:selectTab", { viewId, tabId: "a2" });
+			await vi.waitFor(() => expect(covers(2)).toBe(true));
+			await list({ id: "R2", title: "Receipt", url: "https://shop.example/receipt" });
+			await list(blank("R2"));
+			await invoke("browser:selectTab", { viewId, tabId: "a1" });
+			await invoke("browser:selectTab", { viewId, tabId: "a2" });
+			await vi.waitFor(() => expect(covers(2)).toBe(false));
+
+			const opening = invoke("browser:openTab", { viewId, url: viewer, show: true });
+			await vi.waitFor(() => expect(agent.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining("newtab")));
+			await list(blank("R2"), blank("R3"));
+			await opening;
+			await vi.waitFor(() => expect(views[3].webContents.getURL()).toContain("tab=R3"));
+			await vi.waitFor(() => expect(covers(3)).toBe(false));
+		});
+
 		it("streams the agent tab in front only while its panel is on screen", async () => {
 			const { emit, invoke, agent, viewId } = await openAgent();
 			const shows = () => agent.executeJavaScript.mock.calls.map((call: unknown[]) => String(call[0])).filter((script) => script.includes("__rbHost.show("));
