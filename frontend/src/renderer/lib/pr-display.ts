@@ -1404,7 +1404,7 @@ export function prQuickStatus(
 	}
 	if (pr.review === "changes_requested") return { label: appI18n.t("pr.review.changesRequested"), className: "text-warning", dotClassName: "bg-warning" };
 	if (ci === "pending") {
-		if (total === 0 || failed > 0) return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
+		if (total === 0 || failed > 0 || checksCi === "passing") return { label: appI18n.t("pr.card.checksPending"), className: "text-muted-foreground" };
 		return { label: appI18n.t("pr.card.checksPassedCount", { passed, total }), className: "text-muted-foreground", checks: { state: "running", count: passed, total, breakdown: prChecksBreakdown(listed) } };
 	}
 	if (pr.mergeability === "mergeable") return { label: appI18n.t("pr.card.readyToMerge"), className: "text-success", dotClassName: "bg-success" };
