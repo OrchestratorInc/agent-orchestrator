@@ -242,3 +242,35 @@ func TestSessionAnswerFindsASubagentsQuestion(t *testing.T) {
 		t.Fatalf("answered %q, err = %v; want it sent to the subagent", answered, err)
 	}
 }
+
+func TestSessionAnswerSendsPicksAndOwnWords(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	cfg := setConfigEnv(t)
+	own := `,"question_0_custom":{"type":"string"}`
+	var posted string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/inputs/q/resolve") {
+			body, _ := io.ReadAll(r.Body)
+			posted = strings.TrimSpace(string(body))
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_, _ = io.WriteString(w, `{"activities":[{"activityKind":"user_input","status":"pending","requestId":"q","detail":{"schema":{"properties":{"question_0":{"type":"array","items":{"anyOf":[{"const":"Lint"},{"const":"Tests"}]}}`+own+`}}}}]}`)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	for answer, want := range map[string]string{
+		"Lint, Tests, also types,and docs": `{"action":"accept","content":{"question_0":["Lint","Tests"],"question_0_custom":"also types,and docs"}}`,
+		"Lint,Tests,":                      `{"action":"accept","content":{"question_0":["Lint","Tests"]}}`,
+		"also types, and docs":             `{"action":"accept","content":{"question_0_custom":"also types, and docs"}}`,
+	} {
+		if _, _, err := executeCLI(t, deps, "session", "answer", "mer-1", answer); err != nil || posted != want {
+			t.Errorf("answer %q posted %s, err = %v; want %s", answer, posted, err, want)
+		}
+	}
+	own, posted = "", ""
+	if _, _, err := executeCLI(t, deps, "session", "answer", "mer-1", "Lint,also types"); ExitCode(err) != 2 || posted != "" {
+		t.Fatalf("own words a question does not take: posted %q, err = %v; want a usage error", posted, err)
+	}
+}
