@@ -120,7 +120,7 @@ func TestAutoSpawnResumesWhenProjectAgentSettingsChange(t *testing.T) {
 func openBreakerAttempt(t *testing.T, svc *Service, cfg ports.SpawnConfig) *autoSpawnAttempt {
 	t.Helper()
 	var attempt *autoSpawnAttempt
-	_, _, _, err := svc.spawnUnlessAutoPaused(t.Context(), cfg, func(ctx context.Context) (domain.Session, int, int, error) {
+	_, _, _, err := svc.spawnUnlessAutoPaused(t.Context(), cfg, func(ctx context.Context, _ ports.SpawnConfig) (domain.Session, int, int, error) {
 		attempt = autoSpawnAttemptFrom(ctx)
 		return domain.Session{SessionRecord: domain.SessionRecord{ProvisionState: domain.SessionProvisionProvisioning}}, 0, 0, nil
 	})
@@ -350,6 +350,7 @@ func TestAutoSpawnPauseShowsOnlyReadableMessages(t *testing.T) {
 		{fmt.Errorf("spawn: %w: fatal: /Users/someone/repo is locked", sessionmanager.ErrWorkspaceCreate), "The agent could not be started (WORKSPACE_CREATE_FAILED)."},
 		{context.DeadlineExceeded, "Session spawn timed out before the agent could start."},
 		{fmt.Errorf("chat controller: persistent ACP host: %w", ports.ErrAgentAuthRequired), "The agent is installed but the project credential was rejected."},
+		{fmt.Errorf("chat controller: %w: pi-acp is not installed", ports.ErrChatDriverUnavailable), "The agent's chat connector is not available: pi-acp is not installed."},
 	} {
 		svc, st, fc, _ := newBreakerService(t)
 		fc.spawnErr = tc.failure
@@ -428,7 +429,7 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Go(func() {
-			if _, pause := svc.autoSpawns.begin(autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}, autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}), true, now); pause == nil {
+			if _, pause := svc.autoSpawns.begin(autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker, mode: domain.DefaultSessionMode}, autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}), true, now); pause == nil {
 				admitted.Add(1)
 			}
 		})
@@ -438,7 +439,7 @@ func TestAutoSpawnCooldownAdmitsOnlyOneProbeAndRepauses(t *testing.T) {
 		t.Fatalf("concurrent probes = %d, want 1", admitted.Load())
 	}
 	// A slow probe remains the only probe even beyond another cooldown.
-	key := autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker}
+	key := autoSpawnKey{project: "mer", model: "old-model", kind: domain.KindWorker, mode: domain.DefaultSessionMode}
 	settings := autoSpawnSettings(domain.ProjectRecord{Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}})
 	if _, pause := svc.autoSpawns.begin(key, settings, true, now.Add(time.Hour)); pause == nil {
 		t.Fatal("an in-flight probe admitted another automatic start")
@@ -676,5 +677,232 @@ func TestOnlyAgentWorkerSpawnsJoinTheAgentPause(t *testing.T) {
 		if agentSpawn(cfg) {
 			t.Fatalf("%s spawn joined the agent pause", name)
 		}
+	}
+}
+
+type hostFailure struct{ err error }
+
+func (e hostFailure) Error() string        { return e.err.Error() }
+func (e hostFailure) Unwrap() error        { return e.err }
+func (e hostFailure) FailureCause() string { return "host_failed" }
+
+func TestAgentSpawnChatDriverPauseKeepsTerminalAndHostFailuresOut(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	chatStart, tuiStart := agentStart, agentStart
+	chatStart.RequestedMode, tuiStart.RequestedMode = domain.SessionModeChat, domain.SessionModeTUI
+	fc.spawnErr = fmt.Errorf("chat controller: %w", hostFailure{fmt.Errorf("%w: chat host workdir missing", ports.ErrChatDriverUnavailable)})
+	for i := 0; i < autoSpawnFailureLimit+1; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), chatStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatalf("attempt %d was paused for this session's own chat host failure", i+1)
+		}
+	}
+	fc.spawnErr = fmt.Errorf("chat controller: %w: pi-acp is not installed", ports.ErrChatDriverUnavailable)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), chatStart); spawnCode(err) != "CHAT_DRIVER_UNAVAILABLE" {
+			t.Fatalf("connector attempt %d = %v, want CHAT_DRIVER_UNAVAILABLE", i+1, err)
+		}
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), chatStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("Chat spawn after three connector failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), tuiStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+		t.Fatal("Chat connector failures paused a Terminal spawn")
+	}
+}
+
+type chatDefaultCommander struct {
+	*fakeCommander
+	v2 bool
+}
+
+func (c chatDefaultCommander) ChatOnlyOrchestrator(_ context.Context, kind domain.SessionKind) bool {
+	return c.v2 && kind == domain.KindOrchestrator
+}
+
+func (chatDefaultCommander) ResolveSessionMode(_ context.Context, _ domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
+	if requested.Valid() {
+		return requested
+	}
+	return domain.SessionModeChat
+}
+
+func TestChatPauseLetsDefaultChatStartsFallBackToTerminal(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc}, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	explicitChat, defaultStart := agentStart, agentStart
+	explicitChat.RequestedMode = domain.SessionModeChat
+	fc.spawnErr = fmt.Errorf("chat controller: %w: pi-acp is not installed", ports.ErrChatDriverUnavailable)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), explicitChat)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), defaultStart); err != nil {
+		t.Fatalf("default-mode start under a Chat pause = %v, want it admitted to fall back to Terminal", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), explicitChat); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("explicit Chat start after the fallback = %v, want still paused", err)
+	}
+	// Admitted past the Chat pause, a default-mode start still counts.
+	fc.spawnErr = fmt.Errorf("spawn: %w", ports.ErrAgentBinaryNotFound)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		if _, _, _, err := svc.Spawn(t.Context(), defaultStart); spawnCode(err) == "AUTO_SPAWN_PAUSED" {
+			t.Fatalf("default-mode attempt %d was paused before its own limit", i+1)
+		}
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), defaultStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("default-mode start after three missing-agent failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+}
+
+func TestDefaultChatFallbackCountsAndRecoversAsTerminal(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+	fc := &fakeCommander{spawnHook: func(ctx context.Context) {
+		sessionmanager.NoteSpawnLaunch(ctx, domain.SessionModeTUI, false)
+	}}
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc}, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	terminal := manualStart
+	terminal.RequestedMode = domain.SessionModeTUI
+	fc.spawnErr = fmt.Errorf("spawn: %w", ports.ErrAgentBinaryNotFound)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), intakeStart)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("intake after three Terminal fallback failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), terminal); err != nil {
+		t.Fatalf("manual Terminal start = %v", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil {
+		t.Fatalf("intake after a manual Terminal success = %v, want the fallback's pause ended", err)
+	}
+}
+
+func TestKnownFallbackLaunchesTerminalUntilChatIsRetried(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+	launched := domain.SessionModeTUI
+	fc := &fakeCommander{}
+	fc.spawnHook = func(ctx context.Context) { sessionmanager.NoteSpawnLaunch(ctx, launched, false) }
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc}, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil || fc.spawnedCfg.RequestedMode != "" {
+		t.Fatalf("first default start = %v with mode %q, want it left to the manager", err, fc.spawnedCfg.RequestedMode)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil || fc.spawnedCfg.RequestedMode != domain.SessionModeTUI {
+		t.Fatalf("start after a fallback = %v with mode %q, want it launched in Terminal", err, fc.spawnedCfg.RequestedMode)
+	}
+	now = now.Add(autoSpawnCooldown)
+	launched = domain.SessionModeChat
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil || fc.spawnedCfg.RequestedMode != "" {
+		t.Fatalf("start after the cooldown = %v with mode %q, want Chat tried again", err, fc.spawnedCfg.RequestedMode)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intakeStart); err != nil || fc.spawnedCfg.RequestedMode != "" {
+		t.Fatalf("start after a Chat launch = %v with mode %q, want it left to the manager", err, fc.spawnedCfg.RequestedMode)
+	}
+}
+
+func TestStaleFallbackOutcomeKeepsANewerTerminalPause(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+	fc := &fakeCommander{}
+	svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc}, Store: st})
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	svc.clock = stepClock(&now)
+	old := openBreakerAttempt(t, svc, intakeStart)
+	ctx, trace := sessionmanager.WithSpawnTrace(t.Context())
+	sessionmanager.NoteSpawnLaunch(ctx, domain.SessionModeTUI, false)
+	old.trace = trace
+
+	project := st.projects["mer"]
+	project.Config.Orchestrator.Harness = domain.HarnessCodex
+	st.projects["mer"] = project
+	terminal := intakeStart
+	terminal.RequestedMode = domain.SessionModeTUI
+	fc.spawnErr = fmt.Errorf("spawn: %w", ports.ErrAgentBinaryNotFound)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), terminal)
+	}
+	svc.settleAutoSpawn(old, true, nil)
+	if _, _, _, err := svc.Spawn(t.Context(), terminal); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("Terminal start after a stale fallback success = %v, want the newer pause kept", err)
+	}
+}
+
+func TestFallbackAdmissionKeepsATerminalPauseOfOtherSettings(t *testing.T) {
+	now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+	for _, automatic := range []bool{true, false} {
+		var b autoSpawnBreaker
+		chat := autoSpawnKey{project: "mer", harness: domain.HarnessCodex, kind: domain.KindWorker, mode: domain.SessionModeChat}
+		terminal := chat
+		terminal.mode = domain.SessionModeTUI
+		stale, _ := b.begin(chat, "old", automatic, now)
+		for i := 0; i < autoSpawnFailureLimit; i++ {
+			newer, _ := b.begin(terminal, "new", true, now)
+			now = now.Add(autoSpawnFailureSpacing)
+			b.finish(newer, "AGENT_BINARY_NOT_FOUND", "", now)
+		}
+		stale.implicit = true
+		b.pinFallback(stale)
+		b.relaunch(stale, domain.SessionModeTUI, now)
+		b.finish(stale, "", "", now)
+		if _, pause := b.begin(terminal, "new", true, now); pause == nil {
+			t.Fatalf("automatic=%v: a start admitted under old settings ended the newer Terminal pause", automatic)
+		}
+		if b.fallsBack(chat, "new", now) {
+			t.Fatalf("automatic=%v: a fallback under old settings still skips Chat", automatic)
+		}
+	}
+}
+
+func TestChatPauseKeepsV2OrchestratorsInChat(t *testing.T) {
+	for _, v2 := range []bool{false, true} {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Model: "old-model"}}}
+		fc := &fakeCommander{}
+		svc := NewWithDeps(Deps{Manager: chatDefaultCommander{fakeCommander: fc, v2: v2}, Store: st})
+		now := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
+		svc.clock = stepClock(&now)
+		explicitChat, defaultStart := agentStart, agentStart
+		explicitChat.Kind, defaultStart.Kind = domain.KindOrchestrator, domain.KindOrchestrator
+		explicitChat.RequestedMode = domain.SessionModeChat
+		fc.spawnErr = fmt.Errorf("chat controller: %w: pi-acp is not installed", ports.ErrChatDriverUnavailable)
+		for i := 0; i < autoSpawnFailureLimit; i++ {
+			_, _, _, _ = svc.Spawn(t.Context(), explicitChat)
+		}
+		fc.spawnErr = nil
+		_, _, _, err := svc.Spawn(t.Context(), defaultStart)
+		if paused := spawnCode(err) == "AUTO_SPAWN_PAUSED"; paused != v2 {
+			t.Fatalf("v2=%v default-mode orchestrator start under a Chat pause = %v, want paused only for V2", v2, err)
+		}
+	}
+}
+
+func TestChatOnlyHarnessPauseEndsOnAManualChatSuccess(t *testing.T) {
+	svc, _, fc, _ := newBreakerService(t)
+	intake, manual := intakeStart, manualStart
+	intake.Harness, manual.Harness = domain.HarnessDockerAgent, domain.HarnessDockerAgent
+	manual.RequestedMode = domain.SessionModeChat
+	fc.spawnErr = fmt.Errorf("spawn: %w", sessionmanager.ErrUnsupportedModel)
+	for i := 0; i < autoSpawnFailureLimit; i++ {
+		_, _, _, _ = svc.Spawn(t.Context(), intake)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intake); spawnCode(err) != "AUTO_SPAWN_PAUSED" {
+		t.Fatalf("intake after three failures = %v, want AUTO_SPAWN_PAUSED", err)
+	}
+	fc.spawnErr = nil
+	if _, _, _, err := svc.Spawn(t.Context(), manual); err != nil {
+		t.Fatalf("manual Chat start = %v", err)
+	}
+	if _, _, _, err := svc.Spawn(t.Context(), intake); err != nil {
+		t.Fatalf("intake after a manual Chat success = %v, want the pause ended", err)
 	}
 }

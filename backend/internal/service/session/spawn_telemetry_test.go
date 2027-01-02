@@ -150,6 +150,28 @@ func TestLaunchPropsOmitModeBeforeSelection(t *testing.T) {
 	}
 }
 
+func TestSpawnFailedReportsAResolvedEmptyHarness(t *testing.T) {
+	for _, resolved := range []bool{false, true} {
+		st := newFakeStore()
+		st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}}}
+		sink := &fakeTelemetrySink{}
+		fc := &fakeCommander{spawnErr: fmt.Errorf("spawn: %w", sessionmanager.ErrUnknownHarness), spawnHook: func(ctx context.Context) {
+			if resolved {
+				sessionmanager.NoteSpawnHarness(ctx, "")
+			}
+		}}
+		svc := NewWithDeps(Deps{Manager: fc, Store: st, Telemetry: sink})
+		_, _, _, _ = svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
+		want := "codex"
+		if resolved {
+			want = ""
+		}
+		if len(sink.events) != 1 || sink.events[0].Payload["harness"] != want {
+			t.Fatalf("resolved=%v: events = %#v, want spawn_failed with harness %q", resolved, sink.events, want)
+		}
+	}
+}
+
 func TestModelRefusalTheCLICallerTypedIsNotADaemonFault(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

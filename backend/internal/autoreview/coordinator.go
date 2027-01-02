@@ -4,8 +4,10 @@ package autoreview
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +25,11 @@ const (
 	DefaultSweepInterval = time.Minute
 	// autoReviewFailedRetryLimit bounds retries for the same current PR head.
 	autoReviewFailedRetryLimit = domain.AutoReviewFailedRetryLimit
+	// triggerFailureLimit is how many sweeps in a row may fail to start a
+	// review for the same PR heads and reviewer before automatic review pauses.
+	triggerFailureLimit = 3
+	// triggerPauseCooldown admits one probe for a paused session.
+	triggerPauseCooldown = 30 * time.Minute
 )
 
 // Store provides the durable session, project, PR, and review facts used by
@@ -75,6 +82,19 @@ type Coordinator struct {
 	mu         sync.RWMutex
 	generation uint64
 	decisions  map[domain.SessionID]recordedDecision
+	failures   map[domain.SessionID]*triggerStreak
+	// resets counts ResetTriggerFailures per session, so a start already in
+	// flight when automatic review was turned off cannot count afterwards.
+	resets map[domain.SessionID]uint64
+}
+
+// triggerStreak counts consecutive failed starts for one set of PR heads and
+// reviewer settings.
+type triggerStreak struct {
+	key      string
+	count    int
+	reason   string
+	pausedAt time.Time
 }
 
 // Config customizes coordinator timing and logging.
@@ -91,6 +111,7 @@ func New(store Store, reviews Trigger, cfg Config) *Coordinator {
 		store: store, reviews: reviews, clock: cfg.Clock,
 		idleThreshold: cfg.IdleThreshold, sweepInterval: cfg.SweepInterval,
 		logger: cfg.Logger, decisions: make(map[domain.SessionID]recordedDecision),
+		failures: make(map[domain.SessionID]*triggerStreak),
 	}
 	if c.clock == nil {
 		c.clock = time.Now
@@ -115,6 +136,7 @@ type policyEvaluation struct {
 	reasonCode        string
 	fingerprint       string
 	nonRunFingerprint string
+	triggerKey        string
 }
 
 func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (policyEvaluation, error) {
@@ -191,12 +213,24 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 		reasonCode:        reason,
 		fingerprint:       fp,
 		nonRunFingerprint: nonRun,
+		triggerKey:        triggerStreakKey(session, harness, config, prs),
 	}, nil
+}
+
+// triggerStreakKey leaves out activity: a worker that goes busy and idle again
+// must not earn a fresh set of retries for the same heads. The store lists the
+// last updated PR first, so the PRs are sorted for the same reason.
+func triggerStreakKey(session domain.SessionRecord, harness domain.ReviewerHarness, config domain.ProjectConfig, prs []domain.PullRequest) string {
+	session.Activity.State, session.Activity.LastActivityAt = "", time.Time{}
+	prs = slices.Clone(prs)
+	slices.SortFunc(prs, func(a, b domain.PullRequest) int { return strings.Compare(a.URL, b.URL) })
+	return nonRunPolicyFingerprint(session, harness, config, prs)
 }
 
 // EvaluateSession evaluates one worker against the current project, activity,
 // PR, and review-run facts.
 func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) (Result, error) {
+	resetGen := c.resetGeneration(id)
 	eval, err := c.evaluatePolicy(ctx, id)
 	if err != nil {
 		c.recordDecision(id, eval.fingerprint, Decision{
@@ -216,18 +250,18 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		})
 		return Result{Reason: eval.reasonCode}, nil
 	}
+	if c.publishPausedTrigger(id, eval.triggerKey, eval.fingerprint) {
+		return Result{Reason: "trigger_paused"}, nil
+	}
 	result, err := c.reviews.TriggerAuto(ctx, id, eval.harness)
 	if err != nil {
 		fp := eval.fingerprint
 		if postEval, postErr := c.evaluatePolicy(ctx, id); postErr == nil && postEval.fingerprint != "" && postEval.nonRunFingerprint == eval.nonRunFingerprint {
 			fp = postEval.fingerprint
 		}
-		c.recordDecision(id, fp, Decision{
-			Code:        "trigger_failed",
-			Reason:      "Automatic review failed to start: " + sanitizeTriggerError(err),
-			IsError:     true,
-			EvaluatedAt: c.clock(),
-		})
+		if paused := c.recordTriggerFailure(id, eval.triggerKey, fp, sanitizeTriggerError(err), resetGen); paused != nil {
+			c.logger.Warn("auto-review: paused after repeated failed starts", "session_id", id, "failures", paused.count, "err", err)
+		}
 		return Result{}, errors.Errorf("trigger auto review for %s: %w", id, err)
 	}
 	if result.SkipReason != "" {
@@ -238,6 +272,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		})
 		return Result{Reason: result.SkipReason}, nil
 	}
+	c.clearTriggerFailures(id)
 	if !result.Created {
 		reason := triggerResultReason(eval.prs, result, eval.harness)
 		c.recordDecision(id, eval.fingerprint, Decision{
@@ -290,12 +325,21 @@ func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (
 			continue
 		}
 
-		if hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
+		if hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" ||
+			rec.decision.Code == "trigger_paused" && c.pausedTriggerLocked(id, eval.triggerKey) != nil ||
+			(eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered") {
 			c.mu.Unlock()
 			return rec.decision, true, nil
 		}
 		code := eval.reasonCode
 		if eval.eligible {
+			if paused := c.pausedTriggerLocked(id, eval.triggerKey); paused != nil {
+				d := pausedDecision(paused, c.clock())
+				c.generation++
+				c.decisions[id] = recordedDecision{decision: d, fingerprint: eval.fingerprint, generation: c.generation}
+				c.mu.Unlock()
+				return d, true, nil
+			}
 			code = "eligible_pending_sweep"
 		}
 		if hasRec && rec.fingerprint == eval.fingerprint && rec.decision.Code == code && !rec.decision.EvaluatedAt.IsZero() {
@@ -320,6 +364,7 @@ func (c *Coordinator) deleteDecision(id domain.SessionID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.decisions, id)
+	delete(c.failures, id)
 }
 
 func (c *Coordinator) pruneDecisions(live map[domain.SessionID]struct{}) {
@@ -330,6 +375,123 @@ func (c *Coordinator) pruneDecisions(live map[domain.SessionID]struct{}) {
 			delete(c.decisions, id)
 		}
 	}
+	for id := range c.failures {
+		if _, ok := live[id]; !ok {
+			delete(c.failures, id)
+		}
+	}
+	for id := range c.resets {
+		if _, ok := live[id]; !ok {
+			delete(c.resets, id)
+		}
+	}
+}
+
+// publishPausedTrigger records the pause in force for id and key and reports
+// it, or reports false when a start may be attempted. The lookup and the
+// decision share one lock, so a reset cannot be undone by a stale pause.
+func (c *Coordinator) publishPausedTrigger(id domain.SessionID, key, fp string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	paused := c.pausedTriggerLocked(id, key)
+	if paused == nil {
+		return false
+	}
+	if c.decisions == nil {
+		c.decisions = make(map[domain.SessionID]recordedDecision)
+	}
+	c.generation++
+	c.decisions[id] = recordedDecision{decision: pausedDecision(paused, c.clock()), fingerprint: fp, generation: c.generation}
+	return true
+}
+
+// pausedTriggerLocked returns the pause in force for id and key, or nil when a
+// start may be attempted. After the cooldown it admits one probe.
+func (c *Coordinator) pausedTriggerLocked(id domain.SessionID, key string) *triggerStreak {
+	streak := c.failures[id]
+	if streak == nil || streak.key != key || streak.pausedAt.IsZero() {
+		return nil
+	}
+	if c.clock().Sub(streak.pausedAt) >= triggerPauseCooldown {
+		return nil
+	}
+	copied := *streak
+	return &copied
+}
+
+// recordTriggerFailure counts a failed start and publishes its decision in one
+// step, and returns the pause it caused, or nil while retries remain. A failed
+// probe pauses again at once. A failure from a start that was in flight when
+// the streak was reset is dropped, so it cannot restore a cleared decision.
+func (c *Coordinator) recordTriggerFailure(id domain.SessionID, key, fp, reason string, resetGen uint64) *triggerStreak {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.resets[id] != resetGen {
+		return nil
+	}
+	if c.failures == nil {
+		c.failures = make(map[domain.SessionID]*triggerStreak)
+	}
+	if c.decisions == nil {
+		c.decisions = make(map[domain.SessionID]recordedDecision)
+	}
+	streak := c.failures[id]
+	if streak == nil || streak.key != key {
+		streak = &triggerStreak{key: key}
+		c.failures[id] = streak
+	}
+	streak.count++
+	streak.reason = reason
+	now := c.clock()
+	decision := Decision{Code: "trigger_failed", Reason: "Automatic review failed to start: " + reason, IsError: true, EvaluatedAt: now}
+	var paused *triggerStreak
+	if streak.count >= triggerFailureLimit {
+		streak.pausedAt = now
+		copied := *streak
+		paused = &copied
+		decision = pausedDecision(paused, now)
+	}
+	c.generation++
+	c.decisions[id] = recordedDecision{decision: decision, fingerprint: fp, generation: c.generation}
+	return paused
+}
+
+// ResetTriggerFailures ends a session's failed-start streak and its paused
+// decision. The daemon calls it when automatic review is turned off.
+func (c *Coordinator) ResetTriggerFailures(id domain.SessionID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.decisions, id)
+	delete(c.failures, id)
+	if c.resets == nil {
+		c.resets = make(map[domain.SessionID]uint64)
+	}
+	c.resets[id]++
+}
+
+func (c *Coordinator) resetGeneration(id domain.SessionID) uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.resets[id]
+}
+
+func (c *Coordinator) clearTriggerFailures(id domain.SessionID) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.failures, id)
+}
+
+func pausedDecision(streak *triggerStreak, now time.Time) Decision {
+	return Decision{
+		Code:        "trigger_paused",
+		Reason:      fmt.Sprintf("Automatic review paused after %d failed starts: %s. Start a review manually, push a new commit, or turn automatic review off and on to retry sooner.", streak.count, strings.TrimSuffix(streak.reason, ".")),
+		IsError:     true,
+		EvaluatedAt: now,
+	}
+}
+
+func triggerFailureCode(code string) bool {
+	return code == "trigger_failed" || code == "trigger_paused"
 }
 
 func (c *Coordinator) recordSkipUnlessTriggerFailed(id domain.SessionID, fp string, d Decision) {
@@ -338,7 +500,7 @@ func (c *Coordinator) recordSkipUnlessTriggerFailed(id domain.SessionID, fp stri
 	if c.decisions == nil {
 		c.decisions = make(map[domain.SessionID]recordedDecision)
 	}
-	if rec, ok := c.decisions[id]; ok && rec.fingerprint == fp && rec.decision.Code == "trigger_failed" {
+	if rec, ok := c.decisions[id]; ok && rec.fingerprint == fp && triggerFailureCode(rec.decision.Code) {
 		return
 	}
 	c.generation++
@@ -485,6 +647,9 @@ func (c *Coordinator) Sweep(ctx context.Context) error {
 				c.deleteDecision(session.ID)
 				continue
 			}
+			if reason == "disabled" {
+				c.clearTriggerFailures(session.ID)
+			}
 			if session.Kind == domain.KindWorker {
 				live[session.ID] = struct{}{}
 				c.recordDecision(session.ID, nonRunPolicyFingerprint(session, "", domain.ProjectConfig{}, nil), Decision{
@@ -535,6 +700,8 @@ func nonRunPolicyFingerprint(session domain.SessionRecord, harness domain.Review
 	b.WriteString(session.ReviewerConfig.Mode)
 	b.WriteByte(':')
 	b.WriteString(session.ReviewerConfig.Effort)
+	b.WriteByte(':')
+	b.WriteString(string(session.ReviewerConfig.Permissions))
 	for _, r := range config.Reviewers {
 		b.WriteByte('|')
 		b.WriteString(string(r.Harness))
@@ -544,6 +711,17 @@ func nonRunPolicyFingerprint(session domain.SessionRecord, harness domain.Review
 		b.WriteString(r.AgentConfig.Mode)
 		b.WriteByte(':')
 		b.WriteString(r.AgentConfig.Effort)
+		b.WriteByte(':')
+		b.WriteString(string(r.AgentConfig.Permissions))
+	}
+	if len(config.Reviewers) == 0 {
+		inheritedHarness, inherited := config.DefaultWorkerReviewer()
+		b.WriteString("|inherited:")
+		b.WriteString(string(inheritedHarness))
+		b.WriteByte(':')
+		b.WriteString(inherited.Model)
+		b.WriteByte(':')
+		b.WriteString(inherited.Effort)
 	}
 	b.WriteByte('|')
 	if session.AutoReviewEnabled {
@@ -590,7 +768,7 @@ func policyFingerprint(nonRun string, runs []domain.ReviewRun) string {
 }
 
 func isDecisionError(code string) bool {
-	return code == "missing_reviewer_harness" || code == "trigger_failed" || code == "error"
+	return code == "missing_reviewer_harness" || triggerFailureCode(code) || code == "error"
 }
 
 func humanDecisionReason(code string) string {
@@ -635,6 +813,8 @@ func humanDecisionReason(code string) string {
 		return "Waiting for next auto-review check"
 	case "triggered":
 		return "Automatic review triggered"
+	case "trigger_paused":
+		return "Automatic review paused after repeated failed starts"
 	case "planner_ineligible", "planner_up_to_date":
 		return "No eligible pull request changes to review"
 	default:

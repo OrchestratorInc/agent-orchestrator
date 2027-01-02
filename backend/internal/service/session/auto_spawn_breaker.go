@@ -65,6 +65,7 @@ type autoSpawnKey struct {
 	harness       domain.AgentHarness
 	model, effort string
 	kind          domain.SessionKind
+	mode          domain.SessionMode
 	// agent separates agent spawns from intake and schedules: those pause on
 	// any repeated failure, which must not stop an agent's other work.
 	agent bool
@@ -95,6 +96,16 @@ type autoSpawnStreak struct {
 type autoSpawnBreaker struct {
 	mu      sync.Mutex
 	streaks map[autoSpawnKey]*autoSpawnStreak
+	// fallbacks holds when each Chat key's last default-mode start fell back
+	// to Terminal. For a cooldown after that, such starts launch in Terminal
+	// and are admitted as that launch; after it, or once the project's agent
+	// settings change, Chat is tried again.
+	fallbacks map[autoSpawnKey]autoSpawnFallback
+}
+
+type autoSpawnFallback struct {
+	at       time.Time
+	settings string
 }
 
 // current returns key's streak, dropping it when the project's agent settings
@@ -118,6 +129,16 @@ type autoSpawnAttempt struct {
 	// configuration under its admitted settings. Its success ends only those,
 	// and only if they were not replaced since.
 	clears map[autoSpawnKey]*autoSpawnStreak
+	// settings and trace let settlement move the outcome to the mode the
+	// manager actually launched, when a default Chat start fell back.
+	settings string
+	trace    *sessionmanager.SpawnTrace
+	implicit bool // runs in Chat only because Chat is the default
+	// fallback and fallbackClears are the Terminal launch's streak and, for a
+	// manual attempt, its clears, pinned at admission so a fallback outcome
+	// settles against that generation only.
+	fallback       *autoSpawnStreak
+	fallbackClears map[autoSpawnKey]*autoSpawnStreak
 }
 type autoSpawnAttemptKey struct{}
 
@@ -134,17 +155,8 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 		b.streaks = map[autoSpawnKey]*autoSpawnStreak{}
 	}
 	if !automatic {
-		attempt := &autoSpawnAttempt{key: key, clears: map[autoSpawnKey]*autoSpawnStreak{}}
-		for other := range b.streaks {
-			// Match first: current drops streaks whose settings differ, which
-			// must never touch another project's or configuration's pause.
-			if !other.sameLaunch(key) {
-				continue
-			}
-			if streak := b.current(other, settings); streak != nil {
-				attempt.clears[other] = streak
-			}
-		}
+		attempt := &autoSpawnAttempt{key: key, settings: settings}
+		b.collectClears(attempt)
 		return attempt, nil
 	}
 	streak := b.current(key, settings)
@@ -159,7 +171,71 @@ func (b *autoSpawnBreaker) begin(key autoSpawnKey, settings string, automatic bo
 		}
 		streak.probing, streak.pausedAt = true, now
 	}
-	return &autoSpawnAttempt{key: key, state: streak, automatic: true}, nil
+	return &autoSpawnAttempt{key: key, state: streak, automatic: true, settings: settings}, nil
+}
+
+func (b *autoSpawnBreaker) collectClears(attempt *autoSpawnAttempt) {
+	attempt.clears = map[autoSpawnKey]*autoSpawnStreak{}
+	for other, streak := range b.streaks {
+		if other.sameLaunch(attempt.key) && streak.settings == attempt.settings {
+			attempt.clears[other] = streak
+		}
+	}
+}
+
+// pinFallback records, at admission, the Terminal launch a default Chat
+// start becomes if the manager falls back. It never replaces a streak of other
+// settings, which may be newer than this attempt's; the outcome is then ignored.
+func (b *autoSpawnBreaker) pinFallback(attempt *autoSpawnAttempt) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	terminal := *attempt
+	terminal.key.mode = domain.SessionModeTUI
+	if !attempt.automatic {
+		b.collectClears(&terminal)
+		attempt.fallbackClears = terminal.clears
+		return
+	}
+	streak := b.streaks[terminal.key]
+	if streak == nil {
+		streak = &autoSpawnStreak{settings: attempt.settings}
+		b.streaks[terminal.key] = streak
+	} else if streak.settings != attempt.settings {
+		streak = &autoSpawnStreak{settings: attempt.settings}
+	}
+	attempt.fallback = streak
+}
+
+// relaunch moves an unsettled default Chat attempt that fell back to Terminal
+// onto the Terminal launch pinned at admission, so it counts as, and
+// recovers, that launch. It is not refused: the start already ran.
+func (b *autoSpawnBreaker) relaunch(attempt *autoSpawnAttempt, mode domain.SessionMode, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if attempt.settled || !attempt.implicit || mode != domain.SessionModeTUI || attempt.key.mode == mode {
+		return
+	}
+	if attempt.state != nil && attempt.state.probing && b.streaks[attempt.key] == attempt.state {
+		// The probe never reached its own mode, so the pause starts a new cooldown.
+		attempt.state.probing = false
+	}
+	if b.fallbacks == nil {
+		b.fallbacks = map[autoSpawnKey]autoSpawnFallback{}
+	}
+	b.fallbacks[attempt.key] = autoSpawnFallback{at: now, settings: attempt.settings}
+	attempt.key.mode = mode
+	attempt.state, attempt.clears = attempt.fallback, attempt.fallbackClears
+}
+
+func (b *autoSpawnBreaker) fallsBack(key autoSpawnKey, settings string, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	fallback, ok := b.fallbacks[key]
+	if ok && !now.Before(fallback.at.Add(autoSpawnCooldown)) {
+		delete(b.fallbacks, key)
+		return false
+	}
+	return ok && fallback.settings == settings
 }
 
 // finish ignores duplicate outcomes and outcomes from a replaced generation.
@@ -182,6 +258,11 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 			for key, streak := range attempt.clears {
 				if b.streaks[key] == streak {
 					delete(b.streaks, key)
+				}
+			}
+			for key := range b.fallbacks {
+				if key.sameLaunch(attempt.key) {
+					delete(b.fallbacks, key)
 				}
 			}
 		}
@@ -268,7 +349,7 @@ func (s *Service) AutoSpawnPauses(ctx context.Context, project domain.ProjectRec
 
 // spawnUnlessAutoPaused runs spawn, refusing an automatic start whose project
 // launch configuration is paused, and keeps the breaker's counts.
-func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConfig, spawn func(context.Context) (domain.Session, int, int, error)) (domain.Session, int, int, error) {
+func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConfig, spawn func(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)) (domain.Session, int, int, error) {
 	var attempt *autoSpawnAttempt
 	if cfg.ProjectID != "" && s.store != nil {
 		project, ok, err := s.store.GetProject(ctx, string(cfg.ProjectID))
@@ -278,9 +359,22 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			launch.Harness = harness
 			tuning := sessionmanager.EffectiveSpawnAgentConfig(launch, project.Config)
 			byAgent := agentSpawn(cfg)
-			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, agent: byAgent}
+			requested := requestedSpawnMode(cfg.RequestedMode, harness)
+			key := autoSpawnKey{project: cfg.ProjectID, automation: cfg.AutomationID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, mode: s.autoSpawnMode(ctx, cfg.Kind, requested), agent: byAgent}
+			implicit := s.implicitChat(ctx, cfg.Kind, requested, key.mode)
+			// A default-mode start whose Chat is known to fall back launches in
+			// Terminal, so admission and launch use one mode.
+			terminal := implicit && s.autoSpawns.fallsBack(key, autoSpawnSettings(project), s.now())
 			var pause *domain.AutoSpawnPause
-			attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
+			if !terminal {
+				attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
+				terminal = pause != nil && implicit && chatFallbackCode(pause.ErrorCode)
+			}
+			if terminal {
+				key.mode = domain.SessionModeTUI
+				cfg.RequestedMode = domain.SessionModeTUI
+				attempt, pause = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
+			}
 			if pause != nil && byAgent {
 				// The agent reads this, so it says what to fix and not to retry.
 				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
@@ -293,10 +387,14 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 					fmt.Sprintf("Automatic starts for this launch configuration are paused after %d failed starts: %s A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.", pause.Failures, pause.Message),
 					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort, "errorCode": pause.ErrorCode})
 			}
+			if implicit && !terminal {
+				attempt.implicit = true
+				s.autoSpawns.pinFallback(attempt)
+			}
 			ctx = context.WithValue(ctx, autoSpawnAttemptKey{}, attempt)
 		}
 	}
-	sess, promptBytes, systemPromptBytes, err := spawn(ctx)
+	sess, promptBytes, systemPromptBytes, err := spawn(ctx, cfg)
 	if err != nil || sess.ProvisionState != domain.SessionProvisionProvisioning {
 		s.settleAutoSpawn(attempt, err == nil, err)
 	}
@@ -309,6 +407,7 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	if attempt == nil {
 		return
 	}
+	s.autoSpawns.relaunch(attempt, attempt.trace.Facts().Mode, s.now())
 	if ready {
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return
@@ -327,6 +426,9 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 		s.autoSpawns.finish(attempt, "", "", s.now())
 		return
 	}
+	if code == "CHAT_DRIVER_UNAVAILABLE" && chatHostStartFailure(err) {
+		code = "CHAT_HOST_START_FAILED"
+	}
 	// Every other failure counts, whatever its kind or code: a start that fails
 	// the same way three times in a row is not going to start on the next
 	// tick, and schedules retried RUNTIME_CREATE_FAILED every 15s all day.
@@ -338,6 +440,10 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	var apiErr *apierr.Error
 	if errors.As(mapped, &apiErr) && autoSpawnReadableFailure(code) {
 		message = strings.TrimSpace(apiErr.Message)
+		if code == "CHAT_DRIVER_UNAVAILABLE" {
+			_, detail, _ := strings.Cut(message, ports.ErrChatDriverUnavailable.Error()+": ")
+			message = strings.TrimSuffix("The agent's chat connector is not available: "+detail, ": ")
+		}
 		if !strings.HasSuffix(message, ".") {
 			message += "."
 		}
@@ -345,6 +451,57 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	if s.autoSpawns.finish(attempt, code, message, s.now()) && s.logger != nil {
 		s.logger.Warn("session: automatic launch configuration paused", "project", attempt.key.project, "harness", attempt.key.harness, "code", code)
 	}
+}
+
+// autoSpawnMode is the mode the start will run in, so a Chat launch that keeps
+// failing never pauses the same agent's Terminal starts.
+func (s *Service) autoSpawnMode(ctx context.Context, kind domain.SessionKind, requested domain.SessionMode) domain.SessionMode {
+	if resolver, ok := s.manager.(interface {
+		ResolveSessionMode(context.Context, domain.SessionKind, domain.SessionMode) domain.SessionMode
+	}); ok {
+		return resolver.ResolveSessionMode(ctx, kind, requested)
+	}
+	return domain.NormalizeSessionMode(requested)
+}
+
+// requestedSpawnMode applies Spawn's override for a Chat-only harness, which
+// runs in Chat unless Terminal was asked for (Spawn refuses that).
+func requestedSpawnMode(requested domain.SessionMode, harness domain.AgentHarness) domain.SessionMode {
+	if harness.ChatOnly() && requested != domain.SessionModeTUI {
+		return domain.SessionModeChat
+	}
+	return requested
+}
+
+// implicitChat reports a start that runs in Chat only because Chat is the
+// default. V2 orchestrators always run in Chat, so they are left out.
+func (s *Service) implicitChat(ctx context.Context, kind domain.SessionKind, requested, mode domain.SessionMode) bool {
+	if mode != domain.SessionModeChat || requested.Valid() {
+		return false
+	}
+	resolver, ok := s.manager.(interface {
+		ChatOnlyOrchestrator(context.Context, domain.SessionKind) bool
+	})
+	return !ok || !resolver.ChatOnlyOrchestrator(ctx, kind)
+}
+
+// chatFallbackCode lists the Chat failures after which a start that did not ask
+// for Chat falls back to Terminal (see the manager's Chat preflight).
+func chatFallbackCode(code string) bool {
+	switch code {
+	case "SESSION_MODE_UNSUPPORTED", "CHAT_DRIVER_UNAVAILABLE", "CHAT_DRIVER_INCOMPATIBLE", "CHAT_AUTH_REQUIRED":
+		return true
+	default:
+		return false
+	}
+}
+
+// chatHostStartFailure reports a CHAT_DRIVER_UNAVAILABLE from starting this
+// session's own chat host (its workdir or host process), not from the agent's
+// connector, so it never counts toward an agent's launch-configuration pause.
+func chatHostStartFailure(err error) bool {
+	var cause interface{ FailureCause() string }
+	return errors.As(err, &cause) && cause.FailureCause() == "host_failed"
 }
 
 // agentSpawnPausable lists codes that mean the launch configuration itself
@@ -356,7 +513,7 @@ func agentSpawnPausable(code string) bool {
 		"AGENT_BINARY_NOT_FOUND", "CHAT_PERMISSION_MODE_UNSUPPORTED",
 		"SESSION_MODE_UNSUPPORTED", "CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED",
 		"CODEX_ACCOUNT_AUTH_UNVERIFIED", "AGENT_ACCOUNT_DEFAULT_UNUSABLE", "CHAT_DRIVER_INCOMPATIBLE",
-		ChatAgentUpdateRequiredCode, "STANDING_INSTRUCTIONS_UNSUPPORTED":
+		"CHAT_DRIVER_UNAVAILABLE", ChatAgentUpdateRequiredCode, "STANDING_INSTRUCTIONS_UNSUPPORTED":
 		return true
 	default:
 		return false
@@ -371,7 +528,7 @@ func autoSpawnReadableFailure(code string) bool {
 		"AGENT_BINARY_NOT_FOUND", "CHAT_PERMISSION_MODE_UNSUPPORTED",
 		"SESSION_MODE_UNSUPPORTED", "CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED", "TARGET_AGENT_UNAUTHORIZED",
 		"CODEX_ACCOUNT_AUTH_UNVERIFIED", "AGENT_ACCOUNT_DEFAULT_UNUSABLE", "CHAT_DRIVER_INCOMPATIBLE",
-		ChatAgentUpdateRequiredCode, "SPAWN_TIMEOUT":
+		"CHAT_DRIVER_UNAVAILABLE", ChatAgentUpdateRequiredCode, "SPAWN_TIMEOUT":
 		return true
 	default:
 		return false

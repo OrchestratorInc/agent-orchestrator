@@ -391,6 +391,172 @@ func TestCoordinatorPeriodicallyEvaluatesPersistedFacts(t *testing.T) {
 	<-done
 }
 
+func TestRepeatedTriggerFailuresPauseAutomaticReview(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		session: domain.SessionRecord{
+			ID: "s1", ProjectID: "p1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Hour)},
+		},
+		project: domain.ProjectRecord{ID: "p1"},
+		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}, {URL: "pr2", Number: 2, HeadSHA: "sha3"}},
+	}
+	trigger := &fakeTrigger{err: errors.New("reviewer workspace setup failed")}
+	coord := New(store, trigger, Config{Clock: func() time.Time { return now }, IdleThreshold: time.Minute})
+	sweep := func() Result {
+		now = now.Add(DefaultSweepInterval)
+		res, _ := coord.EvaluateSession(context.Background(), "s1")
+		return res
+	}
+	for i := 0; i < triggerFailureLimit+2; i++ {
+		sweep()
+	}
+	if trigger.calls != triggerFailureLimit {
+		t.Fatalf("trigger calls = %d, want %d before the pause stops retries", trigger.calls, triggerFailureLimit)
+	}
+	d, ok, err := coord.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "trigger_paused" || !d.IsError || !strings.Contains(d.Reason, "reviewer workspace setup failed") {
+		t.Fatalf("decision = (%+v, %v, %v), want trigger_paused naming the failure", d, ok, err)
+	}
+	// A worker that goes busy and idle again does not earn new retries.
+	store.session.Activity.LastActivityAt = now
+	now = now.Add(time.Minute)
+	now = now.Add(DefaultSweepInterval)
+	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code != "trigger_paused" {
+		t.Fatalf("inspected decision after activity = %+v, want the pause still shown", d)
+	}
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit {
+		t.Fatalf("after activity: result %+v, calls %d, want still paused", res, trigger.calls)
+	}
+	// Neither does the store listing the same heads in another order.
+	store.prs = []domain.PullRequest{store.prs[1], store.prs[0]}
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit {
+		t.Fatalf("after reordering: result %+v, calls %d, want still paused", res, trigger.calls)
+	}
+	// After the cooldown one probe runs; failing, it pauses again at once.
+	now = now.Add(triggerPauseCooldown)
+	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code == "trigger_paused" {
+		t.Fatalf("decision after the cooldown = %+v, want the pause no longer shown", d)
+	}
+	sweep()
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != triggerFailureLimit+1 {
+		t.Fatalf("after cooldown: result %+v, calls %d, want one probe then paused", res, trigger.calls)
+	}
+	// Changing the model the reviewer inherits from the worker allows a fresh try.
+	store.project.Config.Worker = domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "gpt-5.5"}}
+	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code == "trigger_paused" {
+		t.Fatalf("decision after inherited model change = %+v, want the pause no longer shown", d)
+	}
+	if sweep(); trigger.calls != triggerFailureLimit+2 {
+		t.Fatalf("after inherited model change: calls %d, want a fresh attempt", trigger.calls)
+	}
+	// Changing the reviewer's permissions allows a fresh try.
+	sweep()
+	sweep()
+	calls := trigger.calls
+	store.session.ReviewerConfig.Permissions = domain.PermissionModeDefault
+	if res := sweep(); res.Reason == "trigger_paused" || trigger.calls != calls+1 {
+		t.Fatalf("after permissions change: result %+v, calls %d, want a fresh attempt", res, trigger.calls)
+	}
+	// Turning automatic review off ends the pause, even between sweeps.
+	sweep()
+	sweep()
+	calls = trigger.calls
+	if res := sweep(); res.Reason != "trigger_paused" || trigger.calls != calls {
+		t.Fatalf("before toggle: result %+v, calls %d, want paused", res, trigger.calls)
+	}
+	coord.ResetTriggerFailures("s1")
+	if d, _, _ := coord.InspectSession(context.Background(), "s1"); d.Code == "trigger_paused" {
+		t.Fatalf("decision after toggle = %+v, want the pause cleared", d)
+	}
+	if sweep(); trigger.calls != calls+1 {
+		t.Fatalf("after toggle: calls %d, want a fresh attempt", trigger.calls)
+	}
+	// A new head gets a fresh streak, and a success clears it.
+	store.prs = []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha2"}}
+	trigger.err = nil
+	if res := sweep(); !res.Triggered {
+		t.Fatalf("new head result = %+v, want triggered", res)
+	}
+}
+
+func TestEngineSkipKeepsTheTriggerFailureStreak(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		session: domain.SessionRecord{
+			ID: "s1", ProjectID: "p1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Hour)},
+		},
+		project: domain.ProjectRecord{ID: "p1"},
+		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
+	}
+	failure := errors.New("reviewer workspace setup failed")
+	trigger := &fakeTrigger{err: failure}
+	coord := New(store, trigger, Config{Clock: func() time.Time { return now }, IdleThreshold: time.Minute})
+	sweep := func() Result {
+		now = now.Add(DefaultSweepInterval)
+		res, _ := coord.EvaluateSession(context.Background(), "s1")
+		return res
+	}
+	for i := 0; i < triggerFailureLimit-1; i++ {
+		sweep()
+	}
+	trigger.err, trigger.result = nil, reviewcore.TriggerResult{SkipReason: "not_idle"}
+	if res := sweep(); res.Reason != "not_idle" {
+		t.Fatalf("engine skip result = %+v, want not_idle", res)
+	}
+	trigger.err, trigger.result = failure, reviewcore.TriggerResult{}
+	sweep()
+	if res := sweep(); res.Reason != "trigger_paused" {
+		t.Fatalf("after %d failures around an engine skip: result %+v, want trigger_paused", triggerFailureLimit, res)
+	}
+}
+
+type resettingTrigger struct {
+	coord      *Coordinator
+	calls      int
+	resetOnRun int
+}
+
+func (r *resettingTrigger) TriggerAuto(context.Context, domain.SessionID, domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
+	r.calls++
+	if r.calls == r.resetOnRun {
+		r.coord.ResetTriggerFailures("s1")
+	}
+	return reviewcore.TriggerResult{}, errors.New("reviewer workspace setup failed")
+}
+
+func TestResetDuringATriggerDoesNotCountItsFailure(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	store := &fakeStore{
+		session: domain.SessionRecord{
+			ID: "s1", ProjectID: "p1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true,
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Hour)},
+		},
+		project: domain.ProjectRecord{ID: "p1"},
+		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
+	}
+	trigger := &resettingTrigger{resetOnRun: 2}
+	coord := New(store, trigger, Config{Clock: func() time.Time { return now }, IdleThreshold: time.Minute})
+	trigger.coord = coord
+	// The second failure lands after the reset, so it starts nothing: the
+	// streak needs three more failures and the fifth sweep still tries.
+	for i := 0; i < triggerFailureLimit+2; i++ {
+		now = now.Add(DefaultSweepInterval)
+		if res, _ := coord.EvaluateSession(context.Background(), "s1"); res.Reason == "trigger_paused" {
+			t.Fatalf("sweep %d paused; the failure in flight during the reset must not count", i+1)
+		}
+		if i+1 == trigger.resetOnRun {
+			if d, _, _ := coord.InspectSession(context.Background(), "s1"); triggerFailureCode(d.Code) {
+				t.Fatalf("decision after the reset = %+v, want the stale failure not shown", d)
+			}
+		}
+	}
+	if trigger.calls != triggerFailureLimit+2 {
+		t.Fatalf("trigger calls = %d, want %d", trigger.calls, triggerFailureLimit+2)
+	}
+}
+
 func TestInspectSessionTracksAndSanitizesDecisions(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
