@@ -1168,7 +1168,10 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		return agentModelDisplayLabel(currentHarness, choiceName ?? catalogName ?? pendingCurrentModelId);
 	}, [currentHarness, currentModelOption?.choices, models, pendingCurrentModelId, pendingSwitch]);
 	const limitedTurn = latestSettledTurn?.usageLimit ? latestSettledTurn : undefined;
-	const defaultedTurnId = limitedTurn && !limitedTurn.model ? limitedTurn.id : undefined;
+	// A model picked during a turn applies to the next request. Capture the original
+	// choice while it runs, before a limit or a pending save can hide that choice.
+	const baselineTurn = limitedTurn ?? runningTurn;
+	const defaultedTurnId = baselineTurn && !baselineTurn.model ? baselineTurn.id : undefined;
 	const modelReady = !settingsLoading && targetChatControllerReady && !controllerTransitioning &&
 		!configOptions.pending && !liveModelOption?.unconfirmed && !commands.choosingSettings && !snapshot?.settingsUnconfirmed;
 	// Reopening the same held turn must not make the new choice its original model.

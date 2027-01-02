@@ -1424,6 +1424,28 @@ describe("SessionChatSurface usage-limited chat", () => {
 		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
 	});
 
+	it.each([false, true])("offers Resume for a model picked mid-turn without a recorded model (unconfirmed at limit: %s)", async (unconfirmed) => {
+		const id = `mid-turn-${unconfirmed}`;
+		const running = { id, state: "running" as const, requestedAt: limited.requestedAt };
+		const held = { ...limited, id, usageLimit: { autoResume: false, resetsAt: new Date(Date.now() + 60_000).toISOString() } };
+		const client = new QueryClient();
+		const surface = (cache = client) => <Wrapper client={cache}><SessionChatSurface session={{ ...session, provider: "codex" }} /></Wrapper>;
+		conversationState.snapshot = {
+			...snapshotFor(session.id), controller: { state: "busy" }, turns: [running, queued], settings: { model: "gpt-5.4" },
+		};
+		const view = render(surface());
+		conversationState.snapshot = { ...conversationState.snapshot, settings: { model: "gpt-5.4-mini" }, settingsUnconfirmed: unconfirmed };
+		view.rerender(surface());
+		conversationState.snapshot = { ...conversationState.snapshot, controller: { state: "ready" }, turns: [held, queued] };
+		view.rerender(surface());
+		if (unconfirmed) {
+			view.unmount();
+			conversationState.snapshot = { ...conversationState.snapshot, settingsUnconfirmed: false };
+			render(surface(new QueryClient()));
+		}
+		await waitFor(() => expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i));
+	});
+
 	it("detects provider model changes when the limited turn has no recorded model", () => {
 		withTurns([limited, queued]);
 		configState.loaded = true;
