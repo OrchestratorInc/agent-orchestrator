@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatSkill } from "../../types/conversation";
 import type { ComposerFeatureEntry } from "./composerFeatures";
+import { botSuggestions } from "./botMentions";
 import { isTreeMove, matchArtifacts, mentionTree, slashMenu, type ComposerArtifactCandidate, type MentionTreeLabels } from "./composerMenuTree";
 
 const SKILLS: ChatSkill[] = [
@@ -22,6 +23,7 @@ const MENTION_LABELS: MentionTreeLabels = {
 	pullRequests: "Pull requests",
 	artifacts: "Artifacts",
 	people: "People",
+	orchestrators: "Orchestrators",
 	sessionCount: (count) => `${count} sessions`,
 	artifactCount: (count) => `${count} artifacts`,
 };
@@ -103,6 +105,32 @@ describe("the @ tree", () => {
 		const capped = mentionTree({ filePaths: FILES, sessions: [], pullRequests: [], artifacts: [], people: [] }, ["files", "src/"], { ...MENTION_LABELS, filesDetail: "Part of a large worktree" });
 		expect(capped[0]).toMatchObject({ back: ["files"], detail: "Part of a large worktree" });
 		expect(mention(["files", "src/"])[0]?.detail).toBeUndefined();
+	});
+
+	it("lists the orchestrators under their own group, first, each picked as its bot", () => {
+		const bots = botSuggestions([{ id: "web", name: "Bo", look: "blue" }, { id: "docs", name: "Dee", look: "green", hostId: "mac-2", host: "Studio" }], "", "Orchestrators");
+		const top = mention([], { bots, artifacts: ARTIFACTS });
+		expect(top.map((row) => row.label)).toEqual(["Orchestrators", "Files", "Artifacts"]);
+		expect(top[0]).toMatchObject({ opens: ["orchestrators"], icon: { kind: "group", group: "orchestrators" } });
+		const level = mention(["orchestrators"], { bots });
+		expect(level[0]).toMatchObject({ back: [], label: "Orchestrators" });
+		expect(level.slice(1).map((row) => row.mention)).toEqual([
+			{ kind: "bot", id: "web", name: "Bo", look: "blue" },
+			{ kind: "bot", id: "docs", name: "Dee", look: "green", hostId: "mac-2", host: "Studio" },
+		]);
+		expect(mention([], { bots: [] }).map((row) => row.label)).toEqual(["Files"]);
+	});
+
+	it("draws an orchestrator in Sessions as its bot", () => {
+		const sessions = [
+			{ href: "ao://sessions/web/orch-1", title: "Bo", provider: "claude-code", look: "blue.tuner" },
+			{ href: "ao://sessions/web/w-1", title: "Fix login", provider: "codex" },
+		];
+		const rows = mention(["sessions"], { sessions });
+		expect(rows.slice(1).map((row) => row.reference)).toEqual([
+			{ kind: "session", href: "ao://sessions/web/orch-1", title: "Bo", provider: "claude-code", look: "blue.tuner" },
+			{ kind: "session", href: "ao://sessions/web/w-1", title: "Fix login", provider: "codex", look: undefined },
+		]);
 	});
 
 	it("attaches an artifact rather than inserting text", () => {

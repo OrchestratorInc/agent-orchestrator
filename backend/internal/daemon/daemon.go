@@ -113,6 +113,7 @@ import (
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/slacksend"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
@@ -253,6 +254,11 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if cfg.LocalOnlyForced {
+		if err := config.SaveLocalOnly(cfg.DataDir, true); err != nil {
+			return err
+		}
 	}
 	cfg.Telemetry.AppVersion = telemetryAppVersion(cfg.Telemetry.AppVersion, buildVersion)
 	cfg.Telemetry.IsCI, cfg.Telemetry.IsContainer = telemetryadapter.DetectExecutionEnvironment()
@@ -552,6 +558,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 
 	webhooks := webhook.NewDispatcher(cfg.DataDir, hostIdentity.HostID, log)
+	webhooks.Off = cfg.LocalOnly
 	webhooks.SetOwners(func(ctx context.Context, id string) (string, string) {
 		rec, ok, err := store.GetSession(ctx, domain.SessionID(id))
 		if err != nil || !ok {
@@ -964,6 +971,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// The mode-aware messenger, so a Chat original is told as a chat message.
 	sessionForkSvc := wireSessionFork(cfg.DataDir, store, sessionSvc, wiredSessMgr, chatSvc, chatDrivers, agentAccountSvc, lcStack.ArtifactVersions, lifecycleMessenger, log)
 	chatSvc.SetUsageLimitAccounts(agentAccountSvc)
+	chatSvc.SetAccountBinder(agentAccountSvc)
 	chatSvc.SetTelemetryObserver(&chatLimitTelemetry{
 		sink: telemetrySink, sessions: store, grouping: lcStack.LCM.DeliveryTelemetry(),
 		readiness: agentSvc, accounts: agentAccountSvc, log: log, now: time.Now,
@@ -1103,6 +1111,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// commits and PRs. Wired before tracker intake starts, so a session its
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
+	sessMgr.SetMoreArtifactsEnabled(settingsSvc.MoreArtifactsEnabled)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	scriptsAvailable := func() bool {
 		status := browserBroker.Status()
@@ -1110,6 +1119,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, scriptsAvailable)
 	sessMgr.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
+	slack := slackOffer{path: filepath.Join(cfg.DataDir, "slack-offered"), controlPlaneURL: cfg.CloudControlPlaneURL, changed: func() {
+		go func() {
+			defer sentryobs.RecoverBackground()
+			if err := sessMgr.RefreshOrchestratorPromptsAfterStart(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("refresh orchestrator prompts after AO Cloud changed its Slack offer", "err", err)
+			}
+		}()
+	}}
+	sessMgr.SetSlackOffered(slack.offered)
 	sessionSvc.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	lcStack.LCM.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	lcStack.LCM.SetPRRefresher(reviewRefresher.RequestReviewRefresh)
@@ -1210,6 +1228,18 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
 	followUpSvc.SetSerialize(reportCoordinator.Exclusive)
+	slackSendClient := newSlackSendClient()
+	slackSendSvc := slacksend.New(slacksend.Deps{Session: store.GetSession, Mode: settingsSvc.OrchestratorMode, Record: chatSvc.RecordSlackSent, Needed: chatSvc.RecordSlackNeeded, Offered: slack.offered, Logger: log,
+		Post: func(ctx context.Context, projectID domain.ProjectID, message domain.SlackSent) (string, error) {
+			to, err := sendSlackMessage(ctx, slackSendClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, mobilebridge.Path(cfg.DataDir), projectID, message)
+			var refused *apierr.Error
+			if errors.As(err, &refused) && refused.Code == "SLACK_UNAVAILABLE" {
+				if err := slack.note(false); err != nil {
+					log.Warn("remember that AO Cloud does not offer Slack", "err", err)
+				}
+			}
+			return to, err
+		}})
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
@@ -1249,6 +1279,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	botMentionsDone := botMentions.Start(ctx)
 	healthLoop.SetDigestDelivery(wakeOutcomes.DeliverDigest)
 	healthLoop.AddTickHook(wakeOutcomes)
+	healthLoop.AddTickHook(orchestratorevent.NewObjectiveReviews(orchestratorevent.ObjectiveReviewDeps{Store: store, Send: sessionSvc.SendObjectiveReview, Sent: sessionSvc.ObjectiveReviewNote, AsksBetweenTurns: chatSvc.AsksBetweenTurns, Logger: log}))
+	projectSvc.OnObjectiveChange(healthLoop.Poke)
+	sessionSvc.OnObjectiveReviewReady(healthLoop.Poke)
 	connectorSvc := connectors.New(cfg.DataDir, fmt.Sprintf("http://%s:%d", config.LoopbackHost, cfg.Port))
 	needsYou := orchestratorevent.NewNeedsYou(store, settingsSvc.OrchestratorMode, nil)
 	needsYou.SetConnectorRequests(connectorSvc.OpenProposals)
@@ -1370,6 +1403,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		sideByHostID: chatSvc.SideByHostID,
 		scriptsOn:    settingsSvc.BrowserScriptsEnabled,
 		backgroundCI: settingsSvc.BackgroundCIEnabled,
+		v2: func(ctx context.Context) bool {
+			return settingsSvc.OrchestratorMode(ctx).WithDefault() == domain.OrchestratorModeV2
+		},
 	})
 	sessMgr.SetAOMCP(func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool) {
 		return aoMCPServerConfig(aoMCP.ForSessionWithComputerUse(sessionID, computerUseTarget))
@@ -1422,6 +1458,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		DefaultPort: mobilebridge.DefaultPort,
 		Devices:     accessDevices,
 		Codes:       pairingCodes,
+		LocalOnly:   cfg.LocalOnly,
 	}
 	// HostID is assigned below, once the identity file has been read.
 	mc := &controllers.MobileController{Bridge: bs}
@@ -1432,6 +1469,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
 	browserService.UseLender(lender)
 	browserService.UseScriptsSetting(settingsSvc.BrowserScriptsEnabled)
+	browserService.UseTelemetry(browsersvc.RunTelemetry{Sink: telemetrySink, Mode: settingsSvc.LoadOrchestratorMode, Facts: store.GetSessionTelemetry})
 	computerUse.UseLender(lender)
 	computerUse.SetHostID(hostIdentity.HostID)
 	go computerUse.RefreshRemoteTarget(ctx)
@@ -1492,9 +1530,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		usagePricing   *usagePricingRuntime
 	)
 	if pricingRuntime, pricingErr := newUsagePricingRuntime(usagePricingRuntimeConfig{
-		DataDir: cfg.DataDir,
-		Store:   store,
-		Logger:  log,
+		DataDir:   cfg.DataDir,
+		Store:     store,
+		Logger:    log,
+		LocalOnly: cfg.LocalOnly,
 	}); pricingErr != nil {
 		log.Warn("usage pricing disabled", "err", pricingErr)
 	} else {
@@ -1665,7 +1704,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 	}()
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, chatSvc, telemetrySink, log)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
@@ -1710,6 +1749,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		log.Warn("could not reap a stale mobile tunnel", "error", reapErr)
 	}
 	managedTunnel := func(res mobilebridge.CloudflaredResolution) controllers.TunnelController {
+		if cfg.LocalOnly {
+			return nil
+		}
 		log.Info("mobile remote access available", "cloudflared", res.Path, "source", res.Source)
 		deps := mobilebridge.ManagedTunnelDeps{Binary: res.Path, PIDPath: tunnelPID, Log: log}
 		// A machine a signed-in device links gets a fixed address from AO
@@ -1757,7 +1799,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// same-numbered sessions on another machine. No identity means no push.
 	// Desktops report while the person is using them, so a phone is not buzzed
 	// for a notification the desktop is already showing.
-	if pushDevices != nil && hostIdentity.HostID != "" {
+	if pushDevices != nil && hostIdentity.HostID != "" && !cfg.LocalOnly {
 		dispatcher := push.NewDispatcher(notificationHub, pushDevices, push.NewExpoClient(os.Getenv("EXPO_ACCESS_TOKEN")), hostIdentity.HostID, log).
 			WithAttention(desktopAttention).
 			WithOrchestrators(pushOrchestrators{sessions: store, settings: settingsSvc, identities: projectSvc}).
@@ -1795,6 +1837,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, store, log)
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
+	hostUpdates := hostupdate.Off(cfg.Telemetry.AppVersion)
+	var linkPreviews controllers.LinkPreviewService
+	if !cfg.LocalOnly {
+		hostUpdates = hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker)
+		linkPreviews = linkpreviewsvc.New(nil)
+	}
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		OrchestratorMode:     settingsSvc.OrchestratorMode,
 		LoadOrchestratorMode: settingsSvc.LoadOrchestratorMode,
@@ -1818,7 +1866,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		HostID:             hostIdentity.HostID,
 		CloudAccess:        store,
 		Endpoints:          bs,
-		HostUpdate:         hostupdate.New(cfg.Telemetry.AppVersion, cfg.DataDir, browserBroker),
+		HostUpdate:         hostUpdates,
 		Agents:             agentSvc,
 		CodexAccounts:      agentSvc,
 		AgentAccounts:      freshAccountUsage{agentAccountSvc, usagePipeline},
@@ -1836,8 +1884,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
+		SlackSends:         slackSendSvc,
 		NeedsYou:           needsYou,
-		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, nil),
+		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, sessionmanager.MachineLocation(ctx)),
 		SessionFolders:     sessionfolder.New(store),
 		NotificationStream: notificationHub,
 		Push:               pushRegistry,
@@ -1934,7 +1983,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		BrowserChrome:            browserChrome,
 		Panes:                    paneBroker,
 		CloudSuggestions:         cloudsuggest.NewBroker(),
-		LinkPreview:              linkpreviewsvc.New(nil),
+		LinkPreview:              linkPreviews,
 		PRPreview:                prPreview,
 		SessionSearch:            sessionSearchSvc,
 		PreviewServer:            managedPreview,
@@ -2023,10 +2072,12 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if err := restoreMobileOnBoot(mobilebridge.Path(cfg.DataDir), bs); err != nil {
 		log.Warn("restore mobile and awake settings on boot failed", "err", err)
 	}
-	go func() {
-		defer sentryobs.RecoverBackground()
-		runRemoteHostAddressPublisher(ctx, bs, cfg.CloudControlPlaneURL, log)
-	}()
+	if !cfg.LocalOnly {
+		go func() {
+			defer sentryobs.RecoverBackground()
+			runRemoteHostAddressPublisher(ctx, bs, slack, log)
+		}()
+	}
 
 	if usagePipeline != nil {
 		usageDone = usagePipeline.Start(ctx)
@@ -2197,6 +2248,10 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				case <-ticker.C:
 				}
 			}
+		}()
+		go func() {
+			defer sentryobs.RecoverBackground()
+			runProviderEventRetention(ctx, done, store, log)
 		}()
 		resumeDone := make(chan struct{})
 		usageLimitResumeDone = resumeDone
@@ -2886,6 +2941,7 @@ type aoMCPDeps struct {
 	sideByHostID func(hostID string) (domain.SideConversation, bool)
 	scriptsOn    func(ctx context.Context) bool
 	backgroundCI func(ctx context.Context) bool
+	v2           func(ctx context.Context) bool
 }
 
 func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mcpserver.HTTPService {
@@ -2902,6 +2958,7 @@ func newAOMCPService(cfg config.Config, buildVersion string, deps aoMCPDeps) *mc
 			SideConversationID: sideConversationID,
 			BrowserScriptsOff:  deps.scriptsOn != nil && !deps.scriptsOn(lookupCtx),
 			BackgroundCI:       deps.backgroundCI != nil && deps.backgroundCI(lookupCtx),
+			QuickReplies:       rec.Kind == domain.KindOrchestrator && deps.v2 != nil && deps.v2(lookupCtx),
 			DataDir:            cfg.DataDir,
 			RunFile:            cfg.RunFilePath,
 			WorkspacePath:      rec.Metadata.WorkspacePath,
@@ -2944,7 +3001,7 @@ func aoMCPServerConfig(endpoint string, headers map[string]string, ok bool) (por
 
 // The composer draft route reaches the Chat service through this wrapper.
 var _ interface {
-	SetComposerDraft(domain.SessionID, bool)
+	SetComposerDraft(domain.SessionID, string, bool)
 } = sessionConversationService{}
 
 // The routines controller finds the pause route's service by its interface.

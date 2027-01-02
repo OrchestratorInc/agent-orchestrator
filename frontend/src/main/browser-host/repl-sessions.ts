@@ -216,6 +216,7 @@ export type ReplSessionManager = {
   /** True while a `browser_run` of this session is acting on this tab. */
   isRunDrivingTab: (sessionId: string, tabId: string) => boolean;
   hasActiveRun: (sessionId: string) => boolean;
+  releasePageSizes: (sessionId: string) => void;
   dispose: (sessionId: string) => Promise<void>;
   disposeAll: () => Promise<void>;
 };
@@ -731,6 +732,10 @@ export function createReplSessionManager(deps: ReplSessionManagerDeps): ReplSess
     },
     hasSessions: () => sessions.size > 0 || runQueues.size > 0,
     hasActiveRun: (sessionId) => Boolean(sessions.get(sessionId)?.activeRun),
+    releasePageSizes: (sessionId) => {
+      const managed = sessions.get(sessionId);
+      if (managed?.explicitViewportTabs.size) void managed.repl.releaseEmulation?.().catch(() => undefined);
+    },
     isRunDrivingTab: (sessionId, tabId) => {
       const managed = sessions.get(sessionId);
       if (!managed?.activeRun || managed.disposed) return false;

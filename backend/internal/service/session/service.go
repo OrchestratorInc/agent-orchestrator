@@ -248,6 +248,10 @@ type Service struct {
 	orchestratorMode func(context.Context) domain.OrchestratorMode
 	// greetedInV2 holds the projects greeted since V2 was last turned on, so a move to V2 greets once.
 	greetedInV2 sync.Map
+	// greeting holds the projects whose first greeting, which covers a changed objective, is on its way.
+	greeting sync.Map
+	// objectiveReviewReady has the health loop tell a returning orchestrator of its changed objective.
+	objectiveReviewReady atomic.Pointer[func()]
 	// v2MarkMu keeps a move that ends and a page that opens from both writing the "V1 → V2" line.
 	v2MarkMu sync.Mutex
 	// firstFocusFollowed holds the projects whose first question is being followed until it is shown.
@@ -2111,6 +2115,14 @@ func (s *Service) lockAutomationOwner(ctx context.Context, id domain.SessionID, 
 
 // ResumeAutomationAgent resumes a scheduled session under its current owner's claim.
 func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID, ownerID string) error {
+	return s.WithAutomationOwner(ctx, id, ownerID, func() error {
+		_, err := s.ResumeAgentQuietly(ctx, id)
+		return err
+	})
+}
+
+// WithAutomationOwner runs change only while the session still belongs to the schedule's bot.
+func (s *Service) WithAutomationOwner(ctx context.Context, id domain.SessionID, ownerID string, change func() error) error {
 	if ownerID != "" {
 		unlock, err := s.lockAutomationOwner(ctx, id, ownerID)
 		if err != nil {
@@ -2121,8 +2133,7 @@ func (s *Service) ResumeAutomationAgent(ctx context.Context, id domain.SessionID
 		}
 		defer unlock()
 	}
-	_, err := s.ResumeAgentQuietly(ctx, id)
-	return err
+	return change()
 }
 
 // RequestAutomationKill closes a session only while it still belongs to the schedule's bot.
@@ -2330,6 +2341,10 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 	return s.listPage(ctx, filter, false)
 }
 
+type orchestratorSessionLister interface {
+	ListOrchestratorSessions(ctx context.Context) ([]domain.SessionRecord, error)
+}
+
 func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool) (ListPage, error) {
 	recoveryRevision := s.statusRecoveryRevision()
 	if filter.Limit < 0 || filter.Limit > MaxListLimit {
@@ -2350,6 +2365,8 @@ func (s *Service) listPage(ctx context.Context, filter ListFilter, liveOnly bool
 	var err error
 	if liveOnly {
 		recs, err = s.store.ListLiveSessions(ctx)
+	} else if lister, ok := s.store.(orchestratorSessionLister); ok && filter.ProjectID == "" && filter.OrchestratorOnly {
+		recs, err = lister.ListOrchestratorSessions(ctx)
 	} else {
 		recs, err = s.listRecords(ctx, filter.ProjectID)
 	}

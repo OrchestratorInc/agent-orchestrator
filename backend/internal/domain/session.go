@@ -782,6 +782,13 @@ func (s SessionProvisionState) IsProvisioning() bool {
 // IsStandalone reports whether the session has no registered project owner.
 func (s SessionRecord) IsStandalone() bool { return s.ProjectID == "" }
 
+// HoldsBranch reports whether Metadata.Branch is the session's own checkout. A
+// chat start without a worktree only records the branch it was asked for.
+func (s SessionRecord) HoldsBranch() bool {
+	return s.Metadata.Branch != "" &&
+		(s.Metadata.WorkspacePath != "" || s.ProvisionState.WithDefault() == SessionProvisionReady)
+}
+
 // BorrowsWorkspace reports a subagent that works in its parent's folder. Its
 // own WorkspacePath stays empty, so no cleanup can reach that folder.
 func (s SessionRecord) BorrowsWorkspace() bool {

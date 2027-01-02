@@ -78,6 +78,7 @@ function UpdateScreenBody({ phase }: { phase: UpdateScreenPhase }) {
 				<UpdateMascot
 					size={Math.min(280, width * 0.68)}
 					shadowColor={scheme === "dark" ? "rgba(255,255,255,0.08)" : "rgba(10,11,13,0.10)"}
+					onDark={scheme === "dark"}
 					finale={restarting}
 				/>
 				<Animated.View style={[styles.copy, copyStyle]}>

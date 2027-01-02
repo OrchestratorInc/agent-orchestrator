@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // Conversation persistence for Chat sessions.
@@ -3488,7 +3489,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 	}
 	return domain.QueuedTurn{
 		TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
-		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
+		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0, Edited: row.Revision > 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
 		SenderDisplayName:   row.SenderDisplayName,
 		SenderHost:          senderHostOf(row.SenderHostID, row.SenderHostSessionID, row.SenderHostProjectID),
@@ -4508,6 +4509,29 @@ func (s *Store) SetTurnArtifacts(
 	})
 	if err != nil {
 		return false, errors.Errorf("set turn artifacts for %s: %w", providerTurnID, err)
+	}
+	return rows > 0, nil
+}
+
+// SetTurnQuickReplies records the one-click replies offered with a provider
+// turn's message, replacing any earlier ones. It reports whether a turn matched.
+func (s *Store) SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error) {
+	if providerTurnID == "" {
+		return false, nil
+	}
+	encoded, err := json.Marshal(domain.ConversationQuickReplies{Replies: replies})
+	if err != nil {
+		return false, errors.Errorf("encode quick replies for %s: %w", providerTurnID, err)
+	}
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	rows, err := q.UpdateConversationTurnQuickReplies(ctx, gen.UpdateConversationTurnQuickRepliesParams{
+		QuickRepliesJson: string(encoded),
+		ConversationID:   conversationID,
+		ProviderTurnID:   providerTurnID,
+	})
+	if err != nil {
+		return false, errors.Errorf("set quick replies for %s: %w", providerTurnID, err)
 	}
 	return rows > 0, nil
 }
@@ -6112,6 +6136,12 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 			turn.Artifacts = &artifacts
 		}
 	}
+	if row.QuickRepliesJson != "" {
+		var quick domain.ConversationQuickReplies
+		if err := json.Unmarshal([]byte(row.QuickRepliesJson), &quick); err == nil && len(quick.Replies) > 0 {
+			turn.QuickReplies = &quick
+		}
+	}
 	if row.PlanJson != "" {
 		var plan domain.ConversationPlan
 		// Dropped rather than surfaced half decoded, the same rule the diff follows: a
@@ -6205,6 +6235,35 @@ func (s *Store) ProviderEventsSince(
 	return rows, nil
 }
 
+// PruneProviderEvents settles the rows received before before in the next
+// window of archive rows after afterID. It deletes rows no replay can bring
+// back, empties the payloads of the rest, and returns the id of the window's
+// last old row to continue from; it returns afterID when the window has none.
+func (s *Store) PruneProviderEvents(ctx context.Context, afterID int64, before time.Time, window int64) (next, deleted int64, err error) {
+	end, err := s.qr.SelectProviderEventWindowEnd(ctx, gen.SelectProviderEventWindowEndParams{
+		AfterID: afterID, WindowRows: window, Before: before.UTC(),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return afterID, 0, nil
+	}
+	if err != nil {
+		return afterID, 0, errors.Errorf("read provider event window: %w", err)
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err = s.inTx(ctx, "prune provider events", func(q *gen.Queries) error {
+		if deleted, err = q.DeleteSettledProviderEvents(ctx, gen.DeleteSettledProviderEventsParams{AfterID: afterID, ThroughID: end, Before: before.UTC()}); err != nil {
+			return err
+		}
+		_, err = q.ClearSettledProviderEventPayloads(ctx, gen.ClearSettledProviderEventPayloadsParams{AfterID: afterID, ThroughID: end, Before: before.UTC()})
+		return err
+	})
+	if err != nil {
+		return afterID, 0, err
+	}
+	return end, deleted, nil
+}
+
 type steerRetryInput struct {
 	Text                       string              `json:"text"`
 	Content                    []ports.ChatContent `json:"content"`
@@ -6256,7 +6315,15 @@ func (s *Store) UserSteeredTurn(ctx context.Context, turnID string) (bool, error
 	return false, nil
 }
 
+// turnPrompt is what a turn was asked, to send it again.
 func (s *Store) turnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
+	prompt, err := s.sentTurnPrompt(ctx, conversationID, turnID, state)
+	prompt.Text = domain.WithoutSlackReply(prompt.Text)
+	prompt.ProviderInputText = domain.WithoutSlackReply(prompt.ProviderInputText)
+	return prompt, err
+}
+
+func (s *Store) sentTurnPrompt(ctx context.Context, conversationID, turnID string, state domain.TurnState) (domain.RetryPrompt, error) {
 	row, err := s.qr.SelectRetryableConversationPrompt(ctx, gen.SelectRetryableConversationPromptParams{
 		ID: turnID, ConversationID: conversationID, State: state,
 	})

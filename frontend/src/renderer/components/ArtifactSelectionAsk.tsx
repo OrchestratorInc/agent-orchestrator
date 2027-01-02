@@ -67,6 +67,7 @@ export function ArtifactSelectionAsk({
 	onStopPicking,
 	path,
 	picking = false,
+	writing = false,
 }: {
 	annotation: FileAnnotationModel;
 	containerRef: RefObject<HTMLElement | null>;
@@ -75,6 +76,8 @@ export function ArtifactSelectionAsk({
 	path: string;
 	/** Comment mode: hovering outlines a block of the page, and a click on it opens a comment on it. */
 	picking?: boolean;
+	/** The text is written in here, so selecting it opens a comment only in comment mode, or when that starts. */
+	writing?: boolean;
 }) {
 	const [ranges] = useState(() => new Map<string, Range>());
 	const popoverRef = useRef<HTMLDivElement>(null);
@@ -115,14 +118,15 @@ export function ArtifactSelectionAsk({
 		};
 	}, [containerRef, lostKey, lostQuote, ranges]);
 
+	const selects = !writing || picking;
 	useEffect(() => {
 		const container = containerRef.current;
-		if (!container) return;
+		if (!container || !selects) return;
 		let timer: number | null = null;
 		// The selection is final once the pointer or the Shift+arrow key is
 		// released; a drag can end outside the artifact.
-		const capture = (event: Event) => {
-			if (popoverRef.current?.contains(event.target as Node)) return;
+		const capture = (event?: Event) => {
+			if (event && popoverRef.current?.contains(event.target as Node)) return;
 			if (timer !== null) window.clearTimeout(timer);
 			timer = window.setTimeout(() => {
 				timer = null;
@@ -141,6 +145,7 @@ export function ArtifactSelectionAsk({
 			if (!open || popoverRef.current?.contains(event.target as Node)) return;
 			if (!annotationRef.current.draftFor(open).trim() && annotationRef.current.statusFor(open) === "idle") annotationRef.current.cancel(open);
 		};
+		if (writing) capture();
 		document.addEventListener("pointerup", capture);
 		container.addEventListener("keyup", capture);
 		document.addEventListener("pointerdown", onPointerDown, true);
@@ -150,7 +155,7 @@ export function ArtifactSelectionAsk({
 			container.removeEventListener("keyup", capture);
 			document.removeEventListener("pointerdown", onPointerDown, true);
 		};
-	}, [containerRef, path, ranges]);
+	}, [containerRef, path, ranges, selects, writing]);
 
 	// Comment mode: the block under the pointer is outlined, and a click opens a comment on all of it.
 	const [hovered, setHovered] = useState<HTMLElement | null>(null);
