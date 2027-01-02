@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Check, LoaderCircle, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useMainViewVisible } from "../lib/main-view-visibility";
 import { cn } from "../lib/utils";
-import { bufferedRanges, FRAME_STEP_SECONDS, releaseDetachedVideo, reloadVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
+import { bufferedRanges, FRAME_STEP_SECONDS, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 import { Button } from "./ui/button";
 import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "./ui/option-menu";
 import { Skeleton } from "./ui/skeleton";
@@ -345,9 +345,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 						setPlaying(false);
 						setAutoplay(false);
 					}}
-					onError={(event) => {
-						void reloadVideo(event.currentTarget, async () => src).then((reloaded) => reloaded || onError?.());
-					}}
+					onError={onError}
 					onLoadedData={() => setFrameReady(true)}
 					onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
 					onPause={(event) => {
