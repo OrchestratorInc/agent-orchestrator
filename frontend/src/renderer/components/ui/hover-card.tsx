@@ -12,6 +12,7 @@ import {
 	type RefObject,
 } from "react";
 import { useLatestCallback } from "../../hooks/useStable";
+import { closeWhenReleased } from "../../lib/card-hold";
 import { cn } from "../../lib/utils";
 
 /**
@@ -106,6 +107,15 @@ function HoverCard({
 		},
 		[controlled, reportOpenChange],
 	);
+	const setHoverOpen = useCallback(
+		(next: boolean) => {
+			const settle = () => {
+				if (!triggerRef.current?.matches(":hover") && !document.querySelector("[data-slot=hover-card-content]:hover")) setOpen(false);
+			};
+			if (next || !closeWhenReleased(settle)) setOpen(next);
+		},
+		[setOpen],
+	);
 	const close = useCallback(() => {
 		suppressed.current = true;
 		setOpen(false);
@@ -135,7 +145,7 @@ function HoverCard({
 				openDelay={openDelay}
 				closeDelay={closeDelay}
 				open={open}
-				onOpenChange={setOpen}
+				onOpenChange={setHoverOpen}
 				{...props}
 			/>
 		</HoverCardDismissContext.Provider>
