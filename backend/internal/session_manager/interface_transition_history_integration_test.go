@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -344,4 +345,144 @@ func (c *nativeOwnershipHistory) ReadHistory(context.Context) ([]ports.ChatEvent
 		}
 	}
 	return events, nil
+}
+
+type lateAbortLauncher struct {
+	integrationChatLauncher
+	cancelWhileArming                         bool
+	held, aborting, release, aborted, checked chan struct{}
+	arms, prepares, aborts                    atomic.Int32
+}
+
+func (l *lateAbortLauncher) ArmChatHandoff(ctx context.Context, id domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
+	err := l.integrationChatLauncher.ArmChatHandoff(ctx, id, policy)
+	if l.cancelWhileArming && l.arms.Add(1) == 1 {
+		close(l.held)
+		<-l.release
+	}
+	return err
+}
+
+func (l *lateAbortLauncher) PrepareChatHandoff(ctx context.Context, id domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
+	if !l.cancelWhileArming && l.prepares.Add(1) == 1 {
+		close(l.held)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	<-l.checked
+	return l.integrationChatLauncher.PrepareChatHandoff(ctx, id, policy)
+}
+
+func (l *lateAbortLauncher) AbortChatHandoff(id domain.SessionID) {
+	if l.aborts.Add(1) == 1 {
+		close(l.aborting)
+		<-l.release
+		defer close(l.aborted)
+	}
+	l.integrationChatLauncher.AbortChatHandoff(id)
+}
+
+func TestCancelledInterfaceTransitionLeavesTheNextFenceAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		next              domain.SessionInterfaceTransitionPolicy
+		cancelWhileArming bool
+	}{
+		{"draining then drain", domain.SessionInterfaceTransitionDrain, false},
+		{"draining then interrupt", domain.SessionInterfaceTransitionInterrupt, false},
+		{"arming then drain", domain.SessionInterfaceTransitionDrain, true},
+		{"arming then interrupt", domain.SessionInterfaceTransitionInterrupt, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			st := sqlitetest.MustOpenAt(t, dir)
+			project := domain.ProjectRecord{ID: "proj", Path: dir, RegisteredAt: time.Now(), Config: testRoleAgents()}
+			if err := st.UpsertProject(ctx, project); err != nil {
+				t.Fatal(err)
+			}
+			sess, err := st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: "proj", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat,
+				Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
+				Metadata:  domain.SessionMetadata{WorkspacePath: dir, Branch: "main", ProviderConversationID: "native-1"},
+				CreatedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := chatsvc.New(chatsvc.Options{
+				Store: st, Sessions: st, Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString,
+				Drivers: integrationChatRegistry{domain.HarnessClaudeCode: integrationChatDriver{
+					harness: domain.HarnessClaudeCode,
+					resume:  func() ports.ChatConversation { return newIntegrationChatConversation("native-1") },
+				}},
+			})
+			t.Cleanup(func() { svc.StopAll(context.Background()) })
+			chat := &lateAbortLauncher{
+				integrationChatLauncher: integrationChatLauncher{svc},
+				cancelWhileArming:       tc.cancelWhileArming,
+				held:                    make(chan struct{}), aborting: make(chan struct{}),
+				release: make(chan struct{}), aborted: make(chan struct{}), checked: make(chan struct{}),
+			}
+			m := New(Deps{
+				Store: st, Lifecycle: lifecycle.New(st, nil), Chat: chat, Agents: singleAgent{agent: transitionAgent{}},
+				Runtime: &transitionRuntime{fakeRuntime: &fakeRuntime{}, log: &[]string{}}, Workspace: &fakeWorkspace{path: dir},
+				Messenger: &fakeMessenger{}, DataDir: dir, LookPath: func(string) (string, error) { return "/bin/true", nil },
+				Logger: slog.New(slog.DiscardHandler),
+			})
+			if _, err := m.resumeChatController(ctx, "initial Chat", sess, project,
+				ports.WorkspaceInfo{Path: dir, Branch: "main"}, false, false, ""); err != nil {
+				t.Fatal(err)
+			}
+			start := func(policy domain.SessionInterfaceTransitionPolicy) (domain.SessionInterfaceTransition, error) {
+				return m.StartInterfaceTransition(ctx, sess.ID, domain.SessionModeTUI, policy, domain.SessionInterfaceTransitionHistoryStrict)
+			}
+			firstStarted := make(chan error, 1)
+			go func() {
+				_, err := start(domain.SessionInterfaceTransitionDrain)
+				firstStarted <- err
+			}()
+			<-chat.held
+			if err := m.CancelInterfaceTransition(ctx, sess.ID); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.cancelWhileArming {
+				<-chat.aborting
+			}
+			var second domain.SessionInterfaceTransition
+			started := make(chan error, 1)
+			go func() {
+				var err error
+				second, err = start(tc.next)
+				started <- err
+			}()
+			select {
+			case err = <-started:
+				close(chat.release)
+			case <-time.After(200 * time.Millisecond):
+				close(chat.release)
+				err = <-started
+			}
+			<-chat.aborted
+			if firstErr := <-firstStarted; firstErr != nil {
+				t.Fatalf("first switch = %v", firstErr)
+			}
+			if err != nil {
+				t.Fatalf("second switch = %v", err)
+			}
+			_, sendErr := svc.Send(ctx, sess.ID, ports.ChatUserMessage{Text: "too late", Origin: domain.MessageOriginHuman})
+			close(chat.checked)
+			if !errors.Is(sendErr, chatsvc.ErrControllerHandoff) {
+				t.Fatalf("send during the second switch = %v, want it refused", sendErr)
+			}
+			for deadline := time.Now().Add(10 * time.Second); second.Active(); time.Sleep(time.Millisecond) {
+				if second, _, err = st.GetSessionInterfaceTransition(ctx, second.ID); err != nil || time.Now().After(deadline) {
+					t.Fatalf("second switch = %+v, err = %v, want it settled", second, err)
+				}
+			}
+			if second.Phase != domain.SessionInterfaceTransitionCompleted {
+				t.Fatalf("second switch = %s %s, want completed", second.Phase, second.ErrorDetail)
+			}
+		})
+	}
 }
