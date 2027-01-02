@@ -40,12 +40,65 @@ Use `ao project set-config <id> --help` or [CLI commands](/cli/commands) for fla
 
 ## Cleanup safety
 
-`ao session kill` terminates the runtime, but preserves a worktree when cleanup cannot safely remove it. `ao session cleanup` reclaims eligible terminated workspaces and skips dirty ones; run with `--dry-run` first when you want to inspect the candidates. Each result is recorded, so a workspace already released is not offered again, and a skipped one is reported with its reason (uncommitted changes, a missing repository, or a worktree locked with `git worktree lock`) and a stable code such as `dirty`, `missing_repo`, `locked_worktree` or `permission_error`, which scripts can match in the `ao session cleanup` output or the `/api/v1/sessions/cleanup` response.
+### Why did cleanup skip my session?
 
-Only archiving a session (`ao session kill`, including the archive after a merged PR) and `ao session cleanup` remove worktrees. An agent that exits on its own keeps its worktree. In the background, Orchestrator only finishes a cleanup that was already accepted but interrupted (for example by a daemon restart) and, for sessions whose worktree folder is already gone, prunes git's leftover registration and records the release; it never removes a worktree that is still on disk. A stale lock that `git worktree add` left behind is lifted during cleanup; any other lock is kept and reported.
+Preview candidates without removing anything.
 
-Orchestrator archives a session after its pull requests merge only when the session is no longer in use: no messages since the merge (or the last one is over 7 days old), not pinned, and no agent command, subagent or terminal program still running. Restoring the session or answering its agent in chat counts as a message. The 7 days do not apply to a terminal agent that does not report what you type, such as Aider. Send a message to continue an archived session. Its worktree is then rebuilt on a new branch from the latest default branch, ready for the next pull request. A branch with unmerged commits, a branch chosen with `--branch`, and a multi-repository session keep their branch.
+```bash
+ao session cleanup --dry-run
+```
 
-After cleanup, `ao session delete <id>` permanently removes the session record and its Orchestrator history; with `--cleanup` it cleans the worktree up first, never forced. Its session ID is never reused, and its spend stays in the agent account usage totals. In the desktop app, the trash icon on an archived session card does the same, cleaning up first. There the session's artifacts are kept unless you check **Also delete its artifacts**: kept artifacts stay on the Artifacts page, where they can't be edited and comments on them don't go to an agent, under their project, or under **No project** once their project is removed, until you delete them. **Start a session with this** opens a new chat with the file's path.
+**Would clean** (`wouldClean` in JSON) lists candidates without checking files or locks. To preview one project, add `--project <id>`. Cleanup takes no session ID.
 
-To delete archived sessions automatically, choose a period under Settings → Sessions → **Delete archived sessions** (7, 30 or 90 days; Never by default). Only sessions whose worktree is already cleaned up are deleted: retention never removes a worktree, so a dirty or kept one keeps its session. Retention keeps a deleted session's artifacts on the Artifacts page.
+<Steps>
+<Step>
+
+**Skipped during cleanup?** Only the actual result gives a reason and code.
+
+- `dirty` — Run `git status --short` in the session worktree to see the uncommitted changes Orchestrator kept.
+- `locked_worktree` — In the source repository, check `git worktree list --porcelain` for the lock reason. Cleanup lifts stale locks from `git worktree add` but keeps and reports all others.
+- `missing_repo` or `permission_error` — Check the repository path and access.
+
+</Step>
+<Step>
+
+**Check the session** with `ao session get <id> --json`.
+
+- `session.isTerminated` must be true. An agent exiting on its own keeps its worktree.
+- Check `session.workspaceCleanup`. Released workspaces (`removed`) and sessions without one (`not_applicable`) drop out of the preview. A worktree marked `preserved_dirty` can reappear.
+
+**Already gone** means the folder was missing, so cleanup freed no space.
+
+</Step>
+<Step>
+
+**Could cleanup still run?** If `session.workspaceCleanup` is `pending`, the daemon retries automatically, even after a skip such as `in_use_by_live_session` or `worktree_busy`.
+
+**Save any files you need elsewhere before clearing the blocker.** Once it clears, the daemon can remove a clean worktree without another command or restart.
+
+If you're only previewing and still need the worktree, stop before requesting cleanup. Before a manual retry, review every candidate in scope and address any failed [Cleanup step](/configuration/projects#setup-and-rules).
+
+</Step>
+</Steps>
+
+Scripts can match the stable `skipped[].code` in cleanup's JSON output or the `/api/v1/sessions/cleanup` response.
+
+### When can cleanup remove a worktree?
+
+Archiving (`ao session kill`) stops the runtime and requests cleanup. A later `ao session cleanup` can retry eligible terminated sessions. Neither forces removal of a dirty registered worktree.
+
+In the background, Orchestrator retries pending cleanup and resumes interrupted requests. Without an accepted request, it only prunes stale Git registrations and records the release of worktrees already gone from disk.
+
+### After a pull request merges
+
+**Archive on merge** requires at least one merged PR and no open PRs. The worker must be idle and unpinned, with no agent command, subagent or terminal program running.
+
+A message after the merge postpones archiving. Restoring the session or answering in chat counts. This delay ends after 7 days without interaction, except for terminal agents like Aider that don't report typed messages.
+
+Send a message to continue an archived session. After a merge to the default branch, Orchestrator normally rebuilds a released worktree on a new branch from its latest tip. It keeps the original branch for unmerged commits, an explicit `--branch` or a multi-repository session.
+
+### What happens to history and artifacts?
+
+- **Permanent deletion** removes the archived session record and history after cleanup. The desktop trash action and the CLI's `--cleanup` option attempt cleanup first, never by force. Session IDs are never reused. Branches, PRs and account usage totals stay.
+- **Retention** under Settings → Sessions → **Delete archived sessions** defaults to **Never** (7, 30 or 90 days available). It never removes worktrees. A kept worktree protects its session.
+- **Artifacts** survive retention. Manual deletion keeps them unless you choose to delete them too. [Kept artifacts](/guides/artifacts#archive-a-session-that-has-artifacts) remain read-only under their project or **No project** if it's removed. Comments don't reach an agent. **Start a session with this** opens a new chat with the file's path.
