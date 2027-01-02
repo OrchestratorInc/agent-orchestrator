@@ -45,12 +45,13 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { isCloudArtifactFilesQueryKeyOf } from "../../hooks/useCloudArtifacts";
 import { cloudSessionsQueryKey, remoteWorkspaceQueryKey, workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { useTranslation } from "react-i18next";
+import { usePointerRest } from "../../hooks/usePointerRest";
+import { warmArtifactHoverPreview } from "../../lib/artifact-preview";
 import { artifactTitle } from "../../lib/artifacts";
 import { artifactFileIcon, artifactTypeLabel } from "../artifact-file-icon";
 import { LOCAL_HOST } from "../../lib/hosts";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
 import { ChevronRight, WrapText } from "@/components/app-icons";
@@ -70,6 +71,7 @@ import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISL
 import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
+import { remarkSoftBreaks } from "../../lib/remark-soft-breaks";
 import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
@@ -90,7 +92,7 @@ import { MarkdownFrontmatterPreview } from "./MarkdownFrontmatterPreview";
 import { LinkFavicon } from "../LinkPreviewCard";
 import { GitHubMark, PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink, pullRequestChipLabel } from "./PullRequestLink";
 import { useCachedLinkFavicons } from "../../hooks/useLinkPreview";
-import { canLoadLinkFavicon, isPullRequestLink, preloadLinkFavicon } from "../../lib/link-preload";
+import { canLoadLinkFavicon, isPullRequestLink, preloadLinkFavicon, warmArtifactLink } from "../../lib/link-preload";
 import { ChatPathMenu, ChatPathMenuContext } from "../ChatPathMenu";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, type SessionLinkPreview } from "../SessionLinkPreviewCard";
 import {
@@ -777,7 +779,7 @@ function MarkdownLink(props: MarkdownLinkProps) {
 function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
 	const workspaces = useChatLinkWorkspaces();
 	const ready = useContext(ChatLinkWorkspacesReady);
-	return <MarkdownLinkTarget {...props} sessionRoute={ready ? sessionLinkForWebLink(props.href, workspaces) : undefined} />;
+	return <MarkdownLinkTarget {...props} sessionRoute={sessionLinkForWebLink(props.href, ready ? workspaces : EMPTY_LINK_WORKSPACES)} />;
 }
 
 /**
@@ -860,14 +862,14 @@ export function InlineLinkFavicon({ href }: { href: string }) {
 /** A session's chip in a reply: its mark and the link's words, or the session's name for a bare link. */
 function SessionChipContent({ href, bare, children }: { href: string; bare: boolean; children: ReactNode }) {
 	const workspaces = useChatLinkWorkspaces();
-	const { sessionLinkHostId } = useContext(OpenChatLink);
+	const ready = useContext(ChatLinkWorkspacesReady);
 	const words = (
 		<InsideMarkdownLink.Provider value>
 			<InsideChip.Provider value>{children}</InsideChip.Provider>
 		</InsideMarkdownLink.Provider>
 	);
 	return (
-		<LinkedSession href={href} workspaces={workspaces} sourceHostId={sessionLinkHostId}>
+		<LinkedSession href={href} workspaces={workspaces} ready={ready}>
 			{({ title, mark }) => (
 				<>
 					{mark ?? <AOMascot className="size-icon-sm shrink-0 self-center" />}
@@ -1061,6 +1063,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			filePath={ownArtifact ?? (filePath && href ? workspaceFileOpenTarget(href, filePath) : filePath)}
 			menuPath={menuPath ?? (href && (filePath || isPotentialWorkspaceFileLink(href)) ? normalizeWorkspaceFileReference(href) : undefined)}
 			onFileOpen={onFileOpen}
+			onHoverIntent={sessionLink && route && !isSessionLink(route) ? () => warmArtifactLink(route, sessionLinkHostId) : undefined}
 			hoverPreview={placeLink ? undefined : sessionLink
 				? () => isSessionLink(route!)
 					? <SessionLinkPreviewCard href={route!} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} onOpen={onSessionLinkOpen && ((event) => (opensInMainView(event) ? onSessionLinkOpen(route!, { mainView: true }) : onSessionLinkOpen(route!)))} {...preview} />
@@ -1120,7 +1123,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		>
 			{sentSessionChip && route ? (
 				canReadSessions
-					? <LinkedSessionChipFace href={route} label={sentSessionChip} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+					? <LinkedSessionChipFace href={route} label={sentSessionChip} bare={bareSession} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 					: <ComposerChipFace kind="session" value={route} label={sentSessionChip} />
 			) : chip && pullRequest ? <PullRequestChipContent href={pullRequest.url} repo={chip.repo} number={chip.number} /> : site ? (
 				<LinkSiteChipContent url={href!}>{children}</LinkSiteChipContent>
@@ -1506,7 +1509,7 @@ const COMPONENTS: Components = {
 	// Wide tables scroll inside their own container so the conversation column
 	// never scrolls sideways.
 	table: ({ children }) => (
-		<div data-no-swipe-nav="" className="my-2.5 overflow-x-auto rounded-lg border border-border">
+		<div data-markdown="table-scroller" data-no-swipe-nav="" className="my-2.5 overflow-x-auto rounded-panel border border-border">
 			<table className="w-full border-collapse text-xs">{children}</table>
 		</div>
 	),
@@ -1555,28 +1558,11 @@ const USER_LITERAL_CONSTRUCTS = [
 	"gfmFootnoteDefinition", "gfmFootnoteCall", "gfmPotentialFootnoteCall",
 ];
 
-function remarkUserSubset(this: Processor) {
+export function remarkUserSubset(this: Processor) {
 	const data = this.data();
 	(data.micromarkExtensions ??= []).push({ disable: { null: USER_LITERAL_CONSTRUCTS } });
 }
 
-type MarkdownParent = { children: RootContent[] };
-
-/** A newline the person typed is a line break, as it was in the plain bubble. */
-function splitSoftBreaks(parent: MarkdownParent) {
-	parent.children = parent.children.flatMap((child): RootContent[] => {
-		if ("children" in child) splitSoftBreaks(child as MarkdownParent);
-		if (child.type !== "text" || !child.value.includes("\n")) return [child];
-		return child.value.split("\n").flatMap((value, index): RootContent[] => [
-			...(index > 0 ? [{ type: "break" } as const] : []),
-			...(value ? [{ type: "text", value } as const] : []),
-		]);
-	});
-}
-
-function remarkSoftBreaks() {
-	return (tree: Root) => splitSoftBreaks(tree);
-}
 
 const USER_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkSessionLinks, remarkUserSubset, remarkSoftBreaks];
 
@@ -1657,11 +1643,11 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 	const queryClient = useContext(QueryClientContext);
 	const cards = hrefs.flatMap((href) => {
 		const target = parseArtifactLink(href);
-		const session = target && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
+		const session = target && !target.hostId && source.workspaces.find((workspace) => workspace.id === target.projectId)?.sessions.find((candidate) => candidate.id === target.sessionId);
 		const artifact = target && session ? artifactAtPath(session.artifactFiles, target.path) : undefined;
 		return session && artifact ? [{ href, session, artifact }] : [];
 	});
-	const unlisted = hrefs.filter((href) => parseArtifactLink(href) && !cards.some((card) => card.href === href)).join("\n");
+	const unlisted = hrefs.filter((href) => parseArtifactLink(href)?.hostId === undefined && !cards.some((card) => card.href === href)).join("\n");
 	const remoteHostId = sessionLinkHostId && sessionLinkHostId !== LOCAL_HOST ? sessionLinkHostId : undefined;
 	useEffect(() => {
 		if (!unlisted || !source.ready || !queryClient) return;
@@ -1675,6 +1661,7 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 		void queryClient.invalidateQueries({ predicate: (query) => isCloudArtifactFilesQueryKeyOf(query.queryKey, sessionIds) });
 	}, [unlisted, source.ready, queryClient, remoteHostId, sessionLinkSourceKind]);
 	const { t } = useTranslation();
+	const rest = usePointerRest();
 	const turn = useContext(TurnArtifactPaths);
 	const previews = cards.filter(({ session, artifact }) => !turn || turn.sessionId !== session.id || !turn.paths.has(artifact.path));
 	if (previews.length === 0) return null;
@@ -1689,6 +1676,8 @@ export function ReplyArtifactCards({ hrefs }: { hrefs: readonly string[] }) {
 						<HoverCard>
 							<HoverCardTrigger asChild>
 								<Pressable
+									onPointerEnter={() => queryClient && rest.start(() => warmArtifactHoverPreview(row, queryClient))}
+									onPointerLeave={rest.stop}
 									onClick={() => openSession?.(href)}
 									className="group flex w-full min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring/60"
 								>

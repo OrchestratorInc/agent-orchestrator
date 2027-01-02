@@ -14,7 +14,7 @@ import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
 import { anchorSpells, currentSettingsNavigation, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
 import { OpenSessionInPanel } from "./bot-navigation";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
-import { CLOUD_LINK_HOST, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionLink } from "./session-links";
+import { artifactLink, CLOUD_LINK_HOST, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionLink } from "./session-links";
 import type { SessionOpenOptions } from "./session-panel";
 
 export const SessionLinkFallbackContext = createContext<{ open: (url: string, cloudProject: boolean) => void; cancel: () => void } | null>(null);
@@ -124,15 +124,19 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 		if (target.hostId) {
 			const { projectId, sessionId, hostId } = target;
 			if (hostId === CLOUD_LINK_HOST && fallback) {
-				fallback.open(sessionLink(projectId, sessionId), true);
+				fallback.open(artifact ? artifactLink(projectId, sessionId, artifact.path) : sessionLink(projectId, sessionId), true);
 				return true;
 			}
 			fallback?.cancel();
 			const plainLink = sessionLink(projectId, sessionId);
+			const openOn = (workspaces: WorkspaceSummary[], ...host: [hostId?: string]) => {
+				const listed = resolveSessionLink(plainLink, workspaces);
+				if (artifact) requestWorkspaceFileOpen(sessionId, artifact.path, host[0], "artifact");
+				else if (listed?.isTerminated) restoreArchived(listed, host[0]);
+				navigateToSession(projectId, sessionId, ...host);
+			};
 			if (connectedHost(hostId)) {
-				const listed = resolveSessionLink(plainLink, cachedRemoteWorkspaces(queryClient, hostId) ?? []);
-				if (listed?.isTerminated) restoreArchived(listed, hostId);
-				navigateToSession(projectId, sessionId, hostId);
+				openOn(cachedRemoteWorkspaces(queryClient, hostId) ?? [], hostId);
 				return true;
 			}
 			const request = latest.current;
@@ -140,11 +144,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			void queryClient.fetchQuery(machineIdQueryOptions).catch(() => undefined).then((machineId) => {
 				// Another link, or going anywhere else, has taken over since.
 				if (latest.current !== request || router.state.location.href !== from) return;
-				if (machineId === hostId) {
-					const listed = resolveSessionLink(plainLink, queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey) ?? []);
-					if (listed?.isTerminated) restoreArchived(listed);
-					navigateToSession(projectId, sessionId);
-				}
+				if (machineId === hostId) openOn(queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey) ?? []);
 				else showGlobalToast(appI18n.t("deepLink.sessionHostUnavailable"), undefined, { tone: "error", placement: "top-center", dismissible: true, dedupeKey: "session-link:error" });
 			});
 			return true;
@@ -159,7 +159,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 			return false;
 		}
 		const resolved = resolveSessionLink(url, source.workspaces);
-		if (!resolved && !artifact && !remoteHostId && fallback) {
+		if (!resolved && fallback) {
 			// Even when the worker is off the first page, its project can
 			// distinguish an owned Cloud link from a same-ID machine session.
 			fallback.open(url, sourceKind === "cloud" && source.workspaces.some((entry) => entry.id === target.projectId));

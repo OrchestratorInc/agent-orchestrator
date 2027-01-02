@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,9 +10,35 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
+
+func TestOpenStoreStartsOnlyNewDesktopInstallsOnV2(t *testing.T) {
+	existing := t.TempDir()
+	for _, tc := range []struct {
+		name, dir, owner string
+		want             domain.OrchestratorMode
+	}{
+		{"new server install", existing, "", domain.OrchestratorModeV1},
+		{"existing install opened by the app", existing, "app", domain.OrchestratorModeV1},
+		{"new desktop install", t.TempDir(), "app", domain.OrchestratorModeV2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_OWNER", tc.owner)
+			store, err := openStore(config.Config{DataDir: tc.dir}, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = store.Close() }()
+			settings, err := store.GetAppSettings(context.Background())
+			if err != nil || settings.OrchestratorMode != tc.want {
+				t.Fatalf("mode = %q, err = %v; want %q", settings.OrchestratorMode, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestOpenStoreRefusesDatabaseMigratedByNewerAO(t *testing.T) {
 	cfg := config.Config{DataDir: t.TempDir()}

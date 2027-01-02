@@ -444,15 +444,13 @@ func claudeNestedMap(meta map[string]any, key string) map[string]any {
 // keeps its own picker.
 func claudeConfiguredModels(ctx context.Context, workingDir string, env map[string]string) []ports.AgentModelInfo {
 	configured := strings.TrimSpace(agentcreds.ResolveClaudeSettings(ctx, workingDir, env, agentcreds.ResolveOptions{}).Model)
-	ids := append([]string{configured}, strings.Split(env[harnessendpoint.ClaudeModelListEnv], ",")...)
-	var models []ports.AgentModelInfo
-	seen := map[string]bool{}
+	spec, _ := harnessendpoint.Lookup("claude-code")
+	ids := spec.ModelList(map[string]string{spec.ModelEnv: configured, spec.ModelListEnv: env[spec.ModelListEnv]})
+	if len(ids) == 0 {
+		return nil
+	}
+	models := make([]ports.AgentModelInfo, 0, len(ids))
 	for _, id := range ids {
-		id = strings.TrimSpace(id)
-		if id == "" || seen[id] || isClaudeNativeModelAlias(id) {
-			continue
-		}
-		seen[id] = true
 		models = append(models, ports.AgentModelInfo{ID: id, Label: id, IsDefault: id == configured})
 	}
 	return models
@@ -557,8 +555,8 @@ func claudeACPLaunchEnv(
 }
 
 func isClaudeNativeModelAlias(model string) bool {
-	switch strings.ToLower(strings.TrimSpace(model)) {
-	case "default", "sonnet", "opus", "haiku", "fable", "opus[1m]":
+	switch strings.TrimSuffix(strings.ToLower(strings.TrimSpace(model)), "[1m]") {
+	case "default", "sonnet", "opus", "haiku", "fable":
 		return true
 	default:
 		return false

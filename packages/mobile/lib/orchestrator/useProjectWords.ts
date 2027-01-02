@@ -1,13 +1,13 @@
 import { CLOUD_HOST_ID } from "../cloud/mapping";
 import { useAppSelector } from "../store";
 import { useMakesCloudOrchestrators } from "./useOrchestratorPlaces";
-import { ORCHESTRATOR_V2_EXPERIMENT, useShownOrchestratorModes } from "./useOrchestratorPresentation";
-import { useExperiment } from "../experiments/store";
+import { useShownOrchestratorModes } from "./useOrchestratorPresentation";
 import { ORCHESTRATOR_WORDS, PROJECT_WORDS, type ProjectWords } from "./words";
+import { useOrchestratorV2 } from "./v2Setting";
 
 /** Cloud reads as V2 for everyone, so it needs an orchestrator to show or to offer. */
 function useCloudShowsOrchestrators(): boolean {
-	const on = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	const on = useOrchestratorV2();
 	const offered = useMakesCloudOrchestrators();
 	const held = useAppSelector((state) => Boolean(state.cloud?.projects.some((project) => project.identity)));
 	return offered || (on && held);

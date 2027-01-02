@@ -354,6 +354,7 @@ vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined 
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
 vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
 vi.mock("../components/BrowserTurnRuntime", () => ({ BrowserTurnRuntime: () => null }));
+vi.mock("../components/chat/CloudBotMentionRuntime", () => ({ CloudBotMentionRuntime: () => null }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => {
@@ -414,6 +415,7 @@ vi.mock("../components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("../components/OrchestratorReplacementDialog", () => ({ OrchestratorReplacementDialog: () => null }));
 vi.mock("../components/OpenShareLinkDialog", () => ({ ShareLinkHost: () => null }));
 vi.mock("../components/SharedArtifactLinkHost", () => ({ SharedArtifactLinkHost: () => null }));
+vi.mock("../components/SlackConnectHost", () => ({ SlackConnectHost: () => null }));
 vi.mock("../components/TitlebarNav", async () => {
 	const { sidebarIsVisible, useUiStore: useStore } = await vi.importActual<
 		typeof import("../stores/ui-store")
@@ -460,6 +462,7 @@ vi.mock("../lib/shell-context", () => ({
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
 vi.mock("../components/ArchiveOnMergeNotice", () => ({ ArchiveOnMergeNotice: () => null }));
+vi.mock("../components/projectbots/OrchestratorV2IntroHost", () => ({ OrchestratorV2IntroHost: () => null }));
 vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
 	SidebarProvider: ({ children, open }: PropsWithChildren<{ open?: boolean }>) => (
@@ -1591,6 +1594,19 @@ describe("shell new-session shortcut subscription", () => {
 			replace: false,
 		});
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
+	});
+
+	it("opens in the last project from a page with no project in scope", async () => {
+		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		await renderShell();
+
+		emitShortcut();
+
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it.each(["/new", "/NEW"])("stays with the project the new chat page shows at %s, not the last one opened", async (path) => {

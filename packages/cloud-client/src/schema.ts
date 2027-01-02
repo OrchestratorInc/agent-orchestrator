@@ -1742,6 +1742,218 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/slack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description The caller's own Slack connection in this organization, null when they have none. The Slack operations answer only while features lists slack; without it they answer 404. */
+        get: operations["getSlackConnection"];
+        put?: never;
+        post?: never;
+        /** @description Forgets the caller's Slack connection and revokes it at Slack. 409 SLACK_HAS_BOTS while they still have Slack bots in this organization. */
+        delete: operations["disconnectSlack"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/slack/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Starts connecting a Slack workspace, or connecting it again. The caller opens authorizeUrl in a browser and picks a workspace; Slack's answer then returns to the desktop app as ao-app://slack?code=...&state=... (or error=...&state=...), and connectSlack finishes it. */
+        post: operations["authorizeSlack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/slack/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Finishes connecting Slack with the state and code Slack returned. Only the person who started it can, in the same organization, once. 400 SLACK_LINK_EXPIRED for any other state or code, 409 SLACK_GRANT_INCOMPLETE when they did not allow everything asked for in one workspace, 409 SLACK_HAS_BOTS when they pick another workspace or Slack account while they still have bots, 403 SLACK_OTHER_WORKSPACE for a workspace the deployment does not allow. */
+        post: operations["connectSlack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/slack/bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        /** @description Every Slack bot the caller has in this organization, those of orchestrators on their own computers included, also when the computer is no longer linked. */
+        get: operations["listSlackBots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The Slack bot the caller has for this project's orchestrator, null when they have none. */
+        get: operations["getSlackBot"];
+        put?: never;
+        /** @description Makes a Slack app for this project's orchestrator and installs it in the caller's connected workspace, named after the orchestrator. It can take a minute or two. Only the orchestrator's owner can (403 NOT_ORCHESTRATOR_OWNER), and only in Orchestrator V2 (409 SLACK_NEEDS_V2). 403 SLACK_OTHER_WORKSPACE when the deployment no longer allows their workspace. 409 SLACK_NOT_CONNECTED, SLACK_RECONNECT, SLACK_BOT_EXISTS, SLACK_ADMIN_APPROVAL, SLACK_APP_LIMIT, SLACK_NAME_REFUSED and SLACK_BUSY say what to do first. 502 SLACK_CREATE_UNKNOWN when Slack did not confirm the app and SLACK_REFUSED for any other refusal; both carry a message to show. */
+        post: operations["createSlackBot"];
+        /** @description Deletes the bot's Slack app, then the bot. When Slack fails the bot stays in state deleting and the control plane tries again. 409 SLACK_BOT_BUSY while it is still being made. */
+        delete: operations["deleteSlackBot"];
+        options?: never;
+        head?: never;
+        /** @description Changes who the caller's bot answers and where. What is left out stays as it is. 404 not_found when the caller has no bot here. */
+        patch: operations["updateSlackBot"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/reinstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Installs the bot's Slack app again, with the permissions this version asks for. Its messages and channels stay. Refusals are those of createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed, SLACK_APP_GONE when Slack no longer has its app. */
+        post: operations["reinstallSlackBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/projects/{projectId}/slack-bot/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        /** @description The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL when its app lacks the permission to list them. */
+        get: operations["listSlackBotChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        /** @description The Slack bot of an orchestrator on the caller's own linked computer, null when it has none. */
+        get: operations["getComputerSlackBot"];
+        put?: never;
+        /** @description As createSlackBot, for an orchestrator on the caller's own computer. 409 COMPUTER_OFFLINE when the computer does not answer, 404 when it is not linked to the caller's account or has no such project. Messages sent to the bot while the computer is off wait up to a day. */
+        post: operations["createComputerSlackBot"];
+        /** @description As deleteSlackBot. The computer need not be linked or on. */
+        delete: operations["deleteComputerSlackBot"];
+        options?: never;
+        head?: never;
+        /** @description As updateSlackBot. Only the owner can use a computer's bot, so teammates true is 409 SLACK_OWNER_ONLY. */
+        patch: operations["updateComputerSlackBot"];
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/reinstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Installs the bot's Slack app again, with the permissions this version asks for. Its messages and channels stay. Refusals are those of createSlackBot; 409 SLACK_BOT_BUSY while it is being made or removed, SLACK_APP_GONE when Slack no longer has its app. */
+        post: operations["reinstallComputerSlackBot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/remote-hosts/{hostId}/projects/{projectId}/slack-bot/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        /** @description The Slack channels the bot was added to, by name. 409 SLACK_REINSTALL when its app lacks the permission to list them. */
+        get: operations["listComputerSlackBotChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/service-keys": {
         parameters: {
             query?: never;
@@ -5039,6 +5251,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/worker/quick-replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Offers one-click replies with the message of the turn an Orchestrator
+         *     V2 orchestrator is running, which is what the suggest_replies tool of
+         *     `ao mcp` calls in a Cloud sandbox. It returns at once: the turn is not
+         *     paused and nobody is notified. The control plane appends a
+         *     chat.activity event for the running turn whose activity is
+         *     {id: "quick-replies", kind: "quick_replies", status: "completed",
+         *     summary: "", detail: {replies: [{label, text, recommended}]}}. The
+         *     newest one of a turn wins. A client shows them under the
+         *     orchestrator's latest message until the user sends anything, and
+         *     sends a picked reply's text as an ordinary user message; a client
+         *     that does not know the kind ignores it. 400 quick_replies_invalid
+         *     without 2 different replies; 409 quick_replies_not_orchestrator from
+         *     a session that is not an orchestrator's; 409 quick_replies_no_active_turn when no turn of
+         *     the session is running on this worker. Requires `worker:connect`.
+         *      */
+        post: operations["suggestWorkerQuickReplies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/worker/artifacts/share": {
         parameters: {
             query?: never;
@@ -5945,6 +6188,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/remote-hosts/{hostId}/slack-messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description The machine sends a Slack message that the user asked an orchestrator
+         *     on it to send, as that orchestrator's Slack bot. A repeated `id` with
+         *     the same content is posted once and answers as the first did. A
+         *     deployment that predates this route answers 404 without an error
+         *     envelope.
+         *      */
+        post: operations["sendRemoteHostSlackMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/remote-hosts/{hostId}/tunnel": {
         parameters: {
             query?: never;
@@ -6366,6 +6634,19 @@ export interface components {
         RemoteHostTunnelRequest: {
             /** @description Replace the tunnel under the same address. A repair within a minute of the tunnel's last change returns the current tunnel with `repaired` unset. */
             repair?: boolean;
+        };
+        RemoteHostSlackMessage: {
+            /** @description The machine's own id for this message. */
+            id: string;
+            /** @description The project on the machine whose orchestrator sends it. */
+            projectId: string;
+            /** @description A channel the bot is in, by name or ID, or `me` for the user's own direct messages. */
+            to: string;
+            text: string;
+        };
+        RemoteHostSlackMessageSent: {
+            /** @description The channel as `#name`, or `me`. */
+            to: string;
         };
         RemoteHostBot: {
             /** @description False once the bot's key is revoked, expired or no longer reaches this machine, or its webhook is removed. */
@@ -6817,7 +7098,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch, prWatchLimit and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7079,6 +7360,72 @@ export interface components {
             revokedAt?: string | null;
             /** @description The selected computer IDs. Omission means no computers are selected. */
             computerIds?: string[];
+        };
+        SlackConnection: {
+            teamId: string;
+            teamName: string;
+            /** @description The caller's own Slack account in the workspace. */
+            slackUserId: string;
+            /** @description Slack no longer accepts this connection, so the caller has to connect again. */
+            reconnect: boolean;
+            /** Format: date-time */
+            connectedAt: string;
+        };
+        SlackConnectionResponse: {
+            connection: components["schemas"]["SlackConnection"] | null;
+        };
+        SlackAuthorization: {
+            /** Format: uri */
+            authorizeUrl: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        ConnectSlackInput: {
+            state: string;
+            code: string;
+        };
+        SlackBot: {
+            /** @description The orchestrator's project, on the computer hostId names when that is present. */
+            projectId: string;
+            /** @description The caller's computer the orchestrator runs on. Absent for a Cloud project. */
+            hostId?: string;
+            name: string;
+            /** @enum {string} */
+            state: "creating" | "active" | "deleting";
+            /** @description The bot's Slack app. Absent until Slack made it. */
+            appId?: string;
+            /** @description People the orchestrator is shared with may use the bot too, each with their own Slack connection and the access they already have. Absent means false. */
+            teammates?: boolean;
+            /** @description The bot answers in channels, not only in direct messages. Absent means true. */
+            channels?: boolean;
+            /** @description User ids of the only teammates who may use the bot while teammates is true. Null or absent means all of them. */
+            people?: string[] | null;
+            /** @description Slack ids of the only channels the bot answers in while channels is true. Null or absent means all of them. */
+            channelIds?: string[] | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        UpdateSlackBotInput: {
+            teammates?: boolean;
+            channels?: boolean;
+            /** @description Null for all teammates. */
+            people?: string[] | null;
+            /** @description Null for all channels. */
+            channelIds?: string[] | null;
+        };
+        SlackChannel: {
+            id: string;
+            name: string;
+            private: boolean;
+        };
+        SlackChannelList: {
+            channels: components["schemas"]["SlackChannel"][];
+        };
+        SlackBotResponse: {
+            bot: components["schemas"]["SlackBot"] | null;
+        };
+        SlackBotList: {
+            bots: components["schemas"]["SlackBot"][];
         };
         ServiceKeyList: {
             keys: components["schemas"]["ServiceKey"][];
@@ -7980,15 +8327,20 @@ export interface components {
             objectiveTemplate?: string;
             /** @description How the orchestrator works toward its objective, separate from the user's orchestratorRules, which win over these. */
             objectiveRules?: string;
+            /** @description True while objectiveRules are still the ones of the objective before this one. They stay in force until the orchestrator saves new ones. */
+            objectiveRulesStale?: boolean;
             /** @description Whether the orchestrator has the PR watch tool. */
             prWatch?: boolean;
-            /** @description How many different PRs it may watch at once. Absent means the default, 5. */
+            /**
+             * @deprecated
+             * @description Ignored. Any number of PRs can be watched. Older control planes return their limit here.
+             */
             prWatchLimit?: number;
             /** @description Whether its first-open setup (look and name) is done. */
             setUp: boolean;
             nameSet: boolean;
         };
-        /** @description The stored part of OrchestratorIdentityView (config.identity). Written with PATCH .../identity, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. Fields a newer client stores are kept by older servers' saves. Limits shared with local orchestrators: name up to 64 characters with no control characters or '@' and no leading or trailing spaces; color "colour" or "colour.character", up to 32 characters; objective up to 16 KB; objectiveRules up to 8 KB; prWatchLimit 1 to 50. A changed objective clears objectiveTemplate, objectiveRules, prWatch and prWatchLimit. */
+        /** @description The stored part of OrchestratorIdentityView (config.identity). Written with PATCH .../identity, and at creation from POST .../orchestrators' name, color and objective; never through a project's config on create or a settings PATCH. Fields a newer client stores are kept by older servers' saves. Limits shared with local orchestrators: name up to 64 characters with no control characters or '@' and no leading or trailing spaces; color "colour" or "colour.character", up to 32 characters; objective up to 16 KB; objectiveRules up to 8 KB. */
         OrchestratorIdentity: {
             name?: string;
             color?: string;
@@ -7997,6 +8349,10 @@ export interface components {
             objectiveTemplate?: string;
             objectiveRules?: string;
             prWatch?: boolean;
+            /**
+             * @deprecated
+             * @description Ignored.
+             */
             prWatchLimit?: number;
             setUp?: boolean;
         } & {
@@ -8133,7 +8489,7 @@ export interface components {
         SetOrchestratorModeInput: {
             mode: components["schemas"]["OrchestratorMode"];
         };
-        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. objectiveRules, prWatch, prWatchLimit and morningBrief are sent only to a control plane whose offering lists orchestrator.objectives. They need an objective: objectiveRules that are not empty, prWatch true, a prWatchLimit or morningBrief true without one are refused with 422 validation_error. An empty objectiveRules clears them. prWatchLimit is 1 to 50 (50 is "all"). morningBrief true adds the objective-managed daily 9 am brief and false removes it. objectiveTemplate, sent only with an objective and only to a control plane whose offering lists orchestrator.objective-template, makes that objective the ready one it names: the orchestrator takes the template's objectiveRules, prWatch and objective-managed routines. An unknown template, or an empty objective, ignores it. */
+        /** @description Omitted or null fields keep their stored value. Name, color and objective are trimmed, then held to OrchestratorIdentity's limits; a value that breaks them is refused with 422 validation_error. objectiveRules, prWatch and morningBrief are sent only to a control plane whose offering lists orchestrator.objectives. They need an objective: objectiveRules that are not empty, prWatch true or morningBrief true without one are refused with 422 validation_error. An empty objectiveRules clears them. A changed objective keeps objectiveRules, prWatch, the orchestrator's PR watches and its routines until the orchestrator replaces them, and has it look at them again. An empty objective removes the ones that came with it, and keeps what the user made or asked for. Saving the previous objective again brings its setup back. prWatchLimit is accepted from older clients and ignored. morningBrief true adds the objective-managed daily 9 am brief and false removes it. objectiveTemplate, sent only with an objective and only to a control plane whose offering lists orchestrator.objective-template, makes that objective the ready one it names: the orchestrator takes the template's objectiveRules, prWatch and objective-managed routines. An unknown template, or an empty objective, ignores it. */
         SetOrchestratorIdentityInput: {
             name?: string | null;
             color?: string | null;
@@ -8141,6 +8497,10 @@ export interface components {
             objectiveTemplate?: string | null;
             objectiveRules?: string | null;
             prWatch?: boolean | null;
+            /**
+             * @deprecated
+             * @description Ignored. Any number of PRs can be watched.
+             */
             prWatchLimit?: number | null;
             morningBrief?: boolean | null;
             setUp?: boolean | null;
@@ -9779,6 +10139,11 @@ export interface components {
             };
             /** @description The name of the bot (API key) that owns the session, because it started or took over the session. Omitted when no live key owns it. */
             ownerName?: string;
+            /**
+             * Format: uuid
+             * @description The orchestrator session this one belongs to, always in the same project: the one that started it, or the project's orchestrator that adopted it when it was created. Omitted for a session without one, and by older control planes.
+             */
+            parentSessionId?: string;
             outputType?: components["schemas"]["SessionOutputType"];
             /** @description How many committed artifact files the session has, on the session read and list routes while the deployment keeps artifacts. */
             artifactCount?: number;
@@ -9974,6 +10339,17 @@ export interface components {
             url: string;
             /** Format: date-time */
             expiresAt: string;
+        };
+        WorkerQuickRepliesInput: {
+            /** @description The replies offered; repeats are dropped, and the first 4 are kept. */
+            replies: {
+                /** @description The button's words; cut at 60 characters. */
+                label: string;
+                /** @description The user message it sends, not starting with /; the label when empty. */
+                text: string;
+                /** @description The one reply the orchestrator recommends; it is shown first. */
+                recommended?: boolean;
+            }[];
         };
         WorkerRenderInput: {
             /** @description The page's full HTML, local images already inlined; at most 25 MiB. */
@@ -16571,6 +16947,439 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSlackConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's Slack connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackConnectionResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    disconnectSlack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Slack is disconnected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    authorizeSlack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Slack page to open. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackAuthorization"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    connectSlack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectSlackInput"];
+            };
+        };
+        responses: {
+            /** @description The new connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackConnectionResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSlackBots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's Slack bots. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's Slack bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new bot. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSlackBot: {
+        parameters: {
+            query?: {
+                /** @description Also forget the bot when Slack does not let the caller delete its app; the app then stays in Slack for a workspace admin to remove. */
+                forget?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bot is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSlackBotInput"];
+            };
+        };
+        responses: {
+            /** @description The changed bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reinstallSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reinstalled bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSlackBotChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bot's channels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackChannelList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getComputerSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's Slack bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createComputerSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new bot. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteComputerSlackBot: {
+        parameters: {
+            query?: {
+                /** @description Also forget the bot when Slack does not let the caller delete its app; the app then stays in Slack for a workspace admin to remove. */
+                forget?: boolean;
+            };
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bot is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateComputerSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSlackBotInput"];
+            };
+        };
+        responses: {
+            /** @description The changed bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reinstallComputerSlackBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reinstalled bot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackBotResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listComputerSlackBotChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+                /** @description The project's id on that computer. */
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bot's channels. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlackChannelList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listServiceKeys: {
         parameters: {
             query?: never;
@@ -19157,6 +19966,8 @@ export interface operations {
             query?: {
                 /** @description The message forwards text its sender did not write, such as a pull request's comment. The control plane does not take it as only the sender's own words. Not for a continuation (422). A control plane that does not know it ignores it. */
                 quotesOthers?: boolean;
+                /** @description Questions the agent asked without waiting stay open and can still be answered after this message. Without it, a person's message closes the ones its sender may answer. While the running turn waits on a question that is not async or on an approval, the message stays queued: steering it into that turn would cancel the request. A control plane that does not know it ignores it. */
+                keepQuestionsOpen?: boolean;
             };
             header: {
                 /** @description Reusing a key with the same command returns the original result.
@@ -20535,7 +21346,10 @@ export interface operations {
     };
     steerQueuedMessage: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description A running turn that waits on a question that is not async or on an approval is not steered, which would cancel the request (TURN_NOT_STEERABLE; the message stays queued). A control plane that does not know it ignores it. */
+                keepQuestionsOpen?: boolean;
+            };
             header: {
                 /** @description Reusing a key with the same command returns the original result.
                  *     Reusing it with a different command returns an IDEMPOTENCY_CONFLICT.
@@ -22506,6 +23320,31 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    suggestWorkerQuickReplies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerQuickRepliesInput"];
+            };
+        };
+        responses: {
+            /** @description The replies are on the running turn. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
     shareWorkerArtifact: {
         parameters: {
             query?: never;
@@ -23892,6 +24731,8 @@ export interface operations {
             /** @description Published. */
             204: {
                 headers: {
+                    /** @description "1" while this control plane offers Slack bots, so the machine's orchestrators know they can be asked to send in Slack. Absent otherwise, and on an older control plane. */
+                    "X-AO-Slack"?: "1";
                     [name: string]: unknown;
                 };
                 content?: never;
@@ -23929,6 +24770,40 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
             401: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    sendRemoteHostSlackMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's stable identity, `h_` followed by a UUID. */
+                hostId: components["parameters"]["RemoteHostId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteHostSlackMessage"];
+            };
+        };
+        responses: {
+            /** @description Slack has the message. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteHostSlackMessageSent"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `unauthorized`: the credential is missing or malformed, no account lists the machine under it, or the listing has a host key and the request's `X-AO-Host-Signature` is missing, invalid or expired. */
+            401: components["responses"]["Error"];
+            /** @description Not sent, and `message` says why: `SLACK_NO_BOT`, `SLACK_SEVERAL_BOTS`, `SLACK_NOT_IN_CHANNEL`, `SLACK_CHANNEL_NOT_ALLOWED`, `SLACK_OTHER_WORKSPACE` or another `SLACK_` code. `SLACK_UNCONFIRMED` means Slack may have it. */
+            409: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
     };

@@ -1,6 +1,7 @@
 import type { NativeScrollEvent } from "react-native";
 import { queueHeldByFailure, type ConversationItem, type ConversationSnapshot } from "./types";
 
+export type ScrollPosition = { height: number; offset: number };
 type ScrollMetrics = Pick<NativeScrollEvent, "contentOffset" | "contentSize" | "layoutMeasurement">;
 
 /** How close to the end, in points, still counts as reading the newest message. */
@@ -45,7 +46,7 @@ export function nearsOlderHistory(offset: number, viewport: number): boolean {
  * the last scroll event and the content itself reported (the content can
  * resize after the last scroll event), and the last offset.
  */
-export type OlderLanding = { heights: readonly number[]; offset: number; at: number };
+export type OlderLanding = { heights: readonly number[]; offset: number; at: number; segmentHeight?: number };
 
 /**
  * How long after an older page lands a scroll event that still reports the
@@ -64,9 +65,16 @@ export const OLDER_LANDING_STALE_MS = 500;
  * lays out in whole pixels and reports in points. Rows still measuring can
  * resize the content either side of the landing, so the offset decides first.
  */
-export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event: { height: number; offset: number }, viewport: number, now: number): boolean {
+export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event: ScrollPosition, viewport: number, now: number): boolean {
 	if (landing === undefined || now - landing.at >= OLDER_LANDING_STALE_MS) return false;
 	return event.offset < landing.offset + viewport || landing.heights.some((before) => Math.abs(event.height - before) <= 1);
+}
+
+export function scrollingThroughFold(landing: OlderLanding, previous: ScrollPosition | undefined, current: ScrollPosition, height: number, viewport: number): boolean {
+	if (!landing.segmentHeight || !previous || current.offset >= viewport || current.offset >= previous.offset) return false;
+	const added = current.height - Math.max(...landing.heights);
+	return added > 1 && added < viewport && Math.abs(added - landing.segmentHeight) <= 1
+		&& Math.abs(current.height - previous.height) <= 1 && Math.abs(current.height - height) <= 1;
 }
 
 /**
@@ -77,7 +85,7 @@ export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event:
  * the rows stays where it was, so a release at the top still loads the next
  * page; one from before them is now a page below, and does not.
  */
-export function releaseAfterLanding(event: { height: number; offset: number }, contentHeight: number): number {
+export function releaseAfterLanding(event: ScrollPosition, contentHeight: number): number {
 	return event.offset + Math.max(0, contentHeight - event.height);
 }
 

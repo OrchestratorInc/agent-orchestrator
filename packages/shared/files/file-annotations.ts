@@ -88,6 +88,8 @@ export function formatFileAnnotationMessages(comments: FileAnnotationComment[]):
 	});
 }
 
+const WORKING_TREE_SCOPES = new Set(["combined", "uncommitted", "unstaged", "untracked"]);
+
 function commentLines(target: FileAnnotationTarget, feedback: string): string[] {
 	const location =
 		target.quote != null
@@ -97,23 +99,22 @@ function commentLines(target: FileAnnotationTarget, feedback: string): string[] 
 			: target.side === "file"
 			? "Entire file"
 			: `${target.side === "old" ? "Old" : "New"} side, line ${target.line ?? "unknown"}`;
+	const onLine = target.quote == null && target.element == null && target.side !== "file";
 	return [
 		"Feedback:",
 		compactText(feedback, MAX_FEEDBACK_LENGTH) || "(empty)",
 		"",
 		"File context:",
-		target.source ? `- Source: ${compactText(target.source, 500)}` : null,
+		target.source && target.source !== "Workspace" ? `- Source: ${compactText(target.source, 500)}` : null,
 		`- Path: ${compactText(target.path, 500)}`,
 		target.previousPath ? `- Previous path: ${compactText(target.previousPath, 500)}` : null,
 		`- Location: ${location}`,
-		target.oldLine != null ? `- Old line: ${target.oldLine}` : null,
-		target.newLine != null ? `- New line: ${target.newLine}` : null,
+		target.oldLine != null && !onLine ? `- Old line: ${target.oldLine}` : null,
+		target.newLine != null && !(onLine && target.side === "new") ? `- New line: ${target.newLine}` : null,
 		target.lineKind ? `- Diff line type: ${target.lineKind}` : null,
 		target.lineText != null ? `- Code: ${compactText(target.lineText, MAX_LINE_TEXT_LENGTH) || "(blank line)"}` : null,
 		target.quote != null ? `- Selected text: ${compactText(target.quote, MAX_QUOTE_LENGTH)}` : null,
-		target.scope ? `- Comparison scope: ${compactText(target.scope, 40)}` : null,
-		target.workspaceVersion ? `- Workspace version: ${compactText(target.workspaceVersion, 160)}` : null,
-		target.fileFingerprint ? `- File fingerprint: ${compactText(target.fileFingerprint, 160)}` : null,
+		target.scope && (target.side === "old" || (target.oldLine != null && target.newLine == null) || !WORKING_TREE_SCOPES.has(target.scope)) ? `- Comparison scope: ${compactText(target.scope, 40)}` : null,
 	].filter((line): line is string => line !== null);
 }
 

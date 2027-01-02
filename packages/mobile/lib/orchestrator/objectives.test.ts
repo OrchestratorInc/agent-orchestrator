@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BOT_CHARACTERS, BOT_COLORS, RETIRED_BOT_COLORS } from "../../../shared/orchestrator/bot-look";
-import { CHARACTER_NAMES, COLOR_NAMES, ORCHESTRATOR_OBJECTIVES, nextOrchestratorColor, nextOrchestratorName, objectiveTooLong, repoCandidates, startingIdentity, uniqueOrchestratorName } from "./objectives";
+import { CHARACTER_NAMES, COLOR_NAMES, ORCHESTRATOR_OBJECTIVES, nextOrchestratorColor, objectiveTooLong, repoCandidates, startingIdentity, uniqueOrchestratorName } from "./objectives";
+import { ORCHESTRATOR_NAMES } from "../../../shared/orchestrator/names";
 
 describe("new orchestrator defaults", () => {
 	it("names every character and colour, and gives each template a real look", () => {
@@ -16,10 +17,9 @@ describe("new orchestrator defaults", () => {
 		expect(nextOrchestratorColor(["blue.drummer", "green"])).toBe("violet");
 	});
 	it("names a new one uniquely", () => {
-		expect(nextOrchestratorName(["release-app", "Orchestrator 2"])).toBe("Orchestrator 3");
 		expect(uniqueOrchestratorName("PR Reviewer", ["pr reviewer", "PR Reviewer 2"])).toBe("PR Reviewer 3");
-		expect(startingIdentity(ORCHESTRATOR_OBJECTIVES[0], [], [])).toEqual({ name: "PR Reviewer", color: "violet", character: "listener" });
-		expect(startingIdentity(undefined, ["a"], ["blue"])).toEqual({ name: "Orchestrator 2", color: "green", character: "conductor" });
+		expect(startingIdentity(ORCHESTRATOR_OBJECTIVES[0], [], [], ORCHESTRATOR_NAMES)).toEqual({ name: "PR Reviewer", color: "violet", character: "listener" });
+		expect(startingIdentity(undefined, ["disco cello"], ["blue"], ORCHESTRATOR_NAMES)).toEqual({ name: "Velvet Viola", color: "green", character: "conductor" });
 	});
 	it("measures the objective cap in bytes", () => {
 		expect(objectiveTooLong("x".repeat(16 * 1024))).toBe(false);

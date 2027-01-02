@@ -31,6 +31,7 @@ import { ProjectSettingsEditor, type ProjectAgentPickerProps, type ProjectSettin
 import { CloudProjectSettingsAdapter } from "./CloudProjectSettingsForm";
 import { OrchestratorObjectiveSettings } from "./projectbots/OrchestratorObjectiveSettings";
 import { OrchestratorLookSettings } from "./projectbots/OrchestratorLookSettings";
+import { LocalOrchestratorInstructions } from "./ProjectInstructionsSettings";
 import { OrchestratorReposSettings } from "./projectbots/OrchestratorReposSettings";
 import { SettingsRow } from "./settings/SettingsRow";
 import { Button } from "./ui/button";
@@ -54,6 +55,10 @@ export type ProjectSettingsSaveState = {
 	/** The draft is dirty but cannot be saved as it stands (e.g. an invalid name). */
 	unsaveable?: boolean;
 	retry?: () => void;
+	/** Saving the draft needs the user first: text to shorten, or a question to answer. */
+	blocked?: boolean;
+	/** The field being saved shows this state itself. */
+	shownInline?: boolean;
 };
 
 type ProjectSettingsFormProps = {
@@ -285,6 +290,10 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 						disablePRFooter: values.attributionPRFooter === false || undefined,
 					}),
 				};
+		// The instructions save on their own, and this write replaces the whole config.
+		const latestConfig = queryClient.getQueryData<Project>(projectQueryKey(projectId, hostId))?.config ?? config;
+		next.agentRules = latestConfig.agentRules;
+		next.orchestratorRules = latestConfig.orchestratorRules;
 		next.browserTemporary = values.browserTemporary || undefined;
 		if (asOrchestrator) next.reviewQuestionOff = values.reviewQuestion === false || undefined;
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
@@ -358,7 +367,12 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		reviewerWarning={reviewerTrustWarning} intakeWarning={otherIntake.length ? t("settings.project.intakeElsewhere", { computers: otherIntake.join(", ") }) : undefined} save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
 		look={asOrchestrator ? (nameField) => <OrchestratorLookSettings nameField={nameField} projectId={projectId} target={hostId ? { hostId } : {}} look={project.identity?.color} /> : undefined}
-		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={projectId} target={hostId ? { hostId } : {}} identity={project.identity} onSaved={() => void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) })} /> : undefined}
+		objective={asOrchestrator ? <OrchestratorObjectiveSettings projectId={projectId} target={hostId ? { hostId } : {}} identity={project.identity} onSaved={(updated) => {
+			if (updated) queryClient.setQueryData(projectQueryKey(projectId, hostId), updated as Project);
+			void queryClient.invalidateQueries({ queryKey: projectQueryKey(projectId, hostId) });
+		}} /> : undefined}
+		instructions={asOrchestrator ? <LocalOrchestratorInstructions field="orchestratorRules" project={project} hostId={hostId} /> : undefined}
+		workerInstructions={asOrchestrator ? <LocalOrchestratorInstructions field="agentRules" project={project} hostId={hostId} /> : undefined}
 		repositories={asOrchestrator && workspace ? <OrchestratorReposSettings workspace={workspace} name={project.identity?.name ?? project.name} color={project.identity?.color} target={hostId ? { hostId } : {}} /> : undefined}
 		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
