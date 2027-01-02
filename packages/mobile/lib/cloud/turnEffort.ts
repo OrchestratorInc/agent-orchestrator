@@ -2,7 +2,7 @@ import { fallbackEffortIndex } from "../modelEffort";
 import { cloudSessionModel } from "./conversation";
 import type { CloudChatModel, CloudSession } from "./types";
 
-type SessionEffort = Pick<CloudSession, "model" | "currentModel" | "currentReasoningEffort">;
+type SessionEffort = Pick<CloudSession, "model" | "currentModel" | "currentReasoningEffort"> & { harness?: string };
 type TurnPick = { model?: string; reasoningEffort?: string; fastMode?: boolean };
 
 /** The level the session's turns run at, its owner's Chat pick else the one it launched with; none for the model's default. */

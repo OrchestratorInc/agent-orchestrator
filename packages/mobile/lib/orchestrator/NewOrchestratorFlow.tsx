@@ -7,13 +7,14 @@ import { useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
+import { shuffledOrchestratorNames } from "../../../shared/orchestrator/names";
 import type { ProjectInfo } from "../api";
 import type { ServerConfig } from "../config";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
 import { loadProjectPlaces } from "../localProject/recentFolders";
-import { Spinner } from "../Spinner";
+import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
@@ -89,6 +90,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 	const usedLooks = useMemo(() => places.flatMap(({ projects }) => projects.flatMap((project) => (project.identity?.color ? [project.identity.color] : []))), [places]);
 	const [step, setStep] = useState<Step>("objective");
 	const [objective, setObjective] = useState<OrchestratorObjective>();
+	const [nameOrder] = useState(() => shuffledOrchestratorNames());
 	const [suggestedName, setSuggestedName] = useState("");
 	const [editedName, setEditedName] = useState<string>();
 	const name = editedName ?? suggestedName;
@@ -108,7 +110,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 
 	const pickObjective = (picked: OrchestratorObjective | undefined) => {
 		const taken = places.flatMap(({ projects }) => projects.flatMap((project) => [project.name, project.identity?.name ?? ""])).filter(Boolean);
-		const start = startingIdentity(picked, taken, usedLooks);
+		const start = startingIdentity(picked, taken, usedLooks, nameOrder);
 		setObjective(picked);
 		setSuggestedName(start.name);
 		setColor(start.color);
@@ -337,7 +339,7 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 						{shownFolders.map((folder) => (
 							<RepoRow key={folder.path} testID={`repo-${folder.name}`} name={folder.name} detail={hints.get(folder.path)} checked={folderPicks.has(folder.path)} onPress={() => toggleFolder(folder)} />
 						))}
-						{foldersLoading ? <View style={styles.loading}><Spinner accessibilityLabel="Loading repos" /></View> : null}
+						{foldersLoading ? <View style={styles.loading}><LoadingState label="Loading repos" /></View> : null}
 						{foldersError ? <Text style={styles.error}>{foldersError}</Text> : null}
 						{folderQuery.trim() && !shownFolders.length ? <Text style={styles.machine}>{`No repos match “${folderQuery.trim()}”`}</Text> : null}
 					</View>

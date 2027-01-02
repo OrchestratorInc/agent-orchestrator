@@ -8,11 +8,11 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/omp"
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
 )
 
 // New launches `omp acp` from the exact binary resolved by the existing OMP
@@ -38,7 +38,16 @@ func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.
 		SessionOptions:       sessionOptions,
 		ValidateTurnSettings: validateTurnSettings,
 		VersionProbe:         probe,
+		PromptErrorFailure:   promptErrorFailure,
 	}, log)
+}
+
+func promptErrorFailure(err error, _ bool) error {
+	sentence := acpdriver.RequestErrorUsageLimit(err)
+	if sentence == "" {
+		return nil
+	}
+	return ports.NewChatProviderFailure(sentence, "", err)
 }
 
 func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {

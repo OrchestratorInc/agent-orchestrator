@@ -31,6 +31,7 @@ import {
 	subscribeChatDraftBoundaries,
 	type ChatDraftBoundaryKind,
 } from "../lib/chat-draft-boundary";
+import { parseChatDraftBoundaryKinds } from "../../shared/chat-draft-risk";
 import { sessionUiKey } from "../lib/hosts";
 import { agentSwitchTarget, useIsCloudSessionCreator } from "./useCloudAgentSwitch";
 import type { WorkspaceSession } from "../types/workspace";
@@ -133,9 +134,12 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		() => getChatDraftBoundaries(owner),
 		() => getChatDraftBoundaries(owner),
 	);
-	const confirmUnsafeDraftLeave = useCallback((): Promise<DraftDecision> => {
+	// `also` adds risks the leave takes with it from elsewhere, such as other
+	// sessions' chats shown in this view's split panes.
+	const confirmUnsafeDraftLeave = useCallback((also: readonly ChatDraftBoundaryKind[] = []): Promise<DraftDecision> => {
 		flushPendingChatDrafts();
-		const active = getChatDraftBoundaries(owner);
+		const own = getChatDraftBoundaries(owner);
+		const active = also.length > 0 ? (parseChatDraftBoundaryKinds([...own, ...also]) ?? own) : own;
 		if (active.length === 0) return Promise.resolve({ kind: "safe" });
 		const pending = pendingDraftDecisionRef.current;
 		if (pending?.owner === owner) return pending.promise;
@@ -268,7 +272,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const agentSwitchTo = activeTransition || interfaceSwitch.settling ? agentSwitchTarget(interfaceSwitch.transition) : undefined;
 	// An account move keeps the mode and the agent: the conversation or terminal
 	// stays on screen with its status in the header, as a local move does.
-	const accountMove = Boolean(interfaceSwitch.transition?.targetAccountId);
+	const accountMove = Boolean(interfaceSwitch.transition?.targetAccountId || interfaceSwitch.status?.endedAccountMove);
 	const accountMoveOwnsHandoff = accountMove && !interfaceSwitch.starting && (activeTransition || interfaceSwitch.settling);
 	const cloudLoader = Boolean(isCloud && !cloudDrainWaiting && !accountMoveOwnsHandoff && !(agentSwitchTo && session?.mode === "chat") && (
 		interfaceSwitch.starting || activeTransition || interfaceSwitch.settling ||

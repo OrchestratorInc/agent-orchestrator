@@ -114,7 +114,7 @@ export function InstallCloudflared({ onInstalled }: { onInstalled: () => void })
 					<p className="text-xs text-settings-muted">
 						{view.reason || t("mobile.installConnectorManual", "Run this in a terminal, then try again.")}
 					</p>
-					<code className="block overflow-x-auto rounded bg-(--color-bg-settings-input) px-2 py-1 text-xs text-settings-label">
+					<code className="block select-text overflow-x-auto rounded bg-(--color-bg-settings-input) px-2 py-1 text-xs text-settings-label">
 						{view.command}
 					</code>
 					<Button type="button" variant="quiet" size="sm" className="self-start" onClick={onInstalled}>

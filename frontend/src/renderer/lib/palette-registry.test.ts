@@ -146,6 +146,11 @@ describe("palette registry", () => {
 		expect(sound).toMatchObject({ toggled: false, keepOpen: true, action: { kind: "run" } });
 	});
 
+	it("opens Orchestrator V2's row rather than flipping it, so its pop-up still asks", () => {
+		const command = buildSettingsCommands(t, { developerMode: false, diagnostics: false, prefs }).find((item) => item.id === "setting:orchestrator-v2");
+		expect(command?.action).toEqual({ kind: "open-settings-section", section: "general", focus: "Orchestrator V2" });
+	});
+
 	it("records telemetry when toggling open-orchestrator-on-project-click from the palette", () => {
 		captureRendererEventMock.mockClear();
 		useUiStore.setState({ openOrchestratorOnProjectClick: true });

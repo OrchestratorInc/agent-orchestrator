@@ -413,6 +413,8 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	blocked := []string{
 		"/api/v1/awake",
 		"/api/v1/awake/sessions",
+		"/api/v1/cloud-access-requests",
+		"/api/v1/cloud-access-requests/c1",
 		"/shutdown",
 		"/internal/telemetry/cli-invoked",
 		"/api/v1/mobile/status",

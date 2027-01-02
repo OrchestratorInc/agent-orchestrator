@@ -385,7 +385,26 @@ var shippedMigrations = map[int64]string{
 	20261224171214639: "20261224171214639_follow_up_turns.sql",
 	20261224200401603: "20261224200401603_transition_message_sender_name.sql",
 	20261225053208824: "20261225053208824_artifact_versions_by_artifact_id.sql",
+	20261225112603162: "20261225112603162_cloud_session_access.sql",
+	20261225195901742: "20261225195901742_session_folders.sql",
 	20261225210433599: "20261225210433599_project_default_colors.sql",
+	20261226075709114: "20261226075709114_follow_up_requested_by.sql",
+	20261226145254391: "20261226145254391_message_sender_host.sql",
+	20261227083221414: "20261227083221414_cancelled_moves.sql",
+	20261227094250228: "20261227094250228_follow_up_needs_user.sql",
+	20261227111242049: "20261227111242049_usage_limit_verification.sql",
+	20261227202911000: "20261227202911000_browser_scripts.sql",
+	20261228113901318: "20261228113901318_settled_interaction_session_cdc.sql",
+	20261228153519405: "20261228153519405_scm_viewer_logins.sql",
+	20261228163417316: "20261228163417316_pr_subscriptions.sql",
+	20261228171300595: "20261228171300595_account_move_resume.sql",
+	20261228190505137: "20261228190505137_review_run_focus.sql",
+	20261229090644238: "20261229090644238_session_artifacts_saved_at.sql",
+	20261230094706385: "20261230094706385_bot_mentions_cloud.sql",
+	20261230100631377: "20261230100631377_conversation_turn_quick_replies.sql",
+	20261230195522143: "20261230195522143_conversation_turns_auth_completed.sql",
+	20270101044440402: "20270101044440402_orchestrator_list.sql",
+	20270101091029066: "20270101091029066_more_artifacts_setting.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -442,7 +461,11 @@ func burnedVersion(v int64) bool {
 		v == 20261217180000000 || v == 20261218054600000 ||
 		// Draft numbers of the Freebuff harness migration.
 		v == 20261216120000000 || v == 20261217225826186 || v == 20261219171000000 ||
-		v == 20261219191000000 || v == 20261219201000000
+		v == 20261219191000000 || v == 20261219201000000 ||
+		// 20261229123620967 and 20261231111049027 were more_artifacts_setting's
+		// numbers before main's 20261230195522143 and 20270101044440402 landed
+		// above them.
+		v == 20261229123620967 || v == 20261231111049027
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

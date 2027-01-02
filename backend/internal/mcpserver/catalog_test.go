@@ -373,6 +373,9 @@ func TestASessionCanStartAndSteerItsOwnSubagentsInAnyModeButPlan(t *testing.T) {
 		{"message another's subagent", auto, "session_send", map[string]any{"sessionId": "ao-8", "message": "x"}, ""},
 		{"message a worker it started", auto, "session_send", map[string]any{"sessionId": "ao-7", "message": "x"}, ""},
 		{"answer its subagent's question", auto, "pending_respond", map[string]any{"sessionId": "ao-9", "requestId": "r", "action": "decline"}, "POST /api/v1/sessions/ao-9/conversation/inputs/r/resolve"},
+		{"answer its worker's question", auto, "pending_respond", map[string]any{"sessionId": "ao-7", "requestId": "r", "action": "accept"}, "POST /api/v1/sessions/ao-7/conversation/inputs/r/resolve"},
+		{"approve for its worker", auto, "pending_respond", map[string]any{"sessionId": "ao-7", "requestId": "r", "decisionId": "allow"}, ""},
+		{"answer another project's worker", auto, "pending_respond", map[string]any{"sessionId": "ao-6", "requestId": "r", "action": "accept"}, ""},
 		{"approve for its subagent", auto, "pending_respond", map[string]any{"sessionId": "ao-9", "requestId": "r", "decisionId": "allow"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -380,7 +383,10 @@ func TestASessionCanStartAndSteerItsOwnSubagentsInAnyModeButPlan(t *testing.T) {
 				"GET /api/v1/sessions/ao-1/conversation":                      fixed(200, tc.conversation),
 				"GET /api/v1/sessions/ao-9":                                   fixed(200, `{"session":{"id":"ao-9","kind":"subagent","parentSessionId":"ao-1"}}`),
 				"GET /api/v1/sessions/ao-8":                                   fixed(200, `{"session":{"id":"ao-8","kind":"subagent","parentSessionId":"ao-2"}}`),
-				"GET /api/v1/sessions/ao-7":                                   fixed(200, `{"session":{"id":"ao-7","kind":"worker","parentSessionId":"ao-1"}}`),
+				"GET /api/v1/sessions/ao-7":                                   fixed(200, `{"session":{"id":"ao-7","kind":"worker","parentSessionId":"ao-1","projectId":"proj"}}`),
+				"GET /api/v1/sessions/ao-6":                                   fixed(200, `{"session":{"id":"ao-6","kind":"worker","projectId":"other"}}`),
+				"GET /api/v1/sessions/ao-1":                                   fixed(200, `{"session":{"id":"ao-1","kind":"orchestrator","projectId":"proj"}}`),
+				"POST /api/v1/sessions/ao-7/conversation/inputs/r/resolve":    fixed(200, `{"ok":true}`),
 				"POST /api/v1/sessions":                                       fixed(201, `{"session":{"id":"ao-9","harness":"codex","displayName":"Review"}}`),
 				"POST /api/v1/sessions/ao-9/send":                             fixed(200, `{"ok":true}`),
 				"POST /api/v1/sessions/ao-9/stop-turn":                        fixed(200, `{"ok":true}`),
@@ -477,9 +483,9 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
 		"GET /api/v1/sessions/ao-1":              fixed(200, `{"session":{"id":"ao-1","projectId":"proj"}}`),
-		"POST /api/v1/sessions":                  fixed(200, `{"session":{"id":"ao-9","url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1","status":"working","provisionState":"provisioning","prs":[]}}`),
+		"POST /api/v1/sessions":                  fixed(200, `{"session":{"id":"ao-9","url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1","status":"working","provisionState":"provisioning","harness":"codex","effort":"high","modelPending":true,"prs":[]}}`),
 	})
-	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the flaky test", "displayName": "Flaky test", "requestId": "req-1", "browserTemporary": true})
+	text, isError := callTool(t, "session_spawn", map[string]any{"prompt": "fix the flaky test", "displayName": "Flaky test", "requestId": "req-1", "browserTemporary": true, "harness": "codex", "model": "model-1", "effort": "high"})
 	if isError {
 		t.Fatalf("session_spawn failed: %s", text)
 	}
@@ -489,7 +495,7 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	}
 	want := map[string]any{
 		"prompt": "fix the flaky test", "projectId": "proj", "parentSessionId": "ao-1", "senderSessionId": "ao-1", "async": true,
-		"displayName": "Flaky test", "displayNameExplicit": true, "clientRequestId": "req-1", "browserTemporary": true,
+		"displayName": "Flaky test", "displayNameExplicit": true, "clientRequestId": "req-1", "browserTemporary": true, "harness": "codex", "model": "model-1", "effort": "high",
 	}
 	for key, value := range want {
 		if body[key] != value {
@@ -499,7 +505,7 @@ func TestSessionSpawnMirrorsTheCLIRequest(t *testing.T) {
 	if _, ok := body["approvalMode"]; ok {
 		t.Errorf("spawn sent an approval mode: %v", body)
 	}
-	if !strings.Contains(text, `"id":"ao-9"`) || !strings.Contains(text, `"url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1"`) || strings.Contains(text, "prs") {
+	if !strings.Contains(text, `"id":"ao-9"`) || !strings.Contains(text, `"url":"https://orchestrator.inc/open/session/proj/ao-9?host=h_1"`) || strings.Contains(text, "prs") || !strings.Contains(text, `"effort":"high"`) || !strings.Contains(text, `"modelPending":true`) {
 		t.Errorf("answer = %s", text)
 	}
 }
@@ -656,6 +662,27 @@ func TestOwnSessionToolsCannotAimAtAnotherSession(t *testing.T) {
 	}
 }
 
+func TestPRWatchToolsRouteToCallerSession(t *testing.T) {
+	daemon := startFakeDaemon(t, map[string]func() (int, string){
+		"POST /api/v1/sessions/ao-1/pr/subscriptions":         fixed(201, `{"subscription":{"id":"sub_1","sessionId":"ao-1","prUrl":"https://github.com/acme/repo/pull/42","prNumber":42,"events":["ci_passed"],"status":"active"},"currentState":{"ci":"pending","review":"none","mergeability":"unknown"},"next":"End your turn now."}`),
+		"GET /api/v1/sessions/ao-1/pr/subscriptions":          fixed(200, `{"subscriptions":[{"id":"sub_1","sessionId":"ao-1","prUrl":"https://github.com/acme/repo/pull/42","prNumber":42,"events":["ci_passed"],"status":"active"}]}`),
+		"DELETE /api/v1/sessions/ao-1/pr/subscriptions/sub_1": fixed(200, `{"subscription":{"id":"sub_1","sessionId":"ao-1","prUrl":"https://github.com/acme/repo/pull/42","prNumber":42,"events":["ci_passed"],"status":"canceled"}}`),
+	})
+	text, isError := callTool(t, "pr_watch", map[string]any{"events": []string{"ci_passed"}, "note": "Report green CI"})
+	if isError || !strings.Contains(text, `"sub_1"`) {
+		t.Fatalf("pr_watch: isError=%v text=%s", isError, text)
+	}
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-1/pr/subscriptions").body; !strings.Contains(body, `"ci_passed"`) || !strings.Contains(body, `"Report green CI"`) {
+		t.Fatalf("pr_watch body = %s", body)
+	}
+	if text, isError = callTool(t, "pr_watch_list", map[string]any{"all": true}); isError || !strings.Contains(text, `"sub_1"`) {
+		t.Fatalf("pr_watch_list: isError=%v text=%s", isError, text)
+	}
+	if text, isError = callTool(t, "pr_watch_cancel", map[string]any{"subscriptionId": "sub_1"}); isError || !strings.Contains(text, `"canceled"`) {
+		t.Fatalf("pr_watch_cancel: isError=%v text=%s", isError, text)
+	}
+}
+
 func TestABlankOrWrongTypedSessionNeverFallsBackToThisSession(t *testing.T) {
 	for name, id := range map[string]any{"number": 457, "blank": " "} {
 		t.Run(name, func(t *testing.T) {
@@ -758,6 +785,17 @@ func TestSessionRestoreResumesAnAgentThatExitedLikeTheCLI(t *testing.T) {
 	}
 }
 
+func TestSessionRestoreNeedsAcknowledgement(t *testing.T) {
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+		"GET /api/v1/sessions/ao-2":              fixed(200, `{"session":{"id":"ao-2","isTerminated":true}}`),
+		"POST /api/v1/sessions/ao-2/restore":     fixed(200, `{"ok":false,"sessionId":"ao-2","session":{"id":"ao-2"}}`),
+	})
+	if text, isError := callTool(t, "session_restore", map[string]any{"sessionId": "ao-2"}); !isError || !strings.Contains(text, "session_get") {
+		t.Fatalf("error=%v text=%s", isError, text)
+	}
+}
+
 func TestSessionRestoreWaitsForARetriedStart(t *testing.T) {
 	for _, tc := range []struct {
 		name, settled, want string
@@ -765,6 +803,7 @@ func TestSessionRestoreWaitsForARetriedStart(t *testing.T) {
 	}{
 		{"start succeeds", `{"id":"ao-2","isTerminated":false,"provisionState":"ready","status":"idle","activity":{"state":"idle"}}`, `"provisionState":"ready"`, false},
 		{"start fails again", `{"id":"ao-2","isTerminated":false,"provisionState":"failed","provisionError":"worktree setup failed"}`, "session ao-2 failed to start: worktree setup failed", true},
+		{"wrong session", `{"id":"ao-3","provisionState":"ready"}`, "session_get", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads atomic.Int32
@@ -1378,13 +1417,13 @@ func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
 		hidden, listed []string
 	}{
 		"agent token": {token: "aoa_test",
-			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "session_move", "pr_claim", "report", "connector_list", "connector_propose"},
+			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "session_move", "pr_claim", "pr_watch", "pr_watch_list", "pr_watch_cancel", "report", "connector_list", "connector_propose"},
 			listed: []string{"session_list", "session_spawn", "session_send", "call"}},
 		"terminal tab of a chat": {session: "aa-47", shell: true,
-			hidden: []string{"session_rename", "session_move", "pr_claim", "report", "connector_propose"},
+			hidden: []string{"session_rename", "session_move", "pr_claim", "pr_watch", "pr_watch_list", "pr_watch_cancel", "report", "connector_propose"},
 			listed: []string{"html_preview", "html_render", "media_post", "connector_list", "session_list"}},
 		"no session and no token": {
-			hidden: []string{"html_render", "media_post", "session_rename", "session_move", "report", "connector_propose"},
+			hidden: []string{"html_render", "media_post", "session_rename", "session_move", "pr_watch", "pr_watch_list", "pr_watch_cancel", "report", "connector_propose"},
 			listed: []string{"connector_list", "session_list"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1443,10 +1482,11 @@ func TestReviewTriggerPassesThePullRequestURL(t *testing.T) {
 		"GET /api/v1/sessions/ao-1/conversation":     fixed(200, bypassConversation),
 		"POST /api/v1/sessions/ao-2/reviews/trigger": fixed(201, `{"created":true,"reviews":[],"runs":[]}`),
 	})
-	if text, isError := callTool(t, "review_trigger", map[string]any{"sessionId": "ao-2", "prUrl": "https://github.com/o/r/pull/9"}); isError {
+	if text, isError := callTool(t, "review_trigger", map[string]any{"sessionId": "ao-2", "prUrl": "https://github.com/o/r/pull/9", "agent": "codex", "model": "gpt-6.3-astra", "instructions": "Recovery"}); isError {
 		t.Fatalf("review_trigger failed: %s", text)
 	}
-	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/reviews/trigger").body; !strings.Contains(body, `"prUrl":"https://github.com/o/r/pull/9"`) {
+	if body := daemon.last(t, "POST", "/api/v1/sessions/ao-2/reviews/trigger").body; !strings.Contains(body, `"prUrl":"https://github.com/o/r/pull/9"`) || !strings.Contains(body, `"harness":"codex"`) ||
+		!strings.Contains(body, `"agentConfig":{"model":"gpt-6.3-astra"}`) || !strings.Contains(body, `"instructions":"Recovery"`) {
 		t.Fatalf("body = %s", body)
 	}
 }
@@ -1504,5 +1544,71 @@ func TestSessionWaitUntilDoneRefusals(t *testing.T) {
 	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2", "ao-3"}, "until": "done"})
 	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, "terminal session") || !strings.Contains(text, "too old for until") {
 		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+}
+
+func TestToolSelectionIsNeverSilentlyDropped(t *testing.T) {
+	daemon := startFakeDaemon(t, nil)
+	for _, tc := range []struct {
+		tool, field string
+		args        map[string]any
+	}{
+		{"session_spawn", "agent", map[string]any{"prompt": "fix", "agent": "codex"}},
+		{"session_spawn", "accountId", map[string]any{"prompt": "fix", "accountId": "work"}},
+		{"subagent_start", "harness", map[string]any{"task": "fix", "harness": "codex"}},
+		{"session_restore", "model", map[string]any{"sessionId": "ao-2", "model": "opus"}},
+		{"session_switch", "account", map[string]any{"sessionId": "ao-2", "harness": "codex", "account": "work"}},
+		{"automation_update", "effort", map[string]any{"automationId": "a", "effort": "high"}},
+	} {
+		text, isError := callTool(t, tc.tool, tc.args)
+		if !isError || !strings.Contains(text, tc.field) || len(daemon.seen()) != 0 {
+			t.Fatalf("%s: %s, calls=%+v", tc.tool, text, daemon.seen())
+		}
+	}
+}
+
+func TestSessionSwitchNeedsConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		failed      bool
+	}{
+		{"missing status", "{}", true},
+		{"queued", `{"status":"ok","switchPending":true}`, true},
+		{"confirmed", `{"status":"ok","settingsUpdated":true,"warnings":["check model"]}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation":     fixed(200, bypassConversation),
+				"POST /api/v1/sessions/ao-2/provider-switch": fixed(200, tc.reply),
+			})
+			text, isError := callTool(t, "session_switch", map[string]any{"sessionId": "ao-2", "harness": "codex", "model": "chosen", "effort": "high"})
+			if isError != tc.failed || isError && !strings.Contains(text, "session_get") || !isError && !strings.Contains(text, "check model") {
+				t.Fatalf("error=%v text=%s", isError, text)
+			}
+			var body map[string]any
+			if err := json.Unmarshal([]byte(daemon.last(t, "POST", "/api/v1/sessions/ao-2/provider-switch").body), &body); err != nil || body["targetHarness"] != "codex" || body["effort"] != "high" || body["model"] != "chosen" {
+				t.Fatalf("body=%v err=%v", body, err)
+			}
+		})
+	}
+}
+
+func TestSessionToolsRejectUnconfirmedStarts(t *testing.T) {
+	for _, tc := range []struct {
+		tool, reply, want string
+		args              map[string]any
+	}{
+		{"session_spawn", `{"session":{}}`, "session_list", map[string]any{"prompt": "fix", "projectId": "p"}},
+		{"subagent_start", `{"session":{"id":"ao-9","provisionState":"failed","provisionError":"model rejected"}}`, "model rejected", map[string]any{"task": "fix"}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation": fixed(200, bypassConversation),
+				"POST /api/v1/sessions":                  fixed(200, tc.reply),
+			})
+			if text, isError := callTool(t, tc.tool, tc.args); !isError || !strings.Contains(text, tc.want) {
+				t.Fatalf("error=%v text=%s", isError, text)
+			}
+		})
 	}
 }

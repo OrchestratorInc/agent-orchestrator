@@ -275,7 +275,7 @@ async function readEpub(bytes: Uint8Array, sink: TextSink, signal?: AbortSignal)
 }
 
 const RTF_SKIPPED = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf", "themedata", "datastore", "xmlnstbl", "listtable", "listoverridetable", "revtbl", "rsidtbl", "generator", "fldinst", "bkmkstart", "bkmkend", "annotation", "atnid", "atnauthor", "tc", "xe", "nonshppict", "sp"]);
-const RTF_SYMBOLS: Record<string, string> = { tab: "\t", emdash: "—", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”", emspace: "\u2003", enspace: "\u2002", cell: "\t", nestcell: "\t" };
+const RTF_SYMBOLS: Record<string, string> = { tab: "\t", pmartabql: "\t", pmartabqc: "\t", pmartabqr: "\t", pindtabql: "\t", pindtabqc: "\t", pindtabqr: "\t", emdash: "—", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”", emspace: "\u2003", enspace: "\u2002", cell: "\t", nestcell: "\t" };
 const RTF_CHUNK_BYTES = 64 * 1024;
 const MAX_RTF_DEPTH = 10_000;
 const RTF_LINES = new Set(["par", "line", "row", "nestrow", "sect", "page"]);

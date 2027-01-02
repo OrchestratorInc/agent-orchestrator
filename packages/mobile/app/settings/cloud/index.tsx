@@ -1,8 +1,9 @@
+import { LoadingState } from "../../../lib/LoadingState";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { AgentLogo } from "../../../lib/AgentLogo";
-import { agentConnection, agentConnectionState, CLOUD_AGENT_LABELS, CLOUD_AGENTS, credentialTypeLabel, type CloudAgent } from "../../../lib/cloud/agents";
+import { agentConnection, agentConnectionState, CLOUD_AGENT_LABELS, CLOUD_AGENTS, cloudAgentOffered, credentialTypeLabel, type CloudAgent } from "../../../lib/cloud/agents";
 import type { CloudClient } from "../../../lib/cloud/client";
 import { CloudSignIn } from "../../../lib/cloud/components";
 import { useCloud } from "../../../lib/cloud/CloudProvider";
@@ -14,7 +15,6 @@ import { useCloudPlan, type CloudPlanState } from "../../../lib/cloud/planStore"
 import type { CloudGitHubInstallation, CloudOffering, CloudProviderConnection } from "../../../lib/cloud/types";
 import { haptics } from "../../../lib/haptics";
 import { SettingsButtonRow, SettingsForm, SettingsMeterRow, SettingsSection, SettingsStatusRow, SettingsToggleRow, SettingsValueRow, type SettingsTone } from "../../../lib/SettingsForm";
-import { Spinner } from "../../../lib/Spinner";
 import { useTheme } from "../../../lib/ThemeProvider";
 import { rowIconWidth } from "../../../lib/tokens";
 import { Button, EmptyState } from "../../../lib/ui";
@@ -26,8 +26,9 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoun
 const AGENT_LOGO_SIZE = rowIconWidth;
 
 /** A coding agent's line under its name. */
-function agentStatus(connections: readonly CloudProviderConnection[], loaded: boolean, failed: boolean, agent: CloudAgent): { label: string; tone: SettingsTone } {
+function agentStatus(connections: readonly CloudProviderConnection[], loaded: boolean, failed: boolean, agent: CloudAgent, offered: boolean): { label: string; tone: SettingsTone } {
 	if (!loaded) return failed ? { label: "Couldn't check", tone: "bad" } : { label: "Checking…", tone: "default" };
+	if (!offered) return { label: "Unavailable", tone: "default" };
 	switch (agentConnectionState(connections, agent)) {
 		case "connected": {
 			const how = credentialTypeLabel(agentConnection(connections, agent));
@@ -159,7 +160,7 @@ export default function CloudSettingsScreen() {
 	const t = useTheme();
 	const router = useRouter();
 	const glassInset = useGlassBarInset();
-	const { status, org, error, client, connections, connectionsLoaded, refresh, refreshConnections } = useCloud();
+	const { status, org, error, client, chatHarnesses, savedConnections, connectionsLoaded, refresh, refreshConnections } = useCloud();
 	const github = useGitHubAccess(client, org?.id);
 	const plan = useCloudPlan(client, org?.id);
 	const creditOverflow = useCreditOverflow(client, org?.id);
@@ -193,13 +194,15 @@ export default function CloudSettingsScreen() {
 	if (status !== "ready" || !org) {
 		return (
 			<View style={[styles.fill, styles.center, { backgroundColor: t.bgBase }]}>
-				<Spinner size="large" accessibilityLabel="Loading Orchestrator Cloud" />
+				<LoadingState label="Loading Orchestrator Cloud" />
 			</View>
 		);
 	}
 
 	const role = roleLabel(org.role);
 	const agentsOffered = cloudAgentsOffered(plan, org.offering);
+	// An agent Cloud stopped offering stays listed while its login is saved, so it can be removed.
+	const agents = CLOUD_AGENTS.filter((agent) => cloudAgentOffered(agent, chatHarnesses) || agentConnection(savedConnections, agent));
 	return (
 		<View style={[styles.fill, { backgroundColor: t.bgBase }]}>
 			<SettingsForm testID="cloud-settings-form">
@@ -214,8 +217,8 @@ export default function CloudSettingsScreen() {
 				{/* Agents' sign-ins, GitHub and new projects only matter where the plan runs cloud agents. */}
 				{agentsOffered ? (
 					<SettingsSection title="Coding agents" footer={!connectionsLoaded && error ? error : undefined}>
-						{CLOUD_AGENTS.map((agent) => {
-							const line = agentStatus(connections, connectionsLoaded, Boolean(error), agent);
+						{agents.map((agent) => {
+							const line = agentStatus(savedConnections, connectionsLoaded, Boolean(error), agent, cloudAgentOffered(agent, chatHarnesses));
 							return (
 								<SettingsStatusRow
 									key={agent}

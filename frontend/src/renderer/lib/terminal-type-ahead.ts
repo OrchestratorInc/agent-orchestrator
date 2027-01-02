@@ -45,7 +45,7 @@ export function isTerminalFocusHandoff(element: Element | null): boolean {
 	return (
 		element.matches(`[${FIELD_ATTRIBUTE}]`) ||
 		element.matches("button[aria-current='page']") ||
-		element.matches("button[data-terminal-focus-handoff='true']") ||
+		element.matches("[data-terminal-focus-handoff='true']") ||
 		(element.matches("button[role='tab']") && element.closest('[data-testid="session-workspace-topbar"]') !== null) ||
 		// The button itself: the session tab's menu trigger sits in a wrapper with this marker.
 		element.matches("button[data-terminal-tab-action='true']")
@@ -194,7 +194,7 @@ function onKeyDown(event: KeyboardEvent): void {
 	if (!capture) return;
 	const target = captureField();
 	if (event.target !== target) {
-		if (event.target instanceof HTMLElement && event.target !== document.body && !event.target.matches("button[data-terminal-focus-handoff='true']")) {
+		if (event.target instanceof HTMLElement && event.target !== document.body && !event.target.matches("[data-terminal-focus-handoff='true']")) {
 			if (document.activeElement !== target) stopCollecting();
 			return;
 		}
