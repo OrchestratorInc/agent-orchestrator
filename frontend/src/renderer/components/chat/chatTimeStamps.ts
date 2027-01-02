@@ -10,7 +10,7 @@ import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
 export const TimelineStartTime = createContext<string | undefined>(undefined);
 
 /** How long a chat stays quiet before the next message opens a new group under its time. */
-const QUIET_SPELL_MS = 15 * 60_000;
+const QUIET_SPELL_MS = 10 * 60_000;
 
 /** What a bubbles chat draws as a message: the person's words, the bot's replies and its tells. */
 export function drawnAsMessage(item: ConversationItem): boolean {
