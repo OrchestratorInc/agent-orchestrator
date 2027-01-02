@@ -15,6 +15,19 @@ func init() { browseProviderCredentials["continue"] = continueConfiguredProvider
 // a fully qualified org/package/NAME reference.
 var continueSecretRef = regexp.MustCompile(`^\$\{\{\s*secrets\.([^\s}]+)\s*\}\}$`)
 
+// ContinueCredentials reports the providers Continue's own config.yaml can
+// sign in to, and the folder that config lives in. env overrides AO's own
+// environment.
+func ContinueCredentials(env map[string]string) (providers []string, home string) {
+	home = continueHomeDir(func(name string) string {
+		if value, ok := env[name]; ok {
+			return credentialPresence(value)
+		}
+		return credentialPresence(os.Getenv(name))
+	})
+	return continueConfiguredProviders("", env), home
+}
+
 // continueConfiguredProviders reports the providers of config.yaml models
 // whose apiKey Continue can resolve: a literal key, or a secrets reference
 // found where Continue's CLI looks for local secrets (its environment, then
