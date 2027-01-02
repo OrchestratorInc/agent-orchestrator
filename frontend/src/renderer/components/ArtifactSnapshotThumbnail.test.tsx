@@ -435,3 +435,24 @@ it.each(["visible", "hidden", "expired grant"])("restores an expired Cloud thumb
 	view.unmount();
 	client.clear();
 });
+
+it("rearms a missing live preview when Cloud access renews after the fallback deadline", async () => {
+	const client = new QueryClient();
+	const file = row({ path: "report.html", kind: "html", cloud: { orgId: "org" } as ArtifactRow["cloud"] });
+	const grantKey = ["cloud-artifact-access", "https://example.test", "org", "s1"];
+	client.setQueryData(grantKey, { root: "https://example.test/files/", expiresAt: Date.now() + 100 });
+	mocks.paint.mockResolvedValue(null);
+	const view = render(<QueryClientProvider client={client}><ArtifactTileThumbnail chat row={file} /></QueryClientProvider>);
+	scrollIntoView();
+	await act(() => vi.advanceTimersByTimeAsync(12));
+	await act(() => vi.advanceTimersByTimeAsync(150));
+	expect(screen.queryByTestId("live-thumbnail")).toBeNull();
+	act(() => {
+		client.setQueryData(grantKey, { root: "https://example.test/renewed/", expiresAt: Date.now() + 600_000 });
+	});
+	await act(() => vi.advanceTimersByTimeAsync(1));
+	await act(() => vi.advanceTimersByTimeAsync(150));
+	expect(screen.queryByTestId("live-thumbnail")).toBeTruthy();
+	view.unmount();
+	client.clear();
+});

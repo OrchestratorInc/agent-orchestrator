@@ -239,17 +239,17 @@ function ChatThumbnail({ row, view }: { row: ArtifactRow; view?: ArtifactView })
 	const cloud = Boolean(row.cloud);
 	const [attemptKey, setAttemptKey] = useState<string>();
 	const [fallback, setFallback] = useState<string>();
-	const showFallback = useEffectEvent(() => {
-		if (enabled && expiresAt > Date.now()) setFallback(key);
-	});
 	useEffect(() => {
-		if (!enabled || attemptKey !== key || paint) return;
-		const timer = setTimeout(() => showFallback(), 150);
-		return () => {
-			clearTimeout(timer);
+		if (!enabled || attemptKey !== key || paint) {
 			setFallback(undefined);
-		};
-	}, [attemptKey, key, enabled, paint]);
+			return;
+		}
+		if (fallback === key) return;
+		const timer = setTimeout(() => {
+			if (expiresAt > Date.now()) setFallback(key);
+		}, 150);
+		return () => clearTimeout(timer);
+	}, [attemptKey, key, enabled, expiresAt, paint, fallback]);
 	const live = useLiveLease(liveKey(job), localPage && !paint);
 	const container = useRef<HTMLSpanElement>(null);
 	const canvas = useRef<HTMLCanvasElement>(null);
