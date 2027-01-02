@@ -719,7 +719,7 @@ func (s *Service) planPowerShellInstaller(target Target, url string) Plan {
 }
 
 func uvPythonConstraint(target Target) string {
-	if target == TargetTau {
+	if target == TargetTau || target == TargetVibe {
 		return ">=3.12"
 	}
 	return ""

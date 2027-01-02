@@ -803,9 +803,13 @@ func TestManagedTauUVInstallIncludesPythonConstraint(t *testing.T) {
 	if want := []string{"uv", "tool", "install", "--force", "--python", ">=3.12", "tau-ai==0.4.15"}; !slices.Equal(pinned, want) {
 		t.Fatalf("managed tau reinstall argv = %v, want %v", pinned, want)
 	}
-	other, _ := managedInstallCommand(TargetVibe, "uv", "mistral-vibe", "", dir)
-	if want := []string{"uv", "tool", "install", "--force", "mistral-vibe"}; !slices.Equal(other, want) {
-		t.Fatalf("managed vibe argv = %v, want %v", other, want)
+	vibe, _ := managedInstallCommand(TargetVibe, "uv", "mistral-vibe", "", dir)
+	if want := []string{"uv", "tool", "install", "--force", "--python", ">=3.12", "mistral-vibe"}; !slices.Equal(vibe, want) {
+		t.Fatalf("managed vibe argv = %v, want %v", vibe, want)
+	}
+	other, _ := managedInstallCommand(TargetOpenHands, "uv", "openhands", "", dir)
+	if want := []string{"uv", "tool", "install", "--force", "openhands"}; !slices.Equal(other, want) {
+		t.Fatalf("managed openhands argv = %v, want %v", other, want)
 	}
 }
 
