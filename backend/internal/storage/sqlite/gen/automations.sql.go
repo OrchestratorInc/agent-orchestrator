@@ -63,6 +63,44 @@ func (q *Queries) AutomationRunDedupeExists(ctx context.Context, arg AutomationR
 }
 
 const automationSessionReadyToComplete = `-- name: AutomationSessionReadyToComplete :one
+WITH RECURSIVE retry_chain(id, conversation_id, state, depth) AS (
+    SELECT base.id, base.conversation_id, base.state, 0
+    FROM sessions s
+    JOIN conversation_turns base ON base.id = COALESCE((
+        SELECT mt.id FROM conversations c
+        JOIN conversation_messages m ON m.conversation_id = c.id AND m.client_message_id = ?4
+        JOIN conversation_turns mt ON mt.id = m.turn_id
+        WHERE (c.session_id = s.id OR c.current_session_id = s.id) AND mt.handled_by_session_id = s.id AND m.client_message_id <> ''
+        LIMIT 1
+    ), CASE WHEN CAST(?2 AS BOOLEAN) THEN (
+        SELECT ft.id FROM conversation_turns ft
+        JOIN conversations c ON c.id = ft.conversation_id
+        WHERE ft.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
+          AND ft.rolled_back_at IS NULL AND ft.promoted_to_turn_id IS NULL
+          AND ft.state <> 'cancelled'
+          AND ft.branch_id = c.active_branch_id
+        ORDER BY ft.requested_at, ft.rowid LIMIT 1
+    ) ELSE (
+        SELECT lt.id FROM conversation_turns lt
+        JOIN conversations c ON c.id = lt.conversation_id
+        WHERE lt.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
+          AND lt.rolled_back_at IS NULL AND lt.promoted_to_turn_id IS NULL
+          AND lt.state NOT IN ('queued', 'cancelled')
+          AND lt.branch_id = c.active_branch_id
+        ORDER BY lt.requested_at DESC, lt.rowid DESC LIMIT 1
+    ) END)
+    WHERE s.id = ?1
+      AND s.session_mode = 'chat'
+    UNION ALL
+    SELECT rt.id, rt.conversation_id, rt.state, rc.depth + 1
+    FROM retry_chain rc
+    JOIN conversation_turns rt
+      ON rt.conversation_id = rc.conversation_id
+     AND rt.retry_of_turn_id = rc.id
+    WHERE rt.rolled_back_at IS NULL
+      AND rt.promoted_to_turn_id IS NULL
+      AND rc.depth < 1000
+)
 SELECT EXISTS (
     SELECT 1 FROM sessions s
     WHERE s.id = ?1
@@ -96,32 +134,14 @@ SELECT EXISTS (
             )
       )
       AND (
-          (s.session_mode = 'chat' AND COALESCE((
-              SELECT t.state FROM conversations c
-              JOIN conversation_messages m ON m.conversation_id = c.id AND m.client_message_id = ?3
-              JOIN conversation_turns t ON t.id = m.turn_id
-              WHERE (c.session_id = s.id OR c.current_session_id = s.id) AND t.handled_by_session_id = s.id AND m.client_message_id <> ''
-              LIMIT 1
-          ), CASE WHEN CAST(?2 AS BOOLEAN) THEN (
-              SELECT t.state FROM conversation_turns t
-              JOIN conversations c ON c.id = t.conversation_id
-              WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
-                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
-                AND t.branch_id = c.active_branch_id
-              ORDER BY t.requested_at, t.rowid LIMIT 1
-          ) ELSE (
-              SELECT t.state FROM conversation_turns t
-              JOIN conversations c ON c.id = t.conversation_id
-              WHERE t.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
-                AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL
-                AND t.branch_id = c.active_branch_id
-              ORDER BY t.requested_at DESC, t.rowid DESC LIMIT 1
-          ) END) = 'completed')
+          (s.session_mode = 'chat' AND (
+              SELECT rc.state FROM retry_chain rc ORDER BY rc.depth DESC LIMIT 1
+          ) = 'completed')
           OR (s.session_mode = 'tui' AND EXISTS (
               SELECT 1 FROM reports r
               WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
                 AND r.state = 'done' AND r.settlement_deadline IS NOT NULL
-                AND r.settlement_deadline <= ?4
+                AND r.settlement_deadline <= ?3
                 AND r.created_at >= s.created_at
                 AND (s.latest_user_prompt_at IS NULL OR r.created_at >= s.latest_user_prompt_at)
           ))
@@ -132,20 +152,21 @@ SELECT EXISTS (
 type AutomationSessionReadyToCompleteParams struct {
 	SessionID domain.SessionID
 	TurnOnly  bool
-	RunID     string
 	Now       sql.NullTime
+	RunID     string
 }
 
 // Idle alone is not completion: a successful durable turn (Chat) or a settled
 // done report (TUI) is required, with no outstanding work or open PR. With
 // turn_only, a kept session's run completes when its own turn does; the run
-// that started the session owns its first turn.
+// that started the session owns its first turn. Retries follow retry_of_turn_id
+// to the latest attempt.
 func (q *Queries) AutomationSessionReadyToComplete(ctx context.Context, arg AutomationSessionReadyToCompleteParams) (bool, error) {
 	row := q.db.QueryRowContext(ctx, automationSessionReadyToComplete,
 		arg.SessionID,
 		arg.TurnOnly,
-		arg.RunID,
 		arg.Now,
+		arg.RunID,
 	)
 	var exists bool
 	err := row.Scan(&exists)
@@ -289,6 +310,157 @@ func (q *Queries) FailAutomationRun(ctx context.Context, arg FailAutomationRunPa
 		arg.ErrorMessage,
 		arg.UpdatedAt,
 		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const failAutomationRunIfSessionTurnFailed = `-- name: FailAutomationRunIfSessionTurnFailed :execrows
+UPDATE automation_runs
+SET status = 'failed',
+    finished_at = ?1,
+    claimed_at = NULL,
+    lease_expires_at = NULL,
+    error_message = ?2,
+    updated_at = ?1
+WHERE automation_runs.id = ?3
+  AND automation_runs.status = 'running'
+  AND automation_runs.session_id = ?4
+  AND EXISTS (
+      SELECT 1 FROM conversation_turns t
+      JOIN sessions s ON s.id = ?4
+      JOIN conversations tc ON tc.id = t.conversation_id
+      WHERE t.id = ?5
+        AND (tc.session_id = s.id OR tc.current_session_id = s.id OR t.handled_by_session_id = s.id)
+        AND tc.scope IN ('session', 'project')
+        AND s.is_terminated = 0
+        AND s.activity_state IN ('idle', 'exited')
+        AND s.session_mode = 'chat'
+        AND t.state = 'failed'
+        AND t.rolled_back_at IS NULL
+        AND t.promoted_to_turn_id IS NULL
+        AND t.usage_limit_auto_resume = 0
+        AND NOT EXISTS (
+            SELECT 1 FROM conversation_turns next_retry
+            WHERE next_retry.conversation_id = t.conversation_id
+              AND next_retry.retry_of_turn_id = t.id
+              AND next_retry.rolled_back_at IS NULL
+              AND next_retry.promoted_to_turn_id IS NULL
+        )
+        AND (CAST(?6 AS BOOLEAN) OR (
+            NOT EXISTS (
+                SELECT 1 FROM conversation_turns newer
+                WHERE newer.conversation_id = t.conversation_id
+                  AND newer.handled_by_session_id = s.id
+                  AND newer.rolled_back_at IS NULL
+                  AND newer.promoted_to_turn_id IS NULL
+                  AND newer.state NOT IN ('queued', 'cancelled')
+                  AND newer.branch_id = tc.active_branch_id
+                  AND (newer.requested_at > t.requested_at OR (newer.requested_at = t.requested_at AND newer.rowid > t.rowid))
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM reports r
+                WHERE r.id = (SELECT id FROM reports WHERE session_id = s.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
+                  AND r.state IN ('needs_input', 'stuck', 'blocked')
+            )
+        ))
+        AND NOT EXISTS (
+            SELECT 1 FROM session_interface_transitions tr
+            WHERE tr.session_id = s.id
+              AND tr.phase NOT IN ('completed', 'failed', 'cancelled', 'recovery_required')
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM conversation_turns active
+            JOIN conversations c ON c.id = active.conversation_id
+            WHERE (active.handled_by_session_id = s.id OR c.session_id = s.id OR c.current_session_id = s.id)
+              AND active.state IN ('queued', 'running')
+              AND NOT (
+                  active.state = 'queued'
+                  AND active.conversation_id = t.conversation_id
+                  AND active.promotion_started_at IS NULL
+                  AND active.rolled_back_at IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM conversation_turns settled
+                      WHERE settled.id = ?7
+                        AND settled.conversation_id = t.conversation_id
+                        AND settled.state = 'failed'
+                        AND (
+                            (
+                                c.queue_held_turn_id IS NOT NULL
+                                AND EXISTS (
+                                    SELECT 1 FROM conversation_turns hold
+                                    WHERE hold.id = c.queue_held_turn_id
+                                      AND hold.id = ?8
+                                      AND hold.rolled_back_at IS NULL
+                                      AND (
+                                          hold.usage_limit_auto_resume = 1
+                                          OR hold.usage_limit_resets_at IS NULL
+                                          OR hold.usage_limit_resets_at > ?1
+                                      )
+                                )
+                            )
+                            OR (
+                                c.queue_held_turn_id IS NULL
+                                AND settled.completed_at IS NOT NULL
+                                AND active.requested_at < settled.completed_at
+                            )
+                        )
+                  )
+              )
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM conversation_activities a
+            WHERE a.turn_id = t.id
+              AND a.kind IN ('approval', 'user_input')
+              AND a.status IN ('pending', 'running')
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM sessions child
+            WHERE child.parent_session_id = s.id AND child.kind = 'subagent' AND child.is_terminated = 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM reports r
+                  WHERE r.session_id = child.id AND r.delivery_state NOT IN ('pending', 'claimed')
+                    AND r.id IN ('subagent:start:' || child.id, 'subagent:' || (
+                        SELECT m.turn_id FROM conversations c
+                        JOIN conversation_messages m ON m.conversation_id = c.id
+                        JOIN conversation_turns ct ON ct.id = m.turn_id
+                        WHERE c.session_id = child.id
+                          AND ct.rolled_back_at IS NULL AND ct.promoted_to_turn_id IS NULL AND ct.state <> 'cancelled'
+                        GROUP BY m.turn_id ORDER BY MIN(m.sequence) DESC LIMIT 1
+                    ))
+              )
+        )
+  )
+`
+
+type FailAutomationRunIfSessionTurnFailedParams struct {
+	Now                  sql.NullTime
+	ErrorMessage         sql.NullString
+	RunID                domain.AutomationRunID
+	SessionID            *domain.SessionID
+	TurnID               string
+	TurnOnly             bool
+	LineageSettledTurnID string
+	LineageHoldTurnID    string
+}
+
+// Atomically fails a running run when the exact failed turn read earlier is
+// still its latest failed Chat attempt and no retry, approval, question,
+// subagent, transition, auto-resume, or blocking report holds the session.
+// Open/draft PRs do not fence failing the run; queued turns held behind a
+// failed turn do not count as unfinished work.
+func (q *Queries) FailAutomationRunIfSessionTurnFailed(ctx context.Context, arg FailAutomationRunIfSessionTurnFailedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, failAutomationRunIfSessionTurnFailed,
+		arg.Now,
+		arg.ErrorMessage,
+		arg.RunID,
+		arg.SessionID,
+		arg.TurnID,
+		arg.TurnOnly,
+		arg.LineageSettledTurnID,
+		arg.LineageHoldTurnID,
 	)
 	if err != nil {
 		return 0, err
@@ -474,6 +646,74 @@ func (q *Queries) GetAutomationRunByOccurrence(ctx context.Context, arg GetAutom
 		&i.DedupeKey,
 		&i.Manual,
 	)
+	return i, err
+}
+
+const getAutomationSessionFailedTurn = `-- name: GetAutomationSessionFailedTurn :one
+WITH RECURSIVE retry_chain(id, conversation_id, state, error_message, depth) AS (
+    SELECT base.id, base.conversation_id, base.state, base.error_message, 0
+    FROM sessions s
+    JOIN conversation_turns base ON base.id = COALESCE((
+        SELECT mt.id FROM conversations c
+        JOIN conversation_messages m ON m.conversation_id = c.id AND m.client_message_id = ?1
+        JOIN conversation_turns mt ON mt.id = m.turn_id
+        WHERE (c.session_id = s.id OR c.current_session_id = s.id) AND mt.handled_by_session_id = s.id AND m.client_message_id <> ''
+        LIMIT 1
+    ), CASE WHEN CAST(?2 AS BOOLEAN) THEN (
+        SELECT ft.id FROM conversation_turns ft
+        JOIN conversations c ON c.id = ft.conversation_id
+        WHERE ft.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
+          AND ft.rolled_back_at IS NULL AND ft.promoted_to_turn_id IS NULL
+          AND ft.state <> 'cancelled'
+          AND ft.branch_id = c.active_branch_id
+        ORDER BY ft.requested_at, ft.rowid LIMIT 1
+    ) ELSE (
+        SELECT lt.id FROM conversation_turns lt
+        JOIN conversations c ON c.id = lt.conversation_id
+        WHERE lt.handled_by_session_id = s.id AND c.scope IN ('session', 'project')
+          AND lt.rolled_back_at IS NULL AND lt.promoted_to_turn_id IS NULL
+          AND lt.state NOT IN ('queued', 'cancelled')
+          AND lt.branch_id = c.active_branch_id
+        ORDER BY lt.requested_at DESC, lt.rowid DESC LIMIT 1
+    ) END)
+    WHERE s.id = ?3
+      AND s.is_terminated = 0
+      AND s.activity_state IN ('idle', 'exited')
+      AND s.session_mode = 'chat'
+    UNION ALL
+    SELECT rt.id, rt.conversation_id, rt.state, rt.error_message, rc.depth + 1
+    FROM retry_chain rc
+    JOIN conversation_turns rt
+      ON rt.conversation_id = rc.conversation_id
+     AND rt.retry_of_turn_id = rc.id
+    WHERE rt.rolled_back_at IS NULL
+      AND rt.promoted_to_turn_id IS NULL
+      AND rc.depth < 1000
+)
+SELECT id, CAST(error_message AS TEXT) AS error_message
+FROM retry_chain
+WHERE depth = (SELECT MAX(depth) FROM retry_chain)
+  AND state = 'failed'
+LIMIT 1
+`
+
+type GetAutomationSessionFailedTurnParams struct {
+	RunID     string
+	TurnOnly  bool
+	SessionID domain.SessionID
+}
+
+type GetAutomationSessionFailedTurnRow struct {
+	ID           string
+	ErrorMessage string
+}
+
+// Reads the run's latest retry attempt when it is a failed Chat turn on a live
+// idle or exited session.
+func (q *Queries) GetAutomationSessionFailedTurn(ctx context.Context, arg GetAutomationSessionFailedTurnParams) (GetAutomationSessionFailedTurnRow, error) {
+	row := q.db.QueryRowContext(ctx, getAutomationSessionFailedTurn, arg.RunID, arg.TurnOnly, arg.SessionID)
+	var i GetAutomationSessionFailedTurnRow
+	err := row.Scan(&i.ID, &i.ErrorMessage)
 	return i, err
 }
 

@@ -1168,6 +1168,7 @@ func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgr
 }
 func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                   { return nil }
 func (*fakeSessionLifecycle) ResumeAfterQuit(context.Context) error                     { return nil }
+func (*fakeSessionLifecycle) ResumeAfterQuitPending(domain.SessionID) bool              { return false }
 func (*fakeSessionLifecycle) NoteInterruptedWork(context.Context) error                 { return nil }
 func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string) {}
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {

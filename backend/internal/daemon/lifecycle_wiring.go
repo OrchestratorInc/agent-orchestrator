@@ -320,6 +320,7 @@ type sessionLifecycle interface {
 	// ResumeAfterQuit starts the agents the last desktop quit stopped mid-turn
 	// again and asks each to continue; the version refresh sweep drives it.
 	ResumeAfterQuit(ctx context.Context) error
+	ResumeAfterQuitPending(id domain.SessionID) bool
 	// NoteInterruptedWork records the sessions the last run left mid-turn and
 	// the orchestrators it left running, by a quit or a crash, for
 	// ResumeAfterQuit. It runs once at startup, before agents are marked exited.

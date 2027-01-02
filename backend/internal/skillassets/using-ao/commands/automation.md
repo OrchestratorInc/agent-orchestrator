@@ -150,7 +150,7 @@ Start one run of a scheduled automation now, without waiting for its schedule. P
 ao automation run <id> [--json]
 ```
 
-The run starts on the scheduler's next pass. It runs even while the automation is turned off, and it does not turn the automation on or change its schedule or next run. It is a manual start, so a paused launch configuration does not refuse it and its failure does not count toward that pause. It is refused with `AUTOMATION_RUN_IN_PROGRESS` (409) while the automation has a run waiting, starting or running; the error names that run. Automations that run when called cannot be run now, because their prompt is filled from each call.
+The run starts on the scheduler's next pass. It runs even while the automation is turned off, and it does not turn the automation on or change its schedule or next run. It is a manual start, so a paused launch configuration does not refuse it and its failure does not count toward that pause. It is refused with `AUTOMATION_RUN_IN_PROGRESS` (409) while the automation has a run waiting, starting or running; the error names that run. If a Chat worker or continued session's latest turn (following retries) has already failed and the session is idle or exited — with no pending approval, question, running subagent, active transition, armed usage-limit auto-resume, or crash-restart resume due — the run settles as `failed` with a readable error (leaving the session and any PR open, and ignoring queued messages held behind the failed turn) so `ao automation run` can start a retry before the next occurrence. Turning on usage-limit auto-resume afterward does not reopen that failed run. Automations that run when called cannot be run now, because their prompt is filled from each call.
 
 ---
 

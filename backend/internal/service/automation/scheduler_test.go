@@ -18,9 +18,12 @@ type schedulerMemoryStore struct {
 	*fakeStore
 	runs     map[domain.AutomationRunID]domain.AutomationRun
 	sessions map[domain.SessionID]domain.SessionRecord
-	ready    bool
-	readyErr error
-	turnOnly []bool
+	ready         bool
+	readyErr      error
+	failedTurn    bool
+	failedTurnMsg string
+	failedTurnErr error
+	turnOnly      []bool
 }
 
 func newSchedulerStore() *schedulerMemoryStore {
@@ -165,6 +168,23 @@ func (f *schedulerMemoryStore) FailAutomationRun(_ context.Context, id domain.Au
 	return true, nil
 }
 
+func (f *schedulerMemoryStore) FailAutomationRunIfTurnFailed(_ context.Context, id domain.AutomationRunID, _ domain.SessionID, _ bool, now time.Time, format func(string) string) (string, bool, error) {
+	if f.failedTurnErr != nil {
+		return "", false, f.failedTurnErr
+	}
+	if !f.failedTurn {
+		return "", false, nil
+	}
+	message := f.failedTurnMsg
+	if format != nil {
+		message = format(message)
+	}
+	run := f.runs[id]
+	run.Status, run.ErrorMessage, run.FinishedAt, run.UpdatedAt = domain.AutomationRunFailed, message, &now, now
+	f.runs[id] = run
+	return message, true, nil
+}
+
 func (f *schedulerMemoryStore) ReleaseAutomationRun(_ context.Context, id domain.AutomationRunID, message string, now time.Time) (bool, error) {
 	run := f.runs[id]
 	run.Status, run.ErrorMessage, run.ClaimedAt, run.LeaseExpiresAt, run.UpdatedAt = domain.AutomationRunPending, message, nil, nil, now
@@ -178,6 +198,7 @@ type recordingSpawner struct {
 	kills          []domain.SessionID
 	resumed        []domain.SessionID
 	sent           map[domain.SessionID][]string
+	resumePending  map[domain.SessionID]bool
 	clientIDs      []string
 	sentOwner      string
 	sentName       string
@@ -219,6 +240,10 @@ func (s *recordingSpawner) RequestAutomationKill(_ context.Context, id domain.Se
 func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.SessionID, _ string) error {
 	s.resumed = append(s.resumed, id)
 	return nil
+}
+
+func (s *recordingSpawner) ResumeAfterQuitPending(id domain.SessionID) bool {
+	return s.resumePending[id]
 }
 
 func (s *recordingSpawner) SendAutomationPrompt(_ context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error {
@@ -939,6 +964,185 @@ func TestKeptSessionRunCompletesWhenItsTurnDoesWithoutClosing(t *testing.T) {
 			}
 			if len(spawner.kills) != tc.kills || len(store.turnOnly) != 1 || store.turnOnly[0] != tc.keep {
 				t.Fatalf("kills=%v turnOnly=%v", spawner.kills, store.turnOnly)
+			}
+		})
+	}
+}
+
+func TestFailedChatTurnSettlesBeforeNextOccurrenceAndRespectsResumePending(t *testing.T) {
+	const raw429 = `ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"details":"API error: 429 Too Many Requests"}}`
+	const want429 = "API error: 429 Too Many Requests"
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name          string
+		kind          domain.SessionKind
+		continued     bool
+		activity      domain.ActivityState
+		manual        bool
+		resumePending bool
+		reconcile     bool
+		wantStatus    domain.AutomationRunStatus
+		wantMsg       string
+	}{
+		{name: "idle scheduled worker", kind: domain.KindWorker, activity: domain.ActivityIdle, wantStatus: domain.AutomationRunFailed, wantMsg: want429},
+		{name: "exited scheduled worker on reconcile", kind: domain.KindWorker, activity: domain.ActivityExited, reconcile: true, wantStatus: domain.AutomationRunFailed, wantMsg: want429},
+		{name: "exited manual worker preserves turn error", kind: domain.KindWorker, activity: domain.ActivityExited, manual: true, wantStatus: domain.AutomationRunFailed, wantMsg: want429},
+		{name: "continued orchestrator", kind: domain.KindOrchestrator, continued: true, activity: domain.ActivityIdle, wantStatus: domain.AutomationRunFailed, wantMsg: want429},
+		{name: "fresh orchestrator waits for next occurrence", kind: domain.KindOrchestrator, activity: domain.ActivityIdle, wantStatus: domain.AutomationRunRunning},
+		{name: "crash resume pending fences scheduled worker", kind: domain.KindWorker, activity: domain.ActivityExited, resumePending: true, wantStatus: domain.AutomationRunRunning},
+		{name: "crash resume pending fences exited manual worker", kind: domain.KindWorker, activity: domain.ActivityExited, manual: true, resumePending: true, wantStatus: domain.AutomationRunRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newSchedulerStore()
+			store.failedTurn = true
+			store.failedTurnMsg = raw429
+			sid := domain.SessionID("worker-1")
+			runID := domain.AutomationRunID("run-1")
+			store.automations["automation-1"] = domain.Automation{
+				ID: "automation-1", ProjectID: "scheduled", Kind: tc.kind, Harness: domain.HarnessOpenCodeV2,
+				ContinueSession: tc.continued, Enabled: true, NextRunAt: now.Add(time.Hour),
+			}
+			store.runs[runID] = domain.AutomationRun{
+				ID: runID, AutomationID: "automation-1", ScheduledFor: now.Add(-time.Minute),
+				SessionID: &sid, Status: domain.AutomationRunRunning, Manual: tc.manual,
+			}
+			store.sessions[sid] = domain.SessionRecord{
+				ID: sid, Kind: tc.kind, Mode: domain.SessionModeChat, Harness: domain.HarnessOpenCodeV2,
+				Activity: domain.Activity{State: tc.activity}, AutomationRunID: &runID,
+			}
+			spawner := &recordingSpawner{store: store}
+			if tc.resumePending {
+				spawner.resumePending = map[domain.SessionID]bool{sid: true}
+			}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+
+			var err error
+			if tc.reconcile {
+				err = svc.Reconcile(context.Background())
+			} else {
+				err = svc.Tick(context.Background(), now)
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			got := store.runs[runID]
+			if got.Status != tc.wantStatus || got.ErrorMessage != tc.wantMsg {
+				t.Fatalf("run = %s %q, want %s %q", got.Status, got.ErrorMessage, tc.wantStatus, tc.wantMsg)
+			}
+			if len(spawner.kills) != 0 || store.sessions[sid].IsTerminated {
+				t.Fatalf("session was closed: kills=%v terminated=%v", spawner.kills, store.sessions[sid].IsTerminated)
+			}
+		})
+	}
+}
+
+func TestFormatTurnFailureMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "blank", raw: "   ", want: failedTurnMessage},
+		{name: "plain error", raw: "rate limited by upstream", want: "rate limited by upstream"},
+		{name: "acp internal error prefix", raw: `ACP session/prompt: {"code":-32603,"message":"Internal error: Model is temporarily overloaded","data":{"error":"overloaded"}}`, want: "Model is temporarily overloaded"},
+		{name: "acp data details", raw: `ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"details":"API error: 429 Too Many Requests"}}`, want: "API error: 429 Too Many Requests"},
+		{name: "acp persistent host providerData details", raw: `ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"ao.persistentEventId":"acp-host:abc:1","providerData":{"details":"API error: 429 Too Many Requests"}}}`, want: "API error: 429 Too Many Requests"},
+		{name: "acp trailing noise ignored", raw: "ACP prompt: {\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"error\":\"rate limited\"}}: [session/query] resume=none\n(node:9482) Warning: foo", want: "rate limited"},
+		{name: "acp bare error uses trailing text", raw: "ACP prompt: {\"code\":-32603,\"message\":\"Internal error\"}: upstream 429\n(node:9482) Warning: foo", want: "upstream 429"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatTurnFailureMessage(tc.raw); got != tc.want {
+				t.Fatalf("formatTurnFailureMessage(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}
+
+type failingReadSchedulerStore struct {
+	*schedulerMemoryStore
+	getAutomationErr error
+	getProjectErr    error
+}
+
+func (f *failingReadSchedulerStore) GetAutomation(ctx context.Context, id domain.AutomationID) (domain.Automation, bool, error) {
+	if f.getAutomationErr != nil {
+		return domain.Automation{}, false, f.getAutomationErr
+	}
+	return f.schedulerMemoryStore.GetAutomation(ctx, id)
+}
+
+func (f *failingReadSchedulerStore) GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error) {
+	if f.getProjectErr != nil {
+		return domain.ProjectRecord{}, false, f.getProjectErr
+	}
+	return f.schedulerMemoryStore.GetProject(ctx, id)
+}
+
+func TestExitedManualWorkerSettlesDespiteDefinitionOrProjectReadFailure(t *testing.T) {
+	now := time.Date(2026, time.December, 28, 9, 0, 0, 0, time.UTC)
+	readErr := errors.New("settings read failed")
+
+	for _, tc := range []struct {
+		name             string
+		manual           bool
+		continued        bool
+		getAutomationErr error
+		getProjectErr    error
+		resumePending    bool
+		viaCloseEnded    bool
+		wantStatus       domain.AutomationRunStatus
+		wantMsg          string
+		wantErr          bool
+	}{
+		{name: "tick settles exited manual worker when definition read fails", manual: true, getAutomationErr: readErr, wantStatus: domain.AutomationRunFailed, wantMsg: exitedBeforeDoneMessage, wantErr: true},
+		{name: "tick settles exited manual worker when project read fails", manual: true, continued: true, getProjectErr: readErr, wantStatus: domain.AutomationRunFailed, wantMsg: exitedBeforeDoneMessage, wantErr: true},
+		{name: "closeEndedRun settles exited manual worker when definition read fails", manual: true, getAutomationErr: readErr, viaCloseEnded: true, wantStatus: domain.AutomationRunFailed, wantMsg: exitedBeforeDoneMessage},
+		{name: "closeEndedRun settles exited manual worker when project read fails", manual: true, continued: true, getProjectErr: readErr, viaCloseEnded: true, wantStatus: domain.AutomationRunFailed, wantMsg: exitedBeforeDoneMessage},
+		{name: "resume pending still fences exited manual worker on definition read error", manual: true, getAutomationErr: readErr, resumePending: true, wantStatus: domain.AutomationRunRunning},
+		{name: "resume pending still fences closeEndedRun on definition read error", manual: true, getAutomationErr: readErr, resumePending: true, viaCloseEnded: true, wantStatus: domain.AutomationRunRunning},
+		{name: "scheduled exited worker waits on definition read error", manual: false, getAutomationErr: readErr, wantStatus: domain.AutomationRunRunning, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newSchedulerStore()
+			sid := domain.SessionID("worker-1")
+			runID := domain.AutomationRunID("run-1")
+			base.automations["automation-1"] = domain.Automation{
+				ID: "automation-1", ProjectID: "scheduled", Kind: domain.KindWorker,
+				ContinueSession: tc.continued, Enabled: true, NextRunAt: now.Add(time.Hour),
+			}
+			run := domain.AutomationRun{
+				ID: runID, AutomationID: "automation-1", ScheduledFor: now.Add(-time.Minute),
+				SessionID: &sid, Status: domain.AutomationRunRunning, Manual: tc.manual,
+			}
+			base.runs[runID] = run
+			base.sessions[sid] = domain.SessionRecord{
+				ID: sid, Kind: domain.KindWorker, Mode: domain.SessionModeChat,
+				Activity: domain.Activity{State: domain.ActivityExited}, AutomationRunID: &runID,
+			}
+			store := &failingReadSchedulerStore{
+				schedulerMemoryStore: base,
+				getAutomationErr:     tc.getAutomationErr,
+				getProjectErr:        tc.getProjectErr,
+			}
+			spawner := &recordingSpawner{store: base}
+			if tc.resumePending {
+				spawner.resumePending = map[domain.SessionID]bool{sid: true}
+			}
+			svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
+
+			var err error
+			if tc.viaCloseEnded {
+				err = svc.closeEndedRun(context.Background(), run, now)
+			} else {
+				err = svc.Tick(context.Background(), now)
+			}
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr = %v", err, tc.wantErr)
+			}
+			got := base.runs[runID]
+			if got.Status != tc.wantStatus || got.ErrorMessage != tc.wantMsg {
+				t.Fatalf("run = %s %q, want %s %q", got.Status, got.ErrorMessage, tc.wantStatus, tc.wantMsg)
 			}
 		})
 	}

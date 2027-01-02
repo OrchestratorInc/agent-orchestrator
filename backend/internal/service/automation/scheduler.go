@@ -2,6 +2,8 @@ package automation
 
 import (
 	"context"
+	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,6 +24,12 @@ const (
 	maxRunErrorBytes  = 512
 
 	unfinishedRunMessage = "Did not finish before the next scheduled run"
+	failedTurnMessage    = "The agent turn failed"
+)
+
+var (
+	acpErrorPrefix   = regexp.MustCompile(`^ACP(?:\s+[^:\n]+)?:\s*`)
+	nodeRuntimeNoise = regexp.MustCompile(`^\(node:\d+\)|^\(Use ` + "`" + `node --trace-`)
 )
 
 // SessionSpawner is the existing user-facing session launch boundary.
@@ -33,6 +41,7 @@ type SessionSpawner interface {
 	// The scheduler has no blocking Kill, so no close path can wait on cleanup.
 	RequestAutomationKill(context.Context, domain.SessionID, string) (sessionmanager.KillResult, error)
 	ResumeAutomationAgent(context.Context, domain.SessionID, string) error
+	ResumeAfterQuitPending(domain.SessionID) bool
 	SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, automationName, ownerID string) error
 }
 
@@ -51,6 +60,7 @@ type schedulerStore interface {
 	RecordAutomationRunOutcome(context.Context, domain.AutomationRunID, string, time.Time) (bool, error)
 	CompleteAutomationRun(context.Context, domain.AutomationRunID, time.Time) (bool, error)
 	FailAutomationRun(context.Context, domain.AutomationRunID, string, time.Time) (bool, error)
+	FailAutomationRunIfTurnFailed(context.Context, domain.AutomationRunID, domain.SessionID, bool, time.Time, func(string) string) (string, bool, error)
 	ReleaseAutomationRun(context.Context, domain.AutomationRunID, string, time.Time) (bool, error)
 }
 
@@ -369,41 +379,62 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				problems = append(problems, err)
 			}
 		}
-		if !session.IsTerminated && (session.Kind == domain.KindWorker || run.Manual) && session.Activity.State == domain.ActivityIdle {
-			definition, found, err := s.store.GetAutomation(ctx, run.AutomationID)
+		if !session.IsTerminated && run.Manual && session.Activity.State == domain.ActivityExited && s.spawner != nil && s.spawner.ResumeAfterQuitPending(session.ID) {
+			continue
+		}
+		var definition domain.Automation
+		var haveDefinition bool
+		var keep bool
+		var haveKeep bool
+		if !session.IsTerminated && (session.Activity.State == domain.ActivityIdle || session.Activity.State == domain.ActivityExited) {
+			var found bool
+			definition, found, err = s.store.GetAutomation(ctx, run.AutomationID)
 			if err != nil {
 				problems = append(problems, err)
-				continue
-			}
-			if !found {
-				continue
-			}
-			keep, err := s.continuable(ctx, definition, session)
-			if err != nil {
-				problems = append(problems, err)
-				continue
-			}
-			if session.Kind == domain.KindWorker || keep {
-				ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
-				if readyErr != nil {
-					problems = append(problems, readyErr)
-					continue
+			} else if found {
+				haveDefinition = true
+				keep, err = s.continuable(ctx, definition, session)
+				if err != nil {
+					problems = append(problems, err)
+				} else {
+					haveKeep = true
 				}
-				if ready && (keep || ownerChanged(definition, session)) {
-					if _, err := store.CompleteAutomationRun(ctx, run.ID, now); err != nil {
-						problems = append(problems, err)
-					}
-					continue
-				}
-				if ready && s.spawner != nil {
-					// Keep the active run's non-overlap fence until its controller
-					// is closed. A failed kill must never release the next run.
-					if _, err := s.spawner.RequestAutomationKill(ctx, session.ID, definition.OwnerID); err != nil {
-						problems = append(problems, errors.Errorf("close finished automation session %s: %w", session.ID, err))
+			}
+			if haveDefinition && haveKeep {
+				if session.Activity.State == domain.ActivityIdle && (session.Kind == domain.KindWorker || (run.Manual && keep)) {
+					ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
+					if readyErr != nil {
+						problems = append(problems, readyErr)
 						continue
 					}
-					session.IsTerminated = true
+					if ready && (keep || ownerChanged(definition, session)) {
+						if _, err := store.CompleteAutomationRun(ctx, run.ID, now); err != nil {
+							problems = append(problems, err)
+						}
+						continue
+					}
+					if ready && s.spawner != nil {
+						// Keep the active run's non-overlap fence until its controller
+						// is closed. A failed kill must never release the next run.
+						if _, err := s.spawner.RequestAutomationKill(ctx, session.ID, definition.OwnerID); err != nil {
+							problems = append(problems, errors.Errorf("close finished automation session %s: %w", session.ID, err))
+							continue
+						}
+						session.IsTerminated = true
+					}
 				}
+				if !session.IsTerminated {
+					failed, failErr := s.failRunOnTerminalTurn(ctx, store, run, session, keep, now)
+					if failErr != nil {
+						problems = append(problems, failErr)
+						continue
+					}
+					if failed {
+						continue
+					}
+				}
+			} else if !(run.Manual && session.Kind == domain.KindWorker && session.Activity.State == domain.ActivityExited) {
+				continue
 			}
 		}
 		if session.IsTerminated {
@@ -431,20 +462,10 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 		// A worker without completion evidence keeps its session open. An idle
 		// orchestrator may be waiting on its workers, so it is closed only now,
 		// because the project's next orchestrator cannot start while it lives.
-		definition, found, err := s.store.GetAutomation(ctx, run.AutomationID)
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		if !found || definition.LastRunAt == nil || !definition.LastRunAt.After(run.ScheduledFor) {
+		if !haveDefinition || definition.LastRunAt == nil || !definition.LastRunAt.After(run.ScheduledFor) {
 			continue
 		}
 		if session.Kind == domain.KindOrchestrator && s.spawner != nil {
-			keep, err := s.continuable(ctx, definition, session)
-			if err != nil {
-				problems = append(problems, err)
-				continue
-			}
 			finished, err := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
 			if err != nil {
 				problems = append(problems, err)
@@ -524,8 +545,26 @@ func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerS
 	return err
 }
 
+func (s *Service) failRunOnTerminalTurn(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, keep bool, now time.Time) (bool, error) {
+	if session.IsTerminated || (session.Kind != domain.KindWorker && !keep) || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
+		return false, nil
+	}
+	if session.Activity.State != domain.ActivityIdle && session.Activity.State != domain.ActivityExited {
+		return false, nil
+	}
+	if s.spawner != nil && s.spawner.ResumeAfterQuitPending(session.ID) {
+		return false, nil
+	}
+	_, failed, err := store.FailAutomationRunIfTurnFailed(ctx, run.ID, session.ID, keep, now, formatTurnFailureMessage)
+	return failed, err
+}
+
 func runError(err error) string {
-	message := strings.Join(strings.Fields(err.Error()), " ")
+	return truncateRunError(err.Error())
+}
+
+func truncateRunError(raw string) string {
+	message := strings.Join(strings.Fields(raw), " ")
 	if len(message) > maxRunErrorBytes {
 		graphemes := uniseg.NewGraphemes(message)
 		for graphemes.Next() {
@@ -536,4 +575,85 @@ func runError(err error) string {
 		}
 	}
 	return message
+}
+
+func formatTurnFailureMessage(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return failedTurnMessage
+	}
+	withoutPrefix := strings.TrimSpace(acpErrorPrefix.ReplaceAllString(trimmed, ""))
+	if obj, end, ok := leadingJSONObject(withoutPrefix); ok {
+		summary := jsonErrorSummary(obj)
+		if summary == "" {
+			trailing := strings.TrimPrefix(strings.TrimSpace(withoutPrefix[end:]), ":")
+			var lines []string
+			for _, line := range strings.Split(trailing, "\n") {
+				line = strings.TrimSpace(line)
+				if line != "" && !nodeRuntimeNoise.MatchString(line) {
+					lines = append(lines, line)
+				}
+			}
+			summary = strings.TrimSpace(strings.TrimSuffix(strings.Join(lines, " "), ":"))
+		}
+		if summary != "" {
+			return truncateRunError(summary)
+		}
+	}
+	return truncateRunError(trimmed)
+}
+
+func leadingJSONObject(text string) (map[string]any, int, bool) {
+	if !strings.HasPrefix(text, "{") {
+		return nil, 0, false
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	var obj map[string]any
+	if err := decoder.Decode(&obj); err != nil || obj == nil {
+		return nil, 0, false
+	}
+	return obj, int(decoder.InputOffset()), true
+}
+
+func jsonErrorSummary(obj map[string]any) string {
+	summary := trimmedStringField(obj, "message")
+	if rest, ok := strings.CutPrefix(summary, "Internal error:"); ok {
+		summary = strings.TrimSpace(rest)
+	} else if summary == "Internal error" || summary == "Request failed" {
+		summary = ""
+	}
+	if summary != "" {
+		return summary
+	}
+	if data, ok := obj["data"].(map[string]any); ok {
+		if value := errorFieldsSummary(data); value != "" {
+			return value
+		}
+		if providerData, ok := data["providerData"].(map[string]any); ok {
+			if value := errorFieldsSummary(providerData); value != "" {
+				return value
+			}
+		}
+	}
+	if value := trimmedStringField(obj, "error"); value != "" {
+		return value
+	}
+	if nested, ok := obj["error"].(map[string]any); ok {
+		return errorFieldsSummary(nested)
+	}
+	return ""
+}
+
+func errorFieldsSummary(obj map[string]any) string {
+	for _, key := range []string{"details", "message", "error"} {
+		if value := trimmedStringField(obj, key); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func trimmedStringField(obj map[string]any, key string) string {
+	value, _ := obj[key].(string)
+	return strings.TrimSpace(value)
 }

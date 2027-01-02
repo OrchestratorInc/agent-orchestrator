@@ -85,6 +85,17 @@ func (m *Manager) noteResumedAfterQuit(id domain.SessionID) error {
 	return os.Chtimes(path, info.ModTime(), info.ModTime())
 }
 
+// ResumeAfterQuitPending reports whether a live crash/quit resume marker is
+// still waiting to restart or nudge this session.
+func (m *Manager) ResumeAfterQuitPending(id domain.SessionID) bool {
+	path := m.resumeAfterQuitPath(id)
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && !m.markerExpired(info.ModTime())
+}
+
 // resumedAfterQuitAt is when the sweep started the session's agent, if it did.
 func (m *Manager) resumedAfterQuitAt(id domain.SessionID) (time.Time, bool) {
 	path := m.resumeAfterQuitPath(id)

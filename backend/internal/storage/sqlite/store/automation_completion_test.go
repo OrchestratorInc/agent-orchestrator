@@ -7,6 +7,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 func TestAutomationChatCompletionRequiresSuccessfulSettledWork(t *testing.T) {
@@ -189,4 +190,519 @@ func TestAutomationPendingCoalescingPreservesOtherDefinitionsAndActiveRuns(t *te
 			t.Fatalf("%s=%+v err=%v", id, run, err)
 		}
 	}
+}
+
+func TestAutomationChatCompletionFollowsRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		runID     domain.AutomationRunID
+		turnOnly  bool
+		retryTo   domain.TurnState
+		wantReady bool
+	}{
+		{name: "fresh completed retry", runID: "fresh-run", retryTo: domain.TurnStateCompleted, wantReady: true},
+		{name: "continued completed retry", runID: "client-a", turnOnly: true, retryTo: domain.TurnStateCompleted, wantReady: true},
+		{name: "continued queued retry stays fenced", runID: "client-a", turnOnly: true, retryTo: domain.TurnStateQueued},
+		{name: "continued failed retry stays unready", runID: "client-a", turnOnly: true, retryTo: domain.TurnStateFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s, session, conversation := seededChatConversation(t)
+			session.Kind, session.Activity.State = domain.KindWorker, domain.ActivityIdle
+			if err := s.UpdateSession(ctx, session); err != nil {
+				t.Fatal(err)
+			}
+			appendBranchPrompt(t, s, session, conversation, "generation-root", "a", "Do the scheduled work")
+			if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, "rate limited", testNow); err != nil {
+				t.Fatal(err)
+			}
+			created, err := s.AppendRetryUserMessage(ctx, conversation.ID, session.ID, "generation-root",
+				domain.ConversationMessage{ID: "message-b", Origin: domain.MessageOriginHuman, Text: "Do the scheduled work"},
+				"turn-b", "turn-a", testNow.Add(time.Second))
+			if err != nil || !created {
+				t.Fatalf("AppendRetryUserMessage: created=%v err=%v", created, err)
+			}
+			if tc.retryTo != domain.TurnStateQueued {
+				if err := s.SettleTurnByID(ctx, "turn-b", tc.retryTo, "retry error", testNow.Add(2*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ready, err := s.AutomationSessionReadyToComplete(ctx, session.ID, tc.runID, tc.turnOnly, testNow.Add(time.Minute))
+			if err != nil || ready != tc.wantReady {
+				t.Fatalf("ready=%v want=%v err=%v", ready, tc.wantReady, err)
+			}
+		})
+	}
+}
+
+func TestFailAutomationRunIfTurnFailed(t *testing.T) {
+	const raw429 = `ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"details":"API error: 429 Too Many Requests"}}`
+	const usageLimitErr = "You've hit your usage limit."
+	format := func(raw string) string {
+		if raw == raw429 {
+			return "API error: 429 Too Many Requests"
+		}
+		if raw == "" {
+			return "The agent turn failed"
+		}
+		return raw
+	}
+	seedRunning := func(t *testing.T, mode domain.SessionMode, activity domain.ActivityState) (context.Context, *sqlite.Store, domain.SessionRecord, domain.ConversationRecord, domain.AutomationRunID) {
+		t.Helper()
+		ctx := context.Background()
+		s, session, conversation := seededChatConversation(t)
+		session.Kind, session.Activity.State = domain.KindWorker, activity
+		if mode != domain.SessionModeChat {
+			rec := sampleRecord(string(session.ProjectID))
+			rec.ID, rec.Kind, rec.Mode, rec.Activity.State = "tui-session", domain.KindWorker, mode, activity
+			rec.Metadata.ControllerGeneration = "generation-root"
+			var err error
+			session, err = s.CreateSession(ctx, rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conversation, err = s.CreateConversation(ctx, "conversation-tui", domain.ConversationScopeSession, session.ProjectID, session.ID, testNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if err := s.UpdateSession(ctx, session); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateAutomation(ctx, domain.Automation{
+			ID: "automation-1", ProjectID: session.ProjectID, DisplayName: "Daily", Prompt: "Review",
+			Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true,
+			NextRunAt: testNow.Add(24 * time.Hour), CreatedAt: testNow, UpdatedAt: testNow,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		runID := domain.AutomationRunID("client-a")
+		if _, _, err := s.CreateAutomationRun(ctx, domain.AutomationRun{
+			ID: runID, AutomationID: "automation-1", ScheduledFor: testNow,
+			Status: domain.AutomationRunPending, CreatedAt: testNow, UpdatedAt: testNow,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.ClaimNextAutomationRun(ctx, testNow, testNow.Add(time.Minute)); err != nil || !ok {
+			t.Fatalf("claim ok=%v err=%v", ok, err)
+		}
+		if ok, err := s.MarkAutomationRunRunning(ctx, runID, session.ID, testNow); err != nil || !ok {
+			t.Fatalf("mark running ok=%v err=%v", ok, err)
+		}
+		return ctx, s, session, conversation, runID
+	}
+
+	for _, tc := range []struct {
+		name        string
+		mode        domain.SessionMode
+		activity    domain.ActivityState
+		state       domain.TurnState
+		errMsg      string
+		turnOnly    bool
+		beforeSettle func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord)
+		setup       func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord)
+		wantFailed  bool
+		wantMsg     string
+	}{
+		{name: "idle failed turn", mode: domain.SessionModeChat, activity: domain.ActivityIdle, state: domain.TurnStateFailed, errMsg: raw429, wantFailed: true, wantMsg: "API error: 429 Too Many Requests"},
+		{name: "exited failed turn", mode: domain.SessionModeChat, activity: domain.ActivityExited, state: domain.TurnStateFailed, errMsg: raw429, wantFailed: true, wantMsg: "API error: 429 Too Many Requests"},
+		{name: "blank error falls back", mode: domain.SessionModeChat, activity: domain.ActivityIdle, state: domain.TurnStateFailed, wantFailed: true, wantMsg: "The agent turn failed"},
+		{
+			name: "open PR does not fence failure", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429, wantFailed: true, wantMsg: "API error: 429 Too Many Requests",
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, _ domain.ConversationRecord) {
+				if err := s.WriteSCMObservation(ctx, domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: session.ID, Number: 1, UpdatedAt: testNow}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "queued message held before usage-limit failure does not fence", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: usageLimitErr, wantFailed: true, wantMsg: usageLimitErr,
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginHuman, Text: "Queued while running"},
+					"turn-queued", testNow.Add(-time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+					t.Fatalf("expected stored queue hold: held=%v err=%v", held, err)
+				}
+			},
+		},
+		{
+			name: "queued message held before non-limit failure does not fence", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: "500 Internal Server Error", wantFailed: true, wantMsg: "500 Internal Server Error",
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginHuman, Text: "Queued while running"},
+					"turn-queued", testNow.Add(-time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+		},
+		{
+			name: "automated message held behind usage-limit failure does not fence", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: usageLimitErr, wantFailed: true, wantMsg: usageLimitErr,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+					t.Fatalf("expected stored queue hold: held=%v err=%v", held, err)
+				}
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-auto", Origin: domain.MessageOriginAutomation, Text: "Queued automation"},
+					"turn-auto", testNow.Add(time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+		},
+		{
+			name: "newly accepted human followup releasing usage-limit hold fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: usageLimitErr,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+					t.Fatalf("expected stored queue hold before human followup: held=%v err=%v", held, err)
+				}
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-human", Origin: domain.MessageOriginHuman, Text: "Try again"},
+					"turn-human", testNow.Add(time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || held {
+					t.Fatalf("expected human followup to release queue hold: held=%v err=%v", held, err)
+				}
+			},
+		},
+		{
+			name: "newly accepted human followup after non-limit failure fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: "500 Internal Server Error",
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-human", Origin: domain.MessageOriginHuman, Text: "Try again"},
+					"turn-human", testNow.Add(time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+		},
+		{
+			name: "queued message behind expired usage-limit hold fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: usageLimitErr,
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginHuman, Text: "Queued while running"},
+					"turn-queued", testNow.Add(-time.Second)); err != nil || !created {
+					t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+				}
+			},
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
+				expired := testNow.Add(30 * time.Second)
+				if _, err := s.SetTurnUsageLimitReset(ctx, conv.ID, "turn-a", expired); err != nil {
+					t.Fatal(err)
+				}
+				if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || held {
+					t.Fatalf("expected expired queue hold to be unheld: held=%v err=%v", held, err)
+				}
+			},
+		},
+		{
+			name: "promoted queued message fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				appendBranchPrompt(t, s, session, conv, "generation-root", "queued", "Promoted followup")
+				if _, err := s.ReserveQueuedTurnForPromotion(ctx, conv.ID, "turn-queued", testNow.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "queued message behind newer completed turn fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429, turnOnly: true,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				appendBranchPrompt(t, s, session, conv, "generation-root", "later", "Later completed run")
+				if err := s.SettleTurnByID(ctx, "turn-later", domain.TurnStateCompleted, "", testNow.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				appendBranchPrompt(t, s, session, conv, "generation-root", "queued", "Queued behind completed turn")
+			},
+		},
+		{
+			name: "running follow-up turn fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				appendBranchPrompt(t, s, session, conv, "generation-root", "running", "Followup")
+				if err := s.BindTurnToProvider(ctx, "turn-running", "provider-running", testNow.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "queued retry fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if _, err := s.AppendRetryUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-retry", Origin: domain.MessageOriginHuman, Text: "Retry"},
+					"turn-retry", "turn-a", testNow.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "failed retry uses latest attempt error", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429, wantFailed: true, wantMsg: "second failure",
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if _, err := s.AppendRetryUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-retry", Origin: domain.MessageOriginHuman, Text: "Retry"},
+					"turn-retry", "turn-a", testNow.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.SettleTurnByID(ctx, "turn-retry", domain.TurnStateFailed, "second failure", testNow.Add(2*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "completed retry does not fail", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429, turnOnly: true,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, conv domain.ConversationRecord) {
+				if _, err := s.AppendRetryUserMessage(ctx, conv.ID, session.ID, "generation-root",
+					domain.ConversationMessage{ID: "msg-retry", Origin: domain.MessageOriginHuman, Text: "Retry"},
+					"turn-retry", "turn-a", testNow.Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.SettleTurnByID(ctx, "turn-retry", domain.TurnStateCompleted, "", testNow.Add(2*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "armed usage-limit auto-resume fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: "You've hit your usage limit",
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
+				reset := testNow.Add(time.Hour)
+				if err := s.SetTurnAutoResume(ctx, conv.ID, "turn-a", &reset, true, ""); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "pending approval activity fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429,
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
+				if err := s.BindTurnToProvider(ctx, "turn-a", "provider-a", testNow); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.UpsertActivity(ctx, conv.ID, "provider-a", domain.ConversationActivity{
+					ID: "act-1", ProviderItemID: "item-1", Kind: domain.ActivityKindApproval,
+					Status: domain.ActivityStatusPending, Summary: "Approve command",
+				}, testNow); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "pending user input activity fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429,
+			beforeSettle: func(t *testing.T, ctx context.Context, s *sqlite.Store, _ domain.SessionRecord, conv domain.ConversationRecord) {
+				if err := s.BindTurnToProvider(ctx, "turn-a", "provider-a", testNow); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.UpsertActivity(ctx, conv.ID, "provider-a", domain.ConversationActivity{
+					ID: "act-1", ProviderItemID: "item-1", Kind: domain.ActivityKindUserInput,
+					Status: domain.ActivityStatusPending, Summary: "Question",
+				}, testNow); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "active interface transition fences", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, _ domain.ConversationRecord) {
+				if _, created, err := s.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+					ID: "tr-1", SessionID: session.ID, SourceMode: domain.SessionModeChat,
+					TargetMode: domain.SessionModeTUI, Policy: domain.SessionInterfaceTransitionDrain,
+					HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
+					Phase: domain.SessionInterfaceTransitionDraining, CreatedAt: testNow, UpdatedAt: testNow,
+				}); err != nil || !created {
+					t.Fatalf("CreateSessionInterfaceTransition: created=%v err=%v", created, err)
+				}
+			},
+		},
+		{
+			name: "needs input report fences fresh worker", mode: domain.SessionModeChat, activity: domain.ActivityIdle,
+			state: domain.TurnStateFailed, errMsg: raw429,
+			setup: func(t *testing.T, ctx context.Context, s *sqlite.Store, session domain.SessionRecord, _ domain.ConversationRecord) {
+				if _, err := s.CreateReport(ctx, domain.ReportRecord{
+					ID: "r-1", SessionID: session.ID, ProjectID: session.ProjectID,
+					State: domain.ReportNeedsInput, Note: "Need answer",
+					CreatedAt: testNow, AvailableAt: testNow, DeliveryState: domain.ReportPending, RepeatCount: 1,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{name: "active session fences", mode: domain.SessionModeChat, activity: domain.ActivityActive, state: domain.TurnStateFailed, errMsg: raw429},
+		{name: "blocked session fences", mode: domain.SessionModeChat, activity: domain.ActivityBlocked, state: domain.TurnStateFailed, errMsg: raw429},
+		{name: "waiting input session fences", mode: domain.SessionModeChat, activity: domain.ActivityWaitingInput, state: domain.TurnStateFailed, errMsg: raw429},
+		{name: "interrupted turn does not fail", mode: domain.SessionModeChat, activity: domain.ActivityIdle, state: domain.TurnStateInterrupted},
+		{name: "recovered turn does not fail", mode: domain.SessionModeChat, activity: domain.ActivityIdle, state: domain.TurnStateRecovered},
+		{name: "completed turn does not fail", mode: domain.SessionModeChat, activity: domain.ActivityIdle, state: domain.TurnStateCompleted},
+		{name: "tui session does not fail", mode: domain.SessionModeTUI, activity: domain.ActivityIdle, state: domain.TurnStateFailed, errMsg: raw429},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, s, session, conv, runID := seedRunning(t, tc.mode, tc.activity)
+			appendBranchPrompt(t, s, session, conv, "generation-root", "a", "Do work")
+			if tc.beforeSettle != nil {
+				tc.beforeSettle(t, ctx, s, session, conv)
+			}
+			if err := s.SettleTurnByID(ctx, "turn-a", tc.state, tc.errMsg, testNow); err != nil {
+				t.Fatal(err)
+			}
+			if tc.setup != nil {
+				tc.setup(t, ctx, s, session, conv)
+			}
+			gotMsg, failed, err := s.FailAutomationRunIfTurnFailed(ctx, runID, session.ID, tc.turnOnly, testNow.Add(time.Minute), format)
+			if err != nil {
+				t.Fatalf("FailAutomationRunIfTurnFailed: %v", err)
+			}
+			if failed != tc.wantFailed || gotMsg != tc.wantMsg {
+				t.Fatalf("got failed=%v msg=%q, want failed=%v msg=%q", failed, gotMsg, tc.wantFailed, tc.wantMsg)
+			}
+			run, ok, err := s.GetAutomationRun(ctx, runID)
+			if err != nil || !ok {
+				t.Fatalf("GetAutomationRun: ok=%v err=%v", ok, err)
+			}
+			if tc.wantFailed && (run.Status != domain.AutomationRunFailed || run.ErrorMessage != tc.wantMsg) {
+				t.Fatalf("run = %+v, want failed %q", run, tc.wantMsg)
+			}
+			if !tc.wantFailed && run.Status != domain.AutomationRunRunning {
+				t.Fatalf("run = %+v, want still running", run)
+			}
+			stored, ok, err := s.GetSession(ctx, session.ID)
+			if err != nil || !ok || stored.IsTerminated {
+				t.Fatalf("session closed or missing: %+v ok=%v err=%v", stored, ok, err)
+			}
+		})
+	}
+}
+
+func TestFailAutomationRunIfTurnFailedFollowsBranchLineage(t *testing.T) {
+	const usageLimitErr = "You've hit your usage limit."
+	seed := func(t *testing.T) (context.Context, *sqlite.Store, domain.SessionRecord, domain.ConversationRecord, domain.AutomationRunID) {
+		t.Helper()
+		ctx := context.Background()
+		s, session, conv := seededChatConversation(t)
+		session.Kind, session.Activity.State = domain.KindWorker, domain.ActivityIdle
+		if err := s.UpdateSession(ctx, session); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.CreateAutomation(ctx, domain.Automation{
+			ID: "automation-lineage", ProjectID: session.ProjectID, DisplayName: "Daily", Prompt: "Review",
+			Kind: domain.KindWorker, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true,
+			NextRunAt: testNow.Add(24 * time.Hour), CreatedAt: testNow, UpdatedAt: testNow,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		runID := domain.AutomationRunID("run-lineage")
+		if _, _, err := s.CreateAutomationRun(ctx, domain.AutomationRun{
+			ID: runID, AutomationID: "automation-lineage", ScheduledFor: testNow,
+			Status: domain.AutomationRunPending, CreatedAt: testNow, UpdatedAt: testNow,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := s.ClaimNextAutomationRun(ctx, testNow, testNow.Add(time.Minute)); err != nil || !ok {
+			t.Fatalf("claim ok=%v err=%v", ok, err)
+		}
+		if ok, err := s.MarkAutomationRunRunning(ctx, runID, session.ID, testNow); err != nil || !ok {
+			t.Fatalf("mark running ok=%v err=%v", ok, err)
+		}
+		return ctx, s, session, conv, runID
+	}
+
+	t.Run("ancestor hold exempts queued message", func(t *testing.T) {
+		ctx, s, session, conv, runID := seed(t)
+		rootBranch := conv.ActiveBranchID
+		if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "msg-a", Origin: domain.MessageOriginHuman, Text: "Do work", ClientMessageID: string(runID)},
+			"turn-a", testNow); err != nil || !created {
+			t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+		}
+		if err := s.SettleTurnByID(ctx, "turn-a", domain.TurnStateFailed, usageLimitErr, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-root",
+			domain.ConversationMessage{ID: "msg-auto", Origin: domain.MessageOriginAutomation, Text: "Held followup"},
+			"turn-auto", testNow.Add(time.Second)); err != nil || !created {
+			t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+		}
+		child := domain.ConversationBranch{
+			ID: "branch-child", ConversationID: conv.ID, SessionID: session.ID,
+			ProviderConversationID: "thread-child", ParentBranchID: rootBranch,
+			ForkAfterTurnID: "turn-a", ForkAfterSequence: 2,
+		}
+		if err := s.CreateConversationBranch(ctx, child, testNow); err != nil {
+			t.Fatal(err)
+		}
+		activateTestBranch(t, s, session, conv, child.ID, child.ProviderConversationID, "generation-child")
+		if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || !held {
+			t.Fatalf("expected ancestor hold to remain active: held=%v err=%v", held, err)
+		}
+		gotMsg, failed, err := s.FailAutomationRunIfTurnFailed(ctx, runID, session.ID, false, testNow.Add(time.Minute), nil)
+		if err != nil {
+			t.Fatalf("FailAutomationRunIfTurnFailed: %v", err)
+		}
+		if !failed || gotMsg != usageLimitErr {
+			t.Fatalf("got failed=%v msg=%q, want failed=true msg=%q", failed, gotMsg, usageLimitErr)
+		}
+	})
+
+	t.Run("off-lineage sibling hold keeps queued message fenced", func(t *testing.T) {
+		ctx, s, session, conv, runID := seed(t)
+		rootBranch := conv.ActiveBranchID
+		appendBranchPrompt(t, s, session, conv, "generation-root", "seed", "Seed")
+		if err := s.SettleTurnByID(ctx, "turn-seed", domain.TurnStateCompleted, "", testNow); err != nil {
+			t.Fatal(err)
+		}
+		branchA := domain.ConversationBranch{
+			ID: "branch-a", ConversationID: conv.ID, SessionID: session.ID,
+			ProviderConversationID: "thread-a", ParentBranchID: rootBranch,
+			ForkAfterTurnID: "turn-seed", ForkAfterSequence: 1,
+		}
+		branchB := domain.ConversationBranch{
+			ID: "branch-b", ConversationID: conv.ID, SessionID: session.ID,
+			ProviderConversationID: "thread-b", ParentBranchID: rootBranch,
+			ForkAfterTurnID: "turn-seed", ForkAfterSequence: 1,
+		}
+		if err := s.CreateConversationBranch(ctx, branchA, testNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateConversationBranch(ctx, branchB, testNow); err != nil {
+			t.Fatal(err)
+		}
+		activateTestBranch(t, s, session, conv, branchA.ID, branchA.ProviderConversationID, "generation-a")
+		appendBranchPrompt(t, s, session, conv, "generation-a", "hold", "Rate limited on A")
+		if err := s.SettleTurnByID(ctx, "turn-hold", domain.TurnStateFailed, usageLimitErr, testNow.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		activateTestBranch(t, s, session, conv, branchB.ID, branchB.ProviderConversationID, "generation-b")
+		appendBranchPrompt(t, s, session, conv, "generation-b", "local", "Failed on B")
+		if err := s.SettleTurnByID(ctx, "turn-local", domain.TurnStateFailed, "500 on B", testNow.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if created, err := s.AppendUserMessage(ctx, conv.ID, session.ID, "generation-b",
+			domain.ConversationMessage{ID: "msg-queued", Origin: domain.MessageOriginAutomation, Text: "Queued on B"},
+			"turn-queued", testNow.Add(3*time.Second)); err != nil || !created {
+			t.Fatalf("AppendUserMessage: created=%v err=%v", created, err)
+		}
+		if held, err := s.ConversationQueueHeld(ctx, conv.ID, testNow.Add(time.Minute)); err != nil || held {
+			t.Fatalf("expected off-lineage hold to be ignored: held=%v err=%v", held, err)
+		}
+		_, failed, err := s.FailAutomationRunIfTurnFailed(ctx, runID, session.ID, false, testNow.Add(time.Minute), nil)
+		if err != nil {
+			t.Fatalf("FailAutomationRunIfTurnFailed: %v", err)
+		}
+		if failed {
+			t.Fatal("off-lineage hold must not exempt queued message")
+		}
+	})
 }

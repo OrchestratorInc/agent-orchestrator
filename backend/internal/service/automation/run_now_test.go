@@ -19,9 +19,10 @@ import (
 // err (a plain, retryable error by default), so a claimed scheduled run is
 // released back to pending and a manual run fails.
 type configSpawner struct {
-	calls []ports.SpawnConfig
-	kills []domain.SessionID
-	err   error
+	calls         []ports.SpawnConfig
+	kills         []domain.SessionID
+	err           error
+	resumePending map[domain.SessionID]bool
 }
 
 func (s *configSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
@@ -39,6 +40,10 @@ func (s *configSpawner) RequestAutomationKill(_ context.Context, id domain.Sessi
 
 func (s *configSpawner) ResumeAutomationAgent(context.Context, domain.SessionID, string) error {
 	return nil
+}
+
+func (s *configSpawner) ResumeAfterQuitPending(id domain.SessionID) bool {
+	return s.resumePending[id]
 }
 
 func (s *configSpawner) SendAutomationPrompt(context.Context, domain.SessionID, string, string, string, string) error {
@@ -510,7 +515,7 @@ func TestARecordedFailureOutlastsAStaleCompletion(t *testing.T) {
 	if ok, err := f.store.RecordAutomationRunOutcome(f.ctx, first.ID, exitedBeforeDoneMessage, *f.now); err != nil || !ok {
 		t.Fatalf("record ok=%v err=%v", ok, err)
 	}
-	if err := f.svc.closeEndedManualRun(f.ctx, stale, *f.now); err != nil {
+	if err := f.svc.closeEndedRun(f.ctx, stale, *f.now); err != nil {
 		t.Fatalf("close with a stale run: %v", err)
 	}
 	if err := f.svc.Tick(f.ctx, *f.now); err != nil {
@@ -555,5 +560,79 @@ func TestRunNowStartsTheOccurrenceWaitingBehindAnExitedRunNow(t *testing.T) {
 	next, err := f.svc.RunNow(f.ctx, auto.ID)
 	if err != nil || next.ID == first.ID || !next.Manual || !next.ScheduledFor.Equal(auto.NextRunAt) {
 		t.Fatalf("RunNow = %+v, %v, want the waiting occurrence started on the first call", next, err)
+	}
+}
+
+func TestRunNowClearsFailedScheduledWorkerUnlessResumePending(t *testing.T) {
+	const raw429 = `ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"details":"API error: 429 Too Many Requests"}}`
+	for _, tc := range []struct {
+		name          string
+		activity      domain.ActivityState
+		turnError     string
+		resumePending bool
+		wantQueued    bool
+		wantMsg       string
+	}{
+		{name: "idle failed turn queues retry", activity: domain.ActivityIdle, turnError: raw429, wantQueued: true, wantMsg: "API error: 429 Too Many Requests"},
+		{name: "exited failed turn queues retry", activity: domain.ActivityExited, turnError: raw429, wantQueued: true, wantMsg: "API error: 429 Too Many Requests"},
+		{name: "crash resume pending stays fenced", activity: domain.ActivityExited, turnError: "controller ended before the turn completed", resumePending: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRunNowFixture(t)
+			auto := f.createHourly(t, true)
+			*f.now = auto.NextRunAt.Add(time.Second)
+			firstID := domain.AutomationRunID("run-scheduled")
+			if _, _, err := f.store.CreateAutomationRun(f.ctx, domain.AutomationRun{
+				ID: firstID, AutomationID: auto.ID, ScheduledFor: auto.NextRunAt,
+				Status: domain.AutomationRunPending, CreatedAt: *f.now, UpdatedAt: *f.now,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := f.store.ClaimNextAutomationRun(f.ctx, *f.now, f.now.Add(time.Minute)); err != nil || !ok {
+				t.Fatalf("claim ok=%v err=%v", ok, err)
+			}
+			rec := domain.SessionRecord{ProjectID: "p1", Kind: domain.KindWorker, Mode: domain.SessionModeChat, CreatedAt: *f.now, UpdatedAt: *f.now}
+			rec.Metadata.ControllerGeneration = "gen-1"
+			rec.Activity.State = tc.activity
+			session, err := f.store.CreateSession(f.ctx, rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := f.store.MarkAutomationRunRunning(f.ctx, firstID, session.ID, *f.now); err != nil || !ok {
+				t.Fatalf("mark running ok=%v err=%v", ok, err)
+			}
+			conv, err := f.store.CreateConversation(f.ctx, "conv-1", domain.ConversationScopeSession, "p1", session.ID, *f.now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.store.AppendUserMessage(f.ctx, conv.ID, session.ID, "gen-1",
+				domain.ConversationMessage{ID: "msg-1", Origin: domain.MessageOriginHuman, Text: "Review"},
+				"turn-1", *f.now); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.SettleTurnByID(f.ctx, "turn-1", domain.TurnStateFailed, tc.turnError, *f.now); err != nil {
+				t.Fatal(err)
+			}
+			if tc.resumePending {
+				f.spawner.resumePending = map[domain.SessionID]bool{session.ID: true}
+			}
+
+			next, err := f.svc.RunNow(f.ctx, auto.ID)
+			if tc.wantQueued {
+				if err != nil || next.ID == firstID || !next.Manual || next.Status != domain.AutomationRunPending {
+					t.Fatalf("RunNow = %+v, %v, want new pending manual run", next, err)
+				}
+				got, _, err := f.store.GetAutomationRun(f.ctx, firstID)
+				if err != nil || got.Status != domain.AutomationRunFailed || got.ErrorMessage != tc.wantMsg {
+					t.Fatalf("first run = %+v err=%v, want failed with %q", got, err, tc.wantMsg)
+				}
+				after, err := f.svc.Get(f.ctx, auto.ID)
+				if err != nil || !after.NextRunAt.Equal(auto.NextRunAt) || !after.Enabled {
+					t.Fatalf("schedule changed: %+v err=%v", after, err)
+				}
+			} else if apiErrorCode(err) != "AUTOMATION_RUN_IN_PROGRESS" {
+				t.Fatalf("RunNow = %v, want AUTOMATION_RUN_IN_PROGRESS", err)
+			}
+		})
 	}
 }
