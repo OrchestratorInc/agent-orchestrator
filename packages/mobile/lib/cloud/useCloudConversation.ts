@@ -251,6 +251,7 @@ export type CloudConversation = {
 	resolveInput(requestId: string, action: InputResponse["action"], content?: Record<string, unknown>): Promise<void>;
 	chooseSettings(settings: CloudTurnSettings): Promise<void>;
 	refresh(): Promise<void>;
+	retryHistory(): Promise<void>;
 	retryStartup(): Promise<void>;
 	/** An older page of the history is being read. */
 	loadingOlder: boolean;
@@ -289,7 +290,9 @@ export function useCloudConversation(input: {
 	const [eventsLoaded, setEventsLoaded] = useState(() => Boolean(chatKey && retainedCloudChat(chatKey)));
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ chatKey?: string; message: string } | undefined>(undefined);
-	const [error, setError] = useState<string | null>(null);
+	const [sessionError, setSessionError] = useState<string | null>(null);
+	const [eventsError, setEventsError] = useState<string | null>(null);
+	const error = sessionError ?? eventsError;
 	const harness = session?.harness;
 	const terminated = Boolean(session?.isTerminated);
 	const catalogKey = orgId && session && listsModels(harness) ? sessionCatalogKey(orgId, sessionId, session.workerEpoch, harness) : undefined;
@@ -380,7 +383,7 @@ export function useCloudConversation(input: {
 	sessionKeyRef.current = `${orgId}/${sessionId}`;
 	const historyRef = useRef(history);
 	historyRef.current = history;
-	const loadingEvents = useRef(false);
+	const loadingEvents = useRef<Promise<void>>(undefined);
 	const loadingOlderRef = useRef(false);
 	// Changes when the list starts over (another session, or the newest page
 	// again), so a read made for the earlier list is dropped.
@@ -416,6 +419,7 @@ export function useCloudConversation(input: {
 	useEffect(() => {
 		const held = chatKey ? retainedCloudChat(chatKey) : undefined;
 		generation.current++;
+		loadingEvents.current = undefined;
 		eventsRef.current = held?.events ?? [];
 		historyRef.current = held?.history;
 		setSession(initial ?? null);
@@ -423,7 +427,8 @@ export function useCloudConversation(input: {
 		setHistory(held?.history);
 		setEventsLoaded(Boolean(held));
 		setHistoryRead(false);
-		setError(null);
+		setSessionError(null);
+		setEventsError(null);
 		setWake({ phase: "idle" });
 		resumed.current = false;
 		nudged.current = false;
@@ -484,16 +489,15 @@ export function useCloudConversation(input: {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
 			sessionApplied.current = ticket;
 			setSession((current) => keepUnchanged(current, next));
-			setError(null);
+			setSessionError(null);
 		} catch (cause) {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
-			setError(cloudErrorMessage(cause));
+			setSessionError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);
 
-	const loadEvents = useCallback(async () => {
-		if (!orgId || loadingEvents.current) return;
-		loadingEvents.current = true;
+	const readEvents = useCallback(async () => {
+		if (!orgId || sessionKeyRef.current !== `${orgId}/${sessionId}`) return;
 		lastPoll.current = Date.now();
 		const own = generation.current;
 		try {
@@ -509,15 +513,26 @@ export function useCloudConversation(input: {
 				const merged = mergeCloudEvents(eventsRef.current, read.events);
 				if (merged !== eventsRef.current) hold(chatKey, merged, historyRef.current);
 			}
+			setEventsError(null);
 			setEventsLoaded(true);
 			setHistoryRead(true);
 		} catch (cause) {
-			if (own === generation.current) setHistoryRead(true);
-			setError(cloudErrorMessage(cause));
-		} finally {
-			loadingEvents.current = false;
+			if (own !== generation.current) return;
+			setHistoryRead(true);
+			setEventsError(cloudErrorMessage(cause));
 		}
 	}, [chatKey, client, hold, orgId, sessionId]);
+
+	// Retry waits for the current poll. Background ticks and send follow-ups
+	// can still return immediately when a read is already running.
+	const loadEvents = useCallback(() => {
+		if (loadingEvents.current) return Promise.resolve();
+		const reading = readEvents().finally(() => {
+			if (loadingEvents.current === reading) loadingEvents.current = undefined;
+		});
+		loadingEvents.current = reading;
+		return reading;
+	}, [readEvents]);
 
 	const loadOlder = useCallback(async (recent = false) => {
 		const held = historyRef.current;
@@ -752,7 +767,7 @@ export function useCloudConversation(input: {
 		return () => clearTimeout(timer);
 	}, [events, steerClock]);
 
-	const { shown, error: branchesError } = useShownCloudChat({ client, orgId, sessionId, chatKey, events, active });
+	const { shown, error: branchesError, retry: retryBranches } = useShownCloudChat({ client, orgId, sessionId, chatKey, events, active });
 	const hiddenTurnIds = shown?.hiddenTurnIds;
 	const project = useMemo(() => {
 		if (!session || !eventsLoaded || !hiddenTurnIds) return null;
@@ -1167,6 +1182,11 @@ export function useCloudConversation(input: {
 		await Promise.all([loadSession(), loadEvents()]);
 	}, [loadEvents, loadSession]);
 
+	// Only the chat Retry button waits for a running poll or a branch lookup.
+	const retryHistory = useCallback(async () => {
+		await Promise.all([loadSession(), loadingEvents.current ?? loadEvents(), retryBranches()]);
+	}, [loadEvents, loadSession, retryBranches]);
+
 	// Retry recovers with the request the failure calls for (lib/cloud/recovery).
 	const retryStartup = useCallback(async () => {
 		// Retry never does nothing: with nothing to send it to, it says so.
@@ -1202,6 +1222,7 @@ export function useCloudConversation(input: {
 		resolveInput,
 		chooseSettings,
 		refresh,
+		retryHistory,
 		retryStartup,
 		loadingOlder,
 		historySettled: !recentPending && !loadingOlder,

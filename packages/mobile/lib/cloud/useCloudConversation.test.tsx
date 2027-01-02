@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
 import { NOT_REPORTED, turnSettingsRows } from "../chat/turnSettingsModel";
-import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
+import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, cloudChatKey, retainCloudChat } from "./chatHistory";
 import { createCloudClient, type CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
 import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./queuedMessages";
@@ -95,6 +95,90 @@ afterEach(() => {
 	storage.getItem = async () => null;
 	storage.setItem = async () => undefined;
 	storage.removeItem = async () => undefined;
+});
+
+it("keeps a failed first chat read visible when the session loads, then clears it on the next chat poll", async () => {
+	vi.useFakeTimers();
+	const client = cloud();
+	let finish!: () => void;
+	const wait = new Promise<void>((resolve) => { finish = resolve; });
+	vi.mocked(client.getSession).mockImplementationOnce(async () => { await wait; return { session: SESSION }; });
+	client.listChatEvents.mockRejectedValueOnce(new CloudError("Offline", { status: 0 }));
+	await open(client);
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(chat.error).toBeTruthy();
+	await act(async () => { finish(); });
+	expect(chat.error).toBeTruthy();
+	expect(chat.loading).toBe(false);
+	await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+	expect(chat.snapshot?.latestSequence).toBe(450);
+	expect(chat.error).toBeNull();
+	expect(client.getSession).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the last update after a chat read fails and drops the warning when events recover", async () => {
+	vi.useFakeTimers();
+	const client = cloud();
+	await open(client);
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	client.listChatEvents.mockRejectedValueOnce(new CloudError("Offline", { status: 0 }));
+	await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+	expect(chat.snapshot?.latestSequence).toBe(450);
+	expect(chat.error).toBeTruthy();
+	await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+	expect(chat.error).toBeNull();
+});
+
+function retainEditedChat(client: CloudClient, sequence: number) {
+	retainCloudChat(cloudChatKey(client.baseUrl, "org", "s1"), [
+		...range(1, sequence - 1), { ...event(sequence), type: "chat.branch_activated", payload: { branchId: "edited" } },
+	], undefined);
+}
+
+it("retries the branch read blocking a reopened conversation without waiting for its timer", async () => {
+	vi.useFakeTimers();
+	const client = cloud(52);
+	retainEditedChat(client, 52);
+	client.getChatBranches = vi.fn(async () => ({ activeBranchId: "edited", hiddenTurnIds: ["t1"] }))
+		.mockRejectedValueOnce(new CloudError("Offline", { status: 0 }));
+	await open(client);
+	await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+	expect(chat.snapshot).toBeNull();
+	expect(chat.error).toBeTruthy();
+	await act(async () => { await chat.retryHistory(); });
+	expect(chat.error).toBeNull();
+	expect(chat.snapshot?.turns.map((turn) => turn.id)).toEqual(["t2"]);
+});
+
+it.each(["history", "branch"])("keeps Retry busy until the automatic %s read settles without duplicating it", async (kind) => {
+	vi.useFakeTimers();
+	const client = cloud(53);
+	let finish!: () => void;
+	const wait = new Promise<void>((resolve) => { finish = resolve; });
+	const offline = new CloudError("Offline", { status: 0 });
+	if (kind === "branch") {
+		retainEditedChat(client, 53);
+		client.getChatBranches = vi.fn(async () => { await wait; return { activeBranchId: "edited", hiddenTurnIds: ["t1"] }; })
+			.mockRejectedValueOnce(offline);
+	} else {
+		client.listChatEvents.mockRejectedValueOnce(offline).mockImplementationOnce(async () => { await wait; return page(range(1, 53)); });
+	}
+	await open(client);
+	await act(async () => { await vi.advanceTimersByTimeAsync(kind === "branch" ? 5_000 : 1_000); });
+	expect(chat.error).toBeTruthy();
+	const read = kind === "branch" ? client.getChatBranches : client.listChatEvents;
+	expect(read).toHaveBeenCalledTimes(2);
+	// An interface switch refreshes the session without waiting for chat recovery.
+	const switched = vi.fn();
+	await act(async () => { void chat.refresh().then(switched); });
+	expect(switched).toHaveBeenCalledOnce();
+	const done = vi.fn();
+	await act(async () => { void chat.retryHistory().then(done); });
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(done).not.toHaveBeenCalled();
+	await act(async () => { finish(); });
+	expect(done).toHaveBeenCalledOnce();
+	expect(chat.error).toBeNull();
 });
 
 // Seen on the desktop: a long Cloud chat showed nothing for seconds while its

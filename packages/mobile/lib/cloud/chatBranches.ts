@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CloudClient } from "./client";
 import { CHAT_BRANCH_ACTIVATED_EVENT } from "./conversation";
 import { cloudErrorMessage } from "./errors";
@@ -19,7 +19,7 @@ export type ShownCloudChat = { events: CloudClientEvent[]; hiddenTurnIds: Readon
  */
 export function useShownCloudChat(input: {
 	client: CloudClient; orgId: string | undefined; sessionId: string; chatKey: string | undefined; events: CloudClientEvent[]; active: boolean;
-}): { shown?: ShownCloudChat; error?: string } {
+}): { shown?: ShownCloudChat; error?: string; retry(): Promise<void> | undefined } {
 	const { client, orgId, sessionId, chatKey, events, active } = input;
 	const activation = useMemo(() => events.findLast((event) => event.type === CHAT_BRANCH_ACTIVATED_EVENT), [events]);
 	const branchKey = chatKey && activation ? `${chatKey}#${activation.sequence}` : undefined;
@@ -27,11 +27,14 @@ export function useShownCloudChat(input: {
 	const [read, setRead] = useState<{ key: string; hidden?: ReadonlySet<string>; error?: string }>();
 	const hidden = !branchKey ? NONE_HIDDEN : (read?.key === branchKey ? read.hidden : undefined) ?? known.get(branchKey);
 	const waiting = hidden === undefined;
+	const retryRead = useRef<() => Promise<void>>(undefined);
+	const retry = useCallback(() => retryRead.current?.(), []);
 	useEffect(() => {
 		if (!active || !waiting || !orgId || !branchKey) return;
 		const abort = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const load = async () => {
+		let pending: Promise<void> | undefined;
+		const read = async () => {
 			try {
 				const { activeBranchId, hiddenTurnIds } = await client.getChatBranches(orgId, sessionId, abort.signal);
 				if (abort.signal.aborted) return;
@@ -45,8 +48,15 @@ export function useShownCloudChat(input: {
 				timer = setTimeout(() => void load(), RETRY_MS);
 			}
 		};
+		const load = () => {
+			if (pending) return pending;
+			clearTimeout(timer);
+			pending = read().finally(() => { pending = undefined; });
+			return pending;
+		};
+		retryRead.current = load;
 		void load();
-		return () => { abort.abort(); clearTimeout(timer); };
+		return () => { abort.abort(); clearTimeout(timer); retryRead.current = undefined; };
 	}, [active, branchId, branchKey, client, orgId, sessionId, waiting]);
 	const current = useMemo(() => hidden ? { events, hiddenTurnIds: hidden } : undefined, [events, hidden]);
 	const settled = useRef<{ chatKey: string | undefined; chat: ShownCloudChat }>(undefined);
@@ -54,6 +64,7 @@ export function useShownCloudChat(input: {
 		if (current) settled.current = { chatKey, chat: current };
 	}, [chatKey, current]);
 	return {
+		retry,
 		shown: current ?? (settled.current?.chatKey === chatKey ? settled.current?.chat : undefined),
 		...(waiting && read?.key === branchKey && read?.error ? { error: read.error } : {}),
 	};
