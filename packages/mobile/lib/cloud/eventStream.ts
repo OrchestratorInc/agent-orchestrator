@@ -65,6 +65,7 @@ export function parseCloudLiveFrame(frame: string): CloudSessionLive | undefined
 			you: typeof parsed.you === "string" ? parsed.you : "",
 			chatSettings: parsed.chatSettings && typeof parsed.chatSettings === "object" ? parsed.chatSettings : {},
 			canConfigure: parsed.canConfigure === true,
+			collaboration: parsed.collaboration && Array.isArray(parsed.collaboration.people) ? parsed.collaboration : undefined,
 		};
 	} catch {
 		return undefined;

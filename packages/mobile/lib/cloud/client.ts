@@ -57,6 +57,7 @@ import type {
 	CreateCloudStandaloneAgentInput,
 	CloudComposerAnswer,
 	CloudMergeRequest,
+	CloudSessionDraft,
 	CloudSessionChatSettings,
 	CloudSharedProject,
 	CloudSharedSessionParticipants,
@@ -69,6 +70,7 @@ import type {
 	CloudShareLink,
 	CloudShareModeCap,
 	CloudShareRole,
+	CloudWriteRequest,
 } from "./types";
 
 /** A list value repeats its key once per item (`sessionId=a&sessionId=b`). */
@@ -139,6 +141,7 @@ export function requestOrgId(url: string): string | undefined {
 
 export type ListOptions = { cursor?: string; limit?: number; signal?: AbortSignal };
 
+const DRAFT_WAIT_TIMEOUT_MS = 30_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 /** The header an upload names its body's SHA-256 in (the control plane's artifact header). */
 const ARTIFACT_SHA256_HEADER = "X-AO-Artifact-SHA256";
@@ -462,6 +465,17 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Shares the holder's draft and caret live; counts as a keystroke. */
 		publishComposerDraft: (orgId: string, sessionId: string, epoch: number, text: string, cursor: number) =>
 			json<CloudComposerAnswer>("POST", `${session(orgId, sessionId)}/composer/draft`, { body: { epoch, text, cursor } }),
+		/** Shares what the reader is writing with the session (`collaboration`); an empty text removes it. */
+		publishSessionDraft: (orgId: string, sessionId: string, draft: { text: string; cursor: number; typing: boolean; hidden?: boolean }) =>
+			send("PUT", `${session(orgId, sessionId)}/draft`, { body: draft, resourceForbidden: true }).then(() => undefined),
+		/** What someone is writing. With `after`, waits up to 20 s for it to differ from that revision. */
+		readSessionDraft: (orgId: string, sessionId: string, userId: string, after: number | undefined, signal: AbortSignal) =>
+			json<{ draft: CloudSessionDraft }>("GET", `${session(orgId, sessionId)}/drafts/${seg(userId)}`, { query: { after }, resourceForbidden: true, signal, timeoutMs: DRAFT_WAIT_TIMEOUT_MS }),
+		/** Asks the owner to let the reader, who can only view, write in this session. */
+		askToWrite: (orgId: string, sessionId: string) =>
+			json<{ writeRequest: CloudWriteRequest }>("POST", `${session(orgId, sessionId)}/write-requests`, { resourceForbidden: true }),
+		decideWriteRequest: (orgId: string, requestId: string, decision: "approve" | "decline") =>
+			json<{ writeRequest: CloudWriteRequest }>("POST", `${org(orgId)}/write-requests/${seg(requestId)}/${decision}`, { resourceForbidden: true }),
 		/** The owner's model and settings, which everyone's turns in the session run with. */
 		setSessionChatSettings: (orgId: string, sessionId: string, settings: CloudSessionChatSettings) =>
 			json<{ chatSettings: CloudSessionChatSettings }>("PUT", `${session(orgId, sessionId)}/chat-settings`, { body: settings }),

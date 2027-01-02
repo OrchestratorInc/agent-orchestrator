@@ -798,6 +798,42 @@ export type CloudSessionLive = {
 	canConfigure: boolean;
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
+	/** How people write together. Absent, the composer lease applies: a terminal session, or an older control plane. */
+	collaboration?: CloudCollaboration;
+};
+
+/** Everyone who can write in the session sends whenever they like; messages wait their turn in the chat. */
+export type CloudCollaboration = {
+	/** Whose messages the reader may put into the running turn. */
+	steer: "none" | "own" | "any";
+	/** Everyone in `viewers`, in the same order. */
+	people: CloudCollaborator[];
+	/** The reader's own last request for write access, while they can only view. */
+	writeRequest?: CloudWriteRequest;
+	/** Pending requests, for whoever may decide them. */
+	writeRequests?: CloudWriteRequest[];
+};
+
+export type CloudCollaborator = {
+	userId: string;
+	/** Stands for them in this session; a name of the identity palette. */
+	color: string;
+	canWrite: boolean;
+	typing: boolean;
+	draft?: "visible" | "hidden";
+};
+
+/** What someone is writing now. `revision` moves with every change. */
+export type CloudSessionDraft = { userId: string; revision: number; text: string; cursor: number; hidden: boolean };
+
+export type CloudWriteRequest = {
+	id: string;
+	sessionId: string;
+	requestedBy: CloudPersonRef;
+	status: "pending" | "approved" | "declined";
+	createdAt: string;
+	decidedAt?: string;
+	canAskAgainAt?: string;
 };
 
 /** A person the control plane names. */

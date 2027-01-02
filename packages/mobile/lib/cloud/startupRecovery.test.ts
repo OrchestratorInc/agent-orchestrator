@@ -112,7 +112,7 @@ describe("opening a Cloud session", () => {
 	// send a new message instead, so the composer must not offer it.
 	it("offers Steer only for a turn a worker took", () => {
 		const screen = readFileSync(new URL("./CloudSessionScreen.tsx", import.meta.url), "utf8");
-		expect(screen).toMatch(/<ChatComposer[\s\S]*?steerUnavailable=\{!turnLifecycle\?\.runningTurnId\}[\s\S]*?\/>/);
+		expect(screen).toMatch(/<ChatComposer[\s\S]*?steerUnavailable=\{!turnLifecycle\?\.runningTurnId \|\| collaboration\?\.steer === "none"\}[\s\S]*?\/>/);
 	});
 });
 

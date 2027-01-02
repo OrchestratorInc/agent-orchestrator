@@ -192,6 +192,8 @@ function Composer({
 	accounts,
 	switchingAccount,
 	notice,
+	reader,
+	queuedInChat = false,
 	presence,
 	onDraftChange,
 	onSend,
@@ -205,6 +207,7 @@ function Composer({
 	onSendStart,
 	onSteer,
 	onPromoteQueuedTurn,
+	directsQueuedTurn,
 	onCancelQueuedTurn,
 	onInterrupt,
 	onSettings,
@@ -293,13 +296,17 @@ function Composer({
 	switchingAccount?: string;
 	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
 	notice?: ReactNode;
+	/** Shown in the field's place while this person reads someone else's draft; their own stays. */
+	reader?: ReactNode;
+	/** Queued messages show in the chat, so none are listed here. */
+	queuedInChat?: boolean;
 	/**
 	 * Who else has the session open, as a chip of their circles in the row over
 	 * the composer (a shared Cloud session's); a tap lists them.
 	 */
 	presence?: { accessibilityLabel: string; onPress(): void; content: ReactNode };
-	/** The draft and caret as they change, for a shared session's composer lease. */
-	onDraftChange?(text: string, caret: number | undefined): void;
+	/** The draft and caret as they change, for a shared session's composer. `restored` is a stored draft the field just put back. */
+	onDraftChange?(text: string, caret: number | undefined, restored: boolean): void;
 	/** `typed` is the draft as typed, where `text` adds Ultracode's prefix to it. */
 	onSend(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string): Promise<string>;
 	onAcknowledgeSend(id: string): Promise<void>;
@@ -329,6 +336,8 @@ function Composer({
 	onSteer(text: string, typed?: string, orSend?: boolean): Promise<string>;
 	/** Steers with a queued message. Left out where the host can't, which puts Steer on the draft instead. */
 	onPromoteQueuedTurn?(turnId: string): Promise<void>;
+	/** False for a queued message only someone else may steer or delete. */
+	directsQueuedTurn?(turnId: string): boolean;
 	/** Deletes a queued message. Left out where the host can't, which hides the action. */
 	onCancelQueuedTurn?(turnId: string): Promise<void>;
 	/**
@@ -453,7 +462,12 @@ function Composer({
 	// clear after a send) reaches a shared session's composer lease.
 	const draftChange = useRef(onDraftChange);
 	draftChange.current = onDraftChange;
-	useEffect(() => { draftChange.current?.(text, cursor); }, [text, cursor]);
+	const restoredText = useRef("");
+	useEffect(() => {
+		const restored = text !== "" && text === restoredText.current;
+		if (text) restoredText.current = "";
+		draftChange.current?.(text, cursor, restored);
+	}, [text, cursor]);
 	// Not component state: an Android pick can resolve after this composer has
 	// unmounted (see composerAttachments.ts).
 	const attachmentKey = machine ? `${machine}.${sessionId}` : sessionId;
@@ -482,7 +496,7 @@ function Composer({
 	// A send now would wait in the queue: nothing shows it until the daemon has it.
 	const sendWaits = sendWaitsInQueue(snapshot);
 	const queuedMessages = useMemo(() => queuedConversationMessages(snapshot, openingTurnId), [openingTurnId, snapshot]);
-	const visibleQueuedMessages = useMemo(() => queuedMessages.filter((entry) => !hiddenQueuedTurnIds.has(entry.turnId)), [hiddenQueuedTurnIds, queuedMessages]);
+	const visibleQueuedMessages = useMemo(() => queuedInChat ? [] : queuedMessages.filter((entry) => !hiddenQueuedTurnIds.has(entry.turnId)), [hiddenQueuedTurnIds, queuedInChat, queuedMessages]);
 	// Absent below 70%: a permanent token gauge is chrome nobody reads.
 	const contextMeter = contextMeterModel(snapshot.usage);
 	// Absent below 75% of the account's usage limit, for the same reason.
@@ -509,7 +523,7 @@ function Composer({
 			glide={cardGlide}
 			onDismiss={connector.onDismiss}
 		/>
-	) : null);
+	) : null) ?? reader;
 	const canSteer = snapshot.capabilities?.includes("steer") && !steerUnavailable && active;
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
 	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
@@ -615,6 +629,7 @@ function Composer({
 				if (sending) sentReferences.current = draft.references ?? [];
 				// Text typed before the read finished wins, and so does its caret.
 				if (!latestText.current) {
+					restoredText.current = text;
 					setCursor(undefined);
 					if (!sending) pickedReferences.current = [...(draft.references ?? []), ...pickedReferences.current];
 				}
@@ -637,6 +652,7 @@ function Composer({
 			if (latestText.current) return;
 			pickedReferences.current = references;
 			latestText.current = sent;
+			restoredText.current = sent;
 			setText(sent);
 		};
 		const listeners = failedSendListeners.get(draftKey) ?? new Set();
@@ -701,6 +717,7 @@ function Composer({
 		restoredDiscard.current = discardedSend.id;
 		if (latestText.current || latestQuotes.current.length) return;
 		pickedReferences.current = sentReferences.current;
+		restoredText.current = discardedSend.text;
 		latestText.current = discardedSend.text;
 		setText(discardedSend.text);
 	}, [discardedSend]);
@@ -839,6 +856,7 @@ function Composer({
 			} else if (clearedAtSend && latestText.current === "") {
 				pickedReferences.current = references;
 				latestText.current = text;
+				restoredText.current = text;
 				setText(text);
 			}
 			// A send that left the field is held by its banner, with Retry and
@@ -1419,10 +1437,11 @@ function Composer({
 					const promoting = promotingQueuedTurnId === entry.turnId;
 					const cancelling = cancellingQueuedTurnId === entry.turnId;
 					const queueActionPending = Boolean(promotingQueuedTurnId || cancellingQueuedTurnId);
+					const directs = directsQueuedTurn?.(entry.turnId) ?? true;
 					return <View key={entry.turnId} style={[styles.queueRow, index > 0 && styles.queueRowDivider]}>
 						<AppSymbol name={queued} size={iconSize.sm} color={t.textTertiary} />
 						<Text numberOfLines={1} style={styles.queueText}>{entry.message.text}</Text>
-						{canSteer && onPromoteQueuedTurn ? <Pressable
+						{directs && canSteer && onPromoteQueuedTurn ? <Pressable
 							accessibilityRole="button"
 							accessibilityLabel={`Steer queued message: ${entry.message.text}`}
 							accessibilityState={{ busy: promoting, disabled: queueActionPending }}
@@ -1447,7 +1466,7 @@ function Composer({
 						>
 							{promoting ? <ActivityIndicator size="small" color={t.accent} /> : <AppSymbol name={steer} size={iconSize.sm} color={t.accent} />}
 						</Pressable> : null}
-						{onCancelQueuedTurn ? <Pressable
+						{directs && onCancelQueuedTurn ? <Pressable
 							accessibilityRole="button"
 							accessibilityLabel={`Delete queued message: ${entry.message.text}`}
 							accessibilityState={{ busy: cancelling, disabled: queueActionPending }}

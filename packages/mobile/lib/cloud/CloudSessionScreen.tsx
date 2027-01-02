@@ -58,6 +58,8 @@ import {
 } from "../session/useInterfaceTransition";
 import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useAppSnapshot } from "../store";
+import type { ConversationItem } from "../chat/types";
+import { OthersRequestsContext, WaitingMessagesContext, type WaitingMessages } from "../chat/waitingMessages";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { space } from "../tokens";
@@ -110,6 +112,9 @@ import { useCloudConversation } from "./useCloudConversation";
 import { ORCHESTRATOR_MENTIONS_FEATURE, useCloudComposerBots } from "./useCloudComposerBots";
 import { useComposerLease } from "./useComposerLease";
 import { SharedComposerNotice } from "./SharedComposerNotice";
+import { SharedComposerStrip, SharedDraftReader } from "./SharedComposerStrip";
+import { nameList } from "./sharedPeople";
+import { useSentEarlier, useSharedComposer } from "./useSharedComposer";
 import { SessionPeopleStack, showSessionPeople } from "./SessionPeopleStack";
 import { readSessionPeople, useSessionPeople } from "./peopleStore";
 import { listedWriterPlaceholder, sessionPeopleFromLive, sessionPeopleFromParticipants, sessionPeopleLabel } from "./sessionPeople";
@@ -206,7 +211,11 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const accessLabel = isShared ? sharedAccessLabel({ ...where.access, ...(sharedRole ? { role: sharedRole } : {}) }) : undefined;
 	// The lock on talking to the agent while someone else has the session open
 	// (the desktop's composer lease); nothing at all while this person is alone.
-	const lease = useComposerLease({ client, orgId, sessionId, userId: me, live, canWrite: !readOnly && conversation.session?.isTerminated !== true });
+	const { scheme } = useThemeState();
+	const mayWrite = !readOnly && conversation.session?.isTerminated !== true;
+	const together = useSharedComposer({ client, orgId, sessionId, live, canWrite: mayWrite, active: focused, scheme });
+	const collaboration = together.collaboration;
+	const lease = useComposerLease({ client, orgId, sessionId, userId: me, live, canWrite: mayWrite && !collaboration });
 	const leaseRef = useRef(lease);
 	leaseRef.current = lease;
 	// Until the live state arrives (it follows the chat's first read), the
@@ -226,12 +235,13 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [client, focused, orgId, peopleShared, sessionId, status]);
 	// Who else is here, as a chip of their circles over the composer, beside
 	// the session's other chips: the header keeps to the title.
-	const presence = useMemo(() => others.length ? {
+	// The strip above the composer names them where people write in together.
+	const presence = useMemo(() => others.length && !together.shared ? {
 		accessibilityLabel: sessionPeopleLabel(present, me),
 		onPress: () => showSessionPeople(present, me),
 		// Ringed in the page's colour, as on a Workers row, so overlapping circles part.
 		content: <SessionPeopleStack people={others} list={present} me={me} size={CHIP_PERSON_SIZE} interactive={false} />,
-	} : undefined, [me, others, present]);
+	} : undefined, [me, others, present, together.shared]);
 	const session = conversation.session ?? listed ?? null;
 	// The minutes left in the bar while the hour runs, on a sandbox the plan
 	// bills (not the organization's own Coder), and why the session is paused
@@ -333,7 +343,6 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const nameOf = useOrchestratorNames();
 	const projectName = project ? nameOf({ hostId: CLOUD_HOST_ID, name: project.displayName, identity: cloudOrchestratorIdentity(project) }) : undefined;
 	const orchestratorFace = presentation.kind === "orchestrator" ? presentation : undefined;
-	const { scheme } = useThemeState();
 	const { name: faceName, look: faceLook, character: faceCharacter } = orchestratorFace ?? {};
 	// A new orchestrator, until its hello: its face, not a workspace's checklist.
 	const settingUp = useOrchestratorSetup(snapshot ?? undefined, { orchestrator: Boolean(orchestratorFace), starting: Boolean(startup), failed: terminated || Boolean(startup?.failed), justMade });
@@ -701,6 +710,23 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			throw error;
 		}
 	}, [deleteQueued]);
+	// Whose turn is whose, where several people write: a message names its author unless it is the reader's own.
+	const ownTurns = useMemo(() => new Set(collaboration ? snapshot?.items.flatMap((item) => item.kind === "message" && item.role === "user" && item.origin === "human" && item.turnId && !item.authorName ? [item.turnId] : []) : []), [collaboration, snapshot?.items]);
+	const directsEveryTurn = !collaboration || collaboration.steer === "any";
+	const steerable = Boolean(turnLifecycle?.runningTurnId) && Boolean(snapshot?.capabilities?.includes("steer"));
+	const waitingInChat = together.shared;
+	const besideComposer = collaboration && !waitingInChat ? { steer: mayWrite && collaboration.steer !== "none", delete: mayWrite } : queuedActions;
+	const directsQueued = useCallback((turnId: string) => directsEveryTurn || ownTurns.has(turnId), [directsEveryTurn, ownTurns]);
+	const sentTurnId = startup?.openingTurnId ?? turnLifecycle?.nextTurnId;
+	const waitingTurns = JSON.stringify(waitingInChat ? snapshot?.turns.flatMap((turn) => {
+		if (turn.state !== "queued" || turn.id === sentTurnId) return [];
+		const mine = !readOnly && directsQueued(turn.id);
+		return [[turn.id, { steering: Boolean(turn.steering), steer: mine && steerable && collaboration?.steer !== "none", delete: mine }]];
+	}) : undefined);
+	// Read back from its own text, so a reply streaming in leaves the rows alone.
+	const waitingMessages = useMemo<WaitingMessages | undefined>(() => waitingTurns
+		? { turns: new Map(JSON.parse(waitingTurns)), steer: promoteQueuedTurn, delete: cancelQueuedTurn }
+		: undefined, [cancelQueuedTurn, promoteQueuedTurn, waitingTurns]);
 	const steer = useCallback(async (text: string) => {
 		// A picked agent takes the next message, so it starts the switch as a send does
 		// (and is counted there).
@@ -750,12 +776,34 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	}, [readOnly, sendAnswer]);
 
 	// The blocking request takes the composer's place until it is answered.
-	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace));
-	const request = requestDockModel(snapshot ?? undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
+	const askedByOthers = (turnId: string | undefined) => Boolean(snapshot?.items.some((item) => item.kind === "message" && item.role === "user" && item.turnId === turnId));
+	const isOwn = (turnId: string | undefined) => Boolean(turnId && ownTurns.has(turnId));
+	const mayBeOwn = (turnId: string | undefined) => directsEveryTurn || isOwn(turnId) || !askedByOthers(turnId);
+	const openRequests = snapshot?.items.filter((item) => item.kind === "activity" && item.status === "pending" && (item.activityKind === "approval" || item.activityKind === "user_input")) ?? [];
+	const chatQuestion = questionInChat(snapshot ?? undefined, Boolean(orchestratorFace), new Set(openRequests.filter((item) => !mayBeOwn(askingTurn(item))).map((item) => item.sequence)));
+	const requestAmong = (answerable: (turnId: string | undefined) => boolean) => requestDockModel(snapshot ? {
+		...snapshot,
+		items: snapshot.items.filter((item) => item.kind !== "activity" || item.status !== "pending" || answerable(askingTurn(item))),
+	} : undefined, { approval: deciding, input: false, inputInChat: Boolean(chatQuestion) });
+	// Someone else's request never hides one this person may answer, or may turn out to.
+	const request = (directsEveryTurn ? null : requestAmong(isOwn) ?? requestAmong(mayBeOwn)) ?? requestAmong(() => true);
 	requestSequence.current = request?.sequence;
 	const requestDismissed = request ? dismissedRequest === request.sequence : false;
-	const answeredBelow = request && !requestDismissed && request.canAnswerInline ? request.sequence : undefined;
-	const cardShowing = Boolean(request && !requestDismissed);
+	// Only whoever sent a turn's message, and the owner, answer what it asks for.
+	const requested = request ? snapshot?.items.find((item) => item.sequence === request.sequence) : undefined;
+	const requestTurnId = askingTurn(requested);
+	// A long turn's message can be above the loaded history: who sent it is read on its own.
+	const directedTurnId = requestTurnId ?? askingTurn(chatQuestion) ?? turnLifecycle?.runningTurnId ?? undefined;
+	const authorLoaded = snapshot?.items.some((item) => item.kind === "message" && item.role === "user" && item.turnId === directedTurnId);
+	const sentEarlier = useSentEarlier({ client, orgId, sessionId, me, turnId: directsEveryTurn || authorLoaded ? undefined : directedTurnId, before: snapshot?.items.find((item) => item.turnId === directedTurnId)?.sequence ?? requested?.sequence });
+	const directsTurn = (turnId: string) => directsEveryTurn || ownTurns.has(turnId) || (sentEarlier && turnId === directedTurnId);
+	const othersRequestsKey = openRequests.filter((item) => !directsTurn(askingTurn(item) ?? "")).map((item) => item.sequence).join();
+	const othersRequests = useMemo(() => othersRequestsKey ? new Set(othersRequestsKey.split(",").map(Number)) : undefined, [othersRequestsKey]);
+	const waitingFor = request && !directsEveryTurn && !(requestTurnId && directsTurn(requestTurnId))
+		? answererNames(snapshot?.items ?? [], requestTurnId, together.people.find((person) => person.userId === conversation.session?.createdByUserId)?.name)
+		: undefined;
+	const answeredBelow = request && (waitingFor || (!requestDismissed && request.canAnswerInline)) ? request.sequence : undefined;
+	const cardShowing = Boolean(request && !requestDismissed && !waitingFor);
 	useLayoutEffect(() => {
 		composerIsCard.current = cardShowing;
 		navigation.setOptions({ gestureEnabled: !cardShowing });
@@ -1196,6 +1244,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					<SwitchModelSourceContext.Provider value={switchModels}>
 						<MessageFileSourceContext.Provider value={fileSource}>
 							<TurnRecoveryContext.Provider value={turnRecovery}>
+							<WaitingMessagesContext.Provider value={waitingMessages}>
+							<OthersRequestsContext.Provider value={othersRequests}>
 							<MessageActionsContext.Provider value={messageActions}>
 							<CloudChatScope value>
 							<ChatTimeline
@@ -1228,6 +1278,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 							/>
 							</CloudChatScope>
 							</MessageActionsContext.Provider>
+							</OthersRequestsContext.Provider>
+							</WaitingMessagesContext.Provider>
 							</TurnRecoveryContext.Provider>
 						</MessageFileSourceContext.Provider>
 					</SwitchModelSourceContext.Provider>
@@ -1260,7 +1312,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					// next, reads as sent in the timeline; told the same here, the queue
 					// beside the composer leaves it out.
 					openingTurnId={startup?.openingTurnId ?? turnLifecycle?.nextTurnId}
-					request={request}
+					request={waitingFor ? undefined : request}
 					requestDismissed={requestDismissed}
 					onRequestDecide={decide}
 					onRequestResolveInput={resolveInput}
@@ -1283,9 +1335,16 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 							// an empty placeholder keeps the field locked without repeating it.
 							: lease.locked ? ""
 							: listedWriter ?? (orchestratorFace && settingUp ? `Message ${orchestratorFace.name}…` : undefined)}
-					notice={live && me ? <SharedComposerNotice live={live} lease={lease} me={me} settingsError={conversation.settingsShareError} /> : undefined}
+					notice={collaboration ? <SharedComposerStrip together={together} canWrite={mayWrite} waitingFor={waitingFor} settingsError={conversation.settingsShareError} />
+						: live && me ? <SharedComposerNotice live={live} lease={lease} me={me} settingsError={conversation.settingsShareError} /> : undefined}
+					reader={together.lookingAt ? <SharedDraftReader person={together.lookingAt} draft={together.readDraft} onBack={() => together.lookAt(undefined)} /> : undefined}
+					queuedInChat={waitingInChat}
 					presence={presence}
-					onDraftChange={lease.noteDraft}
+					onDraftChange={(text, caret, restored) => {
+						// Noted before it is known whether others are here too, so that what was written until then stays private.
+						together.draft.noteDraft(text, caret, restored);
+						lease.noteDraft(text, caret, restored);
+					}}
 					onSendStart={noteSendStart}
 					quoteRequest={quoteRequest?.composerKey === sessionId ? quoteRequest : undefined}
 					onQuoteHandled={quoteHandled}
@@ -1297,12 +1356,13 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					onAcknowledgeSend={acknowledge}
 					onSteer={steer}
 					// Steer acts on a turn a worker took; a waiting message has none to steer.
-					steerUnavailable={!turnLifecycle?.runningTurnId}
-					onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}
-					onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}
+					steerUnavailable={!turnLifecycle?.runningTurnId || collaboration?.steer === "none"}
+					directsQueuedTurn={directsQueued}
+					onPromoteQueuedTurn={besideComposer.steer ? promoteQueuedTurn : undefined}
+					onCancelQueuedTurn={besideComposer.delete ? cancelQueuedTurn : undefined}
 					// Only a turn a worker took can be stopped: cancelling a queued one
 					// would withdraw the message, so a waiting message offers no Stop.
-					onInterrupt={turnLifecycle?.runningTurnId && !readOnly ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
+					onInterrupt={turnLifecycle?.runningTurnId && !readOnly && directsTurn(turnLifecycle.runningTurnId) ? () => void conversation.stop().catch((error: unknown) => Alert.alert("Couldn't stop the turn", cloudErrorMessage(error))) : undefined}
 					onSettings={chooseTurnSettings}
 					onConfigOption={chooseOption}
 					restingInset={chatKeyboard.restingInset}
@@ -1332,15 +1392,27 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 const NO_SKILLS: never[] = [];
 const NO_MODELS: never[] = [];
 
+/** The turn a request belongs to; an async question only remembers the one that asked it. */
+function askingTurn(item: ConversationItem | undefined): string | undefined {
+	return item?.turnId ?? (item?.kind === "activity" ? item.detail?.askedInTurnId : undefined);
+}
+
+/** Who may answer what a turn's agent asks for: whoever sent its message, and the owner while they are here. */
+function answererNames(items: readonly ConversationItem[], turnId: string | undefined, owner: string | undefined): string {
+	const asked = items.find((item) => item.kind === "message" && item.turnId === turnId && item.authorName);
+	const names = [...new Set([asked?.kind === "message" ? asked.authorName : undefined, owner].filter((name) => name !== undefined))];
+	return names.length > 0 ? nameList(names, "or") : "the owner";
+}
+
 /** A mention that could mean another orchestrator sends nothing until one is picked. */
 function refuseAmbiguousMention(text: string, bots: readonly ComposerBot[] | undefined) {
 	const name = ambiguousMention(text, bots);
 	if (name) throw new AoError("BOT_MENTION_AMBIGUOUS", `It isn't clear which orchestrator @${name} is. Pick it again from the @ list.`);
 }
 
-/** What a send or steer presents in a session someone else has open: the lease's grant while holding it. */
-function leaseGrant(lease: { shared: boolean; holding: boolean; epoch?: number }): { composerEpoch?: number } {
-	return lease.shared && lease.holding && lease.epoch !== undefined ? { composerEpoch: lease.epoch } : {};
+/** What a send or steer presents: the lease's grant while holding it, which the server asks for even once a guest has left. */
+function leaseGrant(lease: { epoch?: number }): { composerEpoch?: number } {
+	return lease.epoch !== undefined ? { composerEpoch: lease.epoch } : {};
 }
 const NO_IDS: string[] = [];
 const NO_PATHS: string[] = [];

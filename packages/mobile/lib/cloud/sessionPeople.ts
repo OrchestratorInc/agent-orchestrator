@@ -53,15 +53,23 @@ export function listedWriterPlaceholder(people: readonly SessionPerson[], me: st
 	return writer ? `${writer.name || SOMEONE} is writing…` : undefined;
 }
 
+/** A guest has the session open with someone else, as the desktop's hasLiveShare: teammates alone write on their own. */
+export function hasLiveShare(live: CloudSessionLive): boolean {
+	return Boolean(live.you && live.viewers.some((viewer) => viewer.userId === live.you)
+		&& live.viewers.some((viewer) => viewer.userId && viewer.userId !== live.you)
+		&& live.viewers.some((viewer) => viewer.userId && (viewer.role === "editor" || viewer.role === "viewer")));
+}
+
 /** Everyone with the session open, from its live state, with what they are doing. */
 export function sessionPeopleFromLive(live: CloudSessionLive): SessionPerson[] {
 	const waiting = new Set(live.composer.waitlist.map((waiter) => waiter.userId));
+	const typing = new Set(live.collaboration?.people.flatMap((person) => person.typing ? [person.userId] : []));
 	return live.viewers.map((viewer) => ({
 		userId: viewer.userId,
 		name: viewer.name,
 		...(viewer.avatarUrl ? { avatarUrl: viewer.avatarUrl } : {}),
 		present: true,
-		state: live.composer.holder?.userId === viewer.userId ? "working" : waiting.has(viewer.userId) ? "waiting" : "idle",
+		state: live.composer.holder?.userId === viewer.userId || typing.has(viewer.userId) ? "working" : waiting.has(viewer.userId) ? "waiting" : "idle",
 	}));
 }
 
@@ -105,12 +113,11 @@ export type SharedNoticeModel = {
  * nobody holds the turn to write: who else is here is the people chip's to show.
  */
 export function sharedNoticeModel(live: CloudSessionLive, lease: Pick<ComposerLeaseView, "holding" | "holder" | "position" | "canTakeOver">, me: string): SharedNoticeModel | undefined {
-	const others = live.viewers.filter((viewer) => viewer.userId !== me);
 	const waiting = live.composer.waitlist.filter((waiter) => waiter.userId !== me);
 	const readOnly = live.viewers.find((viewer) => viewer.userId === me)?.role === "viewer";
 	if (!lease.holding && !lease.holder) return undefined;
-	// Writing alone needs no strip: the turn matters once someone else is here.
-	if (lease.holding && others.length === 0 && waiting.length === 0) return undefined;
+	// Writing alone needs no strip: the turn matters once a guest is here.
+	if (lease.holding && !hasLiveShare(live) && waiting.length === 0) return undefined;
 	const status = lease.holding ? "Your turn to write to the agent" : `${lease.holder!.name || SOMEONE} is writing to the agent`;
 	const detail = lease.position ? `You're number ${lease.position} in line`
 		: waiting.length > 0 ? `Waiting: ${nameList(waiting.map((waiter) => waiter.name || SOMEONE))}`

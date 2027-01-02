@@ -124,7 +124,6 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 	if (item.activityKind === "system") {
 		if (detail.event === "steer" && detail.pending) return undefined;
 		if (detail.event === "steer") {
-			delete detail.authorName;
 			item.id = "cloud-steer-" + item.sequence;
 			const files = detail.cloudAttachments as { id: string; fileName: string; contentType: string; size: number }[] | undefined;
 			if (files?.length) detail.attachedFiles = files.map((file) => ({ id: file.id, name: file.fileName, mimeType: file.contentType, size: file.size }));
@@ -173,7 +172,6 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const items: ConversationItem[] = [];
 	for (const item of projected.items) {
 		const shown = mobileItem(item as ConversationItem, session, events);
-		if (shown?.kind === "activity" && shown.activityKind === "user_input" && shown.detail) delete shown.detail.askedInTurnId;
 		if (shown?.kind === "activity" && shown.activityKind === "approval" && shown.status === "pending" && shown.turnId && recovered.has(shown.turnId)) {
 			shown.status = "cancelled";
 			shown.revision++;

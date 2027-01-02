@@ -31,8 +31,8 @@ function composerClient() {
 
 let lease: Lease;
 let renderer: ReactTestRenderer | undefined;
-function Probe({ client, state, canWrite = true }: { client: ReturnType<typeof composerClient>; state: CloudSessionLive | undefined; canWrite?: boolean }) {
-	lease = useComposerLease({ client, orgId: "o", sessionId: "s", userId: ME, live: state, canWrite });
+function Probe({ client, state, canWrite = true, sessionId = "s" }: { client: ReturnType<typeof composerClient>; state: CloudSessionLive | undefined; canWrite?: boolean; sessionId?: string }) {
+	lease = useComposerLease({ client, orgId: "o", sessionId, userId: ME, live: state, canWrite });
 	return null;
 }
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -143,4 +143,68 @@ it("keeps the lease through a send, whose field clears before the message is out
 	act(() => lease.noteDraft("", 0));
 	await flush();
 	expect(client.releaseComposer).toHaveBeenCalledWith("o", "s", 9);
+});
+
+const teammates = (extra: Partial<CloudSessionLive["composer"]> = {}): CloudSessionLive => ({ ...live(extra), viewers: [{ userId: ME, name: "Me", role: "member" }, { userId: "ann", name: "Ann", role: "member" }] });
+async function publishing() {
+	for (let step = 0; step < 3; step++) await act(async () => { await vi.advanceTimersByTimeAsync(COMPOSER_DRAFT_PUBLISH_MS); });
+}
+
+it("takes no lease among teammates, and keeps what was written then from a guest who joins", async () => {
+	const client = composerClient();
+	act(() => { renderer = create(<Probe client={client} state={teammates()} />); });
+	act(() => lease.noteDraft("pin 4821", 8));
+	await publishing();
+	expect(client.acquireComposer).not.toHaveBeenCalled();
+	act(() => renderer!.update(<Probe client={client} state={live()} />));
+	await publishing();
+	expect(lease.holding).toBe(true);
+	act(() => lease.noteDraft("pin 4821 ok", 11));
+	await publishing();
+	expect(client.publishComposerDraft).not.toHaveBeenCalled();
+	act(() => lease.noteDraft("", 0));
+	act(() => lease.noteDraft("h", 1));
+	await publishing();
+	expect(client.publishComposerDraft).toHaveBeenLastCalledWith("o", "s", 5, "h", 1);
+});
+
+it("shares no text the field put back", async () => {
+	const client = composerClient();
+	act(() => { renderer = create(<Probe client={client} state={live()} />); });
+	act(() => lease.noteDraft("pin 4821", 8, true));
+	await publishing();
+	expect(client.publishComposerDraft).not.toHaveBeenCalled();
+});
+
+// Without it the server refuses the send: the lease is still theirs there.
+it("keeps the grant to send with, and lets go on leaving, once the guest has left", async () => {
+	const client = composerClient();
+	const mine = { holder: { userId: ME, name: "Me" }, epoch: 9 };
+	act(() => { renderer = create(<Probe client={client} state={live(mine)} />); });
+	act(() => renderer!.update(<Probe client={client} state={teammates(mine)} />));
+	expect(lease).toMatchObject({ shared: false, holding: true, epoch: 9 });
+	act(() => renderer!.unmount());
+	expect(client.releaseComposer).toHaveBeenCalledWith("o", "s", 9);
+});
+
+it("stays locked while a teammate still holds the lease, without their draft", () => {
+	act(() => { renderer = create(<Probe client={composerClient()} state={teammates({ holder: { userId: "ann", name: "Ann" }, epoch: 9, draft: { text: "pin", cursor: 3 } })} />); });
+	expect(lease.locked).toBe(true);
+	expect(lease.remoteDraft).toBeUndefined();
+});
+
+it("takes neither a draft nor a grant from one session into the next", async () => {
+	const client = composerClient();
+	let grant = (_: CloudComposerAnswer) => {};
+	act(() => { renderer = create(<Probe client={client} state={live({ holder: { userId: ME, name: "Me" }, epoch: 9 })} />); });
+	act(() => lease.noteDraft("for the first", 13));
+	client.takeOverComposer.mockReturnValueOnce(new Promise((resolve) => { grant = resolve; }));
+	act(() => lease.takeOver());
+	act(() => renderer!.update(<Probe client={client} state={live()} sessionId="next" />));
+	expect(client.releaseComposer.mock.calls).toEqual([["o", "s", 9]]);
+	await act(async () => { grant(answer(10)); });
+	await publishing();
+	expect(lease.holding).toBe(false);
+	expect(client.acquireComposer).not.toHaveBeenCalled();
+	expect(client.publishComposerDraft).not.toHaveBeenCalled();
 });
