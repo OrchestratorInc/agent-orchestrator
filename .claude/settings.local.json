@@ -1,0 +1,115 @@
+{
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code notification",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code permission-request",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code post-tool-use",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code post-tool-use-failure",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code pre-tool-use",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code session-end",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code session-start",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "startup"
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code stop",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code stop-failure",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "/var/lib/ascii-lazy/retired/usr/local/bin/ao-worker hooks claude-code user-prompt-submit",
+            "timeout": 5,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  }
+}
