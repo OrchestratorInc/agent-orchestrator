@@ -1197,6 +1197,61 @@ func TestServiceLaunchdLeavesJobFromAnotherPlistAlone(t *testing.T) {
 	}
 }
 
+func TestServiceLaunchdStatusReportsDisabledJob(t *testing.T) {
+	setConfigEnv(t)
+	setServiceHome(t)
+	old := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = old })
+	var calls []serviceCall
+	deps := serviceTestDeps(&calls, nil)
+	if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait"); err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := (&commandContext{deps: deps.withDefaults()}).currentServiceSpec(0)
+	list := func(lines ...string) string {
+		return "\n\tdisabled services = {\n\t\t\"" + spec.Name + "-other\" => disabled\n" + strings.Join(lines, "") + "\t}\n"
+	}
+	line := func(value string) string { return "\t\t\"" + spec.Name + "\" => " + value + "\n" }
+	yes, no := true, false
+	inner := deps.CommandOutput
+	for _, tc := range []struct {
+		name, out string
+		err       error
+		want      *bool
+	}{
+		{"disabled", list(line("disabled")), nil, &no},
+		{"enabled", list(line("enabled")), nil, &yes},
+		{"disabled on older macOS", list(line("true")), nil, &no},
+		{"enabled on older macOS", list(line("false")), nil, &yes},
+		{"only a longer label is disabled", list(), nil, &yes},
+		{"unfamiliar value", list(line("maybe")), nil, nil},
+		{"unfamiliar output", "nothing to see", nil, nil},
+		{"cut off", "\tdisabled services = {\n", nil, nil},
+		{"query failed", "", errors.New("exit status 1"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps.CommandOutput = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				if args[0] == "print-disabled" {
+					return []byte(tc.out), tc.err
+				}
+				return inner(ctx, name, args...)
+			}
+			out, _, err := executeCLI(t, deps, "service", "status", "--json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var st serviceStatus
+			if err := json.Unmarshal([]byte(out), &st); err != nil {
+				t.Fatal(err)
+			}
+			if !st.Loaded || (st.Enabled == nil) != (tc.want == nil) || (tc.want != nil && *st.Enabled != *tc.want) {
+				t.Fatalf("status = %s", out)
+			}
+		})
+	}
+}
+
 // The setup script writes its unit under ~/.config/systemd/user even when
 // XDG_CONFIG_HOME points elsewhere; the conflict check must still find it.
 func TestServiceSystemdFindsSelfHostedUnitOutsideXDG(t *testing.T) {
