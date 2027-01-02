@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	summary: undefined as CloudCpBillingSummary | undefined,
 	selfServe: true,
 	billingFailed: false,
+	dailyFailed: false,
 	refetchBilling: vi.fn(),
 	canManage: true,
 	days: [] as Array<{ date: string; sessionHours: number }>,
@@ -35,7 +36,7 @@ vi.mock("../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: mocks.cl
 vi.mock("../../hooks/useCloudDailyUsage", () => ({
 	useCloudDailyUsage: (_orgId: string, _days: number, enabled: boolean) => {
 		mocks.dailyEnabled.push(enabled);
-		return { data: enabled ? { timeZone: "UTC", days: mocks.days } : undefined, isError: false };
+		return { data: enabled ? { timeZone: "UTC", days: mocks.days } : undefined, isError: mocks.dailyFailed };
 	},
 }));
 vi.mock("../../stores/ui-store", () => ({ useUiStore: { getState: () => ({ openGlobalSettings: mocks.openSettings }) } }));
@@ -67,7 +68,7 @@ function summary(overrides: Partial<CloudCpBillingSummary> = {}): CloudCpBilling
 
 function renderUsage() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	return render(<QueryClientProvider client={client}><CloudPlanUsage now={new Date()} /></QueryClientProvider>);
+	return render(<CloudPlanUsage now={new Date()} />, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
 }
 
 describe("CloudPlanUsage", () => {
@@ -78,6 +79,7 @@ describe("CloudPlanUsage", () => {
 		mocks.summary = summary();
 		mocks.selfServe = true;
 		mocks.billingFailed = false;
+		mocks.dailyFailed = false;
 		mocks.canManage = true;
 		mocks.days = [16, 24, 20, 30, 25, 20, 8].map((sessionHours, index) => ({
 			date: new Date(Date.UTC(2026, 10, 28 + index)).toISOString().slice(0, 10),
@@ -226,6 +228,19 @@ describe("CloudPlanUsage", () => {
 		mocks.selfServe = false;
 		const { container } = renderUsage();
 		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("reports failed plan and daily refreshes while keeping their last readings", () => {
+		mocks.billingFailed = true;
+		mocks.dailyFailed = true;
+		const { rerender } = renderUsage();
+		expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual(["Couldn't load billing.", "Couldn't load your daily session hours."]);
+		expect(screen.getAllByRole("meter").length).toBeGreaterThan(0);
+		expect(screen.getByRole("img", { name: /session hours/i })).toBeInTheDocument();
+		mocks.billingFailed = false;
+		mocks.dailyFailed = false;
+		rerender(<CloudPlanUsage now={new Date("2026-11-30T12:00:00Z")} />);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
 	it("says the plan and credits failed to load, and retries", async () => {

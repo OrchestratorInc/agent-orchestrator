@@ -13,7 +13,7 @@ function Bone({ className }: { className?: string }) {
 export function UsageSkeleton({ view }: { view: "spend" | "limits" }) {
 	const { t } = useTranslation();
 	return (
-		<div role="status" aria-busy="true">
+		<div role="status">
 			<span className="sr-only">{t("usage.loading")}</span>
 			{view === "limits" ? <LimitsSkeleton /> : <SpendSkeleton />}
 		</div>
@@ -68,7 +68,7 @@ function SpendSkeleton() {
 
 function LimitsSkeleton() {
 	return (
-		<div className="flex flex-col gap-10">
+		<div aria-hidden="true" className="@container flex flex-col gap-10">
 			{PAIR.map((section) => (
 				<div key={section} className="flex flex-col gap-4">
 					<div className="flex items-center gap-2">
@@ -76,7 +76,7 @@ function LimitsSkeleton() {
 						<Bone className="h-4 w-24" />
 						<Bone className="h-3 w-16" />
 					</div>
-					<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
+					<div className="grid grid-cols-2 items-center gap-x-4 gap-y-3 @lg:grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto]">
 						{PAIR.map((row) => (
 							<div key={row} className="contents">
 								<Bone className="h-3.5 w-28" />
@@ -91,4 +91,3 @@ function LimitsSkeleton() {
 		</div>
 	);
 }
-

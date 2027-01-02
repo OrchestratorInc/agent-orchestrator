@@ -18,6 +18,7 @@ import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { TerminalPane } from "../TerminalPane";
+import { useCompactLimitLabels } from "../usage/useCompactLimitLabels";
 import { AccountBadge } from "../AccountBadge";
 import { Badge } from "../ui/badge";
 import { AccountEditDialog } from "./AccountEditDialog";
@@ -590,7 +591,7 @@ function AccountHandoffRow() {
 	</>;
 }
 
-type LimitWindow = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt"> & { hasReset?: boolean };
+type LimitWindow = Pick<AgentAccountLimitWindow, "id" | "label" | "usedPercent" | "resetsAt">;
 
 /** The account's limit meters, shared by the Harness Account tab and the session summary. */
 export function AccountLimits({ account }: { account: AgentAccount }) {
@@ -600,12 +601,13 @@ export function AccountLimits({ account }: { account: AgentAccount }) {
 /** The limit meters, for a local account's limits or a Cloud account's reading. */
 export function LimitMeters({ windows, extra, className }: { windows: readonly LimitWindow[]; extra?: NonNullable<AgentAccount["limits"]>["extraUsage"]; className?: string }) {
 	const { t, i18n } = useTranslation();
+	const labels = useCompactLimitLabels(windows);
 	if (windows.length === 0 && !extra?.enabled) return null;
 	// One grid for every row, so bars and figures line up. The label keeps its
 	// width; the reset time gives way first, and the bar stays short.
 	return <div className={cn("mt-3 space-y-2 text-xs", className)}>
 		{windows.length ? <div className="grid grid-cols-[auto_minmax(0,1fr)_3rem_auto] items-center gap-x-2 gap-y-2">
-			{windows.map((window) => <LimitRow key={window.id} window={window} locale={i18n.language} />)}
+			{labels.map((row) => <LimitRow key={row.id} row={row} />)}
 		</div> : null}
 		{extra?.enabled && extra.usedCredits != null && extra.monthlyLimit != null ? <p className="text-muted-foreground tabular-nums">{t("settings.agentAccounts.extraUsage", {
 			used: formatMoney(extra.usedCredits, extra.currency, i18n.language),
@@ -621,25 +623,8 @@ export function formatPlanName(plan: string | null | undefined): string | null {
 	return known[value.toLowerCase()] ?? value;
 }
 
-function formatPercentage(value: number, locale?: string): string {
-	return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.round(value))}%`;
-}
-
 function formatCompactNumber(value: number, locale: string): string {
 	return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(value);
-}
-
-/** A reset time: the hour today, or day and hour later; `full` is the tooltip. */
-function formatResetTime(value: string | null | undefined, locale: string): { visible: string; full: string } | null {
-	if (!value) return null;
-	const date = new Date(value);
-	if (Number.isNaN(date.getTime())) return null;
-	const now = new Date();
-	const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
-	return {
-		visible: new Intl.DateTimeFormat(locale, sameDay ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(date),
-		full: new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "long" }).format(date),
-	};
 }
 
 /** Formats an amount in the server's currency. A code Intl does not know
@@ -652,18 +637,21 @@ function formatMoney(value: number, currency: string | undefined, locale: string
 	}
 }
 
-function LimitRow({ window, locale }: { window: LimitWindow; locale: string }) {
-	const { t } = useTranslation();
-	// The provider reports consumed capacity; the meter fills as usage grows.
-	const used = Math.round(Math.max(0, Math.min(100, window.usedPercent)));
-	const value = formatPercentage(used, locale);
-	const reset = formatResetTime(window.resetsAt, locale);
-	const fill = used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : "bg-foreground/80";
+function LimitRow({ row }: { row: ReturnType<typeof useCompactLimitLabels>[number] }) {
+	const label = <p className="whitespace-nowrap text-foreground">{row.label}</p>;
+	const track = "h-1.5 w-full overflow-hidden rounded-full bg-muted";
+	if (row.used === null) return <>
+		{label}
+		<p className="min-w-0 text-muted-foreground">{row.text}</p>
+		<div aria-hidden="true" className={track} />
+		<span aria-hidden="true" />
+	</>;
+	const fill = row.tone.fill ?? "bg-foreground/80";
 	return <>
-		<p className="whitespace-nowrap text-foreground">{window.label}</p>
-		<p className="min-w-0 truncate text-muted-foreground" title={reset?.full}>{reset ? t("settings.codexAccounts.capacityResets", { value: reset.visible }) : window.hasReset ? t("usage.cloudLimits.resetSince") : null}</p>
-		<div role="progressbar" aria-label={t("settings.codexAccounts.usedForLimit", { label: window.label, value })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} className="h-1.5 w-full overflow-hidden rounded-full bg-muted"><div className={`h-full rounded-full ${fill}`} style={{ width: `${used}%` }} /></div>
-		<p className="whitespace-nowrap text-right tabular-nums text-muted-foreground">{t("settings.codexAccounts.percentUsed", { value })}</p>
+		{label}
+		<p className="min-w-0 truncate text-muted-foreground" title={row.resetTitle ?? row.resetText}>{row.resetText}</p>
+		<div role="progressbar" aria-label={row.meterLabel} aria-description={row.resetText} aria-valuemin={0} aria-valuemax={100} aria-valuenow={row.used} className={track}><div className={`h-full rounded-full ${fill}`} style={{ width: `${row.used}%` }} /></div>
+		<p className="whitespace-nowrap text-right tabular-nums text-muted-foreground">{row.text}</p>
 	</>;
 }
 

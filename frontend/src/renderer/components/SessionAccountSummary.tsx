@@ -444,12 +444,7 @@ function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) 
 	const { shown, choice, moving, status, dialog, error } = useCloudSessionAccountSwitch(session);
 	const limits = useCloudAgentAccountLimits(shown);
 	const reading = limits.data?.find((r) => r.accountId === choice?.value);
-	// A window that has reset since the reading starts again from nothing, as in Usage → Cloud.
-	const windows = (reading?.windows ?? []).map((w) => ({
-		...w,
-		label: cloudWindowLabel(w, session.provider, t),
-		usedPercent: w.resetsAt && Date.parse(w.resetsAt) <= Date.now() ? 0 : w.usedPercent,
-	}));
+	const windows = (reading?.windows ?? []).map((w) => ({ ...w, label: cloudWindowLabel(w, session.provider, t) }));
 	if (!shown || !choice) return null;
 	const current = choice.options.find((option) => option.id === choice.value);
 	const line = status || error;

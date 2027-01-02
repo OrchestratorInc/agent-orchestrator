@@ -1,9 +1,9 @@
-import { TriangleAlert } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { TriangleAlert } from "@/components/app-icons";
+import { useId, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { agentAccountLabel, agentAccountProviderHarness, agentAccountProviderNames, describeAccountProblem, type AgentAccount, type AgentAccountLimitWindow } from "../../hooks/useAgentAccounts";
 import { agentTone } from "../../lib/agent-tone";
-import { formatCountdown, groupAccounts, limitWindowPace, usedPercent, type LimitPace } from "../../lib/usage-limits";
+import { formatCountdown, formatLimitWindow, formatResetTime, groupAccounts, limitTone, limitWindowPace, type LimitPace } from "../../lib/usage-limits";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -14,11 +14,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Pressable } from "../ui/pressable";
 
-export function usedTone(used: number): string | null {
-	return used >= 100 ? "bg-error" : used >= 75 ? "bg-warning" : null;
-}
-
-export function UsageLimits({ accounts, now, illustration = true }: { accounts: readonly AgentAccount[]; now: Date; illustration?: boolean }) {
+export function UsageLimits({ accounts, now, refreshFailed, illustration = !refreshFailed }: { accounts: readonly AgentAccount[]; now: Date; refreshFailed?: boolean; illustration?: boolean }) {
 	const { t } = useTranslation();
 	const providers = useMemo(() => groupAccounts(accounts), [accounts]);
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
@@ -37,47 +33,52 @@ export function UsageLimits({ accounts, now, illustration = true }: { accounts: 
 
 	return (
 		<div className="flex flex-col gap-10">
-			{providers.map((entry) => (
-				<LimitProviderSection key={entry.provider} id={`usage-limits-${entry.provider}`} heading="h2" agent={agentAccountProviderHarness[entry.provider]} name={agentAccountProviderNames[entry.provider]} count={entry.accounts.length} checkedAt={entry.checkedAt} now={now}>
-					{entry.accounts.map((account, index) => (
-						<AccountLimitRows key={account.id} account={account} peers={entry.accounts} harness={agentAccountProviderHarness[entry.provider]} first={index === 0} now={now} />
-					))}
-				</LimitProviderSection>
-			))}
+			{providers.map((entry) => {
+				const single = entry.accounts.length === 1 ? entry.accounts[0] : undefined;
+				const checkedAt = single?.signedIn && !single.problemKind && !single.problem && !refreshFailed ? single.limits?.fetchedAt : undefined;
+				return (
+					<LimitProvider key={entry.provider} harness={agentAccountProviderHarness[entry.provider]} name={agentAccountProviderNames[entry.provider]} count={entry.accounts.length} now={now} checkedAt={checkedAt}>
+						{entry.accounts.map((account) => (
+							<AccountLimitRows key={account.id} account={account} peers={entry.accounts} now={now} refreshFailed={refreshFailed} showAge={!checkedAt} />
+						))}
+					</LimitProvider>
+				);
+			})}
 		</div>
 	);
 }
 
-export function LimitProviderSection({ id, heading: Heading, agent, name, count, checkedAt, now, children }: {
-	id: string;
-	heading: "h2" | "h3";
-	agent: string;
+const LIMIT_GRID = "grid grid-cols-2 items-center gap-x-4 @lg:grid-cols-[minmax(7rem,auto)_minmax(5.5rem,max-content)_minmax(0,1fr)_auto]";
+
+export function LimitProvider({ harness, name, count, cloud, children, now, checkedAt }: {
+	harness: string;
 	name: string;
 	count: number;
-	checkedAt?: string | null;
-	now: Date;
+	cloud?: boolean;
 	children: ReactNode;
+	now: Date;
+	checkedAt?: string;
 }) {
-	const { t, i18n } = useTranslation();
+	const { t } = useTranslation();
+	const headingId = useId();
+	const Heading = cloud ? "h3" : "h2";
 	return (
-		<section aria-labelledby={id} className="flex flex-col gap-4">
+		<section aria-labelledby={headingId} className="@container flex flex-col gap-4">
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-				<Heading id={id} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
-					<AgentAvatar provider={agent} decorative className="size-icon-md" />
+				<Heading id={headingId} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
+					<AgentAvatar provider={harness} decorative className="size-icon-md" />
 					{name}
 				</Heading>
 				<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count })}</span>
-				{checkedAt ? (
-					<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(checkedAt, now, i18n.language) })}</span>
-				) : null}
+				<ReadingAge observedAt={checkedAt} now={now} cloud={cloud} className="ms-auto" />
 			</div>
-			<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">{children}</div>
+			<div className={cn(LIMIT_GRID, "gap-y-3")}>{children}</div>
 		</section>
 	);
 }
 
-function AccountLimitRows({ account, peers, harness, first, now }: { account: AgentAccount; peers: readonly AgentAccount[]; harness: string; first: boolean; now: Date }) {
-	const { t, i18n } = useTranslation();
+function AccountLimitRows({ account, peers, now, refreshFailed, showAge }: { showAge: boolean; account: AgentAccount; peers: readonly AgentAccount[]; now: Date; refreshFailed?: boolean }) {
+	const { t } = useTranslation();
 	const windows = account.limits?.windows ?? [];
 	const plan = formatPlanName(account.plan);
 	const resetCredits = account.limits?.resetCredits ?? 0;
@@ -88,34 +89,89 @@ function AccountLimitRows({ account, peers, harness, first, now }: { account: Ag
 		resetCredits > 0 ? t("usage.limits.resetCredits", { value: resetCredits }) : null,
 	].filter(Boolean).join(" · ");
 	const problem = describeAccountProblem(account, t);
-	const issue = problem?.text ?? (account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("usage.limits.signedOut"));
+	const issue = problem?.text ?? (account.refreshing || account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("usage.limits.signedOut"));
 	// A check that failed on its own clears by itself, and an API-key login has no limits to fix.
 	const needsUser = problem ? problem.actionable : Boolean(issue) && !account.loggedIn;
-	const fetchedAt = account.limits?.fetchedAt;
-	const staleFrom = issue && windows.length > 0 && fetchedAt ? t("usage.limits.staleFrom", { value: formatRelativeTime(fetchedAt, now, i18n.language) }) : null;
 	return (
-		<>
-			<div className={cn("col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", !first && "mt-4")} data-usage-account={account.id}>
-				<span className="truncate text-control font-medium text-foreground">{agentAccountLabel(account, peers, t)}</span>
-				{meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
-				{issue ? (
-					<span className="inline-flex items-center gap-1 text-xs text-muted-foreground" data-account-problem={problem ? account.problemKind ?? "unavailable" : undefined}>
-						{needsUser ? <TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" /> : null}
-						{staleFrom ? `${issue} · ${staleFrom}` : issue}
-						{problem?.detail ? <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip> : null}
-					</span>
-				) : null}
-			</div>
-			{windows.map((window) => {
-				const countdown = formatCountdown(window.resetsAt, now);
-				return <LimitWindowRow key={window.id} window={window} label={window.label} observedAt={fetchedAt} harness={harness} now={now} resets={countdown ? t("usage.limits.resetsIn", { value: countdown }) : ""} />;
-			})}
-			{windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
-		</>
+		<LimitAccount
+			id={account.id}
+			harness={agentAccountProviderHarness[account.provider]}
+			windows={windows}
+			name={agentAccountLabel(account, peers, t)}
+			meta={meta}
+			showAge={showAge}
+			observedAt={account.limits?.fetchedAt}
+			now={now}
+			refreshing={account.refreshing}
+			cached={Boolean(issue || refreshFailed)}
+			issue={issue ? (
+				<span className="inline-flex items-center gap-1 text-xs text-muted-foreground" data-account-problem={problem ? account.problemKind ?? "unavailable" : undefined}>
+					{needsUser ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-warning" /> : null}
+					{issue}
+					{problem?.detail ? <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip> : null}
+				</span>
+			) : null}
+		/>
 	);
 }
 
-export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
+export function ReadingAge({ observedAt, now, cached, cloud, className }: { observedAt?: string; now: Date; cached?: boolean; cloud?: boolean; className?: string }) {
+	const { t, i18n } = useTranslation();
+	if (!observedAt) return null;
+	const stale = readingStale(observedAt, now);
+	const age = formatRelativeTime(observedAt, now, i18n.language);
+	const checked = age ? t(cached ? "usage.limits.staleFrom" : "usage.limits.checked", { value: age }) : null;
+	return (
+		<span className={cn("text-xs", cloud && stale ? "text-warning" : "text-muted-foreground", className)}>
+			{[checked, stale && t("usage.cloudLimits.stale")].filter(Boolean).join(" · ")}
+		</span>
+	);
+}
+
+export function readingStale(observedAt: string, now: Date): boolean {
+	const age = now.getTime() - Date.parse(observedAt);
+	return !Number.isFinite(age) || age > 60 * 60_000;
+}
+
+export function LimitAccount({ id, name, meta, showAge, cloud, observedAt, now, refreshing, cached, issue, harness, windows }: {
+	harness: string;
+	windows: readonly AgentAccountLimitWindow[];
+	id: string;
+	name: string;
+	meta: string;
+	showAge: boolean;
+	cloud?: boolean;
+	observedAt?: string;
+	now: Date;
+	refreshing?: boolean;
+	cached: boolean;
+	issue: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const headingId = useId();
+	const Heading = cloud ? "h4" : "h3";
+	const paceAt = issue || refreshing || cached ? undefined : observedAt;
+	return (
+		<div role="group" aria-labelledby={headingId} data-usage-account={cloud ? undefined : id} data-usage-cloud-account={cloud ? id : undefined} className="col-span-full grid min-w-0 grid-cols-subgrid items-center gap-y-3 not-first:mt-4">
+			<div className="col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+				<Heading id={headingId} className="truncate text-control font-medium text-foreground" title={name}>{name}</Heading>
+				{meta ? <span className="text-xs text-muted-foreground">{meta}</span> : null}
+				{showAge ? <ReadingAge observedAt={observedAt} now={now} cloud={cloud} cached={cached && windows.length > 0} /> : null}
+				{refreshing ? <span role="status" className="text-xs text-muted-foreground">{t("settings.codexAccounts.capacityChecking")}</span> : null}
+				{issue}
+			</div>
+			{windows.map((window) => <LimitWindowRow key={window.id} window={window} cloud={cloud} harness={harness} accountHeading={headingId} observedAt={paceAt} now={now} />)}
+			{!windows.length && !issue && !refreshing ? (
+				<p className="col-span-full text-xs text-muted-foreground">{cloud && !observedAt ? t("usage.cloudLimits.noReading") : t("usage.limits.noWindows")}</p>
+			) : null}
+		</div>
+	);
+}
+
+const LIMIT_TRACK = "relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted";
+
+export function LimitWindowBar({ label, percent, used, usedAtReset, harness, describedBy }: {
+	describedBy?: string;
 	label: string;
 	percent: string;
 	used: number;
@@ -123,15 +179,16 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	harness: string;
 }) {
 	const { t } = useTranslation();
-	const tone = usedTone(used);
+	const tone = limitTone(used).fill;
 	return (
 		<div
 			role="progressbar"
 			aria-label={t("usage.limits.barLabel", { window: label, value: percent })}
+			aria-describedby={describedBy}
 			aria-valuemin={0}
 			aria-valuemax={100}
 			aria-valuenow={used}
-			className="relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted"
+			className={LIMIT_TRACK}
 		>
 			<div className={cn("h-full rounded-full", tone)} style={{ width: `${used}%`, backgroundColor: tone ? undefined : agentTone(harness) }} />
 			{usedAtReset !== null && usedAtReset > used ? (
@@ -142,47 +199,58 @@ export function LimitWindowBar({ label, percent, used, usedAtReset, harness }: {
 	);
 }
 
-function LimitWindowPace({ pace, usedAtReset, now }: { pace: LimitPace; usedAtReset: number | null; now: Date }) {
+function LimitWindowPace({ pace, now }: { pace: LimitPace; now: Date }) {
 	const { t, i18n } = useTranslation();
-	const runsOutIn = pace.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now) : null;
+	const runsOutIn = pace.runsOutAt ? formatCountdown(pace.runsOutAt.toISOString(), now, i18n.language) : null;
 	return (
-		<p className={cn("col-span-2 col-start-3 -mt-2 inline-flex items-center gap-1.5 text-xs tabular-nums", pace.runsOutAt ? "text-warning" : "text-muted-foreground")}>
+		<p className={cn("col-span-2 -mt-2 inline-flex items-center gap-1.5 text-xs tabular-nums @lg:col-start-3", pace.runsOutAt ? "text-warning" : "text-muted-foreground")}>
 			{pace.runsOutAt ? <TriangleAlert aria-hidden="true" className="size-icon-sm" /> : null}
 			{pace.runsOutAt
 				? runsOutIn ? t("usage.limits.paceRunsOut", { value: runsOutIn }) : t("usage.limits.paceRanOut")
-				: t("usage.limits.paceUsed", { value: new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format((usedAtReset ?? 0) / 100) })}
+				: t("usage.limits.paceUsed", { value: new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(pace.atReset / 100) })}
 		</p>
 	);
 }
 
-export function LimitWindowRow({ window, label, observedAt, harness, now, resets, resetTitle }: {
-	window: Pick<AgentAccountLimitWindow, "usedPercent" | "resetsAt" | "durationMinutes">;
-	label: string;
-	observedAt?: string;
-	harness: string;
-	now: Date;
-	resets: string;
-	resetTitle?: string;
-}) {
+function LimitWindowRow({ window, observedAt, harness, now, accountHeading, cloud }: { window: AgentAccountLimitWindow; cloud?: boolean; accountHeading?: string; observedAt?: string; harness: string; now: Date }) {
 	const { t, i18n } = useTranslation();
-	// A window that has reset since the reading starts again from nothing.
-	const hasReset = window.resetsAt ? Date.parse(window.resetsAt) <= now.getTime() : false;
-	const used = hasReset ? 0 : Math.round(usedPercent(window.usedPercent));
-	const pace = !hasReset && observedAt ? limitWindowPace(window, observedAt) : null;
-	const usedAtReset = pace ? Math.min(100, pace.atReset) : null;
-	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
+	const remainingId = useId();
+	const resetId = useId();
+	const reading = formatLimitWindow(window, now, i18n.language);
+	const label = <span className="truncate text-control text-foreground" title={window.label}>{window.label}</span>;
+	if (reading.used === null) {
+		// Keep the track in its column, without announcing an unmeasured zero.
+		return (
+			<>
+				{label}
+				<span aria-hidden="true" />
+				<div aria-hidden="true" className={LIMIT_TRACK} />
+				<span className="text-end text-xs text-muted-foreground">{t(reading.status)}</span>
+			</>
+		);
+	}
+	const { used, usedLabel, remainingLabel, resetAt } = reading;
+	const pace = observedAt && !readingStale(observedAt, now) ? limitWindowPace(window, observedAt) : null;
+	const usedAtReset = pace?.atReset ?? null;
+	const resets = cloud ? formatResetTime(window.resetsAt, now, i18n.language) : formatCountdown(window.resetsAt, now, i18n.language);
+	const remaining = t("usage.limits.remaining", { value: remainingLabel });
 	return (
 		<>
-			<span className="truncate text-control text-foreground">{label}</span>
-			<span className="text-end">
-				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
+			{label}
+			<span aria-hidden="true" className="text-end" title={remaining}>
+				<span className="text-heading-sm tabular-nums text-foreground">{usedLabel}</span>
 				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
 			</span>
-			<LimitWindowBar label={label} percent={percent} used={used} usedAtReset={usedAtReset} harness={harness} />
-			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground" title={hasReset ? undefined : resetTitle}>
-				{hasReset ? t("usage.cloudLimits.resetSince") : resets}
+			<span id={remainingId} hidden>{remaining}</span>
+			<LimitWindowBar label={window.label} percent={usedLabel} used={used} usedAtReset={usedAtReset} harness={harness} describedBy={[remainingId, resetId, accountHeading].filter(Boolean).join(" ")} />
+			<span id={resetId} className="text-end text-xs tabular-nums text-muted-foreground">
+				{resets && resetAt !== null ? (
+					<time dateTime={window.resetsAt ?? undefined} title={new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(resetAt)}>
+						{t(cloud ? "usage.cloudLimits.resets" : "usage.limits.resetsIn", { value: resets })}
+					</time>
+				) : t("usage.limits.unknownReset")}
 			</span>
-			{pace ? <LimitWindowPace pace={pace} usedAtReset={usedAtReset} now={now} /> : null}
+			{pace ? <LimitWindowPace pace={pace} now={now} /> : null}
 		</>
 	);
 }

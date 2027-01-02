@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentAccount } from "../hooks/useAgentAccounts";
-import { formatCountdown, formatResetTime, groupAccounts, limitWindowPace, usedPercent } from "./usage-limits";
+import { formatCountdown, formatLimitWindow, formatResetTime, groupAccounts, limitWindowPace, usedPercent } from "./usage-limits";
 
 function account(overrides: Partial<AgentAccount>): AgentAccount {
 	return { id: "a", provider: "codex", kind: "subscription", default: false, device: false, signedIn: true, loggedIn: true, ...overrides };
@@ -16,13 +16,10 @@ describe("groupAccounts", () => {
 			account({ id: "device-opencode", provider: "opencode", device: true, limits: { fetchedAt: "2026-10-25T10:06:00Z", windows: [{ id: "rolling", label: "Session (5h)", usedPercent: 34, resetsAt: "2026-10-25T13:20:00Z" }] } }),
 		]);
 		expect(grouped.map((entry) => entry.provider)).toEqual(["codex", "claude", "agy", "opencode"]);
-		expect(grouped[0]).toEqual({ provider: "codex", accounts: [expect.objectContaining({ id: "codex-a" })], checkedAt: null });
+		expect(grouped[0]).toEqual({ provider: "codex", accounts: [expect.objectContaining({ id: "codex-a" })] });
 		expect(grouped[1].accounts.map((entry) => entry.id)).toEqual(["claude-a", "claude-b"]);
-		expect(grouped[1].checkedAt).toBe("2026-10-25T10:07:00Z");
 		expect(grouped[2].accounts.map((entry) => entry.id)).toEqual(["device-agy"]);
-		expect(grouped[2].checkedAt).toBe("2026-10-25T10:05:00Z");
 		expect(grouped[3].accounts.map((entry) => entry.id)).toEqual(["device-opencode"]);
-		expect(grouped[3].checkedAt).toBe("2026-10-25T10:06:00Z");
 	});
 
 	it("skips providers without accounts", () => {
@@ -60,6 +57,29 @@ describe("usedPercent", () => {
 		expect(usedPercent(18)).toBe(18);
 		expect(usedPercent(130)).toBe(100);
 		expect(usedPercent(-5)).toBe(0);
+	});
+});
+
+describe("formatLimitWindow", () => {
+	it("accepts an omitted or nullable reset and rejects malformed timestamps even when Date.parse normalizes them", () => {
+		const now = new Date("2026-12-01T00:00:00Z");
+		const display = (resetsAt?: string | null) => formatLimitWindow({ usedPercent: 0, resetsAt }, now, "en");
+		expect(display()).toMatchObject({ used: 0, resetAt: null });
+		expect(display(null)).toEqual(display());
+		for (const value of ["", "0", "2027-02-30T00:00:00Z", "2027-02-03", "2026-12-02T24:00:00Z", "2026-12-02T00:00:00"]) {
+			expect(display(value)).toEqual({ used: null, status: "usage.limits.unknownUsage" });
+		}
+		expect(display("2026-12-02T05:30:00.123456+05:30")).toMatchObject({ used: 0, resetAt: Date.parse("2026-12-02T00:00:00.123Z") });
+	});
+
+	it("keeps used and remaining complementary without rounding a partial reading to either endpoint", () => {
+		const now = new Date("2026-12-01T00:00:00Z");
+		const display = (usedPercent: number) => formatLimitWindow({ usedPercent }, now, "en");
+		expect(display(0.01)).toMatchObject({ usedLabel: "<0.1%", remainingLabel: ">99.9%" });
+		expect(display(99.99)).toMatchObject({ usedLabel: ">99.9%", remainingLabel: "<0.1%" });
+		expect(display(72.25)).toMatchObject({ usedLabel: "72.3%", remainingLabel: "27.7%" });
+		expect(display(100)).toMatchObject({ usedLabel: "100%", remainingLabel: "0%" });
+		expect(formatLimitWindow({ usedPercent: 99.9 }, now, "de")).toMatchObject({ usedLabel: "99,9\u00a0%", remainingLabel: "0,1\u00a0%" });
 	});
 });
 

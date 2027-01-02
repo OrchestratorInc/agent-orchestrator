@@ -147,7 +147,7 @@ export function useCloudAgentAccountActions() {
 	);
 	return {
 		refresh,
-		refreshLimits: async () => { await refreshLimits(); },
+		refreshLimits,
 		makeDefault: async (accountId: string) => {
 			await client.makeAgentAccountDefault(accountId);
 			await refresh();

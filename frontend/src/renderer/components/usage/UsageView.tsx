@@ -1,21 +1,22 @@
-import { ChevronLeft, ChevronRight, Gauge, RefreshCw } from "lucide-react";
-import { Filter } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, Filter, Gauge, RefreshCw } from "@/components/app-icons";
 import { ScrollArea } from "radix-ui";
-import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { hashKey, isCancelledError, useIsFetching, useMutation, useMutationState, useQueryClient, type MutationState, type QueryKey } from "@tanstack/react-query";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
-import { useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
+import { agentAccountsQueryKey, useAgentAccountActions, useAgentAccounts } from "../../hooks/useAgentAccounts";
+import { useCloudCp } from "../../hooks/useCloudCp";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { cloudAgentAccountLimitsQueryKey, useCloudAgentAccountActions, useCloudAgentAccountLimits, useCloudAgentAccounts } from "../../hooks/useCloudAgentAccounts";
 import { useNow } from "../../hooks/useNow";
 import { cloudBillingQueryKey } from "../../hooks/useCloudBilling";
 import { cloudDailyUsageQueryKey, useCloudPlanUsageAvailable } from "../../hooks/useCloudDailyUsage";
 import { useCloudTokenUsage, useCloudTokenUsageAvailable } from "../../hooks/useCloudTokenUsage";
 import { useUsageReport } from "../../hooks/useUsageReport";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { groupAccounts } from "../../lib/usage-limits";
 import { formatRange } from "../../lib/usage-format";
 import type { UsageUnit } from "../../lib/usage-report";
 import { cn } from "../../lib/utils";
-import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { SettingsOptionMenu } from "../settings/SettingsOptionMenu";
 import { EmptyState } from "../EmptyState";
@@ -33,7 +34,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { CloudPlanUsage } from "./CloudPlanUsage";
 import { CloudTokenUsage } from "./CloudTokenUsage";
-import { CloudUsageLimits } from "./CloudUsageLimits";
+import { CloudUsageLimits, groupCloudLimitAccounts } from "./CloudUsageLimits";
 import { UsageLimits } from "./UsageLimits";
 import { UsageNudge } from "../nudges/Nudges";
 import { UsageSkeleton } from "./UsageSkeleton";
@@ -46,25 +47,100 @@ const LOCAL_VIEWS: UsageTab[] = ["limits", "spend"];
 export type UsageScope = "local" | "cloud";
 const SCOPES: UsageScope[] = ["local", "cloud"];
 const ALL_PROJECTS = "all";
+const DEFAULT_DAYS = 7;
 const PERIODS = [
 	{ days: 1, label: "usage.period.day" },
 	{ days: 7, label: "usage.period.week" },
 	{ days: 30, label: "usage.period.month" },
 	{ days: 90, label: "usage.period.quarter" },
 ] as const;
-const DEFAULT_DAYS = 7;
+
+type ReadingTimes = Map<string, string | undefined>;
+type LimitSnapshot = {
+	owner: string;
+	orgId?: string;
+	viewId: string;
+	accountsKnown: boolean;
+	times: ReadingTimes;
+};
+
+// Cache polls advance dataUpdatedAt even when nothing changed. Subscriptions
+// covered by the request need a newer reading or their first one.
+function readingsSuperseded({ times: before, accountsKnown }: LimitSnapshot, current: ReadingTimes) {
+	for (const [id, at] of current) {
+		// A new subscription must not inherit another account's failure.
+		if (accountsKnown && !before.has(id)) continue;
+		const observed = Date.parse(at ?? "");
+		const previous = before.get(id);
+		if (!Number.isFinite(observed) || (previous && observed <= Date.parse(previous))) return false;
+	}
+	// Removing the last subscription retires its failure. A refresh that
+	// started with no accounts can still fail before discovering any.
+	return current.size > 0 || before.size > 0;
+}
+
+function useLimitRefresh(
+	key: QueryKey,
+	refresh: () => Promise<readonly unknown[] | null | undefined>,
+	accountsKnown: boolean,
+	readingTimes: () => ReadingTimes,
+	orgId?: string,
+) {
+	const client = useQueryClient();
+	const viewId = useId();
+	const owner = hashKey(key);
+	const mutationKey = useMemo(() => ["usage-refresh", owner], [owner]);
+	const mutation = useMutation<boolean, Error, LimitSnapshot>({
+		mutationKey,
+		mutationFn: async () => {
+			try {
+				// Invalidation can discard a retry even while this view is mounted.
+				// Empty lists and Cloud's unsupported route (null) are confirmed results.
+				return (await refresh()) !== undefined;
+			} catch (error) {
+				if (isCancelledError(error)) return false;
+				// This page handles the rejection inline. Mark our own error as
+				// expected for the renderer reporter without changing a shared error.
+				const message = error instanceof Error ? error.message : String(error);
+				throw Object.assign(new Error(message), { expected: true });
+			}
+		},
+	});
+	// The vendor request is shared across organizations for a given user.
+	// Only a confirmed outcome in this org replaces its earlier warning.
+	const settled = useMutationState<MutationState<boolean, Error, LimitSnapshot>>({
+		filters: { mutationKey, exact: true },
+	}).findLast((state) => state.variables?.orgId === orgId && (state.error || state.data === true));
+	const snapshot = settled?.variables;
+	// Respect the observer reset on a sign-in change within the same view.
+	const active = snapshot?.owner === owner && (snapshot.viewId !== viewId || mutation.variables?.owner === owner);
+	const failure = active && settled?.error;
+	const recovered = Boolean(failure && accountsKnown && readingsSuperseded(snapshot, readingTimes()));
+	useEffect(() => {
+		if (!recovered) return;
+		// Once recovered, adding another unread account must not revive this
+		// error. Retire only this page's attempts through the recovered one.
+		const cache = client.getMutationCache();
+		const attempts = cache.findAll({ mutationKey, exact: true })
+			.filter((attempt) => (attempt.state.variables as LimitSnapshot | undefined)?.orgId === orgId);
+		const index = attempts.findIndex((attempt) => attempt.state.variables === snapshot);
+		for (const attempt of attempts.slice(0, index + 1)) cache.remove(attempt);
+	}, [client, mutationKey, orgId, recovered, snapshot]);
+	return {
+		start: () => mutation.mutate({ owner, orgId, viewId, accountsKnown, times: readingTimes() }),
+		pending: mutation.variables?.owner === owner && mutation.isPending,
+		error: failure && !recovered ? failure : null,
+	};
+}
 
 export function UsageView({ initialScope, initialView = "limits" }: { initialScope?: UsageScope; initialView?: UsageTab } = {}) {
 	const { t, i18n } = useTranslation();
 	const [tab, setTab] = useState<UsageTab>(initialView);
 	const [selectedScope, setScope] = useState<UsageScope>(initialScope ?? (initialView === "aoCloud" ? "cloud" : "local"));
-	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [unit, setUnit] = useState<UsageUnit>("cost");
 	const [days, setDays] = useState(DEFAULT_DAYS);
 	const [offset, setOffset] = useState(0);
 	const [projectFilter, setProjectFilter] = useState(ALL_PROJECTS);
-	// A refresh in flight: a vendor read (Codex limits) can outlast every query's fetch.
-	const [refreshPending, setRefreshPending] = useState(false);
 	const now = useNow(30_000);
 	const queryClient = useQueryClient();
 	// Cloud has the views Local has, Spend (token usage) and Limits (the plan
@@ -97,9 +173,9 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const filterProjects = useMemo(() => projects.filter((project) => project.id !== STANDALONE_WORKSPACE_ID), [projects]);
 	const localSpend = !isCloud && view === "spend";
 	const report = useUsageReport(days, offset, projectFilter === ALL_PROJECTS ? undefined : projectFilter, localSpend);
-	const accounts = useAgentAccounts(!isCloud && view === "limits");
+	const localLimits = !isCloud && view === "limits";
+	const accounts = useAgentAccounts(localLimits);
 	const accountActions = useAgentAccountActions();
-	const isLimits = !isCloud && view === "limits";
 	const showPeriod = view === "spend";
 	const periodChosen = days !== DEFAULT_DAYS || offset !== 0;
 	// AO Cloud's subscription logins and their plan limits: Cloud's Limits view.
@@ -107,61 +183,89 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 	const cloudLimits = useCloudAgentAccountLimits(cloudLimitsView);
 	const cloudActions = useCloudAgentAccountActions();
 
-	const refresh = async () => {
-		if (isCloud) {
-			setRefreshPending(true);
-			try {
-				if (cloudSpend) await cloudUsage.refetch();
-				else if (cloudLimitsView) await cloudActions.refreshLimits();
-				else if (cloudPlan) {
-					await Promise.all([
-						queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey }),
-						queryClient.invalidateQueries({ queryKey: cloudDailyUsageQueryKey }),
-					]);
-				}
-			} catch (error) {
-				showGlobalToast(t("usage.limits.refreshFailed"), error instanceof Error ? error.message : undefined, "error");
-			} finally {
-				setRefreshPending(false);
+	const { baseUrl, userId } = useCloudCp(false);
+	const { org } = useCloudOrg(false);
+	const localRefresh = useLimitRefresh(agentAccountsQueryKey, accountActions.refresh, accounts.data !== undefined, () => {
+		const times: ReadingTimes = new Map();
+		for (const group of groupAccounts(accounts.data ?? [])) {
+			for (const account of group.accounts) {
+				// Signed-out CLI rows stay visible but the daemon skips their limits.
+				if (account.device && account.signedIn === false && !account.refreshing) continue;
+				times.set(account.id, account.limits?.fetchedAt);
 			}
-			return;
 		}
-		if (!isLimits) {
-			await report.refetch();
-			return;
+		return times;
+	});
+	const cloudRefreshKey = cloudAgentAccountLimitsQueryKey(baseUrl, userId);
+	const cloudRefresh = useLimitRefresh(cloudRefreshKey, cloudActions.refreshLimits, cloudAccounts.data !== undefined, () => {
+		const readings = new Map(cloudLimits.data?.map((reading) => [reading.accountId, reading.observedAt]));
+		// Accounts may reload independently after a failed refresh. Keep cached
+		// timestamps until we know which subscriptions are still present.
+		if (!cloudAccounts.data) return readings;
+		const times: ReadingTimes = new Map();
+		for (const group of groupCloudLimitAccounts(cloudAccounts.data)) {
+			for (const account of group.accounts) {
+				if (account.validationState === "invalid") continue;
+				times.set(account.id, readings.get(account.id));
+			}
 		}
-		setRefreshPending(true);
-		try {
-			await accountActions.refresh();
-		} catch (error) {
-			showGlobalToast(t("usage.limits.refreshFailed"), error instanceof Error ? error.message : undefined, "error");
-		} finally {
-			setRefreshPending(false);
+		return times;
+	}, org?.id);
+	const billingFetching = useIsFetching({ queryKey: cloudBillingQueryKey });
+	const dailyFetching = useIsFetching({ queryKey: cloudDailyUsageQueryKey });
+	const limitRefresh = isCloud ? cloudRefresh : localRefresh;
+	const spend = isCloud ? cloudUsage : report;
+	const refresh = () => {
+		if (cloudPlan) {
+			void queryClient.invalidateQueries({ queryKey: cloudBillingQueryKey }, { cancelRefetch: false });
+			void queryClient.invalidateQueries({ queryKey: cloudDailyUsageQueryKey }, { cancelRefetch: false });
+		} else if (showPeriod) {
+			void spend.refetch({ cancelRefetch: false });
+		} else {
+			limitRefresh.start();
 		}
 	};
-	const refreshing = refreshPending || (isCloud ? (cloudSpend && cloudUsage.isFetching) || (cloudLimitsView && (cloudLimits.isFetching || cloudAccounts.isFetching)) : isLimits ? accounts.isFetching : report.isFetching);
+	const limitsFetching = isCloud ? cloudLimits.isFetching || cloudAccounts.isFetching : accounts.isFetching;
+	const refreshing = cloudPlan ? billingFetching + dailyFetching > 0 : showPeriod ? spend.isFetching : limitRefresh.pending || limitsFetching;
 	const loading = <UsageSkeleton view={view === "limits" ? "limits" : "spend"} />;
-	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive">{error.message}</p>;
+	const failed = (error: Error) => <p role="alert" className="py-16 text-center text-sm text-destructive wrap-anywhere">{error.message}</p>;
 	const staleError = (error: Error | null) => (error ? <p role="alert" className="mb-4 text-xs text-destructive">{error.message}</p> : null);
 	const rangeSource = isCloud ? cloudUsage.data?.report : report.data;
 	const range = rangeSource ? formatRange(rangeSource.since, rangeSource.until, i18n.language) : null;
-	const cloudLimitsError = cloudLimitsView ? cloudAccounts.error ?? cloudLimits.error : null;
-	const cloudLimitsBody = cloudLimits.data === null ? (
-		// The control plane keeps accounts but doesn't report their limits.
-		<div className="flex flex-1 flex-col items-center justify-center gap-1 pb-empty-offset-y text-center">
-			<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
-			<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
-		</div>
-	) : cloudAccounts.data ? (
-		<>
-			{cloudLimitsError ? <p role="alert" className="mb-4 text-xs text-destructive">{cloudLimitsError.message}</p> : null}
-			<CloudUsageLimits accounts={cloudAccounts.data} illustration={!cloudLimitsError} limits={cloudLimits.data ?? []} now={now} />
-		</>
-	) : cloudAccounts.error ? (
-		failed(cloudAccounts.error)
-	) : (
-		loading
-	);
+	const readings = isCloud ? cloudLimits : accounts;
+	const limitsError = (isCloud ? cloudAccounts.error : null) ?? readings.error ?? limitRefresh.error;
+	const limitsBody = () => {
+		if (isCloud && cloudLimits.data === null) {
+			return (
+				<>
+					{staleError(limitsError)}
+					<div className="flex flex-1 flex-col items-center justify-center gap-1 pb-empty-offset-y text-center">
+						<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.unavailable.title")}</p>
+						<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.unavailable.body")}</p>
+					</div>
+				</>
+			);
+		}
+		// The account list can succeed independently of its first limits read.
+		const content = isCloud
+			? cloudAccounts.data && (
+				<CloudUsageLimits
+					accounts={cloudAccounts.data}
+					limits={cloudLimits.data ?? []}
+					now={now}
+					loading={cloudLimits.data === undefined && cloudLimits.isFetching}
+					refreshFailed={Boolean(limitsError)}
+				/>
+			)
+			: accounts.data && <UsageLimits accounts={accounts.data} now={now} refreshFailed={Boolean(limitsError)} />;
+		if (!content) return limitsError ? failed(limitsError) : loading;
+		return (
+			<>
+				{limitsError ? <p role="alert" className="mb-4 text-xs text-destructive wrap-anywhere">{t("usage.limits.refreshFailed")} · {limitsError.message}</p> : null}
+				{content}
+			</>
+		);
+	};
 	const selectedProjectName = projectFilter === ALL_PROJECTS ? null : projectNames.get(projectFilter) ?? projectFilter;
 
 	return (
@@ -169,11 +273,11 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Gauge className="size-icon-sm" aria-hidden="true" />}>{t("usage.title")}</PageTopbarTitle>} />
 			<div className="shrink-0">
 				<div className="mx-auto w-full max-w-6xl px-6 pt-3">
-					<div className="flex min-h-control-md items-center gap-2">
+					<div className="flex min-h-control-md flex-wrap items-center gap-2">
 						<div role="group" aria-label={t("usage.views")} className="flex min-w-0 items-center gap-1">
 							{views.map((value) => (
-								<Button key={value} type="button" size="sm" variant="ghost" aria-pressed={view === value} onClick={() => { setTab(value); setScope(scope); }}>
-									{t(`usage.view.${value}`)}
+								<Button key={value} type="button" size="sm" variant="ghost" aria-label={value === "aoCloud" ? t("usage.view.aoCloud") : undefined} aria-pressed={view === value} onClick={() => { setTab(value); setScope(scope); }}>
+									{value === "aoCloud" ? t("usage.scope.cloud") : t(`usage.view.${value}`)}
 								</Button>
 							))}
 						</div>
@@ -228,7 +332,7 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 							) : null}
 							<Tooltip>
 								<TooltipTrigger asChild>
-									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} loading={refreshing} onClick={() => void refresh()}>
+									<Button type="button" variant="quiet" size="icon-sm" aria-label={t("usage.refresh")} disabled={cloudLimitsView && !org?.id} loading={refreshing} onClick={refresh}>
 										<RefreshCw aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</TooltipTrigger>
@@ -263,34 +367,15 @@ export function UsageView({ initialScope, initialView = "limits" }: { initialSco
 					<ScrollArea.Viewport className="h-full w-full overscroll-contain focus-visible:outline-none [&>div]:flex! [&>div]:min-h-full [&>div]:flex-col">
 						<div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-6 pt-5 pb-6">
 							<UsageNudge className="mb-5" />
-							{isCloud ? (
-								<>
-									{cloudPlan ? <CloudPlanUsage now={now} /> : cloudLimitsView ? cloudLimitsBody : cloudUsage.data ? (
-										<>
-											{staleError(cloudUsage.error)}
-											<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60", cloudUsage.data.report.rows.length === 0 && "flex flex-1 flex-col")}>
-												<CloudTokenUsage illustration={!periodChosen && !cloudUsage.error} usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
-											</div>
-										</>
-									) : cloudUsage.error ? (
-										failed(cloudUsage.error)
-									) : (
-										loading
-									)}
-								</>
-							) : isLimits ? (
-								accounts.data ? (
+							{view === "limits" ? limitsBody() : cloudPlan ? <CloudPlanUsage now={now} /> : cloudSpend ? (
+								cloudUsage.data ? (
 									<>
-										{staleError(accounts.error)}
-										<UsageLimits accounts={accounts.data} illustration={!accounts.error} now={now} />
+										{staleError(cloudUsage.error)}
+										<div className={cn("transition-opacity", cloudUsage.isPlaceholderData && "opacity-60", cloudUsage.data.report.rows.length === 0 && "flex flex-1 flex-col")}>
+											<CloudTokenUsage illustration={!periodChosen && !cloudUsage.error} usage={cloudUsage.data} unit={unit} onUnitChange={setUnit} />
+										</div>
 									</>
-								) : accounts.isLoading ? (
-									loading
-								) : accounts.error ? (
-									failed(accounts.error)
-								) : (
-									<UsageLimits accounts={[]} now={now} />
-								)
+								) : cloudUsage.error ? failed(cloudUsage.error) : loading
 							) : report.data && report.data.rows.length > 0 ? (
 								<>
 									{staleError(report.error)}

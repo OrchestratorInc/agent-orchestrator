@@ -135,10 +135,6 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 	</>;
 }
 
-/** A window that has reset since the reading starts again from nothing. */
-const meterWindows = (reading: CloudCpAgentAccountLimits, now: Date) => reading.windows.map((window) =>
-	window.resetsAt && Date.parse(window.resetsAt) <= now.getTime() ? { ...window, usedPercent: 0, resetsAt: undefined, hasReset: true } : window);
-
 const accountColor = (account: CloudCpAgentAccount): AccountColor | undefined => account.color || undefined;
 
 function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, onSignInAgain, onEdit, onRemove }: {
@@ -184,7 +180,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 		{invalid && account.invalidReason ? <p className="mt-2 text-xs text-warning">{account.invalidReason}</p> : null}
 		{!invalid && reading ? <>
 			<CloudReadingStatusLine reading={reading} now={now} className="mt-2" />
-			<LimitMeters windows={meterWindows(reading, now)} />
+			<LimitMeters windows={reading.windows} />
 		</> : null}
 	</div>;
 }
