@@ -17,11 +17,6 @@ type fakeStore struct {
 	events         []sqlitestore.TelemetryEventRecord
 	pruned         int64
 	pruneCallCount int
-	freelistCount  int64
-	vacuumCalled   bool
-	vacuumPages    int64
-	vacuumCalls    int
-	vacuumStalled  bool
 }
 
 func (f *fakeStore) CreateTelemetryEvent(_ context.Context, rec sqlitestore.TelemetryEventRecord) error {
@@ -44,24 +39,6 @@ func (f *fakeStore) PruneTelemetryEventsBefore(_ context.Context, _ time.Time, l
 		return n, nil
 	}
 	return 0, nil
-}
-
-func (f *fakeStore) FreelistCount(_ context.Context) (int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.freelistCount, nil
-}
-
-func (f *fakeStore) IncrementalVacuum(_ context.Context, pages int64) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.vacuumCalled = true
-	f.vacuumPages = pages
-	f.vacuumCalls++
-	if !f.vacuumStalled {
-		f.freelistCount = max(0, f.freelistCount-pages)
-	}
-	return nil
 }
 
 func testSink(store *fakeStore) *LocalSQLiteSink {
@@ -94,6 +71,18 @@ func TestPruneDeletesAllExpiredRows(t *testing.T) {
 	}
 }
 
+func TestPruneStopsAfterOneBatchOnceClosed(t *testing.T) {
+	store := &fakeStore{pruned: 10 * localPruneBatchLimit}
+	s := testSink(store)
+	s.closed = true
+
+	s.maybePrune()
+
+	if store.pruneCallCount != 1 {
+		t.Fatalf("prune batches after close = %d, want 1", store.pruneCallCount)
+	}
+}
+
 func TestPruneSkipsWhenCalledTooSoon(t *testing.T) {
 	store := &fakeStore{pruned: 100}
 	s := testSink(store)
@@ -107,35 +96,6 @@ func TestPruneSkipsWhenCalledTooSoon(t *testing.T) {
 	defer store.mu.Unlock()
 	if store.pruneCallCount != firstCount {
 		t.Fatalf("second prune should have been skipped (too soon), but got %d total calls", store.pruneCallCount)
-	}
-}
-
-func TestVacuumRunsWhenFreelistExceedsThreshold(t *testing.T) {
-	store := &fakeStore{pruned: 100, freelistCount: 500}
-	s := testSink(store)
-
-	s.maybePrune()
-
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if !store.vacuumCalled {
-		t.Fatal("vacuum should have run when freelist exceeded threshold")
-	}
-	if store.vacuumPages != localVacuumPages {
-		t.Fatalf("vacuum pages = %d, want %d", store.vacuumPages, localVacuumPages)
-	}
-}
-
-func TestVacuumSkippedWhenFreelistBelowThreshold(t *testing.T) {
-	store := &fakeStore{pruned: 100, freelistCount: 10}
-	s := testSink(store)
-
-	s.maybePrune()
-
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	if store.vacuumCalled {
-		t.Fatal("vacuum should not run when freelist is below threshold")
 	}
 }
 
@@ -163,22 +123,4 @@ func TestCustomRetentionAccepted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_ = s.Close(ctx)
-}
-
-func TestVacuumCatchesUpBeyondOneBatch(t *testing.T) {
-	store := &fakeStore{freelistCount: 2000}
-	s := testSink(store)
-	s.maybeVacuum()
-	if store.freelistCount >= localVacuumThreshold || store.vacuumCalls < 2 {
-		t.Fatalf("vacuum left %d free pages after %d calls", store.freelistCount, store.vacuumCalls)
-	}
-}
-
-func TestVacuumStopsWhenNoProgress(t *testing.T) {
-	store := &fakeStore{freelistCount: 2000, vacuumStalled: true}
-	s := testSink(store)
-	s.maybeVacuum()
-	if store.vacuumCalls != 1 {
-		t.Fatalf("vacuum calls = %d, want 1", store.vacuumCalls)
-	}
 }

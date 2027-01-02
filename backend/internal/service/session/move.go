@@ -2,6 +2,7 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -81,7 +82,10 @@ type MoveManifest struct {
 	TerminateOnPRMerge bool                   `json:"terminateOnPrMerge"`
 	AutoInjectReview   bool                   `json:"autoInjectReview"`
 	AutoInjectCI       bool                   `json:"autoInjectCI"`
-	Repositories       []MoveRepository       `json:"repositories,omitempty"`
+	// AutoInjectConflicts is nil from a source that has no merge-conflict
+	// switch; conflicts then follow AutoInjectCI, as they did there.
+	AutoInjectConflicts *bool            `json:"autoInjectConflicts,omitempty"`
+	Repositories        []MoveRepository `json:"repositories,omitempty"`
 }
 
 // MoveExport is the pushed session: what AO Cloud needs to continue it.
@@ -210,6 +214,7 @@ func moveManifest(rec domain.SessionRecord, label string, prs []string) MoveMani
 		IssueID: rec.IssueID, RequestedOutput: rec.RequestedOutput, PullRequests: prs,
 		AutoReview: rec.AutoReviewEnabled, TerminateOnPRMerge: rec.TerminateOnPRMerge,
 		AutoInjectReview: rec.AutoInjectReview, AutoInjectCI: rec.AutoInjectCI,
+		AutoInjectConflicts: &rec.AutoInjectConflicts,
 	}
 }
 
@@ -573,8 +578,10 @@ func (s *Service) importMove(ctx context.Context, in MoveImportInput, placed *[]
 	for _, set := range []func() error{
 		func() error { _, err := s.SetAutoReview(ctx, sess.ID, m.AutoReview); return err },
 		func() error { _, err := s.SetTerminateOnPRMerge(ctx, sess.ID, m.TerminateOnPRMerge); return err },
-		func() error { _, err := s.SetAutoInjectReview(ctx, sess.ID, m.AutoInjectReview); return err },
-		func() error { _, err := s.SetAutoInjectCI(ctx, sess.ID, m.AutoInjectCI); return err },
+		func() error {
+			_, err := s.SetAutoFix(ctx, sess.ID, domain.AutoFixSwitches{CI: &m.AutoInjectCI, Review: &m.AutoInjectReview, Conflicts: cmp.Or(m.AutoInjectConflicts, &m.AutoInjectCI)})
+			return err
+		},
 	} {
 		if err := set(); err != nil {
 			s.moveLog().WarnContext(ctx, "move: copy a session setting", "session", sess.ID, "err", err)

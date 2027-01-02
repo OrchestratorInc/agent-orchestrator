@@ -3672,16 +3672,21 @@ WHERE turn_id = ?1
   AND role = 'assistant'
   AND text != ''
 ORDER BY sequence DESC
-LIMIT 10
+LIMIT ?2
 `
+
+type SelectAssistantMessageTextsForTurnParams struct {
+	TurnID sql.NullString
+	Newest int64
+}
 
 // The texts of a turn's assistant messages, newest first, used as a fallback
 // failure detail when the turn's error_message is empty (e.g. the reviewer
 // settled as completed without submitting a review). Newer messages can be
 // blank or whitespace-only, so the caller picks the first one that is still
 // usable after sanitizing and folding.
-func (q *Queries) SelectAssistantMessageTextsForTurn(ctx context.Context, turnID sql.NullString) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, selectAssistantMessageTextsForTurn, turnID)
+func (q *Queries) SelectAssistantMessageTextsForTurn(ctx context.Context, arg SelectAssistantMessageTextsForTurnParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, selectAssistantMessageTextsForTurn, arg.TurnID, arg.Newest)
 	if err != nil {
 		return nil, err
 	}

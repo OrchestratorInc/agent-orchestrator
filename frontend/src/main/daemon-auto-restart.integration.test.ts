@@ -11,13 +11,14 @@ import { createListenPortScanner, parseRunFile } from "../shared/daemon-discover
 import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../shared/daemon-attach";
 import { daemonExitReason } from "../shared/daemon-exit-reason";
 import { bundledDaemonMissingMessage } from "../shared/daemon-launch";
+import { dataDirHeld, refreshSlowDaemonStartupDetails, slowDaemonStartupStatus } from "../shared/daemon-startup-status";
 import { childStdioDrained } from "./child-stdio-drained";
 import { finishUpdateQuit } from "./update-quit";
 import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAliveForReplacement, portHolderPidToReplace, shouldReplaceDaemonForStartup } from "../shared/daemon-takeover";
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 const functions = new Set([
-	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
+	"appendDaemonOutput", "startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
 	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
 ]);
@@ -113,7 +114,8 @@ function setup(platform: "linux" | "win32" = "linux") {
 		childStdioDrained, DAEMON_EXIT_DRAIN_MS: 250,
 		spawn, daemonEnv, browserRuntimeToken: "test-only", createListenPortScanner,
 		RUN_FILE_FRESHNESS_SKEW_MS: 1000, RUN_FILE_POLL_MS: 100, PORT_DISCOVERY_TIMEOUT_MS: 5000, DAEMON_PROBE_TIMEOUT_MS: 2000,
-		DAEMON_RESTART_STOP_TIMEOUT_MS: 5000, appendDaemonOutput: vi.fn(), slowDaemonStartupStatus: () => ({ state: "starting" }),
+		DAEMON_RESTART_STOP_TIMEOUT_MS: 5000, DATA_DIR_HELD_NOTICE_MS: 5000, MAX_DAEMON_OUTPUT_CHARS: 12_000,
+		dataDirHeld, refreshSlowDaemonStartupDetails, slowDaemonStartupStatus,
 		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
 		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftFlushGate: { intercept: () => false }, chatDraftRisks: [], chatDraftQuitConfirmed: false, browserCleanupComplete: true,
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
@@ -557,6 +559,26 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		const respawn = calls.findIndex(([event, fields], index) => index > decisionIndex && event === "daemon_spawn" && fields.trigger === "auto_restart");
 		expect(calls[respawn][1]).toMatchObject({ crashedPid: 42 });
 		expect(h.lifecycleLog.mock.invocationCallOrder[respawn]).toBeLessThan(h.spawn.mock.invocationCallOrder[1]);
+	});
+
+	it("says another process holds the data dir, never signals it, and clears once it lets go", async () => {
+		const h = setup();
+		h.setMarker(Object.assign(new Error("missing"), { code: "ENOENT" }));
+		await h.start();
+		const log = (line: string) => h.children[0].stderr.emit("data", Buffer.from(`${line}\n`));
+		log('time=t level=WARN msg="waiting for another AO process to release the data dir" err="data dir is in use by another Orchestrator process: /owned/data (pid 777)" wait=6m22s');
+		await vi.advanceTimersByTimeAsync(4_900);
+		expect(h.status().dataDirHeld).toBeFalsy();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(h.status()).toMatchObject({ state: "starting", dataDirHeld: true });
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(h.status()).toMatchObject({ state: "starting", dataDirHeld: true });
+		expect(h.kill).not.toHaveBeenCalled();
+		expect(h.spawn).toHaveBeenCalledOnce();
+		log('time=t level=INFO msg="data dir lock acquired" waited=1m5s');
+		expect(h.status().dataDirHeld).toBeFalsy();
+		log('time=t level=INFO msg="daemon listening" addr=127.0.0.1:3001 pid=42');
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001 });
 	});
 
 	it("spawns through the isolation plan and records it", async () => {

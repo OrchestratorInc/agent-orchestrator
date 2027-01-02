@@ -18,6 +18,12 @@ import { ActivityTimeline, PRSummaryCard, resetPRFocus, SessionInspector } from 
 import { subscribeChatComposerText } from "../lib/chat-context-bus";
 import { clearChatFlash } from "../lib/chat-flash";
 import { sessionUiKey } from "../lib/hosts";
+import { sessionTabView } from "../lib/session-panel";
+import {
+  resetClosedTabsForTest,
+  resetNativeViewCacheForTest,
+  useBrowserView,
+} from "../hooks/useBrowserView";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
@@ -2952,6 +2958,7 @@ describe("SessionInspector PR section", () => {
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
 
     expect(screen.getByText("Session controls")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
 
     const policyRow = (name: string) =>
       screen
@@ -3076,8 +3083,11 @@ describe("SessionInspector PR section", () => {
     expect(screen.getByRole("button", { name: "Stop turn" })).toBeEnabled();
   });
 
+  const openAutoFix = () => userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
+
   it("persists the CI injection policy", async () => {
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix CI failures",
@@ -3103,6 +3113,7 @@ describe("SessionInspector PR section", () => {
       response: { status: 500 },
     });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix CI failures",
@@ -3113,6 +3124,47 @@ describe("SessionInspector PR section", () => {
       await screen.findByText("CI policy unavailable"),
     ).toBeInTheDocument();
     expect(toggle).toBeChecked();
+  });
+
+  it("turns every automatic fix off in one request and puts them back when it fails", async () => {
+    patchMock.mockResolvedValueOnce({ error: new Error("Could not save"), response: { status: 500 } });
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { autoInjectConflicts: true })} />);
+    await openAutoFix();
+    await userEvent.click(screen.getByRole("switch", { name: "Auto fix PR" }));
+
+    expect(await screen.findByText("Could not save")).toBeInTheDocument();
+    expect(patchMock).toHaveBeenCalledTimes(1);
+    expect(patchMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/auto-fix", {
+      params: { path: { sessionId: "sess-1" } },
+      body: { autoInjectCI: false, autoInjectReview: false, autoInjectConflicts: false },
+    });
+    for (const name of ["Auto fix PR", "Automatically fix CI failures", "Automatically fix review comments", "Automatically fix merge conflicts"]) {
+      expect(screen.getByRole("switch", { name })).toBeChecked();
+    }
+  });
+
+  it("saves only the switches that were clicked when two change quickly", async () => {
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { autoInjectConflicts: true })} />);
+    await openAutoFix();
+    fireEvent.click(screen.getByRole("switch", { name: "Automatically fix merge conflicts" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Automatically fix review comments" }));
+
+    await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+    expect(patchMock.mock.calls.map(([, options]) => options.body)).toEqual([{ autoInjectConflicts: false }, { autoInjectReview: false }]);
+    expect(screen.getByRole("switch", { name: "Automatically fix CI failures" })).toBeChecked();
+  });
+
+  it("shows no merge conflict switch on a daemon without one, and restores CI when its second request fails", async () => {
+    patchMock
+      .mockResolvedValueOnce({ data: {}, response: { status: 200 } })
+      .mockResolvedValueOnce({ error: new Error("Could not save"), response: { status: 500 } });
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
+    expect(screen.queryByRole("switch", { name: "Automatically fix merge conflicts" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "Auto fix PR" }));
+
+    expect(await screen.findByText("Could not save")).toBeInTheDocument();
+    expect(patchMock.mock.calls.map(([, options]) => options.body)).toEqual([{ autoInjectCI: false }, { autoInjectReview: false }, { autoInjectCI: true }]);
   });
 
   it("shows failing checks without an injection notice", () => {
@@ -5632,6 +5684,7 @@ describe("SessionInspector summary reviews", () => {
 
   it("persists the automatic review injection toggle", async () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix review comments",
@@ -10347,7 +10400,7 @@ describe("SessionInspector modular sidebar", () => {
       openLink: vi.fn(async () => undefined),
       reorderTabs,
       closedTabs: [],
-      reopenClosedTab: vi.fn(async () => undefined),
+      reopenClosedTab: vi.fn(async () => true),
       devtoolsState: { viewId: "view-1", open: false, activeTabId: "", placement: "undocked" },
       profileState: { viewId: "view-1", profileId: null, temporary: true },
       openDevTools: vi.fn(async () => undefined),
@@ -10487,5 +10540,311 @@ describe("SessionInspector modular sidebar", () => {
       "Log in - Calendly",
     ]);
     expect(screen.getByRole("tab", { name: "Log in - Calendly" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps browser:__pending__ out of ui-store and never jumps to a trailing session tab on new-tab open, failure, or reopen", async () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const githubTab = {
+      id: "t1",
+      title: "Draft PR #10342",
+      url: "https://github.com/OrchestratorInc/agent-orchestrator/pull/10342",
+      active: true,
+    };
+    let tabsListener: ((state: { viewId: string; activeTabId: string; tabs: Array<{ id: string; title: string; url: string; active: boolean }>; change?: { kind: "closed"; tabId: string; tab: { id: string; title: string; url: string } } }) => void) | undefined;
+    let currentTabs = [githubTab];
+    let resolveOpenTab!: () => void;
+    let openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+    let failNextOpen = false;
+    let reuseTabIdNextOpen: string | undefined;
+    let nextTabNumber = 2;
+
+    const openTabIpc = vi.fn(async ({ viewId, url }: { viewId: string; url?: string }) => {
+      await openTabGate;
+      if (failNextOpen) {
+        failNextOpen = false;
+        throw new Error("tab cap reached");
+      }
+      if (reuseTabIdNextOpen) {
+        const reusedId = reuseTabIdNextOpen;
+        reuseTabIdNextOpen = undefined;
+        currentTabs = currentTabs.map((tab) => ({ ...tab, active: tab.id === reusedId }));
+        const state = { viewId, activeTabId: reusedId, tabs: currentTabs };
+        tabsListener?.(state);
+        return state;
+      }
+      const id = `t${nextTabNumber++}`;
+      currentTabs = [
+        ...currentTabs.map((tab) => ({ ...tab, active: false })),
+        { id, title: url ? "Reopened" : "New", url: url ?? "", active: true },
+      ];
+      const state = { viewId, activeTabId: id, tabs: currentTabs };
+      tabsListener?.(state);
+      return state;
+    });
+
+    const prevAo = window.ao;
+    (window as unknown as { ao: unknown }).ao = {
+      browser: {
+        ensure: vi.fn(async (sid: string) => ({
+          viewId: `v:${sid}`,
+          instanceId: 1,
+          url: currentTabs[0]?.url ?? "",
+          title: currentTabs[0]?.title ?? "",
+          canGoBack: false,
+          canGoForward: false,
+          isLoading: false,
+        })),
+        getTabs: vi.fn(async (viewId: string) => ({
+          viewId,
+          activeTabId: currentTabs.find((tab) => tab.active)?.id ?? "",
+          tabs: currentTabs,
+        })),
+        getProfile: vi.fn(async (viewId: string) => ({ viewId, profileId: null, temporary: true })),
+        getFindState: vi.fn(async (viewId: string) => ({ viewId, tabId: "t1", query: "", activeMatchOrdinal: 0, matches: 0, finalUpdate: true })),
+        openTab: openTabIpc,
+        selectTab: vi.fn(async ({ viewId, tabId }: { viewId: string; tabId: string }) => {
+          currentTabs = currentTabs.map((tab) => ({ ...tab, active: tab.id === tabId }));
+          return { viewId, activeTabId: tabId, tabs: currentTabs };
+        }),
+        closeTab: vi.fn(async ({ viewId, tabId }: { viewId: string; tabId: string }) => {
+          currentTabs = currentTabs.filter((tab) => tab.id !== tabId);
+          return { viewId, activeTabId: currentTabs[0]?.id ?? "", tabs: currentTabs };
+        }),
+        muteTab: vi.fn(async ({ viewId }: { viewId: string }) => ({ viewId, activeTabId: currentTabs[0]?.id ?? "", tabs: currentTabs })),
+        setBounds: vi.fn(),
+        destroy: vi.fn(),
+        notifyPanelUsed: vi.fn(),
+        notifyPanelBlur: vi.fn(),
+        setNewTabsInCloud: vi.fn(),
+        setOverlayOpen: vi.fn(),
+        getDownloads: vi.fn(async () => []),
+        getRuntimeState: vi.fn(async () => ({ connected: true, connecting: false, rejected: false })),
+        onNavState: () => () => {},
+        onTabsState: (fn: NonNullable<typeof tabsListener>) => {
+          tabsListener = fn;
+          return () => { tabsListener = undefined; };
+        },
+        onFindState: () => () => {},
+        onFindOpen: () => () => {},
+        onDevToolsState: () => () => {},
+        onProfileState: () => () => {},
+        onBoundsApplied: () => () => {},
+        onAnnotationSubmit: () => () => {},
+        onAnnotationCancel: () => () => {},
+        onAnnotationState: () => () => {},
+        onAgentActivity: () => () => {},
+        onFocusLocation: () => () => {},
+        onNewTab: () => () => {},
+        onReopenClosedTab: () => () => {},
+        onPageFocus: () => () => {},
+        onProfileSwitchConfirm: () => () => {},
+        onProfileSwitchFailed: () => () => {},
+        onDownloadsChange: () => () => {},
+        onRuntimeState: () => () => {},
+      },
+    };
+
+    const assertNoPendingInStore = (storeKey: string) => {
+      const state = useUiStore.getState().inspectorSessions[storeKey];
+      expect(state?.view).not.toBe("browser:__pending__");
+      expect(state?.fallbackView).not.toBe("browser:__pending__");
+      expect(state?.openTabs ?? []).not.toContain("browser:__pending__");
+    };
+
+    try {
+      const home = session([], {
+        id: "orch-home",
+        kind: "orchestrator",
+        title: "agent-orchestrator",
+        artifactFiles: [artifact({ path: "notes.md", name: "notes.md", kind: "markdown", registered: true })],
+      });
+      const worker = session([], { id: "worker-166", title: "Draft PR #10342", mode: "chat" });
+      const key = sessionUiKey(home.id);
+      const workerTab = sessionTabView(worker.id);
+      useUiStore.getState().setInspectorOpen(key, true);
+      useUiStore.getState().openInspectorTab(key, "browser:t1");
+      useUiStore.getState().openInspectorTab(key, workerTab);
+
+      function Harness() {
+        const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
+        const browserView = useBrowserView({ sessionId: key, active: true, poppedOut: false });
+        return (
+          <SessionInspector
+            orchestrator
+            summaryTab={{ label: "agent-orchestrator", icon: <span />, lead: <div /> }}
+            filesView={<div data-testid="mock-files-view">Files body</div>}
+            session={home}
+            sessionTabs={{
+              sessions: [worker],
+              pending: false,
+              render: (tabSession) => <div data-testid={`worker-chat-${tabSession.id}`}>{tabSession.title}</div>,
+              onOpenPage: vi.fn(),
+            }}
+            browserView={browserView}
+            isInspectorVisible
+            view={view}
+            onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
+          />
+        );
+      }
+
+      renderWithQuery(<Harness />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Draft PR #10342", selected: false })).toBeInTheDocument());
+
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t1");
+      expect(openTabIpc).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+      assertNoPendingInStore(key);
+
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t2");
+      assertNoPendingInStore(key);
+
+      useUiStore.getState().reorderInspectorTabs(key, ["browser:t1", "browser:t2", workerTab]);
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      failNextOpen = true;
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      assertNoPendingInStore(key);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t2");
+      expect(screen.queryByRole("tab", { name: "New tab" })).not.toBeInTheDocument();
+      assertNoPendingInStore(key);
+
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      reuseTabIdNextOpen = "t1";
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+      assertNoPendingInStore(key);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t1");
+      expect(screen.queryByRole("tab", { name: "New tab" })).not.toBeInTheDocument();
+      assertNoPendingInStore(key);
+
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+      expect(screen.getByTestId("mock-files-view")).toBeInTheDocument();
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-artifacts"));
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("artifacts");
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(screen.getByTestId("worker-chat-worker-166")).toBeInTheDocument();
+
+      act(() => {
+        tabsListener?.({
+          viewId: `v:${key}`,
+          activeTabId: "t2",
+          tabs: currentTabs,
+          change: { kind: "closed", tabId: "c1", tab: { id: "c1", title: "Closed Page", url: "https://example.com/closed" } },
+        });
+      });
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.hover(screen.getByTestId("inspector-launcher-item-browser"));
+      const closedItem = await screen.findByText("Closed Page");
+      await userEvent.click(closedItem);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t3");
+      assertNoPendingInStore(key);
+
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      act(() => {
+        tabsListener?.({
+          viewId: `v:${key}`,
+          activeTabId: "t3",
+          tabs: currentTabs,
+          change: { kind: "closed", tabId: "c2", tab: { id: "c2", title: "Reused Page", url: "https://example.com/reused" } },
+        });
+      });
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      reuseTabIdNextOpen = "t3";
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.hover(screen.getByTestId("inspector-launcher-item-browser"));
+      await userEvent.click(await screen.findByText("Reused Page"));
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      currentTabs = [
+        ...currentTabs.map((tab) => ({ ...tab, active: false })),
+        { id: "t_unrelated", title: "Background Agent Tab", url: "https://example.com/bg", active: true },
+      ];
+      act(() => {
+        tabsListener?.({ viewId: `v:${key}`, activeTabId: "t_unrelated", tabs: currentTabs });
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      assertNoPendingInStore(key);
+
+      currentTabs = [];
+      act(() => {
+        tabsListener?.({ viewId: `v:${key}`, activeTabId: "", tabs: [] });
+      });
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+      assertNoPendingInStore(key);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t4");
+      assertNoPendingInStore(key);
+
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      currentTabs = [
+        ...currentTabs.map((tab) => ({ ...tab, active: false })),
+        { id: "t5", title: "Agent Preview", url: "http://127.0.0.1:4173", active: true },
+      ];
+      act(() => {
+        tabsListener?.({ viewId: `v:${key}`, activeTabId: "t5", tabs: currentTabs });
+        useUiStore.getState().setInspectorView(key, "browser");
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t5");
+      assertNoPendingInStore(key);
+    } finally {
+      resetClosedTabsForTest();
+      resetNativeViewCacheForTest();
+      (window as unknown as { ao: unknown }).ao = prevAo;
+    }
   });
 });

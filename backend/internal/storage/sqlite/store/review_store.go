@@ -502,6 +502,29 @@ func (s *Store) ListReviewRunsBySession(ctx context.Context, id domain.SessionID
 	return out, nil
 }
 
+// ListUnsubmittedReviewMessages returns unsubmitted Chat messages, newest first.
+func (s *Store) ListUnsubmittedReviewMessages(ctx context.Context, id domain.SessionID) ([]domain.UnsubmittedReviewMessage, error) {
+	rows, err := s.qr.ListUnsubmittedReviewTurnsBySession(ctx, id)
+	if err != nil {
+		return nil, errors.Errorf("list unsubmitted review turns for session %s: %w", id, err)
+	}
+	out := []domain.UnsubmittedReviewMessage{}
+	for _, row := range rows {
+		message, err := lastReviewerMessage(ctx, s.qr, row.TurnID, newestReviewerMessages, -1)
+		if err != nil {
+			return nil, errors.Errorf("read unsubmitted message of review run %s: %w", row.ID, err)
+		}
+		if message == "" {
+			continue
+		}
+		out = append(out, domain.UnsubmittedReviewMessage{
+			RunID: row.ID, PRURL: row.PRURL, TargetSHA: row.TargetSha,
+			Harness: row.Harness, CreatedAt: row.CreatedAt, Message: message,
+		})
+	}
+	return out, nil
+}
+
 // ListActiveReviewRunsBySession returns a worker's queued, launching, running
 // and cancelling review passes, newest first.
 func (s *Store) ListActiveReviewRunsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReviewRun, error) {

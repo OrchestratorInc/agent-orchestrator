@@ -82,8 +82,23 @@ func (s *Store) FreelistCount(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
-// IncrementalVacuum reclaims up to pages free pages from the database file.
+// PageCount returns the size of the database file in pages.
+func (s *Store) PageCount(ctx context.Context) (int64, error) {
+	var n int64
+	if err := s.writeDB.QueryRowContext(ctx, "PRAGMA page_count").Scan(&n); err != nil {
+		return 0, errors.Errorf("page_count: %w", err)
+	}
+	return n, nil
+}
+
+// MaxVacuumPages caps one IncrementalVacuum call. Every other write waits for
+// the call, and each page can need hundreds of reads.
+const MaxVacuumPages = int64(8)
+
+// IncrementalVacuum reclaims up to pages free pages, at most MaxVacuumPages,
+// from the database file.
 func (s *Store) IncrementalVacuum(ctx context.Context, pages int64) error {
+	pages = min(pages, MaxVacuumPages)
 	if _, err := s.writeDB.ExecContext(ctx, fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages)); err != nil {
 		return errors.Errorf("incremental_vacuum: %w", err)
 	}

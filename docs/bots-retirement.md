@@ -52,7 +52,7 @@ To recreate a bot as a project:
      branch in Project Settings (or in the merged config in step 4).
 4. Restore the bot's matching project config settings (`worker`,
    `orchestrator`, `reviewers`, `autoReview`, `autoInjectCI`,
-   `autoInjectReview`, `terminateOnPrMerge`, and `workersRequestReview`, which
+   `autoInjectReview`, `autoInjectConflicts`, `terminateOnPrMerge`, and `workersRequestReview`, which
    otherwise start at project defaults on a new project) in Project Settings or
    with `PUT /api/v1/projects/{id}/config`. Because
    `PUT /api/v1/projects/{id}/config` replaces the entire project configuration

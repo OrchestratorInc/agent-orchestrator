@@ -250,7 +250,7 @@ func (s *lifecycleStore) ListPRsBySession(_ context.Context, _ domain.SessionID)
 }
 
 func (s *lifecycleStore) GetPR(_ context.Context, prURL string) (domain.PullRequest, bool, error) {
-	return domain.PullRequest{URL: prURL, AutoInjectCI: true}, true, nil
+	return domain.PullRequest{URL: prURL, AutoInjectCI: true, AutoInjectConflicts: true}, true, nil
 }
 
 func (s *lifecycleStore) ListPRReviews(_ context.Context, _ string) ([]domain.PullRequestReview, error) {

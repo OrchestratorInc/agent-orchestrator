@@ -1318,6 +1318,8 @@ func (o *Outcomes) endWakes(ctx context.Context, only domain.SessionID, sessions
 			o.reopen(taken)
 			errs = append(errs, err)
 			continue
+		} else if !w.userJoined {
+			reply = orchestratorv2.CorrectWakeReply(reply)
 		}
 		if _, err := o.endWake(ctx, w, reply, reason); err != nil {
 			if now.Sub(w.StartedAt) >= WakeAbandonAfter {

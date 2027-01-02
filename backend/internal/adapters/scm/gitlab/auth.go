@@ -3,6 +3,7 @@ package gitlab
 import (
 	"context"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -100,7 +101,12 @@ func (s FallbackTokenSource) InvalidateToken() {
 	}
 }
 
-const defaultGLabTokenCacheTTL = 5 * time.Minute
+const (
+	defaultGLabTokenCacheTTL = 5 * time.Minute
+	// Longer than glab's own 30-second network limit, so only a stuck glab reaches it.
+	glabTokenCommandTimeout = 60 * time.Second
+	glabPipeDrainTimeout    = 250 * time.Millisecond
+)
 
 // GLabTokenSource shells out to `glab auth status --show-token` when env vars
 // are not configured. It memoizes the result for TokenTTL.
@@ -171,8 +177,11 @@ func (s *GLabTokenSource) ttl() time.Duration {
 //
 // If glab is not installed, not authenticated, or exits non-zero for any other
 // reason, ErrNoToken is returned so the GitLab provider is silently disabled
-// rather than erroring on every poll.
+// rather than erroring on every poll. A glab that does not answer in time
+// returns the context error instead, so the observer retries it.
 func glabAuthToken(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, glabTokenCommandTimeout)
+	defer cancel()
 	path, err := forgecli.LookPath(ctx, "glab")
 	if err != nil {
 		if ctx.Err() != nil {
@@ -182,8 +191,15 @@ func glabAuthToken(ctx context.Context) (string, error) {
 	}
 	// glab writes auth status output to stderr, not stdout — use CombinedOutput
 	// to capture both streams so the token is not lost.
-	out, err := aoprocess.CommandContext(ctx, path, "auth", "status", "--show-token").CombinedOutput()
-	if err != nil {
+	cmd := aoprocess.CommandContext(ctx, path, "auth", "status", "--show-token")
+	aoprocess.ConfigureTreeCancellation(cmd)
+	// Without this, a helper that outlives glab keeps a stopping daemon, and its data dir lock, alive.
+	cmd.WaitDelay = glabPipeDrainTimeout
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return "", ErrNoToken
 	}
 	token := parseGLabTokenLine(string(out))

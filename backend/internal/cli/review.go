@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -67,8 +68,18 @@ type reviewState struct {
 }
 
 type listReviewsResponse struct {
-	ReviewerHandleID string        `json:"reviewerHandleId"`
-	Reviews          []reviewState `json:"reviews"`
+	ReviewerHandleID    string                      `json:"reviewerHandleId"`
+	Reviews             []reviewState               `json:"reviews"`
+	UnsubmittedMessages *[]unsubmittedReviewMessage `json:"unsubmittedMessages,omitempty"`
+}
+
+type unsubmittedReviewMessage struct {
+	RunID     string    `json:"runId"`
+	PRURL     string    `json:"prUrl"`
+	TargetSHA string    `json:"targetSha"`
+	Harness   string    `json:"harness"`
+	CreatedAt time.Time `json:"createdAt"`
+	Message   string    `json:"message"`
 }
 
 // triggerReviewResponse mirrors controllers.TriggerReviewResponse: Created
@@ -169,7 +180,8 @@ func reviewTargetSession(args []string, flag string) string {
 }
 
 type reviewListOptions struct {
-	json bool
+	json        bool
+	unsubmitted bool
 }
 
 func newReviewCommand(ctx *commandContext) *cobra.Command {
@@ -319,15 +331,25 @@ func newReviewListCommand(ctx *commandContext) *cobra.Command {
 			}
 			var res listReviewsResponse
 			path := "sessions/" + url.PathEscape(session) + "/reviews"
+			if opts.unsubmitted {
+				path += "?unsubmittedMessages=true"
+			}
 			if err := ctx.getJSON(cmd.Context(), path, &res); err != nil {
 				return err
+			}
+			if opts.unsubmitted && res.UnsubmittedMessages == nil {
+				return errors.New("this Orchestrator is older than the ao command and cannot return unsubmitted reviewer messages; update it and try again")
 			}
 			if opts.json {
 				return writeJSON(cmd.OutOrStdout(), res)
 			}
-			return writeReviewList(cmd, session, res)
+			if err := writeReviewList(cmd, session, res); err != nil || !opts.unsubmitted {
+				return err
+			}
+			return writeUnsubmittedReviewMessages(cmd.OutOrStdout(), session, *res.UnsubmittedMessages)
 		},
 	}
+	cmd.Flags().BoolVar(&opts.unsubmitted, "unsubmitted", false, "Also show the full last message of each Chat review that ended without submitting (not a review result)")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
@@ -860,6 +882,13 @@ func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse
 			}
 		}
 	}
+	if res.UnsubmittedMessages == nil && slices.ContainsFunc(res.Reviews, func(review reviewState) bool {
+		return review.LatestRun != nil && review.LatestRun.FailureReason == "turn_ended_without_submit"
+	}) {
+		if _, err := fmt.Fprintln(out, "If a Chat reviewer left an unsubmitted message, add --unsubmitted to read it all."); err != nil {
+			return err
+		}
+	}
 	// A "review done" message the worker has not received yet is easy to
 	// miss; name the run and why its last delivery failed.
 	for _, review := range res.Reviews {
@@ -880,6 +909,23 @@ func writeReviewList(cmd *cobra.Command, session string, res listReviewsResponse
 		// before writing it to the terminal.
 		reason := domain.SanitizeControlChars(run.WorkerNoticeError)
 		if _, err := fmt.Fprintf(out, "#%d: review done message for run %s %s after %d failed attempt(s): %s\n", review.PRNumber, run.ID, state, run.WorkerNoticeAttempts, reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Indented so reviewer text cannot pass as the command's own output.
+func writeUnsubmittedReviewMessages(out io.Writer, session string, messages []unsubmittedReviewMessage) error {
+	if len(messages) == 0 {
+		_, err := fmt.Fprintf(out, "No unsubmitted reviewer messages for %s.\n", session)
+		return err
+	}
+	for _, m := range messages {
+		text := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(domain.SanitizeShownText(m.Message))
+		text = "    " + strings.ReplaceAll(strings.Trim(text, "\n"), "\n", "\n    ")
+		if _, err := fmt.Fprintf(out, "\nUnsubmitted reviewer message (not a submitted review, no verdict)\nRun: %s (%s, %s)\nPR: %s\nCommit: %s\n\n%s\n",
+			m.RunID, m.Harness, m.CreatedAt.UTC().Format(time.RFC3339), domain.SanitizeControlChars(m.PRURL), domain.SanitizeControlChars(m.TargetSHA), text); err != nil {
 			return err
 		}
 	}

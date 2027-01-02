@@ -390,6 +390,14 @@ func (f *fakeSessionService) SetAutoInjectCI(_ context.Context, id domain.Sessio
 	return s, nil
 }
 
+func (f *fakeSessionService) SetAutoFix(_ context.Context, id domain.SessionID, _ domain.AutoFixSwitches) (domain.Session, error) {
+	s, ok := f.sessions[id]
+	if !ok {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s, nil
+}
+
 func (f *fakeSessionService) Pin(_ context.Context, id domain.SessionID) (domain.Session, error) {
 	s, ok := f.sessions[id]
 	if !ok {

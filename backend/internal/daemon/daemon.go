@@ -2772,7 +2772,7 @@ func lockDataDir(ctx context.Context, dataDir string, wait time.Duration, log *s
 	if err != nil {
 		return nil, err
 	}
-	log.Info("data dir lock acquired", "waited", time.Since(start).Round(time.Millisecond))
+	log.Warn("data dir lock acquired", "waited", time.Since(start).Round(time.Millisecond))
 	return lock, nil
 }
 

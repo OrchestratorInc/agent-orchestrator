@@ -21,6 +21,8 @@ import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { createContext, Fragment, lazy, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, Suspense, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
+import type { MessageKey } from "../../i18n";
+import { chatFailureReason } from "../../lib/chat-failure-reason";
 import type { TFunction } from "i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
@@ -1087,6 +1089,84 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
 	return { kind: "failed", summary: raw };
 }
 
+export type TurnErrorKind = "network" | "rate_limit" | "auth" | "overloaded" | "other";
+
+const TURN_ERROR_PATTERNS: ReadonlyArray<readonly [Exclude<TurnErrorKind, "other">, RegExp]> = [
+	["overloaded", /overloaded|\b529\b|\b503\b|service unavailable/i],
+	["rate_limit", /rate[ _-]?limit|too many requests|\b429\b/i],
+	["auth", /\b401\b|unauthori[sz]ed|authentication[ _](?:error|failed)|invalid (?:x-)?api[ _-]?key|api key (?:is )?(?:invalid|missing)|not logged in|\/login\b|token (?:has )?expired|invalid[_ ]grant/i],
+	["network", /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b|can(?:'|’)?t reach|cannot reach|could not resolve host|getaddrinfo|fetch failed|socket hang up|network (?:error|is unreachable)|stream disconnected|error sending request|connection (?:refused|reset|error)|\boffline\b/i],
+];
+
+/** Which common failure a turn's error is, from its provider's text, for a plain-language title. */
+export function classifyTurnError(error: string | undefined, failureCode?: ConversationTurn["failureCode"]): TurnErrorKind {
+	if (failureCode === "auth_required") return "auth";
+	const raw = error?.trim();
+	// An exhausted quota is reported as a 429, but waiting won't fix it: the provider's reason says what will.
+	if (!raw || chatFailureReason(raw) === "quota_exceeded") return "other";
+	return TURN_ERROR_PATTERNS.find(([, pattern]) => pattern.test(raw))?.[0] ?? "other";
+}
+
+const TURN_ERROR_COPY = {
+	network: { title: "chat.turnError.network.title", hint: "chat.turnError.network.hint" },
+	rate_limit: { title: "chat.turnError.rateLimit.title", hint: "chat.turnError.rateLimit.hint" },
+	auth: { title: "chat.turnError.auth.title", hint: "chat.turnError.auth.hint" },
+	overloaded: { title: "chat.turnError.overloaded.title", hint: "chat.turnError.overloaded.hint" },
+	other: { title: "chat.turnError.other.title", hint: undefined },
+} as const satisfies Record<TurnErrorKind, { title: MessageKey; hint: MessageKey | undefined }>;
+
+/**
+ * A failed turn, the same for every agent and in every chat style: what went wrong
+ * in plain words, Retry, and the provider's own text kept under Technical details.
+ */
+export function TurnErrorNotice({ error, failureCode, retry }: {
+	error?: string;
+	failureCode?: ConversationTurn["failureCode"];
+	retry?: TurnOutcomeRetryControl;
+}) {
+	const { t } = useTranslation();
+	const kind = classifyTurnError(error, failureCode);
+	const copy = TURN_ERROR_COPY[kind];
+	const formatted = formatTurnFailure(error);
+	const summary = formatted.kind === "failed" ? formatted.summary : undefined;
+	const technicalDetails = formatted.kind === "failed" ? formatted.technicalDetails : undefined;
+	// A classified error says it in its own words, so the provider's text is only a detail.
+	const reason = copy.hint ? t(copy.hint) : summary;
+	const details = copy.hint ? technicalDetails ?? summary : technicalDetails;
+	return (
+		<div data-testid="turn-error" data-turn-error={kind} className="flex min-w-0 flex-col gap-1.5">
+			<div className="flex min-w-0 items-start gap-2">
+				<CircleAlert aria-hidden="true" className="mt-0.75 size-icon-sm shrink-0 text-destructive" />
+				<span className="min-w-0 text-sm font-medium leading-5 text-destructive">{t(copy.title)}</span>
+			</div>
+			{reason ? (
+				<div className="whitespace-pre-wrap wrap-anywhere pl-5.5 text-sm leading-relaxed text-muted-foreground">
+					{copy.hint ? reason : linkifiedProviderErrorText(reason)}
+				</div>
+			) : null}
+			{retry ? (
+				<div className="flex min-w-0 flex-col gap-1 pl-5.5">
+					<RetryTurnButton retry={retry} labelled />
+					{retry.error ? (
+						<p role="alert" className="text-pretty text-xs leading-snug text-destructive">{retry.error}</p>
+					) : null}
+				</div>
+			) : null}
+			{details ? (
+				<details className="group/details pl-5.5 text-xs text-passive">
+					<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
+						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
+						<span>{t("chat.turnError.details")}</span>
+					</summary>
+					<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+						{linkifiedProviderErrorText(details)}
+					</div>
+				</details>
+			) : null}
+		</div>
+	);
+}
+
 /**
  * How a turn ended when it did not end with an answer: in the answer's place, and
  * closing on the same action row a finished answer gets.
@@ -1096,11 +1176,6 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
  * like a short reply (mark, what happened, the provider's reason) so a stopped or
  * failed turn keeps the outline of every other turn.
  */
-/** How a turn ended, as the bot says it in a bubbles chat. A state not listed keeps the row's own words. */
-const BUBBLE_OUTCOME_COPY: Partial<Record<keyof typeof TURN_OUTCOME_COPY, string>> = {
-	failed: "I ran into a problem and could not finish.",
-};
-
 export function TurnOutcome({
 	state,
 	sessionEnded,
@@ -1212,30 +1287,29 @@ export function TurnOutcome({
 		: stoppedByPerson ? turnStoppedLabel(stoppedByPerson)
 		: copy.label;
 	const Icon = copy.icon;
-	const visibleError = formattedFailure?.kind === "failed" ? formattedFailure.summary
-		: stoppedGracefully ? undefined
-		: error;
-	const technicalDetails = formattedFailure?.kind === "failed" ? formattedFailure.technicalDetails : undefined;
-	const hasBody = Boolean(needsDeepSeekKey || visibleError || technicalDetails);
+	// A failed turn is an error, not something the bot said: one notice in every chat
+	// style, whose Retry is its own, so the closing row keeps only copy and undo.
+	if (formattedFailure?.kind === "failed") {
+		return (
+			<div
+				className={cn("group/message flex min-w-0 flex-col gap-1.5", !bubble && "-mt-1.5")}
+				data-turn-outcome={state}
+				data-outcome-bubble={bubble ? "" : undefined}
+			>
+				<TurnErrorNotice error={error} failureCode={failureCode} retry={retry} />
+				<TurnActions copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
+			</div>
+		);
+	}
+	const visibleError = stoppedGracefully ? undefined : error;
+	const hasBody = Boolean(needsDeepSeekKey || visibleError);
 	// A bubbles chat has no rows: the bot says how the turn ended, in a bubble like its replies.
 	if (bubble && !needsDeepSeekKey) {
-		const said = visibleError ?? (stoppedGracefully || endedWithSession || stoppedByPerson ? label : BUBBLE_OUTCOME_COPY[state] ?? label);
 		return (
 			<div className="group/message flex min-w-0 items-start gap-2" data-turn-outcome={state} data-outcome-bubble="">
 				<div className="flex min-w-0 flex-1 flex-col gap-1.5">
 					<div className={cn(REPLY_BUBBLE_CLASS, "whitespace-pre-wrap wrap-anywhere", state !== "failed" && "text-muted-foreground")}>
-						{linkifiedProviderErrorText(said)}
-						{technicalDetails ? (
-							<details className="group/details mt-1.5 text-xs text-passive">
-								<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
-									<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
-									<span>Technical details</span>
-								</summary>
-								<div className="mt-1.5 max-h-40 overflow-auto font-mono text-caption leading-relaxed text-muted-foreground">
-									{linkifiedProviderErrorText(technicalDetails)}
-								</div>
-							</details>
-						) : null}
+						{linkifiedProviderErrorText(visibleError ?? label)}
 					</div>
 					<TurnActions retry={retry} copyText={copyText} onRollback={onRollback} rollbackDisabled={rollbackDisabled} timestamp={timestamp} />
 				</div>
@@ -1269,17 +1343,6 @@ export function TurnOutcome({
 						<div className="whitespace-pre-wrap wrap-anywhere pl-[22px] text-sm leading-relaxed text-muted-foreground">
 							{linkifiedProviderErrorText(visibleError)}
 						</div>
-					) : null}
-					{technicalDetails ? (
-						<details className="group/details pl-[22px] text-xs text-passive">
-							<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
-								<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
-								<span>Technical details</span>
-							</summary>
-							<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
-								{linkifiedProviderErrorText(technicalDetails)}
-							</div>
-						</details>
 					) : null}
 				</>
 			)}
@@ -1373,35 +1436,39 @@ export function useFreshFailureReport(state: string | undefined, failedAt: strin
 	}, [failedAt, failureCode, failureKey, state]);
 }
 
-function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
-	// Icon-only like copy and roll back beside it; the tooltip names it the same way.
+/** Icon-only beside copy and roll back; `labelled`, the failed-turn notice's own Retry. */
+function RetryTurnButton({ retry, labelled = false }: { retry: TurnOutcomeRetryControl; labelled?: boolean }) {
+	const { t } = useTranslation();
 	const tip = retry.pending ? "Retrying…" : retry.disabled ? "Wait for the current turn to finish" : "Retry this turn";
 	const blocked = Boolean(retry.pending || retry.disabled);
+	const button = (
+		// aria-disabled, not disabled: a disabled button takes no focus or pointer, so
+		// its tooltip (why it can't retry now) could never be reached.
+		<Button
+			type="button"
+			variant={labelled ? "secondary" : "quiet"}
+			size={labelled ? "sm" : "icon-sm"}
+			onClick={blocked ? undefined : retry.onRetry}
+			aria-disabled={blocked || undefined}
+			aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
+			aria-busy={retry.pending || undefined}
+			// A blocked click sends nothing, so it is not counted as a retry.
+			data-telemetry-id={blocked ? undefined : "chat.retry"}
+			data-testid="retry-turn"
+			className={cn("aria-disabled:cursor-default aria-disabled:opacity-50", labelled && "w-fit")}
+		>
+			<RotateCw
+				aria-hidden="true"
+				className={cn("size-icon-sm", retry.pending && "animate-spin motion-reduce:animate-none")}
+			/>
+			{labelled ? t(retry.pending ? "chat.turnError.retrying" : "chat.turnError.retry") : null}
+		</Button>
+	);
 	return (
 		<Tooltip>
-			<TooltipTrigger asChild>
-				{/* aria-disabled, not disabled: a disabled button takes no focus or pointer, so
-				    its tooltip (why it can't retry now) could never be reached. */}
-				<Button
-					type="button"
-					variant="quiet"
-					size="icon-sm"
-					onClick={blocked ? undefined : retry.onRetry}
-					aria-disabled={blocked || undefined}
-					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
-					aria-busy={retry.pending || undefined}
-					// A blocked click sends nothing, so it is not counted as a retry.
-					data-telemetry-id={blocked ? undefined : "chat.retry"}
-					data-testid="retry-turn"
-					className="aria-disabled:cursor-default aria-disabled:opacity-50"
-				>
-					<RotateCw
-						aria-hidden="true"
-						className={cn("size-icon-sm", retry.pending && "animate-spin motion-reduce:animate-none")}
-					/>
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent side="bottom">{tip}</TooltipContent>
+			<TooltipTrigger asChild>{button}</TooltipTrigger>
+			{/* A labelled button says what it does; its tooltip is only for why it can't now. */}
+			{labelled && !blocked ? null : <TooltipContent side="bottom">{tip}</TooltipContent>}
 		</Tooltip>
 	);
 }
@@ -6152,8 +6219,8 @@ export function ApprovalCard({
 			aria-describedby={[reason && reasonId, subjectId, lockedReason && lockedReasonId].filter(Boolean).join(" ")}
 			className={
 				embedded
-					? "flex flex-col gap-1.5 outline-none"
-					: "cursor-chat-activity-panel rounded-lg border border-border px-3 py-2.5"
+					? "flex select-text flex-col gap-1.5 outline-none"
+					: "cursor-chat-activity-panel select-text rounded-lg border border-border px-3 py-2.5"
 			}
 			onKeyDownCapture={(event) => {
 				if (event.key === "Enter" && event.repeat) {
