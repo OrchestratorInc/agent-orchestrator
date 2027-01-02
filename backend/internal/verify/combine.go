@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -154,7 +155,11 @@ func resolve(ctx context.Context, dir string, change *With) (string, error) {
 	change.Commit, change.Local = "", false
 	origin, _ := Git(ctx, dir, "config", "--get", "remote.origin.url")
 	if origin != "" {
-		commit, err := fetch(ctx, dir, change.Ref)
+		wanted := change.Ref
+		if !change.branch() {
+			wanted = cmp.Or(own, wanted)
+		}
+		commit, err := fetch(ctx, dir, wanted)
 		if err == nil {
 			change.Commit = commit
 			return commit, nil

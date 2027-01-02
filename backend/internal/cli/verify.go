@@ -33,7 +33,7 @@ import (
 const envSessionArtifactsDir = "AO_SESSION_ARTIFACTS_DIR"
 
 func newVerifyCommand(ctx *commandContext) *cobra.Command {
-	var with, repos []string
+	var with, trust, repos []string
 	var run verifyRun
 	var withMe bool
 	var size string
@@ -55,7 +55,9 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			"not what Git ignores. No branch and no file of this checkout changes. --base names the\n" +
 			"branch that the pull request goes to when it is another one. --as-is tests this folder\n" +
 			"itself, without that branch.\n\n" +
-			"--with also merges other branches or pull requests into the copy, to test them together.\n\n" +
+			"--with also merges other branches or pull requests into the copy, to test them together.\n" +
+			"Their code runs with this machine's sign-ins, so a pull request from a fork needs --trust\n" +
+			"too: give it only for one that the person asked you to test.\n\n" +
 			"A recipe can name other repositories the app needs, such as a server's client, in repos.\n" +
 			"The run checks out their newest default branch, with the changes of --with that are\n" +
 			"theirs (owner/name#12) merged in. --repo tests a folder instead, in a copy like this one's.\n\n" +
@@ -79,6 +81,7 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
   ao verify --size 390x844 -- ./e2e/phone-menu.sh
   ao verify --with feature/cart --with '#12'
   ao verify --with '#12' --with acme/shop-app#34
+  ao verify --with '#56' --trust '#56'
   ao verify --repo app=../shop-app
   ao verify --on build-box
   ao verify --with-me -- ./e2e/approve.sh
@@ -99,7 +102,7 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			if run.size, err = pageSize(size); err != nil {
 				return usageError{err}
 			}
-			if run.with, run.folders, err = verifyChanges(with, repos); err != nil {
+			if run.with, run.folders, err = verifyChanges(with, trust, repos); err != nil {
 				return usageError{err}
 			}
 			if len(args) > 0 {
@@ -118,6 +121,7 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringArrayVar(&with, "with", nil, "also merge this branch or pull request before testing: a branch, #12 or owner/name#12 (repeatable)")
+	cmd.Flags().StringArrayVar(&trust, "trust", nil, "test this pull request of --with also when it comes from a fork (repeatable)")
 	cmd.Flags().StringArrayVar(&repos, "repo", nil, "use this folder for a repository of the recipe, as name=folder (repeatable)")
 	cmd.Flags().StringVar(&run.base, "base", "", "merge this branch of origin in, instead of its default one")
 	cmd.Flags().BoolVar(&run.asIs, "as-is", false, "test this folder itself, without the newest default branch")
@@ -247,14 +251,27 @@ func pageSize(value string) (image.Point, error) {
 	return size, nil
 }
 
-// verifyChanges reads the values of --with and --repo.
-func verifyChanges(with, repos []string) ([]verify.With, map[string]string, error) {
+// verifyChanges reads the values of --with, --trust and --repo.
+func verifyChanges(with, trust, repos []string) ([]verify.With, map[string]string, error) {
 	changes := make([]verify.With, len(with))
 	for i, value := range with {
 		var err error
 		if changes[i], err = verify.ParseWith(value); err != nil {
 			return nil, nil, err
 		}
+	}
+	for _, value := range trust {
+		trusted, err := verify.ParseWith(value)
+		if err != nil {
+			return nil, nil, err
+		}
+		i := slices.IndexFunc(changes, func(change verify.With) bool {
+			return change.Ref == trusted.Ref && strings.EqualFold(change.Repository, trusted.Repository)
+		})
+		if i < 0 {
+			return nil, nil, fmt.Errorf("--trust %s: no --with names it; write it the same way there", value)
+		}
+		changes[i].Trusted = true
 	}
 	folders := map[string]string{}
 	for _, value := range repos {
@@ -376,6 +393,9 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 	if err != nil {
 		return nil, usageError{err}
 	}
+	if err := verify.RefuseForks(ctx, root, own); err != nil {
+		return nil, notTestedError{reason: err.Error()}
+	}
 	source, known := run.sources[""]
 	if !known {
 		if source, err = verify.SourceOf(ctx, root); err != nil {
@@ -421,6 +441,9 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 	}
 	if err := verify.CheckNames(recipe.Repos, run.folders, others); err != nil {
 		return nil, usageError{err}
+	}
+	if err := verify.RefuseForks(ctx, root, others); err != nil {
+		return nil, notTestedError{reason: err.Error()}
 	}
 	if len(recipe.Repos) > 0 {
 		remove := func() {}

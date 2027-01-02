@@ -219,6 +219,40 @@ func TestVerifyRunsOnTheMachineThatNewAgentsStartOn(t *testing.T) {
 	}
 }
 
+func TestAForksCodeRunsOnlyWhenItIsTrusted(t *testing.T) {
+	asked := false
+	stop := aRemoteHostThat(t, func(context.Context, io.ReadWriter) error { asked = true; return nil }, nil)
+	root := shopCheckout(t, runningApp(t))
+	origin := filepath.Join(filepath.Dir(root), "acme", "shop")
+	for _, args := range [][]string{{"checkout", "-q", "--detach"}, {"commit", "-q", "--allow-empty", "-m", "theirs"}, {"update-ref", "refs/pull/12/head", "HEAD"}, {"switch", "-q", "-"}} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", origin, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	verifyFork := func(args ...string) (ran bool, err error) {
+		t.Helper()
+		out, _, err := executeCLI(t, noBrowserProgram, append(append([]string{"verify", "--out", t.TempDir(), "--with", "#12"}, args...), "--", "echo the test ran")...)
+		return strings.Contains(out, "\nthe test ran\n"), err
+	}
+	for _, machine := range []string{"here", "build box"} {
+		ran, err := verifyFork("--on", machine)
+		if ran || asked || ExitCode(err) != exitNotTested || !strings.Contains(err.Error(), "#12 is on no branch of its repository") {
+			t.Errorf("on %s: ran %v, asked the other machine %v, err = %v", machine, ran, asked, err)
+		}
+	}
+	if _, err := verifyFork("--trust", "#13"); ExitCode(err) != 2 {
+		t.Errorf("trust in another pull request: err = %v", err)
+	}
+	if ran, err := verifyFork("--on", "here", "--trust", "#12"); err != nil || !ran {
+		t.Errorf("trusted here: ran %v, err = %v", ran, err)
+	}
+	stop()
+	aRemoteHost(t, true, nil)
+	if ran, err := verifyFork("--on", "build box", "--trust", "#12"); err != nil || !ran {
+		t.Errorf("trusted there: ran %v, err = %v", ran, err)
+	}
+}
+
 // The stop command can be another one by then.
 func TestARetryRunsTheStopCommandOfTheRunThatFailed(t *testing.T) {
 	aRemoteHost(t, true, nil)

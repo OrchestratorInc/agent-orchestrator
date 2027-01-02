@@ -146,6 +146,9 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	if err != nil {
 		return nil, usageError{err}
 	}
+	if err := errors.Join(verify.RefuseForks(ctx, root, own), verify.RefuseForks(ctx, root, others)); err != nil {
+		return nil, notTestedError{reason: err.Error()}
+	}
 	there := &commandContext{deps: c.deps, host: run.machine}
 	conn, name, err := there.dialVerify(ctx)
 	if err != nil {

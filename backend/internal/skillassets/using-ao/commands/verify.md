@@ -250,6 +250,11 @@ is used too, and the report says so. When two branches change the same lines it
 names the branch and the files. The app must start from a fresh checkout, so `start` has to install what
 it needs.
 
+The code of a pull request runs with this machine's sign-ins, files and Docker, so test
+somebody else's fork only when the person asked for that pull request. Then add `--trust '#12'`
+to `--with '#12'`; without it the run ends with exit code 77. The same rule holds for a
+pull request that you checked out in this folder: `ao verify` does not see whose code that is.
+
 ## An app in more than one repository
 
 A server and its client can live apart and still be tested as one. Name the
