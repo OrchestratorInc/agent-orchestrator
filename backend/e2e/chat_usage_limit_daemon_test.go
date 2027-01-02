@@ -98,7 +98,11 @@ func serveUsageLimitProvider(harness string) error {
 				return err
 			}
 		case "thread/start", "thread/resume", "thread/read":
-			if err := reply(request.ID, map[string]any{"thread": map[string]any{"id": nativeThread, "turns": []any{}}, "model": "fixture-model"}); err != nil {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			if err := reply(request.ID, map[string]any{"cwd": cwd, "thread": map[string]any{"id": nativeThread, "turns": []any{}}, "model": "fixture-model"}); err != nil {
 				return err
 			}
 		case "session/prompt", "turn/start":

@@ -3989,7 +3989,16 @@ func TestACPInterruptCancelsQuestionTheProviderKeepsOpen(t *testing.T) {
 		Properties: map[string]any{"choice": map[string]any{"type": "string"}},
 	})
 	request.Form.Message = "Which approach?"
-	agent := &fakeAgent{elicitation: &request}
+	agent := &fakeAgent{}
+	agent.customPrompt = func(context.Context, acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		// The SDK cancels the prompt context on session/cancel. This provider
+		// keeps its question open until the client actually answers it.
+		response, err := agent.conn.UnstableCreateElicitation(t.Context(), request)
+		agent.mu.Lock()
+		agent.elicitationResponse = response
+		agent.mu.Unlock()
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, err
+	}
 	driver := New(Config{
 		Harness: domain.HarnessQwen,
 		Capabilities: ports.ChatCapabilities{
@@ -4038,7 +4047,7 @@ func TestACPInterruptCancelsQuestionTheProviderKeepsOpen(t *testing.T) {
 	agent.mu.Lock()
 	response := agent.elicitationResponse
 	agent.mu.Unlock()
-	if response.Accept != nil || response.Decline != nil {
+	if response.Cancel == nil || response.Accept != nil || response.Decline != nil {
 		t.Fatalf("elicitation response = %#v, want cancel", response)
 	}
 	if err := conv.(ports.ChatInputResponder).ResolveInput(context.Background(), requestID,

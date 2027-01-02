@@ -189,6 +189,18 @@ func requireBranchPoint(
 	t.Fatalf("snapshot has no branch point for turn %s: %+v", turnID, snapshot.BranchPoints)
 }
 
+// The final message can be visible before the controller processes TurnCompleted.
+func (h *harness) awaitRollbackReady(t *testing.T, turnID string, messages int) {
+	t.Helper()
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		if len(s.Messages) != messages || len(s.Turns) == 0 {
+			return false
+		}
+		last := s.Turns[len(s.Turns)-1]
+		return last.ID == turnID && last.State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+	})
+}
+
 // The end-to-end shape of an undo: the provider is asked to forget, and AO's timeline
 // stops showing what it forgot.
 func TestRollbackDiscardsTheTurnAndEverythingAfterIt(t *testing.T) {
@@ -196,10 +208,10 @@ func TestRollbackDiscardsTheTurnAndEverythingAfterIt(t *testing.T) {
 	h := newHarnessWithConversation(t, recorder)
 	ctx := context.Background()
 
-	completeTurn(t, h, "first", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	first := completeTurn(t, h, "first", "provider-turn-1")
+	h.awaitRollbackReady(t, first, 2)
 	second := completeTurn(t, h, "second", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	h.awaitRollbackReady(t, second, 4)
 
 	discarded, err := h.svc.Rollback(ctx, testSession, second, "")
 	if err != nil {

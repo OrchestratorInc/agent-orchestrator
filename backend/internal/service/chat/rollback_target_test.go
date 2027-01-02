@@ -891,9 +891,9 @@ func TestSendFinishesARollbackAORecordedButTheProviderWasNotToldOf(t *testing.T)
 	h := newHarnessWithConversation(t, recorder)
 	ctx := context.Background()
 	first := sendWithClientID(t, h, "first", "client-1", "provider-turn-1")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	h.awaitRollbackReady(t, first, 2)
 	second := sendWithClientID(t, h, "second", "client-2", "provider-turn-2")
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 4 })
+	h.awaitRollbackReady(t, second, 4)
 	if _, err := h.svc.Rollback(ctx, testSession, second, ""); err != nil {
 		t.Fatalf("Rollback: %v", err)
 	}
