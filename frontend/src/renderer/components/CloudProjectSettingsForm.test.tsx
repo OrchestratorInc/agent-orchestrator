@@ -146,6 +146,18 @@ describe("Cloud project settings", () => {
 		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "codex" ? "Codex" : "Claude Code");
 	});
 
+	it("shows a model changed outside the page, keeps the page through a failed read, and can change it back", async () => {
+		mount();
+		expect(await screen.findByRole("button", { name: "Worker model" })).toHaveTextContent("worker-model");
+		project = { ...project, config: { ...project.config, worker: { agent: "codex", agentConfig: { model: "review-codex", effort: "max" } } } };
+		await waitFor(() => expect(screen.getByRole("button", { name: "Worker model" })).toHaveTextContent("review-codex"), { timeout: 4_500 });
+		mocks.get.mockRejectedValueOnce(new Error("offline"));
+		await act(async () => { await queryClient.refetchQueries({ queryKey: ["cloud-project-settings"] }); });
+		expect(mocks.patch).not.toHaveBeenCalled();
+		await choose("Worker model", "worker-model");
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { worker: { agent: "codex", agentConfig: { model: "worker-model", mode: "", effort: "max", permissions: "" } } } }));
+	}, 10_000);
+
 	it("saves a Grok effort Codex and Claude Code do not have, and a rename beside it", async () => {
 		mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [], chatHarnesses: ["claude-code", "codex", "grok"] } });
 		project.config.worker = { agent: "grok", agentConfig: { model: "gpt-6-luna", effort: "minimal" } };

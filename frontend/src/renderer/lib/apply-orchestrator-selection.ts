@@ -5,11 +5,14 @@ import { clientForSessionHost } from "./host-clients";
 
 type Selection = { agent: string; model: string };
 
-export class OrchestratorBusyError extends Error {
+/** The running Chat did not take the choice, whatever the project's saved defaults come to say. */
+export class OrchestratorSwitchError extends Error {
 	constructor(cause: Error) {
 		super(cause.message, { cause });
 	}
 }
+
+export class OrchestratorBusyError extends OrchestratorSwitchError {}
 
 const BUSY_CODES = new Set(["PROVIDER_SWITCH_busy", "PROVIDER_SWITCH_pending_interaction"]);
 

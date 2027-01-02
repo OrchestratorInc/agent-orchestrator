@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { useTranslation } from "react-i18next";
 import { OrchestratorIdentitySaveContext, OrchestratorNameField } from "./projectbots/OrchestratorLookSettings";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
+import { OrchestratorSwitchError } from "../lib/apply-orchestrator-selection";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { AgentModelField, ProjectAttributionCommitTrailerToggle, ProjectAttributionPRFooterToggle, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectReviewQuestionToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
@@ -54,15 +55,6 @@ export type ProjectSettingsDraft = {
 };
 
 const roles = ["worker", "orchestrator", "reviewer"] as const;
-/** What a review card in the chat can change while settings are open. */
-const REVIEWER_FIELDS = ["reviewerHarness", "reviewerModel", "reviewerMode", "reviewerEffort", "reviewerPermissions"] as const;
-const REVIEW_FIELDS = ["autoReview", "reviewQuestion", ...REVIEWER_FIELDS] as const;
-const isReviewerField = (field: string) => REVIEWER_FIELDS.some((name) => name === field);
-const changedReviewFields = (previous: ProjectSettingsDraft, next: ProjectSettingsDraft) => {
-	const reviewerChanged = REVIEWER_FIELDS.some((field) => previous[field] !== next[field]);
-	return REVIEW_FIELDS.filter((field) => isReviewerField(field) ? reviewerChanged : previous[field] !== next[field]);
-};
-const pickFields = (values: ProjectSettingsDraft, fields: readonly (keyof ProjectSettingsDraft)[]) => Object.fromEntries(fields.map((field) => [field, values[field]]));
 export type ProjectSettingsRole = typeof roles[number];
 export type ProjectAgentPickerProps = {
 	role: ProjectSettingsRole;
@@ -114,10 +106,34 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 	reviewer: { agent: "reviewerHarness", model: "reviewerModel", mode: "reviewerMode", effort: "reviewerEffort", permissions: "reviewerPermissions" },
 };
 
+type DraftField = keyof ProjectSettingsDraft;
+
+function withFields(target: ProjectSettingsDraft, source: ProjectSettingsDraft, fields: DraftField[]): ProjectSettingsDraft {
+	return { ...target, ...Object.fromEntries(fields.map((field) => [field, source[field]])) };
+}
+
+const intakeRule: DraftField[] = ["intakeEnabled", "intakeRepo", "intakeAssignee", "intakeLabel"];
+
+/** Takes next into values, except over the user's edits: what differs from known. */
+export function rebased(values: ProjectSettingsDraft, known: ProjectSettingsDraft, next: ProjectSettingsDraft): ProjectSettingsDraft {
+	const unedited = (field: DraftField) => values[field] === known[field];
+	const taken = new Set((Object.keys(next) as DraftField[]).filter(unedited));
+	if (!intakeRule.every(unedited)) for (const field of intakeRule) taken.delete(field);
+	for (const { agent, model, mode, effort, permissions } of roles.map((role) => roleFields[role])) {
+		// A mode, effort and approval belong to the agent they were chosen for.
+		const otherAgent = next[agent] !== values[agent];
+		if (!unedited(agent) || !unedited(model)) for (const field of [agent, model, mode, effort, ...(otherAgent ? [permissions] : [])]) taken.delete(field);
+		else if (otherAgent) for (const field of [mode, effort, permissions]) taken.add(field);
+	}
+	return withFields(values, next, [...taken]);
+}
+
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, instructions, workerInstructions, look, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, readAt, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, instructions, workerInstructions, look }: {
 	initialValues: ProjectSettingsDraft;
+	/** When initialValues were read: the read after a save counts even if it says the same as the one before. */
+	readAt?: number;
 	section: SettingsSection;
 	capabilities: Capabilities;
 	details: Array<{ label: string; value: string; href?: string }>;
@@ -142,8 +158,6 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	save: (values: ProjectSettingsDraft, baseline: ProjectSettingsDraft) => Promise<{ values?: ProjectSettingsDraft; replacementError?: string | null }>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	saveUnchanged?: boolean;
-	/** Follow Chat choices without overwriting an edited orchestrator selection. */
-	refreshOrchestratorDefaults?: boolean;
 	/** Read-only sections appended to the General page (e.g. a Cloud project's Coder template). */
 	generalExtra?: ReactNode;
 	/** The same for Orchestrator V2's General page. */
@@ -164,42 +178,32 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initialValues);
 	const saved = useRef(JSON.stringify(initialValues));
-	const upstreamOrchestrator = useRef({ agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel });
-	const orchestratorRefreshVersion = useRef(0);
-	useEffect(() => {
-		const previous = upstreamOrchestrator.current;
-		const next = { agent: initialValues.orchestratorAgent, model: initialValues.orchestratorModel };
-		upstreamOrchestrator.current = next;
-		if (!refreshOrchestratorDefaults || (previous.agent === next.agent && previous.model === next.model)) return;
-		orchestratorRefreshVersion.current += 1;
-		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
-		const baselineAgent = baseline.orchestratorAgent;
-		const baselineModel = baseline.orchestratorModel;
-		baseline.orchestratorAgent = next.agent;
-		baseline.orchestratorModel = next.model;
-		saved.current = JSON.stringify(baseline);
-		setDraft((current) => current.orchestratorAgent === baselineAgent && current.orchestratorModel === baselineModel
-			? { ...current, orchestratorAgent: next.agent, orchestratorModel: next.model }
-			: current);
-	}, [initialValues.orchestratorAgent, initialValues.orchestratorModel, refreshOrchestratorDefaults]);
-	const upstreamReviews = useRef(initialValues);
-	const upstreamReviewsKey = JSON.stringify(REVIEW_FIELDS.map((field) => initialValues[field]));
-	useEffect(() => {
-		const previous = upstreamReviews.current;
-		upstreamReviews.current = initialValues;
-		const changed = changedReviewFields(previous, initialValues);
-		if (!refreshOrchestratorDefaults || changed.length === 0) return;
-		const baseline = JSON.parse(saved.current) as ProjectSettingsDraft;
-		const refreshed = (values: ProjectSettingsDraft, fields: typeof changed) => ({ ...values, ...pickFields(initialValues, fields) });
-		saved.current = JSON.stringify(refreshed(baseline, changed));
-		setDraft((current) => {
-			const reviewerEdited = REVIEWER_FIELDS.some((field) => current[field] !== baseline[field]);
-			return refreshed(current, changed.filter((field) => isReviewerField(field) ? !reviewerEdited : current[field] === baseline[field]));
-		});
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- the key covers every field read here.
-	}, [upstreamReviewsKey, refreshOrchestratorDefaults]);
-	const failedKey = useRef<{ draft: string; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
+	const failedKey = useRef<{ draft: string; live?: boolean; validity?: string; section?: SettingsSection; field?: ValidationField } | undefined>(undefined);
 	const [error, setError] = useState<string>();
+	const upstream = useRef(initialValues);
+	const saving = useRef(false);
+	const readWhileSaving = useRef(false);
+	const upstreamKey = JSON.stringify(initialValues);
+	const takeUpstream = () => {
+		const next = upstream.current;
+		const nextKey = JSON.stringify(next);
+		if (saved.current === nextKey) return;
+		const known = JSON.parse(saved.current) as ProjectSettingsDraft;
+		saved.current = nextKey;
+		const failed = failedKey.current;
+		if (failed) failed.draft = JSON.stringify(rebased(JSON.parse(failed.draft) as ProjectSettingsDraft, known, next));
+		if (failed?.draft === nextKey && failed.validity === undefined && !failed.live) {
+			failedKey.current = undefined;
+			setError(undefined);
+		}
+		setDraft((current) => rebased(current, known, next));
+	};
+	useEffect(() => {
+		upstream.current = JSON.parse(upstreamKey) as ProjectSettingsDraft;
+		// A read during a save may be older or newer than what it stores: the next one tells.
+		if (saving.current) readWhileSaving.current = true;
+		else takeUpstream();
+	}, [upstreamKey, readAt]);
 	const [replacementError, setReplacementError] = useState<string>();
 	const [didSave, setDidSave] = useState(false);
 	const [showSaving, setShowSaving] = useState(false);
@@ -212,36 +216,31 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
 	const textFields = useAutosaveFields();
 	const mutation = useMutation({
-		mutationFn: (values: ProjectSettingsDraft) => textFields.context.run(() => save(values, JSON.parse(saved.current) as ProjectSettingsDraft)),
-		onMutate: () => ({ version: orchestratorRefreshVersion.current, reviews: upstreamReviews.current }),
-		onSuccess: (result, values, started) => {
-			const newerRefresh = refreshOrchestratorDefaults && started !== undefined && started.version !== orchestratorRefreshVersion.current;
-			const latest = upstreamOrchestrator.current;
-			const newerReviews = refreshOrchestratorDefaults && started ? changedReviewFields(started.reviews, upstreamReviews.current) : [];
-			const normalized = {
-				...(result.values ?? values),
-				...(newerRefresh ? { orchestratorAgent: latest.agent, orchestratorModel: latest.model } : {}),
-				...pickFields(upstreamReviews.current, newerReviews),
-			};
-			saved.current = JSON.stringify(normalized);
+		mutationFn: (values: ProjectSettingsDraft) => textFields.context.run(() => {
+			const known = JSON.parse(saved.current) as ProjectSettingsDraft;
+			// A read while this waited for a text field's save is newer than what was known.
+			const latest = readWhileSaving.current ? upstream.current : known;
+			return save(rebased(values, known, latest), latest);
+		}),
+		onMutate: () => {
+			saving.current = true;
+			readWhileSaving.current = false;
+		},
+		onSuccess: (result, values) => {
+			const stored = result.values ?? values;
+			saved.current = JSON.stringify(stored);
 			failedKey.current = undefined;
-			setDraft((current) => {
-				if (JSON.stringify(current) === JSON.stringify(values)) return { ...normalized, ...pickFields(current, newerReviews) };
-				if (!newerRefresh && normalized.orchestratorAgent !== values.orchestratorAgent && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
-					return { ...current, orchestratorAgent: normalized.orchestratorAgent, orchestratorModel: normalized.orchestratorModel, orchestratorMode: normalized.orchestratorMode, orchestratorEffort: normalized.orchestratorEffort, orchestratorPermissions: normalized.orchestratorPermissions };
-				}
-				if (newerRefresh && current.orchestratorAgent === values.orchestratorAgent && current.orchestratorModel === values.orchestratorModel) {
-					return { ...current, orchestratorAgent: latest.agent, orchestratorModel: latest.model };
-				}
-				return current;
-			});
+			setDraft((current) => rebased(current, values, stored));
 			setReplacementError(result.replacementError ?? undefined);
 			setDidSave(true);
 		},
 		onError: (cause, values) => {
-			failedKey.current = { draft: JSON.stringify(values) };
+			failedKey.current = { draft: JSON.stringify(values), live: cause instanceof OrchestratorSwitchError };
 			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
+			// An earlier read may predate the save before this one.
+			if (readWhileSaving.current) takeUpstream();
 		},
+		onSettled: () => { saving.current = false; },
 	});
 	const dirty = JSON.stringify(draft) !== saved.current;
 	const savedValues = JSON.parse(saved.current) as ProjectSettingsDraft;
