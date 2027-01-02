@@ -1281,10 +1281,10 @@ describe("AgentModelPicker", () => {
 
 	it("offers Cursor's thinking when a terminal switches to it", async () => {
 		const user = userEvent.setup();
-		const { onPendingChange } = open({ harness: "cursor", model: "claude-opus-4-8-high" }, true);
+		const { onPendingChange } = open({ harness: "cursor", model: "claude-opus-4-8-high", approvalMode: "default" }, true);
 		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
 		await user.click(await screen.findByText("Thinking"));
-		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "cursor", model: "claude-opus-4-8-thinking-high" }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "cursor", model: "claude-opus-4-8-thinking-high", approvalMode: "default" }));
 	});
 
 	it("keeps Home, End and the wrap among the agents, reaching the gear only past the last one", async () => {

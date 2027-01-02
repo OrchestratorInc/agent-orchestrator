@@ -717,6 +717,8 @@
 	"agentSwitch.terminalOneShot": "Em um terminal, {{agent}} responde a uma única tarefa e fecha. Mude para ele no chat para continuar.",
 	"agentSwitch.modeUnsupported": "{{agent}} não pode ser executado neste modo",
 	"agentSwitch.startsInMode": "{{agent}} não pode ser executado em {{mode}}. Ele iniciará em {{target}}.",
+	"agentSwitch.sendUnsupported": "Este servidor do Cloud ainda não permite enviar uma mensagem ao trocar de agente. Mantenha o rascunho ou selecione o agente atual.",
+	"agentSwitch.sharedModelUnavailable": "{{model}} não está disponível para a conta do {{agent}} desta sessão. Peça ao proprietário da sessão para escolher outro modelo.",
 	"agentSwitch.switchFailed": "Falha ao mudar de agente",
 	"agentSwitch.switchAction": "Mudar",
 	"agentSwitch.switchingNow": "Mudando…",

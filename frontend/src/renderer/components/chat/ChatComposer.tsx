@@ -166,6 +166,7 @@ import {
 	readChatSessionDraft,
 	chatDraftCanvasCommentIds,
 	restoreUnsentChatComposerDelivery,
+	needsSwitchSelection,
 	reviveUnsentChatComposerDelivery,
 	subscribeChatDraftRuntime,
 	writeChatAttachments,
@@ -174,6 +175,8 @@ import {
 	writeChatComposerResetContext,
 	type ChatDraftMutationToken,
 	type ChatComposerDelivery,
+	type CloudSwitchReceipt,
+	bindChatSwitchTransition,
 	type ChatDraftScope,
 	type ChatDraftAttachment,
 	type ChatDraftExcerptReference,
@@ -579,6 +582,7 @@ export const ChatComposer = memo(function ChatComposer({
 	quietWork = false,
 	onContinue,
 	canSteer,
+	pendingCloudSwitch,
 	sendPending,
 	steerPending,
 	steerRefusal,
@@ -664,6 +668,7 @@ export const ChatComposer = memo(function ChatComposer({
 		/** The people and teams the message mentions. */
 		mentions?: ComposerMention[],
 		resetContext?: boolean,
+		switchReceipt?: CloudSwitchReceipt,
 	) => void | Promise<unknown>;
 	/** People and teams in the `@` menu; absent, `@` offers files only. */
 	mentions?: ComposerMentionSource;
@@ -795,6 +800,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onContinue?: () => Promise<unknown> | void;
 	/** A turn is actually running, so there is something to steer into. */
 	canSteer?: boolean;
+	pendingCloudSwitch?: ChatComposerDelivery["cloudSwitch"];
 	/** A send mutation is in flight for this session. */
 	sendPending?: boolean;
 	steerPending?: boolean;
@@ -1963,9 +1969,9 @@ export const ChatComposer = memo(function ChatComposer({
 	// A steer carries chat excerpts only where onSteer delivers them, and file
 	// annotations never; a draft with what it cannot carry queues instead.
 	const canSteerDraft =
-		Boolean(canSteer && onSteer) && !resetContext && !savingQueuedEdit && steerableReferences && !draftMentionsBot;
+		Boolean(canSteer && onSteer) && !(pendingCloudSwitch && staged) && !resetContext && !savingQueuedEdit && steerableReferences && !draftMentionsBot;
 	const sendsDirectly = useContext(SendsDirectly);
-	const defaultSteers = (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
+	const defaultSteers = !pendingCloudSwitch && (sendsDirectly || chatFollowUpMode === "steer") && canSteerDraft;
 	// A chat that sends directly has no other way to send: the modifier does not turn a steer into a queue.
 	const steersDraft = canSteerDraft && (!sendsDirectly && enterSends && modifierHeld ? !defaultSteers : defaultSteers);
 	const showsSteer = steersDraft && !durableDelivery && !queuedEditRecovery;
@@ -1977,7 +1983,8 @@ export const ChatComposer = memo(function ChatComposer({
 			? "chat.draft.retryEdit"
 			: showsSteer && !sendsDirectly ? "Steer message" : queuesDraft && !showsSteer ? "Queue message" : "Send message");
 	const canStopTurn = Boolean(
-		willQueue && onInterrupt && !controlsDisabled && !hasDraft && !savingQueuedEdit,
+		willQueue && onInterrupt && !disabled && !savingQueuedEdit &&
+			((optimisticSend && durableDelivery?.cloudSwitch) || (!submitting && !hasDraft)),
 	);
 	// Typing a draft turns the button back into Send, so after a stop the user can
 	// still ask something else instead.
@@ -2299,6 +2306,15 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const [heldSteerChecks, setHeldSteerChecks] = useState(0);
 	const { hasPendingWork, restoreAttachments } = fileAttachments;
+	const restoreEditor = useCallback((composer: ChatSessionDraft["composer"], delivery: ChatComposerDelivery) => {
+		textRef.current = composer.text;
+		hasTextRef.current = textRef.current.trim().length > 0;
+		setHasText(hasTextRef.current);
+		historyBrowse.current = null;
+		editor.current?.setText(textRef.current, undefined, delivery.mentions ?? []);
+		if (draftScopeKey) writeDraftMentions(draftScopeKey, delivery.mentions ?? []);
+		restoreAttachments(composer.attachments.map(({ path, ...attachment }) => ({ ...attachment, stagedPath: path })));
+	}, [draftScopeKey, restoreAttachments]);
 	const takeBackSteer = useCallback((clientMessageId: string, reason: string, unsentReserved = false) => {
 		if (!draftScope) return false;
 		flushPendingDraftPersist();
@@ -2323,15 +2339,9 @@ export const ChatComposer = memo(function ChatComposer({
 			setUnsent(result.draft.unsent);
 			return true;
 		}
-		textRef.current = result.draft.composer.text;
-		hasTextRef.current = textRef.current.trim().length > 0;
-		setHasText(hasTextRef.current);
-		historyBrowse.current = null;
-		editor.current?.setText(textRef.current, undefined, result.delivery.mentions ?? []);
-		if (draftScopeKey) writeDraftMentions(draftScopeKey, result.delivery.mentions ?? []);
-		restoreAttachments(result.draft.composer.attachments.map(({ path, ...attachment }) => ({ ...attachment, stagedPath: path })));
+		restoreEditor(result.draft.composer, result.delivery);
 		return true;
-	}, [draftScope, draftScopeKey, flushPendingDraftPersist, hasPendingWork, holdCanvasComments, restoreAttachments]);
+	}, [draftScope, draftScopeKey, flushPendingDraftPersist, hasPendingWork, holdCanvasComments, restoreEditor]);
 
 	const abandonUncertainSteer = useCallback(() => {
 		if (!draftScope || !durableDelivery || durableDelivery.kind !== "steer") return;
@@ -2495,7 +2505,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 		// The chat already holds this message (or steer): it arrived though its answer was lost.
-		const observed = acceptedClientMessageIds?.has(delivery.clientMessageId);
+		const observed = !needsSwitchSelection(delivery) && acceptedClientMessageIds?.has(delivery.clientMessageId);
 		if (delivery.state !== "accepted" && !observed) return;
 		if (automaticDeliveryRecoveryAttempted.current === delivery.clientMessageId) return;
 		automaticDeliveryRecoveryAttempted.current = delivery.clientMessageId;
@@ -2579,7 +2589,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// The daemon took it; only the local record failed, so it isn't unsent.
 		if (textDraftPersistenceError === "chat.draft.recordMessageFailed") return;
 		// The effect above clears a send the chat already holds.
-		if (acceptedClientMessageIds?.has(durableDelivery.clientMessageId)) return;
+		if (!needsSwitchSelection(durableDelivery) && acceptedClientMessageIds?.has(durableDelivery.clientMessageId)) return;
 		flushPendingDraftPersist();
 		flushPendingDraftsForScope(draftScopeKey);
 		const result = parkChatComposerDelivery(draftScope, durableDelivery.clientMessageId);
@@ -2623,7 +2633,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 	// The chat holds the unsent message after all: its answer was lost, not the message.
 	useEffect(() => {
-		if (!draftScope || !unsent || !acceptedClientMessageIds?.has(unsent.clientMessageId)) return;
+		if (!draftScope || !unsent || needsSwitchSelection(unsent) || !acceptedClientMessageIds?.has(unsent.clientMessageId)) return;
 		const discarded = discardUnsentChatComposerDelivery(draftScope, unsent.clientMessageId);
 		if (discarded.ok) {
 			if (isEmptyStoredDraft(discarded.draft) && !unsavedText.current) clearFailedInactiveDraftWrite(draftScopeKey);
@@ -2631,9 +2641,14 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 	}, [acceptedClientMessageIds, draftScope, draftScopeKey, unsent]);
 
+	const editUnsent = needsSwitchSelection(unsent);
 	const retryUnsent = () => {
 		if (!draftScope || !unsent || durableDelivery) return;
 		flushPendingDraftPersist();
+		if (editUnsent) {
+			flushPendingDraftsForScope(draftScopeKey);
+			if (unsavedText.current || textRef.current || hasPendingWork() || pendingArtifactReads.current.size) return;
+		}
 		const result = reviveUnsentChatComposerDelivery(draftScope, unsent.clientMessageId);
 		if (!result.ok) {
 			setTextDraftPersistenceError("chat.draft.unsentSaveFailed");
@@ -2642,6 +2657,13 @@ export const ChatComposer = memo(function ChatComposer({
 		setSendError(null);
 		setTextDraftPersistenceError(null);
 		setUnsent(undefined);
+		if (!result.draft.composer.delivery) {
+			composerRevision.current = result.draft.composer.revision;
+			setResetContext(Boolean(result.draft.composer.resetContext));
+			restoreEditor(result.draft.composer, unsent);
+			editor.current?.focus();
+			return;
+		}
 		setRetryingUnsent(unsent.clientMessageId);
 		setDurableDelivery(result.draft.composer.delivery);
 	};
@@ -3340,11 +3362,14 @@ export const ChatComposer = memo(function ChatComposer({
 		const textPastes = [...pendingTextPastes.current];
 		const desktopAnnotations = [...pendingDesktopAnnotations.current];
 		const showPreparedSend = (files: PreparedSend["files"]) => {
-			if (preparedSend.current || !onPrepareSend || !draftScope || recoveringDelivery || savingQueuedEdit || contextReferences.length > 0) return;
+			if (preparedSend.current || !onPrepareSend || !draftScope || recoveringDelivery || savingQueuedEdit || (contextReferences.length > 0 && !pendingCloudSwitch)) return;
 			const id = crypto.randomUUID();
 			// The box empties in the commit that draws the message, never a frame before it.
 			notifyManager.batch(() => {
-				const drop = onPrepareSend(id, { text: body, files, mentions: sendMentions, steer: Boolean(forceSteer) });
+				const drop = onPrepareSend(id, {
+					text: body, files, mentions: sendMentions, steer: Boolean(forceSteer),
+					excerpts: chatReferences, fileReferences,
+				});
 				if (!drop) return;
 				preparedSend.current = { id, drop };
 				notifyManager.schedule(() => {
@@ -3619,6 +3644,7 @@ export const ChatComposer = memo(function ChatComposer({
 			}
 		}
 		const prepared = prepareChatComposerDelivery(draftScope, {
+			cloudSwitch: !shouldSteer && !/^\/btw(?:\s|$)/i.test(body) ? pendingCloudSwitch : undefined,
 			resetContext: sendResetContext,
 			kind: recoveringDelivery?.kind ?? (shouldSteer ? "steer" : "send"),
 			optimistic: !shouldSteer || Boolean(steerOutcomes),
@@ -3653,7 +3679,12 @@ export const ChatComposer = memo(function ChatComposer({
 		preparedSend.current = undefined;
 		setPreparingSend(false);
 		setResetContext(Boolean(prepared.draft.composer.resetContext));
-		const send: typeof onSend = delivery.resetContext
+		const send: typeof onSend = delivery.cloudSwitch
+			? (...args) => onSend(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], delivery.resetContext, {
+				target: delivery.cloudSwitch!, recovered: prepared.recovered,
+				bind: (id) => bindChatSwitchTransition(draftScope, delivery.clientMessageId, id),
+			})
+			: delivery.resetContext
 			? (...args) => onSend(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], true)
 			: onSend;
 		// The saved delivery carries its comments' text and ids: a retry, even
@@ -3768,10 +3799,10 @@ export const ChatComposer = memo(function ChatComposer({
 		} catch (error) {
 			flushPendingDraftPersist();
 			flushPendingDraftsForScope(draftScopeKey);
-			// Refusal of a retry says nothing about a previous attempt whose response
-			// was lost. Only an initial, definitively unaccepted send can be edited.
-			const refused = delivery.kind === "send" && !prepared.recovered &&
-				DEFINITIVE_SEND_REJECTIONS.has(apiErrorCode(error) ?? "");
+			const code = apiErrorCode(error);
+			const switchFailed = Boolean(delivery.cloudSwitch && (code === "AGENT_SWITCH_CHANGED" ||
+				(!delivery.cloudSwitch.transitionId && code === AGENT_SWITCH_FAILED)));
+			const refused = delivery.kind === "send" && (switchFailed || (!prepared.recovered && DEFINITIVE_SEND_REJECTIONS.has(code ?? "")));
 			// An unanswered send moves to the unsent strip instead of back into the box,
 			// by the same rule the park uses; anything it would refuse (excerpts, file
 			// references, a taken slot) keeps the restore and notice below.
@@ -3789,7 +3820,7 @@ export const ChatComposer = memo(function ChatComposer({
 				settleCanvasComments(false);
 				const cleared = unsavedText.current
 					? { ok: false, draft: readChatSessionDraft(draftScope) }
-					: clearRejectedChatComposerDelivery(draftScope, delivery.clientMessageId, delivery.revision);
+					: clearRejectedChatComposerDelivery(draftScope, delivery.clientMessageId, delivery.revision, undefined, switchFailed);
 				setResetContext(Boolean(cleared.draft.composer.resetContext));
 				setDurableDelivery(cleared.draft.composer.delivery);
 				if (cleared.ok && !cleared.draft.composer.delivery) {
@@ -3804,7 +3835,6 @@ export const ChatComposer = memo(function ChatComposer({
 				setDeliveryRecoveryNotice(null);
 				setTextDraftPersistenceError(cleared.ok ? null : "chat.draft.saveFailed");
 				// A failed agent switch is reported in its own strip above the box.
-				const code = apiErrorCode(error);
 				setSendError(code === AGENT_SWITCH_FAILED ? null : {
 					message: code === "CHAT_OPEN_ELSEWHERE" ? "chat.draft.openElsewhere" : apiErrorMessage(error),
 					code: sendRejectionCode(code),
@@ -4324,11 +4354,17 @@ export const ChatComposer = memo(function ChatComposer({
 	const stripDelivery = unsent ?? retryingDelivery;
 	const unsentStrip = stripDelivery?.draft ? (
 		<UnsentMessageStrip
-			text={stripDelivery.draft.text}
+			text={[
+				stripDelivery.draft.text,
+				...stripDelivery.excerpts?.map((ref) => [ref.text, ref.comment].filter(Boolean).join(" — ")) ?? [],
+				...stripDelivery.fileReferences?.map((ref) => `${ref.path}:${ref.line}`) ?? [],
+			].filter(Boolean).join("\n")}
 			attachmentCount={stripDelivery.draft.attachments.length}
 			emptyText={unsentContextLabel?.(stripDelivery.clientMessageId)}
 			sending={!unsent}
-			retryDisabled={Boolean(busy || disabled || typingLocked || sendBlockedReason || durableDelivery || submitting || composerMutation.pending)}
+			editOnly={editUnsent}
+			retryDisabled={Boolean(disabled || typingLocked || durableDelivery || submitting || composerMutation.pending ||
+				(editUnsent ? hasDraft || resetContext || savingQueuedEdit || editorDisabled : busy || sendBlockedReason))}
 			onRetry={retryUnsent}
 			onDiscard={discardUnsent}
 		/>

@@ -359,7 +359,7 @@ function projectSetupActivity(event: CloudClientEvent): ConversationActivity {
 		createdAt: event.createdAt,
 	};
 }
-function agentSwitchedActivity(event: CloudClientEvent): ConversationActivity | undefined {
+export function agentSwitchedActivity(event: CloudClientEvent): ConversationActivity | undefined {
 	const payload = eventPayload(event) as Record<string, unknown>;
 	const text = (key: string) => {
 		const value = payload[key];
@@ -370,7 +370,7 @@ function agentSwitchedActivity(event: CloudClientEvent): ConversationActivity | 
 	if (!sourceHarness || !targetHarness) return undefined;
 	return {
 		kind: "activity",
-		id: `cloud-agent-switched-${event.sequence}`,
+		id: `cloud-agent-switched-${text("transitionId") ?? event.sequence}`,
 		sequence: event.sequence,
 		revision: 1,
 		activityKind: "system",
@@ -1313,6 +1313,12 @@ export function cloudConversationSnapshot(
 		if (event.type === "chat.agent_switched") {
 			const activity = agentSwitchedActivity(event);
 			if (!activity) continue;
+			const reverted = items.findIndex((item) => item.id === activity.id && item.kind === "activity" &&
+				item.detail?.sourceHarness === activity.detail?.targetHarness && item.detail?.targetHarness === activity.detail?.sourceHarness);
+			if (reverted >= 0) {
+				items.splice(reverted, 1);
+				continue;
+			}
 			// A message sent while the switch ran was held for the new agent, which
 			// answers it: the line goes above it, where a local switch (done before
 			// the message is sent) draws it.

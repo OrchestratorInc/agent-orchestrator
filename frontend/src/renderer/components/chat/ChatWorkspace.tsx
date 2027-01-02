@@ -120,6 +120,7 @@ import {
 	type ChatDraftQueuedEdit,
 	type ChatDraftAttachment,
 	type ChatDraftExcerptReference,
+	type CloudSwitchReceipt,
 	type ChatDraftRetainedAttachment,
 	type DraftClearResult,
 	type ChatDraftInlineEdit,
@@ -284,7 +285,7 @@ import { ChatLinkProvider, ChatSubagentLinks, ComposerLinkProvider } from "./Cha
 import { admitArrivals, ChatEntrance, createChatEntranceGate, isChatQuiet } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
 import { ChatImageSourceProvider } from "./chat-image-source";
-import type { AgentSwitchProps } from "./AgentSwitchPicker";
+import { switchEffort, type AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
 import { ChatTokenSkills } from "./sentComposerTokens";
 import { ComposerChipSourcesContext, type ComposerChipSources } from "./ComposerChip";
@@ -657,6 +658,7 @@ export interface ChatWorkspaceProps {
 		/** The people and teams the message mentions. */
 		mentions?: ComposerMention[],
 		resetContext?: boolean,
+		switchReceipt?: CloudSwitchReceipt,
 	) => void | Promise<unknown>;
 	/** People and teams in the composer's @ menu (a shared Cloud session). */
 	composerMentions?: ComposerMentionSource;
@@ -744,6 +746,7 @@ export interface ChatWorkspaceProps {
 	/** Overrides the ordinary empty-chat hint, without changing artifact or orchestrator guidance. */
 	emptyComposerPlaceholder?: string;
 	sendBlockedReason?: string;
+	nextMessageBlockedReason?: string;
 	/** The snapshot is a saved copy, so its controller state says nothing about the agent now. */
 	savedCopy?: boolean;
 	/** The host missed its checks and this chat's last read failed: say it is reconnecting, not that the read broke. */
@@ -1211,7 +1214,8 @@ function ChatWorkspaceContent({
 	onComposerPaste,
 	onComposerCleared,
 	emptyComposerPlaceholder,
-	sendBlockedReason,
+	sendBlockedReason: blockedReason,
+	nextMessageBlockedReason,
 	savedCopy = false,
 	hostAway = false,
 	importBlock,
@@ -1993,6 +1997,7 @@ function ChatWorkspaceContent({
 			mentions?: ComposerMention[],
 			resetContext?: boolean,
 			plain?: boolean,
+			switchReceipt?: CloudSwitchReceipt,
 		) => {
 			if (capturedQueueEdit) {
 				if (!onEditQueuedTurn) {
@@ -2053,12 +2058,22 @@ function ChatWorkspaceContent({
 			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
 			const prefix = carried ? carried.text.slice(0, carried.text.length - text.length) : "";
 			let sent: unknown;
-			const openQuestion = openQuestionRequestId();
+			const openQuestion = switchReceipt?.recovered ? undefined : openQuestionRequestId();
+			const receipt = switchReceipt && openQuestion ? {
+				...switchReceipt,
+				bind: (transitionId: string) => {
+					if (!switchReceipt.bind(transitionId)) return false;
+					void cancelOpenQuestion(openQuestion);
+					return true;
+				},
+			} : switchReceipt;
 			const answeredTurnId = offeredTurnId();
 			if (answeredTurnId) setRepliedTo({ turnId: answeredTurnId, sent: false });
 			try {
 				// A refused send throws past the count.
-				sent = resetContext
+				sent = receipt
+					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, resetContext, receipt)
+					: resetContext
 					? await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions, true)
 					: await onSend?.(carried ? carried.text : text, attachments, clientMessageId, excerpts, fileReferences, carried && displayText !== undefined ? prefix + displayText : displayText, mentions);
 			} catch (error) {
@@ -2073,7 +2088,7 @@ function ChatWorkspaceContent({
 			// A /btw question goes to a side chat; the bot's question stays open for it.
 			if (sent !== SENT_OUTSIDE_TRANSCRIPT) {
 				if (!sentMessageIds && !sourceEchos) setComposerSends((count) => count + 1);
-				await cancelOpenQuestion(openQuestion);
+				if (!switchReceipt) await cancelOpenQuestion(openQuestion);
 			}
 			return sent;
 		},
@@ -2091,7 +2106,8 @@ function ChatWorkspaceContent({
 			displayText?: string,
 			mentions?: ComposerMention[],
 			resetContext?: boolean,
-		) => sendWithRoute(queueEdit, text, attachments, clientMessageId, retainedContent, excerpts, fileReferences, displayText, mentions, resetContext),
+			switchReceipt?: CloudSwitchReceipt,
+		) => sendWithRoute(queueEdit, text, attachments, clientMessageId, retainedContent, excerpts, fileReferences, displayText, mentions, resetContext, false, switchReceipt),
 		[queueEdit, sendWithRoute],
 	);
 	const stableInterrupt = useStableCallback(onInterrupt);
@@ -2156,6 +2172,11 @@ function ChatWorkspaceContent({
 	const steerEchoTarget = useStableCallback(() =>
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
+	const pendingPick = agentSwitch?.cloudOrgId ? agentSwitch.pending : undefined;
+	const pendingCloudSwitch = useMemo(() => pendingPick && ({
+		harness: pendingPick.harness, model: pendingPick.model, effort: switchEffort(pendingPick),
+		mode: session?.cloud?.permissionMode, approvalMode: pendingPick.approvalMode ?? agentSwitch?.inheritedApprovalMode,
+	}), [pendingPick, agentSwitch?.inheritedApprovalMode, session?.cloud?.permissionMode]);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
 	const steer = useCallback(
 		async (
@@ -2215,7 +2236,7 @@ function ChatWorkspaceContent({
 					// as one, instead of leaving it in the composer with a note.
 					// A retry sends again with the same id, which the daemon takes once.
 					// A steered /btw went to the agent as text: sent now it would open a side chat instead.
-					if ((outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried?.ids.length && !/^\/btw(?:\s|$)/i.test(text)) {
+					if (!pendingCloudSwitch && (outcome.code === "CHAT_NO_ACTIVE_TURN" || outcome.code === "TURN_FINISHED") && !attachments?.length && !carried?.ids.length && !/^\/btw(?:\s|$)/i.test(text)) {
 						setSteerRefusalSent(true);
 						// Saved as a send first, so a Retry resends the message rather than steering a later turn.
 						if (draftPersistenceAvailable) markChatComposerDeliveryAsSend(draftScope, id);
@@ -2246,7 +2267,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerInQueue, steerSessionId],
+		[cancelOpenQuestion, carryComments, draftPersistenceAvailable, draftScope, latestSequence, openQuestionRequestId, pendingCloudSwitch, promoteQueuedTurn, sendWithRoute, settleCarried, stableSteer, steerEchoTarget, steerInQueue, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -2998,6 +3019,7 @@ function ChatWorkspaceContent({
 	// A bot's chat stays open while its agent is stopped: a send resumes it (sendCommand).
 	const stoppedLocksComposer = snapshot.controller.state === "stopped" && !suppressStopped && !accountMoveQueues &&
 		!terminated && !startupReconnecting && (session?.provisionState === "failed" || (!resumingAgent && !bot));
+	const sendBlockedReason = blockedReason ?? (queueEdit ? undefined : nextMessageBlockedReason);
 	const agentLocksComposer = orchestratorBlocksComposer || stoppedLocksComposer;
 	const resumingLabel = sessionRole === "orchestrator" ? "Starting the orchestrator" : "Resuming agent";
 	const sendHeldReason = sendBlockedReason ?? (agentResuming && agentLocksComposer ? resumingLabel : undefined);
@@ -3745,6 +3767,7 @@ function ChatWorkspaceContent({
 										// has not reached the provider, so there is nothing to steer.
 										onSteer={newWorkDisabled ? undefined : steer}
 										steerTakesExcerpts={Boolean(snapshot.supportsSteerExcerpts)}
+										pendingCloudSwitch={pendingCloudSwitch}
 										canSteer={Boolean(onSteer) && !(quietWork && !session?.cloud) && turn?.state === "running" && !stoppingTurn}
 										sendPending={sendPending || agentResuming}
 										steerPending={steerPending}

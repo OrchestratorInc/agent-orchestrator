@@ -657,7 +657,7 @@ test.describe("Add to chat from highlighted code", () => {
 	});
 
 	test("shift+click extends the highlight across lines", { tag: "@P0" }, async ({ page }) => {
-		const { sentToChat } = await openChatSession(page);
+		const { composer, sentToChat } = await openChatSession(page);
 		await selectText(page, row(page, REVIEW, 2), row(page, REVIEW, 4));
 		await expect(askButton(page)).toBeVisible();
 		const box = (await row(page, REVIEW, 6).boundingBox())!;
@@ -675,6 +675,7 @@ test.describe("Add to chat from highlighted code", () => {
 		await expect(askButton(page)).not.toHaveCSS("pointer-events", "none");
 		await page.keyboard.press("ControlOrMeta+L");
 		await expect(page.getByRole("button", { name: "1 annotation" })).toBeVisible();
+		await expect(composer).toBeFocused();
 		await page.keyboard.type("why these lines?");
 		await page.keyboard.press("Enter");
 		await expect.poll(() => sentToChat.length).toBe(1);

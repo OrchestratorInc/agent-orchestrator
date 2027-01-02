@@ -37,19 +37,22 @@ export function TerminalAgentPickerRow({
 	const cloud = session.cloud;
 	const cloudSwitch = useCloudAgentSwitch(cloud ? session : undefined);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const [confirming, setConfirming] = useState(false);
 	const agentSwitch = cloud
-		? { projectId: session.workspaceId, cloudOrgId: cloud.orgId, pending, onPendingChange: setPending, agents: cloudSwitch.agents, harnessView: "cloud" as const }
+		? { projectId: session.workspaceId, cloudOrgId: cloud.orgId, disabled: confirming || cloudSwitch.switching, pending, onPendingChange: setPending, agents: cloudSwitch.agents, harnessView: "cloud" as const }
 		: { projectId: session.workspaceId, hostId, pending, onPendingChange: setPending };
-	const switchPending = cloud ? cloudSwitch.switching : providerSwitch.isPending;
+	const switchPending = cloud ? confirming || cloudSwitch.switching : providerSwitch.isPending;
 	const switchNow = () => {
-		if (!pending) return;
+		if (!pending || switchPending) return;
+		if (cloud) setConfirming(true);
 		const { harness: targetHarness, model, fastMode, ultracode, autoCompactWindow } = pending;
 		const switched = cloud
-			? cloudSwitch.start(pending)
+			? cloudSwitch.start(pending).then((response) => cloudSwitch.finished(targetHarness, response?.transition?.id))
 			: providerSwitch.mutateAsync({ targetHarness, model, effort: switchEffort(pending), fastMode, ultracode, autoCompactWindow });
 		void switched
 			.then(() => { setPending(undefined); closeMenu(); })
-			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), "error"));
+			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), "error"))
+			.finally(() => { if (cloud) setConfirming(false); });
 	};
 	const target = pending ? [agentLabel(pending.harness), pending.modelLabel].filter(Boolean).join(" · ") : "";
 	// One bordered bar under the picked agent's settings: what it switches to, Switch, cancel.
@@ -62,7 +65,7 @@ export function TerminalAgentPickerRow({
 				<Button
 					loading={switchPending} loadingLabel={t("agentSwitch.switchingNow")}
 					type="button"
-					disabled={blocked}
+					disabled={blocked || Boolean(cloud && (!cloudSwitch.available || !cloudSwitch.agents.some((agent) => agent.id === pending.harness)))}
 					title={blocked ? t("agentSwitch.busy") : t("agentSwitch.switchTerminalTo", { target })}
 					onClick={switchNow}
 					className="disabled:pointer-events-auto"

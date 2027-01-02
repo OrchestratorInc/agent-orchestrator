@@ -52,6 +52,7 @@ export const QUEUED_STEER_FEATURE = "queued-steer";
 export const QUEUED_STEER_ATTACHMENTS_FEATURE = "queued-steer-attachments";
 /** Offering feature the control plane sends when a message can continue the turn a Stop interrupted (continuation). */
 export const TURN_CONTINUE_FEATURE = "turn-continue";
+export const AGENT_SWITCH_MESSAGES_FEATURE = "agent-switch-messages";
 export const TURN_RETRY_FEATURE = "turn-retry";
 export const MESSAGE_RERUN_FEATURE = "message-rerun";
 export const CHAT_COMPACT_FEATURE = "chat-compact";

@@ -739,6 +739,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}} answers one task and exits in a terminal. Switch to it in Chat to keep working with it.",
 	"agentSwitch.modeUnsupported": "{{agent}} can't run in this mode",
 	"agentSwitch.startsInMode": "{{agent}} can't run in {{mode}}. It will start in {{target}}.",
+	"agentSwitch.sendUnsupported": "This Cloud server can't send a message with an agent switch yet. Keep your draft or select the current agent.",
+	"agentSwitch.sharedModelUnavailable": "{{model}} isn't available to this session's {{agent}} account. Ask the session owner to pick another model.",
 	"agentSwitch.switchFailed": "Agent switch failed",
 	"agentSwitch.switchAction": "Switch",
 	"agentSwitch.switchingNow": "Switching…",

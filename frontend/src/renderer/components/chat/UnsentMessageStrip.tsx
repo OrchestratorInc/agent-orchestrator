@@ -18,6 +18,7 @@ export function UnsentMessageStrip(props:
 		emptyText?: string;
 		/** The retry is in flight. */
 		sending: boolean;
+		editOnly?: boolean;
 		retryDisabled: boolean;
 		onRetry: () => void;
 		onDiscard: () => void;
@@ -39,7 +40,7 @@ export function UnsentMessageStrip(props:
 		);
 	}
 
-	const { text, attachmentCount, emptyText, sending, retryDisabled, onRetry, onDiscard } = props;
+	const { text, attachmentCount, emptyText, sending, editOnly, retryDisabled, onRetry, onDiscard } = props;
 	const hasText = Boolean(text.trim());
 	const preview = text.replace(/\s+/g, " ").trim() || emptyText || t("chat.unsent.attachmentsOnly");
 	return (
@@ -54,7 +55,7 @@ export function UnsentMessageStrip(props:
 					{t(sending ? "chat.unsent.sending" : "chat.unsent.label")}
 				</span>
 				<p className={cn("min-w-0 flex-1 truncate text-xs leading-relaxed", sending ? "text-muted-foreground" : "text-foreground")} title={expanded ? undefined : text}>
-					{expanded ? t("chat.unsent.retryHint") : preview}
+					{expanded && !editOnly ? t("chat.unsent.retryHint") : preview}
 				</p>
 				{sending ? null : (
 					<div className="flex shrink-0 items-center gap-0.5 whitespace-nowrap">
@@ -69,9 +70,9 @@ export function UnsentMessageStrip(props:
 						>
 							<ChevronDown aria-hidden="true" className={cn("size-icon-sm shrink-0 transition-transform duration-normal motion-reduce:transition-none", expanded && "rotate-180")} />
 						</Button>
-						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} title={t("chat.unsent.retryHint")} className="gap-1.5">
-							<RotateCw aria-hidden="true" className="size-icon-sm shrink-0" />
-							{t("chat.unsent.retry")}
+						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} title={editOnly ? undefined : t("chat.unsent.retryHint")} className="gap-1.5">
+							{!editOnly && <RotateCw aria-hidden="true" className="size-icon-sm shrink-0" />}
+							{t(editOnly ? "chat.edit.label" : "chat.unsent.retry")}
 						</Button>
 						<Button
 							type="button"

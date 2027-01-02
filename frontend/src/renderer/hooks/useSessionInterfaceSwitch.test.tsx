@@ -337,7 +337,10 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 			.result.current.switchControl as SwitchControl;
 
 		mocks.status = draining(true);
-		expect(control()?.props.children.props.onCancel).toBeTypeOf("function");
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", { ...cloudSession, mode: "chat", status: "working" }, { orgId: "org-1" }));
+		expect(result.current.controllerTransitioning).toBe(false);
+		expect(result.current.newWorkDisabled).toBe(false);
+		expect((result.current.switchControl as SwitchControl)?.props.children.props.onCancel).toBeTypeOf("function");
 		mocks.meUserId = "user-2";
 		const member = control()?.props.children.props;
 		expect(member?.transition).toBeDefined();

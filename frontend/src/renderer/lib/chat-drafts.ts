@@ -1,6 +1,6 @@
 import { isExcerptSnapshot, isFlowchartOnlySnapshot, type ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
-import type { ConversationContentSummary } from "../types/conversation";
+import type { ApprovalMode, ConversationContentSummary } from "../types/conversation";
 import type { ComposerMention } from "./cloud-mentions";
 import { isCloudAttachmentReference } from "./cloud-attachment-reference";
 
@@ -96,7 +96,23 @@ export interface ChatDraftRetainedAttachment {
 
 export type ChatDraftDeliveryState = "dispatching" | "accepted";
 
+export interface CloudSwitchTarget {
+	harness: string;
+	approvalMode?: ApprovalMode;
+	model?: string;
+	effort?: string;
+	mode?: "read-only" | "standard" | "trusted";
+	transitionId?: string;
+}
+
+export interface CloudSwitchReceipt {
+	target: CloudSwitchTarget;
+	recovered: boolean;
+	bind: (transitionId: string) => boolean;
+}
+
 export interface ChatComposerDelivery {
+	cloudSwitch?: CloudSwitchTarget;
 	resetContext?: boolean;
 	/** Absent on legacy frozen receipts, which must keep their original prompt. */
 	fileReferenceFormat?: "quoted-v1";
@@ -219,6 +235,7 @@ export type DraftDeliveryResult<Mutation> =
 	| { ok: false; recovered: boolean; draft: ChatSessionDraft; mutation?: Mutation };
 
 export interface PrepareChatComposerDeliveryInput {
+	cloudSwitch?: CloudSwitchTarget;
 	resetContext?: boolean;
 	nativeImages?: boolean;
 	optimistic?: boolean;
@@ -853,6 +870,13 @@ function isDeliveryState(value: unknown): value is ChatDraftDeliveryState {
 function isComposerDelivery(value: unknown): value is ChatComposerDelivery {
 	if (!value || typeof value !== "object") return false;
 	const delivery = value as Partial<ChatComposerDelivery>;
+	const target = delivery.cloudSwitch;
+	if (target !== undefined && (!target || typeof target.harness !== "string" || !target.harness ||
+		(target.model !== undefined && typeof target.model !== "string") ||
+		(target.effort !== undefined && typeof target.effort !== "string") ||
+		(target.approvalMode !== undefined && !["default", "accept-edits", "auto", "bypass-permissions"].includes(target.approvalMode)) ||
+		(target.mode !== undefined && !["read-only", "standard", "trusted"].includes(target.mode)) ||
+		(target.transitionId !== undefined && typeof target.transitionId !== "string"))) return false;
 	return (
 		(delivery.resetContext === undefined || typeof delivery.resetContext === "boolean") &&
 		(delivery.kind === "send" || delivery.kind === "steer") &&
@@ -1244,9 +1268,9 @@ export function prepareChatComposerDelivery(
 	const revision = exact
 		? loaded.draft.composer.revision
 		: loaded.draft.composer.revision + 1;
-	// shortcut: excerpt sends stay locked, enable optimism when refused references can be edited separately.
-	const optimistic = input.optimistic && excerpts.length === 0 && fileReferences.length === 0;
+	const optimistic = input.optimistic && (Boolean(input.cloudSwitch) || (excerpts.length === 0 && fileReferences.length === 0));
 	const mutation: ChatComposerDelivery = {
+		...(input.cloudSwitch ? { cloudSwitch: input.cloudSwitch } : {}),
 		...(input.resetContext ? { resetContext: true } : {}),
 		fileReferenceFormat: "quoted-v1",
 		...(input.nativeImages === undefined ? {} : { nativeImages: input.nativeImages }),
@@ -1268,8 +1292,8 @@ export function prepareChatComposerDelivery(
 			revision: optimistic ? revision + 1 : revision,
 			text: optimistic ? "" : input.composerText,
 			attachments: optimistic ? [] : input.attachments,
-			excerpts,
-			fileReferences,
+			excerpts: optimistic ? [] : excerpts,
+			fileReferences: optimistic ? [] : fileReferences,
 			delivery: mutation,
 		},
 	};
@@ -1277,6 +1301,16 @@ export function prepareChatComposerDelivery(
 	return result.ok
 		? { ok: true, recovered: false, draft: result.draft, mutation }
 		: { ok: false, recovered: false, draft: loaded.draft };
+}
+
+export function bindChatSwitchTransition(scope: ChatDraftScope, clientMessageId: string, transitionId: string): boolean {
+	const storage = rendererStorage();
+	const loaded = loadChatSessionDraft(scope, storage);
+	const delivery = loaded.draft.composer.delivery;
+	if (!loaded.ok || delivery?.clientMessageId !== clientMessageId || delivery.state !== "dispatching" ||
+		!delivery.cloudSwitch || delivery.cloudSwitch.transitionId) return false;
+	delivery.cloudSwitch.transitionId = transitionId;
+	return persistDraftProven(loaded.draft, storage).ok;
 }
 
 /** Persist the daemon's acceptance before attempting to remove the draft. */
@@ -1324,6 +1358,18 @@ export function markChatComposerDeliveryAsSend(
 	return result.ok ? result : { ok: false, draft: loaded.draft };
 }
 
+function restoredComposer(composer: ChatSessionDraft["composer"], delivery: ChatComposerDelivery): ChatSessionDraft["composer"] | undefined {
+	if (delivery.draft && (composer.text || composer.attachments.length || composer.resetContext || composer.excerpts?.length || composer.fileReferences?.length)) return;
+	return {
+		...(delivery.resetContext ? { resetContext: true } : {}),
+		revision: composer.revision + (delivery.draft ? 1 : 0),
+		text: delivery.draft?.text ?? composer.text,
+		attachments: delivery.draft?.attachments ?? composer.attachments,
+		excerpts: delivery.draft ? delivery.excerpts : composer.excerpts,
+		fileReferences: delivery.draft ? delivery.fileReferences : composer.fileReferences,
+	};
+}
+
 /**
  * Restore a definitively refused draft, or keep its delivery beside newer input
  * for retry. Legacy sends and steers only lose their delivery journal.
@@ -1333,6 +1379,7 @@ export function clearRejectedChatComposerDelivery(
 	clientMessageId: string,
 	revision: number,
 	storage: DraftStorage | undefined = rendererStorage(),
+	switchFailed = false,
 ): DraftWriteResult {
 	const loaded = loadChatSessionDraft(scope, storage);
 	const delivery = loaded.draft.composer.delivery;
@@ -1345,20 +1392,13 @@ export function clearRejectedChatComposerDelivery(
 	) {
 		return { ok: false, draft: loaded.draft };
 	}
-	if (delivery.draft && (loaded.draft.composer.text !== "" || loaded.draft.composer.attachments.length > 0 || loaded.draft.composer.resetContext)) {
-		return { ok: true, draft: loaded.draft };
+	const composer = restoredComposer(loaded.draft.composer, delivery);
+	if (!composer) {
+		if (!switchFailed || !delivery.cloudSwitch?.transitionId) return { ok: true, draft: loaded.draft };
+		delete delivery.cloudSwitch.transitionId;
+		return persistDraftProven(loaded.draft, storage);
 	}
-	const next: ChatSessionDraft = {
-		...loaded.draft,
-		composer: {
-			...(delivery.resetContext ? { resetContext: true } : {}),
-			revision: loaded.draft.composer.revision + (delivery.draft ? 1 : 0),
-			text: delivery.draft?.text ?? loaded.draft.composer.text,
-			attachments: delivery.draft?.attachments ?? loaded.draft.composer.attachments,
-			excerpts: loaded.draft.composer.excerpts,
-			fileReferences: loaded.draft.composer.fileReferences,
-		},
-	};
+	const next = { ...loaded.draft, composer };
 	const result = persistDraftProven(next, storage);
 	return result.ok ? result : { ok: false, draft: loaded.draft };
 }
@@ -1482,11 +1522,10 @@ export function chatDraftCanvasCommentIds(scope: ChatDraftScopeInput, storage: D
 
 /**
  * Whether an unanswered delivery can wait in the unsent slot.
- * ponytail: excerpt and file-reference sends keep the locked retry, as they do for optimistic sends; park them once the strip can show those chips.
  */
 export function isParkableChatComposerDelivery(delivery: ChatComposerDelivery | undefined): delivery is ChatComposerDelivery {
 	return delivery?.kind === "send" && delivery.state === "dispatching" &&
-		!delivery.excerpts?.length && !delivery.fileReferences?.length;
+		(Boolean(delivery.cloudSwitch && delivery.draft) || (!delivery.excerpts?.length && !delivery.fileReferences?.length));
 }
 
 /**
@@ -1530,7 +1569,9 @@ export function parkChatComposerDelivery(
 	return result.ok ? result : { ok: false, draft: loaded.draft };
 }
 
-/** Put the unsent message back in the composer's delivery slot for a retry with the same id. */
+export function needsSwitchSelection(delivery: ChatComposerDelivery | undefined): boolean {
+	return Boolean(delivery?.cloudSwitch && !delivery.cloudSwitch.transitionId);
+}
 export function reviveUnsentChatComposerDelivery(
 	scope: ChatDraftScopeInput,
 	clientMessageId: string,
@@ -1547,7 +1588,11 @@ export function reviveUnsentChatComposerDelivery(
 	) {
 		return { ok: false, draft: loaded.draft };
 	}
-	const next: ChatSessionDraft = { ...loaded.draft, composer: { ...loaded.draft.composer, delivery: unsent } };
+	const composer = needsSwitchSelection(unsent)
+		? restoredComposer(loaded.draft.composer, unsent)
+		: { ...loaded.draft.composer, delivery: unsent };
+	if (!composer) return { ok: false, draft: loaded.draft };
+	const next = { ...loaded.draft, composer };
 	delete next.unsent;
 	const result = persistDraftProven(next, storage);
 	return result.ok ? result : { ok: false, draft: loaded.draft };
@@ -1948,17 +1993,22 @@ export function clearAcceptedChatComposer(
 		if (current.composer.delivery?.revision !== acceptedRevision) {
 			return { ok: true, cleared: false, draft: current };
 		}
+		const { delivery } = current.composer;
 		const next: ChatSessionDraft = {
 			...current,
 			composer: {
 				...(current.composer.resetContext ? { resetContext: true } : {}),
 				revision: current.composer.revision,
 				text: current.composer.text,
-				attachments: current.composer.delivery.draft
+				attachments: delivery.draft
 					? current.composer.attachments
 					: current.composer.attachments.filter((attachment) => !acceptedAttachmentIds.includes(attachment.id)),
-				excerpts: current.composer.excerpts?.filter(ref => !current.composer.delivery?.excerpts?.some(sent => sent.id === ref.id && sent.comment === ref.comment)),
-				fileReferences: current.composer.fileReferences?.filter(ref => !current.composer.delivery?.fileReferences?.some(sent => sent.id === ref.id)),
+				excerpts: delivery.draft
+					? current.composer.excerpts
+					: current.composer.excerpts?.filter(ref => !delivery.excerpts?.some(sent => sent.id === ref.id && sent.comment === ref.comment)),
+				fileReferences: delivery.draft
+					? current.composer.fileReferences
+					: current.composer.fileReferences?.filter(ref => !delivery.fileReferences?.some(sent => sent.id === ref.id)),
 			},
 		};
 		const result = persistDraftProven(next, storage);

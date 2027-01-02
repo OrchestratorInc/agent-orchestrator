@@ -7,6 +7,7 @@ import { agentSwitchTarget, useCloudAgentSwitch } from "./useCloudAgentSwitch";
 const mocks = vi.hoisted(() => ({
 	agentSwitchHarnesses: [] as string[],
 	chatHarnesses: ["claude-code", "codex", "cursor"] as string[],
+	allValid: false,
 	agyValidation: undefined as string | undefined,
 	start: vi.fn(),
 	transition: undefined as unknown,
@@ -26,7 +27,7 @@ vi.mock("./useCloudOffering", () => ({
 	useCloudOffering: () => ({ agentSwitchHarnesses: mocks.agentSwitchHarnesses, chatHarnesses: mocks.chatHarnesses }),
 }));
 vi.mock("./useProviderConnections", () => ({
-	useProviderConnections: () => ({ data: [
+	useProviderConnections: () => ({ data: mocks.allValid ? mocks.agentSwitchHarnesses.map((provider) => ({ provider, label: "default", validationState: "valid" })) : [
 		{ provider: "claude-code", label: "default", validationState: "valid" },
 		{ provider: "opencode", label: "default", validationState: "valid" },
 		{ provider: "cursor", label: "default", validationState: "invalid" },
@@ -47,6 +48,7 @@ describe("useCloudAgentSwitch", () => {
 	beforeEach(() => {
 		mocks.agentSwitchHarnesses = ["claude-code", "codex", "cursor", "opencode"];
 		mocks.chatHarnesses = ["claude-code", "codex", "cursor"];
+		mocks.allValid = false;
 		mocks.agyValidation = undefined;
 		mocks.start.mockReset().mockResolvedValue({});
 		mocks.transition = undefined;
@@ -54,6 +56,19 @@ describe("useCloudAgentSwitch", () => {
 		mocks.latest = { activityState: "idle", status: "idle" };
 		mocks.meUserId = "user-1";
 	});
+
+	const terminalAgents = ["claude-code", "codex", "cursor", "agy", "opencode", "grok"] as const;
+	it.each(terminalAgents.flatMap((source) => terminalAgents.filter((target) => source !== target).map((target) => ({ source, target }))))(
+		"switches idle terminals from $source to $target with only the requested options", async ({ source, target }) => {
+			mocks.agentSwitchHarnesses = [...terminalAgents];
+			mocks.allValid = true;
+			const current = renderHook(() => useCloudAgentSwitch({ ...session, mode: "tui", provider: source })).result.current;
+			expect(current.agents.map((agent) => agent.id)).toContain(target);
+			const model = target === "opencode" ? "custom/model" : target === "agy" ? "gemini-3-pro-high" : undefined;
+			await current.start({ harness: target, model, shownEffort: target === "agy" ? "high" : undefined });
+			expect(mocks.start.mock.calls[0][0]).toStrictEqual({ targetMode: "tui", targetHarness: target, policy: "interrupt", ...(model ? { model } : {}) });
+		},
+	);
 
 	it("records a switch once it commits, even one made while nothing watched the session", async () => {
 		const id = "session-switch-signal";

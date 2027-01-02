@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 	steerQueuedMessage: vi.fn(),
 	features: [] as string[],
 	listChatModels: vi.fn(),
+	getSession: async () => ({ session: { interfaceMode: "chat" } }),
 	listUserAgentModels: vi.fn(),
 	me: vi.fn(),
 	decideChatApproval: vi.fn(),

@@ -705,6 +705,8 @@
 	"agentSwitch.terminalOneShot": "{{agent}} 在终端中只回答一个任务就会退出。请在聊天中切换到它以继续使用。",
 	"agentSwitch.modeUnsupported": "{{agent}} 无法在此模式下运行",
 	"agentSwitch.startsInMode": "{{agent}} 无法在 {{mode}} 下运行，将以 {{target}} 启动。",
+	"agentSwitch.sendUnsupported": "此 Cloud 服务器暂不支持在切换智能体时发送消息。请保留草稿或选择当前智能体。",
+	"agentSwitch.sharedModelUnavailable": "此会话的 {{agent}} 账号无法使用 {{model}}。请让会话所有者选择其他模型。",
 	"agentSwitch.switchFailed": "切换代理失败",
 	"agentSwitch.switchAction": "切换",
 	"agentSwitch.switchingNow": "正在切换…",

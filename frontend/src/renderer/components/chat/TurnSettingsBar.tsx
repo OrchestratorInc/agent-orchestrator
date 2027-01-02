@@ -482,13 +482,15 @@ export function TurnSettingsBar({
 	const pendingRuns = (mode: ApprovalMode) => !pendingModes || pendingModes.includes(mode);
 	const chatMode = shownModeOption?.choices.find((choice) => choice.value === shownModeOption.currentValue)?.permissionMode
 		?? settings.approvalMode ?? "default";
-	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
-	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
+	const pendingWanted = pending?.approvalMode ?? agentSwitch?.inheritedApprovalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
+	const pendingBlocked = agentSwitch?.cloudOrgId && !pendingRuns(pendingWanted);
+	const pendingMode = pendingBlocked || pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const
 		: pending?.harness === "agy" ? [AGY_APPROVAL_COPY, AGY_APPROVAL_ORDER] as const
 		: [pending?.harness === "perplexity" ? PERPLEXITY_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
 	const pendingShown = shownApprovalMode(pending?.harness, pendingMode);
-	const startsInNote = pendingMode !== pendingWanted
+	const pendingNote = pendingBlocked ? t("agentSwitch.modeUnsupported", { agent: pendingAgent })
+		: pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
 		: undefined;
 	const primaryModelOption = grouped.model.at(0);
@@ -714,16 +716,16 @@ export function TurnSettingsBar({
 						{showPendingPermissions && pending && agentSwitch ? (
 							<Picker
 								label={pendingCopy[pendingShown].label}
-								title={startsInNote ?? `Approval policy for ${pendingAgent}`}
+								title={pendingNote ?? `Approval policy for ${pendingAgent}`}
 								disabled={optionDisabled}
 								leadIcon={permissionIcon(permissionLook(pending.harness, pendingShown))}
 								showCaret
-								alert={Boolean(startsInNote)}
+								alert={Boolean(pendingNote)}
 							>
-								{startsInNote ? (
+								{pendingNote ? (
 									<p role="note" className="flex items-start gap-2 px-3 py-2 text-caption leading-snug text-destructive">
 										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-icon-sm shrink-0" />
-										<span>{startsInNote}</span>
+										<span>{pendingNote}</span>
 									</p>
 								) : null}
 								{pendingOrder.map((mode) => (

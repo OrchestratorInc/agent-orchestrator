@@ -88,6 +88,8 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 		/** The session can switch to another agent here. */
 		available: Boolean(orgId && creator && session?.isTerminated !== true && agents.some((agent) => agent.id !== provider)),
 		agents,
+		observe: transitions.observeSwitch,
+		settledHarness: !transition || transition.phase === "completed" ? transitions.status?.currentHarness : undefined,
 		/** An agent switch (or any switch) is starting or running. */
 		switching,
 		/** The agent switch running now, for the transcript's "Switching" line. */
@@ -108,16 +110,20 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 			return transitions.start({ ...target, policy: "interrupt" });
 		},
 		/** Waits, also once this chat is left, until the session runs `harness`. Throws why when the switch did not get there. */
-		finished: async (harness: string) => {
+		finished: async (harness: string, transitionId?: string) => {
 			if (!orgId || !session) return;
-			for (let failures = 0; ; await new Promise((resolve) => setTimeout(resolve, SWITCH_POLL_MS))) {
+			for (let failures = 0, staleReads = 0; ; await new Promise((resolve) => setTimeout(resolve, SWITCH_POLL_MS))) {
 				let reason: string | undefined;
 				try {
 					const { transition: current } = await client.getInterfaceTransition(orgId, session.id);
 					const status = current as Parameters<typeof interfaceTransitionIsActive>[0];
-					const active = interfaceTransitionIsActive(status) && !interfaceTransitionNeedsRestart(status);
+					const active = (!transitionId || current?.id === transitionId) && interfaceTransitionIsActive(status) && !interfaceTransitionNeedsRestart(status);
 					// The control plane leaves a finished switch out: the agent says how it ended.
-					if (!active && !current && (await client.getSession(orgId, session.id)).session.harness === harness) return;
+					if (!current || ((!transitionId || current.id === transitionId) && current.phase === "completed")) {
+						const { session: latest } = await client.getSession(orgId, session.id);
+						if (latest.harness === harness) return;
+						if (latest.harness === provider && ++staleReads < 3) continue;
+					}
 					failures = 0;
 					if (active) continue;
 					reason = current?.errorDetail || appI18n.t("agentSwitch.switchFailed");
