@@ -1066,8 +1066,7 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 	};
 	// Hover lightens the line's text, never a fill behind it.
 	const hoverText = hasDetails ? "group-hover/pr-feedback:text-foreground" : undefined;
-	const prChip = readPullRequestLink(prUrl)?.number === pr.number;
-	const prLink = prChip
+	const prLink = prUrl && readPullRequestLink(prUrl)?.number === pr.number
 		? <FeedbackPullRequest number={pr.number} url={prUrl} />
 		: <ForgeLink url={prUrl} className="relative z-[1] font-medium text-foreground" />;
 	const iconClass = "mr-1 inline size-icon-sm align-[calc(0.35em-7px)]";
