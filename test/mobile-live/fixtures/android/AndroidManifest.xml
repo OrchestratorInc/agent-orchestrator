@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.orchestrator.mobilefixture">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+    <application android:label="Mobile QA source" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+        <provider android:name=".Once" android:authorities="dev.orchestrator.mobilefixture"
+            android:grantUriPermissions="true" android:exported="false"/>
+        <activity android:name=".Copy" android:exported="true" android:permission="android.permission.DUMP"/>
+    </application>
+</manifest>
