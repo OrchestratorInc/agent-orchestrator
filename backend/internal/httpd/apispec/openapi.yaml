@@ -26698,6 +26698,25 @@ components:
           - "null"
           - integer
       type: object
+    AgentAccountBalance:
+      properties:
+        bonus:
+          $ref: '#/components/schemas/AgentCreditAllowance'
+        credits:
+          type:
+          - "null"
+          - number
+        included:
+          items:
+            $ref: '#/components/schemas/AgentIncludedUsage'
+          type: array
+        includedUnavailable:
+          type: boolean
+        pool:
+          $ref: '#/components/schemas/AgentCreditPool'
+        seat:
+          $ref: '#/components/schemas/AgentCreditAllowance'
+      type: object
     AgentAccountExtraUsage:
       properties:
         currency:
@@ -26744,6 +26763,8 @@ components:
           type: string
         usage:
           type: string
+        usageDetails:
+          $ref: '#/components/schemas/AgentAccountBalance'
       type: object
     AgentAccountLimitWindow:
       properties:
@@ -27091,6 +27112,32 @@ components:
           - "null"
           - boolean
       type: object
+    AgentCreditAllowance:
+      properties:
+        total:
+          format: double
+          type: number
+        used:
+          format: double
+          type: number
+      required:
+      - used
+      - total
+      type: object
+    AgentCreditPool:
+      properties:
+        cap:
+          type:
+          - "null"
+          - number
+        depleted:
+          type: boolean
+        used:
+          format: double
+          type: number
+      required:
+      - used
+      type: object
     AgentEndpointResponse:
       properties:
         endpoint:
@@ -27136,6 +27183,28 @@ components:
       - authStyles
       - defaultAuthStyle
       - supportsModel
+      type: object
+    AgentIncludedUsage:
+      properties:
+        kind:
+          enum:
+          - weekly
+          - instant
+          - higher_modes
+          type: string
+        resetsAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        usedPercent:
+          format: double
+          maximum: 100
+          minimum: 0
+          type: number
+      required:
+      - kind
+      - usedPercent
       type: object
     AgentInfo:
       properties:

@@ -8673,6 +8673,14 @@ export interface components {
             longestTurnSeconds?: null | number;
             peakDailyTokens?: null | number;
         };
+        AgentAccountBalance: {
+            bonus?: components["schemas"]["AgentCreditAllowance"];
+            credits?: null | number;
+            included?: components["schemas"]["AgentIncludedUsage"][];
+            includedUnavailable?: boolean;
+            pool?: components["schemas"]["AgentCreditPool"];
+            seat?: components["schemas"]["AgentCreditAllowance"];
+        };
         AgentAccountExtraUsage: {
             currency?: string;
             enabled: boolean;
@@ -8691,6 +8699,7 @@ export interface components {
             /** @enum {string} */
             sourceKind?: "environment" | "file" | "command" | "keychain";
             usage?: string;
+            usageDetails?: components["schemas"]["AgentAccountBalance"];
         };
         AgentAccountLimitWindow: {
             durationMinutes?: number;
@@ -8820,6 +8829,18 @@ export interface components {
             permissions?: string;
             terminateOnPrMerge?: null | boolean;
         };
+        AgentCreditAllowance: {
+            /** Format: double */
+            total: number;
+            /** Format: double */
+            used: number;
+        };
+        AgentCreditPool: {
+            cap?: null | number;
+            depleted?: boolean;
+            /** Format: double */
+            used: number;
+        };
         AgentEndpointResponse: {
             endpoint: components["schemas"]["AgentEndpointStatus"];
         };
@@ -8836,6 +8857,14 @@ export interface components {
             model?: string;
             models?: string[];
             supportsModel: boolean;
+        };
+        AgentIncludedUsage: {
+            /** @enum {string} */
+            kind: "weekly" | "instant" | "higher_modes";
+            /** Format: date-time */
+            resetsAt?: null | string;
+            /** Format: double */
+            usedPercent: number;
         };
         AgentInfo: {
             /**

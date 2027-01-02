@@ -728,6 +728,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainAgentInstallationObservation":                  "AgentInstallationObservation",
 	"DomainAgentAuthDiagnostic":                           "AgentAuthDiagnostic",
 	"DomainAgentAccountIdentity":                          "AgentAccountIdentity",
+	"DomainAgentAccountBalance":                           "AgentAccountBalance",
+	"DomainAgentIncludedUsage":                            "AgentIncludedUsage",
+	"DomainAgentCreditAllowance":                          "AgentCreditAllowance",
+	"DomainAgentCreditPool":                               "AgentCreditPool",
 	"DomainAgentAuthenticationObservation":                "AgentAuthenticationObservation",
 	// service/systemcheck: "SystemcheckReport" is a generic default name that
 	// reads like an internal type, not a wire response — rename to match the
