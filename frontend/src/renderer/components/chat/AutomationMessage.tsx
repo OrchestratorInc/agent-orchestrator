@@ -435,6 +435,12 @@ export const automationOf = cachedBy((item) =>
 		: item.pullRequestEvent ?? (/^\s*\[from /.test(item.text) ? null : readAutomation(item.text)),
 );
 
+/** Whether a message is something the user did through AO (feedback on a file, a diff, a page or an artifact, a Git action), which the chat draws as theirs. */
+export function isUserAction(item: ConversationItem): boolean {
+	const kind = automationOf(item)?.kind;
+	return kind === "fileFeedback" || kind === "diffSelection" || kind === "gitAction" || kind === "browserFeedback" || kind === "artifactComments";
+}
+
 /** What an automation steer is, read as `automationOf` reads a message: null for a person's or an agent's steer. */
 export const steeredAutomationOf = cachedBy((item) => {
 	const detail = item.kind === "activity" ? item.detail : undefined;
@@ -539,7 +545,7 @@ type UserAction = Extract<Automation, { kind: "fileFeedback" | "diffSelection" |
  * draws for, or null when an earlier message already drew it. `queued` means
  * the agent has not been sent it yet.
  */
-export function AutomationMessage({ message, queued, fallback, burst }: { message: ConversationMessage; queued?: boolean; fallback: ReactNode; burst?: readonly ConversationMessage[] | null }) {
+export function AutomationMessage({ message, queued, fallback, burst, pullRequestRow }: { message: ConversationMessage; queued?: boolean; fallback: ReactNode; burst?: readonly ConversationMessage[] | null; pullRequestRow?: PullRequestFeedbackRow }) {
 	if (burst === null) return null;
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
@@ -548,13 +554,13 @@ export function AutomationMessage({ message, queued, fallback, burst }: { messag
 		if (!parsed || !("pr" in parsed) || parsed.kind === "reviewDone") return [];
 		return [{ feedback: parsed, at: ("at" in parsed && parsed.at) || entry.createdAt }];
 	});
-	return <AutomationBody automation={automation} createdAt={message.createdAt} queued={queued} entries={entries} />;
+	return <AutomationBody automation={automation} createdAt={message.createdAt} queued={queued} entries={entries} pullRequestRow={pullRequestRow} />;
 }
 
-function AutomationBody({ automation, createdAt, queued, entries }: { automation: Automation; createdAt: string; queued?: boolean; entries?: readonly PullRequestFeedbackEntry[] }) {
+function AutomationBody({ automation, createdAt, queued, entries, pullRequestRow }: { automation: Automation; createdAt: string; queued?: boolean; entries?: readonly PullRequestFeedbackEntry[]; pullRequestRow?: PullRequestFeedbackRow }) {
 	if (automation.kind === "notice") return <NoticeLine notice={automation.notice} />;
 	if (automation.kind === "reviewDone") return <ReviewDoneEvent automation={automation} createdAt={createdAt} queued={queued} />;
-	if ("pr" in automation) return <PullRequestFeedbackLine entries={entries ?? [{ feedback: automation, at: ("at" in automation && automation.at) || createdAt }]} queued={queued} />;
+	if ("pr" in automation) return <PullRequestFeedbackLine entries={entries ?? [{ feedback: automation, at: ("at" in automation && automation.at) || createdAt }]} queued={queued} row={pullRequestRow} />;
 	if (automation.kind === "artifactComments") {
 		if (!automation.more?.length) return <ArtifactCommentsLine batch={automation.batch} createdAt={createdAt} queued={queued} />;
 		return (
@@ -1154,6 +1160,9 @@ function followReveal(root: HTMLElement, scroller: HTMLElement): () => void {
 
 type PullRequestFeedbackEntry = { feedback: PullRequestAutomation; at: string };
 
+/** Draws a PR's feedback somewhere other than the chat's line: its one-line heading, and what it opens onto (null when there is nothing more). */
+export type PullRequestFeedbackRow = (heading: ReactNode, details: ReactNode) => ReactNode;
+
 const PULL_REQUEST_STATE_STYLE = {
 	ciPassed: { icon: CircleCheck, tone: "text-status-ready", label: "chat.automation.ciPassed" },
 	noChecks: { icon: Ban, tone: "text-muted-foreground", label: "chat.automation.noChecks" },
@@ -1177,9 +1186,11 @@ function FeedbackPullRequest({ number, url }: { number: number; url: string }) {
  * so; once sent, the same line stays where it was with the time the feedback
  * came in, so nothing moves when the agent picks it up. When there is detail,
  * the line opens onto review summaries, every comment file by file, every
- * failing check, and the agent's notes on the watches it answers.
+ * failing check, and the agent's notes on the watches it answers. A session
+ * chat lists waiting feedback in its queue dock instead, which draws the same
+ * heading and detail through `row`.
  */
-function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRequestFeedbackEntry[]; queued?: boolean }) {
+function PullRequestFeedbackLine({ entries, queued, row }: { entries: readonly PullRequestFeedbackEntry[]; queued?: boolean; row?: PullRequestFeedbackRow }) {
 	const { t, i18n } = useTranslation();
 	const [open, setOpen] = useState(false);
 	// The list mounts on first open and stays, so closing can animate.
@@ -1308,6 +1319,37 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 			</>
 		);
 	}
+	const details = hasDetails ? (
+		<>
+			{[
+				...reviewBodies.map((comment, index) => ({ key: `review:${index}`, comment })),
+				...byFile(comments).map((comment) => ({ key: commentKeys.get(comment) ?? "", comment })),
+			].map(({ key, comment }) => (
+				<FeedbackComment
+					key={key}
+					comment={comment}
+					prUrl={prUrl}
+					open={openComment === key}
+					onToggle={(row) => {
+						heldRow.current = { row, top: row.getBoundingClientRect().top };
+						setOpenComment((current) => (current === key ? undefined : key));
+					}}
+				/>
+			))}
+			{checks.length > 0 ? (
+				<ul className="flex flex-col gap-0.5 p-2">
+					{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
+				</ul>
+			) : null}
+			{notes.length > 0 ? (
+				<div className="p-2 text-xs">
+					<span className="text-muted-foreground">{t("chat.automation.watchNote")}</span>
+					{notes.map((note) => <p key={note} className="mt-0.5 whitespace-pre-wrap break-words text-foreground">{note}</p>)}
+				</div>
+			) : null}
+		</>
+	) : null;
+	if (row) return row(heading, details);
 	return (
 		<div ref={rootRef} className="min-w-0" data-testid="pull-request-feedback">
 			<div className={cn("relative flex min-h-7 w-full min-w-0 items-center justify-end gap-1.5 text-xs text-muted-foreground", hasDetails && "group/pr-feedback")}>
@@ -1351,32 +1393,7 @@ function PullRequestFeedbackLine({ entries, queued }: { entries: readonly PullRe
 						{opened ? (
 							// One shared surface under the line, right-aligned with it: review summaries, then each comment, then failing checks, then the agent's notes.
 							<div className="mb-1 ml-auto mt-0.5 w-full max-w-lg divide-y divide-border overflow-hidden rounded-lg bg-card">
-								{[
-									...reviewBodies.map((comment, index) => ({ key: `review:${index}`, comment })),
-									...byFile(comments).map((comment) => ({ key: commentKeys.get(comment) ?? "", comment })),
-								].map(({ key, comment }) => (
-									<FeedbackComment
-										key={key}
-										comment={comment}
-										prUrl={prUrl}
-										open={openComment === key}
-										onToggle={(row) => {
-											heldRow.current = { row, top: row.getBoundingClientRect().top };
-											setOpenComment((current) => (current === key ? undefined : key));
-										}}
-									/>
-								))}
-								{checks.length > 0 ? (
-									<ul className="flex flex-col gap-0.5 p-2">
-										{checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
-									</ul>
-								) : null}
-								{notes.length > 0 ? (
-									<div className="p-2 text-xs">
-										<span className="text-muted-foreground">{t("chat.automation.watchNote")}</span>
-										{notes.map((note) => <p key={note} className="mt-0.5 whitespace-pre-wrap break-words text-foreground">{note}</p>)}
-									</div>
-								) : null}
+								{details}
 							</div>
 						) : null}
 					</div>

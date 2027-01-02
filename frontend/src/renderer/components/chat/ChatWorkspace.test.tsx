@@ -8729,7 +8729,7 @@ describe("automation reports", () => {
 		expect(feedback).toHaveTextContent("Queued · sends when the agent finishes");
 	});
 
-	it("draws review comments queued one turn each as one line in Developer Mode, and one row each outside it", () => {
+	it("lists review comments queued one turn each as one row of the queue, with the user's own message and one total", () => {
 		const comment = (path: string, body: string) => [
 			'The following 1 unresolved review comment(s) are on PR #9120 "feat(ui): legible tabs" (ao/tabs → main) as of just now. You should not need to re-fetch this data unless you need additional context.',
 			"",
@@ -8750,9 +8750,23 @@ describe("automation reports", () => {
 			turns: [
 				...chatFixture.turns,
 				...queued.map((_, index) => ({ id: `queued-review-${index}`, state: "queued" as const, requestedAt: `2026-09-28T12:00:0${index}Z` })),
+				{ id: "queued-own", state: "queued", requestedAt: "2026-09-28T12:00:05Z" },
+				{ id: "queued-agent", state: "queued", requestedAt: "2026-09-28T12:00:06Z" },
+				{ id: "queued-run", state: "queued", requestedAt: "2026-09-28T12:00:07Z" },
 			],
 			items: [
 				...chatFixture.items,
+				{ kind: "message", id: "queued-own-message", turnId: "queued-own", sequence: 20, revision: 0, role: "user", origin: "human", text: "Then update the changelog.", streaming: false, createdAt: "2026-09-28T12:00:05Z" },
+				{
+					kind: "message", id: "queued-agent-message", turnId: "queued-agent", sequence: 21, revision: 0, role: "user", origin: "automation",
+					senderSessionId: "orch-1", senderDisplayName: "Planner", streaming: false, createdAt: "2026-09-28T12:00:06Z",
+					text: 'Hold the release until the tabs land.\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/attachment-b.txt (name "launch.txt")',
+				},
+				{
+					kind: "message", id: "queued-run-message", turnId: "queued-run", sequence: 22, revision: 0, role: "user", origin: "automation",
+					clientMessageId: "automation-run-3", senderLabel: "Conflict check", streaming: false, createdAt: "2026-09-28T12:00:07Z",
+					text: "There are merge conflicts on PR #42.\nOnly report the conflict; do not change files.",
+				},
 				...queued.map((text, index): ConversationMessage => ({
 					kind: "message",
 					id: `queued-review-message-${index}`,
@@ -8768,14 +8782,38 @@ describe("automation reports", () => {
 			],
 		};
 
-		render(<ChatWorkspace snapshot={snapshot} />);
-		const lines = screen.getAllByTestId("pull-request-feedback");
-		expect(lines).toHaveLength(1);
-		expect(lines[0]).toHaveTextContent("3 comments from coderabbitai on #9120");
-		expect(lines[0]).toHaveTextContent("after this turn");
+		const onLinkOpen = vi.fn();
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} onLinkOpen={onLinkOpen} />);
+		const dock = screen.getByTestId("queued-message-dock");
+		const rows = within(dock).getAllByTestId(/^queued-relay-/);
+		expect(rows).toHaveLength(3);
+		expect(rows[0]).toHaveTextContent("3 comments from coderabbitai on #9120");
+		expect(rows[1]).toHaveTextContent("PlannerHold the release until the tabs land.");
+		expect(within(dock).getByTestId("queued-message-queued-own")).toHaveTextContent("Then update the changelog.");
+		expect(dock).toHaveTextContent("4 waiting");
+		// Nothing that waits is drawn in the conversation.
+		const log = screen.getByRole("log", { name: "Conversation" });
+		expect(within(log).queryByTestId("pull-request-feedback")).toBeNull();
+		expect(within(log).queryByText("Hold the release until the tabs land.")).toBeNull();
+		// A row's detail opens where the conversation would open it: in the session's browser.
+		fireEvent.click(within(rows[0]!).getByRole("button", { name: /3 comments from/ }));
+		fireEvent.click(within(screen.getByTestId("queued-relay-details-queued-review-0")).getByRole("button", { name: "styles.css:12" }));
+		expect(onLinkOpen).toHaveBeenCalledWith("https://github.com/o/r/pull/9120/files");
+		// What an agent attached waits with its message, as files.
+		fireEvent.click(within(rows[1]!).getByRole("button", { name: /Planner/ }));
+		expect(within(screen.getByTestId("queued-relay-details-queued-agent")).getByTitle("launch.txt")).toBeInTheDocument();
+		// An automation's prompt that reads like PR feedback stays the automation's, in full.
+		expect(rows[2]).toHaveTextContent("Conflict check");
+		fireEvent.click(within(rows[2]!).getByRole("button", { name: /Conflict check/ }));
+		expect(screen.getByTestId("queued-relay-details-queued-run")).toHaveTextContent("Only report the conflict; do not change files.");
+		// A shared session keeps everything that waits in the chat.
+		unmount();
+		render(<ChatWorkspace snapshot={snapshot} queuedInChat />);
+		expect(screen.queryAllByTestId(/^queued-relay-/)).toHaveLength(0);
+		expect(within(screen.getByRole("log", { name: "Conversation" })).getByText("Hold the release until the tabs land.")).toBeInTheDocument();
 	});
 
-	it("keeps queued Cloud feedback on the same number in two repositories as two lines", () => {
+	it("keeps queued Cloud feedback on the same number in two repositories as two rows", () => {
 		const queued = ["acme/api", "acme/web", "acme/web"].map((repository, index): ConversationMessage => ({
 			kind: "message", id: `queued-cloud-${index}`, turnId: `queued-cloud-turn-${index}`, sequence: 15 + index, revision: 0,
 			role: "user", origin: "automation", senderLabel: "GitHub", text: "Cloud's own wording", streaming: false,
@@ -8794,13 +8832,46 @@ describe("automation reports", () => {
 			items: [...chatFixture.items, ...queued],
 		};
 		render(<ChatWorkspace snapshot={snapshot} />);
-		const lines = screen.getAllByTestId("pull-request-feedback");
+		const lines = screen.getAllByTestId(/^queued-relay-/);
 		expect(lines).toHaveLength(2);
 		expect(lines[0]).toHaveTextContent("1 comment from coderabbitai on #42");
 		expect(lines[1]).toHaveTextContent("2 comments from coderabbitai on #42");
 	});
 
-	it("draws AO Cloud's PR feedback as its event wherever it arrives, and lands a link to it on its row", () => {
+	it("names in the folded queue's header what others sent, and counts the rest", () => {
+		const conflict = (number: number) => cloudPullRequestAutomation({
+			kind: "merge_conflict", pullRequest: { number, repository: "acme/app", url: `https://github.com/acme/app/pull/${number}` },
+		});
+		const waiting = [conflict(8717), "Hold the release.", conflict(8717), conflict(8718), "Report when green.", conflict(8719)];
+		const queued = waiting.map((sent, index): ConversationMessage => ({
+			kind: "message", id: `digest-${index}`, turnId: `digest-turn-${index}`, sequence: 15 + index, revision: 0,
+			role: "user", origin: "automation", streaming: false, createdAt: `2026-09-28T12:00:0${index}Z`,
+			...(typeof sent === "string"
+				? { senderSessionId: "orch-1", senderDisplayName: "Planner", text: sent }
+				: { senderLabel: "GitHub", text: "Cloud's own wording", pullRequestEvent: sent }),
+		}));
+		const own: ConversationMessage = {
+			kind: "message", id: "digest-own", turnId: "digest-turn-own", sequence: 30, revision: 0,
+			role: "user", origin: "human", text: "Then update the changelog.", streaming: false, createdAt: "2026-09-28T12:00:09Z",
+		};
+		const snapshot: ConversationSnapshot = {
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				...[...queued, own].map((message) => ({ id: message.turnId!, state: "queued" as const, requestedAt: message.createdAt })),
+			],
+			items: [...chatFixture.items, ...queued, own],
+		};
+		render(<ChatWorkspace snapshot={snapshot} />);
+		const toggle = screen.getByTestId("queued-message-toggle");
+		expect(toggle).toHaveTextContent("7 waiting");
+		expect(within(toggle).getByTestId("queued-message-digest")).toHaveTextContent("#8717 (2), Planner (2), #8718, and 2 more");
+		// Open, the rows say it themselves.
+		fireEvent.click(toggle);
+		expect(within(toggle).queryByTestId("queued-message-digest")).toBeNull();
+	});
+
+	it("draws AO Cloud's PR feedback as its event wherever it arrives", () => {
 		const event = cloudPullRequestAutomation({
 			kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app", url: "https://github.com/acme/app/pull/8717" },
 		});
@@ -8833,10 +8904,8 @@ describe("automation reports", () => {
 			items: [...chatFixture.items, feedback, imported, steered, typed],
 		};
 		const { container } = render(<ChatWorkspace snapshot={snapshot} />);
-		const row = container.querySelector<HTMLElement>('[data-chat-focus-id="cloud-feedback"]');
-		expect(row && within(row).getByTestId("pull-request-feedback")).toHaveTextContent("Merge conflicts on #8717");
-		const importedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="imported-feedback"]');
-		expect(importedRow && within(importedRow).getByTestId("pull-request-feedback")).toHaveTextContent("Merge conflicts on #8718");
+		expect(screen.getByTestId("queued-relay-queued-feedback")).toHaveTextContent("Merge conflicts on #8717");
+		expect(screen.getByTestId("queued-relay-queued-imported")).toHaveTextContent("Merge conflicts on #8718");
 		const steer = screen.getByTestId("steered-automation");
 		expect(steer).toHaveTextContent("Merge conflicts on #8717");
 		expect(steer).toHaveTextContent("Steered");
@@ -11392,6 +11461,21 @@ describe("durable queued edits", () => {
 
 	// A chat may narrow which queued messages it can edit (a Cloud chat: its
 	// viewer's own, without quotes).
+	it("keeps a long queue open when an edit ends and the chat box is rebuilt", async () => {
+		const base = queuedSnapshot();
+		const more = Array.from({ length: 6 }, (_, index) => ({ ...base.items[0]!, id: `more-${index}`, turnId: `more-${index}`, sequence: 2 + index }));
+		const snapshot: ConversationSnapshot = {
+			...base,
+			turns: [...base.turns, ...more.map((message) => ({ id: message.turnId!, state: "queued" as const, requestedAt: "2026-09-07T00:00:01Z" }))],
+			items: [...base.items, ...more],
+		};
+		render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} />);
+		await userEvent.click(screen.getByTestId("queued-message-toggle"));
+		await userEvent.click(screen.getAllByRole("button", { name: "Edit queued message" })[0]!);
+		await userEvent.click(await screen.findByRole("button", { name: "Cancel edit" }));
+		expect(screen.getByTestId("queued-message-toggle")).toHaveAttribute("aria-expanded", "true");
+	});
+
 	it("offers Edit only on the queued messages the chat can edit", () => {
 		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} onEditQueuedTurn={vi.fn()} canEditQueuedMessage={() => false} />);
 		expect(screen.queryByRole("button", { name: "Edit queued message" })).toBeNull();

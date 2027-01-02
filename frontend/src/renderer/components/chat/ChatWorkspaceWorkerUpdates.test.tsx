@@ -2709,7 +2709,7 @@ describe("Orchestrator V2 chat", () => {
 			value.turns = value.turns.map((turn) => turn.id === "t3" ? { ...turn, errorMessage: "You've hit your usage limit.", usageLimit: { autoResume: false } } : turn);
 			show(value, { session: cloudSession });
 			expect(screen.getByText("What is the status?").closest("[data-chat-turn]")).toBeNull();
-			expect(screen.getByText("1 Queued Message")).toBeInTheDocument();
+			expect(screen.getByText("1 waiting")).toBeInTheDocument();
 			expect(workingRows()).toHaveLength(0);
 		});
 	});

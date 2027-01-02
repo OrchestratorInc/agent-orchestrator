@@ -367,6 +367,8 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Folgenachricht einreihen, während {{agent}} startet",
 	"chat.queue.resumePlaceholder": "Sende eine Nachricht, um die Warteschlange fortzusetzen",
+	"chat.queue.more": "{{count}} weitere",
+	"chat.queue.waiting": "{{count}} in der Warteschlange",
 	"chat.accountSwitching": "Konto wird gewechselt…",
 	"chat.slack.fromChannel": "Aus {{channel}} in Slack · Antworten gehen auch dorthin",
 	"chat.slack.fromDirect": "Aus einer Slack-Direktnachricht · Antworten gehen auch dorthin",

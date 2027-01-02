@@ -274,7 +274,7 @@ import {
 	openingBriefTitle,
 } from "./WorkerUpdates";
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
-import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
+import { AutomationMessage, ChatReviewerProvider, isUserAction, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, SteeredAutomation, steeredAutomationOf, SteeredBrowserFeedback, steeredBrowserFeedback, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { indexSplitReplies } from "../../../../../packages/shared/chat/split-replies";
 import { SLACK_NEEDED_EVENT, slackPlaceOf } from "../../../../../packages/shared/chat/slack";
@@ -295,7 +295,7 @@ import type { ComposerMention } from "../../lib/cloud-mentions";
 import { ContextMeter } from "./ContextMeter";
 import { stagedAttachmentParts, attachmentName } from "./messageAttachments";
 import type { QueuedMessageEditOptions } from "../../types/conversation";
-import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
+import { QueuedMessageDock, QueuedRelaySurround, type QueuedMessage, type QueuedRelay } from "./QueuedMessageDock";
 import { LOCAL_TURN_PREFIX, type CloudSteerOutcomes, type PreparedSend } from "../../lib/cloud-sent-messages";
 import { isDefaultBranchUnresolvedError, SessionStartup, StartupErrorDetail, startupStatusLabel } from "./SessionStartup";
 import { ActivityRun } from "./ActivityRun";
@@ -517,6 +517,39 @@ function useQueuedMessages(snapshot: ConversationSnapshot, excludeTurnId?: strin
 		previous.current = next;
 		return next;
 	}, [excludeTurnId, snapshot.items, snapshot.turns]);
+}
+
+const NO_QUEUED_RELAYS: QueuedRelay[] = [];
+const queuedRelayKey = (relay: QueuedRelay) => relay.turnId;
+
+/**
+ * Queued turns that hold only what someone else sent (another agent's message,
+ * a PR event), in send order. The dock lists them with the user's own, so the
+ * timeline leaves them out until they start. A turn holding anything else, such
+ * as what the user did through AO, stays in the timeline.
+ */
+function useQueuedRelays(snapshot: ConversationSnapshot, enabled: boolean, excludeTurnId?: string): QueuedRelay[] {
+	const relays = useMemo(() => {
+		if (!enabled) return NO_QUEUED_RELAYS;
+		const delivered = new Set((snapshot.batchedDeliveries ?? []).map((delivery) => delivery.turnId));
+		const queued = snapshot.turns
+			.filter((turn, index) => turn.state === "queued" && index > 0 && turn.id !== excludeTurnId && !delivered.has(turn.id))
+			.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+		if (queued.length === 0) return NO_QUEUED_RELAYS;
+		const messages = new Map<string, ConversationMessage[]>(queued.map((turn) => [turn.id, []]));
+		const drawnElsewhere = new Set<string>();
+		for (const item of snapshot.items) {
+			const held = item.turnId ? messages.get(item.turnId) : undefined;
+			if (!held) continue;
+			if (item.kind === "message" && item.role === "user" && !item.continuation && !isUserQueuePrompt(item) && (!isUserAction(item) || relayedVia(item)) && !isOrchestratorGreetingNote(item)) held.push(item);
+			else drawnElsewhere.add(item.turnId!);
+		}
+		return queued.flatMap((turn) => {
+			const held = messages.get(turn.id)!;
+			return held.length > 0 && !drawnElsewhere.has(turn.id) ? [{ turnId: turn.id, messages: held }] : [];
+		});
+	}, [enabled, excludeTurnId, snapshot.batchedDeliveries, snapshot.items, snapshot.turns]);
+	return useStableList(relays, queuedRelayKey, sameContent);
 }
 
 /** A request to open find in chat; see ChatWorkspaceProps.findRequest. */
@@ -1706,6 +1739,19 @@ function ChatWorkspaceContent({
 		],
 		[backgroundWakeQueuedTurnIds, pendingQueuedMessages, queuedInline, queuedMessages, steerInQueue, steerStartedAt],
 	);
+	// An orchestrator's chat folds what waits for it into its own line, a shared session keeps what waits in the chat, and a chat without a chat box has no dock.
+	const queuedRelays = useQueuedRelays(
+		snapshot,
+		sessionRole !== "orchestrator" && !queuedInChat && !hideComposer && !importBlock && !(session?.mode === "tui" && session.needsResume),
+		openingTurnId,
+	);
+	const dockedTurnIds = useMemo(() => new Set(queuedRelays.map((relay) => relay.turnId)), [queuedRelays]);
+	const queuedDockOpen = useRef<boolean | undefined>(undefined);
+	const nothingWaits = visibleQueuedMessages.length === 0 && queuedRelays.length === 0;
+	// The next queue opens or folds by its own length.
+	useEffect(() => {
+		if (nothingWaits) queuedDockOpen.current = undefined;
+	}, [nothingWaits]);
 	// A steer sent from the composer shows in its turn at once, as a send's echo does.
 	// The daemon places its row when the agent accepts the steer, so until then the echo
 	// stays last, and from then on it keeps the place it had, with later output below it.
@@ -2886,13 +2932,16 @@ function ChatWorkspaceContent({
 	);
 	const composerQueuedDock = useMemo(
 		() =>
-			dockQueuedMessages.length > 0 ? (
+			dockQueuedMessages.length > 0 || queuedRelays.length > 0 ? (
 				<QueuedMessageDock
 					messages={dockQueuedMessages}
+					relays={queuedRelays}
+					relayDetailsContainer={fullscreenSurface}
+					openMemory={queuedDockOpen}
 					attachmentSource={queuedAttachmentSource}
 					editingTurnId={editedInComposerTurnId ? undefined : queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
-					canSteer={canSteerQueuedMessage}
+					canSteer={canSteerQueuedMessage && dockQueuedMessages.length > 0}
 					canSteerMessage={maySteerQueuedMessage}
 					canSendNow={canSendQueuedMessageNow && hiddenQueuedTurnId !== queueHeadTurnId}
 					onPromoteQueuedTurn={newWorkDisabled || !onPromoteQueuedTurn ? undefined : promoteQueuedTurn}
@@ -2920,6 +2969,7 @@ function ChatWorkspaceContent({
 			canSendQueuedMessageNow,
 			cancelQueuedTurnPendingTurnId,
 			draftPersistenceAvailable,
+			fullscreenSurface,
 			handleCancelQueuedTurn,
 			newWorkDisabled,
 			onCancelQueuedTurn,
@@ -2935,6 +2985,7 @@ function ChatWorkspaceContent({
 			hiddenQueuedTurnId,
 			queueHeadTurnId,
 			queuedAttachmentSource,
+			queuedRelays,
 			queuedSteerFailures,
 			steeringQueuedTurnIds,
 			dockQueuedMessages,
@@ -3303,6 +3354,35 @@ function ChatWorkspaceContent({
 		composerFocusRef.current?.focus();
 	});
 
+	// Where a message's links, files and images open in this session, for the conversation and for the queue dock's rows.
+	const inSessionContext = (children: ReactNode) => (
+		<ChatLinkProvider
+			sessionId={snapshot.sessionId}
+			onLinkOpen={onLinkOpen}
+			onFileOpen={onOpenFile}
+			onFileOpenDefault={onOpenFileDefault}
+			onSessionLinkOpen={onSessionLinkOpen}
+			onPullRequestOpen={onPullRequestOpen}
+			remoteHost={Boolean(activeRemoteHostId)}
+			hostLocalLinks={hostLocalLinks}
+			sessionLinkHostId={activeRemoteHostId}
+			sessionLinkSourceKind={sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined)}
+			markdownFileSource={markdownFileSource}
+			workspacePaths={filePaths}
+			filePathsCaseInsensitive={filePathsCaseInsensitive}
+		>
+			<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
+			<ChatHostId.Provider value={activeRemoteHostId}>
+			<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
+			<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
+				{children}
+			</ChatReviewerProvider>
+			</ChatTokenSkills.Provider>
+			</ChatHostId.Provider>
+			</ChatImageSourceProvider>
+		</ChatLinkProvider>
+	);
+
 	return (
  <BotReactions.Provider value={visibleReactions}>
  <JoinedReactions.Provider value={stableJoinedReactions}>
@@ -3449,26 +3529,8 @@ function ChatWorkspaceContent({
 						data-composer-placement={conversationEmpty ? "center" : "dock"}
 					>
 						<ComposerChipSourcesContext.Provider value={chipSources}>
-						<ChatLinkProvider
-							sessionId={snapshot.sessionId}
-							onLinkOpen={onLinkOpen}
-							onFileOpen={onOpenFile}
-							onFileOpenDefault={onOpenFileDefault}
-							onSessionLinkOpen={onSessionLinkOpen}
-							onPullRequestOpen={onPullRequestOpen}
-							remoteHost={Boolean(activeRemoteHostId)}
-							hostLocalLinks={hostLocalLinks}
-							sessionLinkHostId={activeRemoteHostId}
-							sessionLinkSourceKind={sessionLinkSourceKind ?? (session?.cloud ? "cloud" : undefined)}
-							markdownFileSource={markdownFileSource}
-							workspacePaths={filePaths}
-							filePathsCaseInsensitive={filePathsCaseInsensitive}
-						>
-							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
-							<ChatHostId.Provider value={activeRemoteHostId}>
-							<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
-							<ChatReviewerProvider onOpenReviewer={openReviewerTab}>
-
+						<QueuedRelaySurround.Provider value={inSessionContext}>
+						{inSessionContext(<>
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
 								<QueuedPromptActions.Provider value={queuedPromptActions}>
 								<BotQuestion.Provider value={botQuestion}>
@@ -3490,6 +3552,7 @@ function ChatWorkspaceContent({
 									workerUpdates={sessionRole === "orchestrator"}
 									hideWakeTurns={quietWork}
 									queuedInline={queuedInline}
+									dockedTurnIds={dockedTurnIds}
 									queuedWaits={waitsInChat}
 									editingQueuedTurnId={hiddenQueuedTurnId}
 									wakeTurnIds={wakeTurnIds}
@@ -3562,11 +3625,7 @@ function ChatWorkspaceContent({
 								</QuickReplies.Provider>
 								</BotQuestion.Provider>
 								</QueuedPromptActions.Provider>
-							</ChatReviewerProvider>
-							</ChatTokenSkills.Provider>
-							</ChatHostId.Provider>
-							</ChatImageSourceProvider>
-						</ChatLinkProvider>
+						</>)}
 
 						{/* An empty chat centers the composer on its own; the heading and sample
 						    prompts stand in a stack above it. The top padding is that stack's
@@ -3784,6 +3843,7 @@ function ChatWorkspaceContent({
 								{draftNotice}
 							</div>
 						</div>
+						</QueuedRelaySurround.Provider>
 						</ComposerChipSourcesContext.Provider>
 					</div>
 				</HoldWhileHidden>
@@ -4808,6 +4868,7 @@ export function Timeline({
 	workerUpdates = false,
 	hideWakeTurns = false,
 	queuedInline = false,
+	dockedTurnIds,
 	queuedWaits = false,
 	editingQueuedTurnId,
 	wakeTurnIds,
@@ -4896,6 +4957,8 @@ export function Timeline({
 	hideWakeTurns?: boolean;
 	/** The user's waiting messages show here instead of in the queue dock. */
 	queuedInline?: boolean;
+	/** Queued turns the queue dock lists (what others sent), so the timeline leaves them out. */
+	dockedTurnIds?: ReadonlySet<string>;
 	queuedWaits?: boolean;
 	editingQueuedTurnId?: string;
 	/** The turns AO opened; read from the snapshot when not given. */
@@ -6097,6 +6160,7 @@ export function Timeline({
 		const hiddenTurns = hiddenTimelineTurnIds(snapshot);
 		if (openingTurnId) hiddenTurns.delete(openingTurnId);
 		if (queuedInline) for (const turn of snapshot.turns) if (turn.state === "queued" && turn.id !== editingQueuedTurnId) hiddenTurns.delete(turn.id);
+		for (const turnId of dockedTurnIds ?? []) hiddenTurns.add(turnId);
 		const firstTurn = snapshot.turns[0];
 		if (openingPending && firstTurn) hiddenTurns.delete(firstTurn.id);
 		// An AO action outlives a rolled-back or hidden turn, so it stands on its own there.
@@ -6229,7 +6293,7 @@ export function Timeline({
 		const folded = foldBackground(cleaned, workerUpdateIndex, endedSpawns, new Set(snapshot.turns.map((turn) => turn.id)), runKeys.current, batchedReports.under, find.gapBeforeSequence, queued);
 		runKeys.current = new Map(folded.flatMap((group) => group.folded ? group.folded.members.map((member) => [member.key, group.key] as const) : []));
 		return { listed: folded, every };
-	}, [batchedReports, collapseEmptyTurns, draws, drawsBubbles, controllerStopped, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, joinedReactions, offersUndo, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, tailIsBot, timelineItems, workerUpdateIndex, workerUpdates]);
+	}, [batchedReports, collapseEmptyTurns, draws, drawsBubbles, controllerStopped, dockedTurnIds, editingQueuedTurnId, endedSpawns, find.gapBeforeSequence, hideWakeTurns, joinedReactions, offersUndo, openingPending, openingStartedAt, openingStartupLabel, openingTurnId, pendingTurnLabel, queued, queuedInline, queuedWaits, snapshot, wakeTurnIds, subagentSessions, tailIsBot, timelineItems, workerUpdateIndex, workerUpdates]);
 	const { visibleGroups, tailBot } = useMemo(() => {
 		const collapsed = collapseEmptyModeSwitches(grouped.listed);
 		const sharing = drawsBubbles ? collapsed.visibleGroups : withOneLiveRow(collapsed.visibleGroups, hideWakeTurns);

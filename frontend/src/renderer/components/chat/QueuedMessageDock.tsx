@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import {
 	DndContext,
@@ -14,10 +14,11 @@ import {
 	useSensors,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, Trash2 } from "@/components/app-icons";
+import { Bot, ChevronDown, ChevronRight, Circle, CircleAlert, CornerDownLeft, GitPullRequest, GripVertical, Pencil, Trash2 } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { SortableDropLine } from "../SortableDropLine";
@@ -30,7 +31,12 @@ import { ChatImageDialog } from "./ChatImage";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
-import { withoutAnnotationPlaceholder } from "./ChatTimelineItems";
+import { USER_BODY_CLASS, withoutAnnotationPlaceholder } from "./ChatTimelineItems";
+import { markdownPreviewLines } from "./AsideMarker";
+import { UserMarkdown } from "./ChatMarkdown";
+import { AutomationMessage, automationOf, pullRequestBursts, pullRequestFeedbackOf, type PullRequestRef } from "./AutomationMessage";
+import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
+import { AgentFiles, agentParts, AgentProse, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationItem } from "../../../shared/browser-annotations";
 import { formatFileChatReference } from "../../../shared/file-annotations";
 
@@ -42,7 +48,11 @@ export type QueuedMessage = {
 	pending?: boolean;
 };
 
+/** A queued turn that holds only what someone else sent: another agent's message, or a PR event. */
+export type QueuedRelay = { turnId: string; messages: ConversationMessage[] };
+
 const QUEUE_DOCK_VISIBLE_ROWS = 5;
+const QUEUE_DIGEST_SUBJECTS = 3;
 const REORDER_ACTIVATION_DISTANCE = 4;
 /** The most image thumbnails a row draws before it counts the rest. */
 const ROW_IMAGE_LIMIT = 4;
@@ -412,6 +422,151 @@ function QueuedMessageRowContent({
 	);
 }
 
+/** The PR a relayed message reports on. What an automation or an outside tool sent is theirs, whatever its text says, as in the conversation. */
+const relayedFeedbackOf = (message: ConversationMessage) => (relayedVia(message) ? undefined : pullRequestFeedbackOf(message));
+
+/** The glyph that says what kind of row a relayed message is. */
+const relayGlyph = (lead: ConversationMessage) => (relayedFeedbackOf(lead) ? GitPullRequest : lead.senderSessionId ? Bot : CircleAlert);
+
+/** Who sent a relayed message, and what it says and attaches, without the sender prefix its text may carry. `typed` marks an automation's prompt, which a person wrote. */
+function relayParts(message: ConversationMessage): { name?: string; said: Parameters<typeof AgentFiles>[0]["files"]; typed?: boolean } {
+	const updates = workerUpdatesOf(message);
+	if (updates.length === 1) return { name: updates[0]!.name, said: updates[0]! };
+	const via = relayedVia(message);
+	return { name: via?.name || message.senderLabel, said: agentParts(via?.body ?? message.text, message.cloudAttachments), typed: via?.automation };
+}
+
+/**
+ * One row for what someone else sent, on the dock's grid: a glyph for its kind,
+ * one line of it, and everything it says a click away. It has no actions: only
+ * the user's own messages can be steered, edited or deleted.
+ */
+function QueuedRelayFrame({ turnId, icon: Icon, hiddenFromView, portalContainer, dock, label, details }: {
+	turnId: string;
+	icon: typeof Bot;
+	hiddenFromView?: boolean;
+	portalContainer?: HTMLElement | null;
+	/** The details open above the whole dock, so its header and its other rows stay in reach. */
+	dock: RefObject<HTMLDivElement | null>;
+	label: ReactNode;
+	details: ReactNode;
+}) {
+	const [open, setOpen] = useState(false);
+	const labelId = useId();
+	return (
+		<div
+			className={cn("queue-dock-row relative w-full min-w-0 max-w-full overflow-hidden", details && "group/queued-relay")}
+			data-testid={`queued-relay-${turnId}`}
+			aria-hidden={hiddenFromView ? true : undefined}
+			inert={hiddenFromView ? true : undefined}
+		>
+			<Popover open={open} onOpenChange={setOpen}>
+				<PopoverAnchor virtualRef={dock as RefObject<HTMLDivElement>} />
+				{details ? (
+					<PopoverTrigger asChild>
+						{/* The whole row opens it. A link in the row sits above this, so it still opens. */}
+						<Pressable aria-labelledby={labelId} className="absolute inset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring" />
+					</PopoverTrigger>
+				) : null}
+				<div className="queue-dock-row-content flex h-10 w-full min-w-0 items-center gap-2.5 overflow-hidden px-3 text-xs leading-relaxed text-muted-foreground">
+					<Icon aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
+					<div id={labelId} className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+						{label}
+					</div>
+					{details ? (
+						<ChevronRight aria-hidden="true" className={cn("size-icon-xs shrink-0 group-hover/queued-relay:text-foreground", open && "rotate-90")} />
+					) : null}
+				</div>
+				{details ? (
+					<PopoverContent
+						side="top"
+						align="start"
+						collisionPadding={12}
+						portalContainer={portalContainer}
+						className="max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) overflow-y-auto"
+						data-testid={`queued-relay-details-${turnId}`}
+					>
+						{details}
+					</PopoverContent>
+				) : null}
+			</Popover>
+		</div>
+	);
+}
+
+/** Puts the rows of what others sent in what the chat gives its messages (where a link, a file or an image opens), as the dock is drawn outside the conversation. */
+export const QueuedRelaySurround = createContext<(rows: ReactNode) => ReactNode>((rows) => rows);
+
+function QueuedRelayRows({ children }: { children: ReactNode }) {
+	return <>{useContext(QueuedRelaySurround)(children)}</>;
+}
+
+function QueuedRelayRow({ relay, lead, burst, hiddenFromView, portalContainer, dock }: {
+	relay: QueuedRelay;
+	/** The message the row is drawn for, and the PR feedback burst it leads, if any. */
+	lead: ConversationMessage;
+	burst?: readonly ConversationMessage[];
+	hiddenFromView?: boolean;
+	portalContainer?: HTMLElement | null;
+	dock: RefObject<HTMLDivElement | null>;
+}) {
+	const { t } = useTranslation();
+	if (relayedFeedbackOf(lead)) {
+		return (
+			<AutomationMessage
+				message={lead}
+				queued
+				burst={burst}
+				fallback={null}
+				pullRequestRow={(heading, details) => (
+					<QueuedRelayFrame
+						turnId={relay.turnId}
+						icon={GitPullRequest}
+						hiddenFromView={hiddenFromView}
+						portalContainer={portalContainer}
+						dock={dock}
+						label={<span className="min-w-0 truncate">{heading}</span>}
+						details={details ? <div className="divide-y divide-border">{details}</div> : null}
+					/>
+				)}
+			/>
+		);
+	}
+	const { name, said } = relayParts(lead);
+	const fileNames = [...(said.paths ?? []).map((path) => said.names?.[path] ?? attachmentName(path)), ...(said.cloudAttachments ?? []).map((file) => file.fileName)];
+	return (
+		<QueuedRelayFrame
+			turnId={relay.turnId}
+			icon={relayGlyph(lead)}
+			hiddenFromView={hiddenFromView}
+			portalContainer={portalContainer}
+			dock={dock}
+			label={
+				<>
+					<span className="max-w-1/2 shrink-0 truncate font-medium text-foreground">{name || t("composerMenu.automation")}</span>
+					<span className="min-w-0 truncate group-hover/queued-relay:text-foreground">
+						{oneLine(markdownPreviewLines(said.body).join(" ") || fileNames.join(", "), ROW_QUOTE_LENGTH)}
+					</span>
+				</>
+			}
+			details={
+				<div className="flex min-w-0 flex-col gap-3 p-3">
+					{relay.messages.map((message) => {
+						if (!relayedVia(message) && automationOf(message)) return <AutomationMessage key={message.id} message={message} queued fallback={null} />;
+						const { said, typed } = relayParts(message);
+						return (
+							<div key={message.id} className="min-w-0">
+								<AgentFiles files={said} />
+								{typed ? <div className={USER_BODY_CLASS}><UserMarkdown text={said.body} /></div> : <AgentProse text={said.body} />}
+							</div>
+						);
+					})}
+				</div>
+			}
+		/>
+	);
+}
+
 function SortableQueuedMessageRow({
 	turnId,
 	message,
@@ -527,8 +682,13 @@ function SortableQueuedMessageRow({
 	);
 }
 
+const NO_RELAYS: readonly QueuedRelay[] = [];
+
 export const QueuedMessageDock = memo(function QueuedMessageDock({
 	messages,
+	relays = NO_RELAYS,
+	relayDetailsContainer,
+	openMemory,
 	disabled,
 	sending,
 	editingTurnId,
@@ -550,6 +710,12 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	attachmentSource,
 }: {
 	messages: QueuedMessage[];
+	/** What others sent that waits too, listed above the user's own messages and counted with them. */
+	relays?: readonly QueuedRelay[];
+	/** Where a row's detail mounts: the chat's fullscreen element while there is one, as the browser draws nothing outside it. */
+	relayDetailsContainer?: HTMLElement | null;
+	/** Whether the dock was last open, kept by the chat: the chat box, and the dock in it, is rebuilt when an edit starts or ends. */
+	openMemory?: { current: boolean | undefined };
 	/** Where rows read attached images from; without it, images show by name. */
 	attachmentSource?: QueuedAttachmentSource;
 	disabled?: boolean;
@@ -579,7 +745,49 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	steeringTurnIds?: ReadonlySet<string>;
 	steerErrors?: Readonly<Record<string, string>>;
 }) {
-	const [expanded, setExpanded] = useState(true);
+	const { t, i18n } = useTranslation();
+	// Back-to-back feedback for one PR is one row, as it is one line in the chat.
+	const relayRows = useMemo(() => {
+		const bursts = pullRequestBursts(relays.flatMap((relay) => relay.messages.map((message) => (relayedVia(message) ? undefined : message))));
+		return relays.flatMap((relay) => {
+			const lead = relay.messages.find((message) => bursts.get(message.id) !== null);
+			return lead ? [{ relay, lead, burst: bursts.get(lead.id) ?? undefined }] : [];
+		});
+	}, [relays]);
+	const count = messages.length + relayRows.length;
+	// Folded, the header names what others sent: the first three PRs or senders, how many rows each has, and how many more wait.
+	const digest = useMemo(() => {
+		const subjects: { pr?: PullRequestRef; name: string; rows: number; glyph: typeof Bot }[] = [];
+		for (const { lead } of relayRows) {
+			const pr = relayedFeedbackOf(lead);
+			const name = pr ? `#${pr.number}` : relayParts(lead).name || t("composerMenu.automation");
+			const known = subjects.find((subject) => (pr && subject.pr ? samePullRequest(pr, subject.pr) : !pr && !subject.pr && subject.name === name));
+			if (known) known.rows += 1;
+			else subjects.push({ pr, name, rows: 1, glyph: relayGlyph(lead) });
+		}
+		const named = subjects.slice(0, QUEUE_DIGEST_SUBJECTS);
+		if (named.length === 0) return null;
+		const more = count - named.reduce((rows, subject) => rows + subject.rows, 0);
+		const parts = new Intl.ListFormat(i18n.language, { type: "conjunction" }).formatToParts([
+			...named.map(({ name, rows }) => (rows > 1 ? `${name} (${rows})` : name)),
+			...(more > 0 ? [t("chat.queue.more", { count: more })] : []),
+		]);
+		const listed = parts.filter((part) => part.type === "element");
+		return parts.map((part, index) => {
+			const Glyph = part.type === "element" ? named[listed.indexOf(part)]?.glyph : undefined;
+			return Glyph ? (
+				<span key={index}>
+					<Glyph aria-hidden="true" className="mr-1 inline size-icon-xs align-text-bottom text-passive" />
+					{part.value}
+				</span>
+			) : part.value;
+		});
+	}, [relayRows, count, t, i18n.language]);
+	// A long queue opens folded, so it does not stand between the reader and the chat.
+	const [expanded, setExpanded] = useState(() => openMemory?.current ?? (count <= QUEUE_DOCK_VISIBLE_ROWS || Boolean(editingTurnId)));
+	useEffect(() => {
+		if (openMemory) openMemory.current = expanded;
+	}, [expanded, openMemory]);
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [displayOrder, setDisplayOrder] = useState<string[] | null>(null);
 	const [hoverSteerSuppressed, setHoverSteerSuppressed] = useState(false);
@@ -588,9 +796,11 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	const [dragSnapshot, setDragSnapshot] = useState<DragRowSnapshot | null>(null);
 	const [hoveredTurnId, setHoveredTurnId] = useState<string | null>(null);
 	const scrollRef = useRef<HTMLDivElement>(null);
+	const dockRef = useRef<HTMLDivElement>(null);
 	const hoverSteerSuppressTimer = useRef<number | undefined>(undefined);
 	const [handledSteerNextRequest, setHandledSteerNextRequest] = useState(steerNextRequest ?? 0);
 	const steerNextInFlight = useRef(false);
+	const [steerNextSettled, setSteerNextSettled] = useState(0);
 	const reorderSensors = useSensors(
 		useSensor(PointerSensor, {
 			activationConstraint: { distance: REORDER_ACTIVATION_DISTANCE },
@@ -618,7 +828,6 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		[],
 	);
 
-	const count = messages.length;
 	const hasMore = count > 1;
 	const isOpen = !hasMore || expanded;
 	const expandedRows = Math.min(count, QUEUE_DOCK_VISIBLE_ROWS);
@@ -698,6 +907,11 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 
 	useEffect(() => {
 		if (steerNextRequest === undefined || steerNextRequest <= handledSteerNextRequest) return;
+		// Nothing of the user's waits: a shortcut still owed is not for the message they write next.
+		if (messages.length === 0) {
+			setHandledSteerNextRequest(steerNextRequest);
+			return;
+		}
 		if (steerNextInFlight.current) return;
 		if (!canSteerNext || !onPromoteQueuedTurn) {
 			setHandledSteerNextRequest(steerNextRequest);
@@ -716,21 +930,26 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			return;
 		}
 		steerNextInFlight.current = true;
+		const handling = handledSteerNextRequest + 1;
 		void runAction(next.turnId, () => onPromoteQueuedTurn(next.turnId)).finally(() => {
 			steerNextInFlight.current = false;
-			setHandledSteerNextRequest((request) => request + 1);
+			setHandledSteerNextRequest((request) => Math.max(request, handling));
+			// Wakes this effect for a shortcut pressed meanwhile, which the count above may not.
+			setSteerNextSettled((count) => count + 1);
 		});
 	}, [
 		canSteerNext,
 		canSteerMessage,
 		displayMessages,
 		handledSteerNextRequest,
+		messages.length,
 		nextQueuedTurnId,
 		onPromoteQueuedTurn,
 		pendingMessages.length,
 		runAction,
 		sending,
 		steerNextRequest,
+		steerNextSettled,
 	]);
 
 	useEffect(() => {
@@ -802,6 +1021,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 
 	return (
 		<div
+			ref={dockRef}
 			className="queue-dock overflow-hidden rounded-[var(--radius-chat-composer)] border border-border bg-surface"
 			data-testid="queued-message-dock"
 			data-collapsible={hasMore ? "true" : "false"}
@@ -830,14 +1050,17 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 						)}
 					/>
 				</span>
-				<span className="queue-dock-label text-xs font-medium text-muted-foreground">
+				<span className="queue-dock-label shrink-0 text-xs font-medium text-muted-foreground">
 					<span
 						className="inline-block w-fit"
 					>
-						{count} Queued {count === 1 ? "Message" : "Messages"}
+						{t("chat.queue.waiting", { count })}
 					</span>
 					{editingTurnId ? " · editing" : ""}
 				</span>
+				{digest && !isOpen ? (
+					<span className="min-w-0 truncate text-xs text-muted-foreground" data-testid="queued-message-digest">{digest}</span>
+				) : null}
 			</Pressable>
 			{count > 0 ? (
 				<div
@@ -868,6 +1091,20 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 									isOpen && count >= QUEUE_DOCK_VISIBLE_ROWS && "queue-dock-scroll-active",
 								)}
 							>
+								<QueuedRelayRows>
+									{relayRows.map(({ relay, lead, burst }, index) => (
+										<QueuedRelayRow
+											key={relay.turnId}
+											relay={relay}
+											lead={lead}
+											burst={burst}
+											// Folded, the dock keeps one row in view: the user's next message, or else the first of these.
+											hiddenFromView={!isOpen && (messages.length > 0 || index !== 0)}
+											portalContainer={relayDetailsContainer}
+											dock={dockRef}
+										/>
+									))}
+								</QueuedRelayRows>
 								{displayMessages.map(({ turnId, message, pending, resetContext }, index) => {
 									const steering = steeringTurnIds?.has(turnId) ?? false;
 									const deleting = cancelPendingTurnId === turnId;

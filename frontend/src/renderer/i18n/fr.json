@@ -374,6 +374,8 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Ajoutez un message pendant que {{agent}} se prépare",
 	"chat.queue.resumePlaceholder": "Envoyez un message pour reprendre la file d’attente",
+	"chat.queue.more": "{{count}} de plus",
+	"chat.queue.waiting": "{{count}} en attente",
 	"chat.accountSwitching": "Changement de compte…",
 	"chat.slack.fromChannel": "Depuis {{channel}} dans Slack · les réponses y sont aussi envoyées",
 	"chat.slack.fromDirect": "Depuis un message direct Slack · les réponses y sont aussi envoyées",

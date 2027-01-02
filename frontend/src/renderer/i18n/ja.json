@@ -367,6 +367,8 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} の準備中にメッセージを追加できます",
 	"chat.queue.resumePlaceholder": "メッセージを送信すると、キューが再開します",
+	"chat.queue.more": "他 {{count}} 件",
+	"chat.queue.waiting": "{{count}} 件が待機中",
 	"chat.accountSwitching": "アカウントを切り替え中…",
 	"chat.slack.fromChannel": "Slack の {{channel}} から · 回答はそこにも送信されます",
 	"chat.slack.fromDirect": "Slack のダイレクトメッセージから · 回答はそこにも送信されます",

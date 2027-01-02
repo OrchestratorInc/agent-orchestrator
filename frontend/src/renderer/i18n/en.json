@@ -395,6 +395,8 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "Queue a follow-up while {{agent}} gets ready",
 	"chat.queue.resumePlaceholder": "Send a message to resume the queue",
+	"chat.queue.more": "{{count}} more",
+	"chat.queue.waiting": "{{count}} waiting",
 	"chat.accountSwitching": "Switching account…",
 	"chat.slack.fromChannel": "From {{channel}} in Slack · answers go there too",
 	"chat.slack.fromDirect": "From a Slack direct message · answers go there too",

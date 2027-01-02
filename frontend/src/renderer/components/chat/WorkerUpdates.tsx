@@ -64,12 +64,12 @@ export interface WorkerUpdate {
 	createdAt: string;
 }
 
-function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudAttachments"]) {
+export function agentParts(text: string, cloudAttachments?: ConversationMessage["cloudAttachments"]) {
 	const { body, attachments, names } = stagedAttachmentParts(text);
 	return { body, paths: attachments.length ? attachments : undefined, names, cloudAttachments };
 }
 
-function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
+export function AgentFiles({ files }: { files: ReturnType<typeof agentParts> | WorkerUpdate }) {
 	const { t } = useTranslation();
 	const source = useChatAttachmentSource();
 	if (!files.paths?.length && !files.cloudAttachments?.length) return null;
@@ -956,7 +956,7 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 		</SenderBubble>
 	);
 	return session.kind === "orchestrator" && workspace.identity && href ? (
-		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} fallback={row}>
+		<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={update.createdAt} queued={queued} fallback={row}>
 			<AgentBody files={update} />
 		</OrchestratorSender>
 	) : row;
@@ -1037,7 +1037,7 @@ export function OpeningBrief({ message, queued, status, open, onOpenChange }: {
 	return (
 		<div className="min-w-0" data-chat-focus-id={message.id}>
 			{orchestrator && workspace.identity && href ? (
-				<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={message.createdAt} fallback={row}>
+				<OrchestratorSender workspace={workspace} href={href} kind={kind} createdAt={message.createdAt} queued={queued} fallback={row}>
 					{summary}
 				</OrchestratorSender>
 			) : row}
@@ -1090,10 +1090,10 @@ function BriefSummary({ messageId, title, body, open, onOpenChange }: {
 	);
 }
 
-function OrchestratorSender({ workspace, href, kind, createdAt, fallback, children }: { workspace: WorkspaceSummary; href: string; kind?: string; createdAt: string; fallback: ReactNode; children: ReactNode }) {
+function OrchestratorSender({ workspace, href, kind, createdAt, queued, fallback, children }: { workspace: WorkspaceSummary; href: string; kind?: string; createdAt: string; queued?: boolean; fallback: ReactNode; children: ReactNode }) {
 	const bot = useProjectOrchestratorBot(workspace);
 	if (!bot) return <>{fallback}</>;
-	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={kind} createdAt={createdAt}>{children}</SenderBubble>;
+	return <SenderBubble avatar={<BotMascot color={bot.color} size="sm" />} name={bot.name} href={href} kind={kind} createdAt={createdAt} queued={queued}>{children}</SenderBubble>;
 }
 
 // The name a sender gets once `ao send` (sender) and the daemon (senderName) have cleaned and cut it.

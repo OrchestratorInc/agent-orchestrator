@@ -327,6 +327,8 @@
 	"chat.removeAnnotation": "{{count}} numaralı açıklama notunu kaldır",
 	"chat.startup.queuePlaceholder": "{{agent}} hazırlanırken sonraki mesajınızı sıraya ekleyin",
 	"chat.queue.resumePlaceholder": "Sırayı sürdürmek için bir mesaj gönderin",
+	"chat.queue.more": "{{count}} tane daha",
+	"chat.queue.waiting": "{{count}} bekliyor",
 	"chat.accountSwitching": "Hesap değiştiriliyor…",
 	"chat.slack.fromChannel": "Slack'teki {{channel}} kanalından · yanıtlar oraya da gider",
 	"chat.slack.fromDirect": "Slack doğrudan mesajından · yanıtlar oraya da gider",

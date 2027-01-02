@@ -367,6 +367,8 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} 准备期间可先排队发送消息",
 	"chat.queue.resumePlaceholder": "发送消息以继续处理队列",
+	"chat.queue.more": "另有 {{count}} 条",
+	"chat.queue.waiting": "{{count}} 项等待中",
 	"chat.accountSwitching": "正在切换账号…",
 	"chat.slack.fromChannel": "来自 Slack 的 {{channel}} · 回复也会发到那里",
 	"chat.slack.fromDirect": "来自 Slack 私信 · 回复也会发到那里",

@@ -367,6 +367,8 @@
 	"chat.removeAnnotation": "Remove annotation {{count}}",
 	"chat.startup.queuePlaceholder": "{{agent}} 준비 중에 다음 메시지를 대기열에 추가하세요",
 	"chat.queue.resumePlaceholder": "메시지를 보내면 대기열이 다시 시작됩니다",
+	"chat.queue.more": "외 {{count}}개",
+	"chat.queue.waiting": "대기 중 {{count}}개",
 	"chat.accountSwitching": "계정 전환 중…",
 	"chat.slack.fromChannel": "Slack의 {{channel}}에서 보냄 · 답변도 그곳에 게시됩니다",
 	"chat.slack.fromDirect": "Slack 다이렉트 메시지에서 보냄 · 답변도 그곳에 게시됩니다",

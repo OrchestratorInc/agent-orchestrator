@@ -280,6 +280,44 @@ describe("ChatComposer steering", () => {
 		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenNthCalledWith(2, "queued-2"));
 	});
 
+	it("does not steer a message written after the queue emptied with a shortcut pressed before it", async () => {
+		let resolveFirst!: () => void;
+		const onPromoteQueuedTurn = vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirst = resolve; })).mockResolvedValue(undefined);
+		const relays = [{ turnId: "relay-1", messages: [{ kind: "message" as const, id: "relay-message", turnId: "relay-1", sequence: 9, revision: 0, role: "user" as const, origin: "automation" as const, text: "Hold the bump.", streaming: false, createdAt: "2026-12-26T10:00:00Z" }] }];
+		const dock = (messages: QueuedMessage[], steerNextRequest: number) => (
+			<QueuedMessageDock messages={messages} relays={relays} canSteer canSteerNext steerNextRequest={steerNextRequest} onPromoteQueuedTurn={onPromoteQueuedTurn} />
+		);
+		const { rerender } = render(dock([queuedMessage("queued-1", "first")], 0));
+		rerender(dock([queuedMessage("queued-1", "first")], 1));
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+		rerender(dock([queuedMessage("queued-1", "first")], 2));
+		rerender(dock([], 2));
+		rerender(dock([queuedMessage("queued-2", "written later")], 2));
+		resolveFirst();
+		await act(async () => {});
+		expect(onPromoteQueuedTurn).toHaveBeenCalledTimes(1);
+		rerender(dock([queuedMessage("queued-2", "written later")], 3));
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenNthCalledWith(2, "queued-2"));
+	});
+
+	it("steers a message written after the queue emptied when the shortcut is pressed for it, once the earlier steer settles", async () => {
+		let resolveFirst!: () => void;
+		const onPromoteQueuedTurn = vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => { resolveFirst = resolve; })).mockResolvedValue(undefined);
+		const relays = [{ turnId: "relay-1", messages: [{ kind: "message" as const, id: "relay-message", turnId: "relay-1", sequence: 9, revision: 0, role: "user" as const, origin: "automation" as const, text: "Hold the bump.", streaming: false, createdAt: "2026-12-26T10:00:00Z" }] }];
+		const dock = (messages: QueuedMessage[], steerNextRequest: number) => (
+			<QueuedMessageDock messages={messages} relays={relays} canSteer canSteerNext steerNextRequest={steerNextRequest} onPromoteQueuedTurn={onPromoteQueuedTurn} />
+		);
+		const { rerender } = render(dock([queuedMessage("queued-1", "first")], 0));
+		rerender(dock([queuedMessage("queued-1", "first")], 1));
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
+		rerender(dock([], 1));
+		rerender(dock([queuedMessage("queued-2", "written later")], 2));
+		await act(async () => {});
+		expect(onPromoteQueuedTurn).toHaveBeenCalledTimes(1);
+		resolveFirst();
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenNthCalledWith(2, "queued-2"));
+	});
+
 	it("does not steer the next queued message from a held Enter key", async () => {
 		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
 		render(
@@ -550,7 +588,7 @@ describe("ChatWorkspace steering", () => {
 			/>,
 		);
 		const dock = screen.getByTestId("queued-message-dock");
-		expect(within(dock).getByText("2 Queued Messages")).toBeVisible();
+		expect(within(dock).getByText("2 waiting")).toBeVisible();
 		expect(within(dock).getByText("first queued")).toBeVisible();
 		expect(within(dock).getByText("second queued")).toBeVisible();
 		expect(screen.queryByText("Queued · sends when the agent finishes")).not.toBeInTheDocument();
