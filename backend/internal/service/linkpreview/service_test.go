@@ -397,3 +397,64 @@ func TestPreviewFailureCacheWindows(t *testing.T) {
 		t.Fatalf("non-HTML result should outlive the fetch failure window; hits %d -> %d", before, got)
 	}
 }
+
+func TestDefaultClientFetchesPublicAddressesOnly(t *testing.T) {
+	var hits atomic.Int32
+	local := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><head><title>local page</title></head></html>")
+	}))
+	defer local.Close()
+
+	svc := New(nil)
+	if transport, ok := svc.client.Transport.(*http.Transport); !ok || transport.Proxy != nil {
+		t.Error("the default client must connect directly, not through a proxy")
+	}
+	p, err := svc.Preview(context.Background(), local.URL)
+	if !errors.Is(err, ErrFetchFailed) {
+		t.Errorf("preview of a local address = %+v, err = %v, want ErrFetchFailed", p, err)
+	}
+	if got := hits.Load(); got != 0 {
+		t.Errorf("local server received %d requests, want 0", got)
+	}
+
+	for address, wantPublic := range map[string]bool{
+		"127.0.0.1:80":              false,
+		"[::1]:80":                  false,
+		"[::ffff:127.0.0.1]:80":     false,
+		"0.0.0.0:80":                false,
+		"[::]:80":                   false,
+		"10.0.0.1:80":               false,
+		"172.16.0.1:80":             false,
+		"192.168.1.1:80":            false,
+		"[::ffff:192.168.1.1]:80":   false,
+		"169.254.169.254:80":        false,
+		"100.64.0.1:80":             false,
+		"[fe80::1]:80":              false,
+		"[fc00::1]:80":              false,
+		"224.0.0.1:80":              false,
+		"0.1.2.3:80":                false,
+		"192.0.0.8:80":              false,
+		"198.18.0.1:80":             false,
+		"240.0.0.1:80":              false,
+		"[::7f00:1]:80":             false,
+		"[2002:a00:1::1]:80":        false,
+		"[fec0::1]:80":              false,
+		"[fec0::1%eth0]:80":         false,
+		"[2001:db8::1]:80":          false,
+		"192.0.2.1:80":              false,
+		"198.51.100.1:80":           false,
+		"203.0.113.1:80":            false,
+		"[64:ff9b:1::a00:1]:80":     false,
+		"[64:ff9b::a00:1]:80":       false,
+		"[64:ff9b::a9fe:a9fe]:80":   false,
+		"[64:ff9b::5db8:d822]:443":  true,
+		"93.184.216.34:443":         true,
+		"[2606:4700:4700::1111]:53": true,
+	} {
+		if err := publicAddressOnly("tcp", address, nil); (err == nil) != wantPublic {
+			t.Errorf("publicAddressOnly(%q) = %v, want public = %v", address, err, wantPublic)
+		}
+	}
+}
