@@ -153,7 +153,8 @@ function unwrapInterpreter(words: Word[]): string | null {
 	if (!interpreter) return null;
 	const rest = words.slice(1);
 	// "./cmd /config/app.yml" is a macOS or Linux program named cmd, not cmd.exe with "/c" attached.
-	const posixLauncher = /\//.test(words[0].text) && !/\.exe$/i.test(words[0].text);
+	// A drive letter ("C:/Windows/System32/cmd") still names cmd.exe.
+	const posixLauncher = /\//.test(words[0].text) && !/\.exe$/i.test(words[0].text) && !/^[A-Za-z]:/.test(words[0].text);
 	for (let i = 0; i < rest.length; i++) {
 		const word = rest[i].text;
 		if (!interpreter.option.test(word)) return null;
@@ -164,9 +165,11 @@ function unwrapInterpreter(words: Word[]): string | null {
 			if (attached) payload.unshift({ ...rest[i], text: word.slice(2), raw: rest[i].raw.slice(2) });
 			const commandWords: Word[] = [];
 			for (let j = 0; j < payload.length; j++) {
-				const redirect = payload[j].quoted ? null : REDIRECT.exec(payload[j].text);
+				// Read the operator off the raw word: a quoted target, as in >"build log.txt", marks the whole word quoted,
+				// while a quoted literal such as ">" starts with its quote and stays.
+				const redirect = /^(?:\d*|&)(?:>>?|<)/.exec(payload[j].raw);
 				if (redirect) {
-					if (!redirect[3]) j++;
+					if (redirect[0] === payload[j].raw) j++;
 					continue;
 				}
 				commandWords.push(payload[j]);

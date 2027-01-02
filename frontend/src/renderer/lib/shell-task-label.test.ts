@@ -47,6 +47,10 @@ describe("shellTaskLabel", () => {
 		["cmd /cnpm run build", { kind: "build" }],
 		['cmd /c"npm run build" > build.log', { kind: "build" }],
 		["C:/Windows/System32/cmd.exe /knpm run dev", { kind: "devServer" }],
+		["C:/Windows/System32/cmd /cnpm run build", { kind: "build" }],
+		// A quoted redirection target is still log plumbing.
+		['cmd /c"npm run build" 2>"build log.txt"', { kind: "build" }],
+		['cmd /c "npm run build" >"build.log"', { kind: "build" }],
 		["pwsh -NoProfile -Command npm run lint", { kind: "lint" }],
 		// Of a lone "&", the step it backgrounds is the task, not the one-shot after it.
 		["npm run dev > /tmp/dev.log 2>&1 & echo $!", { kind: "devServer" }],
