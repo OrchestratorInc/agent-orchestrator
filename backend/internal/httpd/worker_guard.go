@@ -63,7 +63,7 @@ var projectAdminRoutes = map[string]string{
 // In Orchestrator V2 only the user changes them.
 var userSettingRoutes = map[string]string{
 	"PATCH /api/v1/settings/background-ci":                "changing Background CI",
-	"PATCH /api/v1/settings/harness-defaults/{agent}":     "changing an agent's default permission mode",
+	"PATCH /api/v1/settings/harness-defaults/{agent}":     "changing an agent's defaults",
 	"PATCH /api/v1/settings/orchestrator-mode":            "changing the orchestrator mode",
 	"PATCH /api/v1/settings/computer-use":                 "changing computer use",
 	"PATCH /api/v1/settings/claude-in-chrome":             "changing browser access",
@@ -182,6 +182,9 @@ func userOnly(r *http.Request, route string) (code, message string) {
 		return "PROJECT_ADMIN_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to change projects and repos in the app."
 	}
 	if command, ok := userSettingRoutes[route]; ok {
+		if route == "PATCH /api/v1/settings/harness-defaults/{agent}" {
+			command = agentDefaultsChange(r)
+		}
 		return "SETTINGS_USER_ONLY", command + " is not available to agents in Orchestrator V2. Ask the user to do it in the app."
 	}
 	switch route {
@@ -196,6 +199,34 @@ func userOnly(r *http.Request, route string) (code, message string) {
 		return "SWITCH_PERMISSION_USER_ONLY", "An agent can switch a session to auto or a stricter permission mode in Orchestrator V2, not to one that bypasses permissions. Ask the user to do it in the app."
 	}
 	return "", ""
+}
+
+// maxAgentDefaultsPeek bounds what is read only to word a refusal; a longer body is named as a whole.
+const maxAgentDefaultsPeek = 1 << 20
+
+// agentDefaultsChange names the one agent default a request changes, or the defaults as a whole.
+func agentDefaultsChange(r *http.Request) string {
+	body, err := peekBodyUpTo(r, maxAgentDefaultsPeek+1)
+	var req controllers.UpdateHarnessDefaultRequest
+	var changes []string
+	if err == nil && len(body) <= maxAgentDefaultsPeek && json.Unmarshal(body, &req) == nil {
+		if req.DefaultModel != nil {
+			changes = append(changes, "default model")
+		}
+		if req.DefaultEffort != nil {
+			changes = append(changes, "default effort")
+		}
+		if req.Permissions != nil {
+			changes = append(changes, "default permission mode")
+		}
+		if req.DisabledModels != nil {
+			changes = append(changes, "hidden models")
+		}
+	}
+	if len(changes) != 1 {
+		changes = []string{"defaults"}
+	}
+	return "changing an agent's " + changes[0]
 }
 
 // switchLoosens reports a session switch that asks for more than Auto, or that cannot be read.
@@ -297,14 +328,27 @@ func subagentSpawn(r *http.Request) bool {
 
 // peekBody reads as much of the body as the session controller accepts and puts it back for the handler.
 func peekBody(r *http.Request) ([]byte, error) {
+	return peekBodyUpTo(r, controllers.MaxSpawnBodyBytes)
+}
+
+func peekBodyUpTo(r *http.Request, limit int64) ([]byte, error) {
 	original := r.Body
-	body, err := io.ReadAll(io.LimitReader(original, controllers.MaxSpawnBodyBytes))
+	body, err := io.ReadAll(io.LimitReader(original, limit))
+	rest := io.Reader(original)
+	if err != nil {
+		rest = failedRead{err}
+	}
 	r.Body = struct {
 		io.Reader
 		io.Closer
-	}{io.MultiReader(bytes.NewReader(body), original), original}
+	}{io.MultiReader(bytes.NewReader(body), rest), original}
 	return body, err
 }
+
+// failedRead repeats a body's read error, which net/http reports only once.
+type failedRead struct{ err error }
+
+func (f failedRead) Read([]byte) (int, error) { return 0, f.err }
 
 // guardSessions is what the worker guard reads about sessions.
 type guardSessions interface {
