@@ -39,8 +39,13 @@ prior turns, so it is not duplicated mid-conversation.
 AO runs one headless task per terminal session:
 
 ```bash
-dsh --profile headless "<task>"
+dsh --profile headless --patch <AO data dir>/deepseek-harness/headless-credentials.patch.yml "<task>"
 ```
+
+The shipped headless profile turns the saved credential store off and reads only
+environment keys. The overlay turns the store back on, as the Harness documents,
+so a key saved in AO works in a terminal session as it does in Chat. A saved key
+wins over one in the environment, also as in Chat.
 
 The profile answers one task, prints the answer, and exits, so a terminal session
 is a one-shot run rather than an interactive TUI. The headless profile has no

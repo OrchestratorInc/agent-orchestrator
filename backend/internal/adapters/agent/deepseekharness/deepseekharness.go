@@ -16,7 +16,7 @@
 //
 // Launch shape:
 //
-//	dsh --profile headless <task>
+//	dsh --profile headless --patch <saved-credentials overlay> <task>
 //
 // The task is a positional argument; DeepSeek Harness joins multiple words with
 // spaces. It falls back to reading the task from stdin both when no task is
@@ -46,12 +46,14 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -61,6 +63,14 @@ const adapterID = "deepseek-harness"
 // headlessProfile is the shipped DeepSeek Harness profile that answers a single
 // task and exits.
 const headlessProfile = "headless"
+
+// The shipped headless profile turns the saved credential store off, so a key
+// saved in Orchestrator reaches Chat but not a terminal task. dsh documents
+// this overlay to turn it back on.
+const (
+	savedKeyPatchName = "headless-credentials.patch.yml"
+	savedKeyPatch     = "- id: credentials\n  disabled: false\n"
+)
 
 // stdioTaskLiteral is the task text DeepSeek Harness treats as "read the task
 // from stdin" rather than as a prompt.
@@ -109,7 +119,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 
 // GetLaunchCommand builds the argv to run one headless task:
 //
-//	dsh --profile headless <task>
+//	dsh --profile headless --patch <saved-credentials overlay> <task>
 //
 // No --session-id is passed: DeepSeek Harness reads that flag as "adopt this
 // already persisted session" and rejects an id it has not seen, and cfg.SessionID
@@ -142,13 +152,17 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if err != nil {
 		return nil, err
 	}
-	return resolveWindowsShimArgv([]string{binary, "--profile", headlessProfile, task}, exec.LookPath), nil
+	argv, err := headlessArgv(ctx, binary, cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	return resolveWindowsShimArgv(append(argv, task), exec.LookPath), nil
 }
 
 // GetRestoreCommand rebuilds the argv that continues a persisted DeepSeek
 // Harness session when its id is known:
 //
-//	dsh --profile headless --session-id <id> <task>
+//	dsh --profile headless --patch <saved-credentials overlay> --session-id <id> <task>
 //
 // A terminal launch only has that id when AO captured one into session metadata,
 // which needs a hook surface DeepSeek Harness does not expose; in practice the id
@@ -183,7 +197,30 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	return resolveWindowsShimArgv([]string{binary, "--profile", headlessProfile, "--session-id", agentSessionID, task}, exec.LookPath), true, nil
+	argv, err := headlessArgv(ctx, binary, cfg.DataDir)
+	if err != nil {
+		return nil, false, err
+	}
+	return resolveWindowsShimArgv(append(argv, "--session-id", agentSessionID, task), exec.LookPath), true, nil
+}
+
+func headlessArgv(ctx context.Context, binary, dataDir string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	argv := append(make([]string, 0, 8), binary, "--profile", headlessProfile)
+	if strings.TrimSpace(dataDir) == "" {
+		return argv, nil
+	}
+	dir := filepath.Join(dataDir, adapterID)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, errors.Errorf("create DeepSeek Harness overlay dir: %w", err)
+	}
+	patch := filepath.Join(dir, savedKeyPatchName)
+	if err := hookutil.AtomicWriteFile(patch, []byte(savedKeyPatch), 0o600); err != nil {
+		return nil, errors.Errorf("write DeepSeek Harness overlay: %w", err)
+	}
+	return append(argv, "--patch", patch), nil
 }
 
 // SessionInfo surfaces the standard hook-derived session metadata. DeepSeek
