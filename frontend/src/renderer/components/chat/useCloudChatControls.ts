@@ -1,10 +1,11 @@
 import { useMemo } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CloudCpClient } from "../../lib/cloud-cp/client";
 import type { CloudCpClientEvent } from "../../lib/cloud-cp";
 import type { CloudCpChatBranches } from "../../lib/cloud-cp/types";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import { CHAT_COMPACT_FEATURE, MESSAGE_RERUN_FEATURE, TURN_RETRY_FEATURE } from "../../lib/cloud-offering";
+import { trackCloudTurn } from "../../lib/cloud-sent-messages";
 import type { ChatEditOutcome } from "../../types/conversation";
 import type { ChatRetryControl } from "./ChatWorkspace";
 import type { CloudChatBranchView } from "./CloudSessionChatSurface";
@@ -62,14 +63,17 @@ export function useCloudChatControls({ client, orgId, sessionId, features, disab
 	// An edit branched the chat, but which turns its shown branch holds is not known yet (or could not be read):
 	// the conversation waits for it rather than showing every branch's turns together.
 	const branchesUnknown = rerunOffered && branches === undefined;
+	const queryClient = useQueryClient();
 	const retry = useMutation({
-		mutationFn: (turnId: string) => client.retryTurn(orgId as string, sessionId, turnId, { composerEpoch: composerEpoch() }),
+		mutationFn: (turnId: string) => trackCloudTurn(queryClient, orgId as string, sessionId,
+			client.retryTurn(orgId as string, sessionId, turnId, { composerEpoch: composerEpoch() })),
 		onSettled: refresh,
 	});
 	const rerun = useMutation({
 		mutationFn: ({ turnId, text, clientMessageId }: { turnId: string; text: string; clientMessageId?: string }) =>
-			client.rerunEditedMessage(orgId as string, sessionId, turnId, { text, composerEpoch: composerEpoch() },
-				clientMessageId ? { idempotencyKey: clientMessageId } : undefined),
+			trackCloudTurn(queryClient, orgId as string, sessionId,
+				client.rerunEditedMessage(orgId as string, sessionId, turnId, { text, composerEpoch: composerEpoch() },
+					clientMessageId ? { idempotencyKey: clientMessageId } : undefined)),
 		onSettled: refresh,
 	});
 	const activate = useMutation({

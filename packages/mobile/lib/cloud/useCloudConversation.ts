@@ -784,13 +784,16 @@ export function useCloudConversation(input: {
 	hiddenRef.current = hiddenTurnIds;
 	const holdsConversation = useCallback((list: readonly CloudClientEvent[]) => {
 		const shown = sessionRef.current;
-		return !shown || showsConversation(cloudConversationSnapshot(shown, list, { partial: true, hiddenTurnIds: hiddenRef.current }).items);
+		if (!shown) return true;
+		const page = cloudConversationSnapshot(shown, list, { partial: true, hiddenTurnIds: hiddenRef.current });
+		return !page.hasUnresolvedTurnReference && showsConversation(page.items);
 	}, []);
 	const [readBack, setReadBack] = useState<{ key: string; generation: number; running: boolean }>();
 	const readBackStarted = Boolean(chatKey) && readBack !== undefined && readBack.key === chatKey && readBack.generation === generation.current;
 	const quietPage = Boolean(conversation && history?.hasOlder && !showsConversation(conversation.items));
-	const readingBack = readBackStarted ? readBack!.running : quietPage;
-	const readBackReady = active && !readBackStarted && quietPage && !history?.recentPending && !loadingOlder;
+	const missingTurn = history?.hasOlder && conversation?.hasUnresolvedTurnReference;
+	const readingBack = quietPage && (!readBackStarted || readBack!.running);
+	const readBackReady = active && !readBackStarted && (quietPage || missingTurn) && !history?.recentPending && !loadingOlder;
 	useEffect(() => {
 		if (!readBackReady || !chatKey) return;
 		// What this session holds now: the reset for another session runs first,

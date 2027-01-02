@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { CloudCpClient, CloudCpClientEvent } from "./cloud-cp";
+import { CloudCpError } from "./cloud-cp/errors";
 
 import {
 	CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, readCloudChatEvents,
@@ -42,6 +43,7 @@ export interface CloudChatHistory extends SharedCloudChatHistory {
 	 * that starts over has none, so its newest page reads back on its own.
 	 */
 	readBack?: "running" | "ended";
+	earlierTurnStart?: CloudCpClientEvent;
 }
 
 export function cloudChatEventsKey(orgId: string, sessionId: string) {
@@ -67,7 +69,12 @@ export async function readBackToCloudChat(
 	client: ChatEventsClient,
 	orgId: string,
 	sessionId: string,
-	{ holdsConversation, pages = CLOUD_CHAT_READ_BACK_PAGES, waitMs = CLOUD_CHAT_READ_BACK_WAIT_MS }: { holdsConversation: (events: CloudCpClientEvent[]) => boolean; pages?: number; waitMs?: number },
+	{ holdsConversation, recoverTurnStart, pages = CLOUD_CHAT_READ_BACK_PAGES, waitMs = CLOUD_CHAT_READ_BACK_WAIT_MS }: {
+		holdsConversation: (events: CloudCpClientEvent[]) => boolean;
+		recoverTurnStart?: (events: CloudCpClientEvent[]) => Promise<CloudCpClientEvent | undefined>;
+		pages?: number;
+		waitMs?: number;
+	},
 ): Promise<void> {
 	const eventsKey = cloudChatEventsKey(orgId, sessionId);
 	const historyKey = cloudChatHistoryKey(orgId, sessionId);
@@ -76,6 +83,7 @@ export async function readBackToCloudChat(
 	const { generation } = started;
 	queryClient.setQueryData<CloudChatHistory>(historyKey, { ...started, readBack: "running" });
 	let waited = 0;
+	let earlierTurnStart: CloudCpClientEvent | undefined;
 	try {
 		for (let read = 0; read < pages;) {
 			const history = queryClient.getQueryData<CloudChatHistory>(historyKey);
@@ -91,10 +99,25 @@ export async function readBackToCloudChat(
 			read++;
 			await loadOlderCloudChatEvents(queryClient, client, orgId, sessionId);
 		}
+		const recover = () => {
+			const history = queryClient.getQueryData<CloudChatHistory>(historyKey);
+			const events = queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey);
+			if (history?.generation !== generation || !history.hasOlder || !events?.length) return undefined;
+			return recoverTurnStart?.(events);
+		};
+		try {
+			earlierTurnStart = await recover();
+		} catch (error) {
+			if (!(error instanceof CloudCpError) || (error.status !== 0 && error.status !== 408 && error.status !== 429 && error.status < 500)) throw error;
+			const delay = error.retryAfterMs ?? 1_000;
+			if (waited + delay > waitMs) throw error;
+			await new Promise((resolve) => setTimeout(resolve, delay));
+			earlierTurnStart = await recover();
+		}
 	} finally {
 		// After the last page's own update, so no view shows the list settled before it.
 		queryClient.setQueryData<CloudChatHistory>(historyKey, (current) =>
-			current?.generation === generation ? { ...current, readBack: "ended" } : current);
+			current?.generation === generation ? { ...current, readBack: "ended", earlierTurnStart } : current);
 	}
 }
 

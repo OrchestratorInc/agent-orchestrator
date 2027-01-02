@@ -7,6 +7,7 @@ import { useEdgeFadeRef } from "../hooks/useEdgeFade";
 import { setAccountHostCloudAccess } from "../lib/account-remote-hosts";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
+import { trackCloudTurn } from "../lib/cloud-sent-messages";
 import { apiErrorException } from "../lib/api-error-exception";
 import { aoBridge } from "../lib/bridge";
 import { useUiStore } from "../stores/ui-store";
@@ -73,7 +74,8 @@ export function CloudAccessPrompt() {
 			for (const { sessionId: cloudSessionId, orgId, outsideFeedback } of asks) {
 				const { error } = await apiClient.POST("/api/v1/cloud-access-requests/{cloudSessionId}", { params: { path: { cloudSessionId } }, body: { allow, outsideFeedback } });
 				if (error) throw apiErrorException(error);
-				await client.sendSessionMessage(orgId, cloudSessionId, { text: t(allow ? "cloudAccess.allowedMessage" : "cloudAccess.deniedMessage") })
+				await trackCloudTurn(queryClient, orgId, cloudSessionId,
+					client.sendSessionMessage(orgId, cloudSessionId, { text: t(allow ? "cloudAccess.allowedMessage" : "cloudAccess.deniedMessage") }))
 					.catch(() => showGlobalToast(t("cloudAccess.notTold"), t("cloudAccess.notToldBody"), "error"));
 			}
 		},

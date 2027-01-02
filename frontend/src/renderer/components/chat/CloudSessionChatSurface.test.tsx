@@ -33,7 +33,7 @@ import { CLOUD_SETTINGS_WAIT_MS } from "../../../../../packages/shared/chat/clou
 import { cloudSessionsQueryKey, sharedCloudWorkspacesQueryKey } from "../../hooks/useWorkspaceQuery";
 import { isOpeningBrief, relayedVia, workerUpdatesOf } from "./WorkerUpdates";
 import { SendsDirectly } from "./chatBubble";
-import { CLOUD_SETTINGS_SHARE_RETRY_MS, recordCloudTerminalSelection, cloudSteerOutcomes, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
+import { CLOUD_SETTINGS_SHARE_RETRY_MS, recordCloudTerminalSelection, cloudSteerOutcomes, QUEUED_STEER_STALE_MS, cloudSteeringQueuedTurns, nextQueuedSteerDeadline, appendCloudEvents, CHAT_EVENTS_CACHE_MS, CHAT_EVENTS_SAFETY_POLL_MS, cloudExcerptText, cloudAnnotationContent, cloudMessageBody, cloudQueuedSteerErrors, CloudSessionChatSurface, cloudStartupChecklist, cloudWorkspaceFilePath, ownMessageTurns, planRefusalCode, showsConversation, toSnapshot, withCloudLoginRefusal, withEndedTurns, retireEndedTurns, activeEndedTurns, markEndedTurn } from "./CloudSessionChatSurface";
 import { isSubagentSpawn, launchedSession } from "./subagent-team";
 import { CLOUD_CHAT_NEWEST, clearCloudChatCaches, CLOUD_CHAT_READ_BACK_PAGES, cloudChatHistoryKey, mergeCloudEvents } from "../../lib/cloud-chat-history";
 import { clearPreviousAccountState } from "../../hooks/useCloudAccountSwitchReset";
@@ -46,6 +46,9 @@ const cloudMocks = vi.hoisted(() => ({
 	markSessionRead: vi.fn(async () => ({})),
 	listChatEvents: vi.fn(),
 	sendSessionMessage: vi.fn(),
+	retryTurn: vi.fn(),
+	rerunEditedMessage: vi.fn(),
+	getChatBranches: vi.fn(),
 	cancelTurn: vi.fn(),
 	steerTurn: vi.fn(),
 	editQueuedMessage: vi.fn(),
@@ -1513,6 +1516,41 @@ describe("CloudSessionChatSurface", () => {
 			{ sessionId: session.id, sequence: sequence + 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: at },
 			{ sessionId: session.id, sequence: sequence + 2, type: end, payload: { turnId, attempt: 1, ...(end === "chat.turn_aborted" ? { error: "boom" } : {}) }, createdAt: at },
 		] as CloudCpClientEvent[];
+
+		it.each(["retry", "edit"])("gives an accepted orchestrator %s one local claim window", async (action) => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			onTestFinished(() => { vi.useRealTimers(); });
+			cloudSetup.features = ["turn-retry", "message-rerun"];
+			const retry = action === "retry";
+			const original = turn(1, "original", retry ? "chat.turn_aborted" : "chat.turn_completed");
+			const [event, start] = turn(retry ? 4 : 5, "replacement", "chat.turn_completed", retry ? { retryOfTurnId: "original" } : { editOfTurnId: "original" });
+			const activation = { ...event, sequence: 4, type: "chat.branch_activated", payload: { branchId: "edited" } };
+			const events = [...original, ...(retry ? [] : [activation]), event];
+			cloudMocks.listChatEvents.mockReset().mockResolvedValueOnce({ events: original, hasMore: false, nextAfter: 3 })
+				.mockResolvedValue({ events: events.slice(3), hasMore: false, nextAfter: event.sequence });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			cloudMocks.retryTurn.mockReset().mockResolvedValue({ event });
+			cloudMocks.rerunEditedMessage.mockReset().mockResolvedValue({ event, branchId: "edited" });
+			cloudMocks.getChatBranches.mockReset().mockResolvedValue({ activeBranchId: "edited", hiddenTurnIds: ["original"], branchPoints: [] });
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const chat = { ...session, kind: "orchestrator", cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } } as const;
+			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={chat} /></QueryClientProvider>);
+			const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+			const latest = () => props().snapshot.turns.at(-1);
+			await waitFor(() => expect(latest()?.id).toBe("original"));
+			await act(async () => {
+				if (retry) await props().retryControl.retry("original");
+				else await props().onEditMessage("original", "Updated", "edit-key");
+			});
+			await waitFor(() => expect(latest()).toMatchObject({ id: "replacement", state: "running", unclaimed: true }));
+			expect(props().snapshot.turns.map((entry: { id: string }) => entry.id)).toEqual(retry ? ["original", "replacement"] : ["replacement"]);
+			expect(props().canInterrupt).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS + 500); });
+			expect(latest()).toMatchObject({ id: "replacement", state: "queued" });
+			act(() => { client.setQueryData(["cloud-chat-events", "org-1", session.id], [...events, start]); });
+			await waitFor(() => expect(props().canInterrupt).toBe(true));
+			expect(latest()).toMatchObject({ id: "replacement", state: "running", startedAt: start.createdAt });
+		});
 
 		it("marks a turn the worker took as the agent's, and a retry as the failed turn's", () => {
 			const snapshot = toSnapshot(session, [...turn(1, "t-1", "chat.turn_aborted"), ...turn(4, "t-2", "chat.turn_completed", { retryOfTurnId: "t-1" })]);
@@ -5593,6 +5631,94 @@ describe("CloudSessionChatSurface", () => {
 			expect(toSnapshot({ ...session, isTerminated: true, runtimeConnected: true, cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } }, queuedOnly).turns[0].state).toBe("queued");
 		});
 
+		it("never promotes a send that waited past the claim deadline behind a running turn", async () => {
+			const { recordCloudSend } = await import("../../lib/cloud-sent-messages");
+			vi.useFakeTimers({ toFake: ["Date"] });
+			onTestFinished(() => { vi.useRealTimers(); });
+			const started = { ...queuedOnly[0], type: "chat.turn_started", payload: { turnId: "busy" } };
+			const events = [started, { ...queuedOnly[0], sequence: 2 }];
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 2 });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			recordCloudSend(client, "org-1", session.id, { clientMessageId: "mine", kind: "message", turnId: "turn-q", sequence: 2, payload: { text: "Continue" }, createdAt: new Date().toISOString() });
+			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...starting, kind: "orchestrator" }} /></QueryClientProvider>);
+			const turns = () => cloudMocks.chatProps.mock.lastCall?.[0].snapshot.turns;
+			await waitFor(() => expect(turns()).toMatchObject([{ state: "running" }, { state: "queued" }]));
+			vi.setSystemTime(Date.now() + CHAT_EVENTS_SAFETY_POLL_MS + 500);
+			cloudMocks.chatProps.mockClear();
+			act(() => { client.setQueryData(["cloud-chat-events", "org-1", session.id], [...events, { ...started, sequence: 3, type: "chat.turn_completed" }]); });
+			await waitFor(() => expect(turns()?.[0].state).toBe("completed"));
+			for (const [props] of cloudMocks.chatProps.mock.calls) expect(props.snapshot.turns[1].state).toBe("queued");
+		});
+
+		it.each(["upload", "retry", "replay"])("only starts a claim window for a new orchestrator submission after a delay (%s)", async (scenario) => {
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			onTestFinished(() => { vi.useRealTimers(); });
+			const event = { ...queuedOnly[0], payload: { text: "Continue", turnId: "turn-q", authorUserId: "user-1" } };
+			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+			const response = Promise.withResolvers<{ event: CloudCpClientEvent }>();
+			cloudMocks.sendSessionMessage.mockReset().mockReturnValue(response.promise);
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+			const key = ["cloud-chat-events", "org-1", session.id];
+			render(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...starting, kind: "orchestrator" }} /></QueryClientProvider>);
+			const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+			const submit = () => props().onSend("Continue", [], "mine");
+			await waitFor(() => expect(client.getQueryData(key)).toEqual([]));
+			if (scenario === "upload") {
+				act(() => { props().onPrepareSend("mine", { text: "Continue", files: [{ id: "f", name: "test.png", mimeType: "image/png" }], steer: false }); });
+				await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ state: "running", unclaimed: true }]));
+			} else {
+				cloudMocks.sendSessionMessage.mockRejectedValueOnce(new CloudCpError("offline", { status: 0 }));
+				await act(async () => { await expect(submit()).rejects.toThrow("offline"); });
+			}
+			await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS + 500); });
+			if (scenario === "upload") expect(props().snapshot.turns).toMatchObject([{ state: "running", unclaimed: true }]);
+			if (scenario === "replay") {
+				act(() => { client.setQueryData(key, [event]); });
+				await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ id: "turn-q", state: "queued" }]));
+				const before = cloudMocks.chatProps.mock.calls.length;
+				response.resolve({ event });
+				await act(async () => { await submit(); });
+				await waitFor(() => expect(cloudMocks.chatProps.mock.calls.length).toBeGreaterThan(before));
+				for (const [call] of cloudMocks.chatProps.mock.calls.slice(before)) expect(call.snapshot.turns).toMatchObject([{ id: "turn-q", state: "queued" }]);
+				return;
+			}
+			let sent!: Promise<unknown>;
+			await act(async () => { sent = submit(); });
+			await waitFor(() => expect(cloudMocks.sendSessionMessage).toHaveBeenCalledTimes(scenario === "upload" ? 1 : 2));
+			if (scenario === "upload") {
+				act(() => { client.setQueryData(key, [event]); });
+				await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ id: "turn-q", state: "running", unclaimed: true }]));
+			}
+			await act(async () => { response.resolve({ event }); await sent; });
+			await waitFor(() => expect(props().snapshot.turns).toMatchObject([{ id: "turn-q", state: "running", unclaimed: true }]));
+			expect(props().canInterrupt).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS + 500); });
+			expect(props().snapshot.turns).toMatchObject([{ id: "turn-q", state: "queued" }]);
+		});
+
+		it.each([-60_000, 60_000])("times the claim wait locally with %i ms of server skew", async (skew) => {
+			const { recordCloudSend } = await import("../../lib/cloud-sent-messages");
+			vi.useFakeTimers({ shouldAdvanceTime: true });
+			try {
+				const events = [{ ...queuedOnly[0], createdAt: new Date(Date.now() + skew).toISOString() }];
+				cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events, hasMore: false, nextAfter: 1 });
+				cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
+				cloudMocks.chatProps.mockClear();
+				const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+				recordCloudSend(client, "org-1", session.id, { clientMessageId: "mine", kind: "message", turnId: "turn-q", sequence: 1, payload: { text: "Continue" }, createdAt: new Date().toISOString() });
+				render(<QueryClientProvider client={client}><CloudSessionChatSurface session={{ ...starting, kind: "orchestrator" }} /></QueryClientProvider>);
+				const turn = () => cloudMocks.chatProps.mock.lastCall?.[0].snapshot.turns[0];
+				await waitFor(() => expect(turn()).toMatchObject({ state: "running", unclaimed: true, requestedAt: events[0].createdAt }));
+				await act(async () => { await vi.advanceTimersByTimeAsync(CHAT_EVENTS_SAFETY_POLL_MS + 500); });
+				expect(turn()).toMatchObject({ id: "turn-q", state: "queued" });
+				expect(cloudMocks.chatProps.mock.lastCall?.[0].onCancelQueuedTurn).toBeUndefined();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("reads as the request being worked on while the session starts, but cannot be stopped", async () => {
 			expect(toSnapshot(starting, queuedOnly).turns).toEqual([expect.objectContaining({ id: "turn-q", state: "running", unclaimed: true })]);
 			cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: queuedOnly, hasMore: false, nextAfter: 1 });
@@ -5607,6 +5733,7 @@ describe("CloudSessionChatSurface", () => {
 			);
 			await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].snapshot.turns[0]).toMatchObject({ id: "turn-q", state: "running", unclaimed: true }));
 			const props = cloudMocks.chatProps.mock.lastCall?.[0];
+			expect(props.canInterrupt).toBe(false);
 			expect(props.onInterrupt).toBeUndefined();
 			expect(props.onSteer).toBeUndefined();
 			expect(cloudMocks.cancelTurn).not.toHaveBeenCalled();
@@ -6195,6 +6322,36 @@ AssertionError: expected refusal telemetry to match
 		expect(failed.items.find((item) => item.kind === "activity")).toMatchObject({ status: "recovered" });
 	});
 
+	it.each([
+		["chat.input_resolved", { requestId: "question", action: "cancel" }],
+		["chat.turn_steer_failed", { clientMessageId: "steer", error: "The turn ended." }],
+		["chat.activity", { activity: { id: "notice", kind: "system", status: "completed", summary: "Ready", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Ready" } } } }],
+	] as const)("does not revive a turn from a late %s above the next send", (type, payload) => {
+		const chat = { ...session, kind: "orchestrator" } as const;
+		const late = { sessionId: session.id, sequence: 50, type, payload: { ...payload, turnId: "old" }, createdAt: session.updatedAt };
+		const page = toSnapshot(chat, [late], undefined, { partial: true });
+		expect(page.controller.state).toBe("ready");
+		if (type === "chat.activity") expect(page.items).toMatchObject([{ summary: "Ready" }]);
+		const sent = { ...late, sequence: 51, type: "chat.user_message", payload: { turnId: "new", text: "Next" }, createdAt: "2026-09-23T00:20:00Z" };
+		const next = toSnapshot(chat, [late, sent], undefined, { partial: true, sentIds: new Map([["new", "mine"]]), recentSends: new Map([["new", sent.createdAt]]) });
+		expect(next.turns.filter((turn) => turn.state === "running").map((turn) => turn.id)).toEqual(["new"]);
+		const started = { ...sent, sequence: 52, type: "chat.turn_started" };
+		const done = { ...sent, sequence: 53, type: "chat.turn_completed" };
+		expect(toSnapshot(chat, [late, sent, started, done], undefined, { partial: true }).controller.state).toBe("ready");
+	});
+
+	it("keeps an old unclaimed orchestrator message queued while a claimed one still runs", () => {
+		const chat = { ...session, kind: "orchestrator", cloud: { orgId: "org-1", desiredState: "running", observedState: "running" } } as const;
+		const sent = { sessionId: session.id, sequence: 1, type: "chat.user_message", payload: { turnId: "first", text: "First" }, createdAt: session.updatedAt };
+		const started = { ...sent, sequence: 2, type: "chat.turn_started" };
+		const next = { ...sent, sequence: 3, payload: { turnId: "next", text: "Next" }, createdAt: "2026-09-23T00:20:00Z" };
+		const local = { sentIds: new Map([["next", "mine"]]), recentSends: new Map([["next", next.createdAt]]) };
+		const states = (events: CloudCpClientEvent[]) => toSnapshot(chat, events, undefined, local).turns.map((turn) => turn.state);
+		expect(states([sent, next])).toEqual(["queued", "queued"]);
+		expect(states([sent, started, next])).toEqual(["running", "queued"]);
+		expect(states([next])).toEqual(["running"]);
+	});
+
 	it("reads a turn whose start is not loaded as started, and marks older history", () => {
 		const event = (sequence: number, type: string, payload: unknown): CloudCpClientEvent => ({
 			sessionId: session.id, sequence, type, payload, createdAt: session.updatedAt,
@@ -6288,15 +6445,15 @@ AssertionError: expected refusal telemetry to match
 				: { sessionId: session.id, sequence, type: "chat.turn_completed", payload: { turnId }, createdAt: minute(sequence) };
 		});
 		// The control plane's read back: the newest limit before `before`, cut at since.
-		const serve = (events: CloudCpClientEvent[]) => async (_org: string, _session: string, query: { before?: number; after?: number; limit: number; since?: string }) => {
-			let page = events.filter((event) => event.sequence > (query.after ?? 0) && event.sequence < (query.before ?? Number.MAX_SAFE_INTEGER)).slice(-query.limit);
+		const serve = (events: CloudCpClientEvent[]) => async (_org: string, _session: string, query: { before?: number; after?: number; limit: number; since?: string; types?: string[] }) => {
+			let page = events.filter((event) => (!query.types || query.types.includes(event.type)) && event.sequence > (query.after ?? 0) && event.sequence < (query.before ?? Number.MAX_SAFE_INTEGER)).slice(-query.limit);
 			if (query.since) page = page.filter((event) => event.createdAt >= query.since!);
 			const first = page[0]?.sequence ?? query.before ?? 0;
 			return { events: page, hasMore: false, nextAfter: page.at(-1)?.sequence ?? query.after ?? 0, hasOlder: events.some((event) => event.sequence < first && event.sequence > (query.after ?? 0)), nextBefore: first };
 		};
 		const readBacks = () => cloudMocks.listChatEvents.mock.calls.filter(([, , query]) => query.limit === 200);
-		const mount = (events: CloudCpClientEvent[]) => {
-			cloudMocks.listChatEvents.mockReset().mockImplementation(serve(events));
+		const mount = (events: CloudCpClientEvent[], read = serve(events)) => {
+			cloudMocks.listChatEvents.mockReset().mockImplementation(read);
 			cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
 			cloudMocks.chatProps.mockClear();
 			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -6335,6 +6492,65 @@ AssertionError: expected refusal telemetry to match
 			mount(history(0, 400));
 			await waitFor(() => expect(props()).toMatchObject({ historyPending: false, hasOlder: false }), { timeout: 5_000 });
 			expect(readBacks().length).toBeLessThan(CLOUD_CHAT_READ_BACK_PAGES);
+		});
+
+		it("reads back for a running turn referenced beside a visible queued prompt", async () => {
+			const events = history(0, 400);
+			events[199] = { ...events[199], type: "chat.turn_started", payload: { turnId: "active" } };
+			events[398] = { ...events[398], type: "chat.user_message", payload: { turnId: "next", text: "Next" } };
+			events[399] = { ...events[399], type: "chat.input_resolved", payload: { turnId: "active", requestId: "q", action: "accept" } };
+			const held = Promise.withResolvers<void>();
+			const read = serve(events);
+			mount(events, async (...args) => {
+				if (args[2].limit === 200) await held.promise;
+				return read(...args);
+			});
+			await waitFor(() => expect(readBacks()).toHaveLength(1));
+			await waitFor(() => expect(props()).toMatchObject({ loadingOlder: true, snapshot: { hasUnresolvedTurnReference: true } }));
+			expect(props()).toMatchObject({ historyPending: true, canInterrupt: false });
+			held.resolve();
+			await waitFor(() => expect(props()).toMatchObject({
+				historyPending: false, canInterrupt: true, snapshot: { turns: [{ id: "active", state: "running" }, { id: "next", state: "queued" }] },
+			}));
+			expect(readBacks()).toHaveLength(1);
+		});
+
+		it.each(["running", "completed", "unavailable", "rate limited"])("checks a referenced turn beyond the read-back bound without skipping older messages (%s)", async (state) => {
+			const ended = state === "completed";
+			const events = history(0, 3000);
+			events[199] = { ...events[199], type: "chat.turn_started", payload: { turnId: "prior" } };
+			if (ended) events[200] = { ...events[200], type: "chat.turn_completed", payload: { turnId: "prior" } };
+			events[2998] = { ...events[2998], type: "chat.user_message", payload: { turnId: "next", text: "Next" } };
+			events[2999] = { ...events[2999], type: "chat.input_resolved", payload: { turnId: "prior", requestId: "q", action: "accept" } };
+			const read = serve(events);
+			let attempts = 0;
+			mount(events, async (...args) => {
+				if (args[2].types?.includes("chat.turn_started")) {
+					attempts++;
+					if (state === "unavailable" && attempts === 1) throw new CloudCpError("Unavailable", { status: 503 });
+					if (state === "rate limited" && attempts === 1) throw new CloudCpError("Rate limited", { status: 429, retryAfterMs: 50 });
+				}
+				return read(...args);
+			});
+			await waitFor(() => expect(readBacks()).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES));
+			await waitFor(() => expect(props()).toMatchObject({ historyPending: false, loadingOlder: false, hasOlder: true, canInterrupt: !ended }), { timeout: 5_000 });
+			expect(attempts).toBe(state === "unavailable" || state === "rate limited" ? 2 : 1);
+			expect(readBacks()).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES);
+			expect(props().snapshot.turns).toMatchObject([
+				...(ended ? [] : [{ id: "prior", state: "running", startedAt: minute(200) }]),
+				{ id: "next", state: "queued" },
+			]);
+			if (ended) expect(props().onInterrupt).toBeUndefined();
+			else {
+				expect(props().snapshot.turns[0].agentPending).toBeUndefined();
+				cloudMocks.cancelTurn.mockReset().mockResolvedValue({ ok: true });
+				act(() => props().onInterrupt());
+				await waitFor(() => expect(cloudMocks.cancelTurn).toHaveBeenCalledWith("org-1", session.id, "prior"));
+			}
+			const cursor = props().snapshot.oldestSequence;
+			expect(cursor).toBeGreaterThan(201);
+			act(() => props().onLoadOlder());
+			await waitFor(() => expect(readBacks().at(-1)?.[2].before).toBe(cursor));
 		});
 
 		it("does not read back when the newest page holds the conversation", async () => {
@@ -7436,6 +7652,19 @@ describe("toSnapshot artifacts", () => {
 		] as CloudCpClientEvent[];
 		expect(toSnapshot(session, events, undefined, { partial: true }).turns.find((turn) => turn.id === "turn-1")?.artifacts)
 			.toEqual([{ path: "report.md", status: "added" }]);
+	});
+
+	it("keeps agent changes after an approval notice without making the notice a running turn", () => {
+		const events = [
+			base(40, "chat.activity", { turnId: "turn-1", activity: {
+				id: "notice", kind: "system", status: "completed", summary: "Using available mode", detail: { event: "approval_mode.substituted" },
+			} }),
+			base(41, "artifact.changed", { agent: true, changed: ["report.md"], added: ["report.md"] }),
+		];
+		const page = (turnId?: string) => toSnapshot(session, turnId ? [...events, base(42, "chat.turn_completed", { turnId })] : events, undefined, { partial: true });
+		expect(page()).toMatchObject({ turns: [], controller: { state: "ready" } });
+		expect(page("other").turns[0].artifacts).toBeUndefined();
+		expect(page("turn-1").turns).toMatchObject([{ id: "turn-1", state: "completed", artifacts: [{ path: "report.md", status: "added" }] }]);
 	});
 
 	// No control plane draws a worker's reported page any more (structured

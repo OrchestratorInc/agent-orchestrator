@@ -13,6 +13,7 @@ import { cloudArtifactFileUrl, useCloudArtifactAccess, usePinnedArtifactUrl } fr
 import { useHostServesMediaVersions, useRestoreArtifactVersion, type CloudArtifactVersions } from "../hooks/useArtifactVersions";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
 import { useArtifactName, useMoreArtifacts } from "../hooks/useMoreArtifacts";
+import { trackCloudTurn } from "../lib/cloud-sent-messages";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
@@ -935,8 +936,9 @@ export function SessionArtifactsView({
 	// A cloud session's worker gets feedback from the control plane, not the daemon.
 	const sendCloudFeedback = useCallback(async (message: string) => {
 		if (!cloudOrgId) throw new Error(t("files.feedbackError"));
-		await cloudClient.sendSessionMessage(cloudOrgId, session.id, { text: message }, { quotesOthers: quotesComment(message) });
-	}, [cloudClient, cloudOrgId, session.id, t]);
+		await trackCloudTurn(queryClient, cloudOrgId, session.id,
+			cloudClient.sendSessionMessage(cloudOrgId, session.id, { text: message }, { quotesOthers: quotesComment(message) }));
+	}, [cloudClient, cloudOrgId, queryClient, session.id, t]);
 	const dockSend = useMemo(() => (cloud ? sendCloudFeedback : daemonSessionSender(session.id, hostId, t("remote.sendFailed"))), [cloud, hostId, sendCloudFeedback, session.id, t]);
 
 	// History and comments are per file: opening another one starts on its live

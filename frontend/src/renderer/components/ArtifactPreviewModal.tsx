@@ -1,10 +1,12 @@
 import { ArrowUpRight, ExternalLink, MessageSquarePlus } from "@/components/app-icons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { useArtifactFileChanges } from "../hooks/useArtifactFileChanges";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { useCloudArtifactAccess, usePinnedArtifactUrl } from "../hooks/useCloudArtifacts";
+import { trackCloudTurn } from "../lib/cloud-sent-messages";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactFrameEscape } from "../lib/artifact-escape";
@@ -223,6 +225,7 @@ function ArtifactPreviewBody({ artifact, live, onSent, onSheetPage, publishedFil
 	const access = useCloudArtifactAccess({ id: artifact.sessionId, cloud: artifact.cloud }, cloud);
 	const pinned = usePinnedArtifactUrl(cloud ? access.data : undefined, cloud ? artifact.path : undefined, artifact.updatedAt);
 	const { client: cloudClient } = useCloudCp(cloud);
+	const queryClient = useQueryClient();
 	const page = artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
 	const moreArtifacts = useMoreArtifacts();
 	const slides = moreArtifacts && isSlideDeckPath(artifact.path);
@@ -260,7 +263,10 @@ function ArtifactPreviewBody({ artifact, live, onSent, onSheetPage, publishedFil
 			pinned.repin();
 			void access.refetch();
 		};
-		const sendMessage = async (message: string) => { await cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }, { quotesOthers: quotesComment(message) }); };
+		const sendMessage = async (message: string) => {
+			await trackCloudTurn(queryClient, orgId, artifact.sessionId,
+				cloudClient.sendSessionMessage(orgId, artifact.sessionId, { text: message }, { quotesOthers: quotesComment(message) }));
+		};
 		if (artifact.kind === "html") return withPageComments(<CloudArtifactFrame cacheGroup={`cloud:${artifact.sessionId}:${artifact.path}`} cacheKey={`cloud:${artifact.sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={accessRefused} owner={{ sessionId: artifact.sessionId, path: artifact.path, cloud: true }} title={nameOf(artifact.name)} url={pinned.url} />, sendMessage);
 		return <ArtifactFileView artifact={identity} artifactName={artifact.name} artifactRoot={pinned.root} canSend={live} cloud noFeedback={!takesNotes} onAccessRefused={accessRefused} onSent={openSent} path={artifact.path} publishedSlug={publishedSlug} publishedWithoutComments={publishedWithoutComments} rawUrl={pinned.url} readOnly sendMessage={sendMessage} sessionId={artifact.sessionId} />;
 	}

@@ -411,7 +411,7 @@ describe("SubagentPanel", () => {
 				detail: { action: "session.spawned", subagent: true, targetSessionId: target, displayName: name, harness: "codex" } },
 		});
 
-		function cloudPanel(list: ReturnType<typeof events>, viewOnly = false) {
+		function cloudPanel(list: ReturnType<typeof events>, viewOnly = false, parent = cloudSession) {
 			const client = {
 				listSubagents: vi.fn(async () => ({ subagents: [kid, nested] })),
 				listSideChatEvents: vi.fn(async (_org: string, _session: string, id: string, query?: { after?: number }) => {
@@ -425,7 +425,7 @@ describe("SubagentPanel", () => {
 			};
 			const [ref] = unloadedSubagents([], new Map(), new Map([["kid", cloudSubagentSession(kid)]]));
 			function Panel() {
-				const source = useCloudSubagents(client as unknown as CloudSubagentClient, cloudSession, true, viewOnly, toSnapshot);
+				const source = useCloudSubagents(client as unknown as CloudSubagentClient, parent, true, viewOnly, toSnapshot);
 				return (
 					<SubagentSourceContext.Provider value={source}>
 						<SubagentPanel subagents={[ref]} sessions={source.useSessions("root")} openId="kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
@@ -465,6 +465,23 @@ describe("SubagentPanel", () => {
 			await user.click(screen.getByRole("button", { name: /Check tests/ }));
 			expect(await screen.findByRole("button", { name: "Audit" })).toBeInTheDocument();
 			expect(client.listSideChatEvents).toHaveBeenCalledWith("org", "root", "gk", expect.anything(), expect.anything());
+		});
+
+		it.each(["orchestrator", "worker"] as const)("keeps a follow-up visible while the subagent waits for a slot under a %s parent", async (kind) => {
+			const list = events([
+				["user_message", { text: "Check the form", fromAgent: true }],
+				["turn_started", { attempt: 1 }],
+				["turn_completed", {}],
+				["user_message", { sideTurnId: "t2", text: "Check the tests too" }],
+				["turn_waiting", { sideTurnId: "t2", reason: "running_limit", limit: 3 }],
+			]);
+			cloudPanel(list, false, { ...cloudSession, kind });
+			expect(await screen.findByTestId("subagent-follow-up")).toHaveTextContent("Check the tests too");
+			expect(screen.queryByRole("button", { name: "Stop turn" })).toBeNull();
+
+			list.push({ ...list[1], sequence: 6, payload: { sideTurnId: "t2" } });
+			expect(await screen.findByRole("button", { name: "Stop turn" }, { timeout: 4_000 })).toBeInTheDocument();
+			expect(screen.getAllByTestId("subagent-follow-up")).toHaveLength(1);
 		});
 
 		it("sends a subagent's approval to the control plane", async () => {

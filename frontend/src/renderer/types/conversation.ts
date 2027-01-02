@@ -1213,6 +1213,7 @@ export interface ConversationSnapshot {
 	latestSequence: number;
 	oldestSequence: number;
 	hasMoreBefore: boolean;
+	hasUnresolvedTurnReference?: boolean;
 	/** The first provider-backed prompt in the active provider scope. */
 	nativeForkAvailableAfterSequence?: number;
 	activeBranchId?: string;
@@ -1378,7 +1379,7 @@ export function isUserQueuePrompt(item: ConversationItem): item is ConversationM
  * beside it. One that ran a tool or changed a file first stays, so that work
  * stays in the chat.
  */
-export function hiddenTimelineTurnIds(snapshot: Pick<ConversationSnapshot, "items" | "turns">): Set<string> {
+export function hiddenTimelineTurnIds(snapshot: Pick<ConversationSnapshot, "items" | "turns">, { hasQueueDock = true } = {}): Set<string> {
 	const humanPromptTurnIds = new Set<string>();
 	for (const item of snapshot.items) {
 		if (isUserQueuePrompt(item) && item.turnId) {
@@ -1392,7 +1393,7 @@ export function hiddenTimelineTurnIds(snapshot: Pick<ConversationSnapshot, "item
 		snapshot.turns
 			.filter(
 				(turn) =>
-					((turn.state === "queued" || turn.state === "cancelled") && humanPromptTurnIds.has(turn.id)) ||
+					((turn.state === "cancelled" || (hasQueueDock && turn.state === "queued")) && humanPromptTurnIds.has(turn.id)) ||
 					(turn.state === "failed" && turn.failureCode === "auth_required" && resent.has(turn.id) &&
 						!(worked ??= turnsThatDidWork(snapshot)).has(turn.id)),
 			)

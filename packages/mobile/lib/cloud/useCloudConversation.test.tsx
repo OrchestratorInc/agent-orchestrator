@@ -208,6 +208,30 @@ describe("a newest page of only pull request updates", () => {
 		expect(readBacks(client)).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES + 1);
 	});
 
+	it.each([false, true])("recovers Stop only with earlier evidence of a running turn (completed: %s)", async (completed) => {
+		const events = chatThen(0, 400);
+		events[198] = { ...update(199), type: "chat.turn_started", payload: { turnId: "active" } };
+		if (completed) events[199] = { ...update(200), type: "chat.turn_completed", payload: { turnId: "active" } };
+		events[398] = { ...update(399), type: "chat.user_message", payload: { turnId: "next", text: "Next" } };
+		events[399] = { ...update(400), type: "chat.input_resolved", payload: { turnId: "active", requestId: "q", action: "accept" } };
+		const client = cloud();
+		let release: (() => void) | undefined;
+		serveSessions(client, { s1: events }, (query) => query.limit === 200 && !release ? new Promise<void>((resolve) => { release = resolve; }) : undefined);
+		client.cancelTurn = vi.fn().mockResolvedValue(undefined);
+		await open(client);
+		await settle();
+		expect(chat.snapshot?.turns).toMatchObject([{ id: "next", state: "queued" }]);
+		await act(async () => { await chat.stop(); });
+		expect(client.cancelTurn).not.toHaveBeenCalled();
+		await act(async () => { release?.(); });
+		await settle();
+		expect(readBacks(client)).toHaveLength(1);
+		expect(chat.snapshot?.turns).toMatchObject([{ id: "active", state: completed ? "completed" : "running" }, { id: "next", state: "queued" }]);
+		await act(async () => { await chat.stop(); });
+		if (completed) expect(client.cancelTurn).not.toHaveBeenCalled();
+		else expect(client.cancelTurn).toHaveBeenCalledWith("org", "s1", "active");
+	});
+
 	it("does not read back a newest page that holds the conversation", async () => {
 		const client = cloud();
 		await open(client);

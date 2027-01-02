@@ -314,6 +314,7 @@ export type ConversationSnapshot = {
 	latestSequence: number;
 	oldestSequence: number;
 	hasMoreBefore: boolean;
+	hasUnresolvedTurnReference?: boolean;
 	usage?: ConversationUsage;
 	compactedAt?: string;
 	continueTurnId: string;

@@ -1,4 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { SEND_MESSAGE_MAX_BYTES } from "../../../../packages/shared/review/review-messages";
+import { trackCloudTurn } from "../lib/cloud-sent-messages";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { WorkspaceSession } from "../types/workspace";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -19,10 +21,12 @@ export function sessionWorkerMessageMaxBytes(session: Pick<WorkspaceSession, "cl
  * a terminal session as typed input.
  */
 export function useSendToSessionWorker(session: WorkspaceSession, hostId?: string) {
+	const queryClient = useQueryClient();
 	const { client: cloudClient } = useCloudCp();
 	return async (message: string, fallbackError: string) => {
 		if (session.cloud) {
-			await cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message }, { quotesOthers: true });
+			await trackCloudTurn(queryClient, session.cloud.orgId, session.id,
+				cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message }, { quotesOthers: true }));
 			return;
 		}
 		if (session.mode === "chat") {

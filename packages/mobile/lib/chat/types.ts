@@ -357,6 +357,7 @@ export type ConversationSnapshot = {
 	latestSequence: number;
 	oldestSequence: number;
 	hasMoreBefore: boolean;
+	hasUnresolvedTurnReference?: boolean;
 	turns: ConversationTurn[];
 	items: ConversationItem[];
 	/** Rows the chat does not show (a returned steer), which the pushed rows' digest still counts. */

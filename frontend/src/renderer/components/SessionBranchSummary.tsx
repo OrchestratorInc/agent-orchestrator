@@ -1,5 +1,6 @@
+import { trackCloudTurn } from "../lib/cloud-sent-messages";
 import { apiErrorException } from "../lib/api-error-exception";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { branchTopic, InspectorSection, type BoardTrackerIssue } from "@aoagents/product-ui";
 import { useTranslation } from "react-i18next";
@@ -546,13 +547,15 @@ export function useAgentGitAction(session: WorkspaceSession, hostId: string | un
 	const startPending = useSessionGitActionStore((state) => state.start);
 	const updatePending = useSessionGitActionStore((state) => state.update);
 	const clearPending = useSessionGitActionStore((state) => state.clear);
+	const queryClient = useQueryClient();
 	const { client: cloudClient } = useCloudCp(Boolean(session.cloud));
 	const send = useMutation({
 		mutationFn: async ({ message }: { kind: SessionGitActionKind; message: string }) => {
 			if (usePreviewData) return;
 			// A Cloud session's agent takes the step as a message, through the control plane.
 			if (session.cloud) {
-				await cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message });
+				await trackCloudTurn(queryClient, session.cloud.orgId, session.id,
+					cloudClient.sendSessionMessage(session.cloud.orgId, session.id, { text: message }));
 				return;
 			}
 			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/send", {

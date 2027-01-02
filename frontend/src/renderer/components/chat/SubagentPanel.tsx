@@ -315,7 +315,7 @@ function SubagentConversation({
 	const childSnapshot = child.snapshot;
 	const childItems = useMemo(() => {
 		if (!childSnapshot) return undefined;
-		const dropped = new Set([...hiddenTimelineTurnIds(childSnapshot), ...childSnapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
+		const dropped = new Set([...hiddenTimelineTurnIds(childSnapshot, { hasQueueDock: false }), ...childSnapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
 		return childSnapshot.items.filter((item) => !item.turnId || !dropped.has(item.turnId) || (item.kind === "activity" && item.activityKind === "ao_action"));
 	}, [childSnapshot]);
 	const { hasOlder, isLoadingOlder, loadOlder } = child;

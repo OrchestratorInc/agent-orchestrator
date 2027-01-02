@@ -1,7 +1,7 @@
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { artifactMimeType } from "./artifact-attachment";
 import type { CloudCpClientEvent } from "./cloud-cp";
-import { CHAT_EVENTS_CACHE_MS } from "./cloud-chat-history";
+import { CHAT_EVENTS_CACHE_MS, cloudChatEventsKey } from "./cloud-chat-history";
 import type { CloudAttachment } from "./cloud-attachments";
 import type { ComposerMention } from "./cloud-mentions";
 import { CLOUD_ATTACHMENT_REFERENCE_PREFIX } from "./cloud-attachment-reference";
@@ -11,6 +11,7 @@ export interface CloudSentMessage {
 	kind: "message" | "steer";
 	payload: Record<string, unknown>;
 	createdAt: string;
+	post?: { at: string; after: number };
 	/** The newest event the chat held when it was sent; unset while its history was unread. */
 	after?: number;
 	sequence?: number;
@@ -58,6 +59,43 @@ export function useCloudSends(orgId: string | undefined, sessionId: string): Clo
 		staleTime: Infinity,
 		gcTime: CHAT_EVENTS_CACHE_MS,
 	}).data ?? NONE;
+}
+
+const acceptedKey = (orgId: string, sessionId: string) => [...sentKey(orgId, sessionId), "accepted"] as const;
+
+export function cloudSendAttempt(queryClient: QueryClient, orgId: string, sessionId: string) {
+	return {
+		at: new Date().toISOString(),
+		after: queryClient.getQueryData<CloudCpClientEvent[]>(cloudChatEventsKey(orgId, sessionId))?.at(-1)?.sequence ?? 0,
+	};
+}
+
+export function recordAcceptedCloudTurn(queryClient: QueryClient, orgId: string, sessionId: string, attempt: ReturnType<typeof cloudSendAttempt>, message: { sequence: number; turnId?: unknown }) {
+	const { turnId, sequence } = message;
+	if (sequence > attempt.after && typeof turnId === "string" && turnId) {
+		queryClient.setQueryData<ReadonlyMap<string, string>>(acceptedKey(orgId, sessionId), (current) =>
+			current?.has(turnId) ? current : new Map(current).set(turnId, attempt.at));
+	}
+}
+
+export async function trackCloudTurn<T extends { event: CloudCpClientEvent }>(queryClient: QueryClient, orgId: string, sessionId: string, request: Promise<T>): Promise<T> {
+	const attempt = cloudSendAttempt(queryClient, orgId, sessionId);
+	const result = await request;
+	const event = result?.event;
+	if (event?.type === "chat.user_message" && event.sessionId === sessionId) {
+		recordAcceptedCloudTurn(queryClient, orgId, sessionId, attempt, { sequence: event.sequence, turnId: payloadOf(event).turnId });
+	}
+	return result;
+}
+
+export function useAcceptedCloudTurns(orgId: string | undefined, sessionId: string) {
+	return useQuery<ReadonlyMap<string, string>>({
+		queryKey: acceptedKey(orgId ?? "", sessionId),
+		queryFn: () => new Map(),
+		enabled: false,
+		staleTime: Infinity,
+		gcTime: CHAT_EVENTS_CACHE_MS,
+	}).data;
 }
 
 function payloadOf(event: CloudCpClientEvent): Record<string, unknown> {
