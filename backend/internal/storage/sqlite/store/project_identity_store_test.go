@@ -122,7 +122,7 @@ func TestIdentityRevisionCountsNameObjectiveAndRepoChangesOnly(t *testing.T) {
 			return err
 		}, false},
 		{"orchestrator agent", func() error {
-			_, err := s.SetProjectOrchestratorAgent(ctx, "web", domain.HarnessCodex)
+			_, err := s.SetProjectOrchestratorAgent(ctx, "web", "", domain.HarnessCodex)
 			return err
 		}, false},
 		{"display name, with a name of its own", func() error {
@@ -227,7 +227,7 @@ func TestUnreadableConfigIsRefusedAndLeftAlone(t *testing.T) {
 					return err
 				},
 				"orchestrator agent": func() error {
-					_, err := s.SetProjectOrchestratorAgent(ctx, "web", domain.HarnessCodex)
+					_, err := s.SetProjectOrchestratorAgent(ctx, "web", "", domain.HarnessCodex)
 					return err
 				},
 			}

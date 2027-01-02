@@ -261,6 +261,16 @@ describe("ProjectBotView", () => {
 		expect(refetch).toHaveBeenCalled();
 	});
 
+	it("opens Agents settings when no installed agent can chat", async () => {
+		state.ensure.data = { state: "failed", reasonCode: "CHAT_AGENT_UNAVAILABLE", reason: "No installed agent can run this orchestrator in Chat." };
+		show();
+		expect(screen.getByRole("alert")).toHaveTextContent("No installed agent can run this orchestrator in Chat.");
+		await userEvent.click(screen.getByRole("button", { name: "Go to Agents settings" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness", harnessView: "local" });
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(refetch).toHaveBeenCalled();
+	});
+
 	it("has the bot say its plan's limit is reached when Cloud refuses to start it", async () => {
 		state.workspace = { id: "ao", name: "ao", path: "", kind: "cloud", cloudOrgId: "org-1", cloudOrchestratorMode: "v2", sessions: [], identity: bot };
 		state.agents = ["codex"];

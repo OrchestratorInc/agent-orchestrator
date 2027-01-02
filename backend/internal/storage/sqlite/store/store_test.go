@@ -3223,6 +3223,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	}
 	staleConfig := stale.Config
 	staleConfig.AgentRules = "be brief"
+	staleConfig.Orchestrator.AgentConfig = domain.AgentConfig{Model: "its-own", Permissions: domain.PermissionModeDefault}
 	if _, err := s.UpdateProjectSettings(ctx, "ao", "ao", staleConfig); err != nil {
 		t.Fatal(err)
 	}
@@ -3239,12 +3240,16 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	if got.Path != "/data/projects/ao" || got.Kind != domain.ProjectKindWorkspace || !got.RootManaged {
 		t.Fatalf("project = %+v, want its owned root untouched", got)
 	}
-	if _, err := s.SetProjectOrchestratorAgent(ctx, "ao", domain.HarnessCodex); err != nil {
-		t.Fatal(err)
+	if ok, err := s.SetProjectOrchestratorAgent(ctx, "ao", domain.HarnessContinue, domain.HarnessCodex); err != nil || ok {
+		t.Fatalf("change an agent the project no longer names: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.SetProjectOrchestratorAgent(ctx, "ao", "", domain.HarnessCodex); err != nil || !ok {
+		t.Fatalf("set orchestrator agent: ok=%v err=%v", ok, err)
 	}
 	got, _, _ = s.GetProject(ctx, "ao")
-	if got.Config.Orchestrator.Harness != domain.HarnessCodex || got.Config.AgentRules != "be brief" || got.Config.Identity == nil {
-		t.Fatalf("config = %+v, want only the orchestrator agent changed", got.Config)
+	want := domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeDefault}}
+	if got.Config.Orchestrator != want || got.Config.AgentRules != "be brief" || got.Config.Identity == nil {
+		t.Fatalf("config = %+v, want only the orchestrator agent changed and its permissions kept", got.Config)
 	}
 	if ok, err := s.MarkProjectOrchestratorV2(ctx, "ao"); err != nil || !ok {
 		t.Fatalf("mark v2: ok=%v err=%v", ok, err)
