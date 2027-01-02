@@ -450,11 +450,13 @@ Selects what the desktop Browser panel displays for the session identified by `A
 | Command | Purpose |
 | --- | --- |
 | `ao preview clear` | Clear the selected preview. |
-| `ao preview start [configuration]` | Start exactly one command from `.ao/launch.json`, wait for readiness, and select it. |
-| `ao preview status` | Show the managed preview process and recent bounded logs. |
+| `ao preview start [configuration]` | Start one command from `.ao/launch.json` and select the app when ready. |
+| `ao preview status` | Show the managed server's status and any available recent logs. |
 | `ao preview stop` | Stop the managed process tree. |
 
-`.ao/launch.json` is optional project configuration. Orchestrator does not infer or scaffold development servers, and static files do not require one.
+For a local worker, `ao preview start` reads `.ao/launch.json` at the **session workspace root**, usually the worker's Git worktree. A file only in the registered project folder won't be found in a separate worktree. Changing directories in the shell won't redirect the lookup. See [Browser preview troubleshooting](/troubleshooting#browser-preview) for `PREVIEW_CONFIG_NOT_FOUND`.
+
+For a trusted configuration named `web`, use `ao preview start web`. Omit the name only if there's one entry. Orchestrator doesn't infer or create a server configuration. Static files need none. For an app already running locally, use its URL, for example `ao preview http://127.0.0.1:5173`.
 
 ### `ao browser`
 

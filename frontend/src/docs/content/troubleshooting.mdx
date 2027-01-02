@@ -119,7 +119,15 @@ A failed external link preview shows the plain link. Orchestrator waits briefly 
 		Select a target explicitly with `ao preview <url>`, or use `ao preview start` when the worktree contains a valid `.ao/launch.json`. Orchestrator does not auto-discover a preview for every new worker.
 	</Accordion>
 	<Accordion title="A configured preview server will not start">
-		Run `ao preview start <configuration>` and inspect the returned error. Verify the command and working directory in the session's `.ao/launch.json`, then run the same command in its worktree shell.
+		For a local worker, choose **Copy session path** from the command palette. For a worker on a remote host, choose **New terminal** in that session to inspect its worktree. Check for `.ao/launch.json` at the workspace root. Changing directories won't change where `ao preview start` looks.
+
+		`PREVIEW_CONFIG_NOT_FOUND` means the file is missing there. If it exists only in the registered project folder, add a reviewed version of `.ao/launch.json` to this worktree. Leave out secrets and private settings.
+
+		`PREVIEW_CONFIGURATION_NOT_FOUND` means no entry matches the name. Check spelling and case. For a trusted entry named `web`, run `ao preview start web` in the worker's terminal.
+
+		`PREVIEW_EXITED` means the process quit before it was ready. Check the configured command, its working directory (`cwd`) and dependencies in that worktree. `ao preview status` may have no logs from a failed start.
+
+		For a local worker with an app already running, use its URL directly, for example `ao preview http://127.0.0.1:5173`.
 	</Accordion>
 	<Accordion title="Browser automation targets the wrong page">
 		Select the correct session and browser tab. Commands are authorized for the selected session. Temporary profiles are isolated; named profiles deliberately reuse saved browser state. Check the selected profile, and refresh snapshots after navigation. Keep the panel visible for screenshots/human pointer actions. Profile imports have platform-dependent cookie support; a missing login may require signing in again.
