@@ -1,4 +1,4 @@
-import { useQueries } from "@tanstack/react-query";
+import { type UseQueryResult, useQueries } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { apiClient } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -81,6 +81,13 @@ function answered(query: { isSuccess: boolean; dataUpdatedAt: number } | undefin
 	return Boolean(query && (query.isSuccess || query.dataUpdatedAt > 0));
 }
 
+type AvatarAnswer<T> = { answered: boolean; pending: boolean; data: T | undefined };
+
+// Only what the avatars read, so a refetch that brings the same answer does not re-render every sidebar row.
+function avatarAnswers<T>(queries: readonly UseQueryResult<T>[]): AvatarAnswer<T>[] {
+	return queries.map((query) => ({ answered: answered(query), pending: query.isPending, data: query.data }));
+}
+
 // A Cloud project's repository: its own main one, or a workspace's first.
 function cloudRepository(project: WorkspaceSummary): string | undefined {
 	return project.repo || project.workspaceRepos?.[0]?.repo || undefined;
@@ -127,6 +134,7 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 				return data.project;
 			},
 		})),
+		combine: avatarAnswers,
 	});
 	const canonicalRepos = useQueries({
 		queries: githubRepos.map((repo) => ({
@@ -141,6 +149,7 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 				return data;
 			},
 		})),
+		combine: avatarAnswers,
 	});
 	const urls = useMemo(() => {
 		const map = new Map<string, string>();
@@ -150,7 +159,7 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 		};
 		localProjects.forEach((project, index) => {
 			const query = details[index];
-			if (!answered(query)) return keepKnown(projectAvatarKey(project));
+			if (!query?.answered) return keepKnown(projectAvatarKey(project));
 			const detail = query.data;
 			const ownRepo = detail && "repo" in detail && typeof detail.repo === "string" && detail.repo ? detail.repo : undefined;
 			const repo = ownRepo ?? project.workspaceRepos?.[0]?.repo;
@@ -166,7 +175,7 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 			let canonical: CanonicalGitHubRepo | undefined;
 			if (isGitHubRepository(repo)) {
 				const query = canonicalRepos[githubRepos.indexOf(repo)];
-				if (!answered(query)) {
+				if (!query?.answered) {
 					keepKnown(projectAvatarKey(project));
 					continue;
 				}
@@ -178,7 +187,7 @@ export function useProjectAvatars(workspaces: readonly WorkspaceSummary[]): Map<
 		return map;
 	}, [canonicalRepos, cloudProjects, details, githubRepos, knownUrls, localProjects]);
 	const urlKey = [...new Set(urls.values())].sort().join("\n");
-	const settled = details.every((query) => !query.isPending) && canonicalRepos.every((query) => !query.isPending);
+	const settled = details.every((query) => !query.pending) && canonicalRepos.every((query) => !query.pending);
 	const urlsJson = JSON.stringify(Object.fromEntries(urls));
 	const projectIdsKey = projects.map(projectAvatarKey).join("\n");
 	useEffect(() => {

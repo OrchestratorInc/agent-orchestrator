@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Regenerates src/main/tray-catalog.generated.ts from the renderer locale JSON.
 //
-// The tray (Electron main) needs ~9 strings. Importing the renderer catalogs
+// The tray (Electron main) needs ~8 strings. Importing the renderer catalogs
 // put all 8 locale files (1.3 MB, 58% of main.js) on the main process's startup
 // path. tray-catalog.test.ts fails when this file drifts from the JSON; run
 // `node scripts/sync-tray-catalog.mjs` from frontend/ to fix it.
@@ -14,15 +14,12 @@ const LOCALES = ["en", "zh-CN", "ja", "ko", "es", "fr", "de", "pt-BR", "ru", "tr
 const KEYS = [
 	"tray.awakeActive",
 	"tray.awakeUnknown",
-	"tray.untitledSession",
 	"tray.attentionTooltip_one",
 	"tray.attentionTooltip_other",
-	"tray.empty",
-	"tray.more",
-	"tray.show",
+	"tray.open",
 	"tray.quit",
-	"zone.merge",
-	"zone.action",
+	"awake.title",
+	"settings.title",
 	// Not tray text: the main process names the first-run browser profile.
 	"browser.profile.defaultName",
 ];

@@ -24,6 +24,8 @@ import { SortableDropLine } from "../SortableDropLine";
 import type { ConversationContentSummary, ConversationMessage } from "../../types/conversation";
 import { useTranslation } from "react-i18next";
 import { attachmentName, attachmentURL, IMAGE_ATTACHMENT_PATH, labelInlineImages, stagedAttachmentParts } from "./messageAttachments";
+import { AttachmentPreviewButton } from "./AttachmentPreviewButton";
+import { cloudAttachmentReference } from "../../lib/cloud-attachments";
 import { ChatImageDialog } from "./ChatImage";
 import { readAttachmentNames } from "../../lib/chat-attachment-names";
 import { mediaCrossOrigin } from "../../lib/file-media";
@@ -194,24 +196,23 @@ function QueuedMessageRowContent({
 	};
 	// The block naming the attached files is for the agent: the row shows the
 	// images themselves and the names of any other files instead.
-	const { body, attachments } = annotations
+	const { body, attachments, names } = annotations
 		? { body: message.text, attachments: [] as string[] }
 		: stagedAttachmentParts(withoutAnnotationPlaceholder(message.text, references.length));
 	const images = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
-	const originalNames = readAttachmentNames();
+	const originalNames = names ? { ...readAttachmentNames(), ...names } : readAttachmentNames();
 	const imageLabel = (index: number) => t("chat.image.numbered", { index });
 	const imageName = (path: string) => originalNames[path] ?? imageLabel(images.indexOf(path) + 1);
-	const fileNames = [
-		...attachments.filter((path) => !images.includes(path)).map((path) => originalNames[path] ?? attachmentName(path)),
-		...(message.cloudAttachments ?? []).map((attachment) => attachment.fileName),
-	];
+	const files = attachments.filter((path) => !images.includes(path)).map((path) => ({ path, name: originalNames[path] ?? attachmentName(path) }));
+	const cloudFiles = message.cloudAttachments ?? [];
+	const fileNames = [...files.map((file) => file.name), ...cloudFiles.map((file) => file.fileName)];
 	const typed = labelInlineImages(body, images, imageLabel);
 	// Without a way to read the files (a remote host offline), images read as their names.
 	const imageSource = images.length > 0 && attachmentSource && attachmentSource.apiBaseUrl !== null
 		? { sessionId: attachmentSource.sessionId, apiBaseUrl: attachmentSource.apiBaseUrl }
 		: undefined;
 	const attachmentNames = [...images.map(imageName), ...fileNames];
-	const namedInRow = (imageSource ? fileNames : attachmentNames).join(", ");
+	const namedInRow = imageSource ? fileNames : attachmentNames;
 	const showReferences = !typed.trim() && references.length > 0;
 	// Several excerpts show the first, with a count kept clear of its truncation.
 	const referenceCount = showReferences && references.length > 1
@@ -263,13 +264,19 @@ function QueuedMessageRowContent({
 						{text}
 					</p>
 				) : null}
-				{namedInRow ? (
+				{namedInRow.length ? (
 					<span
-						className={cn("truncate text-xs leading-relaxed text-muted-foreground", text.trim() ? "max-w-40 shrink-0" : "min-w-0")}
+						className={cn("flex items-center gap-1 overflow-hidden text-xs leading-relaxed text-muted-foreground", text.trim() ? "max-w-40 shrink-0" : "min-w-0")}
 						title={attachmentNames.join(", ")}
 						data-testid="queued-message-files"
 					>
-						{namedInRow}
+						{!imageSource && images.length > 0 ? <span className="truncate">{images.map(imageName).join(", ")}</span> : null}
+						{files.map(({ path, name }) => (
+							<AttachmentPreviewButton key={path} path={path} name={name} source={attachmentSource} />
+						))}
+						{cloudFiles.map((file) => (
+							<AttachmentPreviewButton key={file.id} path={cloudAttachmentReference(file)} name={file.fileName} mimeType={file.contentType} />
+						))}
 					</span>
 				) : null}
 				{referenceCount ? (
@@ -318,12 +325,8 @@ function QueuedMessageRowContent({
 								}}
 								aria-label="Steer this queued message into the running turn"
 							>
-								{/* The key hint hides in place on other rows, so every Steer button is the same width. */}
 								<span
-									className={cn(
-										"inline-flex shrink-0 items-center gap-1 text-muted-foreground",
-										!enterSteers && "opacity-0",
-									)}
+									className="inline-flex shrink-0 items-center gap-1 text-muted-foreground"
 									data-enter-steers={enterSteers ? "true" : undefined}
 								>
 									<CornerDownLeft aria-hidden="true" className="size-icon-sm shrink-0" />
@@ -530,6 +533,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	sending,
 	editingTurnId,
 	canSteer,
+	canSteerMessage,
 	canSendNow,
 	canSteerNext,
 	steerNextRequest,
@@ -553,6 +557,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 	sending?: boolean;
 	editingTurnId?: string;
 	canSteer?: boolean;
+	canSteerMessage?: (message: ConversationMessage) => boolean;
 	/** Nothing is running, so the next message can be sent now rather than steered. */
 	canSendNow?: boolean;
 	canSteerNext?: boolean;
@@ -706,7 +711,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
-		if (next.resetContext) {
+		if (next.resetContext || canSteerMessage?.(next.message) === false) {
 			setHandledSteerNextRequest(steerNextRequest);
 			return;
 		}
@@ -717,6 +722,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 		});
 	}, [
 		canSteerNext,
+		canSteerMessage,
 		displayMessages,
 		handledSteerNextRequest,
 		nextQueuedTurnId,
@@ -894,7 +900,7 @@ export const QueuedMessageDock = memo(function QueuedMessageDock({
 											showGrip={showGrip}
 											reorderEnabled={reorderEnabled && !busy && !pending}
 											{...rowProps}
-											{...(steering || resetContext ? { onPromoteQueuedTurn: undefined, canSteer: false, showPersistentSteer: false, sendNow: false, enterSteers: false } : null)}
+											{...(steering || resetContext || canSteerMessage?.(message) === false ? { onPromoteQueuedTurn: undefined, canSteer: false, showPersistentSteer: false, sendNow: false, enterSteers: false } : null)}
 											// A send the daemon has not confirmed yet shows the same actions,
 											// held until it has a turn, so confirming it shifts nothing.
 											{...(pending ? { busy: true, steady: true } : null)}

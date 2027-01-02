@@ -120,7 +120,7 @@ const INDICATOR_WORDS: Record<Exclude<WorkerRowIndicator, null | "attention">, s
  * words. The state follows the same source as the mark (the board's display
  * status), so a red "needs you" mark is never read out as "PR open".
  */
-export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, unreachable, unread = false }: {
+export function workerRowAccessibilityLabel({ title, project, indicator, displayStatus, statusLabel, pr, machine, updated, unreachable, unread = false, preview = "" }: {
 	title: string;
 	project: string;
 	indicator: WorkerRowIndicator;
@@ -134,6 +134,8 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 	updated: string;
 	unreachable: boolean;
 	unread?: boolean;
+	/** The chat's latest message on one line. */
+	preview?: string;
 }): string {
 	const state = indicator === "attention"
 		? displayStatus || "Needs you"
@@ -146,6 +148,7 @@ export function workerRowAccessibilityLabel({ title, project, indicator, display
 	if (pr) parts.push(`Pull request ${pr.number}, ${pr.merging ? "merging" : pr.lifecycle}${pullRequestMoreWords(pr)}`);
 	// One sentence for where it runs: "web on Studio", not "web. on Studio".
 	parts.push(machine ? `${project} on ${machine}` : project);
+	if (preview) parts.push(preview.replace(/[.…]+$/, ""));
 	if (updated) parts.push(`Updated ${spokenAge(updated)}`);
 	return `${parts.join(". ")}.${unreachable ? " Last known; its machine can't be reached." : ""}`;
 }

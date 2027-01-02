@@ -160,6 +160,8 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/settings/computer-use",
 			"/api/v1/remote-computer-use",
 		}},
+		// A received skill holds instructions and scripts that sessions here run.
+		{"received skills", []string{"/api/v1/received-skills"}},
 		// Claude in Chrome lets Claude Code act in the user's signed-in Chrome.
 		{"Claude in Chrome", []string{"/api/v1/settings/claude-in-chrome"}},
 		// Installing a Codex plugin or adding a marketplace puts code from the
@@ -179,18 +181,18 @@ func rendererOnlyArea(path string) string {
 }
 
 // isSessionMoveRoute matches the move routes that read or change a session:
-// /api/v1/sessions/move/import and /api/v1/sessions/{id}/move/{transcript,export,complete,abandon}.
+// /api/v1/sessions/move/{clone,progress,import,cancel} and /api/v1/sessions/{id}/move/{transcript,export,complete,abandon,cancel}.
 func isSessionMoveRoute(path string) bool {
 	rest, ok := strings.CutPrefix(path, "/api/v1/sessions/")
 	if !ok {
 		return false
 	}
-	if rest == "move/import" {
+	if rest == "move/clone" || rest == "move/progress" || rest == "move/import" || rest == "move/cancel" {
 		return true
 	}
 	parts := strings.Split(rest, "/")
 	return len(parts) == 3 && parts[0] != "" && parts[0] != "move" && parts[1] == "move" &&
-		(parts[2] == "transcript" || parts[2] == "export" || parts[2] == "complete" || parts[2] == "abandon")
+		(parts[2] == "transcript" || parts[2] == "export" || parts[2] == "complete" || parts[2] == "abandon" || parts[2] == "cancel")
 }
 
 // browserRequestAllowed guards browser access to REST routes. Local HTTP

@@ -28,7 +28,8 @@ characters.
 `--requested-by` is required when you set one:
 
 - `user`: the user asked for this reminder or watch, in the chat or in their
-  objective or rules. It shows in their app, where they can remove it.
+  objective or rules. A rule you wrote yourself is not the user asking. It shows
+  in their app, where they can remove it.
 - `orchestrator`: it is your own idea, for your own work. The user never sees
   it. It wakes you the same way, and what you tell the user after it fires
   still reaches them.
@@ -96,10 +97,10 @@ you already set for yourself, cancel yours and set it again with `user`.
 
 ## Watching a pull request
 
-You have this only when your objective needs it. If the command says you don't
-have PR watch, attach it with `ao orchestrator set-objective-rules <id>
---pr-watch on`, and only when your objective has you come back to the same PRs
-or the user asked you to watch one.
+Set a watch when the user asks you to follow a PR. Don't look for PRs to watch
+on your own: the ones your workers open are followed already, as described
+below. If the command says you don't have PR watch, attach it with
+`ao orchestrator set-objective-rules <id> --pr-watch on`.
 
 `watch --pr` wakes you when something happens on any GitHub pull request the
 user's GitHub account can see. `<pr-event>` is:
@@ -119,26 +120,52 @@ user's GitHub account can see. `<pr-event>` is:
   counts as new. On a commit with no checks at all it fires once none has
   started for about 10 minutes.
 - `closed`: it was merged or closed.
+- `needs_user`: a person has to act: it is ready for review (checks passed, a
+  person's approval is missing), ready to merge (checks passed, approved if
+  needed, no conflicts), ready except for an update from its base branch, or
+  stuck. Each moment is told once, and again only after the PR stopped being
+  ready. Use this unless you need another event.
 
-Orchestrator looks about every 5 minutes, or 15 and more when GitHub's hourly
+### PRs your workers are fixing
+
+Orchestrator already follows these. It sends their CI failures, review comments
+and conflicts to the worker, and keeps one `needs_user` watch on each for you
+(`list` shows it), so you hear of the PR only when it is ready for review, ready
+to merge, or stuck: the worker sat on a problem for 30 minutes, or left it.
+
+- Your own watch on such a PR, for any event but `closed`, joins that watch and
+  adds your instruction to it. The command says so. Setting it twice adds
+  nothing. If both instructions together are over 1000 characters, it is refused
+  and nothing changes: shorten yours, or cancel that watch first.
+- One the user asked for (`--requested-by user`) keeps its exact event, such as
+  "tell me when CI finishes". The user's `needs_user` watch and your own
+  instructions are kept apart, and one wake carries both.
+- If the worker ends or releases the PR, the watch stays
+  until the PR is merged or closed. Orchestrator looks at the PR on GitHub from
+  then on.
+- These need no PR watch. Canceling the automatic one does not last while a
+  worker is on the PR: it is set again.
+
+Any number of PRs can be watched. Orchestrator looks at each about every 5
+minutes, and less often the more there are: about every 10 minutes for 200 PRs
+and every 25 for 500. It also waits 15 minutes and more when GitHub's hourly
 allowance runs low, because workers' PRs come first. The wake says what happened
-and carries your instruction. A watch fires once: set it again to keep
-watching. When the PR is merged or closed, every watch on it other than
-`closed` ends as `satisfied` without waking you. If GitHub does not show the PR
-to the user's account, the watch fires and says so. Each orchestrator watches
-at most 5 different PRs at once unless the user asks for more (see
-`--pr-watch-limit` in commands/orchestrator.md), and at most 50 PRs can be
-watched at once on one computer. There is no `--timeout`; add a timer if you
-also want to look at a set time.
+and carries your instruction.
 
-Rely on worker reports for their PRs unless the objective calls for a watch,
-such as testing every new commit on the user's open PRs.
+A watch keeps going after it fired: it wakes you each time its event happens
+again, until the PR is merged or closed. Don't set it again. If the user wanted
+to hear of something once, such as "tell me when CI finishes", cancel the watch
+after you told them. When the PR is merged or closed, every watch on it other
+than `closed` ends as `satisfied` without waking you. If GitHub does not show
+the PR to the user's account, the watch fires, says so and ends. There is no
+`--timeout`; add a timer if you also want to look at a set time.
 
 A wake from a follow-up with the user ends like any other: what you write after
 your last command reaches the user, and it still passes the quiet window and
 pause rules.
 
-A follow-up fires once (a nudge up to `--max-attempts` times). `list` shows open ones; `--all` adds fired, timed-out
+A follow-up fires once, except a PR watch, and a nudge up to `--max-attempts`
+times. `list` shows open ones; `--all` adds fired, timed-out
 canceled and satisfied ones, and marks follow-ups with the user "with you".
 Each line ends with who asked for it, so you can answer when the user asks what
 is running.
@@ -151,7 +178,7 @@ Cancel one you no longer need.
 - You want to hear if one particular worker goes quiet, even though silent workers don't wake you by default: `watch <worker> --state silent`.
 - You need to look again after some time, with nothing to watch for: `in <duration>`.
 - You expect a worker to finish by a time and want to look then either way: `in <duration> --worker <id>`; its done wakes you early.
-- A PR you don't have a worker on must be looked at again once its author acts: `watch --pr <owner/repo#N> --state addressed|new_commits|ci_finished|closed`. Use this instead of a timer or routine that checks one PR.
+- A PR you don't have a worker on must be looked at again once its author acts: `watch --pr <owner/repo#N> --state needs_user|addressed|new_commits|ci_finished|closed`. Use this instead of a timer or routine that checks one PR.
 - You asked the user something that blocks work: `in <duration> --user --unless question_answered --about <ref>`, one nudge.
 - The user said they will do something later: `in <duration> --user --unless user_replied "<what they said>"`.
 - Don't set a follow-up for something that already wakes you, like needs_input or stuck.

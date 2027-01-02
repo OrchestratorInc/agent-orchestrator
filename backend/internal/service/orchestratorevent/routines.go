@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/cron"
 )
 
 type dueRoutine struct {
@@ -123,9 +124,9 @@ func (h *HealthLoop) stillDue(r domain.OrchestratorRoutine, run domain.Orchestra
 func scheduledText(at, now time.Time, loc *time.Location) string {
 	local, today := at.In(loc), now.In(loc)
 	if local.YearDay() == today.YearDay() && local.Year() == today.Year() {
-		return domain.ClockText(local)
+		return cron.ClockText(local)
 	}
-	return local.Format("Mon 2 Jan") + ", " + domain.ClockText(local)
+	return local.Format("Mon 2 Jan") + ", " + cron.ClockText(local)
 }
 
 // fingerprint sums the project state a routine's onlyIfChanged compares: each worker's latest report and the open follow-ups.

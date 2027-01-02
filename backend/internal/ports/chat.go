@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 )
 
 // The Chat controller contract.
@@ -28,6 +29,10 @@ import (
 // Errors a Chat driver returns. They map to stable API error codes, so a client
 // can tell "this harness cannot do Chat" from "Codex is not logged in".
 var (
+	// ErrChatControllerHandoff and ErrNotChatMode refuse new Chat input
+	// before acceptance, so the sender can retry after an interface switch.
+	ErrChatControllerHandoff = errors.New("chat controller is switching interfaces")
+	ErrNotChatMode           = errors.New("session is not in chat mode")
 	// ErrChatUnsupported means the harness has no Chat driver at all.
 	ErrChatUnsupported = errors.New("chat mode unsupported for harness")
 	// ErrChatDriverUnavailable means the driver exists but its binary or
@@ -467,9 +472,10 @@ type ChatResumeConfig struct {
 	// Model is optional; empty keeps the provider conversation's current model.
 	Model string
 	// Effort is optional; empty keeps the provider conversation's current effort.
-	Effort      string
-	Permissions PermissionMode
-	ReadOnly    bool
+	Effort         string
+	Permissions    PermissionMode
+	ReadOnly       bool
+	DisableNetwork bool
 	// See ChatStartConfig.NoFileEdits.
 	NoFileEdits bool
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
@@ -551,7 +557,8 @@ type ChatContent struct {
 	// Internal distinguishes AO-owned prompt context from a user attachment.
 	// Public request DTOs never expose this bit; it is durable so edit/retry and
 	// snapshot reconstruction can hide only content AO actually synthesized.
-	Internal bool `json:"internal,omitempty"`
+	Internal    bool `json:"internal,omitempty"`
+	StagedImage bool `json:"stagedImage,omitempty"`
 }
 
 // IsInternalReplayContent reports whether content is AO's reconstructed-history
@@ -562,6 +569,9 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	// UploadedFiles marks a multipart request whose temporary file leases
+	// are settled separately from its steer idempotency record.
+	UploadedFiles   bool   `json:"-"`
 	ExpectedOwnerID string `json:"-"`
 	// InteractionAt preserves initial acceptance across transition outbox replay.
 	InteractionAt time.Time
@@ -621,6 +631,7 @@ type ChatUserMessage struct {
 // PromptSender is who wrote a session's opening prompt: another session's agent, an
 // automation run, or the user when it is empty.
 type PromptSender struct {
+	Content         []ChatContent
 	SessionID       domain.SessionID
 	AutomationRunID domain.AutomationRunID
 	AutomationName  string
@@ -631,6 +642,8 @@ type PromptSender struct {
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
+	ClientMessageID string
+	Content         []ChatContent
 	ExpectedOwnerID string `json:"-"`
 	InteractionAt   time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
@@ -849,7 +862,8 @@ type ChatRateLimits struct {
 
 // ChatTurnDiff is the running diff of what a turn changed on disk.
 type ChatTurnDiff struct {
-	Files []ChatDiffFile
+	Files       []ChatDiffFile
+	UnifiedDiff string `json:"-"`
 }
 
 // ChatDiffFile is one changed path in a turn diff.
@@ -1246,7 +1260,7 @@ func (m *ChatInputAnswerMessage) Error() string {
 
 // ChatInputAnswerPrefix starts the client message ID of an answer sent as the
 // user's next message.
-const ChatInputAnswerPrefix = "input-answer:"
+const ChatInputAnswerPrefix = needsyou.AnswerPrefix
 
 // UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
@@ -1417,7 +1431,8 @@ func (f *chatProviderFailure) StackTrace() []uintptr { return append([]uintptr(n
 // Assistant message text is portable Markdown. Adapters convert native citation
 // annotations to links before emitting events or returning history.
 type ChatEvent struct {
-	Kind ChatEventKind
+	Kind            ChatEventKind
+	CompletionError error
 	// NativeUserMessageID is an adapter-proven native user record identity.
 	// Unlike ProviderItemID, it is never synthesized or namespaced by AO.
 	NativeUserMessageID string

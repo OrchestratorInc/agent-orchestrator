@@ -573,12 +573,13 @@ func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) (age
 	}
 	role := cfg.Worker
 	agent.Value = sess.Harness
-	switch {
-	case !opts.worker:
-	case strings.TrimSpace(opts.agent) != "":
-		agent.Source = "--agent"
-	case role.Agent == sess.Harness:
-		agent.Source = "project worker agent"
+	if opts.worker && sess.Harness != "" {
+		switch requested := strings.TrimSpace(opts.agent); {
+		case requested == sess.Harness:
+			agent.Source = "--agent"
+		case requested == "" && role.Agent == sess.Harness:
+			agent.Source = "project worker agent"
+		}
 	}
 	roleApplies := role.Agent == "" || role.Agent == sess.Harness
 	pick := func(what, value, roleValue, projectValue string) taskPick {
@@ -602,10 +603,7 @@ func taskPicks(sess taskSession, cfg *projectConfig, opts taskStartOptions) (age
 }
 
 func (c *commandContext) createTask(ctx context.Context, project projectDetails, brief string, opts taskStartOptions) (created taskResult) {
-	workerAgent := strings.TrimSpace(opts.agent)
-	if workerAgent == "" && project.Config != nil {
-		workerAgent = strings.TrimSpace(project.Config.Worker.Agent)
-	}
+	workerAgent := resolveSpawnHarness(opts.agent, "worker", project)
 	probed := map[string]bool{}
 	// The fix for an unsupported agent names where that agent came from: the
 	// --agent flag (worker path only) or the project setting that supplied it.
@@ -652,6 +650,13 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			Agent           string `json:"agent,omitempty"`
 			BaseBranch      string `json:"baseBranch,omitempty"`
 		}{ClientRequestID: newTaskClientMessageID(), ProjectID: project.ID, Brief: brief, Agent: strings.TrimSpace(opts.agent), BaseBranch: strings.TrimSpace(opts.base)}
+		if c.onCloud() && !c.daemonHosted() {
+			var err error
+			req.Agent, err = c.cloudHarness(ctx, workerAgent)
+			if err != nil {
+				return c.taskAPIFailure(ctx, nil, workerAgent, "choose worker agent", err)
+			}
+		}
 		// The desktop's new-task route: one worker, named from the brief.
 		err := c.postSetupJSON(ctx, "orchestrators/delegate", req, &out)
 		var apiErr apiResponseError
@@ -877,6 +882,9 @@ func (c *commandContext) signInFix(ctx context.Context, agent string) string {
 	agent = strings.TrimSpace(agent)
 	if agent == "" {
 		return "sign the agent in, then retry"
+	}
+	if c.onCloud() {
+		return fmt.Sprintf("connect %s in Orchestrator Cloud, then retry", agent)
 	}
 	var plans struct {
 		Plans []struct {

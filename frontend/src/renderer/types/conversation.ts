@@ -1,3 +1,5 @@
+import type { SlackSent } from "../../../../packages/shared/chat/slack";
+import type { TurnState, ActivityStatus, ActivityKind, SessionEndedBy, TurnStoppedBy, ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 import type { ComposerMention, TimelineMention } from "../lib/cloud-mentions";
 import type { ChatExcerptSnapshot } from "../../shared/chat-excerpt";
 import type { ChatFileReference } from "../../shared/chat-file-reference";
@@ -16,12 +18,13 @@ import type { ChatFileReference } from "../../shared/chat-file-reference";
 import type { ScriptRun } from "../lib/cloud-script-runs";
 import type { CloudAttachment } from "../lib/cloud-attachments";
 import type { PullRequestAutomation } from "../../../../packages/shared/chat/pull-request-automation";
+import { digestLines, withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
 
 /** Which controller currently owns the AO session. */
 export type SessionMode = "chat" | "tui";
 
 /** One request and the agent work that followed it. */
-export type TurnState = "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed" | "cancelled";
+export type { TurnState } from "../../../../packages/shared/cloud/conversation-types";
 
 export type MessageRole = "user" | "assistant";
 
@@ -41,33 +44,14 @@ export type SenderHost = { hostId: string; sessionId: string; projectId?: string
  * question waiting on a person, an auto-review is a decision already taken for them,
  * and those are opposites.
  */
-export type ActivityKind =
-	| "command"
-	| "file_change"
-	| "plan"
-	| "reasoning"
-	| "approval"
-	| "usage"
-	| "error"
-	| "system"
-	| "mcp_tool"
-	| "auto_review"
-	| "user_input"
-	| "ao_action";
+export type { ActivityKind } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * `cancelled` means the enclosing turn stopped before the provider completed the
  * item. `recovered` means replay proved the item is historical but carried no
  * portable outcome. Both are intentionally distinct from `failed`.
  */
-export type ActivityStatus =
-	| "running"
-	| "completed"
-	| "recovered"
-	| "failed"
-	| "cancelled"
-	| "pending"
-	| "resolved";
+export type { ActivityStatus } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * Delivery state for a message AO sent. `uncertain` is deliberately not merged
@@ -139,18 +123,13 @@ export interface ConversationUsageLimit {
  * another person (with their name when the control plane sent it), or nobody
  * known (a system cleanup).
  */
-export type SessionEndedBy =
-	| { kind: "orchestrator" }
-	| { kind: "automation" }
-	| { kind: "you" }
-	| { kind: "user"; name?: string }
-	| { kind: "unknown" };
+export type { SessionEndedBy } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * Who stopped a Cloud turn with Stop: the viewer, or another person (with their
  * name when the control plane sent it).
  */
-export type TurnStoppedBy = { kind: "you" } | { kind: "user"; name?: string };
+export type { TurnStoppedBy } from "../../../../packages/shared/cloud/conversation-types";
 
 export interface ConversationTurn {
 	id: string;
@@ -188,6 +167,8 @@ export interface ConversationTurn {
 	/** Durable human-prompt fact, independent of the loaded history page. */
 	hasHumanPrompt?: boolean;
 	hasEventPrompt?: boolean;
+	/** The user wrote every prompt of the turn, automations they sent included. */
+	userPrompted?: boolean;
 	/**
 	 * Where the turn's group sorts when that is not its first loaded item: a
 	 * turn whose prompt is above the loaded part of a history began before
@@ -242,6 +223,19 @@ export interface ConversationTurn {
 	artifacts?: TurnArtifactChange[];
 	/** The agent's plan for this turn, or absent when it made none. */
 	plan?: ConversationPlan;
+	/** The replies the orchestrator offered with this turn's message; stale once the user wrote after `sequence`. */
+	quickReplies?: TurnQuickReplies;
+}
+
+export interface QuickReply {
+	label: string;
+	text: string;
+	recommended?: boolean;
+}
+
+export interface TurnQuickReplies {
+	replies: QuickReply[];
+	sequence: number;
 }
 
 /** How a file changed. The daemon's neutral names, not a provider's. */
@@ -363,6 +357,8 @@ export interface ConversationMessage {
 	pullRequestEvent?: PullRequestAutomation;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
 	clientMessageId?: string;
+	/** Where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	/** Files a cloud message carries, read back from the control plane. */
 	cloudAttachments?: CloudAttachment[];
 	createdAt: string;
@@ -437,9 +433,10 @@ export interface CommandDetail {
 	 * `stream` is accumulated output deltas: it exists while the command is still
 	 * running, and it is the only source for a command that never completes.
 	 * `aggregate` is the provider's own roll-up, which only appears on completion
-	 * and is all a fast command produces.
+	 * and is all a fast command produces. `tool` is a tool result's text, kept here
+	 * instead of in `result` because it is long.
 	 */
-	outputSource?: "stream" | "aggregate";
+	outputSource?: "stream" | "aggregate" | "tool";
 	/** Accumulation stopped at the daemon's cap; the command printed more. */
 	outputTruncated?: boolean;
 	/** The page carries only the head and tail of the output; this is its full size in bytes. */
@@ -485,6 +482,9 @@ export interface CommandDetail {
 
 /** ACP form/URL elicitation projected into a durable AO activity. */
 export interface UserInputDetail {
+	inputAsync?: boolean;
+	/** The turn that asked an async question, which the question itself is not grouped with. */
+	askedInTurnId?: string;
 	inputMode?: "form" | "url";
 	message?: string;
 	schema?: {
@@ -493,6 +493,7 @@ export interface UserInputDetail {
 		type?: "object";
 		required?: string[];
 		properties?: Record<string, Record<string, unknown>>;
+		_meta?: Record<string, unknown>;
 	};
 	url?: string;
 	elicitationId?: string;
@@ -634,6 +635,8 @@ export interface ArtifactRef {
  * text and tool prose never promote an attempt into one of these.
  */
 export interface AOActionDetail {
+	/** On the V2 switch line: the orchestrator was stopped mid-task and picks it up below. */
+	continues?: boolean;
 	action?: string;
 	operationId?: string;
 	sourceSessionId?: string;
@@ -679,6 +682,9 @@ export interface BotReplyDetail {
 	/** Ties the notices of one mention together. */
 	mention?: string;
 	reason?: "not_delivered" | "unconfirmed";
+	cloudOrgId?: string;
+	/** AO Cloud: it answered in its own chat, which someone who can open this one can't. */
+	private?: boolean;
 }
 
 /** The daemon's longest tell (MaxTellCharacters). */
@@ -702,7 +708,7 @@ export function orchestratorTellText(text: string, detail?: string): string {
 
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? (message.items ?? []).join("\n\n") : orchestratorTellText(message.text, message.detail);
+	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
 
 export interface SystemEventDetail {
 	event?:
@@ -733,8 +739,13 @@ export interface SystemEventDetail {
 		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
 		| "orchestrator_message"
 		/** The answer of another orchestrator the user mentioned in this chat. */
-		| "bot_reply";
+		| "bot_reply"
+		/** A message the orchestrator sent in Slack because the user asked. */
+		| "slack_sent"
+		/** The user asked for a message in Slack before the orchestrator was there. */
+		| "slack_needed";
 	botReply?: BotReplyDetail;
+	slackSent?: SlackSent;
 	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
 	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
@@ -781,6 +792,8 @@ export interface SystemEventDetail {
 	revision?: number;
 	/** steer: the user's own words, delivered into a turn already running. */
 	origin?: string;
+	/** steer: user-written content AO delivered as automation. */
+	authoredByUser?: boolean;
 	/** steer: source session metadata for an AO automation steer. */
 	senderSessionId?: string;
 	senderProjectId?: string;
@@ -791,6 +804,10 @@ export interface SystemEventDetail {
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
+	/** steer: where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
+	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
+	authorName?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
 	deliveredBeforeDelete?: boolean;
 	/** steer: an answer to a question, edited in the queue before it went in. */
@@ -805,6 +822,8 @@ export interface SystemEventDetail {
 	mentions?: TimelineMention[];
 	/** steer: the aside it started in a shared Cloud session, as on a message. */
 	asideId?: string;
+	/** steer: when it went to the agent, which may answer before the steer is recorded. */
+	sentAt?: string;
 	/** steer: the queued turns whose messages this steer carried into the running turn. */
 	providerInputSourceTurnIds?: string[];
 	/** steer: complete provider-neutral content copied from a promoted queue item. */
@@ -820,6 +839,10 @@ export interface SystemEventDetail {
 			selectedText?: string;
 		};
 		fileReference?: ChatFileReference;
+		annotationId?: string;
+		sourceMessageId?: string;
+		sourceRevision?: number;
+		snapshot?: ChatExcerptSnapshot;
 	}>;
 }
 
@@ -912,6 +935,14 @@ export function orchestratorModeMarker(item: ConversationItem): "v1" | "v2" | un
 	return isOrchestratorV2Marker(item) ? "v2" : isOrchestratorV1Marker(item) ? "v1" : undefined;
 }
 
+/** The last V2 switch line's id while a turn that began before it still runs: V2 starts once that turn ends. */
+export function pendingV2MarkerId({ items, turns }: Pick<ConversationSnapshot, "items" | "turns">): string | undefined {
+	const marker = items.findLast((item) => orchestratorModeMarker(item));
+	if (!marker || !isOrchestratorV2Marker(marker)) return undefined;
+	const running = new Set(turns.filter((turn) => turn.state === "running").map((turn) => turn.id));
+	return items.some((item) => item.sequence < marker.sequence && item.turnId && running.has(item.turnId)) ? marker.id : undefined;
+}
+
 /** The structured changed files on a `file_change`, or none. */
 export function fileChangeFiles(activity: ConversationActivity): FileChangeFile[] {
 	const files = activity.detail?.files;
@@ -979,6 +1010,8 @@ export interface ConversationActivity {
 	inputResponse?: {
 		action: "accept" | "decline" | "cancel";
 		content?: Record<string, unknown>;
+		/** Set when it was answered in Slack: "#dev", "me" for a direct message, "" when the channel is not known. */
+		slackPlace?: string;
 	};
 	/** Provider correlation key used to attach nested agent activity to its parent. */
 	providerItemId?: string;
@@ -1092,20 +1125,7 @@ export type ControllerState = "connecting" | "ready" | "busy" | "recovering" | "
  * needs is the fraction, not the raw figure -- a token count with no window is a
  * number with no scale.
  */
-export interface ConversationUsage {
-	contextUsed: number;
-	/** 0 when the provider would not state a window for this model. */
-	contextWindow: number;
-	/** The conversation's cumulative spend, which is a different question from
-	 *  fullness: it grows without bound while context rises and falls. */
-	inputTokens: number;
-	outputTokens: number;
-	cachedTokens: number;
-	totalTokens: number;
-	/** Cumulative provider-reported money, when the account reports it. */
-	cost?: number | null;
-	currency?: string;
-}
+export type { ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 
 /**
  * The provider answering with a model other than the one that was asked for.
@@ -1196,6 +1216,8 @@ export interface ConversationSnapshot {
 	branchedFromEarlierMessage?: boolean;
 	/** Queued turns AO batched into another turn's provider input; `turns` leaves them out. */
 	batchedDeliveries?: BatchedDelivery[];
+	/** Open questions older than the page's oldest item, oldest first: a short tail still knows what the chat waits on. */
+	openQuestions?: ConversationActivity[];
 	branchPoints?: ConversationBranchPoint[];
 	/** How the active historical branch acquired its provider context. */
 	branchMaterialization?: ConversationBranchMaterialization;
@@ -1295,7 +1317,7 @@ export function providerLive(snapshot: ConversationSnapshot): boolean {
 
 /** An ask_user question: the daemon, not the turn that asked it, waits for the answer. */
 export function outlivesTurn(item: ConversationActivity): boolean {
-	return Boolean(item.requestId?.startsWith("ao-ask-"));
+	return item.detail?.inputAsync === true || Boolean(item.requestId?.startsWith("ao-ask-"));
 }
 
 /**
@@ -1353,7 +1375,7 @@ export function isUserQueuePrompt(item: ConversationItem): item is ConversationM
  * beside it. One that ran a tool or changed a file first stays, so that work
  * stays in the chat.
  */
-export function hiddenTimelineTurnIds(snapshot: ConversationSnapshot): Set<string> {
+export function hiddenTimelineTurnIds(snapshot: Pick<ConversationSnapshot, "items" | "turns">): Set<string> {
 	const humanPromptTurnIds = new Set<string>();
 	for (const item of snapshot.items) {
 		if (isUserQueuePrompt(item) && item.turnId) {
@@ -1379,7 +1401,7 @@ export function hiddenTimelineTurnIds(snapshot: ConversationSnapshot): Set<strin
 const TURN_WORK_ACTIVITY_KINDS: ReadonlySet<ActivityKind> = new Set(["command", "file_change", "mcp_tool", "ao_action"]);
 
 /** The turns that ran a tool or changed a file, so sending one again could repeat that. */
-export function turnsThatDidWork(snapshot: ConversationSnapshot): Set<string> {
+export function turnsThatDidWork(snapshot: Pick<ConversationSnapshot, "items" | "turns">): Set<string> {
 	const turnIds = new Set<string>();
 	for (const turn of snapshot.turns) if (turn.diff?.files.length || turn.artifacts?.length) turnIds.add(turn.id);
 	for (const item of snapshot.items) {
