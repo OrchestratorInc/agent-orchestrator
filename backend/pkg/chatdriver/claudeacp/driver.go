@@ -35,10 +35,6 @@ import (
 
 const minimumNodeMajor = 22
 
-// claude-agent-acp hands a session's MCP servers and settings to Claude Code
-// over stdin, which older Claude Code refuses at startup.
-const minimumClaudeChatVersion = "2.1.327"
-
 // claudeTodoToolsEnv switches on Claude Code's to-do tools in SDK sessions.
 const claudeTodoToolsEnv = "CLAUDE_CODE_ENABLE_TODO_TOOLS"
 
@@ -238,11 +234,11 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 // update request. A version AO cannot read leaves the start to decide.
 func requireClaudeChatVersion(ctx context.Context, binary string) error {
 	installed, ok := claudecode.InstalledVersion(ctx, binary)
-	if !ok || !claudecode.VersionOlderThan(installed, minimumClaudeChatVersion) {
+	if !ok || !claudecode.VersionOlderThan(installed, claudecode.MinimumChatVersion) {
 		return nil
 	}
 	return errors.WithStack(&ports.ChatAgentVersionError{
-		Harness: domain.HarnessClaudeCode, Product: "Claude Code", Installed: installed, Minimum: minimumClaudeChatVersion,
+		Harness: domain.HarnessClaudeCode, Product: "Claude Code", Installed: installed, Minimum: claudecode.MinimumChatVersion,
 	})
 }
 
