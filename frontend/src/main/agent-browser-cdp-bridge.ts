@@ -53,6 +53,9 @@ type PhysicalTargetAttachment = {
 	/** Runtime is disabled between AO commands; the next command re-enables it. */
 	quiet: boolean;
 	waking?: Promise<void>;
+	/** Chromium answers no Runtime command while a page dialog is open. */
+	dialogOpen: boolean;
+	dialogWaiters: Set<() => void>;
 	/** Failers for commands still awaiting Chromium, by child session (OOPIF or worker). */
 	pendingChildCommands: Map<string, Set<(error: Error) => void>>;
 };
@@ -150,7 +153,32 @@ export class AgentBrowserCDPBridge {
 		}, IDLE_QUIET_DELAY_MS);
 	}
 
-	private async quiet(physical: PhysicalTargetAttachment): Promise<void> {
+	/** Resolves with the work, or at once when a page dialog is or gets in its way. */
+	private async unlessDialog(physical: PhysicalTargetAttachment, work: () => Promise<unknown>): Promise<void> {
+		if (physical.dialogOpen) return;
+		let opened = () => {};
+		const dialog = new Promise<void>((resolve) => {
+			opened = resolve;
+			physical.dialogWaiters.add(opened);
+		});
+		try {
+			await Promise.race([work(), dialog]);
+		} finally {
+			physical.dialogWaiters.delete(opened);
+		}
+	}
+
+	private noteDialog(physical: PhysicalTargetAttachment, open: boolean): void {
+		physical.dialogOpen = open;
+		if (open) for (const opened of physical.dialogWaiters) opened();
+		else this.scheduleIdleQuiet();
+	}
+
+	private quiet(physical: PhysicalTargetAttachment): Promise<void> {
+		return this.unlessDialog(physical, () => this.disableRuntime(physical));
+	}
+
+	private async disableRuntime(physical: PhysicalTargetAttachment): Promise<void> {
 		await physical.waking;
 		if (physical.quiet || physical.runtimeSessions.size === 0 || this.activeCommands > 0) return;
 		physical.quiet = true;
@@ -219,6 +247,10 @@ export class AgentBrowserCDPBridge {
 	}
 
 	private wake(physical: PhysicalTargetAttachment): Promise<void> {
+		return this.unlessDialog(physical, () => this.enableRuntime(physical));
+	}
+
+	private enableRuntime(physical: PhysicalTargetAttachment): Promise<void> {
 		if (!physical.quiet) return physical.waking ?? Promise.resolve();
 		physical.quiet = false;
 		physical.waking = (async () => {
@@ -484,6 +516,8 @@ export class AgentBrowserCDPBridge {
 			ownedDebugger,
 			runtimeSessions: new Set(),
 			quiet: false,
+			dialogOpen: false,
+			dialogWaiters: new Set(),
 			pendingChildCommands: new Map(),
 		};
 		physical.messageListener = (...args: unknown[]) => {
@@ -491,6 +525,12 @@ export class AgentBrowserCDPBridge {
 			if (!method) return;
 			const params = isRecord(args[2]) ? args[2] : {};
 			const chromiumSessionId = optionalString(args[3]);
+			if (method === "Page.javascriptDialogOpening") this.noteDialog(physical, true);
+			if (method === "Page.javascriptDialogClosed") this.noteDialog(physical, false);
+			if (method === "Page.frameNavigated" && physical.dialogOpen && isRecord(params.frame) && !params.frame.parentId) {
+				// The dialog went away with its page, which Chromium does not report.
+				physical.messageListener(undefined, "Page.javascriptDialogClosed", { result: false, userInput: "" });
+			}
 			const detachedSessionId = optionalString(params.sessionId);
 			if (method === "Target.detachedFromTarget" && detachedSessionId) {
 				physical.runtimeSessions.delete(detachedSessionId);
