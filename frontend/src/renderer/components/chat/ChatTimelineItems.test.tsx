@@ -271,6 +271,7 @@ describe("TurnOutcome", () => {
 			["stream disconnected before completion: 503 Service Unavailable", "overloaded"],
 			["stream disconnected before completion: 429 Too Many Requests", "rate_limit"],
 			["stream disconnected before completion: 401 Unauthorized", "auth"],
+			["429 insufficient_quota: You exceeded your current quota, please check your plan and billing details", "other"],
 			["The model is not supported.", "other"],
 			[undefined, "other"],
 		] as const;

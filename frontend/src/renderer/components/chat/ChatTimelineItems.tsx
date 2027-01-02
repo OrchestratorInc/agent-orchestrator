@@ -22,6 +22,7 @@ import { createContext, Fragment, lazy, memo, useCallback, useContext, useEffect
 import { useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
 import type { MessageKey } from "../../i18n";
+import { chatFailureReason } from "../../lib/chat-failure-reason";
 import type { TFunction } from "i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
@@ -1101,7 +1102,8 @@ const TURN_ERROR_PATTERNS: ReadonlyArray<readonly [Exclude<TurnErrorKind, "other
 export function classifyTurnError(error: string | undefined, failureCode?: ConversationTurn["failureCode"]): TurnErrorKind {
 	if (failureCode === "auth_required") return "auth";
 	const raw = error?.trim();
-	if (!raw) return "other";
+	// An exhausted quota is reported as a 429, but waiting won't fix it: the provider's reason says what will.
+	if (!raw || chatFailureReason(raw) === "quota_exceeded") return "other";
 	return TURN_ERROR_PATTERNS.find(([, pattern]) => pattern.test(raw))?.[0] ?? "other";
 }
 
