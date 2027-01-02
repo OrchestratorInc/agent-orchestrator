@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // A client that holds the history reads only the rows after its floor.
@@ -55,5 +57,66 @@ func TestConversationSnapshotRangeReadsOnlyTheTail(t *testing.T) {
 	}
 	if len(one.Turns) != 1 || !one.Turns[0].HasEventPrompt || one.Turns[0].HasHumanPrompt {
 		t.Fatalf("activity-only page lost its off-page automation prompt: %+v", one.Turns)
+	}
+}
+
+// A page that stops short of an open question still carries it, so a client
+// reading a short tail knows what the chat waits on; an answered one stays out.
+func TestConversationSnapshotPageCarriesOlderOpenQuestions(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+	at := histClock
+	created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", domain.ConversationMessage{
+		ID: "ask-prompt", Text: "ask prompt", Origin: domain.MessageOriginAutomation,
+	}, "turn-ask", at)
+	if err != nil || !created {
+		t.Fatalf("append prompt: created=%v err=%v", created, err)
+	}
+	if err := s.BindTurnToProvider(ctx, "turn-ask", "provider-turn-ask", at); err != nil {
+		t.Fatal(err)
+	}
+	for _, question := range []domain.ConversationActivity{
+		{ID: "answered", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusCompleted, Summary: "Which one?", RequestID: "ao-ask-1"},
+		{ID: "open", Kind: domain.ActivityKindUserInput, Status: domain.ActivityStatusPending, Summary: "Which library?", RequestID: "ao-ask-2"},
+	} {
+		if err := s.UpsertActivity(ctx, conversation, "provider-turn-ask", question, at); err != nil {
+			t.Fatalf("question %s: %v", question.ID, err)
+		}
+	}
+	if err := s.SettleTurn(ctx, conversation, "provider-turn-ask", domain.TurnStateCompleted, "", at); err != nil {
+		t.Fatal(err)
+	}
+	for i, turnID := range []string{"turn-1", "turn-2", "turn-3"} {
+		seedToolTurn(t, s, conversation, session, turnID, 1, at.Add(time.Duration(i+1)*time.Second))
+	}
+
+	tail, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tail.HasMoreBefore || len(tail.OpenQuestions) != 1 || tail.OpenQuestions[0].ID != "open" || tail.OpenQuestions[0].Summary != "Which library?" {
+		t.Fatalf("tail hasMore=%v openQuestions=%+v, want the open question", tail.HasMoreBefore, tail.OpenQuestions)
+	}
+
+	whole, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.HasMoreBefore || len(whole.OpenQuestions) != 0 {
+		t.Fatalf("whole page hasMore=%v openQuestions=%d, want the question on the page itself", whole.HasMoreBefore, len(whole.OpenQuestions))
+	}
+
+	if _, err := s.RollbackTurns(ctx, conversation, "turn-ask", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for i, turnID := range []string{"turn-4", "turn-5", "turn-6"} {
+		seedToolTurn(t, s, conversation, session, turnID, 1, at.Add(time.Duration(i+2)*time.Minute))
+	}
+	rolledBack, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rolledBack.HasMoreBefore || len(rolledBack.OpenQuestions) != 0 {
+		t.Fatalf("after rollback hasMore=%v openQuestions=%+v, want no rolled-back question", rolledBack.HasMoreBefore, rolledBack.OpenQuestions)
 	}
 }

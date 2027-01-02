@@ -106,6 +106,7 @@ func (c *ShellTerminalsController) open(w http.ResponseWriter, r *http.Request) 
 		Title:         req.Title,
 		Cols:          req.Cols,
 		Rows:          req.Rows,
+		Agent:         domain.AgentHarness(req.Agent),
 	})
 	if err != nil {
 		envelope.WriteError(w, r, err)

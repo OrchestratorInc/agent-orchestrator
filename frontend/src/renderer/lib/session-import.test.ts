@@ -28,17 +28,17 @@ describe("importChats", () => {
 	});
 
 	it("starts projects imported during onboarding with the choices made there", async () => {
-		saveProjectDefaults({ archiveOnMerge: true, review: false, assignedIssues: false, fixChecks: false, fixReviewComments: true, orchestratorAgent: "codex", workerAgent: "codex" });
+		saveProjectDefaults({ review: false, assignedIssues: false, fixChecks: false, fixReviewComments: true, orchestratorAgent: "codex", workerAgent: "codex" });
 		await importChats(new QueryClient(), "onboarding", [], ["/repos/one"]);
 		expect(projectBodies()).toEqual([{
 			path: "/repos/one",
-			config: { worker: { agent: "codex" }, orchestrator: { agent: "codex" }, terminateOnPrMerge: true, autoInjectCI: false, autoInjectReview: true },
+			config: { worker: { agent: "codex" }, orchestrator: { agent: "codex" }, autoInjectCI: false, autoInjectReview: true },
 		}]);
 	});
 
 	it("leaves projects imported elsewhere, or with nothing chosen, on the daemon's defaults", async () => {
 		await importChats(new QueryClient(), "onboarding", [], ["/repos/one"]);
-		saveProjectDefaults({ archiveOnMerge: false });
+		saveProjectDefaults({ fixChecks: false });
 		await importChats(new QueryClient(), "home_folders", [], ["/repos/two"]);
 		expect(projectBodies()).toEqual([{ path: "/repos/one" }, { path: "/repos/two" }]);
 	});

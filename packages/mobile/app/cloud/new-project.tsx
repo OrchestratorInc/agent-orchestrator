@@ -1,6 +1,8 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
+import { useRefreshActions } from "../../lib/useRefreshActions";
 import { backOr } from "../../lib/backNavigation";
 import { CloudSignIn } from "../../lib/cloud/components";
 import { useCloud } from "../../lib/cloud/CloudProvider";
@@ -15,7 +17,6 @@ import { placementFor } from "../../lib/localProject/placement";
 import { useNewLocalProject } from "../../lib/localProject/useNewLocalProject";
 import { useFormFocus } from "../../lib/formFocus";
 import { useLeaveSheetThen } from "../../lib/sheetHandoff";
-import { Spinner } from "../../lib/Spinner";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
@@ -35,7 +36,7 @@ export { SheetErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundar
 export default function NewProjectScreen() {
 	const router = useRouter();
 	const t = useTheme();
-	const params = useLocalSearchParams<{ placement?: string }>();
+	const params = useLocalSearchParams<{ placement?: string; hostId?: string }>();
 	const { hostStates } = useApp();
 	const localOffered = useMemo(() => connectedSpawnHosts(hostStates).length > 0, [hostStates]);
 	const cloudOffer = useCloudProjectOffer();
@@ -64,7 +65,7 @@ export default function NewProjectScreen() {
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
 			{placement === "local"
-				? <LocalBody placement={choice} onCreated={openProject} onCancel={cancel} onBusyChange={setBusy} />
+				? <LocalBody initialHostId={params.hostId} placement={choice} onCreated={openProject} onCancel={cancel} onBusyChange={setBusy} />
 				: <CloudBody placement={choice} onCreated={openProject} onCancel={cancel} onBusyChange={setBusy} leaveFor={leaveFor} />}
 		</View>
 	);
@@ -78,8 +79,8 @@ type BodyProps = {
 	onBusyChange(busy: boolean): void;
 };
 
-function LocalBody({ placement, onCreated, onCancel, onBusyChange }: BodyProps) {
-	const project = useNewLocalProject({ onCreated });
+function LocalBody({ initialHostId, placement, onCreated, onCancel, onBusyChange }: BodyProps & { initialHostId?: string }) {
+	const project = useNewLocalProject({ initialHostId, onCreated });
 	useEffect(() => { onBusyChange(project.busy); }, [onBusyChange, project.busy]);
 	// Create takes focus off the form first: the sheet changes and closes as
 	// soon as the request returns, and a field still focused then aborted the app.
@@ -98,6 +99,7 @@ function LocalBody({ placement, onCreated, onCancel, onBusyChange }: BodyProps) 
 function CloudBody({ placement, onCreated, onCancel, onBusyChange, leaveFor }: BodyProps & { leaveFor(open: () => void): void }) {
 	const router = useRouter();
 	const cloud = useCloud();
+	const { retry, retrying } = useRefreshActions(cloud.refresh);
 	const openProject = useCallback((id: string) => onCreated(CLOUD_HOST_ID, id), [onCreated]);
 	// Coding agents are connected in Orchestrator Cloud's settings.
 	const connectAgent = useCallback(() => leaveFor(() => router.push("/settings/cloud")), [leaveFor, router]);
@@ -117,11 +119,11 @@ function CloudBody({ placement, onCreated, onCancel, onBusyChange, leaveFor }: B
 				icon="warning"
 				title="Couldn't reach Orchestrator Cloud"
 				message={cloud.error ?? undefined}
-				action={<Button title="Try again" icon="refresh" onPress={() => void cloud.refresh()} />}
+				action={<Button title="Try again" icon="refresh" loading={retrying} onPress={retry} />}
 			/>
 		);
 	} else if (!project.org) {
-		body = <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading Orchestrator Cloud" /></View>;
+		body = <View style={styles.center}><LoadingState label="Loading Orchestrator Cloud" /></View>;
 	} else {
 		body = <NewProjectForm project={project} onConnectAgent={connectAgent} placement={placement} focus={focus} />;
 	}

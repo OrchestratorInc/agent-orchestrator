@@ -129,7 +129,7 @@ func TestPublishMediaPhotoAndVideoOnRunningTurn(t *testing.T) {
 		t.Errorf("second media detail = %+v", second)
 	}
 	// A photo records its pixel size so the thread can hold its box while it
-	// loads; a video records none.
+	// loads; this video has no track header (no moov box), so it records none.
 	if second.Media.Width != 1 || second.Media.Height != 1 {
 		t.Errorf("photo size = %dx%d, want 1x1", second.Media.Width, second.Media.Height)
 	}

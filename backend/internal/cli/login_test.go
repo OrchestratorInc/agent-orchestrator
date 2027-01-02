@@ -33,6 +33,8 @@ type linkFixture struct {
 	// Daemon.
 	noDaemon                                                                   bool
 	enabled, loopbackOnly, noPublicTunnel, tunnel, fixed, linked, useTailscale bool
+	accountOwner, appAccount                                                   string
+	unlinkFails                                                                bool
 	// AO Cloud.
 	listed           string // JSON for the account's hosts
 	fixedAddresses   bool
@@ -124,6 +126,21 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 		}
 	case "POST /api/v1/mobile/disable":
 		f.enabled, f.tunnel = false, false
+	case "GET /api/v1/telemetry/identity":
+		app := map[string]any{"cloudUserId": f.appAccount}
+		if f.appAccount != "" {
+			app["isSignedIn"] = true
+		}
+		_ = json.NewEncoder(w).Encode(app)
+		return
+	case "DELETE /api/v1/mobile/devices/account":
+		if f.unlinkFails {
+			http.Error(w, `{"error":"internal","message":"Could not remove device"}`, http.StatusInternalServerError)
+			return
+		}
+		f.linked = false
+		w.WriteHeader(http.StatusNoContent)
+		return
 	case "POST /api/v1/mobile/regenerate":
 		f.linked = false
 	case "POST /api/v1/mobile/pairing-code":
@@ -153,7 +170,7 @@ func (f *linkFixture) daemon(w http.ResponseWriter, r *http.Request, cloudURL st
 		endpoints = append(endpoints, map[string]any{"kind": "tailscale", "host": linkTailnetHost, "port": 443, "secure": true})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "useTailscale": f.useTailscale, "accountLinked": f.linked, "hostId": "h_vm", "password": "pairing-secret",
+		"enabled": f.enabled, "loopbackOnly": f.loopbackOnly, "noPublicTunnel": f.noPublicTunnel, "useTailscale": f.useTailscale, "accountLinked": f.linked, "accountOwner": f.accountOwner, "hostId": "h_vm", "password": "pairing-secret",
 		"tunnel":    map[string]bool{"supported": true, "running": f.tunnel, "fixed": f.fixed},
 		"endpoints": endpoints,
 	})
@@ -549,6 +566,12 @@ func remoteDaemon(t *testing.T, token string, calls *[]hostCall) *httptest.Serve
 		case r.Method+" "+r.URL.Path == "GET /api/v1/projects":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"projects":[{"id":"remote-demo","name":"Remote","sessionPrefix":"rd"}]}`)
+		case r.Method+" "+r.URL.Path == "GET /api/v1/projects/remote-demo":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"project":{"id":"remote-demo","name":"Remote","sessionPrefix":"rd"}}`)
+		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"session":{"id":"rd-2","displayName":"w","status":"working","provisionState":"ready"}}`)
 		case r.Method+" "+r.URL.Path == "POST /api/v1/sessions/rd-1/send":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{}`)
@@ -680,6 +703,7 @@ func TestHostFlagIsRefusedWithAnAgentToken(t *testing.T) {
 	for _, args := range [][]string{
 		{"project", "ls", "--host", "box"},
 		{"task", "start", "fix calc", "--project", "remote-demo", "--host", "box", "--dry-run"},
+		{"spawn", "--name", "w", "--project", "remote-demo", "--host", "box", "--skip-agent-check"},
 	} {
 		_, err := f.exec(t, args...)
 		if ExitCode(err) != exitRefused || !strings.Contains(err.Error(), agentTokenEnv) {
@@ -691,9 +715,37 @@ func TestHostFlagIsRefusedWithAnAgentToken(t *testing.T) {
 	}
 }
 
+func TestHostFlagSpawnsOnTheAccountsMachine(t *testing.T) {
+	var calls []hostCall
+	remote := remoteDaemon(t, "tok-b", &calls)
+	f := &linkFixture{listed: `[{"hostId":"h_b","label":"box","url":"` + remote.URL + `","token":"tok-b"}]`}
+	f.start(t)
+	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok-b"})
+	clearCallerEnv(t)
+	if _, err := f.exec(t, "spawn", "--name", "w", "--project", "remote-demo", "--claim-pr", "1", "--review", "--host", "box"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--host doesn't take --review") {
+		t.Fatalf("review: err = %v, want the usage error", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("a refused review spawn reached the machine: %+v", calls)
+	}
+	if _, err := f.exec(t, "spawn", "--name", "w", "--prompt", "fix it", "--host", "box", "--skip-agent-check"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--host needs --project") {
+		t.Fatalf("no project: err = %v, want the usage error", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("a spawn without a project reached the machine: %+v", calls)
+	}
+	out, err := f.exec(t, "spawn", "--name", "w", "--project", "remote-demo", "--prompt", "fix it", "--host", "box", "--skip-agent-check")
+	if err != nil || !strings.Contains(out, "spawned session rd-2") {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+	if len(calls) != 2 || !strings.Contains(calls[1].body, `"projectId":"remote-demo"`) || !strings.Contains(calls[1].body, `"prompt":"fix it"`) {
+		t.Fatalf("calls = %+v, want the project read and the spawn on the machine", calls)
+	}
+}
+
 func TestHostFlagKeepsFollowUpHintsOnThatMachine(t *testing.T) {
-	got := (&commandContext{host: "build", hostID: "h_b"}).onHost("run `ao task start s-1` then `ao send --session s-1`; pick one from `ao agent ls`")
-	if want := "run `ao task start s-1 --host h_b` then `ao send --session s-1 --host h_b`; pick one from `ao agent ls` on that machine"; got != want {
+	got := (&commandContext{host: "build", hostID: "h_b"}).onHost("run `ao task start s-1` then `ao send --session s-1`; pick one from `ao agent ls`; check `ao doctor`")
+	if want := "run `ao task start s-1 --host h_b` then `ao send --session s-1 --host h_b`; pick one from `ao agent ls --host h_b`; check `ao doctor` on that machine"; got != want {
 		t.Fatalf("hint = %q, want %q", got, want)
 	}
 }
@@ -809,8 +861,9 @@ func TestHostFlagSendNamesWhoSentIt(t *testing.T) {
 	f.start(t)
 	f.signIn(t, accountHost{HostID: "h_b", Label: "box", URL: remote.URL, Token: "tok"}, accountHost{HostID: "h_vm", Label: "laptop"})
 	clearCallerEnv(t)
+	t.Setenv("AO_PROJECT_ID", "proj-a")
 	for _, tc := range []struct{ env, value, want string }{
-		{"AO_SESSION_ID", "agent-1", `{"userAuthored":true,"senderName":"agent-1 on laptop","message":"[via agent-1 on laptop] hi"}`},
+		{"AO_SESSION_ID", "agent-1", `{"userAuthored":true,"senderName":"agent-1 on laptop","senderHost":{"hostId":"h_vm","sessionId":"agent-1","projectId":"proj-a"},"message":"[via agent-1 on laptop] hi"}`},
 		{"CLAUDECODE", "1", `{"userAuthored":true,"senderName":"claude-code on laptop","message":"[via claude-code on laptop] hi"}`},
 		{"", "", `{"userAuthored":true,"senderName":"ao send on laptop","message":"[via ao send on laptop] hi"}`},
 	} {
@@ -869,5 +922,49 @@ func TestLogoutForgetsTheSignIn(t *testing.T) {
 	}
 	if login, err := readCLILogin(); err != nil || login != nil {
 		t.Fatalf("sign-in still saved: %+v %v", login, err)
+	}
+	path, err := cliLoginPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.exec(t, "logout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutput(t, out, "could not be read, so this machine was not unlinked")
+}
+
+func TestLogoutUnlinksTheMachine(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		fixture      *linkFixture
+		linked, fail bool
+		want         string
+	}{
+		{name: "app account unknown", fixture: &linkFixture{accountOwner: "user_1"}, want: "sign out there too"},
+		{name: "linked before owners were saved", fixture: &linkFixture{}, want: "can no longer open this machine"},
+		{name: "linked to another account", fixture: &linkFixture{accountOwner: "user_2"}, linked: true, want: "Signed out."},
+		{name: "app signed in to this account", fixture: &linkFixture{accountOwner: "user_1", appAccount: "user_1"}, linked: true, want: "app on it is still signed in"},
+		{name: "app signed in to another account", fixture: &linkFixture{accountOwner: "user_1", appAccount: "user_2"}, want: "can no longer open this machine"},
+		{name: "daemon stopped", fixture: &linkFixture{noDaemon: true}, linked: true, want: "was not unlinked"},
+		{name: "unlinking fails", fixture: &linkFixture{unlinkFails: true}, linked: true, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.fixture
+			f.linked = true
+			f.start(t)
+			f.signIn(t)
+			out, err := f.exec(t, "logout")
+			login, readErr := readCLILogin()
+			if readErr != nil || (err != nil) != tc.fail || (login != nil) != tc.fail || f.linked != tc.linked {
+				t.Fatalf("out = %q, err = %v, sign-in = %+v (%v), linked = %v; want fail %v, linked %v", out, err, login, readErr, f.linked, tc.fail, tc.linked)
+			}
+			if !tc.fail {
+				wantOutput(t, out, tc.want)
+			}
+		})
 	}
 }

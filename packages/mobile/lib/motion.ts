@@ -30,9 +30,6 @@ import { duration, press, spring } from "./tokens";
 /** `Dot`'s pulse half-period. */
 export const BREATHE_MS = 1200;
 
-/** Fallback used when the keyboard event carries no duration. */
-export const KEYBOARD_FALLBACK_MS = 250;
-
 /** A row moving between sections, or a list re-laying out. */
 export const LAYOUT_MS = 160;
 /** A banner entering or leaving above a list. */

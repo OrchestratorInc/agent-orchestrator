@@ -95,6 +95,16 @@ describe("a Cloud chat read newest first", () => {
 describe("a Cloud chat kept for a reopen", () => {
 	beforeEach(() => forgetCloudAccountCaches());
 
+	it("ignores a previous account's late page for the same session", () => {
+		const previous = cloudChatKey("https://cloud", "org", "s1");
+		forgetCloudAccountCaches();
+		const current = cloudChatKey("https://cloud", "org", "s1");
+		retainCloudChat(current, range(1, 1), undefined);
+		retainCloudChat(previous, range(1, 3), undefined);
+		expect(retainedCloudChat(previous)).toBeUndefined();
+		expect(sequences(retainedCloudChat(current)!.events)).toEqual([1]);
+	});
+
 	it("keeps a few chats for an hour, and forgets them when the account changes", () => {
 		vi.useFakeTimers();
 		try {

@@ -100,7 +100,10 @@ type SessionEventKind = "ancillary" | "provisioned";
 
 async function publishReadySession(kind: SessionEventKind = "ancillary", conversationChanged = false) {
 	serverController = "ready";
-	const source = EventSourceStub.instances.find((entry) => entry.url.endsWith("/api/v1/events?after=latest"));
+	const source = EventSourceStub.instances.find((entry) => {
+		const url = new URL(entry.url);
+		return url.pathname.endsWith("/api/v1/events") && url.searchParams.get("after") === "latest";
+	});
 	if (!source) throw new Error("Missing CDC event source");
 	await act(async () => {
 		source.dispatchEvent(new MessageEvent("session_updated", { data: JSON.stringify({

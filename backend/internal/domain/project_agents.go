@@ -6,7 +6,7 @@ import "strings"
 // none. It must match DEFAULT_AGENT_PRIORITY in the desktop renderer
 // (frontend/src/renderer/lib/agent-select-options.ts).
 var DefaultAgentPriority = []AgentHarness{
-	HarnessClaudeCode, HarnessCodex, HarnessCursor, HarnessOpenCode, HarnessOpenCodeV2, HarnessAider,
+	HarnessClaudeCode, HarnessCodex, HarnessCursor, HarnessOpenCodeV2, HarnessOpenCode, HarnessAider,
 }
 
 func defaultAgentPriorityRank(id string) int {

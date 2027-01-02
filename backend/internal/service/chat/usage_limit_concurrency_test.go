@@ -312,19 +312,19 @@ type usageLimitAppendHookStore struct {
 	beforeAppend func()
 }
 
-func (s *usageLimitAppendHookStore) AppendAutoResumeRetryUserMessage(ctx context.Context, conversation string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, sourceID string, now time.Time) (bool, error) {
+func (s *usageLimitAppendHookStore) AppendAutoResumeRetryUserMessage(ctx context.Context, conversation string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, sourceID string, armVersion int64, now time.Time) (bool, error) {
 	s.beforeAppend()
-	return s.Store.AppendAutoResumeRetryUserMessage(ctx, conversation, session, generation, msg, turnID, sourceID, now)
+	return s.Store.AppendAutoResumeRetryUserMessage(ctx, conversation, session, generation, msg, turnID, sourceID, armVersion, now)
 }
 
 func TestUsageLimitAutoResumeRechecksConsentInRetryTransaction(t *testing.T) {
-	for _, action := range []string{"cancel", "change account", "postpone deadline"} {
+	for _, action := range []string{"cancel", "rearm", "change account", "postpone deadline"} {
 		t.Run(action, func(t *testing.T) {
 			var wrapped *usageLimitAppendHookStore
-			h := newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store {
+			h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
 				wrapped = &usageLimitAppendHookStore{Store: st}
 				return wrapped
-			})
+			}, domain.HarnessCodex)
 			ctx := context.Background()
 			if err := h.st.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderCodex, "account-a", h.now().Add(-time.Minute)); err != nil {
 				t.Fatal(err)
@@ -337,12 +337,22 @@ func TestUsageLimitAutoResumeRechecksConsentInRetryTransaction(t *testing.T) {
 			wrapped.beforeAppend = func() {
 				var err error
 				switch action {
-				case "cancel":
+				case "cancel", "rearm":
 					err = h.svc.SetTurnAutoResume(ctx, testSession, source.ID, false)
+					if err == nil && action == "rearm" {
+						err = h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true)
+					}
 				case "change account":
 					err = h.st.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderCodex, "account-b", h.now())
 				case "postpone deadline":
-					_, err = h.st.PostponeTurnAutoResume(ctx, source.ConversationID, source.ID, h.now().Add(time.Hour))
+					current, readErr := h.st.TurnByID(ctx, source.ID)
+					if readErr != nil {
+						t.Error(readErr)
+						return
+					}
+					reset := h.now().Add(time.Hour)
+					current.UsageLimit.ResetsAt = &reset
+					_, err = h.st.UpdateArmedTurn(ctx, source.ConversationID, source.ID, *current.UsageLimit)
 				}
 				if err != nil {
 					t.Error(err)
@@ -358,9 +368,55 @@ func TestUsageLimitAutoResumeRechecksConsentInRetryTransaction(t *testing.T) {
 				t.Fatal("revoked or postponed consent reached the provider")
 			}
 			stored, err := h.st.TurnByID(ctx, source.ID)
-			if err != nil || stored.UsageLimit.AutoResume != (action == "postpone deadline") || stored.UsageLimit.ResumeError != "" {
+			if err != nil || stored.UsageLimit.AutoResume != (action == "postpone deadline" || action == "rearm") || stored.UsageLimit.ResumeError != "" {
 				t.Fatalf("consent after pre-insert change = %+v, %v", stored.UsageLimit, err)
 			}
 		})
+	}
+}
+
+type probeRegistrationStore struct {
+	*sqlite.Store
+	started, release chan struct{}
+}
+
+func (s *probeRegistrationStore) BeginAutoResumeProbe(ctx context.Context, turnID string, version int64) (func(), error) {
+	close(s.started)
+	<-s.release
+	return s.Store.BeginAutoResumeProbe(ctx, turnID, version)
+}
+
+func TestUsageLimitEventSettlesBeforeProbeRegistration(t *testing.T) {
+	ctx := t.Context()
+	wrapped := &probeRegistrationStore{started: make(chan struct{}), release: make(chan struct{})}
+	h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
+		wrapped.Store = st
+		return wrapped
+	}, domain.HarnessAgy)
+	source := failUsageLimitedEvent(t, h, "first", timedUsageLimit)
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(context.Context, domain.SessionID, domain.AgentHarness, bool) (string, domain.AgentAccountLimits, error) {
+		calls.Add(1)
+		return handoffSource, domain.AgentAccountLimits{}, ports.ErrAgentAccountLimitsUnverified
+	}))
+	release := sync.OnceFunc(func() { close(wrapped.release) })
+	defer release()
+	done := make(chan error, 1)
+	go func() { done <- h.svc.ResumeUsageLimitedTurns(ctx) }()
+	select {
+	case <-wrapped.started:
+	case err := <-done:
+		t.Fatalf("no registration: %v", err)
+	}
+	next := failUsageLimitedEvent(t, h, "second", timedUsageLimit)
+	release()
+	if err := <-done; err != nil || calls.Load() != 0 {
+		t.Fatalf("stale registration called provider %d times: %v", calls.Load(), err)
+	}
+	if next.UsageLimit == nil || !next.UsageLimit.AutoResume || next.UsageLimit.RequiresVerification {
+		t.Fatalf("unprobed transfer: %+v", next.UsageLimit)
 	}
 }

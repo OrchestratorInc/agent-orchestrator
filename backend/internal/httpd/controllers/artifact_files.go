@@ -139,6 +139,7 @@ const fileExposedHeaders = "ETag, Content-Length, Content-Range, Accept-Ranges"
 var mediaContentTypes = map[string]string{
 	".aac":  "audio/aac",
 	".flac": "audio/flac",
+	".jfif": "image/jpeg",
 	".m4a":  "audio/mp4",
 	".m4v":  "video/mp4",
 	".mkv":  "video/x-matroska",
@@ -257,12 +258,11 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 		return
 	}
 	if c.ArtifactVersions != nil {
-		if err := c.ArtifactVersions.DeleteVersions(r.Context(), sess.SessionRecord, clean); err != nil {
-			envelope.WriteError(w, r, errors.Errorf("delete artifact versions: %w", err))
+		if err := c.ArtifactVersions.DeleteArtifact(r.Context(), sess.SessionRecord, clean); err != nil {
+			envelope.WriteError(w, r, errors.Errorf("delete artifact: %w", err))
 			return
 		}
-	}
-	if err := c.Svc.UnregisterArtifact(r.Context(), sess.ID, clean); err != nil {
+	} else if err := c.Svc.UnregisterArtifact(r.Context(), sess.ID, clean); err != nil {
 		envelope.WriteError(w, r, errors.Errorf("unregister artifact: %w", err))
 		return
 	}
@@ -290,10 +290,20 @@ func (c *SessionsController) registerArtifacts(w http.ResponseWriter, r *http.Re
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_ARTIFACT_PATHS", fmt.Sprintf("paths must list 1 to %d paths", domain.MaxArtifactRegistrationPaths), nil))
 		return
 	}
-	result, err := c.Svc.RegisterArtifacts(r.Context(), sessionID(r), in.WorkingDir, in.Paths)
+	caller := sessionID(r)
+	owner, side := caller, false
+	if c.SideChats != nil {
+		if parent, ok := c.SideChats.SideArtifactSession(caller); ok {
+			owner, side = parent, true
+		}
+	}
+	result, err := c.Svc.RegisterArtifacts(r.Context(), owner, in.WorkingDir, in.Paths)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
+	}
+	if side {
+		c.SideChats.ClaimSideArtifacts(r.Context(), caller, result.Registered)
 	}
 	envelope.WriteJSON(w, http.StatusOK, RegisterArtifactsResponse{
 		Registered:     result.Registered,
@@ -337,6 +347,10 @@ func removeArtifactFile(dir, relPath string) error {
 // fingerprint check against the same content. saveArtifactContent and
 // restoreArtifactContent hold it.
 var artifactEditMu sync.Mutex
+
+// artifactTempWritten, when set, runs after a save's temporary file is
+// written and before the last check. Tests use it to write in between.
+var artifactTempWritten func()
 
 // updateArtifactFile replaces the content of one listed artifact file when
 // the file still holds the content the edit started from.
@@ -397,8 +411,9 @@ func artifactFingerprint(content []byte) string {
 // writeArtifactFile replaces a regular file beneath dir with content when its
 // current content hashes to expected. The content goes to a temporary file
 // beside it that is then renamed over it, so a failed save leaves the
-// original intact. os.Root refuses ".." and symlinks that leave dir; a
-// symlink itself is never written.
+// original intact. The hash is checked again right before the rename, and
+// callers hold artifactEditMu over both checks and the rename. os.Root
+// refuses ".." and symlinks that leave dir; a symlink itself is never written.
 func writeArtifactFile(dir, relPath, expected string, content []byte) error {
 	if dir == "" {
 		return fs.ErrNotExist
@@ -430,6 +445,21 @@ func writeArtifactFile(dir, relPath, expected string, content []byte) error {
 	if err != nil {
 		return errors.Errorf("write artifact file: %w", err)
 	}
+	if artifactTempWritten != nil {
+		artifactTempWritten()
+	}
+	// An agent may have written the file while the temporary copy was being
+	// written and synced. Check again right before the rename so that write
+	// is never replaced unseen.
+	again, err := readArtifactFile(root, name)
+	if err != nil {
+		_ = root.Remove(temp)
+		return errors.Errorf("read artifact file: %w", err)
+	}
+	if fingerprint := artifactFingerprint(again); fingerprint != expected {
+		_ = root.Remove(temp)
+		return apierr.Conflict("ARTIFACT_FILE_STALE", "File changed while it was being edited", map[string]any{"fileFingerprint": fingerprint})
+	}
 	if err := root.Rename(temp, name); err != nil {
 		_ = root.Remove(temp)
 		return errors.Errorf("write artifact file: %w", err)
@@ -454,7 +484,7 @@ func writeArtifactTemp(root *os.Root, name string, perm fs.FileMode, content []b
 	if _, err := rand.Read(suffix); err != nil {
 		return "", err
 	}
-	temp := filepath.Join(filepath.Dir(name), "."+filepath.Base(name)+".ao-save-"+hex.EncodeToString(suffix))
+	temp := filepath.Join(filepath.Dir(name), "._ao-save-"+hex.EncodeToString(suffix))
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return "", err

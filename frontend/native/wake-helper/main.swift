@@ -3,7 +3,6 @@ import IOKit
 import IOKit.ps
 import IOKit.pwr_mgt
 import CoreGraphics
-import AppKit
 import Darwin
 
 let protocolVersion = 5
@@ -190,53 +189,11 @@ func serve() throws {
             return setLidSleepDisabled(false)
         })
     }
-    var effects: WakeEffects
-    do { effects = try WakeEffects(url: directory.appendingPathComponent("effects.json")) }
-    catch {
-        // An unreadable optional journal cannot leave the global lid override
-        // armed forever. Preserve the file and report recovery before release.
-        try? write(WakeStatus(version: protocolVersion, updatedAt: Date().timeIntervalSince1970,
-                              active: false, reason: "recovery_failed", leases: [], blocked: ownership.journal.blocked), statusURL)
-        _ = restore()
-        throw error
-    }
-    var lowPower: WakeLowPower
-    do { lowPower = try WakeLowPower(url: directory.appendingPathComponent("low-power.json")) }
-    catch {
-        _ = effects.reconcile([], owners: [])
-        _ = restore()
-        try? write(WakeStatus(version: protocolVersion, updatedAt: Date().timeIntervalSince1970,
-            active: false, reason: "low_power_recovery_failed", leases: [], blocked: ownership.journal.blocked), statusURL)
-        throw error
-    }
-    func reconcilePower(_ leases: [WakeLease], onBattery: Bool?, percent: Int?, thermal: String, force: Bool = false) -> Bool {
-        do {
-            return try WakePowerCommands.withAuthorizationLock(directory) {
-                if WakePowerCommands.revocationPending(directory) {
-                    lowPower.reason = "low_power_revocation_pending"
-                    return false
-                }
-                // After revocation, a new owner cannot create an uncertain claim
-                // for a command that authorization will necessarily reject.
-                if lowPower.journal.claims.isEmpty && leases.contains(where: { ($0.lowPowerBatteryPercent ?? 0) > 0 || $0.lowPowerOnSeriousHeat == true }) && !WakePowerCommands.authorizationInstalled() {
-                    lowPower.reason = "low_power_authorization_required"
-                    return false
-                }
-                return lowPower.reconcile(leases, onBattery: onBattery, percent: percent, thermal: thermal, force: force)
-            }
-        } catch {
-            // Keep lid/thermal monitoring running during a macOS approval dialog.
-            lowPower.reason = "low_power_authorization_in_progress"
-            return false
-        }
-    }
     defer {
-        let powerClean = reconcilePower([], onBattery: nil, percent: nil, thermal: "unknown")
         _ = assertions.update(idle: false, display: false)
-        _ = effects.reconcile([], owners: [])
         let clean = restore()
         try? write(WakeStatus(version: protocolVersion, updatedAt: Date().timeIntervalSince1970,
-                              active: false, reason: !powerClean ? lowPower.reason : clean ? "helper_unavailable" : "recovery_failed",
+                              active: false, reason: clean ? "helper_unavailable" : "recovery_failed",
                               leases: [], blocked: ownership.journal.blocked), statusURL)
     }
     var policy = WakePolicy()
@@ -265,96 +222,72 @@ func serve() throws {
     // owner's bit with the lid shut: clearing it can immediately sleep the Mac.
     // Abandoned, unsafe, expired and reused-PID requests still restore first.
     let initialAccepted = initialLeases.filter { ownership.journal.blocked[$0.id] == nil }
-    if initialAccepted.isEmpty { _ = effects.reconcile([], owners: []) }
     if ownership.journal.owned && (initialReason != nil || initialAccepted.isEmpty) && !restore() {
         try write(WakeStatus(version: protocolVersion, updatedAt: Date().timeIntervalSince1970,
                              active: false, reason: "recovery_failed", leases: [], blocked: ownership.journal.blocked), statusURL)
         throw NSError(domain: "recovery", code: 1)
     }
     while !stopping {
-        watchdog.beat()
-        let now = Date().timeIntervalSince1970
-        let uptime = ProcessInfo.processInfo.systemUptime
-        let requests = try requests()
-        let live = policy.live(requests, now: uptime, wall: now, identity: processStart)
-        let existing = Set(requests.map(\.id))
-        ownership.journal.blocked = ownership.journal.blocked.filter { existing.contains($0.key) }
-        let (onBattery, percent) = power()
-        let safetyReason = !platformSupported ? "unsupported" : WakePolicy.safety(
-            thermalCritical: ProcessInfo.processInfo.thermalState == .critical,
-            onBattery: onBattery, percent: percent)
-        try ownership.latch(live, reason: safetyReason, persist: { try write($0, journalURL) })
-        for lease in live {
-            try ownership.latch([lease], reason: WakePolicy.safety(
+        try autoreleasepool {
+            watchdog.beat()
+            let now = Date().timeIntervalSince1970
+            let uptime = ProcessInfo.processInfo.systemUptime
+            let requests = try requests()
+            let live = policy.live(requests, now: uptime, wall: now, identity: processStart)
+            let existing = Set(requests.map(\.id))
+            ownership.journal.blocked = ownership.journal.blocked.filter { existing.contains($0.key) }
+            let (onBattery, percent) = power()
+            let safetyReason = !platformSupported ? "unsupported" : WakePolicy.safety(
                 thermalCritical: ProcessInfo.processInfo.thermalState == .critical,
-                onBattery: onBattery, percent: percent, minimumPercent: lease.stopBatteryPercent ?? 10),
-                persist: { try write($0, journalURL) })
-        }
-        let accepted = live.filter { ownership.journal.blocked[$0.id] == nil }
-        if rootProperty("AppleClamshellState") == false && accepted.contains(where: { $0.restoreDisplay == true || $0.darkenKeyboard == true }) { effects.lights.sampleOpen() }
-        try effects.prune(Set(live.map(\.id)))
-        let effectsWanted = rootProperty("AppleClamshellState") == true && docked() == false
-            ? accepted.filter { $0.wantsEffects } : []
-        struct RecoveryRequest: Codable { let id: String; let writtenAt: Double }
-        let recoveryURL = directory.appendingPathComponent("effects-recovery.json")
-        let recovery = try? read(RecoveryRequest.self, recoveryURL)
-        let forceRecovery = recovery.map { UUID(uuidString: $0.id) != nil && now - $0.writtenAt >= -5 && now - $0.writtenAt < 30 } ?? false
-        let effectOK = effects.reconcile(effectsWanted, owners: Set(live.map(\.pid)), forceRecovery: forceRecovery && effectsWanted.isEmpty)
-        let thermal: String
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal: thermal = "nominal"
-        case .fair: thermal = "fair"
-        case .serious: thermal = "serious"
-        case .critical: thermal = "critical"
-        @unknown default: thermal = "unknown"
-        }
-        let powerOK = reconcilePower(accepted, onBattery: onBattery, percent: percent, thermal: thermal,
-            force: forceRecovery && !accepted.contains { ($0.lowPowerBatteryPercent ?? 0) > 0 || $0.lowPowerOnSeriousHeat == true })
-        if forceRecovery && effectsWanted.isEmpty && effectOK && powerOK { try? FileManager.default.removeItem(at: recoveryURL) }
-        if !effectOK {
-            try effects.block(effectsWanted, reason: effects.reason)
-        }
-        let effectReason = effects.reason.isEmpty ? (effects.journal.blocked.values.first ?? "") : effects.reason
-        var reason = ""
-        var active = false
-        let lidClosed = rootProperty("AppleClamshellState") == true
-        var idleActive = !accepted.isEmpty && assertions.update(idle: true,
-            display: accepted.contains { $0.displayAwake == true } && !lidClosed)
-        if !idleActive { _ = assertions.update(idle: false, display: false) }
-        let lidLeases = idleActive ? accepted.filter { $0.wantsLid } : []
-        if !accepted.isEmpty && !idleActive { reason = "native_failed" }
-        if lidLeases.isEmpty {
-            if !restore() { reason = "recovery_failed" }
-        } else if rootProperty("AppleClamshellState") != nil {
-            if ownership.journal.owned {
-                active = setLidSleepDisabled(true)
-            } else {
-                active = try ownership.acquire(persist: { try write($0, journalURL) },
-                                               disable: { setLidSleepDisabled(true) })
+                onBattery: onBattery, percent: percent)
+            try ownership.latch(live, reason: safetyReason, persist: { try write($0, journalURL) })
+            for lease in live {
+                try ownership.latch([lease], reason: WakePolicy.safety(
+                    thermalCritical: ProcessInfo.processInfo.thermalState == .critical,
+                    onBattery: onBattery, percent: percent, minimumPercent: lease.stopBatteryPercent ?? 10),
+                    persist: { try write($0, journalURL) })
             }
-            // The registry's causes-sleep property updates on lid/power
-            // events, not synchronously with this command. An accepted
-            // native command arms the control; don't falsely fail an
-            // open-lid acquisition by treating that property as an ACK.
-            if !active { reason = "native_failed" }
-        } else { reason = "native_failed" }
-        let closedUndocked = active && rootProperty("AppleClamshellState") == true && docked() != true
-        if displayPolicy.needsSleep(closedUndocked: closedUndocked) && !displaySleep() {
-            for lease in accepted { ownership.journal.blocked[lease.id] = "display_failed" }
-            try write(ownership.journal, journalURL)
-            active = false
-            reason = restore() ? "display_failed" : "recovery_failed"
+            let accepted = live.filter { ownership.journal.blocked[$0.id] == nil }
+            var reason = ""
+            var active = false
+            let lidClosed = rootProperty("AppleClamshellState") == true
+            var idleActive = !accepted.isEmpty && assertions.update(idle: true,
+                display: accepted.contains { $0.displayAwake == true } && !lidClosed)
+            if !idleActive { _ = assertions.update(idle: false, display: false) }
+            let lidLeases = idleActive ? accepted.filter { $0.wantsLid } : []
+            if !accepted.isEmpty && !idleActive { reason = "native_failed" }
+            if lidLeases.isEmpty {
+                if !restore() { reason = "recovery_failed" }
+            } else if rootProperty("AppleClamshellState") != nil {
+                if ownership.journal.owned {
+                    active = setLidSleepDisabled(true)
+                } else {
+                    active = try ownership.acquire(persist: { try write($0, journalURL) },
+                                                   disable: { setLidSleepDisabled(true) })
+                }
+                // The registry's causes-sleep property updates on lid/power
+                // events, not synchronously with this command. An accepted
+                // native command arms the control; don't falsely fail an
+                // open-lid acquisition by treating that property as an ACK.
+                if !active { reason = "native_failed" }
+            } else { reason = "native_failed" }
+            let closedUndocked = active && rootProperty("AppleClamshellState") == true && docked() != true
+            if displayPolicy.needsSleep(closedUndocked: closedUndocked) && !displaySleep() {
+                for lease in accepted { ownership.journal.blocked[lease.id] = "display_failed" }
+                try write(ownership.journal, journalURL)
+                active = false
+                reason = restore() ? "display_failed" : "recovery_failed"
+            }
+            if !active && ownership.journal.owned && reason != "recovery_failed" {
+                if !restore() { reason = "recovery_failed" }
+            }
+            if reason == "display_failed" || reason == "recovery_failed" {
+                _ = assertions.update(idle: false, display: false)
+                idleActive = false
+            }
+            try write(WakeStatus(version: protocolVersion, updatedAt: now, active: idleActive, reason: reason,
+                                 leases: idleActive ? accepted.map(\.id) : [], blocked: ownership.journal.blocked, lidActive: active), statusURL)
         }
-        if !active && ownership.journal.owned && reason != "recovery_failed" {
-            if !restore() { reason = "recovery_failed" }
-        }
-        if reason == "display_failed" || reason == "recovery_failed" {
-            _ = assertions.update(idle: false, display: false)
-            idleActive = false
-        }
-        if reason.isEmpty { reason = lowPower.reason.isEmpty ? effectReason : lowPower.reason }
-        try write(WakeStatus(version: protocolVersion, updatedAt: now, active: idleActive, reason: reason,
-                             leases: idleActive ? accepted.map(\.id) : [], blocked: ownership.journal.blocked, lidActive: active, effectsBlocked: effects.journal.blocked), statusURL)
         sleep(2)
     }
 }
@@ -372,9 +305,6 @@ if CommandLine.arguments == [CommandLine.arguments[0], "probe"] {
     if let data = try? JSONSerialization.data(withJSONObject: object) { FileHandle.standardOutput.write(data) }
 } else if CommandLine.arguments == [CommandLine.arguments[0], "observe"] {
     let (battery, percent) = power()
-    var displays = [CGDirectDisplayID](repeating: 0, count: 32)
-    var count: UInt32 = 0
-    let displayOK = CGGetOnlineDisplayList(UInt32(displays.count), &displays, &count) == .success
     let thermal: String
     switch ProcessInfo.processInfo.thermalState {
     case .nominal: thermal = "nominal"
@@ -383,105 +313,10 @@ if CommandLine.arguments == [CommandLine.arguments[0], "probe"] {
     case .critical: thermal = "critical"
     @unknown default: thermal = "unknown"
     }
-    let guardians = WakeEffects.guardedProcesses([getppid()])
-    let apps: [[String: Any]] = NSWorkspace.shared.runningApplications.compactMap { app in
-        // Only apps with a Dock presence: background agents and system services
-        // (loginwindow, WindowManager, ...) mean nothing to users here.
-        guard app.activationPolicy == .regular, let id = app.bundleIdentifier, let identity = processStart(app.processIdentifier) else { return nil }
-        return ["id": id, "name": app.localizedName ?? id, "identity": String(app.processIdentifier) + ":" + String(identity), "protected": WakeEffects.protected(app, owners: guardians)]
-    }
-    var lowPower = false
-    if #available(macOS 12.0, *) { lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
-    var object: [String: Any] = ["thermal": thermal, "uptimeSeconds": ProcessInfo.processInfo.systemUptime,
-        "externalDisplays": displayOK ? displays.prefix(Int(count)).filter { CGDisplayIsBuiltin($0) == 0 }.count : -1,
-        "lowPowerMode": lowPower, "lowPowerControl": supported && WakePowerCommands.parse(WakePowerCommands.run("/usr/bin/pmset", ["-g", "custom"]).1).count == 2,
-        "lowPowerAuthorized": supported && WakePowerCommands.authorized(), "applications": apps,
-        "displayControl": WakeLights().available("display"), "keyboardControl": WakeLights().available("keyboard"), "audioControl": WakeEffects.canMute(), "appPause": WakeEffects.inputBusy() == false,
-        "knownNetworks": wakeKnownNetworks(),
-        "browsers": wakeBrowserTargets.filter { trustedBrowser($0) != nil }.map { ["id": $0.id, "name": $0.name, "identity": "", "protected": false] }]
-    if let connected = wakeNetworkConnected() { object["networkConnected"] = connected }
+    var object: [String: Any] = ["thermal": thermal]
     if let battery { object["onBattery"] = battery }
     if let percent { object["batteryPercent"] = percent }
     if let data = try? JSONSerialization.data(withJSONObject: object) { FileHandle.standardOutput.write(data) }
-} else if CommandLine.arguments == [CommandLine.arguments[0], "authorize-low-power"] || CommandLine.arguments == [CommandLine.arguments[0], "revoke-low-power"] {
-    let revoking = CommandLine.arguments[1] == "revoke-low-power"
-    var ok = false
-    var detail = "Low Power Mode authorization is unavailable on this Mac."
-    if supported && getuid() > 0 {
-        do {
-            try secureDirectory(directory)
-            if revoking {
-                // Recovery must run before taking the authorization lock. While
-                // the dialog is open, the coordinator cannot acquire new claims.
-                let until = ProcessInfo.processInfo.systemUptime + 10
-                repeat {
-                    do {
-                        try WakePowerCommands.withAuthorizationLock(directory) {
-                            let wall = Date().timeIntervalSince1970
-                            let status = try read(WakeStatus.self, statusURL)
-                            guard status.version == protocolVersion && abs(wall - status.updatedAt) < 5 else { throw NSError(domain: "helper upgrade required", code: 1) }
-                            let files = try FileManager.default.contentsOfDirectory(at: leasesDirectory, includingPropertiesForKeys: nil)
-                            let leases = files.filter { $0.pathExtension == "json" }.compactMap { try? read(WakeLease.self, $0) }
-                            var policy = WakePolicy()
-                            let live = policy.live(leases, now: ProcessInfo.processInfo.systemUptime, wall: wall, identity: processStart)
-                            let journal = try WakeLowPower(url: directory.appendingPathComponent("low-power.json")).journal
-                            guard mayRevokeLowPower(live, journal) else { throw NSError(domain: "power recovery pending", code: 1) }
-                            // Persist a barrier before launching the prompt. If this
-                            // process dies, no new power claim may race a late removal.
-                            try write(true, WakePowerCommands.revocationMarker(directory))
-                            let result = WakePowerCommands.run("/usr/bin/osascript", ["-e", WakePowerCommands.revocationScript(getuid())], timeout: 110)
-                            var state = stat()
-                            ok = result.0 == 0 && lstat(WakePowerCommands.rulePath(getuid()), &state) != 0 && errno == ENOENT
-                            detail = ok ? "" : "macOS revocation was canceled or removal could not be verified. Automation remains disabled."
-                            if result.0 == 0 || result.0 == 1 { _ = unlink(WakePowerCommands.revocationMarker(directory).path) }
-                            if WakePowerCommands.revocationPending(directory) {
-                                ok = false
-                                detail = "Revocation was interrupted or cleanup remains pending. Run Revoke authorization again before authorizing Low Power Mode. Automation remains disabled."
-                            }
-                        }
-                        break
-                    } catch {
-                        detail = "Disable Low Power Mode in other Orchestrator instances and resolve pending power recovery before revoking authorization. An older helper must be upgraded first."
-                        usleep(100_000)
-                    }
-                } while ProcessInfo.processInfo.systemUptime < until
-            } else {
-                try WakePowerCommands.withAuthorizationLock(directory) {
-                    if WakePowerCommands.revocationPending(directory) {
-                        detail = "Complete Revoke authorization again before authorizing Low Power Mode."
-                        return
-                    }
-                    let result = WakePowerCommands.run("/usr/bin/osascript", ["-e", WakePowerCommands.authorizationScript(getuid())], timeout: 110)
-                    ok = result.0 == 0 && WakePowerCommands.authorized()
-                    detail = ok ? "" : "macOS authorization was canceled or could not be verified. Review permissions and retry."
-                }
-            }
-        } catch { detail = "Low Power Mode authorization is already running or its state directory is unavailable." }
-    }
-    let output = try! JSONSerialization.data(withJSONObject: ["ok": ok, "error": detail])
-    FileHandle.standardOutput.write(output)
-} else if CommandLine.arguments == [CommandLine.arguments[0], "join-known-network"] {
-    struct Request: Decodable { let ssid: String }
-    do {
-        let request = try JSONDecoder().decode(Request.self, from: FileHandle.standardInput.readData(ofLength: 4096))
-        try joinWakeKnownNetwork(request.ssid)
-        FileHandle.standardOutput.write(Data("{\"ok\":true}".utf8))
-    } catch {
-        if let data = try? JSONSerialization.data(withJSONObject: ["ok": false, "error": (error as NSError).domain] as [String: Any]) { FileHandle.standardOutput.write(data) }
-        exit(1)
-    }
-} else if CommandLine.arguments == [CommandLine.arguments[0], "relaunch-browser"] {
-    struct Request: Decodable { let browserID: String }
-    do {
-        let data = FileHandle.standardInput.readData(ofLength: 4096)
-        let request = try JSONDecoder().decode(Request.self, from: data)
-        try relaunchWakeBrowser(request.browserID)
-        FileHandle.standardOutput.write(Data("{\"ok\":true}".utf8))
-    } catch {
-        let object: [String: Any] = ["ok": false, "error": (error as NSError).domain]
-        if let data = try? JSONSerialization.data(withJSONObject: object) { FileHandle.standardOutput.write(data) }
-        exit(1)
-    }
 } else if CommandLine.arguments == [CommandLine.arguments[0], "serve"] {
     do { try serve() } catch { fputs("AO wake helper stopped; recovery will retry.\n", stderr); exit(1) }
 } else { exit(2) }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudClient } from "./client";
-import { CloudError } from "./errors";
+import { CloudError, cloudErrorMessage, isPlanRefusal } from "./errors";
+import { creditsRequiredMessage, OWN_CODER_PLAN_MESSAGE } from "./plan";
 import { PLAN_SHEET_COOLDOWN_MS, presentPlanRefusal, resetPlanRefusalCooldown } from "./planRefusal";
 import { clearCloudPlan, loadCloudPlan } from "./planStore";
 
@@ -35,4 +36,25 @@ describe("presentPlanRefusal", () => {
 		await loadCloudPlan(client, "o");
 		expect(getBilling).toHaveBeenCalledTimes(2);
 	});
+});
+
+describe("presentPlanRefusal for credits", () => {
+	it("opens the plan sheet for credits that can't pay, in the phone's words rather than Cloud's ask to top up", () => {
+		const open = vi.fn();
+		const refusal = new CloudError("Not enough credits. Top up to continue.", { status: 402, code: "CREDITS_REQUIRED", details: { usage: "overflow", balanceMinutes: 0, neededMinutes: 10 } });
+		expect(isPlanRefusal(refusal)).toBe(true);
+		presentPlanRefusal(refusal, open, 1_000);
+		expect(open).toHaveBeenCalledExactlyOnceWith({ code: "CREDITS_REQUIRED", message: creditsRequiredMessage("overflow") });
+		expect(cloudErrorMessage(refusal)).toBe(creditsRequiredMessage("overflow"));
+	});
+});
+
+it("says in the phone's words that the organization's own Coder needs a plan", () => {
+	const open = vi.fn();
+	const refusal = new CloudError("Using your own Coder needs a paid plan. Choose one in Settings, Upgrade.",
+		{ status: 402, code: "PLAN_REQUIRED", details: { reason: "own_coder" } });
+	presentPlanRefusal(refusal, open, 1_000);
+	expect(open).toHaveBeenCalledExactlyOnceWith({ code: "PLAN_REQUIRED", message: OWN_CODER_PLAN_MESSAGE });
+	expect(cloudErrorMessage(refusal)).toBe(OWN_CODER_PLAN_MESSAGE);
+	expect(OWN_CODER_PLAN_MESSAGE).not.toMatch(/upgrade|buy|choose/i);
 });

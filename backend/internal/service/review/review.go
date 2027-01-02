@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
@@ -500,6 +501,8 @@ type TriggerRequest struct {
 	// EnableAutoInject turns on the worker session's review auto-inject once a
 	// pass has started, so the reviewer's PR review comments reach the worker.
 	EnableAutoInject bool
+	// Instructions focus this pass only.
+	Instructions string
 }
 
 // TriggerOutcome is the trigger result plus whether this request turned the
@@ -524,6 +527,9 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 	if req.Rerun && req.RejectReviewedHead {
 		return TriggerOutcome{}, errors.Errorf("%w: rerun cannot be combined with rejecting an already-reviewed head", ErrInvalid)
 	}
+	if _, err := domain.NormalizeReviewInstructions(req.Instructions); err != nil {
+		return TriggerOutcome{}, errors.Errorf("%w: %w", ErrInvalid, err)
+	}
 	branchLookupFoundNone, err := s.refreshPRs(ctx, workerID, strings.TrimSpace(req.PRURL))
 	if err != nil {
 		return TriggerOutcome{}, err
@@ -538,6 +544,7 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 		RejectReviewedHead:      req.RejectReviewedHead,
 		Rerun:                   req.Rerun,
 		BranchPRLookupFoundNone: branchLookupFoundNone,
+		Instructions:            req.Instructions,
 	})
 	if err != nil {
 		return TriggerOutcome{}, err
@@ -718,10 +725,17 @@ func (s *Service) triggerWithOptions(
 	}
 	result, err := s.engineTrigger(ctx, workerID, opts)
 	if err != nil {
+		kind := reviewErrorKind(err)
 		s.emit(ctx, "ao.reviews.trigger_failed", workerID, map[string]any{
-			"error_kind": reviewErrorKind(err),
+			"error_kind": kind,
+			"error_type": telemetrymeta.ErrorType(err),
 			"trigger":    string(source),
 		})
+		// A manual or agent trigger answers over HTTP, whose 5xx already
+		// reaches Sentry; an automatic one has no request to carry it.
+		if kind == "internal" && source == domain.ReviewTriggerAuto {
+			sentryobs.CaptureBackground(ctx, err, "review", "review_trigger", map[string]string{"agent": string(harness)})
+		}
 		return result, err
 	}
 	if result.Run.Harness != "" {

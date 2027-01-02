@@ -127,7 +127,7 @@ const modes: PermissionChoice[] = [
 
 type OtherAgents = NonNullable<Parameters<typeof ChatTurnSettingsControl>[0]["otherAgents"]>;
 
-function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; options?: ChatConfigOption[]; disabled?: boolean; effort?: { choices: typeof levels; slider: EffortSliderSwitch } | null; permissions?: { choices: PermissionChoice[]; slider: EffortSliderSwitch } | null; otherAgents?: OtherAgents } = {}) {
+function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; options?: ChatConfigOption[]; disabled?: boolean; effort?: { choices: typeof levels; slider: EffortSliderSwitch; toggles?: { fast?: boolean; ultracode?: boolean } } | null; permissions?: { choices: PermissionChoice[]; slider: EffortSliderSwitch } | null; otherAgents?: OtherAgents } = {}) {
 	const handlers = {
 		onSettings: vi.fn(() => Promise.resolve()),
 		onOption: vi.fn(() => Promise.resolve([] as ChatConfigOption[])),
@@ -164,6 +164,23 @@ describe("Android chat controls row", () => {
 		expect(menu("chat-model").props.expanded).toBe(true);
 	});
 
+	it("uses only the wheel when available and restores the provider menu when it goes away", () => {
+		const onOption = vi.fn(async () => []);
+		const props = { snapshot: snapshot(), models, options: [fast], onSettings: vi.fn(), onOption };
+		const slider = createEffortSliderSwitch();
+		act(() => { renderer = create(<ChatTurnSettingsControl {...props} modelWheel={{ slider }} />); });
+		expect(rows("chat-model")).toHaveLength(0);
+		open("chat-model");
+		expect(slider.isOpen()).toBe(true);
+		open("chat-model");
+		expect(slider.isOpen()).toBe(false);
+		act(() => renderer!.update(<ChatTurnSettingsControl {...props} />));
+		open("chat-model");
+		expect(menu("chat-model").props.expanded).toBe(true);
+		act(() => rows("chat-model").find((row) => row.props.label === "Fast mode")!.props.onClick());
+		expect(onOption).toHaveBeenCalledWith("fast", { enabled: true });
+	});
+
 	// The speedometer lit to the level, which opens the composer's slider.
 	it("draws the effort's speedometer, which opens the composer's slider", () => {
 		const { slider } = render();
@@ -181,6 +198,15 @@ describe("Android chat controls row", () => {
 		expect(gauge()).toBeUndefined();
 		render({ effort: { choices: [], slider: createEffortSliderSwitch() } });
 		expect(gauge()).toBeUndefined();
+	});
+
+	// Claude Haiku takes no effort, but its Ultracode (or a Fast mode) is on the slider.
+	it("draws the speedometer with no levels while the slider carries a switch, and opens it", () => {
+		const slider = createEffortSliderSwitch();
+		render({ effort: { choices: [], slider, toggles: { ultracode: false } } });
+		act(() => gauge().props.onPress());
+		expect(slider.isOpen()).toBe(true);
+		expect(gauge().props.open).toBe(true);
 	});
 
 	// The permission mode opens its picker over the composer, as the effort's

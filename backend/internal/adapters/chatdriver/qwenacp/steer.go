@@ -3,7 +3,7 @@ package qwenacp
 import (
 	acpsdk "github.com/coder/acp-go-sdk"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
 
 // Qwen Code takes mid-turn guidance by asking the client for it. At its step

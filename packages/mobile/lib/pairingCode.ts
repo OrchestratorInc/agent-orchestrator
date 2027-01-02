@@ -56,7 +56,10 @@ function isEndpoint(v: unknown): v is Endpoint {
 		KINDS.includes(e.kind as EndpointKind) &&
 		typeof e.host === "string" &&
 		e.host.length > 0 &&
-		typeof e.port === "number" &&
+		!/[\s@/\\?#]/.test(e.host) &&
+		Number.isInteger(e.port) &&
+		Number(e.port) >= 1 &&
+		Number(e.port) <= 65535 &&
 		typeof e.secure === "boolean"
 	);
 }

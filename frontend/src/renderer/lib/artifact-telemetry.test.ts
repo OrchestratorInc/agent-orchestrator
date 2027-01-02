@@ -6,6 +6,8 @@ describe("artifact publish telemetry", () => {
 	it("names a publish attempt's result, never with its message", () => {
 		const share = { id: "s1", name: "report.html", url: "https://example.test/s/1" } as never;
 		expect(publishResultEvent({ status: "published", share, replaced: false }, false)).toEqual(["ao.artifacts.published", { is_republish: false }]);
+		const video = { id: "s2", name: "Demo.MOV", size: 500 * 1024 * 1024 } as never;
+		expect(publishResultEvent({ status: "published", share: video, replaced: false }, false)[1]).toEqual({ is_republish: false, video_size: "500mb_1gb" });
 		expect(publishResultEvent({ status: "signed_out" }, true)).toEqual(["ao.artifacts.publish_failed", { is_republish: true, reason: "signed_out" }]);
 		expect(publishResultEvent({ status: "limit", message: "Free plan: up to 3 active links." }, false)[1].reason).toBe("refused");
 		expect(publishResultEvent({ status: "unsupported", message: "Sharing videos is coming soon." }, false)[1].reason).toBe("refused");
