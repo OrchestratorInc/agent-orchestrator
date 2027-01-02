@@ -56,7 +56,7 @@ import { type Join, type Joins, joinsBetween, joinsWithin } from "./bubbleRuns";
 import { NewMessagesLine } from "./NewMessagesLine";
 import { firstNewReplyId, type ReadingVisit } from "./newMessages";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, fromSlackLabel, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, type OrchestratorMessage, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, slackSentIn, startedWorkerOf } from "./orchestratorChat";
+import { accountFailure, fromSlackLabel, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, slackSentIn, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
 import { SettledQuestion } from "./SettledQuestion";
 import { RenderFrame } from "./RenderFrame";
@@ -1696,7 +1696,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 		const roomStyle = roomStyleFor(true);
 		const last = items[items.length - 1];
 		const told = bubbles && !joinBelow ? orchestratorMessageOf(last) : undefined;
-		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
+		return <View style={roomStyle}>{renderRows(items)}{told ? <BubbleActions at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn, group.replyStart);
 	if (bubbles) {
@@ -1716,7 +1716,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 				{workers.length ? <StartedWorkers workers={workers} {...joins?.get(workersId ?? "")} /> : null}
 				{ended && group.turn?.state === "failed" && !group.turn.errorMessage && !group.turn.usageLimit ? <View style={styles.assistantRow}><ReplyBubble><Text style={styles.bubbleText}>I ran into a problem and could not finish.</Text></ReplyBubble></View> : null}
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
-				{ended && group.turn && !joinBelow ? reply ? <TurnActions turn={group.turn} reply={reply} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
+				{ended && group.turn && !joinBelow ? reply ? <BubbleActions turnId={group.turn.id} at={reply.createdAt} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
 				{waiting}
 				{roomEnd(roomStyle)}
@@ -2038,13 +2038,13 @@ function TurnAgainRow({ turnId }: { turnId: string }) {
 	return useTurnAgain(turnId) ? <View style={styles.turnActions}><TurnAgainButton turnId={turnId} /></View> : null;
 }
 
-/** The same row under what an orchestrator told the user outside a reply. */
-function ToldActions({ message, at }: { message: OrchestratorMessage; at: string }) {
+/** The same row in an orchestrator's chat, where a press and hold on the bubble copies it. */
+function BubbleActions({ turnId, at }: { turnId?: string; at: string }) {
 	const styles = useThemedStyles(makeStyles);
 	const time = formatReplyTime(at);
 	return (
-		<View style={styles.turnActions}>
-			<CopyResponseButton text={orchestratorMessageText(message)} />
+		<View style={[styles.turnActions, styles.bubbleActions]}>
+			{turnId ? <TurnAgainButton turnId={turnId} /> : null}
 			{time ? <Text style={styles.turnTime} maxFontSizeMultiplier={fontScaleCap.chrome} accessibilityLabel={`Written ${time}`}>{time}</Text> : null}
 		</View>
 	);
@@ -3279,6 +3279,7 @@ const makeStyles = (t: Theme) => {
 		// A full touch target, so the controls' slop is inside it; the margins
 		// keep its footprint at the controls' size.
 		turnActions: { height: TURN_ACTION_SIZE + 2 * TURN_ACTION_SLOP, marginVertical: -TURN_ACTION_SLOP, flexDirection: "row", alignItems: "center", gap: space.xxs, marginLeft: -(TURN_ACTION_SIZE - iconSize.sm) / 2 },
+		bubbleActions: { marginLeft: 0 },
 		turnAction: turnActionControl,
 		turnTime: { fontFamily: "DMSans_400Regular", paddingHorizontal: space.xs, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontVariant: ["tabular-nums"] },
 		// Full width with a rule under it, matching the desktop's Working / Worked
