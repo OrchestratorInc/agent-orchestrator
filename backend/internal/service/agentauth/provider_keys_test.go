@@ -492,6 +492,49 @@ func TestKeyLoginReportsAWithdrawalThatFailed(t *testing.T) {
 	}
 }
 
+type keyRemovalResolver struct {
+	managedExecutableResolver
+	removals int
+}
+
+func (r *keyRemovalResolver) ProviderKeyRemoved() { r.removals++ }
+
+func TestFailedRemovalResetsReadinessOnlyWhenTheKeyIsGone(t *testing.T) {
+	stubDeviceEnvironment(t)
+	t.Setenv("LLM_API_KEY", "")
+	t.Setenv("LLM_MODEL", "")
+	dir := t.TempDir()
+	login := NewWithAgentResolver(foundExecutable("openhands"), nil, nil, dir)
+	if _, err := login.StartLoginWithOptions(t.Context(), "openhands", "env_LLM_API_KEY", "test-secret", LoginOptions{Model: "openai/gpt-5", Device: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &keyRemovalResolver{}
+	svc := NewWithAgentResolver(nil, resolver, nil, dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	unpublishProviderKey = func(_ context.Context, name, _ string) error {
+		if name == "LLM_MODEL" {
+			cancel()
+		}
+		return nil
+	}
+	remove := func(ctx context.Context, revision string) {
+		t.Helper()
+		if _, err := svc.RemoveProviderKey(ctx, "LLM_API_KEY", revision); err == nil {
+			t.Fatal("removal succeeded, want an error")
+		}
+		if resolver.removals != 1 {
+			t.Fatalf("readiness resets = %d, want only the one for the deleted key", resolver.removals)
+		}
+	}
+	remove(ctx, "")
+	remove(t.Context(), "stale-revision")
+	if err := os.WriteFile(filepath.Join(dir, "provider-api-keys.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remove(t.Context(), "")
+}
+
 func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
 	stubDeviceEnvironment(t)
 	var unpublished []string
@@ -502,7 +545,8 @@ func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
 	t.Setenv("COMMAND_CODE_API_KEY", "")
 	t.Cleanup(func() { _ = providerkeys.RestoreInherited("COMMAND_CODE_API_KEY") })
 	dir := t.TempDir()
-	svc := NewWithAgentResolver(nil, nil, nil, dir)
+	resolver := &keyRemovalResolver{}
+	svc := NewWithAgentResolver(nil, resolver, nil, dir)
 
 	first, err := svc.SaveProviderKey(t.Context(), "COMMAND_CODE_API_KEY", "sk-first-secret-1111", true)
 	if err != nil {
@@ -528,13 +572,16 @@ func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
 	if keys, _ := providerkeys.Load(dir); keys["COMMAND_CODE_API_KEY"] != "sk-second-secret-2222" {
 		t.Fatalf("stored key = %q, want replacement preserved", keys["COMMAND_CODE_API_KEY"])
 	}
-	if len(unpublished) != 0 {
-		t.Fatalf("unpublished = %v, want none on stale revision", unpublished)
+	if len(unpublished) != 0 || resolver.removals != 0 {
+		t.Fatalf("unpublished = %v, readiness resets = %d, want none on stale revision", unpublished, resolver.removals)
 	}
 
 	removed, err := svc.RemoveProviderKey(t.Context(), "COMMAND_CODE_API_KEY", second.Revision)
 	if err != nil {
 		t.Fatalf("matching revision removal err = %v", err)
+	}
+	if resolver.removals != 1 {
+		t.Fatalf("readiness resets = %d, want 1 after removal", resolver.removals)
 	}
 	if removed.Configured || removed.Revision != "" {
 		t.Fatalf("removed = %+v, want unconfigured with empty revision", removed)

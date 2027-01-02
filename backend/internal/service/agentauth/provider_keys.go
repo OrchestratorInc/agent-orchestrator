@@ -407,6 +407,12 @@ func (s *Service) withdrawProviderKey(ctx context.Context, name, value string) (
 	return failed, nil
 }
 
+// providerKeyRemovalObserver drops cached readiness that may have relied on a
+// removed key. AO's agent service provides it.
+type providerKeyRemovalObserver interface {
+	ProviderKeyRemoved()
+}
+
 // RemoveProviderKey deletes name and its companions from AO's store, this
 // daemon's environment, and the OS user environment when AO published it.
 // Copies a harness wrote into its own configuration are left in place.
@@ -414,7 +420,14 @@ func (s *Service) RemoveProviderKey(ctx context.Context, name, expectedRevision 
 	if _, ok := providerKeyCatalog[name]; !ok {
 		return ProviderKey{}, unknownProviderKey(name)
 	}
+	before, _ := providerkeys.Load(s.dataDir)
 	withdrawFailed, err := s.removeProviderKey(ctx, name, expectedRevision)
+	after, loadErr := providerkeys.Load(s.dataDir)
+	// A failure after the key itself was deleted still changes sign-ins.
+	deleted := loadErr == nil && before[name] != "" && after[name] == ""
+	if observer, ok := s.agents.(providerKeyRemovalObserver); ok && (err == nil || deleted) {
+		observer.ProviderKeyRemoved()
+	}
 	if err != nil {
 		return ProviderKey{}, err
 	}

@@ -1140,6 +1140,91 @@ func TestReadinessCoordinatorNormalWaitsForPresenceOnlyCheck(t *testing.T) {
 	}
 }
 
+func TestReadinessCoordinatorCredentialRemovalForgetsSignInWhenRecheckIsInconclusive(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, tc := range []struct {
+		name     string
+		agent    string
+		inFlight bool
+		before   ports.AgentAuthStatus
+		recheck  error
+		want     domain.AgentAuthenticationState
+
+		installFails bool
+	}{
+		{"signed in", "autohand", false, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown, false},
+		{"signed in, check in flight", "autohand", true, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown, false},
+		{"signed in, install check fails", "autohand", false, ports.AgentAuthStatusAuthorized, nil, domain.AgentAuthenticationUnknown, true},
+		{"signed out", "autohand", false, ports.AgentAuthStatusUnauthorized, nil, domain.AgentAuthenticationUnauthorized, false},
+		{"OpenCode 2 signed out", "opencode-v2", false, ports.AgentAuthStatusUnauthorized, context.DeadlineExceeded, domain.AgentAuthenticationUnauthorized, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			inFlight := tc.inFlight
+			var removed, hold atomic.Bool
+			started, release := make(chan struct{}), make(chan struct{})
+			agent := &readinessTestAgent{
+				resolve: func(context.Context) (string, error) {
+					if removed.Load() && tc.installFails {
+						return "", context.DeadlineExceeded
+					}
+					return "/bin/autohand", nil
+				},
+				auth: func(context.Context) (ports.AgentAuthStatus, error) {
+					if removed.Load() {
+						return ports.AgentAuthStatusUnknown, tc.recheck
+					}
+					if hold.Load() {
+						close(started)
+						<-release
+					}
+					return tc.before, nil
+				},
+			}
+			coordinator := newReadinessCoordinator(readinessCoordinatorConfig{
+				Agents: []agentregistry.HarnessAgent{readinessHarness(tc.agent, tc.agent, agent)},
+			})
+			coordinator.storeFingerprint = func(context.Context) string { return "unchanged" }
+			ensure := func() domain.AgentReadinessSnapshot {
+				t.Helper()
+				items, err := coordinator.Ensure(t.Context(), []string{tc.agent}, domain.AgentReadinessPurposeLaunch)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return items[0]
+			}
+			hold.Store(inFlight)
+			first := make(chan error, 1)
+			go func() {
+				_, err := coordinator.Ensure(t.Context(), []string{tc.agent}, domain.AgentReadinessPurposeLaunch)
+				first <- err
+			}()
+			if inFlight {
+				<-started
+			} else if err := <-first; err != nil {
+				t.Fatal(err)
+			}
+			removed.Store(true)
+			coordinator.CredentialRemoved()
+			if tc.installFails {
+				coordinator.Invalidate(tc.agent, readinessInvalidateInstallation)
+			}
+			if inFlight {
+				close(release)
+				if err := <-first; err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if got := ensure(); got.Authentication.State != tc.want || got.EffectiveReadiness == domain.AgentReadinessReady {
+					t.Fatalf("after key removal: %s / %s, want %s and not ready", got.EffectiveReadiness, got.Authentication.State, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestReadinessCoordinatorInvalidationDuringCheckRemainsStale(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})

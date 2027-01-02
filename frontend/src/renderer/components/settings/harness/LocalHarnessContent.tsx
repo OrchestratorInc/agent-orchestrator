@@ -807,6 +807,16 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							: t("settings.harness.loginUnknown"),
 		} : current);
 	}, [agentAuthPlans, checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, readinessKey, refreshCliLogin, shellKey, t]);
+	const refreshAfterKeyChange = (agentId: string) => {
+		void invalidateProviderKeys();
+		// Checking every agent is slow, so the open one goes first. Re-read rather than
+		// cache the answers: they may fail or predate a newer sign-in.
+		for (const ids of [[agentId], []]) {
+			void ensureAgentReadiness(ids, "display", hostId)
+				.catch(() => undefined)
+				.then(() => queryClient.invalidateQueries({ queryKey: readinessKey }));
+		}
+	};
 	const finishAuth = useCallback(async (workflow: AuthTerminalWorkflow) => {
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId || authWorkflowRef.current.phase !== "running") return;
 		await verifyAuthWorkflow(workflow, AUTH_VERIFY_ATTEMPTS);
@@ -955,7 +965,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				providerKeys={providerKeys.data}
 				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
 				onRetryProviderKeys={() => void providerKeys.refetch()}
-				onProviderKeysChanged={() => void invalidateProviderKeys()}
+				onProviderKeysChanged={() => refreshAfterKeyChange(agentId)}
 				onClose={(signedIn) => {
 					closeUILogin(signedIn);
 					if (!signedIn && authPlan?.connectCommand) void checkAuth(agentId, { fresh: true });
@@ -999,7 +1009,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				agentId={agentId}
 				hostId={hostId}
 				providerKeys={providerKeys.data}
-				onProviderKeysChanged={() => void invalidateProviderKeys()}
+				onProviderKeysChanged={() => refreshAfterKeyChange(agentId)}
 			/> : undefined}
 			authWorkflowActive={Boolean(authWorkflow) || uiLoginAgent !== null}
 			signedIn={signedInAgent === agentId}
