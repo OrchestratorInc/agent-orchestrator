@@ -22,7 +22,7 @@ import { usePressFeedback, type PressTone } from "./pressFeedback";
 import { retryDetail } from "./retryDetail";
 import { Spinner } from "./Spinner";
 import { useReducedMotion } from "./useReducedMotion";
-import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "./tokens";
+import { font, fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "./tokens";
 import type { ConnStatus } from "./store";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
@@ -602,7 +602,7 @@ const makeStyles = (t: Theme) =>
 		// above the label, so the label keeps its gap to the rows it heads.
 		listSectionToggle: { minHeight: touchTarget, paddingTop: Math.max(space.xl, touchTarget - type.footnote.lineHeight - space.xs) },
 		listSectionRule: { flex: 1, height: rowDividerWidth, backgroundColor: t.borderDefault },
-		listSectionLabel: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+		listSectionLabel: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 		// Mono and tabular so a count changing from 9 to 10 does not shift the rule.
 		listSectionCount: { color: t.textFaint, fontSize: type.footnote.fontSize, fontFamily: t.fontMono },
 
@@ -646,7 +646,7 @@ const makeStyles = (t: Theme) =>
 		btnBusy: { marginHorizontal: -(iconSize.md + space.xs) / 2 },
 		btnClip: { borderRadius: radius.pill, borderCurve: "continuous", overflow: "hidden" },
 		btnInner: { flexDirection: "row", alignItems: "center", gap: space.xs },
-		btnText: { flexShrink: 1, fontFamily: "DMSans_600SemiBold", fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },
+		btnText: { flexShrink: 1, fontFamily: font.semibold, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600", textAlign: "center" },
 
 		step: {
 			flexDirection: "row",
@@ -668,9 +668,9 @@ const makeStyles = (t: Theme) =>
 			alignItems: "center",
 			justifyContent: "center",
 		},
-		stepNum: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600", fontVariant: ["tabular-nums"] },
-		stepTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "600" },
-		stepHint: { fontFamily: "DMSans_400Regular",
+		stepNum: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600", fontVariant: ["tabular-nums"] },
+		stepTitle: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.subheadline.fontSize, fontWeight: "600" },
+		stepHint: { fontFamily: font.regular,
 			color: t.textTertiary,
 			fontSize: type.footnote.fontSize,
 			lineHeight: type.footnote.lineHeight,
@@ -691,13 +691,13 @@ const makeStyles = (t: Theme) =>
 		// sheet's list can run edge to edge while its rows keep the same inset.
 		sheetHeader: { paddingBottom: space.hair },
 		sheetTitleRow: { flexDirection: "row", alignItems: "center", gap: space.md },
-		sheetTitle: { fontFamily: "DMSans_600SemiBold",
+		sheetTitle: { fontFamily: font.semibold,
 			color: t.textPrimary,
 			fontSize: type.title3.fontSize,
 			fontWeight: "600",
 			letterSpacing: -0.3,
 		},
-		sheetSubtitle: { fontFamily: "DMSans_400Regular",
+		sheetSubtitle: { fontFamily: font.regular,
 			color: t.textSecondary,
 			fontSize: type.footnote.fontSize,
 			lineHeight: type.footnote.lineHeight,

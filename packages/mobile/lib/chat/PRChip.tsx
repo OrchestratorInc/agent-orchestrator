@@ -7,7 +7,7 @@ import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { prReviewPromptHeadline, toneColor, type Tone } from "../prView";
 import { pullRequestMoreWords, type WorkerRowPullRequest } from "../workerRowPullRequest";
-import { fontScaleCap, iconSize, space, type } from "../tokens";
+import { font, fontScaleCap, iconSize, space, type } from "../tokens";
 
 /** Waiting on CI or a reviewer. */
 const pending = { ios: "clock", android: "schedule" } as const;
@@ -67,8 +67,8 @@ function statusIcon(status: string): ChromeIcon {
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
-	number: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600", marginRight: space.xxs },
-	status: { fontFamily: "DMSans_500Medium", flexShrink: 1, fontSize: type.footnote.fontSize, fontWeight: "500" },
+	number: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600", marginRight: space.xxs },
+	status: { fontFamily: font.medium, flexShrink: 1, fontSize: type.footnote.fontSize, fontWeight: "500" },
 	// Never shrinks: the count is the one thing the chip adds for several PRs.
-	more: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, fontSize: type.footnote.fontSize, fontWeight: "600" },
+	more: { fontFamily: font.semibold, flexShrink: 0, fontSize: type.footnote.fontSize, fontWeight: "600" },
 });

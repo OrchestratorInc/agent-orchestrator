@@ -746,7 +746,7 @@ const makeStyles = (t: Theme) =>
 		orchHeader: { flexDirection: "row", alignItems: "center", gap: space.md },
 		orchMark: { width: 36, height: 36, borderRadius: radius.sm, borderCurve: "continuous", backgroundColor: t.bgElevated, alignItems: "center", justifyContent: "center" },
 		orchMonogram: { fontFamily: font.semibold, fontSize: type.footnote.fontSize, fontWeight: "600", color: t.textPrimary },
-		orchName: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
+		orchName: { fontFamily: font.medium, color: t.textPrimary, fontSize: 16, lineHeight: 22, fontWeight: "500", letterSpacing: -0.15 },
 		orchMeta: { ...type.subheadline, color: t.textTertiary },
 		writeBody: { flex: 1 },
 		replyScroll: { flex: 1 },
@@ -754,7 +754,7 @@ const makeStyles = (t: Theme) =>
 		replyContent: { flexGrow: 1, paddingHorizontal: gutter, paddingBottom: space.md },
 		// The chat composer's pill, opened: the field on top, its controls under it.
 		composer: { marginHorizontal: space.sm, padding: space.xs, borderRadius: COMPOSER_RADIUS, borderCurve: "continuous", backgroundColor: composerGlassSupported ? "transparent" : t.bgElevated },
-		input: { fontFamily: "DMSans_400Regular", minHeight: COMPOSER_FIELD_HEIGHT, maxHeight: 132, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: COMPOSER_LINE_HEIGHT, paddingTop: space.md, paddingBottom: space.xs, paddingHorizontal: space.md, textAlignVertical: "top" },
+		input: { fontFamily: font.regular, minHeight: COMPOSER_FIELD_HEIGHT, maxHeight: 132, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: COMPOSER_LINE_HEIGHT, paddingTop: space.md, paddingBottom: space.xs, paddingHorizontal: space.md, textAlignVertical: "top" },
 		composerControls: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
 		roundTarget: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 		roundDisc: { width: COMPOSER_DISC, height: COMPOSER_DISC, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },

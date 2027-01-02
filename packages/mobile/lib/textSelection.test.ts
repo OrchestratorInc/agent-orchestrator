@@ -17,8 +17,8 @@ vi.mock("react-native", () => ({
 const { textSelectionColors } = await import("./textSelection");
 
 function alpha(color: string): number {
-	const match = /^rgba\([^)]*,\s*([\d.]+)\)$/.exec(color);
-	return match ? Number(match[1]) : 1;
+	const match = /^#[\da-f]{6}([\da-f]{2})$/i.exec(color);
+	return match ? Number.parseInt(match[1], 16) / 255 : 1;
 }
 
 describe("textSelectionColors", () => {

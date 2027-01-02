@@ -9,7 +9,7 @@ import { PAGE_SLIDE_MS } from "../motion";
 import { withSteadyTiming } from "../steadyTiming";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, space, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, space, touchTarget, type } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
 import type { CardGlide } from "./cardGlide";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
@@ -205,20 +205,20 @@ const makeStyles = (t: Theme) =>
 		},
 		clip: { flexGrow: 1, flexShrink: 1, borderRadius: COMPOSER_RADIUS - RIM, borderCurve: "continuous", overflow: "hidden" },
 		head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: touchTarget, paddingLeft: space.lg, paddingRight: space.xxs },
-		eyebrow: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+		eyebrow: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		viewport: { flexGrow: 1, flexShrink: 1, overflow: "hidden" },
 		page: { flexShrink: 1 },
 		titleRow: { flexDirection: "row", alignItems: "flex-start", paddingLeft: space.lg, paddingRight: space.xxs, paddingTop: space.xxs },
 		titleRowUnderHead: { paddingRight: space.lg, paddingTop: 0 },
 		titleInScroll: { flexDirection: "row", paddingHorizontal: space.lg },
 		heading: { flex: 1 },
-		title: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", paddingVertical: TITLE_INSET },
+		title: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", paddingVertical: TITLE_INSET },
 		titleUnderHead: { paddingTop: 0 },
 		titleOverContext: { paddingBottom: space.xxs },
-		context: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingBottom: TITLE_INSET },
+		context: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingBottom: TITLE_INSET },
 		body: { flexGrow: 0, flexShrink: 1 },
 		foot: { borderTopWidth: rowDividerWidth, borderTopColor: "transparent" },
 		footEdge: { borderTopColor: t.borderDefault },
 		footSpace: { height: space.sm },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingTop: space.xs },
+		error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingHorizontal: space.lg, paddingTop: space.xs },
 	});

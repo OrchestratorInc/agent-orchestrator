@@ -6,7 +6,7 @@ import { MACHINE_NAME_HINT, type MachineNameFormProps } from "./MachineNameForm.
 import { MachineSymbolPicker } from "./MachineSymbolPicker";
 import type { Theme } from "./theme";
 import { useThemeState, useThemedStyles } from "./ThemeProvider";
-import { space, type } from "./tokens";
+import { font, space, type } from "./tokens";
 import { Button, SheetScreen } from "./ui";
 
 export { MACHINE_NAME_HINT, type MachineNameFormProps } from "./MachineNameForm.types";
@@ -45,8 +45,8 @@ export function MachineNameForm({ name, onChangeName, symbol, onSelectSymbol, ic
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	field: { marginTop: space.lg },
-	label: { fontFamily: "DMSans_500Medium", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", marginBottom: space.sm },
-	labelValue: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontWeight: "400" },
-	hint: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
+	label: { fontFamily: font.medium, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", marginBottom: space.sm },
+	labelValue: { fontFamily: font.regular, color: t.textTertiary, fontWeight: "400" },
+	hint: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
 	button: { marginTop: space.lg },
 });

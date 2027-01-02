@@ -4,7 +4,7 @@ import { StyleSheet } from "react-native";
 import { haptics } from "./haptics";
 import { reviewCommentViewLabel, reviewCommentViews, type ReviewCommentFilterProps, type ReviewCommentView } from "./review-comment-filter.types";
 import { useTheme, useThemeState } from "./ThemeProvider";
-import { gutter, space } from "./tokens";
+import { font, gutter, space } from "./tokens";
 
 export type { ReviewCommentFilterProps } from "./review-comment-filter.types";
 
@@ -39,7 +39,7 @@ export function ReviewCommentFilter({ view, counts, onChange }: ReviewCommentFil
 						modifiers={[testID(`review-comment-filter-${item}`)]}
 					>
 						<SegmentedButton.Label>
-							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: "DMSans_500Medium" }}>
+							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: font.medium }}>
 								{reviewCommentViewLabel(item, counts[item])}
 							</Text>
 						</SegmentedButton.Label>

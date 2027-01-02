@@ -9,7 +9,7 @@ import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
 import type { ComposerReference } from "./composerReferences";
 
 const CHIP_HEIGHT = 32;
@@ -49,6 +49,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	tray: { flexGrow: 0, flexShrink: 0 },
 	content: { gap: space.sm, paddingTop: space.sm, paddingHorizontal: space.md },
 	chip: { height: CHIP_HEIGHT, maxWidth: CHIP_MAX_WIDTH, flexDirection: "row", alignItems: "center", gap: space.xs, paddingLeft: space.sm, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.bgElevated, borderWidth: rowDividerWidth, borderColor: t.borderSubtle },
-	title: { fontFamily: "DMSans_500Medium", flexShrink: 1, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	title: { fontFamily: font.medium, flexShrink: 1, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	remove: { width: CHIP_HEIGHT - space.xs, height: CHIP_HEIGHT, alignItems: "center", justifyContent: "center" },
 });

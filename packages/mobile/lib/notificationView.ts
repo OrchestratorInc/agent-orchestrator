@@ -66,7 +66,7 @@ export function notificationSections<T extends { status: string }>(items: readon
 export function notificationVisual(t: Theme, type: string): NotificationVisual {
 	switch (type) {
 		case "needs_input":
-			return { icon: "message-square-dot", color: t.amber, label: "Needs input" };
+			return { icon: "message-square-dot", color: t.orange, label: "Needs input" };
 		case "ready_to_merge":
 			return { icon: "git-pull-request-arrow", color: t.green, label: "Ready to merge" };
 		case "pr_merged":
@@ -80,7 +80,7 @@ export function notificationVisual(t: Theme, type: string): NotificationVisual {
 		case "review_completed":
 			return { icon: "git-pull-request-arrow", color: t.green, label: "Review completed" };
 		case "review_changes_requested":
-			return { icon: "message-square-dot", color: t.amber, label: "Review changes requested" };
+			return { icon: "message-square-dot", color: t.orange, label: "Review changes requested" };
 		case "turn_finished":
 			return { icon: "bell", color: t.green, label: "Replied" };
 		// An orchestrator speaking for itself: a question it needs answered, or a
@@ -93,9 +93,9 @@ export function notificationVisual(t: Theme, type: string): NotificationVisual {
 		case "agent_completed":
 			return { icon: "bell", color: t.green, label: "Completed" };
 		case "pr_opened":
-			return { icon: "git-pull-request-arrow", color: t.blue, label: "PR opened" };
+			return { icon: "git-pull-request-arrow", color: t.green, label: "PR opened" };
 		case "review_feedback":
-			return { icon: "message-square-dot", color: t.amber, label: "Review feedback" };
+			return { icon: "message-square-dot", color: t.orange, label: "Review feedback" };
 		case "merge_requested":
 			return { icon: "git-pull-request-arrow", color: t.amber, label: "Merge requested" };
 		case "merge_request_merged":

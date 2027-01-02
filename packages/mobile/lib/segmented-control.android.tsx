@@ -3,6 +3,7 @@ import { testID as testIDModifier } from "@expo/ui/jetpack-compose/modifiers";
 import { haptics } from "./haptics";
 import type { SegmentedControlProps } from "./segmented-control.types";
 import { useTheme, useThemeState } from "./ThemeProvider";
+import { font } from "./tokens";
 
 export type { SegmentedControlProps } from "./segmented-control.types";
 
@@ -39,7 +40,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, t
 						modifiers={[testIDModifier(`${testID}-${option.value}`)]}
 					>
 						<SegmentedButton.Label>
-							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: "DMSans_500Medium" }}>
+							<Text maxLines={1} overflow="ellipsis" style={{ typography: "labelLarge", fontFamily: font.medium }}>
 								{option.label}
 							</Text>
 						</SegmentedButton.Label>

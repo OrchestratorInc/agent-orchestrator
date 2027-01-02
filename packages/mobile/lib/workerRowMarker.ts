@@ -7,13 +7,15 @@ import { kanbanColumnOf } from "./agentsView";
  * works, then an icon only for what the user has something to do about, and a
  * quiet ring for everything else.
  *
- *  - "attention", red alert: needs you now (input, blocked, CI failing, merge
- *    conflicts, changes requested)
- *  - "review", orange alert: a person's review is next
+ *  - "input", amber question mark: the agent waits on your answer. A question is
+ *    not an error, so it never takes the red
+ *  - "attention", red alert: needs you now (CI failing, merge conflicts, changes
+ *    requested)
+ *  - "review", amber alert: a person's review is next
  *  - "ready", green pull request: ready to merge
  *  - "merged", dimmed purple merge: landed, nothing left to do
  */
-export type WorkerRowMarker = "attention" | "ready" | "review" | "merged";
+export type WorkerRowMarker = "input" | "attention" | "ready" | "review" | "merged";
 export type WorkerRowIndicator = "working" | WorkerRowMarker | null;
 
 type MarkerSession = DashboardSession;
@@ -43,7 +45,7 @@ export function workerRowMarker(session: MarkerSession): WorkerRowMarker | null 
 	const display = session.displayStatus ?? undefined;
 	if (display === "Terminated" || status === "terminated" || display === "Closed without merge") return null;
 
-	if (workerNeedsInput(session)) return "attention";
+	if (workerNeedsInput(session)) return "input";
 	if (display === "CI failing" || display === "Merge conflicts" || display === "Changes requested") return "attention";
 	if (!display && (status === "ci_failed" || status === "changes_requested")) return "attention";
 

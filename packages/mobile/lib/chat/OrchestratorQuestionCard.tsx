@@ -11,7 +11,7 @@ import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { RevealFocusedField } from "./fieldReveal";
 import { answeredInSlackLabel } from "./orchestratorChat";
@@ -308,7 +308,7 @@ const ACTION_SLOP = { top: (touchTarget - ACTION_HEIGHT) / 2, bottom: (touchTarg
 const SEND_DISC = touchTarget - space.xs * 2;
 
 const makeStyles = (t: Theme) => {
-	const line = { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight } as const;
+	const line = { fontFamily: font.regular, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight } as const;
 	return StyleSheet.create({
 		card: { gap: space.md },
 		asked: { gap: space.xs },
@@ -316,15 +316,15 @@ const makeStyles = (t: Theme) => {
 		option: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md, borderCurve: "continuous", backgroundColor: withAlpha(t.textPrimary, 0.05), overflow: "hidden" },
 		optionText: { flex: 1, minWidth: 0, gap: space.hair },
 		label: line,
-		detail: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		detail: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		muted: { color: t.textTertiary },
 		box: { width: iconSize.md, height: iconSize.md, borderRadius: radius.xs, borderWidth: 1.5, borderColor: t.borderStrong, alignItems: "center", justifyContent: "center" },
 		boxOn: { borderColor: t.accent, backgroundColor: t.accent },
 		field: { paddingVertical: 0, paddingRight: 0 },
-		input: { fontFamily: "DMSans_400Regular", flex: 1, minWidth: 0, minHeight: touchTarget, color: t.textPrimary, fontSize: type.callout.fontSize, paddingVertical: Platform.OS === "android" ? 0 : space.sm, paddingHorizontal: 0 },
+		input: { fontFamily: font.regular, flex: 1, minWidth: 0, minHeight: touchTarget, color: t.textPrimary, fontSize: type.callout.fontSize, paddingVertical: Platform.OS === "android" ? 0 : space.sm, paddingHorizontal: 0 },
 		send: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 		sendDisc: { width: SEND_DISC, height: SEND_DISC, borderRadius: radius.md - space.xs, borderCurve: "continuous", alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		footer: { flexDirection: "row", alignItems: "center", gap: space.md },
 		dots: { flexDirection: "row", alignItems: "center", gap: space.xs },
 		dot: { width: 6, height: 6, borderRadius: radius.pill, backgroundColor: t.borderStrong },
@@ -332,9 +332,9 @@ const makeStyles = (t: Theme) => {
 		actions: { flex: 1, flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.sm },
 		action: { minHeight: ACTION_HEIGHT, minWidth: 64, alignItems: "center", justifyContent: "center", paddingHorizontal: space.lg, borderRadius: radius.pill, backgroundColor: withAlpha(t.textPrimary, 0.08), overflow: "hidden" },
 		actionPrimary: { backgroundColor: t.accent },
-		actionText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, fontWeight: "600" },
+		actionText: { fontFamily: font.semibold, fontSize: type.footnote.fontSize, fontWeight: "600" },
 		dim: { opacity: stateOpacity.disabled },
-		answeredFrom: { fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, paddingHorizontal: space.xs, paddingTop: space.xxs },
+		answeredFrom: { fontFamily: font.regular, fontSize: type.footnote.fontSize, paddingHorizontal: space.xs, paddingTop: space.xxs },
 		said: { gap: space.sm },
 		reply: { alignSelf: "flex-end", maxWidth: "88%", borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md, backgroundColor: t.bgElevatedHover },
 		onTint: { color: "#ffffff" },

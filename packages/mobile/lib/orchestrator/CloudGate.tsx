@@ -7,7 +7,7 @@ import { PLAN_DESKTOP_NOTE } from "../cloud/plan";
 import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, radius, space, type } from "../tokens";
+import { font, iconSize, radius, space, type } from "../tokens";
 import { Button } from "../ui";
 import { useSignInAction } from "../useSignInAction";
 import { CLOUD_AGENT_NEEDED_TEXT } from "./ensureChat";
@@ -47,5 +47,5 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		loading: { paddingVertical: space.xl, alignItems: "center" },
 		card: { alignItems: "center", gap: space.md, paddingHorizontal: space.xl, paddingVertical: space.xl, borderRadius: radius.md, backgroundColor: t.bgSurface },
-		text: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, textAlign: "center" },
+		text: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, textAlign: "center" },
 	});

@@ -2,6 +2,7 @@ import { Image } from "expo-image";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useTheme } from "./ThemeProvider";
+import { font } from "./tokens";
 
 /** What the account is called on screen: the person's name, else their email. */
 export function accountName(account: { name?: string; email: string }): string {
@@ -40,5 +41,5 @@ export function AccountAvatar({ account, size }: { account: { name?: string; ema
 
 const styles = StyleSheet.create({
 	disc: { alignItems: "center", justifyContent: "center", overflow: "hidden" },
-	initials: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+	initials: { fontFamily: font.semibold, fontWeight: "600" },
 });

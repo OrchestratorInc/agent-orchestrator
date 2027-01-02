@@ -274,7 +274,7 @@ function ManifestNotes({ manifest, againstBase }: { manifest: NonNullable<Return
 		<View style={styles.notes}>
 			{notes.map((note) => (
 				<View key={note} style={styles.note}>
-					<AppSymbol name="info" size={iconSize.sm} color={t.amber} />
+					<AppSymbol name="info" size={iconSize.sm} color={t.orange} />
 					<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.noteText}>{note}</Text>
 				</View>
 			))}
@@ -287,7 +287,7 @@ function Note({ text }: { text: string }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={[styles.notes, styles.note]}>
-			<AppSymbol name="info" size={iconSize.sm} color={t.amber} />
+			<AppSymbol name="info" size={iconSize.sm} color={t.orange} />
 			<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.noteText}>{text}</Text>
 		</View>
 	);

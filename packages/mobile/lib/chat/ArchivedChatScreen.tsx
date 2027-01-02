@@ -16,7 +16,7 @@ import { useAppSelector, useAppSnapshot } from "../store";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, iconSize, space, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, iconSize, space, touchTarget, type } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { useRefreshActions } from "../useRefreshActions";
 import { workerActionSymbol } from "../worker-action-model";
@@ -231,7 +231,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	},
 	barRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: touchTarget },
 	barCopy: { flex: 1, minWidth: 0, gap: space.hair },
-	barTitle: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "500" },
-	barNote: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	barError: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	barTitle: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "500" },
+	barNote: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	barError: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });

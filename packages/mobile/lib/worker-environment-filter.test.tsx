@@ -86,6 +86,6 @@ it("puts a dot on a machine whose rows may not be current, and says so to VoiceO
 	expect(chips().map((chip) => chip.props.accessibilityLabel)).toEqual(["All machines", "Mac, can't reach", "PC, updates delayed", "VM"]);
 	const dot = (id: string) => renderer!.root.findAll((node) => node.props.testID === `worker-environment-freshness-${id}` && (node.type as unknown) === "View");
 	expect(dot("mac")[0].props.style).toContainEqual({ backgroundColor: "#red" });
-	expect(dot("pc")[0].props.style).toContainEqual({ backgroundColor: "#amber" });
+	expect(dot("pc")[0].props.style).toContainEqual({ backgroundColor: "#orange" });
 	expect(dot("vm")).toHaveLength(0);
 });

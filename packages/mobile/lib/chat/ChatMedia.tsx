@@ -11,7 +11,7 @@ import { Spinner } from "../Spinner";
 import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, iconSize, radius, space, touchTarget, type } from "../tokens";
 import { mediaDetails, photoBox, rememberedMediaSize, rememberMediaSize, type MediaRef } from "./mediaModel";
 import { useRenderSource } from "./RenderFrame";
 
@@ -140,10 +140,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	playButton: { width: iconSize.xxl, height: iconSize.xxl, borderRadius: iconSize.xxl / 2, alignItems: "center", justifyContent: "center", backgroundColor: ON_VIDEO.button },
 	playGlyph: { marginLeft: 2 },
 	videoText: { flex: 1, minWidth: 0, gap: space.hair, paddingHorizontal: space.md },
-	videoTitle: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
-	videoDetails: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
-	caption: { fontFamily: "DMSans_400Regular", marginTop: space.xs, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	videoTitle: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+	videoDetails: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
+	caption: { fontFamily: font.regular, marginTop: space.xs, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	fallback: { alignSelf: "flex-start", minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: t.borderSubtle, paddingHorizontal: space.md, overflow: "hidden" },
-	fallbackTitle: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	fallbackAction: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
+	fallbackTitle: { fontFamily: font.regular, flexShrink: 1, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	fallbackAction: { fontFamily: font.semibold, color: t.accent, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 });

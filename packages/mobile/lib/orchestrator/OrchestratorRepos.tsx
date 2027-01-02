@@ -9,7 +9,7 @@ import { LoadingState } from "../LoadingState";
 import { Spinner } from "../Spinner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, radius, space, type } from "../tokens";
+import { font, iconSize, radius, space, type } from "../tokens";
 import type { OrchestratorBackend, OrchestratorRepo } from "./backend";
 import { cloneOntoMachine } from "./cloneRepo";
 import { folderHints, type GitHubPick } from "./repoChoices";
@@ -123,13 +123,13 @@ export function OrchestratorRepos({ backend, config, projectId, projects, readOn
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
-		section: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
+		section: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
 		row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.md, backgroundColor: t.bgSurface },
 		text: { flex: 1, minWidth: 0 },
-		name: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		detail: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		name: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		detail: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		adding: { gap: space.xs, paddingLeft: space.lg },
 		loading: { paddingVertical: space.sm, alignItems: "center" },
-		empty: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		empty: { fontFamily: font.regular, color: t.textFaint, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight },
+		error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

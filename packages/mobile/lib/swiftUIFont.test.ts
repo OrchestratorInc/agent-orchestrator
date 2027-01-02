@@ -25,13 +25,13 @@ describe("appFont", () => {
 	// Font.custom finds a face by the PostScript name inside its file, not by
 	// expo-font's alias, so each name has to be the one the bundled file carries.
 	it.each([
-		["assets/fonts/dm-sans/DMSans_400Regular.ttf", familyOf(appFont("body", { weight: "400" }))],
-		["assets/fonts/dm-sans/DMSans_500Medium.ttf", familyOf(appFont("body", { weight: "500" }))],
-		["assets/fonts/dm-sans/DMSans_600SemiBold.ttf", familyOf(appFont("body", { weight: "600" }))],
+		["@expo-google-fonts/geist/400Regular/Geist_400Regular.ttf", familyOf(appFont("body", { weight: "400" }))],
+		["@expo-google-fonts/geist/500Medium/Geist_500Medium.ttf", familyOf(appFont("body", { weight: "500" }))],
+		["@expo-google-fonts/geist/600SemiBold/Geist_600SemiBold.ttf", familyOf(appFont("body", { weight: "600" }))],
 		["@expo-google-fonts/geist-mono/400Regular/GeistMono_400Regular.ttf", familyOf(appFont("body", { mono: true }))],
 	])("names %s by its PostScript name", (file, family) => {
 		const name = Buffer.from(family, "utf16le").swap16();
-		const path = file.startsWith("@") ? require.resolve(file) : join(root, file);
+		const path = require.resolve(file);
 		expect(readFileSync(path).includes(name)).toBe(true);
 	});
 

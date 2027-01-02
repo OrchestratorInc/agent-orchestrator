@@ -2,14 +2,14 @@ import { font } from "@expo/ui/swift-ui/modifiers";
 import { type, type TypeName, type TypeToken } from "./tokens";
 
 // SwiftUI's Font.custom finds a face by its PostScript name. expo-font loads
-// DM Sans under the aliases in tokens' `font` (DMSans_400Regular, ...), which only
+// Geist under the aliases in tokens' `font` (Geist_400Regular, ...), which only
 // React Native's text resolves: the alias lives in a UIFont family-name
 // swizzle that Font.custom never consults, so an alias here would quietly draw
 // SF Pro. These are the names inside the bundled files.
 const appFaces: Record<TypeToken["fontWeight"], string> = {
-	"400": "DMSans-Regular",
-	"500": "DMSans-Medium",
-	"600": "DMSans-SemiBold",
+	"400": "Geist-Regular",
+	"500": "Geist-Medium",
+	"600": "Geist-SemiBold",
 };
 const geistMono = "GeistMono-Regular";
 

@@ -7,7 +7,7 @@ import type { SlackSent } from "../../../shared/chat/slack";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { radius, space, touchTarget, type } from "../tokens";
+import { font, radius, space, touchTarget, type } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { Joins } from "./bubbleRuns";
 import { orchestratorMessageOf, orchestratorMessageText } from "./orchestratorChat";
@@ -84,6 +84,6 @@ function makeStyles(t: Theme) {
 		// Keeps its own height inside the clip, so that can be measured.
 		sentWhole: { flexShrink: 0 },
 		sentMore: { alignSelf: "flex-start", minHeight: touchTarget, justifyContent: "center" },
-		markerText: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize },
+		markerText: { fontFamily: font.regular, color: t.textFaint, fontSize: type.footnote.fontSize },
 	});
 }

@@ -5,7 +5,7 @@ import { haptics } from "../haptics";
 import { SegmentedControl } from "../segmented-control";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
-import { iconSize, space, touchTarget, type } from "../tokens";
+import { font, iconSize, space, touchTarget, type } from "../tokens";
 
 export type MachineChoice = { id: string; label: string; connected: boolean };
 
@@ -72,6 +72,6 @@ const makeStyles = (t: Theme) =>
 		choice: { gap: space.sm },
 		machine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md, paddingHorizontal: space.xs },
 		picked: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: touchTarget },
-		machineTitle: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
-		machineName: { maxWidth: MACHINE_NAME_MAX, fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		machineTitle: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		machineName: { maxWidth: MACHINE_NAME_MAX, fontFamily: font.regular, color: t.textSecondary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 	});

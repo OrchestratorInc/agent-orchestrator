@@ -20,7 +20,7 @@ describe("ensureContrast", () => {
 });
 
 describe("themeFor with a named theme", () => {
-	it("keeps Orchestrate on the hand-tuned palettes", () => {
+	it("keeps Orchestrate on desktop's foundations", () => {
 		expect(themeFor("dark", DEFAULT_THEME_STYLE)).toBe(darkTheme);
 		expect(themeFor("light", DEFAULT_THEME_STYLE)).toBe(lightTheme);
 		expect(themeFor("dark")).toBe(darkTheme);
@@ -82,7 +82,7 @@ describe("themeFor with a named theme", () => {
 	});
 
 	it("falls back to the text colour where the accent is a state hue", () => {
-		for (const style of ["monokai", "ayu", "everforest", "vitesse", "flexoki"] as const) {
+		for (const style of ["ayu", "everforest", "vitesse", "flexoki"] as const) {
 			for (const scheme of SCHEMES) expect(themeFor(scheme, style).highlight, `${style} ${scheme}`).toBe(themeFor(scheme, style).textPrimary);
 		}
 	});

@@ -99,11 +99,11 @@ describe("FreshnessLine", () => {
 		expect(text(render({ hostId: "mac" })!).props.children).toBe("Can't reach Studio · updated 3m ago");
 	});
 
-	it("says it is reconnecting in amber after a single unanswered poll", () => {
+	it("says it is reconnecting in the warning colour after a single unanswered poll", () => {
 		fixtures.app.hostStates = [snapshot("mac", { linkTracker: recordPoll(EMPTY_LINK_TRACKER, "no-answer", NOW - 2_000) })];
 		const line = render({ hostId: "mac", onRetry: vi.fn() })!;
 		expect(text(line).props.children).toBe("Reconnecting to Studio…");
-		expect(dot(line).props.style).toContainEqual({ backgroundColor: "#amber" });
+		expect(dot(line).props.style).toContainEqual({ backgroundColor: "#orange" });
 	});
 
 	it("puts the phone being offline first, without Retry, on any page", () => {

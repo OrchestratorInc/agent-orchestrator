@@ -55,7 +55,7 @@ const ANDROID_TEXT_DROP = Platform.OS === "android" ? space.hair : 0;
 /** The card's own inset, as the dock's pill keeps around its field and controls. */
 const CARD_INSET = space.xs;
 // The draft's inset from the card's edges, as the dock field sits in the pill:
-// the same first line, the same line width. Android sets DM Sans high in its
+// the same first line, the same line width. Android sets Geist high in its
 // line, so there it starts lower.
 const TEXT_TOP = CARD_INSET + space.md + ANDROID_TEXT_DROP;
 const TEXT_BOTTOM = CARD_INSET + space.md - ANDROID_TEXT_DROP;

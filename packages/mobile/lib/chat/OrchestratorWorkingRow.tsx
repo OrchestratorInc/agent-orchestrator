@@ -3,7 +3,7 @@ import { WorkingOrchestratorFace } from "../orchestrator/WorkingOrchestratorFace
 import { useScreenActive } from "../screenActivity";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { space, type } from "../tokens";
+import { font, space, type } from "../tokens";
 import { useForeground } from "../useForeground";
 import { useOrchestratorChat } from "./orchestratorChatContext";
 import { ShimmerText } from "./ShimmerText";
@@ -32,5 +32,5 @@ export function OrchestratorWorkingRow({ text, resting = false }: { text: string
 const makeStyles = (_t: Theme) =>
 	StyleSheet.create({
 		row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 40, paddingTop: space.xs },
-		text: { fontFamily: "DMSans_400Regular", fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		text: { fontFamily: font.regular, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 	});

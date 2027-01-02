@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { RADIUS_PX } from "../../shared/theme/foundations.generated";
 import { touchTarget as androidTouchTarget } from "./platformTokens.android";
 import { fontScaleCap, radius, space, touchTarget, type } from "./tokens";
 
@@ -22,13 +23,13 @@ describe("spacing scale", () => {
 
 describe("radius scale", () => {
 	it("ascends", () => {
-		const steps = [radius.sm, radius.md, radius.lg, radius.xl];
+		const steps = [radius.xs, radius.sm, radius.md, radius.lg, radius.xl, radius.xxl];
 		expect(steps).toEqual([...steps].sort((a, b) => a - b));
 		expect(new Set(steps).size).toBe(steps.length);
 	});
 
-	it("keeps the card radius at 12", () => {
-		expect(radius.md).toBe(12);
+	it("takes the card radius from desktop's corners", () => {
+		expect(radius.md).toBe(RADIUS_PX.lg);
 	});
 });
 

@@ -37,7 +37,7 @@ import { useOrchestratorNames } from "./orchestrator/useOrchestratorPresentation
 import { useWorkerOwners } from "./orchestrator/useWorkerOwners";
 import { filterWorkerSessions } from "./worker-search";
 import { archivedSessionHref, rememberArchivedRow } from "./session/sessionRoute";
-import { iconSize, radius, space, touchTarget, type } from "./tokens";
+import { font, iconSize, radius, space, touchTarget, type } from "./tokens";
 import { userFacingError } from "./connectionError";
 
 // The archive rides along as one more section so it scrolls with the board
@@ -476,7 +476,7 @@ function WorkerBoard({
 			];
 		}
 		const liveSections: ListSection[] = [
-			...(pinned.length ? [{ zone: "pinned" as const, label: "Pinned", color: t.amber, data: pinned }] : []),
+			...(pinned.length ? [{ zone: "pinned" as const, label: "Pinned", color: t.textTertiary, data: pinned }] : []),
 			...sections,
 		];
 		if (archiveCount === 0 && archived.length === 0) return liveSections;
@@ -890,10 +890,10 @@ const makeStyles = (t: Theme) =>
 			marginTop: space.sm,
 			paddingHorizontal: space.lg,
 		},
-		archiveLabel: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", flex: 1 },
+		archiveLabel: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", flex: 1 },
 		archiveCount: { color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600", fontFamily: t.fontMono },
 		archiveStatus: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, minHeight: 56, paddingHorizontal: space.lg },
-		archiveStatusText: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		archiveStatusText: { flexShrink: 1, fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		archiveRetry: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.sm, borderRadius: radius.sm, borderCurve: "continuous", overflow: "hidden" },
-		archiveStatusAction: { fontFamily: "DMSans_600SemiBold", color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		archiveStatusAction: { fontFamily: font.semibold, color: t.accent, fontSize: type.footnote.fontSize, fontWeight: "600" },
 	});

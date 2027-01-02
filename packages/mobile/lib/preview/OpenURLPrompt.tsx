@@ -4,7 +4,7 @@ import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { textSelectionColors } from "../textSelection";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { font, type } from "../tokens";
+import { font, radius, type } from "../tokens";
 import { openURLPromptCopy as copy, type OpenURLPromptProps } from "./OpenURLPrompt.types";
 
 export type { OpenURLPromptProps } from "./OpenURLPrompt.types";
@@ -84,11 +84,11 @@ function OpenURLCard({ onSubmit, onDismiss, defaultValue: pageAddress = "" }: Om
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
-	scrim: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "rgba(0, 0, 0, 0.4)" },
-	card: { width: "100%", maxWidth: 320, borderRadius: 14, padding: 16, gap: 10, backgroundColor: t.bgElevated },
+	scrim: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: t.scrim },
+	card: { width: "100%", maxWidth: 320, borderRadius: radius.lg, padding: 16, gap: 10, backgroundColor: t.bgElevated },
 	title: { fontFamily: font.semibold, fontSize: type.headline.fontSize, color: t.textPrimary, textAlign: "center" },
 	message: { fontFamily: font.regular, fontSize: type.footnote.fontSize, color: t.textSecondary, textAlign: "center" },
-	field: { fontFamily: font.regular, fontSize: type.body.fontSize, color: t.textPrimary, backgroundColor: t.bgSubtle, borderColor: t.borderDefault, borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
+	field: { fontFamily: font.regular, fontSize: type.body.fontSize, color: t.textPrimary, backgroundColor: t.bgSubtle, borderColor: t.borderDefault, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: 10, paddingVertical: 8 },
 	actions: { flexDirection: "row", justifyContent: "flex-end", gap: 8, marginTop: 4 },
 	action: { paddingHorizontal: 12, paddingVertical: 8 },
 	actionLabel: { fontFamily: font.regular, fontSize: type.body.fontSize, color: t.textPrimary },

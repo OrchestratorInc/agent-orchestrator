@@ -19,8 +19,8 @@ describe("workerRowIndicator", () => {
 		[{ provisionState: "provisioning", status: "idle", activity: "idle" }, "working"],
 		// Working wins over a PR that needs attention.
 		[{ activity: "active", status: "ci_failed" }, "working"],
-		[{ status: "needs_input", activity: "waiting_input" }, "attention"],
-		[{ status: "idle", activity: "blocked" }, "attention"],
+		[{ status: "needs_input", activity: "waiting_input" }, "input"],
+		[{ status: "idle", activity: "blocked" }, "input"],
 		[{ status: "ci_failed", kanbanColumn: "needs_review" }, "attention"],
 		[{ status: "pr_open", kanbanColumn: "needs_review", displayStatus: "Merge conflicts" }, "attention"],
 		[{ status: "review_pending", kanbanColumn: "needs_review", displayStatus: "Awaiting review" }, "review"],

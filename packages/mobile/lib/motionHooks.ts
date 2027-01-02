@@ -12,12 +12,8 @@ import { useReducedMotion } from "./useReducedMotion";
  * it. Everything here needs `Animated`, so it cannot live there.
  */
 
-/** The standard curve, as an `Easing` function for `Animated.timing`. */
-export const easing = {
-	standard: Easing.bezier(easingCurve.standard[0], easingCurve.standard[1], easingCurve.standard[2], easingCurve.standard[3]),
-	decelerate: Easing.bezier(easingCurve.decelerate[0], easingCurve.decelerate[1], easingCurve.decelerate[2], easingCurve.decelerate[3]),
-	accelerate: Easing.bezier(easingCurve.accelerate[0], easingCurve.accelerate[1], easingCurve.accelerate[2], easingCurve.accelerate[3]),
-};
+/** The app's curve, as an `Easing` function for `Animated.timing`. */
+export const easing = Easing.bezier(...easingCurve);
 
 /** True when the platform asks for motion to be kept to a minimum. */
 export function useReduceMotion(): boolean {
@@ -41,7 +37,7 @@ export function useEnterTransition(offset = 4) {
 		Animated.timing(progress, {
 			toValue: 1,
 			duration: duration.slow,
-			easing: easing.decelerate,
+			easing,
 			useNativeDriver: true,
 		}).start();
 	}, [progress, reduced]);

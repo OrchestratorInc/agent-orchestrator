@@ -71,8 +71,7 @@ const SCOPE_IN_MS = duration.slower;
 const SCOPE_OUT_MS = duration.slow;
 const FRAME_MS = 1000 / 60;
 const FRAME_CAP = FRAME_MS * 1.5;
-const easeIn = Easing.bezierFn(...easingCurve.decelerate);
-const easeOut = Easing.bezierFn(...easingCurve.accelerate);
+const ease = Easing.bezierFn(...easingCurve);
 /** Set by the last scope's row while it fades out: its squares stay put. */
 const LeavingRow = createContext(false);
 /**
@@ -499,8 +498,8 @@ function ScopeRow({ phase, count, dragging, shift, windowWidth, viewWidth, onGon
 		fade.setActive(true);
 	}, [fade, going, leaving, runShown, running]);
 	const look = useAnimatedStyle(() => {
-		const shownIn = easeIn(entered.value);
-		const shownOut = easeOut(left.value);
+		const shownIn = ease(entered.value);
+		const shownOut = ease(left.value);
 		return {
 			opacity: shownIn * (1 - shownOut),
 			transform: [{ scale: (0.97 + 0.03 * shownIn) * (1 - 0.02 * shownOut) }],

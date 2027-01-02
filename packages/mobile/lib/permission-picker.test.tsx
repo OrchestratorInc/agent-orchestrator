@@ -79,7 +79,7 @@ describe("permission picker", () => {
 		expect(tiles.map((tile) => tile.props.accessibilityHint)).toEqual(["Edits files without asking", "Asks only about risky actions", "Never asks before acting"]);
 		const icon = (tile: ReactTestInstance) => tile.findAll((node) => ["Hand", "PencilLine", "ShieldCheck", "ShieldAlert"].includes(hostType(node)))[0];
 		expect(tiles.map((tile) => hostType(icon(tile)))).toEqual(["PencilLine", "ShieldCheck", "ShieldAlert"]);
-		expect(tiles.map((tile) => icon(tile).props.color)).toEqual(["#textSecondary", "#textPrimary", "#amber"]);
+		expect(tiles.map((tile) => icon(tile).props.color)).toEqual(["#textSecondary", "#textPrimary", "#orange"]);
 		// The mode in force sits in a low wash, outlined, not ticked.
 		expect(tiles.map((tile) => (tile.props.style as { backgroundColor?: string }[]).some((style) => style?.backgroundColor === "#accentTint"))).toEqual([false, true, false]);
 		expect(tiles.map((tile) => tile.props.accessibilityState)).toEqual([{ checked: false, disabled: false }, { checked: true, disabled: false }, { checked: false, disabled: false }]);
@@ -137,7 +137,7 @@ describe("permission button", () => {
 		expect(all("ShieldCheck")[0].props.color).toBe("#textSecondary");
 		expect(all("Pressable")[0].props.accessibilityLabel).toBe("Permissions, Auto-approve");
 		act(() => renderer!.update(<PermissionPickerButton slider={slider} choices={modes("bypass-permissions")} disabled={false} testID="perm" />));
-		expect(all("ShieldAlert")[0].props.color).toBe("#amber");
+		expect(all("ShieldAlert")[0].props.color).toBe("#orange");
 	});
 
 	// As the effort gauge: it toggles as the finger lands, once per touch.

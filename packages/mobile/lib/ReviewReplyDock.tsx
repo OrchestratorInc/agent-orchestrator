@@ -13,7 +13,7 @@ import { Spinner } from "./Spinner";
 import { textSelectionColors } from "./textSelection";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
+import { font, fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
 
 /**
  * Answers a review comment on GitHub, docked over the keyboard where the PR
@@ -114,11 +114,11 @@ export function ReviewReplyDock({
 const makeStyles = (t: Theme) => StyleSheet.create({
 	dock: { paddingHorizontal: space.lg, paddingTop: space.sm, gap: space.xs, backgroundColor: t.bgBase, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderDefault },
 	meta: { flexDirection: "row", alignItems: "center", gap: space.xs },
-	label: { flex: 1, fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	label: { flex: 1, fontFamily: font.medium, fontWeight: "500", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	icon: { width: touchTarget, height: touchTarget, marginVertical: -space.sm, marginRight: -space.sm, alignItems: "center", justifyContent: "center" },
-	error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	field: { flexDirection: "row", alignItems: "flex-end", gap: space.sm, paddingLeft: space.md, paddingRight: space.xxs, paddingVertical: space.xxs, borderRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderStrong, backgroundColor: t.bgSurface },
-	input: { flex: 1, maxHeight: 160, paddingVertical: space.xs, fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
-	send: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
+	input: { flex: 1, maxHeight: 160, paddingVertical: space.xs, fontFamily: font.regular, color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
+	send: { width: 36, height: 36, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.accent },
 	disabled: { opacity: 0.4 },
 });

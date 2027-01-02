@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { foundations } from "../../shared/theme/foundations.generated";
 import {
 	attentionMetaFor,
 	darkTheme,
@@ -45,12 +46,12 @@ describe("palette parity", () => {
 	// The accent flips polarity between themes — near-white ink on dark, near-black
 	// on light — so the ink has to flip with it.
 	it("flips the accent ink between themes", () => {
-		expect(darkTheme.onAccent).toBe("#0a0a0a");
-		expect(lightTheme.onAccent).toBe("#ffffff");
+		expect(darkTheme.onAccent).toBe(foundations.dark["primary-foreground"].hex);
+		expect(lightTheme.onAccent).toBe(foundations.light["primary-foreground"].hex);
 	});
 
 	// Every hue in the palette means a state, and the interactive accent carries
-	// emphasis with contrast instead. Blue means an exited worker; purple means
+	// emphasis with contrast instead. Blue means a working agent; purple means
 	// exactly one thing: a pull request that landed.
 	it("keeps state hues distinct from the interactive accent", () => {
 		for (const t of [darkTheme, lightTheme]) {
@@ -136,7 +137,7 @@ describe("theme-aware helpers", () => {
 
 	it("resolves status colours from the passed theme", () => {
 		for (const [, t] of both) {
-			expect(statusVisual(t, "working").color).toBe(t.orange);
+			expect(statusVisual(t, "working").color).toBe(t.blue);
 			expect(statusVisual(t, "stuck").color).toBe(t.red);
 			expect(statusVisual(t, "mergeable").color).toBe(t.green);
 		}
@@ -144,10 +145,27 @@ describe("theme-aware helpers", () => {
 		expect(statusVisual(lightTheme, "working").color).not.toBe(statusVisual(darkTheme, "working").color);
 	});
 
-	it("uses the desktop blue treatment for an exited worker", () => {
-		expect(statusVisual(darkTheme, "exited").color).toBe("#60a5fa");
-		expect(statusVisual(lightTheme, "exited").color).toBe("#2563eb");
-		expect(statusVisual(darkTheme, "exited").color).not.toBe(darkTheme.red);
+	// A colour that means one thing on the desktop and another on the phone
+	// misleads, so dark Orchestrate, where every hue reads as it is, takes
+	// desktop's exact values.
+	it("gives each state desktop's colour", () => {
+		const desktop = {
+			working: "color-status-working",
+			needs_input: "color-status-needs-you",
+			changes_requested: "color-status-needs-you",
+			commented: "color-status-in-review",
+			review_pending: "color-status-in-review",
+			pr_open: "color-status-in-review",
+			draft: "color-status-in-review",
+			mergeable: "color-status-ready",
+			approved: "color-status-ready",
+			merged: "color-status-merged",
+			ci_failed: "color-status-exited",
+			exited: "color-status-exited",
+		} as const;
+		for (const [status, token] of Object.entries(desktop)) {
+			expect(statusVisual(darkTheme, status).color, status).toBe(foundations.dark[token].hex);
+		}
 	});
 
 	it("keeps labels identical across themes", () => {
@@ -193,7 +211,8 @@ describe("theme-aware helpers", () => {
 		for (const [, t] of both) {
 			const meta = attentionMetaFor(t);
 			expect(meta.merge.color).toBe(t.green);
-			expect(meta.working.color).toBe(t.orange);
+			expect(meta.working.color).toBe(t.blue);
+			expect(meta.action.color).toBe(t.orange);
 		}
 	});
 

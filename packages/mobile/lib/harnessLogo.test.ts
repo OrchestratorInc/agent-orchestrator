@@ -156,7 +156,7 @@ describe("logo assets", () => {
 
 	it("would lose a mark drawn on the wrong theme, which is what the pairs prevent", () => {
 		expect(visibleShare(readAsset("cursor-dark").data, hexRgb(lightTheme.bgSurface))).toBeLessThan(0.05);
-		expect(visibleShare(readAsset("goose-light").data, hexRgb(darkTheme.bgElevated))).toBeLessThan(0.05);
+		expect(visibleShare(readAsset("goose-light").data, hexRgb(darkTheme.bgBase))).toBeLessThan(0.05);
 	});
 });
 

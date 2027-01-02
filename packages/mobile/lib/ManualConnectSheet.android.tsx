@@ -5,7 +5,7 @@ import { FormPasswordField, FormTextField, FormTextFieldRow } from "./formFields
 import { FormHost, FormKeyboardScrollView } from "./formKeyboard";
 import type { Theme } from "./theme";
 import { useThemeState, useThemedStyles } from "./ThemeProvider";
-import { space, type } from "./tokens";
+import { font, space, type } from "./tokens";
 import { Button, SHEET_SCROLL_CONTENT } from "./ui";
 import { useManualConnect, type ManualConnectProps } from "./useManualConnect";
 
@@ -115,7 +115,7 @@ const makeStyles = (t: Theme) =>
 		fields: { gap: space.sm },
 		hint: { gap: space.sm, marginTop: space.md },
 		connectHint: { marginTop: space.sm, textAlign: "center" },
-		hintText: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		hintText: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		connect: { marginTop: space.lg },
 		scanInstead: { alignSelf: "center", marginTop: space.xs },
 	});

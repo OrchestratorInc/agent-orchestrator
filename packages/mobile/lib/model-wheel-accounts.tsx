@@ -128,5 +128,5 @@ const makeStyles = (t: Theme) =>
 		words: { flex: 1, gap: space.hair },
 		title: { ...type.callout, color: t.textPrimary },
 		detail: { ...type.footnote, color: t.textSecondary },
-		warn: { color: t.amber },
+		warn: { color: t.orange },
 	});

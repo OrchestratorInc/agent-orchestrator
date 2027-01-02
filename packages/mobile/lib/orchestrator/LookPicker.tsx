@@ -4,7 +4,7 @@ import { BOT_CHARACTERS, BOT_COLORS, botColorHex, botLookToken, type BotCharacte
 import { haptics } from "../haptics";
 import type { Theme } from "../theme";
 import { useThemeState, useThemedStyles } from "../ThemeProvider";
-import { radius, space, type } from "../tokens";
+import { font, radius, space, type } from "../tokens";
 import { CHARACTER_NAMES, COLOR_NAMES } from "./objectives";
 import { ChoiceOrchestratorFace } from "./ChoiceOrchestratorFace";
 
@@ -82,7 +82,7 @@ export function LookPicker({ color, character, onChange, disabled }: {
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		root: { gap: space.sm },
-		label: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		label: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		grid: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
 		cell: { width: "18.4%", aspectRatio: 1, alignItems: "center", justifyContent: "center", borderRadius: radius.md, borderWidth: 2, borderColor: "transparent" },
 		cellOn: { borderColor: t.textPrimary, backgroundColor: t.bgElevated },

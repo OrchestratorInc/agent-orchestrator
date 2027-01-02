@@ -8,7 +8,7 @@ import { haptics } from "../haptics";
 import { InlineHost } from "../native-host";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
-import { radius, space, type } from "../tokens";
+import { font, radius, space, type } from "../tokens";
 import { InlineBanner } from "../InlineBanner";
 import type { OrchestratorBackend } from "./backend";
 
@@ -110,12 +110,12 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, readOnl
 
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
-		section: { fontFamily: "DMSans_600SemiBold", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
+		section: { fontFamily: font.semibold, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, marginTop: space.sm },
 		row: { flexDirection: "row", alignItems: "center", gap: space.md, minHeight: 56, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md, backgroundColor: t.bgSurface },
 		text: { flex: 1, minWidth: 0 },
-		name: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+		name: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 		quiet: { color: t.textTertiary },
-		schedule: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		wrong: { fontFamily: "DMSans_400Regular", color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		schedule: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		wrong: { fontFamily: font.regular, color: t.orange, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		error: { fontFamily: font.regular, color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

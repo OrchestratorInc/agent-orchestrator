@@ -108,7 +108,7 @@ startLaunchConnect();
 warmMainQueueModules();
 
 export default function RootLayout() {
-	// The app's family (DM Sans), loaded before anything else
+	// The app's family (Geist), loaded before anything else
 	// draws: rendering the tree first would paint one frame of SF Pro and then
 	// swap every label under it.
 	//
@@ -116,9 +116,9 @@ export default function RootLayout() {
 	// `loaded`, so waiting on that flag alone left the app on a blank root forever,
 	// with no way out and nothing on screen to say why. A missing family is worth
 	// losing to a system fallback; it is not worth losing the app to.
-	// Android embeds DM Sans and GeistMono natively via the expo-font plugin
+	// Android embeds Geist and Geist Mono natively via the expo-font plugin
 	// (matching their exact filenames), so only Material Symbols load at runtime.
-	// iOS keeps useFonts for the DMSans_* family-name aliases RN Text resolves.
+	// iOS keeps useFonts for the Geist_* family-name aliases RN Text resolves.
 	const [fontsReady, fontError] = useFonts(
 		Platform.OS === "android" ? symbolFonts : { ...appFonts, GeistMono_400Regular, ...symbolFonts },
 	);

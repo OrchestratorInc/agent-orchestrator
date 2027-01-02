@@ -5,7 +5,7 @@ import { rowDividerWidth } from "./divider";
 import { Feather } from "./icons";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { iconSize, space, type } from "./tokens";
+import { font, iconSize, space, type } from "./tokens";
 import { EmptyState } from "./ui";
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -93,8 +93,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	firstCell: { borderLeftWidth: 0 },
 	headerCell: { flexDirection: "row", alignItems: "center", gap: space.xxs },
 	numericHeader: { flexDirection: "row-reverse" },
-	headerText: { flexShrink: 1, fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	headerText: { flexShrink: 1, fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	headerIdle: { color: t.textSecondary },
-	text: { fontFamily: "DMSans_400Regular", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	text: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	numeric: { textAlign: "right", fontVariant: ["tabular-nums"] },
 });

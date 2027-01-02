@@ -8,7 +8,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { backdropOpacity, boundTranslation, clamp, DOUBLE_TAP_ZOOM, MAX_ZOOM, MIN_ZOOM, pageAfterDrag, shouldDismiss, zoomTranslation } from "./imageZoom";
 import { NativeHeaderButton } from "./native-header-button";
 import { useTheme } from "./ThemeProvider";
-import { duration, fontScaleCap, radius, space, spring, touchTarget, type } from "./tokens";
+import { font, duration, fontScaleCap, radius, space, spring, touchTarget, type } from "./tokens";
 import { useReducedMotion } from "./useReducedMotion";
 
 /** A local file, or a daemon URL that needs the connection's Bearer header. */
@@ -281,6 +281,6 @@ const styles = StyleSheet.create({
 	fill: { flex: 1 },
 	page: { position: "absolute", left: 0, top: 0 },
 	heading: { position: "absolute", left: 0, right: 0, minHeight: touchTarget, alignItems: "center", justifyContent: "center" },
-	headingText: { ...type.footnote, fontFamily: "DMSans_500Medium", fontWeight: "500", overflow: "hidden", paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
+	headingText: { ...type.footnote, fontFamily: font.medium, fontWeight: "500", overflow: "hidden", paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
 	close: { position: "absolute", borderRadius: radius.pill, borderCurve: "continuous" },
 });

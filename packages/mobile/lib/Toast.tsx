@@ -51,7 +51,7 @@ export function ToastHost({ toast, bottomOffset }: ToastHostProps) {
 					style={s.hud}
 					testID="toast"
 				>
-					{glyph ? <AppSymbol name={glyph} size={iconSize.sm} color={current.tone === "success" ? t.green : t.amber} /> : null}
+					{glyph ? <AppSymbol name={glyph} size={iconSize.sm} color={current.tone === "success" ? t.green : t.orange} /> : null}
 					<Text maxFontSizeMultiplier={fontScaleCap.body} style={s.text}>{current.text}</Text>
 				</Animated.View>
 			) : null}

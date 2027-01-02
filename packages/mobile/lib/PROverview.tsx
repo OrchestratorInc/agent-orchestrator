@@ -13,7 +13,7 @@ import { ReviewActionButton } from "./review-action-button";
 import { symbols, type AppSymbolName } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { fontScaleCap, gutter, iconSize, radius, space, touchTarget, type } from "./tokens";
+import { font, fontScaleCap, gutter, iconSize, radius, space, touchTarget, type } from "./tokens";
 import { Dot, ListSectionHeader } from "./ui";
 
 /**
@@ -97,7 +97,7 @@ function ChecksBlock({ pr, loaded }: { pr: SessionPRSummary; loaded: boolean }) 
 					<View style={styles.bar}>
 						{view.bar.passed ? <View style={[styles.segment, { flex: view.bar.passed, backgroundColor: t.green }]} /> : null}
 						{view.bar.failed ? <View style={[styles.segment, { flex: view.bar.failed, backgroundColor: t.red }]} /> : null}
-						{view.bar.running ? <View style={[styles.segment, { flex: view.bar.running, backgroundColor: t.amber }]} /> : null}
+						{view.bar.running ? <View style={[styles.segment, { flex: view.bar.running, backgroundColor: t.blue }]} /> : null}
 						{view.bar.other ? <View style={[styles.segment, { flex: view.bar.other, backgroundColor: t.borderDefault }]} /> : null}
 					</View>
 				</View>
@@ -111,11 +111,11 @@ function ChecksBlock({ pr, loaded }: { pr: SessionPRSummary; loaded: boolean }) 
 	);
 }
 
-const checkGlyph: Record<PRCheck["status"], { name: AppSymbolName; tone: "red" | "muted" | "amber" | "green" }> = {
+const checkGlyph: Record<PRCheck["status"], { name: AppSymbolName; tone: "red" | "muted" | "blue" | "green" }> = {
 	failed: { name: "error", tone: "red" },
 	cancelled: { name: "close", tone: "muted" },
-	in_progress: { name: "timer", tone: "amber" },
-	queued: { name: "timer", tone: "amber" },
+	in_progress: { name: "timer", tone: "blue" },
+	queued: { name: "timer", tone: "blue" },
 	unknown: { name: "info", tone: "muted" },
 	passed: { name: "checkCircle", tone: "green" },
 	skipped: { name: "close", tone: "muted" },
@@ -126,7 +126,7 @@ function CheckRow({ check }: { check: PRCheck }) {
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("row");
 	const glyph = checkGlyph[check.status];
-	const color = glyph.tone === "red" ? t.red : glyph.tone === "amber" ? t.amber : glyph.tone === "green" ? t.green : t.textTertiary;
+	const color = glyph.tone === "red" ? t.red : glyph.tone === "blue" ? t.blue : glyph.tone === "green" ? t.green : t.textTertiary;
 	const status = check.status === "cancelled" ? "cancelled" : check.status === "failed" ? "failed" : check.status.replace("_", " ");
 	const url = check.url;
 	return (
@@ -213,7 +213,7 @@ function toneColor(t: Theme, tone: MergeTone): string {
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	row: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingHorizontal: gutter, paddingVertical: space.sm, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle, backgroundColor: t.bgBase },
-	mergeLabel: { ...type.callout, flex: 1, fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+	mergeLabel: { ...type.callout, flex: 1, fontFamily: font.semibold, fontWeight: "600" },
 	checksHead: { paddingHorizontal: gutter, paddingVertical: space.md, gap: space.sm, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle },
 	checksTitleLine: { flexDirection: "row", alignItems: "center", gap: space.sm },
 	bar: { flexDirection: "row", height: 6, gap: 2, borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgSubtle },
@@ -228,5 +228,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	retryText: { ...type.footnote, flex: 1, color: t.textTertiary },
 	description: { paddingHorizontal: gutter, paddingTop: space.sm, paddingBottom: space.md },
 	link: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.xxs, paddingHorizontal: gutter },
-	linkLabel: { ...type.callout, fontFamily: "DMSans_500Medium", fontWeight: "500" },
+	linkLabel: { ...type.callout, fontFamily: font.medium, fontWeight: "500" },
 });

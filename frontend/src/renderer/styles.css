@@ -26,7 +26,7 @@
 @custom-media --layout-narrow (width <= 680px); /* --breakpoint-layout-narrow */
 
 /*
- * Design system — see DESIGN_TOKENS.md. Flat neutral graphite ramp, hairline
+ * Design system — see packages/shared/theme/README.md. Flat neutral graphite ramp, hairline
  * borders, and system font. Dark is primary (:root); light is the supported override
  * (:root[data-theme="light"]). apply-initial-theme runs before CSS load; the
  * Zustand theme toggle updates data-theme on <html>.
@@ -355,11 +355,6 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--color-sheet-header-line: oklch(87% 0 0);
 	--color-sheet-header-foreground: oklch(55.6% 0 0);
 	--color-sheet-foreground: oklch(20.5% 0 0);
-
-	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-	/* Drawer settle for the sidebar and shell panel. */
-	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
 	--animate-status-pulse: status-pulse 1.8s ease-in-out infinite;
 	--animate-overlay-in: overlay-in var(--duration-quick) var(--ease-out);
@@ -9725,7 +9720,6 @@ html[data-new-desktop-ui][data-theme="light"] .browser-popout-overlay--tab-pills
  * up, and main moves the native window buttons 2px right to match
  * (MAC_INTERFACE_V2_EDGE_EXTRA in shared/window-chrome.ts). */
 html[data-new-desktop-ui][data-ao-platform="darwin"] {
-	--size-center-panel-inset-mac: 8px;
 	--size-titlebar-cluster-left: calc(86px / var(--ao-window-zoom, 1));
 	/* The original band: the bar plus the 6px inset and its 1px border twice. */
 	--size-traffic-light-clearance: calc(var(--size-toolbar) + 14px);
@@ -9941,10 +9935,6 @@ html[data-new-desktop-ui] .button-classic:is(:disabled, [aria-disabled="true"]):
 /* The composer: an 18px corner (20px with the flag off) and 10px of padding
  * (12px). Its controls take its radius less that padding (18 - 10 = 8px), so
  * their corners run concentric with its own. */
-html[data-new-desktop-ui] {
-	--radius-chat-composer: 18px;
-}
-
 html[data-new-desktop-ui] .cursor-chat-composer {
 	--composer-inset: 10px;
 	padding: var(--composer-inset);
@@ -10149,14 +10139,6 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stac
 html[data-new-desktop-ui]:not([data-theme="light"]) .chat-composer-floating-stack > :not(.chat-composer-top-row:empty, .chat-composer-limit-row) ~ [data-composer-float-card] :is(.queue-dock, .elicitation-dock, [data-testid="unsent-message-strip"]) {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
-}
-
-/* Controls share the centre panel's corner radius: buttons, inputs, select
- * triggers, top-bar tab pills and split buttons, and the composer's pickers
- * and icon buttons (add, dictate, send; circles otherwise). */
-html[data-new-desktop-ui] {
-	--radius-control: var(--radius-center-panel);
-	--radius-topbar-control: var(--radius-center-panel);
 }
 
 html[data-new-desktop-ui] :is(.center-panel-shell--tab-pills, .browser-popout-overlay--tab-pills) [data-terminal-tab-frame]::before {
@@ -10433,8 +10415,6 @@ html[data-new-desktop-ui] {
 }
 
 html[data-new-desktop-ui] {
-	--radius-overlay-row: var(--radius-control);
-	--radius-overlay: calc(var(--radius-overlay-row) + 5px);
 	--radius-command-palette: calc(var(--radius-overlay-row) + 1px + var(--size-command-item-inset));
 }
 
@@ -10848,10 +10828,6 @@ html[data-new-desktop-ui] .cursor-chat-composer [data-context-meter] > svg {
  * (ui/command.tsx), not a dialog. */
 html[data-new-desktop-ui] {
 	--dialog-inset: 12px;
-	--radius-dialog: 14px;
-	/* One step under --radius-control, for a control set close inside a
-	 * container whose own corner is near the control's. */
-	--radius-control-nested: var(--radius-md);
 }
 
 /* Per theme, so each outranks that theme's own token block. */

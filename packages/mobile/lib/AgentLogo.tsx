@@ -4,6 +4,7 @@ import { harnessInitial } from "./harnessLogo";
 import { logoFor } from "./harnessLogoAssets";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
+import { font } from "./tokens";
 
 /**
  * A harness's brand mark, drawn bare in its own colours, as the desktop draws it.
@@ -31,7 +32,7 @@ export function AgentLogo({ harness, size = 24 }: { harness?: string | null; siz
 				/>
 			) : (
 				<View style={[styles.fallback, { width: size, height: size, borderRadius: Math.round(size * 0.28), borderCurve: "continuous"}]}>
-					<Text style={[styles.initial, { fontFamily: "DMSans_400Regular", fontSize: Math.round(size * 0.5), color: t.textSecondary }]}>
+					<Text style={[styles.initial, { fontFamily: font.regular, fontSize: Math.round(size * 0.5), color: t.textSecondary }]}>
 						{harnessInitial(harness)}
 					</Text>
 				</View>
@@ -50,5 +51,5 @@ const makeStyles = (t: Theme) =>
 			borderWidth: StyleSheet.hairlineWidth,
 			borderColor: t.borderDefault,
 		},
-		initial: { fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+		initial: { fontFamily: font.semibold, fontWeight: "600" },
 	});

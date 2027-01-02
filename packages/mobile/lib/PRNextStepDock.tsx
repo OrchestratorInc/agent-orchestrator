@@ -13,7 +13,7 @@ import { SwipeToMerge } from "./SwipeToMerge";
 import { symbols, type AppSymbolName } from "./symbols";
 import type { Theme } from "./theme";
 import { useTheme, useThemeState, useThemedStyles } from "./ThemeProvider";
-import { fontScaleCap, gutter, iconSize, radius, space, touchTarget, type } from "./tokens";
+import { font, fontScaleCap, gutter, iconSize, radius, space, touchTarget, type } from "./tokens";
 import { Button } from "./ui";
 
 const METHODS: readonly PRMergeMethod[] = ["squash", "merge", "rebase"];
@@ -172,12 +172,12 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	dock: { paddingHorizontal: gutter, paddingTop: space.md, gap: space.sm, backgroundColor: t.bgBase, borderTopWidth: rowDividerWidth },
 	methodSlot: { flexDirection: "row" },
 	method: { flexDirection: "row", alignItems: "center", gap: space.xxs, minHeight: touchTarget - space.md, paddingHorizontal: space.xs },
-	methodLabel: { ...type.footnote, fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textSecondary },
+	methodLabel: { ...type.footnote, fontFamily: font.medium, fontWeight: "500", color: t.textSecondary },
 	status: { minHeight: TRACK_HEIGHT, flexDirection: "row", alignItems: "center", gap: space.sm, paddingLeft: space.xxs, paddingRight: space.sm, borderRadius: radius.pill, borderCurve: "continuous", backgroundColor: t.bgSubtle },
 	statusMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.xxs },
 	statusGlyph: { width: TRACK_HEIGHT - space.xxs * 2, height: TRACK_HEIGHT - space.xxs * 2, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" },
 	statusText: { flex: 1, minWidth: 0, gap: space.hair },
-	statusLabel: { ...type.subheadline, fontFamily: "DMSans_600SemiBold", fontWeight: "600" },
+	statusLabel: { ...type.subheadline, fontFamily: font.semibold, fontWeight: "600" },
 	statusReason: { ...type.footnote, color: t.textTertiary },
 	error: { ...type.footnote },
 });

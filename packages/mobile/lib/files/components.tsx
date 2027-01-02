@@ -37,7 +37,7 @@ function statusColor(status: WorkspaceFileStatus, t: Theme): string {
 	switch (status) {
 		case "added": return t.green;
 		case "deleted": return t.red;
-		case "renamed": return t.blue;
+		case "renamed": return t.highlight;
 		case "modified": return t.amber;
 		default: return t.textTertiary;
 	}
@@ -439,7 +439,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	inlineWrap: { paddingRight: space.md, paddingTop: space.xs, paddingBottom: space.sm, backgroundColor: t.bgBase },
 	inlineCard: { backgroundColor: t.bgElevated, borderRadius: radius.md, borderCurve: "continuous", borderWidth: rowDividerWidth, borderColor: t.borderDefault, paddingHorizontal: space.md, paddingTop: space.sm, paddingBottom: space.md, gap: space.xs },
 	inlineHead: { flexDirection: "row", alignItems: "center", gap: space.xs },
-	inlineAvatar: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSubtle },
+	inlineAvatar: { width: 20, height: 20, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: t.bgSubtle },
 	inlineAuthor: { fontFamily: font.semibold, fontSize: type.footnote.fontSize, color: t.textPrimary },
 	inlineMeta: { flex: 1, fontFamily: font.regular, fontSize: type.footnote.fontSize, color: t.textTertiary },
 	inlineState: { ...type.footnote, fontFamily: font.medium, color: t.textTertiary },

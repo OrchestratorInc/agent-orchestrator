@@ -6,7 +6,7 @@ import { haptics } from "./haptics";
 import { freshnessAccessibilityLabel, freshnessTone } from "./machineFreshness";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { gutter, press, radius, space, touchTarget, type } from "./tokens";
+import { font, gutter, press, radius, space, touchTarget, type } from "./tokens";
 import { ALL_WORKER_ENVIRONMENTS, workerEnvironmentOptions } from "./worker-controls";
 import type { WorkerEnvironmentFilterProps } from "./worker-environment-filter.types";
 
@@ -132,6 +132,6 @@ const makeStyles = (t: Theme) =>
 		selected: { backgroundColor: t.accentTint },
 		pressed: { opacity: press.opacity },
 		check: { marginLeft: -space.xxs },
-		label: { ...type.subheadline, fontFamily: "DMSans_500Medium", fontWeight: "500", color: t.textSecondary, maxWidth: 160 },
+		label: { ...type.subheadline, fontFamily: font.medium, fontWeight: "500", color: t.textSecondary, maxWidth: 160 },
 		selectedLabel: { color: t.accent },
 	});

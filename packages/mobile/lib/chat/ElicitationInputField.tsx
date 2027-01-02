@@ -3,7 +3,7 @@ import { useContext, useRef } from "react";
 import { StyleSheet, Text, View, type ViewInstance } from "react-native";
 import type { Theme } from "../theme";
 import { useThemedStyles, useThemeState } from "../ThemeProvider";
-import { space, touchTarget, type } from "../tokens";
+import { font, space, touchTarget, type } from "../tokens";
 import { ElicitationChoiceList, ElicitationTextField, switchModifiers } from "./elicitation-native-controls";
 import { humanizeInputName, inputOptions, toggleInputValue } from "./elicitationModel";
 import { RevealFocusedField } from "./fieldReveal";
@@ -67,10 +67,10 @@ export function ElicitationInputField({ name, property, required, value, onChang
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		field: { gap: space.xs },
-		inputEyebrow: { fontFamily: "DMSans_600SemiBold", color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		inputQuestion: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "500" },
-		inputLabel: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
-		inputHint: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		inputEyebrow: { fontFamily: font.semibold, color: t.textTertiary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		inputQuestion: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "500" },
+		inputLabel: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.footnote.fontSize, fontWeight: "600" },
+		inputHint: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		switchRow: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
 		switchLabel: { flex: 1 },
 	});

@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { space, type } from "../tokens";
+import { font, space, type } from "../tokens";
 import type { BotReply } from "./botMentions";
 import { ChatMarkdown, useOpenChatLink } from "./ChatMarkdown";
 import { useOrchestratorChat } from "./orchestratorChatContext";
@@ -47,8 +47,8 @@ export function BotReplyRow({ reply, createdAt }: { reply: BotReply; createdAt: 
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
-	working: { fontFamily: "DMSans_400Regular", fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
+	working: { fontFamily: font.regular, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight },
 	failed: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: space.sm, paddingVertical: space.md },
 	failedText: { flexShrink: 1, fontFamily: type.footnote.fontFamily, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	action: { fontFamily: "DMSans_600SemiBold", fontWeight: "600", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	action: { fontFamily: font.semibold, fontWeight: "600", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });

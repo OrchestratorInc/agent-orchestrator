@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { Feather } from "../icons";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, space, type } from "../tokens";
+import { font, iconSize, space, type } from "../tokens";
 import { isAutomationSteer } from "./timelineModel";
 import type { ActivityDetail } from "./types";
 
@@ -29,5 +29,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	note: { flexDirection: "row", alignItems: "center", gap: space.xxs, marginTop: space.xxs },
 	start: { alignSelf: "flex-start" },
 	end: { alignSelf: "flex-end" },
-	text: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize },
+	text: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.footnote.fontSize },
 });

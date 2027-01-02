@@ -9,7 +9,7 @@ import { ImageViewer } from "../ImageViewer";
 import { usePressFeedback } from "../pressFeedback";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, iconSize, onImage, radius, space, touchTarget, type } from "../tokens";
+import { font, fontScaleCap, iconSize, onImage, radius, space, touchTarget, type } from "../tokens";
 
 /** One attachment waiting to be sent: a picture when there is one to show, else its name. */
 export type ComposerTrayItem = { key: string; name: string; previewUri?: string; pending?: boolean };
@@ -107,7 +107,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// As tall as a photo; wider when the name needs it, so short names keep a square.
 	fileTile: { minHeight: TRAY_TILE_SIZE, minWidth: TRAY_TILE_SIZE, maxWidth: FILE_TILE_MAX_WIDTH, justifyContent: "space-between", padding: space.sm, paddingRight: REMOVE_INSET + REMOVE_DISC_SIZE, borderRadius: TILE_RADIUS, borderCurve: "continuous", backgroundColor: t.accentTint },
 	fileProgress: { width: iconSize.lg, height: iconSize.lg },
-	fileName: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
+	fileName: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500" },
 	// Over a photo of any colour, so a fixed dark disc and a white mark rather
 	// than theme colours.
 	progress: { position: "absolute", bottom: space.xs, left: space.xs, backgroundColor: onImage.disc, borderRadius: radius.pill },

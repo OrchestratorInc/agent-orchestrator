@@ -7,7 +7,7 @@ import { Feather, type FeatherIconName } from "./icons";
 import { CROSSFADE_MS } from "./motion";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { font, space, type } from "./tokens";
+import { font, radius, space, type } from "./tokens";
 import { useReducedMotion } from "./useReducedMotion";
 
 export type LongPressMenuAction<Id extends string = string> = {
@@ -140,8 +140,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	scrim: { backgroundColor: t.scrim },
 	preview: { position: "absolute", alignItems: "flex-end", elevation: 12, shadowColor: "#000", shadowOpacity: 0.25, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
 	// A full-width row has no surface of its own; give the lifted copy one.
-	lifted: { alignSelf: "stretch", backgroundColor: t.bgElevated, borderRadius: 16, borderCurve: "continuous", overflow: "hidden" },
-	menu: { position: "absolute", width: MENU_WIDTH, borderRadius: 16, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, elevation: 16, shadowColor: "#000", shadowOpacity: 0.3, shadowRadius: 20, shadowOffset: { width: 0, height: 8 } },
+	lifted: { alignSelf: "stretch", backgroundColor: t.bgElevated, borderRadius: radius.lg, borderCurve: "continuous", overflow: "hidden" },
+	menu: { position: "absolute", width: MENU_WIDTH, borderRadius: radius.lg, borderCurve: "continuous", overflow: "hidden", backgroundColor: t.bgElevated, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, elevation: 16, shadowColor: "#000", shadowOpacity: 0.3, shadowRadius: 20, shadowOffset: { width: 0, height: 8 } },
 	row: { height: ROW_HEIGHT, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: space.lg },
 	divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.borderSubtle },
 	title: { fontFamily: font.regular, color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight },
