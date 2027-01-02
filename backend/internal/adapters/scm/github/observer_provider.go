@@ -22,9 +22,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/githubci"
 )
 
 const scmBatchCheckContextLimit = 100
+
+var errInconsistentCheckHead = errors.New("github scm: inconsistent commit across check pages")
 
 const (
 	// githubReviewThreadPageSize fetches the latest review window cheaply for
@@ -393,21 +396,27 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 	for i, ref := range refs {
 		repoData, _ := data[aliases[i]].(map[string]any)
 		pr, _ := repoData["pullRequest"].(map[string]any)
+		var readErr error
 		if pr == nil {
+			readErr = errors.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number)
+		} else if checkHeadMismatch(pr) {
+			readErr = errInconsistentCheckHead
+		} else if scmContextsPaginated(pr) {
+			readErr = p.fetchRemainingCheckContexts(ctx, ref, pr)
+		}
+		if readErr != nil {
+			if pr != nil && !errors.Is(readErr, errInconsistentCheckHead) {
+				return nil, readErr
+			}
 			out[i] = ports.SCMObservation{
 				Fetched:  false,
 				Provider: ref.Repo.Provider,
 				Host:     ref.Repo.Host,
 				Repo:     repoFullName(ref.Repo),
 				PR:       ports.SCMPRObservation{Number: ref.Number, URL: ref.URL},
-				Error:    errors.Errorf("%w: pull request %s#%d not in batch response", ErrNotFound, repoFullName(ref.Repo), ref.Number),
+				Error:    readErr,
 			}
 			continue
-		}
-		if scmContextsPaginated(pr) {
-			if err := p.fetchRemainingCheckContexts(ctx, ref, pr); err != nil {
-				return nil, err
-			}
 		}
 		p.markCancelledGateFailures(ctx, ref.Repo.Owner, ref.Repo.Name, pr)
 		out[i] = scmObservationFromGraphQL(ref, pr)
@@ -592,9 +601,9 @@ func restListPullToSCM(pull restListPull) ports.SCMPRObservation {
 func buildSCMBatchQuery(refs []ports.SCMPRRef) (string, []string) {
 	return buildPRQuery(refs, func(ref ports.SCMPRRef) string {
 		if ref.DetailsUpdatedAt.IsZero() {
-			return scmPRFields() + scmPRDetailsFields()
+			return scmPRFields(ref.Number) + scmPRDetailsFields()
 		}
-		return scmPRFields()
+		return scmPRFields(ref.Number)
 	})
 }
 
@@ -618,7 +627,7 @@ func buildPRQuery(refs []ports.SCMPRRef, fields func(ports.SCMPRRef) string) (st
 }
 
 // scmPRFields are the state, CI and merge fields every poll reads.
-func scmPRFields() string {
+func scmPRFields(number int) string {
 	return strings.ReplaceAll(`
 number id url state isDraft merged closed title additions deletions changedFiles
 mergeable mergeStateStatus reviewDecision headRefName headRefOid baseRefName baseRefOid
@@ -628,7 +637,7 @@ author{ login avatarUrl }
 mergeCommit{ oid }
 commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:CONTEXT_LIMIT){ nodes{
   __typename
-  ... on CheckRun { `+checkRunFields+` }
+  ... on CheckRun { `+fieldsForPR(checkRunFields, number)+` }
   ... on StatusContext { context state targetUrl createdAt }
 } pageInfo{ hasNextPage endCursor } } } } } }
 `, "CONTEXT_LIMIT", strconv.Itoa(scmBatchCheckContextLimit))
@@ -678,6 +687,9 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 		if pagePR == nil {
 			return errors.Errorf("%w: pull request not found in check context response", ErrNotFound)
 		}
+		if head := latestCommitOID(pr); head == "" || latestCommitOID(pagePR) != head {
+			return errors.Errorf("%w for %s#%d", errInconsistentCheckHead, repoFullName(ref.Repo), ref.Number)
+		}
 		pageContexts := statusContexts(pagePR)
 		if pageContexts == nil {
 			return errors.Errorf("github scm: check context fallback for %s#%d returned no contexts", repoFullName(ref.Repo), ref.Number)
@@ -697,9 +709,9 @@ func (p *Provider) fetchRemainingCheckContexts(ctx context.Context, ref ports.SC
 func buildCheckContextsQuery(ref ports.SCMPRRef, cursor string) string {
 	return fmt.Sprintf(`query{
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){
-  commits(last:1){ nodes{ commit{ statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
+  commits(last:1){ nodes{ commit{ oid statusCheckRollup{ contexts(first:%d, after:%s){ nodes{
     __typename
-    ... on CheckRun { `+checkRunFields+` }
+    ... on CheckRun { `+fieldsForPR(checkRunFields, ref.Number)+` }
     ... on StatusContext { context state targetUrl createdAt }
   } pageInfo{ hasNextPage endCursor } } } } } }
 } }
@@ -755,7 +767,7 @@ func emptyCommitChecks(pr map[string]any) bool {
 }
 
 func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMObservation {
-	checks := scmChecksFromGraphQL(pr)
+	checks, superseded := scmChecksFromGraphQL(pr)
 	ci := string(scmCISummary(pr))
 	failed := failedSCMChecks(checks, ci == string(domain.CIFailing))
 	prURL := firstNonEmpty(str(pr["url"]), ref.URL)
@@ -813,13 +825,14 @@ func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMO
 			ClosedAtProvider:         parseGitHubTime(str(pr["closedAt"])),
 		},
 		CI: ports.SCMCIObservation{
-			Summary:           ci,
-			Finished:          string(ciSummaryFromRollup(statusRollup(pr), true)),
-			NoChecks:          emptyCommitChecks(pr),
-			HeadSHA:           firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)),
-			Checks:            checks,
-			FailedChecks:      failed,
-			FailedFingerprint: githubFailedFingerprint(firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)), failed),
+			Summary:                   ci,
+			Finished:                  string(ciSummaryFromRollup(statusRollup(pr), true)),
+			NoChecks:                  emptyCommitChecks(pr),
+			HeadSHA:                   firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)),
+			Checks:                    checks,
+			SupersededCancellationIDs: superseded,
+			FailedChecks:              failed,
+			FailedFingerprint:         githubFailedFingerprint(firstNonEmpty(str(pr["headRefOid"]), latestCommitOID(pr)), failed),
 		},
 		Review: ports.SCMReviewObservation{Decision: review},
 	}
@@ -849,12 +862,26 @@ func scmContextsPaginated(pr map[string]any) bool {
 	return pageInfoHasMore(statusContexts(pr))
 }
 
-func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
-	roll := statusRollup(pr)
-	contexts, _ := roll["contexts"].(map[string]any)
-	rawNodes := latestCheckRuns(nodes(contexts["nodes"]))
-	out := make([]ports.SCMCheckObservation, 0, len(rawNodes))
-	for _, n := range rawNodes {
+func scmChecksFromGraphQL(pr map[string]any) ([]ports.SCMCheckObservation, []string) {
+	contexts := statusContexts(pr)
+	raw := nodes(contexts["nodes"])
+	checks := ciChecks(raw)
+	current := githubci.Current(checks)
+	page, _ := contexts["pageInfo"].(map[string]any)
+	head := latestCommitOID(pr)
+	complete := page["hasNextPage"] == false && head != "" && head == str(pr["headRefOid"])
+	var superseded []string
+	out := make([]ports.SCMCheckObservation, 0, len(current))
+	for i, n := range raw {
+		if len(current) == 0 || current[0] != i {
+			if complete && checks[i].State == domain.PRCheckCancelled && n["isRequired"] == false && str(checkWorkflowRun(n)["event"]) == "pull_request" {
+				if id := int64(num(n["databaseId"])); id > 0 {
+					superseded = append(superseded, strconv.FormatInt(id, 10))
+				}
+			}
+			continue
+		}
+		current = current[1:]
 		typ := str(n["__typename"])
 		var ch ports.SCMCheckObservation
 		switch typ {
@@ -881,7 +908,8 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 		}
 		out = append(out, ch)
 	}
-	return out
+	slices.Sort(superseded)
+	return out, superseded
 }
 
 func failedSCMChecks(checks []ports.SCMCheckObservation, ciFailing bool) []ports.SCMCheckObservation {
@@ -1344,6 +1372,11 @@ func authorAvatarURL(v any) string {
 func mergeCommitOID(pr map[string]any) string {
 	mc, _ := pr["mergeCommit"].(map[string]any)
 	return str(mc["oid"])
+}
+
+func checkHeadMismatch(pr map[string]any) bool {
+	head, commit := str(pr["headRefOid"]), latestCommitOID(pr)
+	return head != "" && commit != "" && head != commit
 }
 
 func latestCommitOID(pr map[string]any) string {

@@ -28,6 +28,7 @@ func TestSCMBatchQueryRequestsPullRequestDetails(t *testing.T) {
 		// Aliased so it does not collide with the check-rollup commits(last:1).
 		"commitList: commits(last:50)",
 		"commits(last:1)",
+		"isRequired(pullRequestNumber:42)",
 	} {
 		if !strings.Contains(query, want) {
 			t.Errorf("batch query is missing %q:\n%s", want, query)
@@ -215,7 +216,7 @@ var detailsTestRepo = ports.SCMRepo{Provider: "github", Host: "github.com", Owne
 func TestSCMBatchQueryLeavesOutDetailsTheCallerAlreadyHas(t *testing.T) {
 	stored := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC)
 	query, _ := buildSCMBatchQuery([]ports.SCMPRRef{{Repo: detailsTestRepo, Number: 42, DetailsUpdatedAt: stored}})
-	want := "query{\npr0: repository(owner:\"octocat\",name:\"hello\"){ pullRequest(number:42){ " + scmPRFields() + " } }\n}"
+	want := "query{\npr0: repository(owner:\"octocat\",name:\"hello\"){ pullRequest(number:42){ " + scmPRFields(42) + " } }\n}"
 	if query != want {
 		t.Fatalf("query = %s\nwant %s", query, want)
 	}

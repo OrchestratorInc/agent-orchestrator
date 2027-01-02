@@ -2719,6 +2719,7 @@ func domainFromObservation(sessionID domain.SessionID, sessionRecord domain.Sess
 		ReviewObservedAt:         reviewObservedAt,
 		ReviewPartial:            reviewPartial,
 	}
+	pr.SupersededCancellationIDs = obs.CI.SupersededCancellationsForHead(pr.HeadSHA)
 	if obs.PR.Details != nil {
 		details := *obs.PR.Details
 		details.ObservedAt = obs.ObservedAt
@@ -2916,7 +2917,11 @@ func metadataSemanticHash(obs ports.SCMObservation) string {
 }
 
 func ciSemanticHash(ci ports.SCMCIObservation) string {
-	h := stableHash(map[string]any{"summary": ci.Summary, "head": ci.HeadSHA, "checks": ci.Checks, "failed": ci.FailedChecks, "tail": ci.FailureLogTail})
+	facts := map[string]any{"summary": ci.Summary, "head": ci.HeadSHA, "checks": ci.Checks, "failed": ci.FailedChecks, "tail": ci.FailureLogTail}
+	if len(ci.SupersededCancellationIDs) > 0 {
+		facts["supersededCancellations"] = ci.SupersededCancellationIDs
+	}
+	h := stableHash(facts)
 	if ci.FailedFingerprint != "" {
 		return ci.FailedFingerprint + ":" + h
 	}

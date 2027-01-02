@@ -69,7 +69,7 @@ func (p *Provider) readRemainingWatchedContexts(ctx context.Context, ref domain.
 		}
 		*pages--
 		query := fmt.Sprintf("query{ rateLimit{ cost limit remaining resetAt }\nrepo: repository(owner:%s,name:%s){ pullRequest(number:%d){ commits(last:1){ nodes{ commit{ oid statusCheckRollup{ contexts(first:100,after:%s){ %s } } } } } } }\n}",
-			graphQLString(ref.Owner), graphQLString(ref.Name), ref.Number, graphQLString(cursor), watchedContextFields)
+			graphQLString(ref.Owner), graphQLString(ref.Name), ref.Number, graphQLString(cursor), fieldsForPR(watchedContextFields, ref.Number))
 		data, err := p.client.doGraphQL(ctx, query, nil)
 		if err != nil {
 			return false, errors.Errorf("github scm: read checks of %s: %w", ref, err)
@@ -131,8 +131,12 @@ func (p *Provider) watchedQuery(ctx context.Context, refs []domain.PRWatchRef, f
 	var b strings.Builder
 	b.WriteString("query{ rateLimit{ cost limit remaining resetAt }\n")
 	for i, ref := range refs {
+		selection := fields
+		if fields == watchedPRFields {
+			selection = fieldsForPR(fields, ref.Number)
+		}
 		_, _ = fmt.Fprintf(&b, "%s: repository(owner:%s,name:%s){ pullRequest(number:%d){ %s } }\n",
-			watchedAlias(i), graphQLString(ref.Owner), graphQLString(ref.Name), ref.Number, fields)
+			watchedAlias(i), graphQLString(ref.Owner), graphQLString(ref.Name), ref.Number, selection)
 	}
 	b.WriteString("}")
 	data, err = p.client.doGraphQL(ctx, b.String(), nil)
@@ -185,6 +189,9 @@ func watchedPR(pr map[string]any) ports.WatchedPR {
 		out.Needs.Merge = prwatch.MergeBehind
 	case str(pr["mergeable"]) == "MERGEABLE" && (str(pr["mergeStateStatus"]) == "CLEAN" || str(pr["mergeStateStatus"]) == "HAS_HOOKS"):
 		out.Needs.Merge = prwatch.MergeMergeable
+	}
+	if checkHeadMismatch(pr) {
+		return out
 	}
 	roll := statusRollup(pr)
 	if roll == nil {

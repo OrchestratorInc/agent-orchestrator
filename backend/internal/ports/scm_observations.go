@@ -258,6 +258,9 @@ type SCMCIObservation struct {
 	FailedFingerprint string
 	// Checks contains all normalized visible check/status contexts.
 	Checks []SCMCheckObservation
+
+	SupersededCancellationIDs []string
+
 	// FailedChecks contains only failing/cancelled checks that may need agent action.
 	FailedChecks []SCMCheckObservation
 	// FailureLogTail is the combined tail of newly fetched failed-check logs.
@@ -268,6 +271,14 @@ type SCMCIObservation struct {
 	// complete CI state — the observer must not overwrite durable checks as
 	// Fetched=true complete (review Item 13). Mirrors SCMReviewObservation.Partial.
 	Partial bool
+}
+
+// SupersededCancellationsForHead returns job IDs safe to remove after a complete read of this head.
+func (ci *SCMCIObservation) SupersededCancellationsForHead(head string) *[]string {
+	if ci.Partial || head == "" || ci.HeadSHA != head || len(ci.SupersededCancellationIDs) == 0 {
+		return nil
+	}
+	return &ci.SupersededCancellationIDs
 }
 
 // ApplyStoredLogTails fills the failed checks' log tails from stored checks of

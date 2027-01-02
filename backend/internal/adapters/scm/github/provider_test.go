@@ -1315,7 +1315,7 @@ func TestSCMChecksFromGraphQL_StatusContextUsesState(t *testing.T) {
 			}}},
 		}},
 	}
-	checks := scmChecksFromGraphQL(pr)
+	checks, _ := scmChecksFromGraphQL(pr)
 	if len(checks) != 2 {
 		t.Fatalf("checks = %d, want 2: %+v", len(checks), checks)
 	}
@@ -1421,7 +1421,7 @@ func TestSCMObservationFlagsHeadsThatCannotBeStackParents(t *testing.T) {
 			}
 		})
 	}
-	if !strings.Contains(scmPRFields(), "isCrossRepository headRepository{ defaultBranchRef{ name } }") {
+	if !strings.Contains(scmPRFields(42), "isCrossRepository headRepository{ defaultBranchRef{ name } }") {
 		t.Fatal("PR query does not read the head repository facts")
 	}
 }
@@ -1672,6 +1672,15 @@ func TestCISummaryPreservesDifferentEventsOnSameHead(t *testing.T) {
 // cancelled, and GitHub's rollup state stays FAILURE although every check's
 // newest run passed.
 func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
+	matrix := func(required any, result string) []any {
+		template := actionsCheckRunAt("Go", "matrix", "CANCELLED", 301, 10, 1)
+		template["isRequired"] = required
+		return []any{
+			actionsCheckRunAt("Go", "matrix (linux)", "SUCCESS", 302, 11, 1),
+			template,
+			actionsCheckRunAt("Go", "matrix (macos)", result, 303, 11, 1),
+		}
+	}
 	superseded := []any{
 		actionsCheckRunAt("Go", "lint", "CANCELLED", 1, 1, 1),
 		actionsCheckRunAt("Go", "build-test", "FAILURE", 2, 1, 1),
@@ -1688,6 +1697,23 @@ func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 		wantFailed    []string
 		wantFailedIDs []string
 	}{
+		{
+			name: "same-name sibling still running in the replacement run",
+			nodes: func() []any {
+				queued := actionsCheckRunAt("Go", "test", "", 303, 11, 1)
+				queued["status"] = "QUEUED"
+				return []any{
+					actionsCheckRunAt("Go", "ci-ok", "CANCELLED", 301, 10, 1),
+					actionsCheckRunAt("Go", "test", "SUCCESS", 302, 11, 1),
+					queued,
+				}
+			}(),
+			wantCI: domain.CIPending, wantChecks: 2,
+		},
+		{name: "optional matrix expanded", nodes: matrix(false, "SUCCESS"), wantCI: domain.CIPassing, wantChecks: 2},
+		{name: "required matrix retained", nodes: matrix(true, "SUCCESS"), wantCI: domain.CIFailing, wantChecks: 3, wantFailed: []string{"matrix"}},
+		{name: "unknown matrix requirement retained", nodes: matrix(nil, "SUCCESS"), wantCI: domain.CIFailing, wantChecks: 3, wantFailed: []string{"matrix"}},
+		{name: "only current matrix job failed", nodes: matrix(false, "FAILURE"), wantCI: domain.CIFailing, wantChecks: 2, wantFailed: []string{"matrix (macos)"}},
 		{name: "only superseded runs failed", nodes: superseded, wantCI: domain.CIPassing, wantChecks: 3},
 		{
 			name:       "same job name in another workflow still fails",
@@ -2409,7 +2435,7 @@ func TestFetchPullRequestsFetchesRemainingCheckContexts(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"data": map[string]any{"repo": map[string]any{"pullRequest": map[string]any{
-					"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"statusCheckRollup": map[string]any{
+					"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"oid": "deadbeef", "statusCheckRollup": map[string]any{
 						"contexts": map[string]any{
 							"nodes": []any{
 								map[string]any{"__typename": "CheckRun", "name": "hidden-fail", "status": "COMPLETED", "conclusion": "FAILURE"},
@@ -2439,6 +2465,60 @@ func TestFetchPullRequestsFetchesRemainingCheckContexts(t *testing.T) {
 	}
 	if len(obs[0].CI.Checks) != 2 || len(obs[0].CI.FailedChecks) != 1 || obs[0].CI.FailedChecks[0].Name != "hidden-fail" {
 		t.Fatalf("checks not completed from fallback: %#v failed=%#v", obs[0].CI.Checks, obs[0].CI.FailedChecks)
+	}
+}
+
+func TestCheckRollupForDifferentHeadIsUnreadable(t *testing.T) {
+	fake := newFakeGH(t)
+	var moved map[string]any
+	fx := basePRFixture().prData(func(pr map[string]any) {
+		pr["headRefOid"] = "new-head"
+		moved = pr
+	})
+	fx.install(t, fake)
+	p := newProviderForTest(t, fake)
+	if obs, err := p.Observe(ctx(), fx.prURL()); err == nil || obs.Fetched {
+		t.Errorf("detail accepted another head: %+v, %v", obs, err)
+	}
+	if got := watchedPR(moved).CI; got != "" {
+		t.Errorf("watch accepted another head: %s", got)
+	}
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"pr0": map[string]any{"pullRequest": moved}}})
+	})
+	rows, err := p.FetchPullRequests(ctx(), []ports.SCMPRRef{{Repo: detailsTestRepo, Number: 42}})
+	if err != nil || len(rows) != 1 || rows[0].Fetched || rows[0].Error == nil {
+		t.Errorf("expected a per-PR read error, got %+v, %v", rows, err)
+	}
+}
+
+func TestFetchPullRequestsIsolatesHeadChangeBetweenCheckPages(t *testing.T) {
+	fake := newFakeGH(t)
+	var first, second, moved map[string]any
+	basePRFixture().prData(func(pr map[string]any) {
+		first = pr
+		statusContexts(pr)["pageInfo"] = map[string]any{"hasNextPage": true, "endCursor": "cursor-1"}
+	})
+	basePRFixture().prData(func(pr map[string]any) {
+		second = pr
+		pr["number"] = 43
+	})
+	basePRFixture().prData(func(pr map[string]any) {
+		moved = pr
+		commit := nodes(pr["commits"].(map[string]any)["nodes"])[0]["commit"].(map[string]any)
+		commit["oid"] = "new-head"
+	})
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		data := map[string]any{"pr0": map[string]any{"pullRequest": first}, "pr1": map[string]any{"pullRequest": second}}
+		if fake.callsTo(http.MethodPost, "/graphql") == 2 {
+			data = map[string]any{"repo": map[string]any{"pullRequest": moved}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	})
+	refs := []ports.SCMPRRef{{Repo: detailsTestRepo, Number: 42}, {Repo: detailsTestRepo, Number: 43}}
+	obs, err := newProviderForTest(t, fake).FetchPullRequests(ctx(), refs)
+	if err != nil || len(obs) != 2 || obs[0].Fetched || obs[0].Error == nil || !obs[1].Fetched || obs[1].PR.Number != 43 {
+		t.Fatalf("observations = %+v, err = %v, want only PR 43 fetched", obs, err)
 	}
 }
 

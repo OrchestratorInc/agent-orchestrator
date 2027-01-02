@@ -8,10 +8,11 @@ import (
 
 // Check is one provider check; Workflow includes its event and is empty without complete run metadata.
 type Check struct {
-	Name, Workflow string
-	Run, Attempt   float64
-	State          contract.PRCheckStatus
-	Stale          bool
+	Name, Workflow      string
+	Run, Attempt        float64
+	State               contract.PRCheckStatus
+	Stale               bool
+	ProtectCancellation bool
 }
 
 // Board reports CI while keeping an observed failure visible immediately.
@@ -71,27 +72,41 @@ func summary(checks []Check, fallback contract.CIState, incomplete, waitForAll b
 // Current returns indices of checks not superseded by a newer run or attempt.
 func Current(checks []Check) []int {
 	newestRun := map[string]float64{}
-	for _, check := range checks {
+	newestJob := map[[2]string]int{}
+	for i, check := range checks {
 		if check.Workflow == "" {
 			continue
 		}
-		if run, ok := newestRun[check.Workflow]; !ok || check.Run > run {
-			newestRun[check.Workflow] = check.Run
+		newestRun[check.Workflow] = max(newestRun[check.Workflow], check.Run)
+		key := [2]string{check.Workflow, check.Name}
+		j, found := newestJob[key]
+		before := checks[j]
+		if !found || check.Run > before.Run || check.Run == before.Run && check.Attempt > before.Attempt {
+			newestJob[key] = i
 		}
 	}
-	newestAttempt := map[[2]string]float64{}
+	pending := map[string]bool{}
 	for _, check := range checks {
 		if check.Workflow == "" || check.Run != newestRun[check.Workflow] {
 			continue
 		}
-		key := [2]string{check.Workflow, check.Name}
-		if attempt, ok := newestAttempt[key]; !ok || check.Attempt > attempt {
-			newestAttempt[key] = check.Attempt
+		latest := checks[newestJob[[2]string{check.Workflow, check.Name}]]
+		if check.Attempt == latest.Attempt && (check.State == contract.PRCheckQueued || check.State == contract.PRCheckInProgress) {
+			pending[check.Workflow] = true
 		}
 	}
 	out := make([]int, 0, len(checks))
 	for i, check := range checks {
-		if check.Workflow == "" || (check.Run == newestRun[check.Workflow] && check.Attempt == newestAttempt[[2]string{check.Workflow, check.Name}]) {
+		if check.Workflow == "" {
+			out = append(out, i)
+			continue
+		}
+		latest := checks[newestJob[[2]string{check.Workflow, check.Name}]]
+		if check.Run != latest.Run || check.Attempt != latest.Attempt {
+			continue
+		}
+		protected := check.ProtectCancellation && check.State == contract.PRCheckCancelled && !pending[check.Workflow]
+		if check.Run == newestRun[check.Workflow] || protected {
 			out = append(out, i)
 		}
 	}
