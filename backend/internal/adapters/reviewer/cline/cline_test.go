@@ -2,6 +2,7 @@ package cline
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,14 @@ func TestReviewCommandUsesSystemPromptWithoutAutoApproval(t *testing.T) {
 	}
 	if !slices.Equal(spec.Argv, []string{"/opt/cline", "-s", "review only"}) || spec.InitialMessage != "read task" {
 		t.Fatalf("spec = %+v", spec)
+	}
+	promptless, err := r.ReviewCommand(context.Background(), ports.ReviewInvocation{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEnv := map[string]string{"CLINE_TRUST_WORKSPACE": "1", "CLINE_DISABLE_CLINE_PASS_NOTICE": "1"}
+	if !maps.Equal(spec.Env, wantEnv) || !maps.Equal(promptless.Env, wantEnv) {
+		t.Fatalf("env = %v and %v, want %v", spec.Env, promptless.Env, wantEnv)
 	}
 	for _, forbidden := range []string{"--auto-approve", "--yolo"} {
 		if slices.Contains(spec.Argv, forbidden) {

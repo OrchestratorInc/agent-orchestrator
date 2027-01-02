@@ -27,6 +27,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -49,6 +50,7 @@ var _ adapters.Adapter = (*Plugin)(nil)
 var _ ports.Agent = (*Plugin)(nil)
 var _ ports.AgentNativeRestoreCommand = (*Plugin)(nil)
 var _ ports.ContinuousTerminalActivityDetector = (*Plugin)(nil)
+var _ ports.AgentRuntimeLaunchEnv = (*Plugin)(nil)
 
 // Manifest returns the adapter's static self-description.
 func (p *Plugin) Manifest() adapters.Manifest {
@@ -117,14 +119,21 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 	return ports.PromptReadinessHints{
 		InitialDelay: 750 * time.Millisecond,
 		Patterns: []string{
-			"Type a message",
-			"What can I help",
-			">",
+			"What can I do for you?",
+			"Ask anything...",
+			"Plan something...",
 		},
-		PollInterval: 200 * time.Millisecond,
-		Timeout:      8 * time.Second,
-		Lines:        80,
+		PollInterval:   200 * time.Millisecond,
+		Timeout:        30 * time.Second,
+		Lines:          80,
+		RenderedScreen: true,
 	}, nil
+}
+
+// AugmentRuntimeLaunchEnv skips the folder-trust question, asked for every new worktree, and the promo notices: both consume the first task.
+func (p *Plugin) AugmentRuntimeLaunchEnv(env map[string]string, _ string, _ domain.SessionID, _ string) {
+	env["CLINE_TRUST_WORKSPACE"] = "1"
+	env["CLINE_DISABLE_CLINE_PASS_NOTICE"] = "1"
 }
 
 // GetRestoreCommand rebuilds the argv that continues an existing Cline session:
