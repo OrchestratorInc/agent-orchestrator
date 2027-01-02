@@ -25,7 +25,7 @@ import { HarnessDetailGroup } from "./harness-ui";
 export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = false, endpoint = false, onLoginPendingChange }: {
 	agent: CloudHarness;
 	addFirst?: boolean;
-	/** Cloud stopped offering the agent: its accounts can be removed, not signed in or added. */
+	/** Cloud stopped offering the agent: its accounts can only be removed. */
 	withdrawn?: boolean;
 	/** Offers the harness's custom base URL, as the local Accounts card does. */
 	endpoint?: boolean;
@@ -61,10 +61,11 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 	const addFirstHandled = useRef(false);
 	const empty = accounts.isSuccess && rows.length === 0;
 	useEffect(() => {
-		if (!addFirst || addFirstHandled.current || !accounts.isSuccess) return;
+		// The list kept from before a login still reads as empty while it reloads.
+		if (!addFirst || addFirstHandled.current || !accounts.isSuccess || accounts.isFetching) return;
 		addFirstHandled.current = true;
 		if (empty) setLogin("new");
-	}, [accounts.isSuccess, addFirst, empty]);
+	}, [accounts.isFetching, accounts.isSuccess, addFirst, empty]);
 
 	const run = async (key: string, action: () => Promise<unknown>) => {
 		setBusy(key);
@@ -88,14 +89,14 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 		<HarnessDetailGroup
 			title={t("settings.codexAccounts.title")}
 			// Refresh and add, as the local Accounts card has them.
-			action={<div className="flex items-center gap-1">
+			action={withdrawn ? undefined : <div className="flex items-center gap-1">
 				<Tooltip><TooltipTrigger asChild><Button loading={busy === "refresh"} type="button" size="icon-sm" variant="ghost" aria-label={t("usage.refresh")} disabled={busy !== null} onClick={() => void run("refresh", showLimits ? actions.refreshLimits : actions.refresh)}><RefreshCw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("usage.refresh")}</TooltipContent></Tooltip>
-				{withdrawn ? null : <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} disabled={busy !== null || login !== null} onClick={() => { setError(""); setEditEndpoint(false); setLogin("new"); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>}
+				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} disabled={busy !== null || login !== null} onClick={() => { setError(""); setEditEndpoint(false); setLogin("new"); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>
 			</div>}
 		>
 			{withdrawn ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.cloudAgents.withdrawn", { agent: agentLabel(agent) })}</p> : null}
 			{error ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{error}</p> : null}
-			{endpoint && org?.id ? <CloudEndpointSavedRow agentId={agent} orgId={org.id} disabled={busy !== null || login !== null} onEdit={() => { setError(""); setEditEndpoint(true); setLogin("new"); }} /> : null}
+			{endpoint && !withdrawn && org?.id ? <CloudEndpointSavedRow agentId={agent} orgId={org.id} disabled={busy !== null || login !== null} onEdit={() => { setError(""); setEditEndpoint(true); setLogin("new"); }} /> : null}
 			{loginPanel("new")}
 			{accounts.isError ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{accounts.error.message}</p> : null}
 			{accounts.isLoading ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.agentAccounts.loading")}</p> : null}
@@ -106,9 +107,9 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 					now={now}
 					busy={busy !== null || login !== null}
 					letters={rows.length > 1 ? letters.get(account.id) : undefined}
-					onMakeDefault={() => void run(`default:${account.id}`, () => actions.makeDefault(account.id))}
+					onMakeDefault={withdrawn ? undefined : () => void run(`default:${account.id}`, () => actions.makeDefault(account.id))}
 					onSignInAgain={withdrawn ? undefined : () => { setError(""); setLogin(account.id); }}
-					onEdit={() => { setError(""); setEditing(account); }}
+					onEdit={withdrawn ? undefined : () => { setError(""); setEditing(account); }}
 					onRemove={() => { setError(""); setRemoving(account); }}
 				/>
 				{loginPanel(account.id)}
@@ -148,9 +149,9 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 	busy: boolean;
 	/** The badge's letters, when the harness has 2 or more accounts. */
 	letters?: string;
-	onMakeDefault: () => void;
+	onMakeDefault?: () => void;
 	onSignInAgain?: () => void;
-	onEdit: () => void;
+	onEdit?: () => void;
 	onRemove: () => void;
 }) {
 	const { t } = useTranslation();
@@ -176,8 +177,8 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 				{onSignInAgain && (invalid || isCloudSubscriptionAccount(account)) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button> : null}
 				{account.isDefault
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
-					: invalid ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}
-				<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onEdit}>{t("settings.agentAccounts.edit")}</Button>
+					: invalid || !onMakeDefault ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}
+				{onEdit ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onEdit}>{t("settings.agentAccounts.edit")}</Button> : null}
 				<Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="destructive-ghost" aria-label={t("settings.agentAccounts.remove")} disabled={busy} onClick={onRemove}><Trash2 aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.agentAccounts.remove")}</TooltipContent></Tooltip>
 			</div>
 		</div>

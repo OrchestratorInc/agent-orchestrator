@@ -58,13 +58,15 @@ export function useHarnessPages(selectedAgentId: AgentId | null, onDetailChange?
 	return { layoutRef, detailRef, split, highlightedAgentId, highlight, focusPrimaryAction };
 }
 
-export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages, agentIds, row, selectedAgentId, onOpen, onBack, tabs, tab, onTabChange }: {
+export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages, agentIds, emptyText, row, selectedAgentId, onOpen, onBack, notice, tabs, tab, onTabChange }: {
 	pages: ReturnType<typeof useHarnessPages>;
 	agentIds: readonly Agent[];
+	emptyText?: string;
 	row: (agentId: Agent) => { statusId: string; status?: string; avatarClassName: string | false; muted: boolean; mark?: ReactNode };
 	selectedAgentId: Agent | null;
 	onOpen: (agentId: Agent) => void;
 	onBack: () => void;
+	notice?: ReactNode;
 	tabs: readonly { value: Tab; label: string; content: ReactNode; fill?: boolean }[];
 	tab: Tab;
 	onTabChange: (tab: Tab) => void;
@@ -97,7 +99,7 @@ export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages,
 						{split ? null : <ChevronRight className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" />}
 					</Pressable>;
 				})}
-				{agentIds.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.noResults")}</p> : null}
+				{agentIds.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{emptyText ?? t("settings.harness.noResults")}</p> : null}
 			</div>
 		) : null}
 		{selectedAgentId ? (
@@ -117,6 +119,7 @@ export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages,
 					{/* Pane title: one step above row labels (15px), below the page heading. */}
 					<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedAgentId}`}>{agentLabel(selectedAgentId)}</span>
 				</div>
+				{notice}
 				<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={tabs.some(({ value }) => value === tab) ? tab : "account"} onValueChange={(value) => onTabChange(value as Tab)}>
 					{/* oxlint-disable-next-line shadcn/require-static-classes -- the harness page's underlined tabs, styled in harness-ui */}
 					<TabsList className={HARNESS_TABS_CLASS} aria-label={t("settings.harness.detailTabs", { agent: agentLabel(selectedAgentId) })}>

@@ -13,6 +13,7 @@ import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
 import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
 import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
+import { refreshCloudAgents } from "./useCloudAgents";
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsKey } from "./useProviderConnections";
 
@@ -122,10 +123,16 @@ export async function refreshCloudAgentAccounts(queryClient: QueryClient, baseUr
 		]);
 		return;
 	}
+	void refreshCloudAgents(queryClient, baseUrl, userId);
 	await Promise.all([
 		queryClient.resetQueries(connections),
 		queryClient.cancelQueries(accounts).then(() => queryClient.invalidateQueries(accounts, { cancelRefetch: false })),
 	]);
+}
+
+/** The control plane no longer has the credential (its DELETE answered 404 not_found). */
+export function isAlreadyGone(error: unknown): boolean {
+	return error instanceof CloudCpError && error.status === 404 && error.code === "not_found";
 }
 
 export function useCloudAgentAccountActions() {
@@ -157,7 +164,7 @@ export function useCloudAgentAccountActions() {
 			await refresh();
 		},
 		remove: async (accountId: string) => {
-			await client.removeAgentAccount(accountId);
+			await client.removeAgentAccount(accountId).catch((error: unknown) => { if (!isAlreadyGone(error)) throw error; });
 			await refresh();
 		},
 		/**
