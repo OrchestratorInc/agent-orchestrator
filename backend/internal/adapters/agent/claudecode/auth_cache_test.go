@@ -160,3 +160,67 @@ func TestClaudeAuthWaitersRetryCanceledProbeOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestSignedOutCheckSharesOnlyInFlightWithoutFingerprint(t *testing.T) {
+	InvalidateAuthCache()
+	previous := claudeAuthCommand
+	t.Cleanup(func() { claudeAuthCommand = previous; InvalidateAuthCache() })
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
+			n := calls.Add(1)
+			<-release
+			return claudeCommandOutput{Stdout: fmt.Appendf(nil, `{"loggedIn":%t}`, n > 1)}, nil
+		}
+		check := func(want ports.AgentAuthStatus) {
+			report, ok := (&Plugin{}).claudeCLIAuthReport(t.Context(), "claude", "", nil, "")
+			if !ok || report.status() != want {
+				t.Errorf("status = %s, want %s", report.status(), want)
+			}
+		}
+		for range 8 {
+			go check(ports.AgentAuthStatusUnauthorized)
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		check(ports.AgentAuthStatusConfigured)
+		check(ports.AgentAuthStatusConfigured)
+		if calls.Load() != 2 {
+			t.Fatalf("got %d commands, want one shared check and one after sign-in", calls.Load())
+		}
+	})
+}
+
+func TestModelsWithoutFingerprintDoNotSurviveAccountSwitch(t *testing.T) {
+	dir := storedLoginDir(t)
+	t.Setenv("PATH", dir)
+	InvalidateAuthCache()
+	auth, models := claudeAuthCommand, claudePlanModels
+	t.Cleanup(func() { claudeAuthCommand, claudePlanModels = auth, models; InvalidateAuthCache() })
+	checks, lists := 0, 0
+	claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
+		checks++
+		return claudeCommandOutput{Stdout: []byte(`{"loggedIn":true,"apiProvider":"firstParty"}`)}, nil
+	}
+	claudePlanModels = func(context.Context, string, map[string]string) ([]agentcreds.Model, error) {
+		lists++
+		return []agentcreds.Model{{ID: fmt.Sprintf("model-%d", lists)}}, nil
+	}
+	for _, want := range []string{"model-1", "model-2"} {
+		got, err := ProviderModels(t.Context(), "claude", dir, nil)
+		if err != nil || len(got) != 1 || got[0].ID != want {
+			t.Fatalf("expected %s from current login, got %v, %v", want, got, err)
+		}
+		for range 8 {
+			cached, native, err := LaunchModels(t.Context(), "claude", dir, nil)
+			if err != nil || !native || len(cached) != 0 {
+				t.Fatalf("launch reused unidentified models: %v, %v", cached, err)
+			}
+		}
+	}
+	if checks != 1 || lists != 2 {
+		t.Fatalf("got %d status and %d model commands, want 1 and 2", checks, lists)
+	}
+}

@@ -487,7 +487,9 @@ func (p *Plugin) claudeCLIAuthReport(ctx context.Context, binary, workingDir str
 func (p *Plugin) claudeCLIAuthReportDiagnostic(ctx context.Context, binary, workingDir string, env map[string]string, fingerprint string) (claudeAuthReport, bool, domain.AgentAuthDiagnostic) {
 	started := time.Now()
 	key := authReportCacheKey(binary, workingDir, env) + fingerprint
-	report, cached, err := claudeAuthReports.load(ctx, key, func() (claudeAuthReport, error) {
+	report, cached, err := claudeAuthReports.load(ctx, key, func(report claudeAuthReport) bool {
+		return report.LoggedIn == nil || *report.LoggedIn
+	}, func() (claudeAuthReport, error) {
 		probeCtx, cancel := context.WithTimeout(ctx, claudeAuthProbeTimeout)
 		defer cancel()
 		out, err := claudeAuthCommand(probeCtx, binary, workingDir, env)
@@ -704,6 +706,9 @@ func CurrentStoredLogin(ctx context.Context, workingDir string, env map[string]s
 func LaunchModels(ctx context.Context, binary, workingDir string, env map[string]string) ([]ports.AgentModelInfo, bool, error) {
 	resolved := (&Plugin{}).resolveProviderContext(ctx, binary, workingDir, env, claudeModelAuthReport)
 	if resolved.usesClaudeLogin() {
+		if resolved.fingerprint == "" {
+			return nil, true, nil
+		}
 		key := resolved.modelsCacheKey()
 		return slices.Clone(claudeModelReports.cached(key)), true, nil
 	}
@@ -753,7 +758,9 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 		case ports.AgentAuthStatusUnauthorized:
 			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryCredentialRejected, message: "the saved Claude Code login is no longer valid; log in again"}
 		case ports.AgentAuthStatusAuthorized:
-			models, _, err := claudeModelReports.load(probeCtx, resolved.modelsCacheKey(), func() ([]ports.AgentModelInfo, error) {
+			models, _, err := claudeModelReports.load(probeCtx, resolved.modelsCacheKey(), func([]ports.AgentModelInfo) bool {
+				return resolved.fingerprint != ""
+			}, func() ([]ports.AgentModelInfo, error) {
 				listed, err := claudePlanModels(probeCtx, resolved.binary, resolved.opts.CommandEnv)
 				if err != nil {
 					return nil, err

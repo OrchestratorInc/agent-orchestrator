@@ -96,7 +96,7 @@ type cliEntry[T any] struct {
 	err       error
 }
 
-func (c *cliCache[T]) load(ctx context.Context, key string, run func() (T, error)) (T, bool, error) {
+func (c *cliCache[T]) load(ctx context.Context, key string, retain func(T) bool, run func() (T, error)) (T, bool, error) {
 	c.mu.Lock()
 	now := time.Now()
 	for k, entry := range c.entries {
@@ -135,7 +135,7 @@ func (c *cliCache[T]) load(ctx context.Context, key string, run func() (T, error
 	}
 	entry.expires = time.Now().Add(ttl)
 	entry.abandoned = ctx.Err() != nil && entry.err != nil
-	if entry.abandoned && c.entries[key] == entry {
+	if c.entries[key] == entry && (entry.abandoned || !retain(entry.value)) {
 		delete(c.entries, key)
 	}
 	close(entry.ready)

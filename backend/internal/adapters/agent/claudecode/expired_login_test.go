@@ -411,6 +411,7 @@ func TestPlanLoginModelsAreNotSharedAcrossModelOverrides(t *testing.T) {
 		resolved := storedLoginContext(now.Add(time.Hour), true, "")
 		resolved.cliOK, resolved.report = true, claudeAuthReport{LoggedIn: new(bool)}
 		*resolved.report.LoggedIn = true
+		resolved.fingerprint = "same-login"
 		resolved.opts.CommandEnv = map[string]string{"ANTHROPIC_DEFAULT_OPUS_MODEL": step.opus}
 		models, err := providerModelsFor(context.Background(), resolved)
 		if err != nil || len(models) != 1 || models[0].ID != step.opus || asked != step.asked {
