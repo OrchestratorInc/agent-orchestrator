@@ -118,6 +118,9 @@ func (s *Store) DeleteAgentAccount(ctx context.Context, id string) error {
 		if err := q.DeleteAgentAccountDefaultFor(ctx, id); err != nil {
 			return err
 		}
+		if err := q.CancelRemovedAccountRuns(ctx, gen.CancelRemovedAccountRunsParams{AccountID: id, Now: sql.NullTime{Time: time.Now().UTC(), Valid: true}}); err != nil {
+			return err
+		}
 		return q.DeleteAgentAccount(ctx, id)
 	})
 }

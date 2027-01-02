@@ -249,6 +249,7 @@ func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controller
 
 // Controller drives one Chat session.
 type Controller struct {
+	waitForLogin func(context.Context, domain.SessionID, domain.AgentHarness, string, string, bool) (bool, error)
 	sessionID    domain.SessionID
 	reviewID     string
 	conversation domain.ConversationRecord
@@ -2043,6 +2044,12 @@ func (c *Controller) sendLocked(
 			if queuedAhead, err = c.queueHeld(ctx); err != nil {
 				return domain.ConversationTurn{}, err
 			}
+			if !queuedAhead && c.reviewID == "" && c.waitForLogin != nil {
+				queuedAhead, err = c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, c.generation, false)
+				if err != nil {
+					return domain.ConversationTurn{}, err
+				}
+			}
 		}
 	}
 	// A message sent to another agent waits in the queue even with nothing running:
@@ -3095,6 +3102,11 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 			}
 			c.queuedSwitch(c.sessionID)
 			return nil
+		}
+		if c.waitForLogin != nil && c.reviewID == "" {
+			if waiting, err := c.waitForLogin(ctx, c.sessionID, c.harness, c.conversation.ID, c.generation, false); waiting || err != nil {
+				return err
+			}
 		}
 		if limit == 0 {
 			preview = preview[:drainRun(preview)]

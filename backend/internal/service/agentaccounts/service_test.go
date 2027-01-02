@@ -698,6 +698,22 @@ func TestRecheckSessionAccountSeesALoginThatDied(t *testing.T) {
 	if err := svc.BindSession(ctx, "s2", domain.HarnessClaudeCode, ""); err != nil || store.bindings["s2"] != "device-claude" {
 		t.Fatalf("new task after the default's login died: %q %v", store.bindings["s2"], err)
 	}
+	svc.SetCustomEndpoint(func(p domain.AgentAccountProvider) bool { return p == domain.AgentAccountProviderClaude })
+	if id, waiting := svc.LaunchLogin(ctx, "", domain.HarnessClaudeCode, start.OperationID); waiting || id != start.OperationID {
+		t.Fatalf("fresh launch lost the saved account: %q, waiting %v", id, waiting)
+	}
+	if err := svc.BindSession(ctx, "fresh", domain.HarnessClaudeCode, start.OperationID); err != nil || store.bindings["fresh"] != start.OperationID {
+		t.Fatalf("custom endpoint did not bind the saved account: %v", err)
+	}
+	if err := svc.ValidateAccount(ctx, domain.HarnessClaudeCode, start.OperationID); !errors.Is(err, ports.ErrAgentAccountSignedOut) {
+		t.Fatalf("expected the account itself to remain signed out, got %v", err)
+	}
+	if id, waiting := svc.LaunchLogin(ctx, "s1", domain.HarnessClaudeCode, start.OperationID); waiting || id != start.OperationID {
+		t.Fatalf("endpoint change looked like an account move: %q, waiting %v", id, waiting)
+	}
+	if id, waiting := svc.LaunchLogin(ctx, "s2", domain.HarnessClaudeCode, start.OperationID); waiting || id != "device-claude" {
+		t.Fatalf("endpoint hid a different account: %q, waiting %v", id, waiting)
+	}
 	// A harness without accounts has nothing to read.
 	svc.RecheckSessionAccount(ctx, "s1", domain.HarnessGemini)
 }
@@ -1056,9 +1072,19 @@ func TestAReadingThatReachesTheProviderConfirmsTheLogin(t *testing.T) {
 	claude.failing[""] = false
 	claude.signedInAs[""] = "a@example.com"
 	read()
+	read()
 	if len(confirmed) != 1 || confirmed[0] != domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude) {
 		t.Fatalf("confirmed = %v", confirmed)
 	}
+	delete(claude.signedInAs, "")
+	read()
+	claude.apiKey = map[string]bool{"": true}
+	read()
+	read()
+	if len(confirmed) != 2 {
+		t.Fatalf("expected one confirmation per login, got %v", confirmed)
+	}
+
 }
 
 func TestFailedLimitsRefreshDoesNotFollowADeviceLoginAcrossOrganizations(t *testing.T) {

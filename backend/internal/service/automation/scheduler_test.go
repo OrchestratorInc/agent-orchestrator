@@ -185,6 +185,7 @@ type recordingSpawner struct {
 	sentName       string
 	models         []string
 	modelErr       error
+	resumeErr      error
 	sendErr        error
 	killErr        error
 	killFreed      bool
@@ -232,7 +233,7 @@ func (s *recordingSpawner) ResumeAutomationAgent(_ context.Context, id domain.Se
 	if s.onWait != nil {
 		s.onWait()
 	}
-	return nil
+	return s.resumeErr
 }
 
 func (s *recordingSpawner) SetAutomationModel(_ context.Context, _ domain.SessionID, model, effort, clientMessageID, _ string) error {
@@ -1171,6 +1172,126 @@ func TestKeptSessionRunCompletesWhenItsTurnDoesWithoutClosing(t *testing.T) {
 			}
 			if len(spawner.kills) != tc.kills || len(store.turnOnly) != 1 || store.turnOnly[0] != tc.keep {
 				t.Fatalf("kills=%v turnOnly=%v", spawner.kills, store.turnOnly)
+			}
+		})
+	}
+}
+
+func (f *schedulerMemoryStore) WaitForAutomationLogin(ctx context.Context, id domain.AutomationRunID, accountID string, now time.Time) error {
+	_, err := f.ReleaseAutomationRun(ctx, id, domain.NeedsSignIn, now)
+	run := f.runs[id]
+	run.LoginAccountID = accountID
+	f.runs[id] = run
+	return err
+}
+
+func TestRunWaitsBeforeResumingOrSending(t *testing.T) {
+	now := time.Now().UTC()
+	session := domain.SessionRecord{ID: "first", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindWorker, Activity: domain.Activity{State: domain.ActivityExited}}
+	store := continuedRunStore(now, session)
+	spawner := &recordingSpawner{store: store}
+	waiting := true
+	svc := New(Deps{Store: store, Spawner: spawner, Login: func(_ context.Context, id domain.SessionID, _ domain.AgentHarness, _ string) (string, bool) {
+		if id != session.ID {
+			t.Fatalf("checked wrong session %s", id)
+		}
+		return "saved", waiting
+	}})
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if run := store.runs["run-2"]; run.Status != domain.AutomationRunPending || run.LoginAccountID != "saved" || len(spawner.resumed)+len(spawner.calls)+len(spawner.sent) != 0 {
+		t.Fatalf("unexpected launch: %+v", run)
+	}
+	waiting = false
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.sent[session.ID]) != 1 {
+		t.Fatalf("sent %v", spawner.sent)
+	}
+}
+
+func TestManualRunKeepsItsOccurrenceWhenLoginExpiresDuringLaunch(t *testing.T) {
+	now := time.Now().UTC()
+	store := continuedRunStore(now, domain.SessionRecord{ID: "ended", IsTerminated: true})
+	run := store.runs["run-2"]
+	run.Manual = true
+	store.runs[run.ID] = run
+	spawner := &recordingSpawner{store: store, spawnErr: ports.ErrAgentAuthRequired, leaveSeedOnErr: true}
+	svc := New(Deps{Store: store, Spawner: spawner, Login: func(context.Context, domain.SessionID, domain.AgentHarness, string) (string, bool) {
+		return "saved", false
+	}})
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.runs[run.ID]; got.Status != domain.AutomationRunPending || got.LoginAccountID != "saved" || len(spawner.calls) != 1 || spawner.calls[0].AgentAccountID != "saved" || len(spawner.kills) != 1 {
+		t.Fatalf("run %+v cleanup %v", got, spawner.kills)
+	}
+}
+
+func TestRunWaitsOnFreshLaunchAfterResumeFailure(t *testing.T) {
+	now := time.Now().UTC()
+	store := continuedRunStore(now, domain.SessionRecord{ID: "previous", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: domain.KindWorker, Activity: domain.Activity{State: domain.ActivityExited}})
+	spawner := &recordingSpawner{store: store, resumeErr: errors.New("unavailable"), spawnErr: ports.ErrAgentAuthRequired}
+	svc := New(Deps{Store: store, Spawner: spawner, Login: func(_ context.Context, id domain.SessionID, _ domain.AgentHarness, _ string) (string, bool) {
+		if id != "" {
+			return "previous", false
+		}
+		return "fresh", false
+	}})
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if run := store.runs["run-2"]; len(spawner.resumed) != 1 || len(spawner.calls) != 1 || spawner.calls[0].AgentAccountID != "fresh" || run.LoginAccountID != "fresh" || run.Status != domain.AutomationRunPending {
+		t.Fatalf("launches %v, run %+v", len(spawner.calls), run)
+	}
+}
+
+func TestRunWaitsForOriginalAccountAfterSessionMoves(t *testing.T) {
+	now := time.Now().UTC()
+	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+		t.Run(string(kind), func(t *testing.T) {
+			session := domain.SessionRecord{ID: "previous", Mode: domain.SessionModeChat, Harness: domain.HarnessClaudeCode, Kind: kind, Activity: domain.Activity{State: domain.ActivityIdle}}
+			store := continuedRunStore(now, session)
+			def := store.automations["automation-1"]
+			def.Kind = kind
+			store.automations[def.ID] = def
+			run := store.runs["run-2"]
+			run.LoginAccountID = "original"
+			run.Manual = true
+			store.runs[run.ID] = run
+			spawner := &recordingSpawner{store: store}
+			waiting := true
+			svc := New(Deps{Store: store, Spawner: spawner, Login: func(_ context.Context, id domain.SessionID, _ domain.AgentHarness, pinned string) (string, bool) {
+				if pinned != "original" {
+					t.Fatal("missing original account")
+				}
+				if id != "" {
+					return "other", false
+				}
+				return pinned, waiting
+			}})
+			if err := svc.Tick(t.Context(), now); err != nil || len(spawner.calls) != 0 || store.runs[run.ID].Status != domain.AutomationRunPending {
+				t.Fatal("did not wait", err)
+			}
+			waiting = false
+			if err := svc.Tick(t.Context(), now); err != nil {
+				t.Fatal(err)
+			}
+			if kind == domain.KindOrchestrator {
+				held := store.runs[run.ID]
+				if held.Status != domain.AutomationRunPending || held.ErrorMessage != errOrchestratorMoved.Error() || held.LoginAccountID != "original" || len(spawner.calls)+len(spawner.kills) != 0 {
+					t.Fatalf("moved orchestrator: %+v", held)
+				}
+				session.IsTerminated = true
+				store.sessions[session.ID] = session
+				if err := svc.Tick(t.Context(), now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if len(spawner.calls) != 1 || spawner.calls[0].AgentAccountID != "original" || len(spawner.kills)+len(spawner.resumed)+len(spawner.sent) != 0 {
+				t.Fatalf("launches %d, kills %v, resumes %v, sends %v", len(spawner.calls), spawner.kills, spawner.resumed, spawner.sent)
 			}
 		})
 	}

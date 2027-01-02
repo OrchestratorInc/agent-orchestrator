@@ -1974,3 +1974,8 @@ func unmarshalImportSource(raw string) *domain.SessionImportSource {
 	}
 	return &source
 }
+
+// SessionsAwaitingLogin lists live sessions whose start is waiting for sign-in.
+func (s *Store) SessionsAwaitingLogin(ctx context.Context) ([]domain.SessionID, error) {
+	return s.qr.SessionsAwaitingLogin(ctx, domain.NeedsSignIn)
+}

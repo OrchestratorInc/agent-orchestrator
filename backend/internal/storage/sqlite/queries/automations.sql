@@ -59,6 +59,11 @@ SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
   AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
+  -- Keep the claimed occurrence visible. Catch up on the usual schedule after sign-in.
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_runs r JOIN automation_run_logins l ON l.run_id = r.id
+      WHERE r.automation_id = automations.id AND r.status = 'pending' AND l.waiting_since IS NOT NULL
+  )
 ORDER BY next_run_at, id
 LIMIT ?;
 
@@ -92,6 +97,7 @@ SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE status IN ('spawning', 'running')
+   OR (status = 'pending' AND id IN (SELECT run_id FROM automation_run_logins WHERE waiting_since IS NOT NULL))
 ORDER BY scheduled_for, id;
 
 -- The oldest run of one automation that is waiting, starting or running.
@@ -164,6 +170,11 @@ SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
 FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 WHERE r.status = 'pending'
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_run_logins l JOIN automation_runs held ON held.id = l.run_id
+      WHERE held.automation_id = r.automation_id AND held.status = 'pending' AND l.waiting_since IS NOT NULL
+        AND (held.id = r.id OR a.trigger_kind = 'schedule')
+  )
   AND (a.enabled = 1 OR r.manual = 1)
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
@@ -230,6 +241,7 @@ SET status = 'failed', finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
     claimed_at = NULL, lease_expires_at = NULL,
     error_message = 'Superseded by a newer scheduled occurrence'
 WHERE status = 'pending' AND manual = 0 AND scheduled_for <= sqlc.arg(now)
+  AND NOT EXISTS (SELECT 1 FROM automation_run_logins l WHERE l.run_id = automation_runs.id)
   AND automation_id IN (SELECT id FROM automations WHERE trigger_kind = 'schedule')
   AND EXISTS (
       SELECT 1 FROM automation_runs newer
@@ -308,3 +320,40 @@ SELECT EXISTS (
           ))
       )
 );
+
+-- name: WaitForAutomationLogin :exec
+INSERT INTO automation_run_logins (run_id, account_id, waiting_since)
+VALUES (?, ?, ?)
+ON CONFLICT(run_id) DO UPDATE SET account_id = excluded.account_id, waiting_since = excluded.waiting_since;
+
+-- name: ClearAutomationLoginMessage :exec
+UPDATE automation_runs SET error_message = NULL
+WHERE status = 'pending' AND id IN (
+    SELECT run_id FROM automation_run_logins WHERE account_id = ? AND waiting_since < ?
+);
+
+-- name: ConfirmAutomationLogin :exec
+UPDATE automation_run_logins SET waiting_since = NULL
+WHERE account_id = ? AND waiting_since < ?;
+
+-- name: AutomationLoginAccount :one
+SELECT account_id FROM automation_run_logins WHERE run_id = ?;
+
+-- name: WaitingAutomationAccounts :many
+SELECT DISTINCT l.account_id FROM automation_run_logins l JOIN automation_runs r ON r.id = l.run_id
+WHERE l.waiting_since IS NOT NULL AND r.status = 'pending';
+
+-- name: DetachIncompleteAutomationLaunch :exec
+UPDATE sessions SET automation_run_id = NULL
+WHERE automation_run_id = ? AND is_terminated = 1 AND automation_launch_completed = 0;
+
+-- name: CancelRemovedAccountRuns :exec
+UPDATE automation_runs
+SET status = 'failed', finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
+    error_message = 'The account for this run was removed'
+WHERE status = 'pending' AND id IN (
+    SELECT run_id FROM automation_run_logins WHERE account_id = sqlc.arg(account_id)
+);
+
+-- name: AutomationAccountExists :one
+SELECT EXISTS (SELECT 1 FROM agent_accounts WHERE id = ?);

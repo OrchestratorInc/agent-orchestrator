@@ -251,3 +251,35 @@ func (s *Service) drainAll(ctx context.Context, id domain.SessionID) error {
 	}
 	return controller.drain(ctx)
 }
+
+// ReleaseAfterLogin reconnects a chat after a restart before draining its queue.
+func (s *Service) ReleaseAfterLogin(ctx context.Context, id domain.SessionID) error {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil || record.IsTerminated {
+		return err
+	}
+	if record.HibernatedAt == nil && !s.HasLiveChatController(id) && s.resumeAgent != nil {
+		// Start must preserve these queued turns just as it does on a wake.
+		s.wakeMu.Lock()
+		s.waking[id]++
+		s.wakeMu.Unlock()
+		defer func() {
+			s.wakeMu.Lock()
+			s.waking[id]--
+			if s.waking[id] == 0 {
+				delete(s.waking, id)
+			}
+			s.wakeMu.Unlock()
+		}()
+		err = s.resumeAgent(ctx, id)
+	}
+	if err == nil {
+		err = s.ReleaseQueued(ctx, id)
+	}
+	if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !ports.NeedsAgentLogin(err) {
+		// The login wait is over. As on a failed wake, show the error on
+		// any messages still queued so the user can retry them.
+		s.failQueuedTurns(ctx, id, "Could not continue the chat after sign-in: "+err.Error())
+	}
+	return err
+}

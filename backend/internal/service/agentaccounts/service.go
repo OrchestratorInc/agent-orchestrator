@@ -157,12 +157,13 @@ type reading struct {
 	limitsConflict error
 	limitsProblem  domain.AgentAccountProblemKind
 	// failures counts checks in a row that failed on their own.
-	failures     int
-	at           time.Time
-	seq          uint64
-	confirmed    *domain.AgentAccountIdentityCheck
-	confirmedSeq uint64
-	limitsSeq    uint64
+	failures      int
+	at            time.Time
+	seq           uint64
+	confirmed     *domain.AgentAccountIdentityCheck
+	confirmedSeq  uint64
+	loginReported bool
+	limitsSeq     uint64
 	// renewalPending: the check was skipped for a login waiting on its token's
 	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
 	renewalPending     bool
@@ -223,7 +224,7 @@ func problemKind(err error) domain.AgentAccountProblemKind {
 // API key is not a subscription, but the CLI launches with it, so it passes. A
 // failed probe shows nothing, and no reading yet is not known.
 func (r *reading) knownUnusable() bool {
-	return r != nil && (r.mismatch || (r.identityErr == "" && !r.identity.LoggedIn))
+	return r != nil && (r.mismatch || r.limitsProblem == domain.AgentAccountProblemSignInExpired || r.identityProblem == domain.AgentAccountProblemSignInExpired || (r.identityErr == "" && !r.identity.LoggedIn))
 }
 
 type login struct {
@@ -873,7 +874,8 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 				updated.limitsConflict = nil
 				if prev.identityErr == "" && prev.limitsProblem != "" {
 					updated.limits = r.limits
-					if s.loginConfirmed != nil {
+					if !prev.loginReported && s.loginConfirmed != nil {
+						updated.loginReported = true
 						defer s.loginConfirmed(account, r.at)
 					}
 				}
@@ -918,12 +920,14 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		s.lastOrg[account.ID] = seenOrg{id: r.identity.OrgID, name: r.identity.OrgName}
 	}
 	confirmed := s.loginConfirmed
-	s.mu.Unlock()
-	// The limits come from the provider's API under this login, so a reading
-	// that has them shows the login worked when the reading began.
-	if confirmed != nil && err == nil && r.identity.SignedIn && r.limits != nil && r.limitsErr == "" {
-		confirmed(account, r.at)
+	r.loginReported = prev != nil && prev.loginReported && (err != nil || (prev.identity.Email == r.identity.Email && prev.identity.OrgID == r.identity.OrgID))
+	if r.knownUnusable() {
+		r.loginReported = false
+	} else if confirmed != nil && !r.loginReported && r.confirmsLogin(account) {
+		r.loginReported = true
+		defer confirmed(account, r.at)
 	}
+	s.mu.Unlock()
 	return r
 }
 
@@ -1797,7 +1801,8 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		}
 		return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())
 	}
-	account, err := s.pick(ctx, harness, accountID)
+	endpointAuth := harness == domain.HarnessClaudeCode && s.usesCustomEndpoint(p)
+	account, err := s.pick(ctx, harness, accountID, endpointAuth)
 	if err != nil {
 		return err
 	}
@@ -1827,14 +1832,13 @@ func (s *Service) CommitSession(ctx context.Context, id domain.SessionID, harnes
 
 // ValidateAccount checks that accountID can run harness now.
 func (s *Service) ValidateAccount(ctx context.Context, harness domain.AgentHarness, accountID string) error {
-	_, err := s.pick(ctx, harness, accountID)
+	_, err := s.pick(ctx, harness, accountID, false)
 	return err
 }
 
-// pick resolves an account chosen for harness. It must be of the harness's
-// provider and signed in as itself, or the agent would start signed out or as
-// someone else.
-func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, accountID string) (domain.AgentAccount, error) {
+// pick checks the selected account and prepares its folder. A custom endpoint
+// can supply authentication for a launch, but never for account validation.
+func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, accountID string, endpointAuth bool) (domain.AgentAccount, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
 	if !ok || s.providers[p] == nil {
 		return domain.AgentAccount{}, ports.ErrAgentAccountProviderMismatch
@@ -1849,7 +1853,7 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 	if account.Provider != p {
 		return domain.AgentAccount{}, ports.ErrAgentAccountProviderMismatch
 	}
-	if p == domain.AgentAccountProviderOpencode && account.Device() {
+	if endpointAuth || (p == domain.AgentAccountProviderOpencode && account.Device()) {
 		if err := s.prepare(s.providers[p], account.Home); err != nil {
 			return domain.AgentAccount{}, err
 		}
@@ -2255,4 +2259,59 @@ func (s *Service) Usage(ctx context.Context, days int) ([]AccountUsage, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AccountID < out[j].AccountID })
 	return out, nil
+}
+
+// LaunchLogin returns the selected account and whether it is known to need sign-in.
+func (s *Service) LaunchLogin(ctx context.Context, id domain.SessionID, harness domain.AgentHarness, pinned string) (string, bool) {
+	if harness != domain.HarnessClaudeCode {
+		return "", false
+	}
+	p := domain.AgentAccountProviderClaude
+	custom, _ := s.observeEndpointPolicy(p)
+	if custom && (id == "" || pinned == "") {
+		return pinned, false
+	}
+	if id != "" {
+		accountID, err := s.SessionAccountID(ctx, id, harness)
+		if err != nil {
+			return "", false
+		}
+		if custom {
+			return accountID, false
+		}
+		pinned = accountID
+	} else if pinned == "" {
+		account, err := s.newSessionAccount(ctx, p)
+		if err == nil {
+			pinned = account.ID
+		} else if errors.Is(err, ports.ErrAgentAccountDefaultUnusable) {
+			pinned, _ = s.defaultID(ctx, p)
+		}
+	}
+	return pinned, s.cachedReading(pinned).knownUnusable()
+}
+
+// CheckWaitingLogin checks the waiting account and dates success from the start of the check.
+func (s *Service) CheckWaitingLogin(ctx context.Context, id string) (time.Time, bool) {
+	account, err := s.find(ctx, id)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if account.APIKey() {
+		at := s.now()
+		key, err := readAPIKey(account.Home)
+		return at, err == nil && s.checkKey(ctx, account.Provider, key) == nil
+	}
+	r := s.refreshReading(ctx, account, true)
+	if !r.confirmsLogin(account) {
+		return time.Time{}, false
+	}
+	return r.at, true
+}
+
+func (r *reading) confirmsLogin(account domain.AgentAccount) bool {
+	if r == nil || r.identityErr != "" || r.knownUnusable() || r.limitsConflict != nil || r.limitsProblem == domain.AgentAccountProblemNoAccess || r.limitsProblem == domain.AgentAccountProblemRenewalPending {
+		return false
+	}
+	return r.identity.LoggedIn && (account.Provider == domain.AgentAccountProviderClaude || account.PerToken() || !r.identity.SignedIn || r.limitsErr == "")
 }

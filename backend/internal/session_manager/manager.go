@@ -1898,12 +1898,29 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	id := rec.ID
+	waitForLogin := false
 	earlyAccountMatched := m.hasMatchingEarlyAccount(prep, id, cfg.Harness, cfg.AgentAccountID, project.Config.Env)
 	if (m.agentAccounts != nil || cfg.AgentAccountID != "") && !earlyAccountMatched {
 		err := ports.ErrAgentAccountUnknown
 		if m.agentAccounts != nil {
 			err = m.agentAccounts.BindSession(ctx, id, cfg.Harness, cfg.AgentAccountID)
 		}
+		if canWaitForLogin(cfg) && ports.NeedsAgentLogin(err) {
+			accountID := cfg.AgentAccountID
+			if accountID == "" {
+				accountID, err = m.agentAccounts.SessionAccountID(ctx, id, cfg.Harness)
+			} else {
+				err = nil
+			}
+			if err == nil {
+				err = m.agentAccounts.CommitSession(ctx, id, cfg.Harness, accountID)
+				waitForLogin = err == nil
+				if waitForLogin && mode == domain.SessionModeChat && m.chat != nil {
+					asyncChat = true
+				}
+			}
+		}
+
 		if err != nil {
 			if prep != nil {
 				cleanupCtx, cancel := spawnRollbackContext(ctx)
@@ -2090,6 +2107,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// from disk) so the opening prompt is complete before the files land.
 	if asyncChat {
 		started, promptBytes, systemPromptBytes, err := m.beginAsyncChatSpawn(ctx, asyncChatSpawn{
+			waitForLogin:      waitForLogin,
 			attribution:       spawnAttr,
 			cfg:               cfg,
 			project:           project,
@@ -2271,6 +2289,21 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, false, false)
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn %s: %w: no agent adapter for harness %q", id, ErrUnknownHarness, cfg.Harness)
 	}
+	parkTerminal := func() (domain.SessionRecord, int, int, error) {
+		rec.Metadata.Prompt = prompt
+		rec.Metadata.Branch, rec.Metadata.WorkspacePath, rec.Metadata.WorkspaceRepoPath = ws.Branch, ws.Path, ws.RepoPath
+		if err := m.store.UpdateSession(ctx, rec); err != nil {
+			return domain.SessionRecord{}, 0, 0, err
+		}
+		waiting, err := m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, domain.NeedsSignIn)
+		if err == nil && cfg.ClientRequestID != "" {
+			err = m.store.CommitClientRequestSession(ctx, id)
+		}
+		return waiting, promptBytes, systemPromptBytes, err
+	}
+	if waitForLogin {
+		return parkTerminal()
+	}
 	var env map[string]string
 	rec, env, err = m.prepareWorkerLaunchEnv(ctx, rec, project.Config.Env)
 	if err != nil {
@@ -2309,6 +2342,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			m.logger.Debug("spawn: launch authentication probe inconclusive; continuing",
 				"sessionID", id, "harness", cfg.Harness, "error", agentlaunch.RedactValues(authErr.Error(), project.Config.Env))
 		} else if status == ports.AgentAuthStatusUnauthorized {
+			if canWaitForLogin(cfg) {
+				return parkTerminal()
+			}
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn %s: %w", id, ports.ErrAgentAuthRequired)
 		}
@@ -5335,10 +5371,31 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 	if rec.IsTerminated {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrTerminated)
 	}
-	if rec.ProvisionState.IsProvisioning() {
+	if (rec.WaitingForLogin() || rec.ProvisionState == domain.SessionProvisionFailed) && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		project, err := m.loadSessionProject(ctx, rec)
+		if err != nil {
+			return RestoreResult{}, err
+		}
+		ws := ports.WorkspaceInfo{Path: rec.Metadata.WorkspacePath, RepoPath: rec.Metadata.WorkspaceRepoPath, Branch: rec.Metadata.Branch}
+		if _, err = m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, ""); err != nil {
+			return RestoreResult{}, err
+		}
+		result, err = m.relaunchSessionWithPolicy(ctx, "start", rec, project, ws, nil, true, false, "")
+		if err != nil {
+			state, message := domain.SessionProvisionFailed, err.Error()
+			if ports.NeedsAgentLogin(err) {
+				state, message = domain.SessionProvisionProvisioning, domain.NeedsSignIn
+			}
+			_, writeErr := m.setProvisionState(ctx, id, state, message)
+			return RestoreResult{}, errors.Join(err, writeErr)
+		}
+		result.Session, err = m.setProvisionState(ctx, id, domain.SessionProvisionReady, "")
+		return result, err
+	}
+	if rec.ProvisionState.IsProvisioning() && !rec.WaitingForLogin() {
 		return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrResumeInProgress)
 	}
-	if rec.ProvisionState == domain.SessionProvisionFailed {
+	if rec.ProvisionState == domain.SessionProvisionFailed || rec.WaitingForLogin() {
 		result, handedOff, err := m.retryFailedChatSpawn(ctx, rec, releaseHarness)
 		if handedOff {
 			releaseHarness = nil
@@ -10868,4 +10925,8 @@ func (m *Manager) logRelaunchFailure(operation string, id domain.SessionID, err 
 	if errors.As(err, &relaunchErr) {
 		m.logger.Warn(operation+": relaunch failed", "sessionID", id, "step", relaunchErr.Step, "error", err)
 	}
+}
+
+func canWaitForLogin(cfg ports.SpawnConfig) bool {
+	return cfg.Harness == domain.HarnessClaudeCode && (cfg.Kind == domain.KindWorker || cfg.Kind == domain.KindOrchestrator) && cfg.AutomationRunID == nil && cfg.Transfer == nil && cfg.Fork == nil
 }

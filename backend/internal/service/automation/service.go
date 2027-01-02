@@ -36,8 +36,12 @@ type Store interface {
 	ListActiveAutomationRuns(context.Context) ([]domain.AutomationRun, error)
 }
 
+// LaunchLogin checks the account for a new or continued run.
+type LaunchLogin func(context.Context, domain.SessionID, domain.AgentHarness, string) (string, bool)
+
 // Deps are the automation service's injectable dependencies.
 type Deps struct {
+	Login     LaunchLogin
 	Store     Store
 	Telemetry ports.EventSink
 	// Spawner is the existing daemon session service; automations do not add a
@@ -50,6 +54,7 @@ type Deps struct {
 
 // Service owns automation validation and scheduling behavior.
 type Service struct {
+	login     LaunchLogin
 	store     Store
 	telemetry ports.EventSink
 	spawner   SessionSpawner
@@ -74,7 +79,7 @@ func New(deps Deps) *Service {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1), launching: map[domain.AutomationRunID]int{}, launchSlots: make(chan struct{}, maxConcurrentLaunches)}
+	return &Service{login: deps.Login, store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1), launching: map[domain.AutomationRunID]int{}, launchSlots: make(chan struct{}, maxConcurrentLaunches)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.

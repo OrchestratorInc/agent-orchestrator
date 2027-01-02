@@ -1454,6 +1454,8 @@ function ChatWorkspaceContent({
 	const provisionError = session?.provisionError;
 	const provisionErrorDetail = session?.provisionErrorDetail;
 	const { branch: sessionBranch, naming: namingBranch } = sessionBranchPresentation(session);
+	const { t } = useTranslation();
+	const startupAgentName = agentLabel(snapshot.harness || session?.provider || "") || t("agentSwitch.agent");
 	const startup = useMemo(
 		() =>
 			hasStartup
@@ -1462,7 +1464,7 @@ function ChatWorkspaceContent({
 						steps: provisionSteps ?? [],
 						error: provisionError,
 						errorDetail: provisionErrorDetail,
-						agentName: agentLabel(snapshot.harness),
+						agentName: startupAgentName,
 						branch: sessionBranch,
 						namingBranch,
 						openingTurnId,
@@ -1483,7 +1485,7 @@ function ChatWorkspaceContent({
 			resumeError,
 			resumingAgent,
 			sessionBranch,
-			snapshot.harness,
+			startupAgentName,
 			startupState,
 		],
 	);
@@ -2575,7 +2577,6 @@ function ChatWorkspaceContent({
 			? "Conversation history is already being compacted."
 			: compactRefusal;
 	const stableUsage = useStableValue(snapshot.usage);
-	const { t } = useTranslation();
 	// Reads saved state: a new function on each heldNotesVersion change redraws the composer's strip.
 	const unsentContextLabel = useCallback((clientMessageId: string) => {
 		const count = readCarriedByMessage()[clientMessageId]?.carried.ids.length ?? 0;
@@ -3680,7 +3681,7 @@ function ChatWorkspaceContent({
 										willQueue={(Boolean(turn) && !sendResumesQueue) || sentTurnPending || startupQueues || accountMoveQueues}
 										queuePlaceholder={
 											session?.provisionState === "provisioning" || cloudStarting || accountMoveQueues
-												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
+												? t("chat.startup.queuePlaceholder", { agent: startupAgentName })
 												: undefined
 										}
 										starting={(quietWork ? startupState === "provisioning" : orchestratorStarting) || arrivingInChat || cloudStarting || composerStarting || restoring}
@@ -3699,7 +3700,7 @@ function ChatWorkspaceContent({
 												? arrivingPlaceholder
 												: (openingStarting && !session) || pendingInPlaceStart
 												// Same words the session shows once it can queue, so nothing changes on handoff.
-												? t("chat.startup.queuePlaceholder", { agent: agentLabel(snapshot.harness) })
+												? t("chat.startup.queuePlaceholder", { agent: startupAgentName })
 												: orchestratorBlocksComposer
 												? setupPlaceholder
 												: accountMoving || accountSwitching

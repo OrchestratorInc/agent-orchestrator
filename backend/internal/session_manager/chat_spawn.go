@@ -410,6 +410,22 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
+		if canWaitForLogin(in.cfg) && ports.NeedsAgentLogin(err) {
+			if !in.promptQueued {
+				if _, err := m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, ""); err != nil {
+					return domain.SessionRecord{}, err
+				}
+				if err := m.recordSpawnWorkspace(ctx, id, in.workspace); err != nil {
+					return domain.SessionRecord{}, err
+				}
+				if in.prompt != "" {
+					if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt, queuedOpeningPromptSender(in.cfg)); err != nil {
+						return domain.SessionRecord{}, err
+					}
+				}
+			}
+			return m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, domain.NeedsSignIn)
+		}
 		// No controller exists, so nothing provider-side needs closing. The
 		// runtime was never touched, hence runtimeDestroyed=false.
 		if providerConversationID != "" {

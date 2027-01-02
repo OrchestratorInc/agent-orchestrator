@@ -148,7 +148,8 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// conversation_activities_settled_session_cdc fires only on status changes, and
 	// conversation_turns_rolled_back_interaction_session_cdc only when rolled_back_at stops being NULL; repair does neither.
 	// sessions_cdc_update and pr_cdc_update also watch auto_inject_conflicts, which repair never writes.
-	const reviewed = "cb77154e9e5a7aeca4c88f83bac4415a0ed0bddb1cda5541ab7d2e17c5f75dfc"
+	// finish_chat_login_release only fires when a turn leaves the queue. Timestamp repair never updates state.
+	const reviewed = "f280c12cd7d43e4fc0d766fdbb5e1cf437ea3580421bb507828bae5ebe8da681"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

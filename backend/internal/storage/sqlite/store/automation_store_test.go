@@ -823,3 +823,101 @@ func TestClaimDoesNotSupersedeManualRuns(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomationWaitSurvivesNewerScheduleAndOnlyReleasesOnce(t *testing.T) {
+	store := newTestStore(t)
+	seedProject(t, store, "scheduled")
+	ctx := context.Background()
+	base := time.Date(2026, time.August, 25, 9, 0, 0, 0, time.UTC)
+	if _, err := store.CreateAutomation(ctx, domain.Automation{
+		ID: "automation-1", ProjectID: "scheduled", DisplayName: "Triage", Prompt: "Review",
+		Kind: domain.KindWorker, RRuleText: "FREQ=HOURLY", Timezone: "UTC", Enabled: true,
+		NextRunAt: base.Add(3 * time.Hour), CreatedAt: base, UpdatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	create := func(id domain.AutomationRunID, at time.Time) {
+		if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{ID: id, AutomationID: "automation-1", ScheduledFor: at, Status: domain.AutomationRunPending, CreatedAt: at, UpdatedAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.CreateAgentAccount(ctx, domain.AgentAccount{ID: "original", Provider: domain.AgentAccountProviderClaude, Home: t.TempDir(), CreatedAt: base}); err != nil {
+		t.Fatal(err)
+	}
+	create("first", base)
+	if _, ok, err := store.ClaimNextAutomationRun(ctx, base, base.Add(time.Minute)); err != nil || !ok {
+		t.Fatal("claim", err)
+	}
+	if err := store.WaitForAutomationLogin(ctx, "first", "original", base); err != nil {
+		t.Fatal(err)
+	}
+	later := base.Add(time.Hour)
+	if err := store.ConfirmAutomationLogin(ctx, "other", later); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.ClaimNextAutomationRun(ctx, later, later); err != nil || ok {
+		t.Fatal("wrong account released run", err)
+	}
+	due := base.Add(4 * time.Hour)
+	if rows, err := store.ListDueAutomations(ctx, due, 10); err != nil || len(rows) != 0 {
+		t.Fatalf("waiting schedule accumulated runs: %v %v", rows, err)
+	}
+	for range 2 {
+		if err := store.ConfirmAutomationLogin(ctx, "original", later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if first, ok, err := store.GetAutomationRun(ctx, "first"); err != nil || !ok || first.ErrorMessage != "" {
+		t.Fatalf("confirmed run still waiting: %+v %v", first, err)
+	}
+	if rows, err := store.ListDueAutomations(ctx, due, 10); err != nil || len(rows) != 1 {
+		t.Fatalf("schedule did not resume: %v %v", rows, err)
+	}
+	create("second", later)
+	run, ok, err := store.ClaimNextAutomationRun(ctx, later, later.Add(time.Minute))
+	if err != nil || !ok || run.ID != "first" || run.LoginAccountID != "original" {
+		t.Fatalf("claim %+v %v", run, err)
+	}
+	if err := store.WaitForAutomationLogin(ctx, "first", "original", later); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.ClaimNextAutomationRun(ctx, later, later.Add(time.Minute)); err != nil || ok {
+		t.Fatal("claimed a newer occurrence while the first waited again", err)
+	}
+	if active, err := store.ListActiveAutomationRuns(ctx); err != nil || len(active) != 1 || active[0].ID != "first" || active[0].ErrorMessage != domain.NeedsSignIn {
+		t.Fatalf("waiting run hidden: %+v %v", active, err)
+	}
+	if err := store.DeleteAgentAccount(ctx, "original"); err != nil {
+		t.Fatal(err)
+	}
+	if first, ok, err := store.GetAutomationRun(ctx, "first"); err != nil || !ok || first.Status != domain.AutomationRunFailed || first.ErrorMessage == domain.NeedsSignIn {
+		t.Fatalf("removed account: %+v %v", first, err)
+	}
+	if next, ok, err := store.ClaimNextAutomationRun(ctx, later, later.Add(time.Minute)); err != nil || !ok || next.ID != "second" {
+		t.Fatalf("next claim: %+v %v", next, err)
+	}
+	if err := store.WaitForAutomationLogin(ctx, "second", "original", later); err != nil {
+		t.Fatal(err)
+	}
+	if second, ok, err := store.GetAutomationRun(ctx, "second"); err != nil || !ok || second.Status != domain.AutomationRunFailed || second.ErrorMessage != "The account for this run was removed" {
+		t.Fatalf("account removed before waiting: %+v %v", second, err)
+	}
+	create("third", due)
+	if run, ok, err := store.ClaimNextAutomationRun(ctx, due, due.Add(time.Minute)); err != nil || !ok || run.ID != "third" {
+		t.Fatal("device claim", err)
+	}
+	device := domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude)
+	if err := store.WaitForAutomationLogin(ctx, "third", device, due); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := store.WaitingAutomationAccounts(ctx); err != nil || len(ids) != 1 || ids[0] != device {
+		t.Fatal("device wait", ids, err)
+	}
+	if _, err := store.DeleteAutomation(ctx, "automation-1"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := store.WaitingAutomationAccounts(ctx); err != nil || len(ids) != 0 {
+		t.Fatal("deleted automation still waiting", ids, err)
+	}
+}

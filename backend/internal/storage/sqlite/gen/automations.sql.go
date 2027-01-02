@@ -42,6 +42,28 @@ func (q *Queries) AdvanceAutomationSchedule(ctx context.Context, arg AdvanceAuto
 	return result.RowsAffected()
 }
 
+const automationAccountExists = `-- name: AutomationAccountExists :one
+SELECT EXISTS (SELECT 1 FROM agent_accounts WHERE id = ?)
+`
+
+func (q *Queries) AutomationAccountExists(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, automationAccountExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const automationLoginAccount = `-- name: AutomationLoginAccount :one
+SELECT account_id FROM automation_run_logins WHERE run_id = ?
+`
+
+func (q *Queries) AutomationLoginAccount(ctx context.Context, runID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, automationLoginAccount, runID)
+	var account_id string
+	err := row.Scan(&account_id)
+	return account_id, err
+}
+
 const automationRunDedupeExists = `-- name: AutomationRunDedupeExists :one
 SELECT EXISTS (
     SELECT 1 FROM automation_runs
@@ -152,6 +174,25 @@ func (q *Queries) AutomationSessionReadyToComplete(ctx context.Context, arg Auto
 	return exists, err
 }
 
+const cancelRemovedAccountRuns = `-- name: CancelRemovedAccountRuns :exec
+UPDATE automation_runs
+SET status = 'failed', finished_at = ?1, updated_at = ?1,
+    error_message = 'The account for this run was removed'
+WHERE status = 'pending' AND id IN (
+    SELECT run_id FROM automation_run_logins WHERE account_id = ?2
+)
+`
+
+type CancelRemovedAccountRunsParams struct {
+	Now       sql.NullTime
+	AccountID string
+}
+
+func (q *Queries) CancelRemovedAccountRuns(ctx context.Context, arg CancelRemovedAccountRunsParams) error {
+	_, err := q.db.ExecContext(ctx, cancelRemovedAccountRuns, arg.Now, arg.AccountID)
+	return err
+}
+
 const claimAutomationRun = `-- name: ClaimAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'spawning', attempt_count = attempt_count + 1,
@@ -187,6 +228,23 @@ func (q *Queries) ClaimAutomationRun(ctx context.Context, arg ClaimAutomationRun
 	return result.RowsAffected()
 }
 
+const clearAutomationLoginMessage = `-- name: ClearAutomationLoginMessage :exec
+UPDATE automation_runs SET error_message = NULL
+WHERE status = 'pending' AND id IN (
+    SELECT run_id FROM automation_run_logins WHERE account_id = ? AND waiting_since < ?
+)
+`
+
+type ClearAutomationLoginMessageParams struct {
+	AccountID    string
+	WaitingSince sql.NullTime
+}
+
+func (q *Queries) ClearAutomationLoginMessage(ctx context.Context, arg ClearAutomationLoginMessageParams) error {
+	_, err := q.db.ExecContext(ctx, clearAutomationLoginMessage, arg.AccountID, arg.WaitingSince)
+	return err
+}
+
 const completeAutomationRun = `-- name: CompleteAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'completed', finished_at = ?, claimed_at = NULL,
@@ -206,6 +264,21 @@ func (q *Queries) CompleteAutomationRun(ctx context.Context, arg CompleteAutomat
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const confirmAutomationLogin = `-- name: ConfirmAutomationLogin :exec
+UPDATE automation_run_logins SET waiting_since = NULL
+WHERE account_id = ? AND waiting_since < ?
+`
+
+type ConfirmAutomationLoginParams struct {
+	AccountID    string
+	WaitingSince sql.NullTime
+}
+
+func (q *Queries) ConfirmAutomationLogin(ctx context.Context, arg ConfirmAutomationLoginParams) error {
+	_, err := q.db.ExecContext(ctx, confirmAutomationLogin, arg.AccountID, arg.WaitingSince)
+	return err
 }
 
 const countAutomationRuns = `-- name: CountAutomationRuns :one
@@ -267,6 +340,16 @@ func (q *Queries) DeleteAutomation(ctx context.Context, id domain.AutomationID) 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const detachIncompleteAutomationLaunch = `-- name: DetachIncompleteAutomationLaunch :exec
+UPDATE sessions SET automation_run_id = NULL
+WHERE automation_run_id = ? AND is_terminated = 1 AND automation_launch_completed = 0
+`
+
+func (q *Queries) DetachIncompleteAutomationLaunch(ctx context.Context, automationRunID *domain.AutomationRunID) error {
+	_, err := q.db.ExecContext(ctx, detachIncompleteAutomationLaunch, automationRunID)
+	return err
 }
 
 const failAutomationRun = `-- name: FailAutomationRun :execrows
@@ -498,6 +581,11 @@ SELECT r.id, r.automation_id, r.scheduled_for, r.session_id, r.status,
 FROM automation_runs r
 JOIN automations a ON a.id = r.automation_id
 WHERE r.status = 'pending'
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_run_logins l JOIN automation_runs held ON held.id = l.run_id
+      WHERE held.automation_id = r.automation_id AND held.status = 'pending' AND l.waiting_since IS NOT NULL
+        AND (held.id = r.id OR a.trigger_kind = 'schedule')
+  )
   AND (a.enabled = 1 OR r.manual = 1)
   AND NOT EXISTS (
       SELECT 1 FROM automation_runs active
@@ -697,6 +785,7 @@ SELECT id, automation_id, scheduled_for, session_id, status, attempt_count,
     created_at, updated_at, prompt, dedupe_key, manual
 FROM automation_runs
 WHERE status IN ('spawning', 'running')
+   OR (status = 'pending' AND id IN (SELECT run_id FROM automation_run_logins WHERE waiting_since IS NOT NULL))
 ORDER BY scheduled_for, id
 `
 
@@ -884,6 +973,11 @@ SELECT id, project_id, display_name, prompt, kind, harness, rrule_text,
 FROM automations
 WHERE enabled = 1 AND trigger_kind = 'schedule' AND next_run_at <= ?
   AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE archived_at IS NULL))
+  -- Keep the claimed occurrence visible. Catch up on the usual schedule after sign-in.
+  AND NOT EXISTS (
+      SELECT 1 FROM automation_runs r JOIN automation_run_logins l ON l.run_id = r.id
+      WHERE r.automation_id = automations.id AND r.status = 'pending' AND l.waiting_since IS NOT NULL
+  )
 ORDER BY next_run_at, id
 LIMIT ?
 `
@@ -1109,6 +1203,7 @@ SET status = 'failed', finished_at = ?1, updated_at = ?1,
     claimed_at = NULL, lease_expires_at = NULL,
     error_message = 'Superseded by a newer scheduled occurrence'
 WHERE status = 'pending' AND manual = 0 AND scheduled_for <= ?1
+  AND NOT EXISTS (SELECT 1 FROM automation_run_logins l WHERE l.run_id = automation_runs.id)
   AND automation_id IN (SELECT id FROM automations WHERE trigger_kind = 'schedule')
   AND EXISTS (
       SELECT 1 FROM automation_runs newer
@@ -1189,4 +1284,49 @@ func (q *Queries) UpdateAutomation(ctx context.Context, arg UpdateAutomationPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const waitForAutomationLogin = `-- name: WaitForAutomationLogin :exec
+INSERT INTO automation_run_logins (run_id, account_id, waiting_since)
+VALUES (?, ?, ?)
+ON CONFLICT(run_id) DO UPDATE SET account_id = excluded.account_id, waiting_since = excluded.waiting_since
+`
+
+type WaitForAutomationLoginParams struct {
+	RunID        string
+	AccountID    string
+	WaitingSince sql.NullTime
+}
+
+func (q *Queries) WaitForAutomationLogin(ctx context.Context, arg WaitForAutomationLoginParams) error {
+	_, err := q.db.ExecContext(ctx, waitForAutomationLogin, arg.RunID, arg.AccountID, arg.WaitingSince)
+	return err
+}
+
+const waitingAutomationAccounts = `-- name: WaitingAutomationAccounts :many
+SELECT DISTINCT l.account_id FROM automation_run_logins l JOIN automation_runs r ON r.id = l.run_id
+WHERE l.waiting_since IS NOT NULL AND r.status = 'pending'
+`
+
+func (q *Queries) WaitingAutomationAccounts(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, waitingAutomationAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

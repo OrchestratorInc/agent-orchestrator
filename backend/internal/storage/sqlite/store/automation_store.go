@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"time"
 
@@ -254,6 +255,10 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 			return err
 		}
 		claimed, found = automationRunFromGen(row), true
+		claimed.LoginAccountID, err = q.AutomationLoginAccount(ctx, string(candidate.ID))
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -471,7 +476,7 @@ func (s *Store) GetAutomationRun(ctx context.Context, id domain.AutomationRunID)
 	return automationRunFromGen(row), true, nil
 }
 
-// ListActiveAutomationRuns returns spawning and running rows in occurrence order.
+// ListActiveAutomationRuns includes runs blocking later occurrences while waiting for sign-in.
 func (s *Store) ListActiveAutomationRuns(ctx context.Context) ([]domain.AutomationRun, error) {
 	rows, err := s.qr.ListActiveAutomationRuns(ctx)
 	if err != nil {
@@ -641,4 +646,48 @@ func (s *Store) LatestAutomationRunSessionID(ctx context.Context, id domain.Auto
 		return "", false, errors.Errorf("latest automation run session %s: %w", id, err)
 	}
 	return *sessionID, true, nil
+}
+
+// WaitForAutomationLogin returns a claim to pending and pins its account in one transaction.
+func (s *Store) WaitForAutomationLogin(ctx context.Context, id domain.AutomationRunID, accountID string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "wait for automation login", func(q *gen.Queries) error {
+		rows, err := q.ReleaseAutomationRun(ctx, gen.ReleaseAutomationRunParams{ErrorMessage: nullableString(domain.NeedsSignIn), UpdatedAt: now, ID: id})
+		if err != nil || rows == 0 {
+			return err
+		}
+		if err := q.DetachIncompleteAutomationLaunch(ctx, &id); err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(domain.AgentAccountProviders, func(p domain.AgentAccountProvider) bool { return accountID == domain.DeviceAgentAccountID(p) }) {
+			exists, err := q.AutomationAccountExists(ctx, accountID)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				_, err := q.FailAutomationRun(ctx, gen.FailAutomationRunParams{ID: id, FinishedAt: timePtrToNullTime(&now), UpdatedAt: now, ErrorMessage: nullableString("The account for this run was removed")})
+				return err
+			}
+		}
+		return q.WaitForAutomationLogin(ctx, gen.WaitForAutomationLoginParams{RunID: string(id), AccountID: accountID, WaitingSince: timePtrToNullTime(&now)})
+	})
+}
+
+// ConfirmAutomationLogin releases runs waiting before this account was checked.
+func (s *Store) ConfirmAutomationLogin(ctx context.Context, accountID string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "confirm automation login", func(q *gen.Queries) error {
+		until := timePtrToNullTime(&at)
+		if err := q.ClearAutomationLoginMessage(ctx, gen.ClearAutomationLoginMessageParams{AccountID: accountID, WaitingSince: until}); err != nil {
+			return err
+		}
+		return q.ConfirmAutomationLogin(ctx, gen.ConfirmAutomationLoginParams{AccountID: accountID, WaitingSince: until})
+	})
+}
+
+// WaitingAutomationAccounts lists accounts with a pending run awaiting sign-in.
+func (s *Store) WaitingAutomationAccounts(ctx context.Context) ([]string, error) {
+	return s.qr.WaitingAutomationAccounts(ctx)
 }

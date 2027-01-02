@@ -1215,6 +1215,7 @@ describe("AutomationsView", () => {
 		const base = { projectId: "demo", prompt: "Review", kind: "worker", harness: "codex", rrule: "FREQ=DAILY", timezone: "UTC", latestRun: { id: "today", status: "pending", scheduledFor: "2026-11-08T09:00:00Z" } };
 		const activeRun = { id: "yesterday", status: "running", scheduledFor: "2026-11-07T09:00:00Z", sessionId: "worker-7" };
 		mocks.automations = [
+			{ ...base, id: "waiting", displayName: "Waiting triage", enabled: true, activeRun: { id: "earlier", status: "pending", scheduledFor: activeRun.scheduledFor, errorMessage: "Needs sign-in" } },
 			{ ...base, id: "blocked", displayName: "Blocked triage", enabled: true, activeRun },
 			{ ...base, id: "paused", displayName: "Paused triage", enabled: false, activeRun },
 			{ ...base, id: "running", displayName: "Running triage", enabled: true, latestRun: activeRun, activeRun },
@@ -1223,6 +1224,7 @@ describe("AutomationsView", () => {
 		];
 		const user = userEvent.setup();
 		renderView();
+		expect(screen.getByRole("button", { name: /Waiting triage/ })).toHaveTextContent("Needs sign-in");
 		const scheduledFor = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(activeRun.scheduledFor));
 		await openDetails(user, "Paused triage");
 		expect(within(screen.getByRole("complementary", { name: "Paused triage" })).queryByText(/Waiting for/)).not.toBeInTheDocument();

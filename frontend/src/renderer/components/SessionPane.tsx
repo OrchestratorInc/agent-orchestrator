@@ -1,3 +1,4 @@
+import { waitingForSignIn } from "../lib/session-presentation";
 import { AlertTriangle } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useChatViewLease } from "../hooks/useChatViewLease";
@@ -55,6 +56,9 @@ export function SessionPane({
 	// A pane off screen sits in a hidden Activity, which lets the lease go.
 	useChatViewLease(session.id, session.hostId, session.mode === "chat" && !session.cloud && daemonReady);
 	const prOwners = useChatPROwners(session, projectSessions);
+	if (session.mode !== "chat" && waitingForSignIn(session)) {
+		return <div role="status" className="flex h-full items-center justify-center text-xs text-muted-foreground">{t("settings.connectors.status.needsSignIn")}</div>;
+	}
 	if (tabChat && session.provisionState === "failed") {
 		return (
 			<div className="flex h-full flex-col items-center justify-center gap-2 bg-background px-6">

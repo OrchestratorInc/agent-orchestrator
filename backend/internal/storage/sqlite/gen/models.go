@@ -257,6 +257,12 @@ type AutomationRun struct {
 	Manual         bool
 }
 
+type AutomationRunLogin struct {
+	RunID        string
+	AccountID    string
+	WaitingSince sql.NullTime
+}
+
 type AwakeState struct {
 	ID       int64
 	Document string
@@ -302,6 +308,10 @@ type ChatAttachmentLease struct {
 	ReclaimingAtMs sql.NullInt64
 	ReclaimedAtMs  sql.NullInt64
 	Accepting      int64
+}
+
+type ChatLoginRelease struct {
+	TurnID string
 }
 
 type CloudSessionAccess struct {

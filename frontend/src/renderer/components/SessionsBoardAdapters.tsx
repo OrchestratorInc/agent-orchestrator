@@ -15,6 +15,7 @@ import {
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
 import { Archive, Check, Copy, File, GitBranch, RotateCcw, Share2, Trash2 } from "@/components/app-icons";
+import { waitingForSignIn } from "../lib/session-presentation";
 import type { MessageKey } from "../i18n";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { usePointerRest } from "../hooks/usePointerRest";
@@ -76,8 +77,14 @@ export function toBoardSessionPresentation(
 	session: WorkspaceSession,
 	issue = trackerIssueLink(session.issueId),
 ): BoardSessionPresentation {
-	const provisioningStatus =
-		session.provisionState === "provisioning"
+	const provisioningStatus = waitingForSignIn(session)
+		? {
+				className: "text-status-needs-you",
+				indicatorClassName: "bg-status-needs-you",
+				label: appI18n.t("settings.connectors.status.needsSignIn"),
+				tone: "var(--color-status-needs-you)",
+			}
+		: session.provisionState === "provisioning"
 			? {
 					className: "text-status-working",
 					indicatorClassName: "bg-status-working animate-status-pulse",

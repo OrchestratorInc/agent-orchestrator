@@ -590,19 +590,24 @@ function StatusDot({ state }: { state: "failed" | "ran" | "waiting" }) {
 	);
 }
 
+function needsSignIn(run?: Pick<ListedRun, "status" | "errorMessage">) {
+	return run?.status === "pending" && run.errorMessage === "Needs sign-in";
+}
+
 function AutomationRow({ entry, projectName, selected, onSelect }: { entry: ListedAutomation; projectName: string; selected: boolean; onSelect: () => void }) {
 	const { t, i18n } = useTranslation();
 	const locale = i18n.resolvedLanguage;
 	const scheduleLabel = useScheduleLabel();
 	const item = entry.cloud ?? entry.local!;
 	const latest = (entry.cloud && cloudAutomationActiveRun(entry.cloud)) ?? item.latestRun;
-	const failed = item.enabled && runFailed(latest?.status);
+	const waiting = item.enabled && (needsSignIn(entry.local?.activeRun) || needsSignIn(entry.local?.latestRun));
+	const failed = item.enabled && !waiting && runFailed(latest?.status);
 	const failedAt = latest?.finishedAt ?? latest?.scheduledFor;
 	const schedule = item.trigger === "call" ? t("automations.whenCalled") : scheduleLabel(item.rrule);
 	return <article>
 		<Pressable id={automationRowId(entry.key)} aria-expanded={selected} aria-controls={selected ? AUTOMATION_DETAILS_ID : undefined} onClick={onSelect}
 			className={cn("flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2.5 text-start", selected ? "bg-interactive-hover" : "hover:bg-interactive-hover")}>
-			<StatusMark state={!item.enabled ? "paused" : failed ? "failed" : latest ? "ran" : "waiting"} />
+			<StatusMark state={waiting ? "waiting" : !item.enabled ? "paused" : failed ? "failed" : latest ? "ran" : "waiting"} />
 			<div className="min-w-0 flex-1">
 				<h2 className="flex min-w-0 items-center gap-1.5 text-control font-medium leading-5 text-foreground">
 					<span className="truncate">{item.displayName}</span>
@@ -617,7 +622,7 @@ function AutomationRow({ entry, projectName, selected, onSelect }: { entry: List
 				</p>
 			</div>
 			<span className={cn("sr-only shrink-0 text-caption tabular-nums @md:not-sr-only", failed ? "text-destructive" : item.enabled ? "text-foreground" : "text-muted-foreground")}>
-				{!item.enabled
+				{waiting ? t("settings.connectors.status.needsSignIn") : !item.enabled
 					? t("automations.paused")
 					: failed && failedAt
 						? t("automations.failedOn", { date: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(new Date(failedAt)) })
@@ -767,7 +772,8 @@ function RunHistory({ error, runs = [], onOpenSession }: { error?: string | null
 						{runs.slice(0, visibleRuns).map((run) => {
 							const failed = runFailed(run.status);
 							const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
-							const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
+							const waiting = needsSignIn(run);
+							const status = waiting ? t("settings.connectors.status.needsSignIn") : duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
 							const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
 							return (
 								<li key={run.id} data-testid="automation-run" data-session={run.sessionId} className="flex min-h-9 items-center gap-2.5 py-1.5">
@@ -777,13 +783,13 @@ function RunHistory({ error, runs = [], onOpenSession }: { error?: string | null
 										{run.manual ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
 										{run.sessionEnded ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.sessionEnded")}</span> : null}
 									</p>
-									{run.errorMessage ? (
+									{run.errorMessage && !waiting ? (
 										// The error stays one hover or focus away, so a long message never stretches the row.
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<Pressable type="button" aria-label={runStatusLabel(status, run.errorMessage)} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
 													{status}
-													<CircleAlert aria-hidden="true" className={cn("size-icon-sm", run.status === "skipped" ? "text-muted-foreground" : "text-destructive")} />
+													{run.status === "pending" ? <Clock aria-hidden="true" className="size-icon-sm" /> : <CircleAlert aria-hidden="true" className={cn("size-icon-sm", run.status === "skipped" ? "text-muted-foreground" : "text-destructive")} />}
 												</Pressable>
 											</TooltipTrigger>
 											<TooltipContent side="left" className="max-w-72 break-words">{run.errorMessage}</TooltipContent>

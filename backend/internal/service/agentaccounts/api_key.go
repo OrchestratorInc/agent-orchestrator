@@ -115,7 +115,7 @@ func (s *Service) AddAPIKeyAccount(ctx context.Context, p domain.AgentAccountPro
 		return AccountView{}, err
 	}
 	keep = true
-	s.read(ctx, account)
+	s.confirmSavedKey(ctx, account)
 	s.notifyDefaultChanged(p)
 	return s.view(ctx, id)
 }
@@ -248,7 +248,7 @@ func (s *Service) ReplaceAPIKey(ctx context.Context, accountID, key string) (Acc
 		}
 		return AccountView{}, err
 	}
-	s.read(ctx, account)
+	s.confirmSavedKey(ctx, account)
 	s.notifyDefaultChanged(account.Provider)
 	return s.view(ctx, account.ID)
 }
@@ -386,4 +386,14 @@ func readAPIKey(home string) (string, error) {
 		return "", errors.New("read api key: the saved key is invalid")
 	}
 	return key, nil
+}
+
+func (s *Service) confirmSavedKey(ctx context.Context, account domain.AgentAccount) {
+	s.read(ctx, account)
+	s.mu.Lock()
+	confirmed := s.loginConfirmed
+	s.mu.Unlock()
+	if confirmed != nil {
+		confirmed(account, s.now())
+	}
 }

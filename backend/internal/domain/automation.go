@@ -56,8 +56,7 @@ type Automation struct {
 	ContinueSession     bool         `json:"continueSession"`
 	// LatestRun and ActiveRun are populated by list/get service reads for API
 	// projection. They are derived from automation_runs and never persisted on
-	// the definition row. ActiveRun is the spawning or running run, if any,
-	// that later occurrences wait behind.
+	// the definition row. ActiveRun is the run that later occurrences wait behind.
 	LatestRun *AutomationRun `json:"-"`
 	ActiveRun *AutomationRun `json:"-"`
 }
@@ -125,6 +124,7 @@ type AutomationPage struct {
 
 // AutomationRun is the durable execution record for one scheduled occurrence.
 type AutomationRun struct {
+	LoginAccountID string              `json:"-"`
 	ID             AutomationRunID     `json:"id"`
 	AutomationID   AutomationID        `json:"automationId"`
 	ScheduledFor   time.Time           `json:"scheduledFor"`

@@ -929,3 +929,11 @@ func (s Session) LastEventAt() time.Time {
 func (s SessionRecord) NeedsImportResume() bool {
 	return s.Metadata.ImportSource != nil && !s.Metadata.ImportSource.Adopted
 }
+
+// NeedsSignIn is the sign-in demand shown on pending work.
+const NeedsSignIn = "Needs sign-in"
+
+// WaitingForLogin reports whether sign-in can continue this start.
+func (r SessionRecord) WaitingForLogin() bool {
+	return !r.IsTerminated && r.ProvisionState.IsProvisioning() && r.ProvisionError == NeedsSignIn
+}

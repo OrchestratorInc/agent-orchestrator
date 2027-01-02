@@ -164,6 +164,7 @@ export function isSessionRowWorking(session: {
 	activity?: SessionActivity | null;
 	displayStatus?: string;
 	provisionState?: string;
+	provisionError?: string;
 }): boolean {
 	if (session.displayStatus === "Terminated") return false;
 	return session.provisionState === "provisioning" || isAgentActivityWorking(session.activity);
@@ -183,6 +184,7 @@ export function isSessionRowWorkingIndicator(indicator: SessionRowIndicator | nu
 export function getSessionRowIndicator(
 	session: Parameters<typeof getSessionRowMarker>[0] & Parameters<typeof isSessionRowWorking>[0],
 ): SessionRowIndicator | null {
+	if (waitingForSignIn(session)) return "input";
 	if (isSessionRowWorking(session)) {
 		return session.displayStatus === "Fixing CI failures" ? "fixing_ci" : "working";
 	}
@@ -254,3 +256,8 @@ export type {
 	SessionTimelinePillStatus,
 	SessionTimelinePillView,
 };
+
+
+export function waitingForSignIn(session?: { provisionState?: string; provisionError?: string } | null): boolean {
+	return session?.provisionState === "provisioning" && session.provisionError === "Needs sign-in";
+}
