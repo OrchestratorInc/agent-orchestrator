@@ -5153,7 +5153,12 @@ paths:
         Stops the session's agent, then commits the session's uncommitted
         work, ignored files aside, as one commit on its branch and pushes the
         branch, so an AO daemon's move/import can continue the session from
-        it. Delete the session once the import succeeds; if the move fails,
+        it. Delete the session only once the import succeeds with the whole
+        conversation. An import can succeed with the handoffNote alone, so
+        keep the session when the answer has transcriptOmitted, has no
+        transcript for a session that has a conversation, or when the import
+        could not place all of it, until the conversation has moved or the
+        person accepts a move without it. If the move fails,
         agent/restart starts its terminal agent again. Viewers get 403. A
         branch the remote has commits for that the session lacks fails the
         push. Asked again while a move holds the session (its export running,
@@ -5180,6 +5185,7 @@ paths:
             another moveId. Ignored with a moveId, and by a control plane from
             before session.moveCancel.
           schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/MoveMaxTranscriptBytes"
         - name: copyArtifacts
           in: query
           required: false
@@ -5306,8 +5312,10 @@ paths:
         Waits up to about 50 s on an export move/export started and answers as
         it does: the move once done (a late answer is adopted, no second export
         runs), 202 while its worker is still on it, 504 MOVE_EXPORT_TIMED_OUT
-        once it can no longer finish.
+        once it can no longer finish. When to delete the session is as for
+        move/export: never while the only copy of its conversation is here.
       parameters:
+        - $ref: "#/components/parameters/MoveMaxTranscriptBytes"
         - name: copyArtifacts
           in: query
           required: false
@@ -5469,7 +5477,11 @@ paths:
             schema:
               type: string
               format: binary
-              description: At most 32 MiB gzipped and 64 MiB unzipped.
+              description: >-
+                At most the offering's maxTranscriptUploadBytes gzipped and
+                its maxTranscriptBytes unzipped; 32 MiB and 64 MiB where the
+                offering names neither. Over either it is 413
+                transcript_too_large.
       responses:
         "204":
           description: Stored.
@@ -12249,6 +12261,22 @@ components:
         `worker:transport` for workspace and terminal transport, and
         `worker:notification` for durable agent notification intake.
   parameters:
+    MoveMaxTranscriptBytes:
+      name: maxTranscriptBytes
+      in: query
+      required: false
+      description: >-
+        The longest conversation the caller takes with the move, in bytes,
+        unzipped. A longer one is left out of the answer, which then says
+        transcriptOmitted; the move itself is not refused. Without it the
+        limit is 67108864 (64 MiB), the most a caller from before this
+        parameter could take, and a longer one is left out the same way. The
+        limit is each request's own and is not kept with the move, so send
+        the same one on every request for a move: the export, each wait on it
+        (the 202's Location carries it) and each retry. A lower one on a
+        retry leaves out a conversation an earlier answer had, and says
+        nothing of whether an import of that answer placed it.
+      schema: { type: integer, format: int64, minimum: 1 }
     SkillFolder:
       name: folder
       in: path
@@ -12791,6 +12819,17 @@ components:
               type: string
               format: byte
               description: The sidecar folder (subagent transcripts, saved tool output) as a gzipped tar, when there is one.
+        transcriptOmitted:
+          type: string
+          description: >-
+            Why a conversation the session has is not in transcript: too_large
+            when it is over the request's maxTranscriptBytes, or over 64 MiB
+            without one. The moved session continues from handoffNote, and the
+            full conversation is only in the session it moved from: keep that
+            one until the conversation has moved, or the person accepts a move
+            without it. Clients must tolerate reasons added later. Absent when
+            nothing was left out, and from an older control plane, which
+            leaves one out without saying so.
     SessionMoveRepository:
       type: object
       description: Where a moved session left one of its repositories.
@@ -14489,6 +14528,23 @@ components:
           description: >-
             The largest file one session attachment may be, in bytes. Sent
             with attachments in features and omitted without it.
+        maxTranscriptBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >-
+            The longest conversation a session moving here may bring
+            (putSessionTranscriptImport), in bytes, unzipped. Sent with
+            session.transcriptImport in features. Absent from older control
+            planes: read that as 67108864 (64 MiB).
+        maxTranscriptUploadBytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >-
+            The most that conversation's upload may be, in bytes, gzipped.
+            Sent with maxTranscriptBytes. Absent from older control planes:
+            read that as 33554432 (32 MiB).
         customCoder:
           type: boolean
           description: >-

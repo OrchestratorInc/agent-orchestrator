@@ -2501,7 +2501,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Stops the session's agent, then commits the session's uncommitted work, ignored files aside, as one commit on its branch and pushes the branch, so an AO daemon's move/import can continue the session from it. Delete the session once the import succeeds; if the move fails, agent/restart starts its terminal agent again. Viewers get 403. A branch the remote has commits for that the session lacks fails the push. Asked again while a move holds the session (its export running, or answered and the move neither ended nor abandoned), it answers with that move, under the same moveId (200 once answered, 202 while it runs), instead of starting another. */
+        /** @description Stops the session's agent, then commits the session's uncommitted work, ignored files aside, as one commit on its branch and pushes the branch, so an AO daemon's move/import can continue the session from it. Delete the session only once the import succeeds with the whole conversation. An import can succeed with the handoffNote alone, so keep the session when the answer has transcriptOmitted, has no transcript for a session that has a conversation, or when the import could not place all of it, until the conversation has moved or the person accepts a move without it. If the move fails, agent/restart starts its terminal agent again. Viewers get 403. A branch the remote has commits for that the session lacks fails the push. Asked again while a move holds the session (its export running, or answered and the move neither ended nor abandoned), it answers with that move, under the same moveId (200 once answered, 202 while it runs), instead of starting another. */
         post: operations["exportSessionMove"];
         delete?: never;
         options?: never;
@@ -2520,7 +2520,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description Waits up to about 50 s on an export move/export started and answers as it does: the move once done (a late answer is adopted, no second export runs), 202 while its worker is still on it, 504 MOVE_EXPORT_TIMED_OUT once it can no longer finish. */
+        /** @description Waits up to about 50 s on an export move/export started and answers as it does: the move once done (a late answer is adopted, no second export runs), 202 while its worker is still on it, 504 MOVE_EXPORT_TIMED_OUT once it can no longer finish. When to delete the session is as for move/export: never while the only copy of its conversation is here. */
         get: operations["getSessionMoveExport"];
         put?: never;
         post?: never;
@@ -6308,6 +6308,8 @@ export interface components {
                  */
                 sidecarGzip?: string;
             };
+            /** @description Why a conversation the session has is not in transcript: too_large when it is over the request's maxTranscriptBytes, or over 64 MiB without one. The moved session continues from handoffNote, and the full conversation is only in the session it moved from: keep that one until the conversation has moved, or the person accepts a move without it. Clients must tolerate reasons added later. Absent when nothing was left out, and from an older control plane, which leaves one out without saying so. */
+            transcriptOmitted?: string;
         };
         /** @description Where a moved session left one of its repositories. */
         SessionMoveRepository: {
@@ -7105,6 +7107,16 @@ export interface components {
              * @description The largest file one session attachment may be, in bytes. Sent with attachments in features and omitted without it.
              */
             maxAttachmentBytes?: number;
+            /**
+             * Format: int64
+             * @description The longest conversation a session moving here may bring (putSessionTranscriptImport), in bytes, unzipped. Sent with session.transcriptImport in features. Absent from older control planes: read that as 67108864 (64 MiB).
+             */
+            maxTranscriptBytes?: number;
+            /**
+             * Format: int64
+             * @description The most that conversation's upload may be, in bytes, gzipped. Sent with maxTranscriptBytes. Absent from older control planes: read that as 33554432 (32 MiB).
+             */
+            maxTranscriptUploadBytes?: number;
             /** @description The organization may connect its own Coder deployment: it is on a paid plan, or holds the coder capability (WorkOS metadata capabilities=coder), and the deployment offers coder. Also true while the organization still has a stored connection, so it can inspect or clear one. Absent from older control planes. */
             customCoder?: boolean;
             /** @description Whether cloud sessions keep artifact files. When false the artifact routes return 404 and requestedOutput "artifact" is rejected. Older control planes omit it. */
@@ -13263,6 +13275,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The longest conversation the caller takes with the move, in bytes, unzipped. A longer one is left out of the answer, which then says transcriptOmitted; the move itself is not refused. Without it the limit is 67108864 (64 MiB), the most a caller from before this parameter could take, and a longer one is left out the same way. The limit is each request's own and is not kept with the move, so send the same one on every request for a move: the export, each wait on it (the 202's Location carries it) and each retry. A lower one on a retry leaves out a conversation an earlier answer had, and says nothing of whether an import of that answer placed it. */
+        MoveMaxTranscriptBytes: number;
         /** @description The skill's folder name, one path segment. */
         SkillFolder: string;
         /** @description The computer a laptop skill comes from: an id the desktop app keeps, 32 lowercase hex characters. Required with source=laptop on upload. */
@@ -18512,6 +18526,8 @@ export interface operations {
                 moveId?: string;
                 /** @description The id for the export this call starts, chosen by the caller, so that it can cancel the move (move/cancel) before this answers. Repeated while that export holds the session, the call answers with it; once cancelled under this id, with 409 MOVE_CANCELLED. While another move holds the session, or when this id's export ended, the answer has another moveId. Ignored with a moveId, and by a control plane from before session.moveCancel. */
                 newMoveId?: string;
+                /** @description The longest conversation the caller takes with the move, in bytes, unzipped. A longer one is left out of the answer, which then says transcriptOmitted; the move itself is not refused. Without it the limit is 67108864 (64 MiB), the most a caller from before this parameter could take, and a longer one is left out the same way. The limit is each request's own and is not kept with the move, so send the same one on every request for a move: the export, each wait on it (the 202's Location carries it) and each retry. A lower one on a retry leaves out a conversation an earlier answer had, and says nothing of whether an import of that answer placed it. */
+                maxTranscriptBytes?: components["parameters"]["MoveMaxTranscriptBytes"];
                 /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
                 copyArtifacts?: boolean;
                 /** @description true when the caller carries every repository of the session (SessionMoveExport.manifest.repositories). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
@@ -18583,6 +18599,8 @@ export interface operations {
     getSessionMoveExport: {
         parameters: {
             query?: {
+                /** @description The longest conversation the caller takes with the move, in bytes, unzipped. A longer one is left out of the answer, which then says transcriptOmitted; the move itself is not refused. Without it the limit is 67108864 (64 MiB), the most a caller from before this parameter could take, and a longer one is left out the same way. The limit is each request's own and is not kept with the move, so send the same one on every request for a move: the export, each wait on it (the 202's Location carries it) and each retry. A lower one on a retry leaves out a conversation an earlier answer had, and says nothing of whether an import of that answer placed it. */
+                maxTranscriptBytes?: components["parameters"]["MoveMaxTranscriptBytes"];
                 /** @description true when the caller copies the session's artifact files before it deletes the session. Only then does the answer list them (SessionMoveExport.artifacts). Without it the answer has no artifacts, as before they could move, and the files stay with the session. */
                 copyArtifacts?: boolean;
                 /** @description true when the caller carries every repository of the session (SessionMoveExport.manifest.repositories). Without it a session of several repositories is refused with 409 MOVE_MULTI_REPOSITORY, so a caller that predates them never moves only one. A session of one repository answers the same either way. Send it only when /me offering.features lists session.repositories. */
