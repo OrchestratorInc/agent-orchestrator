@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 const verifyTimeout = 10 * time.Second
@@ -58,7 +59,7 @@ func verifyDefaultProvider(ctx context.Context, env map[string]string) ports.Age
 		}
 	}
 	key := providerKey(env, provider)
-	if key == "" || !credentialEndpointAllowed(endpoint) {
+	if key == "" || agentcreds.IsClaudePlanToken(key) || !credentialEndpointAllowed(endpoint) {
 		return ports.AgentAuthStatusConfigured
 	}
 	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
@@ -70,6 +71,7 @@ func verifyDefaultProvider(ctx context.Context, env map[string]string) ports.Age
 	switch provider {
 	case "anthropic":
 		req.Header.Set("x-api-key", key)
+		req.Header.Set("User-Agent", "agent-orchestrator")
 		req.Header.Set("anthropic-version", "2023-06-01")
 	case "openai":
 		req.Header.Set("Authorization", "Bearer "+key)

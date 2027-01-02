@@ -17,9 +17,11 @@ and the broader provider sources already supported by each harness:
 - Muse Code: the account's model choices from `muse acp` session/new, run
   with `--no-session-log` so the probe is not saved in the user's history.
 
-Claude models come from the configured provider. Failed discovery retains the
-last cached catalog for matching discovery inputs; no hardcoded Claude list is
-substituted. Without a matching cache, manual model entry remains available.
+For a Claude plan, Claude Code reports models and effort levels through its
+stream-json initialization response. API keys and gateway credentials use
+the configured provider's model list. Failed discovery retains the last
+cached catalog for matching discovery inputs. Without a matching cache,
+manual model entry remains available.
 A successfully discovered catalog also preserves an explicitly configured model.
 
 Native model caches may include providers without configured credentials.

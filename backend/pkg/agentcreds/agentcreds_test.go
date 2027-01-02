@@ -69,7 +69,6 @@ func TestHeaderFollowsCredentialKind(t *testing.T) {
 		wantValue  string
 	}{
 		{KindAPIKey, "X-Api-Key", "secret-value"},
-		{KindOAuthToken, "Authorization", "Bearer secret-value"},
 		{KindAuthToken, "Authorization", "Bearer secret-value"},
 	}
 	for _, tc := range tests {
@@ -90,13 +89,27 @@ func TestHeaderFollowsCredentialKind(t *testing.T) {
 			if got.Header.Get("anthropic-version") != anthropicAPIVersion {
 				t.Fatal("every first-party request must carry anthropic-version")
 			}
-			if tc.kind == KindOAuthToken {
-				if got.Header.Get("anthropic-beta") != "claude-code-20250219,oauth-2025-04-20" ||
-					got.Header.Get("x-app") != "cli" || !strings.Contains(got.Header.Get("user-agent"), "claude-code/") {
-					t.Fatalf("OAuth headers = %#v, want Claude Code request contract", got)
-				}
+			if got.UserAgent() != "agent-orchestrator" || got.Header.Get("anthropic-beta") != "" || got.Header.Get("x-app") != "" {
+				t.Fatal("unexpected client identity")
 			}
 		})
+	}
+}
+
+func TestPlanLoginNeverReachesHTTP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("plan credential reached HTTP") }))
+	defer server.Close()
+	for _, provider := range []Provider{ProviderFirstParty, ProviderGateway} {
+		for _, cred := range []Credential{
+			{Kind: KindOAuthToken, Secret: "opaque-login"},
+			{Kind: KindAPIKey, Secret: " sk-ant-oat-fixture "},
+			{Kind: KindAuthToken, Secret: "sk-ant-oat-fixture"},
+		} {
+			cred.Provider, cred.BaseURL = provider, server.URL
+			if result := New(server.Client()).Validate(context.Background(), cred); result.State != StateUnknown {
+				t.Fatalf("%s %s: got %s", provider, cred.Kind, result.State)
+			}
+		}
 	}
 }
 
@@ -127,7 +140,7 @@ func TestRejectionCarriesTheProviderMessage(t *testing.T) {
 	defer server.Close()
 
 	result := New(server.Client()).Validate(context.Background(), Credential{
-		Kind: KindOAuthToken, Secret: "sk-ant-oat01-x", Provider: ProviderFirstParty, BaseURL: server.URL,
+		Kind: KindAuthToken, Secret: "gateway-key", Provider: ProviderFirstParty, BaseURL: server.URL,
 	})
 	if result.State != StateInvalid {
 		t.Fatalf("state = %q, want invalid", result.State)

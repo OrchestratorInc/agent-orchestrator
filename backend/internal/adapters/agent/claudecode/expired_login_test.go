@@ -38,6 +38,8 @@ func storedLoginContext(expiresAt time.Time, renewable bool, baseURL string) cla
 func apiKeyContext(baseURL string) claudeProviderContext {
 	resolved := storedLoginContext(time.Time{}, false, baseURL)
 	resolved.credential.Kind = agentcreds.KindAPIKey
+	resolved.credential.Secret = "fixture-key"
+	resolved.credential.Source = "ANTHROPIC_API_KEY"
 	return resolved
 }
 
@@ -262,7 +264,7 @@ func TestProviderCatalogFingerprintFollowsTheStoredToken(t *testing.T) {
 	now := time.Now()
 	pinClaudeNow(t, now)
 	previous := claudeModelAuthReport
-	claudeModelAuthReport = func(context.Context, string, string, map[string]string) (claudeAuthReport, bool) {
+	claudeModelAuthReport = func(context.Context, string, string, map[string]string, string) (claudeAuthReport, bool) {
 		loggedIn := true
 		return claudeAuthReport{LoggedIn: &loggedIn, APIProvider: "firstParty"}, true
 	}
@@ -337,7 +339,7 @@ func TestCurrentStoredLoginReadsOnlyAValidTokenWithoutTheCLI(t *testing.T) {
 func TestProviderCatalogFingerprintKeepsAPIKeyEncoding(t *testing.T) {
 	storedLoginDir(t)
 	previous := claudeModelAuthReport
-	claudeModelAuthReport = func(context.Context, string, string, map[string]string) (claudeAuthReport, bool) {
+	claudeModelAuthReport = func(context.Context, string, string, map[string]string, string) (claudeAuthReport, bool) {
 		loggedIn := true
 		return claudeAuthReport{LoggedIn: &loggedIn}, true
 	}
@@ -409,6 +411,7 @@ func TestPlanLoginModelsAreNotSharedAcrossModelOverrides(t *testing.T) {
 		resolved := storedLoginContext(now.Add(time.Hour), true, "")
 		resolved.cliOK, resolved.report = true, claudeAuthReport{LoggedIn: new(bool)}
 		*resolved.report.LoggedIn = true
+		resolved.fingerprint = "same-login"
 		resolved.opts.CommandEnv = map[string]string{"ANTHROPIC_DEFAULT_OPUS_MODEL": step.opus}
 		models, err := providerModelsFor(context.Background(), resolved)
 		if err != nil || len(models) != 1 || models[0].ID != step.opus || asked != step.asked {

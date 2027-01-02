@@ -102,10 +102,11 @@ var claudePlanModels = func(ctx context.Context, binary string, env map[string]s
 func planModelsFromAnswer(answer []byte) ([]agentcreds.Model, error) {
 	var body struct {
 		Models []struct {
-			Value         string   `json:"value"`
-			ResolvedModel string   `json:"resolvedModel"`
-			DisplayName   string   `json:"displayName"`
-			Efforts       []string `json:"supportedEffortLevels"`
+			Value          string   `json:"value"`
+			ResolvedModel  string   `json:"resolvedModel"`
+			DisplayName    string   `json:"displayName"`
+			Efforts        []string `json:"supportedEffortLevels"`
+			SupportsEffort *bool    `json:"supportsEffort"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(answer, &body); err != nil {
@@ -122,6 +123,9 @@ func planModelsFromAnswer(answer []byte) ([]agentcreds.Model, error) {
 			continue
 		}
 		seen[id] = true
+		if item.SupportsEffort != nil && !*item.SupportsEffort {
+			item.Efforts = []string{}
+		}
 		models = append(models, agentcreds.Model{ID: id, DisplayName: item.DisplayName, Efforts: item.Efforts})
 	}
 	return models, nil

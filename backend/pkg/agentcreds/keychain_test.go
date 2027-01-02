@@ -5,10 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestKeychainUsesAccountConfigDirectory(t *testing.T) {
@@ -24,7 +27,7 @@ func TestKeychainUsesAccountConfigDirectory(t *testing.T) {
 		{"exact path text", map[string]string{"CLAUDE_SECURESTORAGE_CONFIG_DIR": "/accounts/team/../team"}, "", "Claude Code-credentials-f1da4ba3"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cred, found := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+			cred, fingerprint, found := ResolveLocalWithFingerprint(context.Background(), ProviderFirstParty, ResolveOptions{
 				Env: envFrom(tc.env), ConfigDir: tc.configDir, GOOS: "darwin", AllowKeychain: true,
 				Runner: func(_ context.Context, _ string, args ...string) ([]byte, error) {
 					if args[2] == tc.service {
@@ -33,7 +36,7 @@ func TestKeychainUsesAccountConfigDirectory(t *testing.T) {
 					return nil, errors.New("item not found")
 				},
 			})
-			if !found || cred.Secret != "account-token" || cred.Source != "keychain" {
+			if !found || cred.Secret != "" || fingerprint != planFingerprint("account-token") || cred.Source != "keychain" {
 				t.Fatalf("account credential resolved = %v, source = %q", found, cred.Source)
 			}
 		})
@@ -92,11 +95,11 @@ func TestKeychainPrefersClaudeCodeAccountOverOlderItem(t *testing.T) {
 		{"stale item holds an old token", `{"claudeAiOauth":{"accessToken":"stale-token"}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cred, found := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+			cred, fingerprint, found := ResolveLocalWithFingerprint(context.Background(), ProviderFirstParty, ResolveOptions{
 				Env: envFrom(map[string]string{"USER": "someone"}), GOOS: "darwin", AllowKeychain: true,
 				Runner: fakeKeychain([3]string{service, "unknown", tc.stale}, current),
 			})
-			if !found || cred.Secret != "current-token" {
+			if !found || cred.Secret != "" || fingerprint != planFingerprint("current-token") {
 				t.Fatalf("credential resolved = %v, secret = %q", found, cred.Secret)
 			}
 		})
@@ -104,11 +107,11 @@ func TestKeychainPrefersClaudeCodeAccountOverOlderItem(t *testing.T) {
 }
 
 func TestKeychainStillReadsItemFiledUnderAnotherAccount(t *testing.T) {
-	cred, found := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+	cred, fingerprint, found := ResolveLocalWithFingerprint(context.Background(), ProviderFirstParty, ResolveOptions{
 		Env: envFrom(map[string]string{"USER": "someone"}), GOOS: "darwin", AllowKeychain: true,
 		Runner: fakeKeychain([3]string{"Claude Code-credentials", "unknown", `{"claudeAiOauth":{"accessToken":"only-token"}}`}),
 	})
-	if !found || cred.Secret != "only-token" {
+	if !found || cred.Secret != "" || fingerprint != planFingerprint("only-token") {
 		t.Fatalf("credential resolved = %v, secret = %q", found, cred.Secret)
 	}
 }
@@ -211,7 +214,7 @@ func TestKeychainValueFormats(t *testing.T) {
 		{"JSON without a token", "Claude Code-credentials", hex.EncodeToString([]byte("{\n}")), "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cred, found := ResolveLocal(context.Background(), ProviderFirstParty, ResolveOptions{
+			cred, fingerprint, found := ResolveLocalWithFingerprint(context.Background(), ProviderFirstParty, ResolveOptions{
 				// HOME is pinned so a miss cannot fall through to this machine's credentials file.
 				Env:  envFrom(map[string]string{"USER": "someone", "HOME": t.TempDir()}),
 				GOOS: "darwin", AllowKeychain: true,
@@ -223,9 +226,38 @@ func TestKeychainValueFormats(t *testing.T) {
 				}
 				return
 			}
+			if tc.wantKind == KindOAuthToken {
+				if !found || cred.Kind != KindOAuthToken || cred.Secret != "" || fingerprint != planFingerprint(tc.wantSecret) {
+					t.Fatal("expected only a login fingerprint")
+				}
+				return
+			}
 			if !found || cred.Secret != tc.wantSecret || cred.Kind != tc.wantKind {
 				t.Fatalf("resolved = %v, secret = %q, kind = %q", found, cred.Secret, cred.Kind)
 			}
 		})
+	}
+}
+
+func TestClaudeRenewalCheckHonorsKeychainBeforeExpiredFile(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".claude")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), []byte(`{"accessToken":"old","refreshToken":"refresh","expiresAt":1000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := ResolveOptions{GOOS: "darwin", AllowKeychain: true, Env: envFrom(map[string]string{"USER": "someone", "HOME": home}), Runner: fakeKeychain()}
+	if !ClaudeRenewalPending(t.Context(), opts, time.Now()) {
+		t.Fatal("missing keychain item should use expired file")
+	}
+	for _, service := range []string{keychainServiceCredentials, keychainServiceManagedKey} {
+		for _, value := range []string{"sk-ant-api-fixture", `{"accessToken":"current"}`} {
+			opts.Runner = fakeKeychain([3]string{service, "someone", value})
+			if ClaudeRenewalPending(t.Context(), opts, time.Now()) {
+				t.Errorf("stale file shadowed %s", service)
+			}
+		}
 	}
 }

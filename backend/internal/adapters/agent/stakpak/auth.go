@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 var _ ports.AgentAuthChecker = (*Plugin)(nil)
@@ -245,7 +246,7 @@ func probeProviders(ctx context.Context, client *http.Client) (ports.AgentAuthSt
 // than a clear accept or an auth rejection (a timeout, a 5xx, an unknown
 // provider type) is inconclusive.
 func probeProvider(ctx context.Context, client *http.Client, p provider) probeVerdict {
-	if p.OAuth {
+	if p.OAuth || agentcreds.IsClaudePlanToken(p.APIKey) {
 		return probeInconclusive
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -277,6 +278,7 @@ func probeProvider(ctx context.Context, client *http.Client, p provider) probeVe
 			bytes.NewReader([]byte(`{"model":"claude-haiku-4-5","max_tokens":1,"messages":[]}`)))
 		if err == nil {
 			req.Header.Set("x-api-key", p.APIKey)
+			req.Header.Set("User-Agent", "agent-orchestrator")
 			req.Header.Set("anthropic-version", "2023-06-01")
 			req.Header.Set("content-type", "application/json")
 		}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 // Check statuses. A key is "unverified" when AO has no reviewed endpoint for
@@ -51,6 +52,7 @@ func bearer(req *http.Request, key string) { req.Header.Set("Authorization", "Be
 var checkEndpoints = map[string]checkEndpoint{
 	"ANTHROPIC_API_KEY": {url: "https://api.anthropic.com/v1/models?limit=1000", authorize: func(req *http.Request, key string) {
 		req.Header.Set("x-api-key", key)
+		req.Header.Set("User-Agent", "agent-orchestrator")
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}},
 	"OPENAI_API_KEY": {url: "https://api.openai.com/v1/models", authorize: bearer},
@@ -96,7 +98,7 @@ func Check(ctx context.Context, name, value string) (CheckResult, error) {
 		return CheckResult{}, errors.New("invalid provider credential")
 	}
 	endpoint, ok := checkEndpoints[name]
-	if !ok {
+	if !ok || agentcreds.IsClaudePlanToken(value) {
 		return CheckResult{Status: CheckUnverified}, nil
 	}
 	if endpoint.validateURL != "" {

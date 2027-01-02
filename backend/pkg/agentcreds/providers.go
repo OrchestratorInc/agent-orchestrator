@@ -58,15 +58,21 @@ func (v *Validator) requestFor(ctx context.Context, provider Provider, cred Cred
 	}
 }
 
-// anthropicRequest builds GET {base}/v1/models for the first-party API or a
-// gateway fronting it. All five first-party credential sources share this one
-// request and differ only in which header carries the secret.
+// IsClaudePlanToken recognizes plan credentials even in an API key or gateway token field.
+func IsClaudePlanToken(value string) bool {
+	return strings.HasPrefix(strings.TrimSpace(value), "sk-ant-oat")
+}
+
 func (v *Validator) anthropicRequest(ctx context.Context, provider Provider, cred Credential) (requestSpec, error) {
+	if cred.Kind == KindOAuthToken || IsClaudePlanToken(cred.Secret) {
+		return requestSpec{}, errors.New("Claude Code checks this login")
+	}
 	base := firstNonEmpty(cred.BaseURL, "https://api.anthropic.com")
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/v1/models", http.NoBody)
 	if err != nil {
 		return requestSpec{}, err
 	}
+	request.Header.Set("User-Agent", "agent-orchestrator")
 	request.Header.Set("anthropic-version", anthropicAPIVersion)
 	query := request.URL.Query()
 	query.Set("limit", "1000")
@@ -103,11 +109,6 @@ func setAnthropicAuth(request *http.Request, cred Credential) error {
 	switch cred.Kind {
 	case KindAPIKey:
 		request.Header.Set("x-api-key", secret)
-	case KindOAuthToken:
-		request.Header.Set("authorization", "Bearer "+secret)
-		request.Header.Set("anthropic-beta", "claude-code-20250219,oauth-2025-04-20")
-		request.Header.Set("x-app", "cli")
-		request.Header.Set("user-agent", "claude-code/2.1.220")
 	case KindAuthToken:
 		request.Header.Set("authorization", "Bearer "+secret)
 	default:

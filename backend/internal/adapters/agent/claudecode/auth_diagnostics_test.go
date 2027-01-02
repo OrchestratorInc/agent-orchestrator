@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 func TestClaudeAuthDiagnosticsExplainRenewalWithoutSendingToken(t *testing.T) {
@@ -37,7 +38,6 @@ func TestClaudeAuthDiagnosticsKeepProviderEvidenceAndCacheAge(t *testing.T) {
 				_, _ = w.Write([]byte(`{"data":[{"id":"claude-test"}],"error":{"message":"secret-token"}}`))
 			})
 			resolved := apiKeyContext(server.URL)
-			resolved.credential.Source = "ANTHROPIC_API_KEY"
 			status, _, step := (&Plugin{}).probeResolvedAuthDiagnostics(context.Background(), resolved, true)
 			want := map[int]string{200: "provider_accepted", 401: "provider_rejected", 503: "provider_inconclusive"}[httpStatus]
 			if step.Code != want || step.HTTPStatus != httpStatus || step.Source != "ANTHROPIC_API_KEY" || step.Cached {
@@ -95,7 +95,7 @@ func TestResolveProviderContextLeavesAnExpiredRenewableLoginToTheNextSession(t *
 			calls := 0
 			resolved := (&Plugin{}).resolveProviderContext(context.Background(), "claude", t.TempDir(),
 				map[string]string{"CLAUDE_CONFIG_DIR": dir},
-				func(context.Context, string, string, map[string]string) (claudeAuthReport, bool) {
+				func(context.Context, string, string, map[string]string, string) (claudeAuthReport, bool) {
 					calls++
 					return claudeAuthReport{}, false
 				})
@@ -114,32 +114,17 @@ func TestResolveProviderContextLeavesAnExpiredRenewableLoginToTheNextSession(t *
 func TestResolveProviderContextReadsTheLoginTheCLILeft(t *testing.T) {
 	now := time.Now()
 	pinClaudeNow(t, now)
-	for _, name := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
-		t.Setenv(name, "")
-	}
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", dir)
-	writeLogin := func(token string) {
-		login, err := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
-			"accessToken": token, "refreshToken": "sk-ant-ort01-test",
-			"expiresAt": now.Add(time.Hour).UnixMilli(), "refreshTokenExpiresAt": now.Add(30 * 24 * time.Hour).UnixMilli(),
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), login, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeLogin("sk-ant-oat01-before")
+	dir := storedLoginDir(t)
+	expires := now.Add(time.Hour)
+	writeStoredLogin(t, dir, "{}", "before", expires)
 	resolved := (&Plugin{}).resolveProviderContext(context.Background(), "claude", t.TempDir(),
 		map[string]string{"CLAUDE_CONFIG_DIR": dir},
-		func(context.Context, string, string, map[string]string) (claudeAuthReport, bool) {
-			writeLogin("sk-ant-oat01-renewed") // the CLI renews the token while it runs
+		func(context.Context, string, string, map[string]string, string) (claudeAuthReport, bool) {
+			writeStoredLogin(t, dir, "{}", "after", expires)
 			return claudeAuthReport{}, false
 		})
-	if !resolved.found || resolved.credential.Secret != "sk-ant-oat01-renewed" {
+	want := agentcreds.Credential{Kind: agentcreds.KindOAuthToken, Provider: agentcreds.ProviderFirstParty, Secret: "after"}
+	if !resolved.found || resolved.credential.Secret != "" || resolved.fingerprint != want.Fingerprint() {
 		t.Fatal("the check went on with the login read before the CLI ran, not the one it left")
 	}
 }

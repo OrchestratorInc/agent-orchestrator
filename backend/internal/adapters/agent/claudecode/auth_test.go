@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -201,7 +202,7 @@ func TestClaudeAuthReportUsesProjectContext(t *testing.T) {
 
 	report, ok := (&Plugin{}).claudeCLIAuthReport(context.Background(), "/opt/claude", "/project", map[string]string{
 		"CLAUDE_CODE_USE_VERTEX": "1",
-	})
+	}, "")
 	if !ok || report.APIProvider != "vertex" {
 		t.Fatalf("report = %#v, parsed = %v", report, ok)
 	}
@@ -341,7 +342,7 @@ func TestClaudeAuthReportIgnoresStderrJSON(t *testing.T) {
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	report, ok := (&Plugin{}).claudeCLIAuthReport(context.Background(), binary, project, nil)
+	report, ok := (&Plugin{}).claudeCLIAuthReport(context.Background(), binary, project, nil, "")
 	if !ok || report.LoggedIn == nil || !*report.LoggedIn || report.APIProvider != "vertex" {
 		t.Fatalf("stdout auth report was lost: %#v, parsed %v", report, ok)
 	}
@@ -408,7 +409,7 @@ printf '%s\n' '{"loggedIn":true,"apiProvider":"gateway"}'
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	report, parsed := (&Plugin{}).claudeCLIAuthReport(context.Background(), binary, resolved.WorkingDir, resolved.CommandEnv)
+	report, parsed := (&Plugin{}).claudeCLIAuthReport(context.Background(), binary, resolved.WorkingDir, resolved.CommandEnv, "")
 	if !parsed || report.LoggedIn == nil || !*report.LoggedIn || report.APIProvider != "gateway" {
 		t.Error("auth-status child did not read the same project settings and credentials")
 	}
@@ -476,7 +477,7 @@ func TestProviderModelsUsesMergedProjectSettings(t *testing.T) {
 		"ANTHROPIC_BASE_URL": server.URL, "ANTHROPIC_API_KEY": "settings-key", "ANTHROPIC_MODEL": "glm-5", "SECRET": "must-not-load",
 	})
 	previous := claudeModelAuthReport
-	claudeModelAuthReport = func(_ context.Context, binary, dir string, env map[string]string) (claudeAuthReport, bool) {
+	claudeModelAuthReport = func(_ context.Context, binary, dir string, env map[string]string, _ string) (claudeAuthReport, bool) {
 		if binary != "/fixture/claude" || dir != project || env["ANTHROPIC_BASE_URL"] != server.URL || env["ANTHROPIC_API_KEY"] != "session-key" || env["ANTHROPIC_MODEL"] != "glm-5" || env["CLOUDSDK_CONFIG"] != "/fixture/gcloud" || env["LAUNCH_ONLY"] != "preserved" {
 			t.Error("auth status did not receive the merged launch context")
 		}
@@ -723,7 +724,7 @@ func TestProviderModelsRunsCLIOncePerDiscoveryAndCachesProviderResult(t *testing
 	}
 	cliReports := 0
 	previous := claudeModelAuthReport
-	claudeModelAuthReport = func(context.Context, string, string, map[string]string) (claudeAuthReport, bool) {
+	claudeModelAuthReport = func(context.Context, string, string, map[string]string, string) (claudeAuthReport, bool) {
 		cliReports++
 		return claudeAuthReport{APIProvider: "gateway"}, true
 	}
@@ -765,7 +766,7 @@ func TestProviderModelsSlowCLIReportDoesNotStarveTheProviderRequest(t *testing.T
 	claudeModelProbeTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { claudeModelProbeTimeout = previousTimeout })
 	previous := claudeModelAuthReport
-	claudeModelAuthReport = func(ctx context.Context, _ string, _ string, _ map[string]string) (claudeAuthReport, bool) {
+	claudeModelAuthReport = func(ctx context.Context, _ string, _ string, _ map[string]string, _ string) (claudeAuthReport, bool) {
 		if _, hasDeadline := ctx.Deadline(); hasDeadline {
 			t.Error("CLI report inherited a shared discovery deadline that could expire before credential lookup")
 		}
@@ -825,7 +826,7 @@ func TestProviderModelsDoesNotProbeCLIReportedUnsupportedProvider(t *testing.T) 
 	}
 
 	previous := claudeModelAuthReport
-	claudeModelAuthReport = func(_ context.Context, binary, workingDir string, gotEnv map[string]string) (claudeAuthReport, bool) {
+	claudeModelAuthReport = func(_ context.Context, binary, workingDir string, gotEnv map[string]string, _ string) (claudeAuthReport, bool) {
 		if binary != "/opt/claude" {
 			t.Fatalf("binary = %q, want /opt/claude", binary)
 		}
@@ -851,5 +852,56 @@ func TestProviderModelsDoesNotClaimConfiguredFoundryDeployments(t *testing.T) {
 	})
 	if err == nil || len(models) != 0 {
 		t.Fatalf("models/error = %+v/%v, want unsupported Foundry discovery", models, err)
+	}
+}
+
+func TestPlanChecksShareClaudeProcesses(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	dir := storedLoginDir(t)
+	InvalidateAuthCache()
+	t.Cleanup(InvalidateAuthCache)
+	withStubValidator(t, func(http.ResponseWriter, *http.Request) { t.Error("plan check made an HTTP request") })
+	binary := filepath.Join(dir, "claude")
+	script := `#!/bin/sh
+echo "$1" >> "$CLAUDE_CONFIG_DIR/calls"
+if [ "$*" = "auth status --json" ]; then
+ echo '{"loggedIn":true,"apiProvider":"firstParty","authMethod":"claude.ai"}'
+ exit
+fi
+read -r request
+case "$request" in *'"subtype":"initialize"'*) ;; *) exit 1 ;; esac
+echo '{"type":"control_response","response":{"request_id":"ao-control","subtype":"success","response":{"models":[{"value":"opus","displayName":"Opus","supportedEffortLevels":["low","high"]},{"value":"haiku","supportsEffort":false}]}}}'
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeStoredLogin(t, dir, "{}", "fixture", time.Now().Add(time.Hour))
+	p := &Plugin{resolvedBinary: binary}
+	if _, native, err := LaunchModels(t.Context(), binary, dir, nil); !native || err != nil {
+		t.Fatalf("expected native ACP models: %v", err)
+	}
+	if calls, _ := os.ReadFile(filepath.Join(dir, "calls")); string(calls) != "auth\n" {
+		t.Fatal("launch started an extra Claude process")
+	}
+	InvalidateAuthCache()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			status, err := p.ValidateLaunchAuth(t.Context(), dir, nil)
+			if err != nil || status != ports.AgentAuthStatusAuthorized {
+				t.Errorf("status=%s err=%v", status, err)
+			}
+			models, err := ProviderModels(t.Context(), binary, dir, nil)
+			if err != nil || len(models) != 2 || models[0].ID != "opus" || !slices.Equal(models[0].Efforts, []string{"low", "high"}) || models[1].Efforts == nil {
+				t.Errorf("models=%v err=%v", models, err)
+			}
+		})
+	}
+	wg.Wait()
+	calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil || string(calls) != "auth\nauth\n--output-format\n" {
+		t.Fatalf("calls=%q err=%v", calls, err)
 	}
 }

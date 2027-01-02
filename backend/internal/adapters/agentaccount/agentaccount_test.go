@@ -416,6 +416,7 @@ func TestClaudeChecksLeaveAnExpiredRenewableLoginAlone(t *testing.T) {
 		pending   bool
 	}{
 		{name: "account folder, expired", expiresAt: now.Add(-time.Hour), pending: true},
+		{name: "renewal window", expiresAt: now.Add(time.Minute), pending: true},
 		{name: "computer's own login, expired", device: true, expiresAt: now.Add(-time.Hour), pending: true},
 		{name: "account folder, current", expiresAt: now.Add(time.Hour)},
 	} {
