@@ -23,6 +23,9 @@ type harnessImporter struct {
 	// paths. Repo-local providers leave root nil and return a root contained in
 	// one supplied path; they must not search parents or unrelated repositories.
 	discoverRegistered func(context.Context, []string) ([]sourceFiles, error)
+	// adapterHistory reads through the agent's ports.AgentImportHistoryReader
+	// instead of discover and read.
+	adapterHistory bool
 	// mode can force Terminal import when a provider's Chat driver cannot load
 	// the native format being imported. Empty preserves capability selection.
 	mode domain.SessionMode
@@ -43,6 +46,7 @@ var harnessImporters = map[domain.AgentHarness]harnessImporter{
 	domain.HarnessKimi:       {root: kimiRoot, discover: discoverKimi, read: readKimiTranscript, mode: domain.SessionModeChat},
 	domain.HarnessAgy:        {root: agyRoot, discover: discoverAgy, read: readAgyTranscript},
 	domain.HarnessDeepSeek:   {root: deepseekRoot, discover: discoverDeepSeek, read: readDeepSeekTranscript, mode: domain.SessionModeChat},
+	domain.HarnessDevin:      {root: devinRoot, adapterHistory: true, mode: domain.SessionModeTUI},
 	domain.HarnessAider:      {discoverRegistered: discoverAiderRegistered, read: readAiderTranscript, mode: domain.SessionModeTUI},
 	domain.HarnessClaudeCode: {root: claudeRoot, discover: walkSources(domain.HarnessClaudeCode, "projects", jsonlKey), read: readClaudeTranscript},
 	domain.HarnessCodewhale:  {root: codewhaleRoot, discover: discoverCodewhale, read: readCodewhaleTranscript, mode: domain.SessionModeTUI},

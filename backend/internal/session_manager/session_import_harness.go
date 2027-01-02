@@ -25,6 +25,7 @@ var importedHarnesses = map[domain.AgentHarness]importedHarnessHooks{
 	domain.HarnessKimi:       {configEnvKey: "KIMI_CODE_HOME"},
 	domain.HarnessAgy:        {configEnvKey: "GEMINI_HOME"},
 	domain.HarnessDeepSeek:   {configEnvKey: "DSH_HOME"},
+	domain.HarnessDevin:      {configEnvKey: "DEVIN_SESSIONS_DIR"},
 	domain.HarnessClaudeCode: {configEnvKey: "CLAUDE_CONFIG_DIR"},
 	domain.HarnessCline:      {configEnvKey: "CLINE_DATA_DIR", ownedElsewhere: clineImportOwnedElsewhere, adoptedOwnedElsewhere: clineImportOwnedElsewhere},
 	domain.HarnessCodewhale:  {configEnvKey: "CODEWHALE_HOME", ownedElsewhere: codewhaleImportOwnedElsewhere, adoptedOwnedElsewhere: codewhaleAdoptedImportOwnedElsewhere},
