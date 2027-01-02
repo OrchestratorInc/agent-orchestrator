@@ -333,7 +333,7 @@ const { workspaces, workspaceQueryState, shellTerminalsState } = vi.hoisted(() =
 		{ id: "proj-1", name: "my-app", path: "/p", type: "main", sessions: [worker, secondWorker, orchestrator] },
 		{ id: "proj-2", name: "other-app", path: "/q", type: "main", sessions: [crossProjectWorker] },
 	];
-	const workspaceQueryState: { data: WorkspaceSummary[] | undefined; isLoading: boolean; directLoading?: boolean; fallback?: WorkspaceSession; isStale?: boolean } = {
+	const workspaceQueryState: { data: WorkspaceSummary[] | undefined; isLoading: boolean; directLoading?: boolean; fallback?: WorkspaceSession; isStale?: boolean; cloudSources?: { own: string; shared: string } } = {
 		data: workspaces,
 		isLoading: false,
 	};
@@ -1008,6 +1008,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({
 		data: workspaceQueryState.data,
 		isLoading: workspaceQueryState.isLoading,
+		cloudSources: workspaceQueryState.cloudSources ?? { own: "ready", shared: "ready" },
 	}),
 	useWorkspaceSession: (sessionId: string, hostId?: string, localLookupEnabled?: boolean) => {
 		workspaceSessionLookup(sessionId, hostId, localLookupEnabled);
@@ -1218,6 +1219,7 @@ describe("SessionView", () => {
 		workspaceQueryState.directLoading = undefined;
 		workspaceQueryState.fallback = undefined;
 		workspaceQueryState.isStale = undefined;
+		workspaceQueryState.cloudSources = undefined;
 		useUiStore.setState({
 			activeShellTerminalHandleId: null,
 			developerMode: false,
@@ -7602,6 +7604,33 @@ describe("SessionView", () => {
 		expect(screen.getByRole("tab", { name: "from-command.ts" })).toHaveAttribute("aria-selected", "true");
 		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+	});
+
+	it("leaves a file request held for the orchestrator's V2 page alone, and takes the next one", () => {
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "out/report.md", undefined, "artifact"));
+		const held = useUiStore.getState().workspaceFileOpenRequest;
+		render(<SessionView sessionId="sess-1" heldFileRequest={held} />);
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBe(held);
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "out/other.md", undefined, "artifact"));
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+	});
+
+	it.each(["local", "cloud"])("leaves a file request pending while a %s orchestrator found by itself may still move to its V2 page", (kind) => {
+		const found = { ...workspaces[0].sessions[0], id: "orch-1", kind: "orchestrator" as const, ...(kind === "cloud" ? { cloud: { orgId: "cloud-org" } } : {}) };
+		workspaceQueryState.fallback = found;
+		workspaceQueryState.data = kind === "cloud" ? [] : undefined;
+		workspaceQueryState.isLoading = kind === "local";
+		workspaceQueryState.cloudSources = { own: kind === "cloud" ? "pending" : "ready", shared: "ready" };
+		act(() => useUiStore.getState().requestWorkspaceFileOpen("orch-1", "out/report.md", undefined, "artifact"));
+		const request = useUiStore.getState().workspaceFileOpenRequest;
+		const { rerender } = render(<SessionView sessionId="orch-1" />);
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBe(request);
+		// The lists are read, or failed, without it: this page keeps the session, so it opens the file.
+		workspaceQueryState.data = [];
+		workspaceQueryState.isLoading = false;
+		workspaceQueryState.cloudSources = { own: "failed", shared: "ready" };
+		rerender(<SessionView sessionId="orch-1" linkScope={undefined} cloudOrgId="" />);
+		expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 	});
 
 	it("opens a requested markdown artifact in the Artifacts view", () => {

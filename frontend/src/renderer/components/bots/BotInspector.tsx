@@ -242,6 +242,21 @@ export function useBotInspector({ bot, home, hostId, panelOpen, onPanelOpenChang
 		openView("artifacts");
 	}, [openFullscreenArtifact, openView, uiKey]);
 
+	// A file another page asked this chat to show ("Open in session", an artifact link, a file search hit).
+	const fileRequest = useUiStore((state) => state.workspaceFileOpenRequest);
+	const requestedHere = enabled && fileRequest !== null && sessionUiKey(fileRequest.sessionId, fileRequest.hostId) === uiKey;
+	useEffect(() => {
+		if (!requestedHere || !fileRequest) return;
+		if (fileRequest.source === "artifact") {
+			openArtifact({ path: fileRequest.path });
+		} else {
+			// This page has no viewer for a workspace file, so its Files tab opens on all of them.
+			useUiStore.getState().setFilesChangedOnly(uiKey, false);
+			openView("files");
+		}
+		useUiStore.getState().clearWorkspaceFileOpenRequest(fileRequest.nonce);
+	}, [fileRequest, openArtifact, openView, requestedHere, uiKey]);
+
 	// A card with only the bot's name says nothing: it shows once there is something to list.
 	const accountRow = Boolean(home && !home.isTerminated
 		&& (home.cloud ? CLOUD_ACCOUNT_SWITCH_HARNESSES.includes(home.provider) : agentAccountProviderFor(home.provider)));

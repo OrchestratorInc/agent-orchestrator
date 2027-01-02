@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { redirectToOrchestratorPage } from "../lib/orchestrator-page";
 import { loadSessionView } from "../lib/session-view-chunk";
 import { RouteErrorCapture } from "../components/RouteErrorCapture";
 import { conversationQueryKey, conversationQueryOptions } from "../hooks/useConversation";
@@ -21,6 +22,7 @@ function prefetchChat(queryClient: QueryClient, sessionId: string) {
 // loads its chunk: with no pending screen the previous page stays up until the
 // session can paint, and the host owns the error panel if the chunk fails.
 export const Route = createFileRoute("/_shell/projects/$projectId_/sessions/$sessionId")({
+	beforeLoad: ({ context, params, location }) => redirectToOrchestratorPage(context.queryClient, params, location.state),
 	loader: async ({ context, params, preload }) => {
 		if (!preload) prefetchChat(context.queryClient, params.sessionId);
 		await loadSessionView();
