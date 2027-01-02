@@ -20,7 +20,7 @@ function trackIntro(action: "shown" | "turn_on" | "not_now" | "dismissed", opene
 /**
  * The one Try Orchestrator V2 pop-up, mounted once by the shell. The switch in
  * Settings opens it every time V2 is turned on there, and it offers itself once
- * to someone on V1, after first-run setup or an update. V2, the connected hosts
+ * to an existing install on V1; a new one starts on V2. V2, the connected hosts
  * and the person's Cloud projects change only once Turn on V2 has saved.
  */
 export function OrchestratorV2IntroHost() {

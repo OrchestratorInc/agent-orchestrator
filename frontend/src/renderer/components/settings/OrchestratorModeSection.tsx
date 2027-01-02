@@ -9,7 +9,7 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
 /**
- * The switch between Orchestrator V1 (projects) and V2 (bots), off by default.
+ * The switch between Orchestrator V1 (projects) and V2 (bots). New installs start on V2.
  * Turning it on only opens the Try Orchestrator V2 pop-up, which does the rest;
  * turning it off saves at once. Hidden on a daemon that predates the setting.
  */
