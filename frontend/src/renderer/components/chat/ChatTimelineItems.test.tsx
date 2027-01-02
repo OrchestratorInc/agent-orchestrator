@@ -13,6 +13,7 @@ import {
 	formatTime,
 	HumanMessage,
 	BubbleReplies,
+	classifyTurnError,
 	LiveResponseStatus,
 	SteerMessage,
 	liveTaskLabel,
@@ -227,23 +228,64 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
 	});
 
-	it("draws Retry as an icon button sized like copy and roll back beside it", () => {
+	it("gives a failed turn a labelled Retry in its notice, and keeps copy and undo on its row", () => {
 		render(<TurnOutcome state="failed" retry={{ onRetry: vi.fn() }} copyText="Edited the file" onRollback={vi.fn()} />);
 		const retry = screen.getByTestId("retry-turn");
-		const copy = screen.getByRole("button", { name: "Copy message as markdown" });
-		const rollback = screen.getByRole("button", { name: "Roll back to here" });
-		// No word beside the icon; its name is for screen readers and the tooltip.
-		expect(retry).toHaveTextContent(/^$/);
+		expect(retry).toHaveTextContent("Retry");
 		expect(retry).toHaveAccessibleName("Retry this turn");
-		expect(retry).not.toHaveAttribute("title");
-		for (const button of [retry, copy, rollback]) expect(button.className).toContain("size-control-md");
-		expect(retry.querySelector("svg")).toHaveClass("size-icon-sm");
+		expect(retry.closest("[data-testid=turn-error]")).toBeInTheDocument();
+		expect(retry.closest("[data-turn-actions]")).toBeNull();
+		const row = screen.getByRole("button", { name: "Copy message as markdown" }).closest("[data-turn-actions]");
+		expect(row).toContainElement(screen.getByRole("button", { name: "Roll back to here" }));
 	});
 
-	it("shows a refused login with no way to log in as the plain failure", () => {
+	it("shows a refused login with no way to log in as an auth failure", () => {
 		render(<TurnOutcome state="failed" failureCode="auth_required" error="Not logged in · Please run /login" />);
-		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
+		expect(screen.getByText("The AI service refused the agent's login")).toBeInTheDocument();
+		expect(screen.getByText("Not logged in · Please run /login").closest("details")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Log in" })).not.toBeInTheDocument();
+	});
+
+	it("titles the common failures in plain words and keeps the provider's text as a detail", () => {
+		const raw = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+		const onRetry = vi.fn();
+		render(<TurnOutcome state="failed" error={raw} retry={{ onRetry }} />);
+		expect(screen.getByTestId("turn-error")).toHaveAttribute("data-turn-error", "network");
+		expect(screen.getByText("Couldn't reach the AI service")).toBeInTheDocument();
+		expect(screen.getByText("Check your internet connection, then retry.")).toBeInTheDocument();
+		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Retry this turn" }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it("classifies network, rate limit, auth and overload errors from any agent", () => {
+		const cases = [
+			["API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", "network"],
+			["stream disconnected before completion: error sending request for url (https://api.openai.com/v1/responses)", "network"],
+			["fetch failed", "network"],
+			['API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}', "rate_limit"],
+			["exceeded retry limit, last status: 429 Too Many Requests", "rate_limit"],
+			['API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}', "auth"],
+			["Invalid API key · Please run /login", "auth"],
+			['API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', "overloaded"],
+			["The model is not supported.", "other"],
+			[undefined, "other"],
+		] as const;
+		for (const [error, kind] of cases) expect(classifyTurnError(error), String(error)).toBe(kind);
+		expect(classifyTurnError("Something else", "auth_required")).toBe("auth");
+	});
+
+	it("draws a bubbles chat's failed turn as the same notice, not a bubble of the bot's", () => {
+		render(
+			<BubbleReplies.Provider value>
+				<TurnOutcome state="failed" error="API Error: 529 Overloaded" retry={{ onRetry: vi.fn() }} />
+			</BubbleReplies.Provider>,
+		);
+		const notice = screen.getByTestId("turn-error");
+		expect(notice).toHaveAttribute("data-turn-error", "overloaded");
+		expect(screen.getByText("The AI service is overloaded")).toBeInTheDocument();
+		expect(notice.closest(".chat-reply-bubble")).toBeNull();
+		expect(screen.getByRole("button", { name: "Retry this turn" })).toHaveTextContent("Retry");
 	});
 
 	it("leaves generic ACP failures without configuration guidance", () => {
@@ -315,7 +357,7 @@ describe("TurnOutcome", () => {
 		);
 	});
 
-	it("closes a failed turn on one action row: retry, copy, then undo", () => {
+	it("closes a failed turn with Retry in its notice, then copy and undo on one row", () => {
 		const onRetry = vi.fn();
 		const onRollback = vi.fn();
 		render(
@@ -328,8 +370,10 @@ describe("TurnOutcome", () => {
 			/>,
 		);
 
+		expect(screen.getByText("The AI service refused the agent's login")).toBeInTheDocument();
+		const retry = screen.getByRole("button", { name: "Retry this turn" });
+		expect(retry.closest("[data-testid=turn-error]")).toBeInTheDocument();
 		const actions = [
-			screen.getByRole("button", { name: "Retry this turn" }),
 			screen.getByRole("button", { name: "Copy message as markdown" }),
 			screen.getByRole("button", { name: "Roll back to here" }),
 		];
@@ -337,8 +381,8 @@ describe("TurnOutcome", () => {
 		expect(rows.size).toBe(1);
 		expect(rows.has(null)).toBe(false);
 
-		fireEvent.click(actions[0]!);
-		fireEvent.click(actions[2]!);
+		fireEvent.click(retry);
+		fireEvent.click(actions[1]!);
 		expect(onRetry).toHaveBeenCalledOnce();
 		expect(onRollback).toHaveBeenCalledOnce();
 	});
@@ -417,11 +461,11 @@ describe("TurnOutcome", () => {
 	});
 
 	it("extracts a readable summary from ACP JSON-RPC errors and tucks raw details behind a disclosure", () => {
-		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model is temporarily overloaded","data":{"error":"overloaded"}}';
+		const raw = 'ACP session/prompt: {"code":-32603,"message":"Internal error: Model returned an invalid tool call","data":{"error":"invalid_tool_call"}}';
 		render(<TurnOutcome state="failed" error={raw} />);
 
 		expect(screen.getByText("The agent ran into a problem")).toBeInTheDocument();
-		expect(screen.getByText("Model is temporarily overloaded")).toBeInTheDocument();
+		expect(screen.getByText("Model returned an invalid tool call")).toBeInTheDocument();
 		expect(screen.getByText(raw).closest("details")).toBeInTheDocument();
 	});
 
