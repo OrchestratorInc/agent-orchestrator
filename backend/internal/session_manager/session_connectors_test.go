@@ -94,6 +94,24 @@ func TestTerminalConnectorsGoAfterTheAgentBinary(t *testing.T) {
 	if env["AO_CONNECTOR_TOKEN"] != "t-1" || agent.token != "t-1" || agent.file != file || len(agent.servers) != 1 || agent.servers[0].Name != "linear" {
 		t.Fatalf("env = %v, agent = %+v", env, agent)
 	}
+	enabled := true
+	m.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return true })
+	m.terminalConnectors(ctx, agent, domain.HarnessClaudeCode, "mer-1", "p1", "/work", argv, env)
+	if len(agent.servers) != 1 {
+		t.Fatal("no script server without the session capability")
+	}
+	env[EnvBrowserCapability] = "browser-secret"
+	m.terminalConnectors(ctx, agent, domain.HarnessClaudeCode, "mer-1", "p1", "/work", argv, env)
+	if len(agent.servers) != 2 || agent.servers[0].Name != "ao" || agent.servers[1].Name != "linear" ||
+		!filepath.IsAbs(agent.servers[0].Command) || !slices.Equal(agent.servers[0].Args, []string{"mcp", "--browser-run-only"}) ||
+		len(agent.servers[0].Env) != 0 || len(agent.servers[0].Headers) != 0 {
+		t.Fatal("expected only the browser script server alongside the existing connector, with no embedded credentials")
+	}
+	enabled = false
+	m.terminalConnectors(ctx, agent, domain.HarnessClaudeCode, "mer-1", "p1", "/work", argv, env)
+	if len(agent.servers) != 1 || agent.servers[0].Name != "linear" {
+		t.Fatal("disabling browser scripts should leave the user connector alone")
+	}
 	if got := m.terminalConnectors(ctx, &recordingAgent{}, domain.HarnessAider, "mer-1", "p1", "/work", argv, env); !slices.Equal(got, argv) {
 		t.Fatalf("an agent without connector arguments: argv = %v", got)
 	}

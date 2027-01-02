@@ -29,6 +29,13 @@ const EnvComputerUse = "AO_COMPUTER_USE"
 // browser scripts are off, so browser_run is not offered.
 const EnvBrowserScripts = "AO_BROWSER_SCRIPTS"
 
+// EnvMCPClient identifies stdio clients needing a schema adaptation.
+const EnvMCPClient = "AO_MCP_CLIENT"
+
+// EnvBrowserRunCommand selects the daemon's executable for adapters
+// which register browser_run themselves. It contains no credential.
+const EnvBrowserRunCommand = "AO_BROWSER_RUN_COMMAND"
+
 // EnvBackgroundCI is set to "1" on a chat session's `ao mcp` server when
 // Background CI was on as the session started; the server then offers pr_watch.
 const EnvBackgroundCI = "AO_BACKGROUND_CI"

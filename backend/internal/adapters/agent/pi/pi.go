@@ -37,6 +37,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -108,6 +109,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	cmd = []string{binary}
 	appendPiSessionDirFlag(&cmd, cfg.DataDir)
 	appendPiExtensionFlag(&cmd, cfg.WorkspacePath)
+	if err := browsertool.AppendPiExtension(&cmd, cfg.DataDir, cfg.SessionID, cfg.BrowserRunCommand); err != nil {
+		return nil, err
+	}
 	if cfg.SystemPrompt != "" {
 		cmd = append(cmd, "--append-system-prompt", cfg.SystemPrompt)
 	} else if cfg.SystemPromptFile != "" {
@@ -146,6 +150,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		appendPiSessionDirFlag(&cmd, cfg.DataDir)
 	}
 	appendPiExtensionFlag(&cmd, cfg.Session.WorkspacePath)
+	if err := browsertool.AppendPiExtension(&cmd, cfg.DataDir, cfg.Session.ID, cfg.BrowserRunCommand); err != nil {
+		return nil, false, err
+	}
 	if cfg.SystemPrompt != "" {
 		cmd = append(cmd, "--append-system-prompt", cfg.SystemPrompt)
 	} else if cfg.SystemPromptFile != "" {

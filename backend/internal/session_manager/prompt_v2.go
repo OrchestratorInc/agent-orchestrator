@@ -42,8 +42,8 @@ func hashV2Prompt(slack bool) string {
 		AdditionalSections: []string{
 			workspaceOrchestratorPrompt(nil),
 			ownedRootPrompt(domain.KindOrchestrator, nil),
-			placeholder.orchestratorV2SkillPointer(true, true),
-			remoteBrowser.orchestratorV2SkillPointer(true, true),
+			placeholder.orchestratorV2SkillPointer(true, browserManagedMCP),
+			remoteBrowser.orchestratorV2SkillPointer(true, browserManagedMCP),
 			computerUsePrompt(user, ""),
 			computerUsePrompt(user, user),
 			placeholder.artifactPrompt(user, true),

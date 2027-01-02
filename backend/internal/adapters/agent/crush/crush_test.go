@@ -323,6 +323,43 @@ func TestGetAgentHooksMergesExistingCrushConfig(t *testing.T) {
 	}
 }
 
+func TestCrushBrowserServerIsScopedAndLeavesUserMCPAlone(t *testing.T) {
+	ctx, workspace := context.Background(), t.TempDir()
+	path := crushConfigFile(workspace)
+	exe := filepath.Join(workspace, "test bin", "ao")
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace, BrowserRunCommand: exe, Env: map[string]string{"AO_BROWSER_CAPABILITY": "sensitive"}}
+	if err := (&Plugin{}).GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("the browser server alone must not leave an untracked root config")
+	}
+	for _, existing := range []string{"other", "ao"} {
+		if err := os.WriteFile(path, []byte(`{"mcp":{"`+existing+`":{"command":"theirs"}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p := &Plugin{}
+		for _, chat := range []bool{true, false} {
+			cfg.ChatMode = chat
+			if err := p.GetAgentHooks(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			servers := readCrushConfigForTest(t, path)["mcp"].(map[string]any)
+			if existing != "ao" && !reflect.DeepEqual(servers["ao"], map[string]any{
+				"command": exe, "args": []any{"mcp", "--browser-run-only"}, "type": "stdio", "timeout": float64(630),
+			}) {
+				t.Fatal("browser-only launch was missing or included extra fields")
+			}
+			if err := p.UninstallHooks(ctx, workspace); err != nil {
+				t.Fatal(err)
+			}
+			if got := readCrushConfigForTest(t, path)["mcp"]; !reflect.DeepEqual(got, map[string]any{existing: map[string]any{"command": "theirs"}}) {
+				t.Fatal("uninstall changed a user MCP entry")
+			}
+		}
+	}
+}
+
 func TestGetAgentHooksWritesModelOverride(t *testing.T) {
 	workspace := t.TempDir()
 	if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{

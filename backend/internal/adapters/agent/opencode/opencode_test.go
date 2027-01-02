@@ -493,8 +493,10 @@ func TestGetLaunchCommandSystemPromptFileConfig(t *testing.T) {
 	promptFile := filepath.Join(t.TempDir(), "system.md")
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		SessionID:        "sess-2",
-		SystemPromptFile: promptFile,
+		BrowserRunCommand: "/bin/ao",
+		Env:               map[string]string{"AO_BROWSER_CAPABILITY": "keep-out"},
+		SessionID:         "sess-2",
+		SystemPromptFile:  promptFile,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -515,6 +517,9 @@ func TestGetLaunchCommandSystemPromptFileConfig(t *testing.T) {
 	}
 	if got := config.Agent["ao-sess-2"].Prompt; got != "{file:./system.md}" {
 		t.Fatalf("agent prompt = %q, want file reference", got)
+	}
+	if !strings.Contains(string(data), "--browser-run-only") || strings.Contains(string(data), "keep-out") {
+		t.Fatal("OpenCode must start just the script server without writing its credential")
 	}
 }
 

@@ -8139,7 +8139,7 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "## Showing pages in chat") {
 		t.Fatalf("terminal session prompt names the chat-only html tools:\n%s", systemPrompt)
 	}
-	chatPointer := m.aoSkillPointer(true, true)
+	chatPointer := m.aoSkillPointer(true, browserManagedMCP)
 	for _, want := range []string{
 		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
 			"call `html_preview` then `html_render` (search tools if hidden; else read `",
@@ -14679,7 +14679,7 @@ func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
 func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir, agentBrowserURL: "http://127.0.0.1:8080"}
-	pointer := m.aoSkillPointer(false, false)
+	pointer := m.aoSkillPointer(false, browserCommands)
 	for _, want := range []string{
 		"Remote Browser panel",
 		"`commands/browser-remote.md`",
@@ -14700,7 +14700,7 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 	m := &Manager{dataDir: dir}
 	skill := filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md"))
 	for _, chat := range []bool{false, true} {
-		pointer := m.aoSkillPointer(chat, chat)
+		pointer := m.aoSkillPointer(chat, browserCommands)
 		if !strings.Contains(pointer, "To report Orchestrator bugs, read `"+skill+"`.") {
 			t.Fatalf("chat=%v pointer does not lead to the skill:\n%s", chat, pointer)
 		}
@@ -14710,7 +14710,7 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir}
-	pointer := m.aoSkillPointer(false, false)
+	pointer := m.aoSkillPointer(false, browserCommands)
 	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
 		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
 	}
@@ -14721,10 +14721,10 @@ func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
 	}
 	if strings.Contains(pointer, "browser_run") {
-		t.Fatalf("terminal desktop pointer unexpectedly names chat-only browser_run:\n%s", pointer)
+		t.Fatalf("terminal desktop pointer unexpectedly names disabled browser_run:\n%s", pointer)
 	}
 
-	chatPointer := m.aoSkillPointer(true, true)
+	chatPointer := m.aoSkillPointer(true, browserManagedMCP)
 	for _, want := range []string{
 		"call Orchestrator's `ao` tool `browser_run` directly",
 		"`display()` for screenshots",
@@ -14743,7 +14743,7 @@ func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
 		t.Fatalf("chat desktop pointer should send chat agents to browser_run first:\n%s", chatPointer)
 	}
 
-	remoteChatPointer := (&Manager{dataDir: t.TempDir(), agentBrowserURL: "http://127.0.0.1:8080"}).aoSkillPointer(true, true)
+	remoteChatPointer := (&Manager{dataDir: t.TempDir(), agentBrowserURL: "http://127.0.0.1:8080"}).aoSkillPointer(true, browserManagedMCP)
 	if strings.Contains(remoteChatPointer, "browser_run") {
 		t.Fatalf("remote chat pointer unexpectedly names browser_run:\n%s", remoteChatPointer)
 	}
@@ -15043,16 +15043,16 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir}
-	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, browserCommands); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present with no devices gate:\n%s", pointer)
 	}
 	offered := false
 	m.SetDevicesOffered(func() bool { return offered })
-	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, browserCommands); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present while devices are not offered:\n%s", pointer)
 	}
 	offered = true
-	pointer := m.aoSkillPointer(false, false)
+	pointer := m.aoSkillPointer(false, browserCommands)
 	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open", "ao device open --own"} {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)

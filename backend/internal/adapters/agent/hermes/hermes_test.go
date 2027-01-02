@@ -323,7 +323,7 @@ func TestHomebrewUnknownBannerQualifiesFromKeg(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			launcher := writeHomebrewKeg(t, tc.formula, tc.kegDir, tc.receipt, tc.banner)
-			if got := qualifiedHomebrewKeg(launcher, tc.banner); got != tc.want {
+			if got := qualifiedHomebrewKeg(launcher, tc.banner) != ""; got != tc.want {
 				t.Fatalf("qualifiedHomebrewKeg = %v, want %v", got, tc.want)
 			}
 		})
@@ -334,7 +334,7 @@ func TestHomebrewUnknownBannerQualifiesFromKeg(t *testing.T) {
 	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if qualifiedHomebrewKeg(plain, unknown) {
+	if qualifiedHomebrewKeg(plain, unknown) != "" {
 		t.Fatal("vunknown banner accepted outside a Homebrew keg")
 	}
 }
@@ -652,8 +652,31 @@ func TestFreshLaunchTitlesNewNativeConversation(t *testing.T) {
 	}
 }
 
+func TestBrowserCapabilityStaysWithStandaloneHermes(t *testing.T) {
+	binary := fakeNativeBinary(t)
+	for _, version := range []string{"0.21.6", "0.22.2", "0.23.1", "1.0.0", "1.1.0"} {
+		if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v"+version+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{"AO_BROWSER_CAPABILITY": "session"}
+		if _, err := New().GetLaunchCommand(t.Context(), ports.LaunchConfig{SessionID: "ao-1", DataDir: t.TempDir(), WorkspacePath: "/workspace", Env: env}); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if version == "0.21.6" || version == "0.22.2" {
+			want = "session"
+		}
+		if env["AO_BROWSER_CAPABILITY"] != want {
+			t.Fatalf("wrong browser capability for Hermes %s", version)
+		}
+	}
+}
+
 func TestRestoreResumesTitledConversationWithoutCreating(t *testing.T) {
 	binary := fakeNativeBinary(t)
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'Hermes Agent v1.1.0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	data, home := t.TempDir(), t.TempDir()
 	dir := sessionDir(data, "ao-1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -665,7 +688,11 @@ func TestRestoreResumesTitledConversationWithoutCreating(t *testing.T) {
 		}
 	}
 	writeNativeState(t, home, "20261020_native", "ao-ao-1-abc")
-	cmd, ok, err := New().GetRestoreCommand(t.Context(), ports.RestoreConfig{DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"}, Permissions: ports.PermissionModeBypassPermissions})
+	env := map[string]string{"AO_BROWSER_CAPABILITY": "session"}
+	cmd, ok, err := New().GetRestoreCommand(t.Context(), ports.RestoreConfig{DataDir: data, Session: ports.SessionRef{ID: "ao-1", WorkspacePath: "/workspace"}, Permissions: ports.PermissionModeBypassPermissions, Env: env})
+	if env["AO_BROWSER_CAPABILITY"] != "" {
+		t.Fatal("restoring a shared gateway exposed the browser capability")
+	}
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
@@ -1061,7 +1088,7 @@ func TestConfirmedIdentityFollowsInstallRevision(t *testing.T) {
 	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rememberIdentity(launcher)
+	rememberIdentity(launcher, "")
 	if !identityConfirmed(t.Context(), launcher) {
 		t.Fatal("fresh confirmation not reused")
 	}
@@ -1070,7 +1097,7 @@ func TestConfirmedIdentityFollowsInstallRevision(t *testing.T) {
 	if identityConfirmed(t.Context(), launcher) {
 		t.Fatal("confirmation survived an installation revision change")
 	}
-	rememberIdentity(launcher)
+	rememberIdentity(launcher, "")
 	forgetIdentity(launcher)
 	if identityConfirmed(t.Context(), launcher) {
 		t.Fatal("a rejected probe left the launcher confirmed")
@@ -1102,7 +1129,7 @@ func TestConfirmedIdentityFollowsLinkedWorktreeRevision(t *testing.T) {
 	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rememberIdentity(launcher)
+	rememberIdentity(launcher, "")
 	if !identityConfirmed(t.Context(), launcher) {
 		t.Fatal("fresh confirmation not reused")
 	}
@@ -1138,7 +1165,7 @@ func TestConfirmedIdentityFollowsWrapperSourceRevision(t *testing.T) {
 			t.Fatalf("launcherSourceRoot = %q, want %q", got, want)
 		}
 	}
-	rememberIdentity(wrapper)
+	rememberIdentity(wrapper, "")
 	if !identityConfirmed(t.Context(), wrapper) {
 		t.Fatal("fresh confirmation not reused")
 	}
@@ -1242,7 +1269,7 @@ func TestApostropheWrapperResolvesSourceRoot(t *testing.T) {
 	if err := os.WriteFile(opaque, []byte("#!/bin/sh\nexec \"$HERMES_ROOT/hermes\" \"$@\"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rememberIdentity(opaque)
+	rememberIdentity(opaque, "")
 	if identityConfirmed(t.Context(), opaque) {
 		t.Fatal("unresolvable wrapper reused a cached confirmation")
 	}
@@ -1381,23 +1408,23 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	}
 	head := git("rev-parse", "HEAD")
 	banner := "Hermes Agent vgit." + head[:7] + " (2026.9.24) · stable · local " + head[:12]
-	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) != "" {
 		t.Fatal("untagged checkout accepted")
 	}
 	// An annotated tag is a loose ref and object, then packed with a peel line.
 	git("tag", "-a", "v0.22.2", "-m", "v0.22.2")
-	if !qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) == "" {
 		t.Fatal("loose annotated qualified tag at HEAD rejected")
 	}
 	git("pack-refs", "--all")
-	if !qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) == "" {
 		t.Fatal("packed annotated qualified tag at HEAD rejected")
 	}
 	for _, line := range []string{
 		"Hermes Agent vgit." + head[:7] + ".dirty (2026.9.24)",
 		"Hermes Agent vgit.0000000 (2026.9.24)",
 	} {
-		if qualifiedSourceCheckout(t.Context(), launcher, line) {
+		if qualifiedSourceCheckout(t.Context(), launcher, line) != "" {
 			t.Fatalf("%q accepted", line)
 		}
 	}
@@ -1411,13 +1438,13 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	git("tag", "-a", "v0.22.2", "-m", "v0.22.2")
 	head = git("rev-parse", "HEAD")
 	banner = "Hermes Agent vgit." + head[:7] + " (2026.9.24) · stable · local " + head[:12]
-	if !qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) == "" {
 		t.Fatal("clean tagged checkout rejected")
 	}
 	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("REVIEW LOCAL BUSY\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) != "" {
 		t.Fatal("tracked modification accepted")
 	}
 	git("checkout", "-q", "--", "tracked.txt")
@@ -1426,7 +1453,7 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	git("repack", "-q", "-a", "-d")
 	git("update-ref", "-d", "refs/tags/v0.22.2")
 	git("update-ref", "refs/tags/v0.22.2", tagObject)
-	if !qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) == "" {
 		t.Fatal("loose ref to a packed annotated tag rejected")
 	}
 	// A loose ref shadows a stale packed entry of the same name.
@@ -1435,7 +1462,7 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	git("commit", "-q", "--allow-empty", "-m", "retag")
 	git("tag", "-f", "v0.22.2", "HEAD")
 	git("checkout", "-q", "--detach", release)
-	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) != "" {
 		t.Fatal("stale packed tag shadowed by a loose ref accepted")
 	}
 	git("checkout", "-q", "main")
@@ -1444,13 +1471,13 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	// A commit past the tag, or an unqualified line, is not that release.
 	git("tag", "v0.24.0")
 	git("tag", "-d", "v0.22.2")
-	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
+	if qualifiedSourceCheckout(t.Context(), launcher, banner) != "" {
 		t.Fatal("unqualified release tag accepted")
 	}
 	git("tag", "v0.22.2")
 	git("commit", "-q", "--allow-empty", "-m", "after")
 	head = git("rev-parse", "HEAD")
-	if qualifiedSourceCheckout(t.Context(), launcher, "Hermes Agent vgit."+head[:7]+" (2026.9.24)") {
+	if qualifiedSourceCheckout(t.Context(), launcher, "Hermes Agent vgit."+head[:7]+" (2026.9.24)") != "" {
 		t.Fatal("commit past the release tag accepted")
 	}
 }
@@ -1800,7 +1827,7 @@ func TestSourceCleanlinessIgnoresInheritedGitContextAndCache(t *testing.T) {
 	if ok, why, _ := probeNativeVersion(t.Context(), launcher); !ok {
 		t.Fatalf("clean release checkout rejected: %s", why)
 	}
-	rememberIdentity(launcher)
+	rememberIdentity(launcher, "")
 	t.Cleanup(func() { forgetIdentity(launcher) })
 	if !identityConfirmed(t.Context(), launcher) {
 		t.Fatal("fresh confirmation not reused")
@@ -1906,7 +1933,7 @@ func TestSourceCatalogPathsInvalidateFreshAndCachedQualification(t *testing.T) {
 					if ok, why, _ := probeNativeVersion(t.Context(), launcher); !ok {
 						t.Fatalf("clean checkout rejected: %s", why)
 					}
-					rememberIdentity(launcher)
+					rememberIdentity(launcher, "")
 					if !identityConfirmed(t.Context(), launcher) {
 						t.Fatal("clean confirmation not reused")
 					}

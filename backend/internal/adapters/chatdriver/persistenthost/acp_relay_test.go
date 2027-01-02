@@ -76,6 +76,19 @@ func TestACPRelayKeepsItsSessionAcrossAChildSessionLoad(t *testing.T) {
 	}
 }
 
+func TestACPRelayRetainsEditorBrowserCapabilityForReconnect(t *testing.T) {
+	relay := newTestACPRelay(t)
+	open := `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[` +
+		`{"name":"other","command":"other","env":[{"name":"AO_BROWSER_CAPABILITY","value":"wrong"}]},` +
+		`{"name":"ao","command":"ao-mcp","env":[{"name":"AO_BROWSER_CAPABILITY","value":"cap-live"}]}` +
+		`]}}` + "\n"
+	provider := relayClientFrame(t, relay, []byte(open), 1)
+	relayProviderFrame(t, relay, []byte(`{"jsonrpc":"2.0","id":`+frameID(t, provider)+`,"result":{"sessionId":"live"}}`+"\n"), 1, true)
+	if state := relay.snapshot(); state.BrowserCapability != "cap-live" || state.AOMCPURL != "" {
+		t.Fatal("lost or confused the editor's credential when reattaching")
+	}
+}
+
 func TestACPRelayRetainsBrowserCapabilityForReconnect(t *testing.T) {
 	relay := newTestACPRelay(t)
 	open := `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[` +

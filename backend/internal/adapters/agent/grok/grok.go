@@ -29,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -193,12 +194,27 @@ func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig)
 // are compatible, and the installed commands use the Grok harness token so AO
 // persists Grok's native session id under the Grok session.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	return grokHooks.Install(ctx, cfg.WorkspacePath)
+	if err := grokHooks.Install(ctx, cfg.WorkspacePath); err != nil {
+		return err
+	}
+	exe := cfg.BrowserRunCommand
+	if cfg.ChatMode {
+		exe = "" // Grok ACP already receives the managed server.
+	}
+	return installBrowserServer(cfg.WorkspacePath, exe)
+}
+
+func installBrowserServer(workspacePath, exe string) error {
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(exe)}
+	return server.InstallAt(filepath.Join(workspacePath, ".grok", "config.toml"))
 }
 
 // UninstallHooks removes the Claude Code-compatible AO hooks Grok uses.
 func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error {
-	return grokHooks.Uninstall(ctx, workspacePath)
+	if err := grokHooks.Uninstall(ctx, workspacePath); err != nil {
+		return err
+	}
+	return installBrowserServer(workspacePath, "")
 }
 
 // AreHooksInstalled reports whether the Grok Claude Code-compatible AO

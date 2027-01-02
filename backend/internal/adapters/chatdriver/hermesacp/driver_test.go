@@ -34,6 +34,12 @@ func TestConfigureLaunchesNativeACPWithEnvSystemPrompt(t *testing.T) {
 	}{
 		{name: "defaults", want: []string{"acp"}},
 		{
+			name: "a gateway started by this viewer must not inherit its session credential",
+			cfg:  acpdriver.LaunchConfig{Env: map[string]string{"AO_BROWSER_CAPABILITY": "session-secret"}},
+			want: []string{"acp"},
+			env:  map[string]string{"AO_BROWSER_CAPABILITY": ""},
+		},
+		{
 			name: "system prompt rides in the env overlay",
 			cfg:  acpdriver.LaunchConfig{SystemPrompt: "  Follow AO rules.  "},
 			want: []string{"acp"},

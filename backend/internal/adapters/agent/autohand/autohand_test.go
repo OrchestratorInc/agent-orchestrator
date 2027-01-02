@@ -447,6 +447,43 @@ func TestDeriveActivityState(t *testing.T) {
 	}
 }
 
+func TestBrowserServerOnlyInLocalProjectSettings(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("AUTOHAND_CONFIG", config)
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: t.TempDir(), BrowserRunCommand: filepath.Join(t.TempDir(), "ao")}
+	p := &Plugin{}
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(cfg.WorkspacePath, ".autohand", "settings.local.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local struct {
+		MCP struct {
+			Servers []struct {
+				Name, Transport, Command string
+				Args                     []string
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &local); err != nil || len(local.MCP.Servers) != 1 {
+		t.Fatal("missing local server")
+	}
+	s := local.MCP.Servers[0]
+	if s.Name != "ao" || s.Transport != "stdio" || s.Command != cfg.BrowserRunCommand || !reflect.DeepEqual(s.Args, []string{"mcp", "--browser-run-only"}) {
+		t.Fatal("expected only the browser tool")
+	}
+	global, err := os.ReadFile(config)
+	if err != nil || !json.Valid(global) {
+		t.Fatal("missing hook settings")
+	}
+	var main map[string]any
+	if json.Unmarshal(global, &main) != nil || main["mcp"] != nil {
+		t.Fatal("global browser server")
+	}
+}
+
 func TestGetAgentHooksInstallsAndPreservesConfig(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "autohand"}
 	configPath := filepath.Join(t.TempDir(), "config.json")

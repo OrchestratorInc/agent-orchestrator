@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -181,6 +182,26 @@ func (s *server) addBrowserRunTool() {
 	s.mcp.AddTool(browserRunTool, s.callBrowserRun)
 }
 
+// BrowserRunDefinition lets native harness extensions use the MCP tool's
+// description and input schema without maintaining their own copies.
+func BrowserRunDefinition() *mcp.Tool {
+	s := server{cfg: SessionConfigFromEnv()}
+	if !s.browserRunAvailable() {
+		return nil
+	}
+	return browserRunTool
+}
+
+// RunBrowserScript is the single-call equivalent of tools/call for clients
+// without MCP. Only the arguments come from the client, never the identity.
+func RunBrowserScript(ctx context.Context, args json.RawMessage) (*mcp.CallToolResult, error) {
+	s := server{cfg: SessionConfigFromEnv(), daemon: NewDaemonClient()}
+	if s.cfg.BrowserScriptsOff {
+		return mcpToolError(errors.New("browser scripts are disabled")), nil
+	}
+	return s.callBrowserRun(ctx, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: args}})
+}
+
 func (s *server) callBrowserRun(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var raw json.RawMessage
 	if req != nil && req.Params != nil {
@@ -255,7 +276,18 @@ func (s *server) callBrowserRun(ctx context.Context, req *mcp.CallToolRequest) (
 		return mcpToolError(err), nil
 	}
 
-	return formatBrowserRunMCPResult(resp.Result, args.Code, args.Reset), nil
+	result := formatBrowserRunMCPResult(resp.Result, args.Code, args.Reset)
+	// These clients discard all non-text blocks. Preserve the validated
+	// display bytes as data URLs on their transports only.
+	switch domain.AgentHarness(s.cfg.MCPClient) {
+	case domain.HarnessStakpak, domain.HarnessMemcode, domain.HarnessHermes:
+		for i, block := range result.Content {
+			if img, ok := block.(*mcp.ImageContent); ok {
+				result.Content[i] = mcpText("data:" + img.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(img.Data))
+			}
+		}
+	}
+	return result, nil
 }
 
 // browserRunProgressInterval keeps HTTP clients, which may give up on a reply

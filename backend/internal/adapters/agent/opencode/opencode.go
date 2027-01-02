@@ -36,6 +36,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -119,7 +120,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 
-	envPrefix, agentName, err := opencodeConfigEnvPrefix(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.SessionID)
+	envPrefix, agentName, err := opencodeConfigEnvPrefix(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.SessionID, cfg.BrowserRunCommand)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +160,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 
-	envPrefix, agentName, err := opencodeConfigEnvPrefix(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.Session.ID)
+	envPrefix, agentName, err := opencodeConfigEnvPrefix(cfg.Permissions, cfg.SystemPrompt, cfg.SystemPromptFile, cfg.Session.ID, cfg.BrowserRunCommand)
 	if err != nil {
 		return nil, false, err
 	}
@@ -443,6 +444,7 @@ func appendPermissionFlags(cmd *[]string, permissions ports.PermissionMode) {
 const opencodeConfigEnvVar = "OPENCODE_CONFIG"
 
 type opencodeInlineConfig struct {
+	MCP        map[string]browsertool.Local     `json:"mcp,omitempty"`
 	Schema     string                           `json:"$schema,omitempty"`
 	Permission map[string]string                `json:"permission,omitempty"`
 	Agent      map[string]opencodeAgentSettings `json:"agent,omitempty"`
@@ -477,7 +479,7 @@ func opencodePermissionConfig(mode ports.PermissionMode) map[string]string {
 	return nil
 }
 
-func opencodeConfigEnvPrefix(permissions ports.PermissionMode, inlinePrompt, promptFile, sessionID string) ([]string, string, error) {
+func opencodeConfigEnvPrefix(permissions ports.PermissionMode, inlinePrompt, promptFile, sessionID, browserRunCommand string) ([]string, string, error) {
 	permission := opencodePermissionConfig(permissions)
 	// Bypass goes on the agent, not in the config body. OpenCode's native flag
 	// is an alias of --auto, which still enforces explicit deny rules, and a
@@ -508,6 +510,7 @@ func opencodeConfigEnvPrefix(permissions ports.PermissionMode, inlinePrompt, pro
 		prompt = "{file:./" + filepath.Base(promptFile) + "}"
 	}
 	config := opencodeInlineConfig{
+		MCP:        browsertool.OpenCodeServers(browserRunCommand),
 		Schema:     "https://opencode.ai/config.json",
 		Permission: permission,
 		Agent: map[string]opencodeAgentSettings{

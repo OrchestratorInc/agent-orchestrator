@@ -2,6 +2,7 @@ package mimocode
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	_ "embed"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
@@ -60,6 +62,13 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	}
 	if err := hookutil.InstallBugTriageSkill(mimoSkillsDir(cfg.WorkspacePath)); err != nil {
 		return errors.Errorf("mimocode.GetAgentHooks: skill: %w", err)
+	}
+	// Chat already connects over ACP. MiMo merges inline settings after
+	// project config. Leave an explicit inline configuration untouched.
+	const key = "MIMOCODE_CONFIG_CONTENT"
+	if !cfg.ChatMode && cfg.BrowserRunCommand != "" && cfg.Env != nil && cfg.Env[key] == "" && os.Getenv(key) == "" {
+		data, _ := json.Marshal(map[string]any{"mcp": browsertool.OpenCodeServers(cfg.BrowserRunCommand)})
+		cfg.Env[key] = string(data)
 	}
 	return nil
 }

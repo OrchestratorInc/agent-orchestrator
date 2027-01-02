@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -122,6 +123,11 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if strings.TrimSpace(cfg.SystemPrompt) != "" && strings.TrimSpace(cfg.SystemPromptFile) == "" {
 		return errors.Errorf("kiro.GetAgentHooks: %w", errors.New("kiro: system prompt file required to build agent config"))
 	}
+	exe := cfg.BrowserRunCommand
+	if cfg.ChatMode {
+		exe = "" // ACP supplies its own ao server.
+	}
+	browsertool.UpdateMCPSettings(topLevel, browsertool.Server(exe))
 	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", cfg.SystemPromptFile, cfg.Config); err != nil {
 		return errors.Errorf("kiro.GetAgentHooks: %w", err)
 	}
@@ -159,6 +165,7 @@ func PrepareACPAgent(ctx context.Context, workspacePath, systemPrompt string) er
 		systemPrompt = kiroStringField(topLevel, "prompt")
 	}
 	keep := ports.AgentConfig{Model: kiroStringField(topLevel, "model")}
+	browsertool.UpdateMCPSettings(topLevel, browsertool.Server(""))
 	if err := writeKiroHooks(agentPath, topLevel, rawHooks, systemPrompt, "", keep); err != nil {
 		return errors.Errorf("kiro: prepare ACP agent: %w", err)
 	}
@@ -209,6 +216,7 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 		}
 	}
 
+	browsertool.UpdateMCPSettings(topLevel, browsertool.Server(""))
 	if err := writeKiroHooks(hooksPath, topLevel, rawHooks, "", "", ports.AgentConfig{}); err != nil {
 		return errors.Errorf("kiro.UninstallHooks: %w", err)
 	}

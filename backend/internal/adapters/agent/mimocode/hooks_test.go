@@ -10,6 +10,31 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func TestBrowserServerUsesOnlyMiMoTerminalEnvironment(t *testing.T) {
+	const key = "MIMOCODE_CONFIG_CONTENT"
+	t.Setenv(key, "")
+	cfg := ports.WorkspaceHookConfig{
+		WorkspacePath: t.TempDir(), SessionID: "mimo-1", BrowserRunCommand: "/test bin/ao",
+		Env: map[string]string{"AO_BROWSER_CAPABILITY": "sensitive"},
+	}
+	for _, tc := range []struct {
+		chat           bool
+		existing, want string
+	}{
+		{true, "", ""},
+		{false, "custom-settings", "custom-settings"},
+		{false, "", `{"mcp":{"ao":{"type":"local","command":["/test bin/ao","mcp","--browser-run-only"],"timeout":630000}}}`},
+	} {
+		cfg.ChatMode, cfg.Env[key] = tc.chat, tc.existing
+		if err := New().GetAgentHooks(context.Background(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Env[key] != tc.want {
+			t.Errorf("wrong inline MiMo settings for chat=%t, existing=%t", tc.chat, tc.existing != "")
+		}
+	}
+}
+
 func TestGetAgentHooksInstallsOwnedHookAgentAndSkill(t *testing.T) {
 	workspace := t.TempDir()
 	cfg := ports.WorkspaceHookConfig{

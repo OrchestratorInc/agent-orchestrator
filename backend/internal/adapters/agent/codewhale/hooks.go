@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -105,6 +106,54 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := hookutil.EnsureWorkspaceGitignore(dir, standingInstructionsName); err != nil {
 		return errors.Errorf("codewhale.GetAgentHooks: gitignore: %w", err)
 	}
+	if cfg.ChatMode {
+		return nil // The controller prepares its own launch environment.
+	}
+	return p.PrepareBrowserLaunch(ctx, cfg)
+}
+
+// CODEWHALE_MCP_CONFIG selects a registry rather than adding one. Leave
+// any existing selection or default registry intact. Project MCP files are
+// separately reviewed by the user and must stay under their control.
+func (p *Plugin) PrepareBrowserLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if cfg.BrowserRunCommand == "" || cfg.Env == nil || !filepath.IsAbs(cfg.DataDir) {
+		return nil
+	}
+	if !filepath.IsLocal(cfg.SessionID) || filepath.Base(cfg.SessionID) != cfg.SessionID || cfg.SessionID == "." {
+		return nil
+	}
+	for _, key := range []string{"CODEWHALE_MCP_CONFIG", "DEEPSEEK_MCP_CONFIG", "DEEPSEEK_HOME"} {
+		if cfg.Env[key] != "" || os.Getenv(key) != "" {
+			return nil
+		}
+	}
+	sessions, err := codewhaleSessionsDir(cfg.WorkspacePath, cfg.Env)
+	if err != nil {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	for _, dir := range []string{filepath.Dir(sessions), filepath.Join(home, ".codewhale"), filepath.Join(home, ".deepseek")} {
+		if _, err := os.Lstat(filepath.Join(dir, "mcp.json")); !errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+	}
+	out, err := p.execute(ctx, cfg.WorkspacePath, cfg.Env, "config", "get", "mcp_config_path")
+	if err == nil || !strings.Contains(string(out), "key not found: mcp_config_path") {
+		return nil
+	}
+	path := filepath.Join(cfg.DataDir, "agent-runtime", adapterID, "sessions", cfg.SessionID, "mcp.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return errors.Errorf("codewhale: create browser registry directory: %w", err)
+	}
+	server := browsertool.FilteredServer(cfg.BrowserRunCommand)
+	server.ExecuteTimeout = 630 // seconds
+	if err := server.Write(path); err != nil {
+		return errors.Errorf("codewhale: write browser registry: %w", err)
+	}
+	cfg.Env["CODEWHALE_MCP_CONFIG"] = path
 	return nil
 }
 

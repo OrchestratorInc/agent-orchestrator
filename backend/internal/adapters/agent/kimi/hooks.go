@@ -10,6 +10,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -66,7 +67,17 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := PrepareACPInstructions(ctx, cfg.WorkspacePath, systemPrompt); err != nil {
 		return errors.Errorf("kimi.GetAgentHooks: %w", err)
 	}
-	return nil
+	dir := filepath.Join(cfg.WorkspacePath, kimiCodeInstructionsDirName)
+	var managed []string
+	if hookutil.ManagedNamesIn(dir).Match(kimiInstructionsFileName) {
+		managed = append(managed, kimiInstructionsFileName)
+	}
+	exe := cfg.BrowserRunCommand
+	if cfg.ChatMode {
+		exe = "" // The same server is already supplied via ACP.
+	}
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(exe), ToolTimeoutMS: 630_000}
+	return server.Install(dir, managed...)
 }
 
 // PrepareACPInstructions installs AO's standing instructions where Kimi Code

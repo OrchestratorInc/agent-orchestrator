@@ -19,18 +19,19 @@ If the task first requires choosing, starting, or opening a preview target,
 read [preview.md](preview.md) and follow its static-file/project-runtime
 decision.
 
-### Stateful Playwright-style JS runner (`browser_run` MCP tool)
+### Stateful Playwright-style JS runner (`browser_run`)
 
 For multi-step tasks in Orchestrator's desktop Browser panel — form fills, loops,
 branching, multi-tab flows, or DOM extraction —
-prefer the **`browser_run`** tool (from Orchestrator's `ao` tool server) in chat
-sessions. It executes Playwright-style async JavaScript inside a persistent,
+prefer **`browser_run`** when available. Harnesses with shell access can also
+pass its arguments as JSON on stdin to `ao browser run` (see `ao browser run --schema`).
+It executes Playwright-style async JavaScript inside a persistent,
 sandboxed QuickJS worker bound to this session's Browser panel, so top-level
 bindings (`const`, `let`, `var`, `function`, `class`) survive across calls until
 `reset: true` or session end and can be safely redeclared across calls
 (reusing `const s = await snapshot(page)` is safe).
 
-In chat sessions, `browser_run` also renders images passed to `display(...)`
+In clients with image support, `browser_run` also renders images passed to `display(...)`
 inline directly in the tool reply — for example
 `display(await annotatedScreenshot(page))` or `display(await page.screenshot())`
 (accepting `Uint8Array`/`ArrayBuffer`, base64 strings, image data URLs, or the

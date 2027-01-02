@@ -6915,6 +6915,40 @@ func TestACPDriverRejectsUnsupportedTurnSettingsAtStartAndSend(t *testing.T) {
 	}
 }
 
+func TestBrowserCapabilityOnlyOnManagedEditorStdio(t *testing.T) {
+	server := ports.ChatMCPServerConfig{
+		Name: "ao", Command: "/opt/bin/ao", Args: []string{"mcp"},
+		Env: map[string]string{"AO_SESSION_ID": "worker"}, BrowserCapabilityInEnv: true,
+	}
+	configs := []ports.ChatMCPServerConfig{
+		server, {Name: "ao", Command: "external", Env: server.Env},
+		{Name: "other", Command: "other", BrowserCapabilityInEnv: true},
+	}
+	for _, token := range []string{"original", "rotated"} {
+		servers, err := normalizeMCPServersWithBrowserCapability(configs, acpsdk.McpCapabilities{}, token)
+		if err != nil || len(servers) != len(configs) {
+			t.Fatalf("MCP setup: %v", err)
+		}
+		for i, s := range servers {
+			found := false
+			for _, pair := range s.Stdio.Env {
+				if pair.Name == "AO_BROWSER_CAPABILITY" {
+					if i != 0 || pair.Value != token || found {
+						t.Fatal("leaked, stale or duplicate capability")
+					}
+					found = true
+				}
+			}
+			if i == 0 && !found {
+				t.Fatal("managed editor server is missing its session credential")
+			}
+		}
+		if _, ok := server.Env["AO_BROWSER_CAPABILITY"]; ok {
+			t.Fatal("stored the capability in the reusable launch config")
+		}
+	}
+}
+
 func TestNormalizeMCPServersAllowsStdioWithoutCapabilities(t *testing.T) {
 	for _, serverType := range []string{"", "stdio"} {
 		servers, err := normalizeMCPServers([]ports.ChatMCPServerConfig{{

@@ -17,6 +17,49 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func TestBrowserRegistryUsesSessionSettingsUnlessUserHasTheirOwn(t *testing.T) {
+	t.Setenv("CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS", "")
+	p := &Plugin{}
+	cfg := ports.WorkspaceHookConfig{
+		WorkspacePath: t.TempDir(), DataDir: t.TempDir(), SessionID: "test-1",
+		BrowserRunCommand: filepath.Join(t.TempDir(), "ao"),
+		Env:               map[string]string{"CLINE_MCP_SETTINGS_PATH": "", "CLINE_DATA_DIR": t.TempDir(), "AO_BROWSER_CAPABILITY": "not-for-disk"},
+	}
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	path := cfg.Env["CLINE_MCP_SETTINGS_PATH"]
+	if cfg.Env["CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS"] != "48000" {
+		t.Fatal("Cline's default 8k text limit truncates even a small MCP screenshot")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(path, cfg.DataDir+string(os.PathSeparator)) ||
+		!bytes.Contains(data, []byte("--browser-run-only")) || !bytes.Contains(data, []byte(`"timeout": 630`)) ||
+		bytes.Contains(data, []byte("not-for-disk")) {
+		t.Fatal("expected a session-only browser server with a timeout in seconds")
+	}
+	user := filepath.Join(cfg.Env["CLINE_DATA_DIR"], "settings", "cline_mcp_settings.json")
+	if err := os.MkdirAll(filepath.Dir(user), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(user, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Env["CLINE_MCP_SETTINGS_PATH"] = ""
+	delete(cfg.Env, "CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS")
+	if err := p.GetAgentHooks(context.Background(), cfg); err != nil || cfg.Env["CLINE_MCP_SETTINGS_PATH"] != "" {
+		t.Fatalf("shadowed the user's MCP settings: %v", err)
+	}
+	const limit = "CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS"
+	if cfg.Env[limit] != "48000" {
+		t.Fatal("the shell route also carries images as text")
+	}
+	cfg.Env[limit] = "4096"
+	if err := p.GetAgentHooks(t.Context(), cfg); err != nil || cfg.Env[limit] != "4096" {
+		t.Fatal("changed an explicit user limit")
+	}
+}
+
 func TestGetLaunchCommandBuildsCrossPlatformArgv(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "cline"}
 

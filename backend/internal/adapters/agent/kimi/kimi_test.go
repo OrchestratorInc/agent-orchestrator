@@ -278,6 +278,44 @@ func TestGetRestoreCommandNoID(t *testing.T) {
 	}
 }
 
+func TestKimiBrowserIsTerminalOnlyAndRespectsWorkspaceLinks(t *testing.T) {
+	ctx, ws, other := context.Background(), t.TempDir(), t.TempDir()
+	cfg := ports.WorkspaceHookConfig{
+		WorkspacePath: ws, BrowserRunCommand: filepath.Join(t.TempDir(), "my bin", "ao"),
+		Env: map[string]string{"KIMI_CODE_HOME": t.TempDir()},
+	}
+	p := &Plugin{}
+	path := filepath.Join(ws, ".kimi-code", "mcp.json")
+	if err := p.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "--browser-run-only") || !strings.Contains(string(data), `"toolTimeoutMs": 630000`) {
+		t.Fatalf("missing Kimi server or deadline: %v", err)
+	}
+	cfg.ChatMode = true
+	if err := p.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("ACP already supplies the ao server")
+	}
+	target := filepath.Join(other, "config.json")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	cfg.ChatMode = false
+	if err := p.GetAgentHooks(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Readlink(path); err != nil {
+		t.Fatal("replaced a user's symlink")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatal("followed a symlink outside the workspace")
+	}
+}
+
 func TestGetAgentHooksInstallsSystemPromptInstructions(t *testing.T) {
 	workspace := t.TempDir()
 	kimiHome := t.TempDir()

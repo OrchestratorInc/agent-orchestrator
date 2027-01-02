@@ -3,6 +3,7 @@ package ompacp
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -13,12 +14,21 @@ import (
 )
 
 func TestConfigureUsesNativeACP(t *testing.T) {
+	data := t.TempDir()
+	browser := acpdriver.LaunchConfig{
+		DataDir: data, SessionID: "mer-1",
+		Env: map[string]string{"AO_BROWSER_RUN_COMMAND": filepath.Join(data, "bin", "ao"), "AO_BROWSER_CAPABILITY": "keep-out"},
+	}
+	disabled := browser
+	disabled.DisableTools = true
 	tests := []struct {
 		name string
 		cfg  acpdriver.LaunchConfig
 		want []string
 	}{
 		{name: "defaults", want: []string{"acp"}},
+		{name: "native browser", cfg: browser, want: []string{"acp", "--extension", filepath.Join(data, "prompts", "mer-1", "browser-run.ts")}},
+		{name: "tools disabled", cfg: disabled, want: []string{"acp"}},
 		{
 			name: "model prompt and write approvals",
 			cfg: acpdriver.LaunchConfig{

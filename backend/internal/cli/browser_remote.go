@@ -49,11 +49,11 @@ func remoteBrowserForward(getenv func(string) string, args []string) (*remoteBro
 		return nil, nil, nil
 	}
 	args = append(append([]string{"browser"}, args[:lead]...), args[lead+1:]...)
-	// The remote service has no batch command: AO runs the batch itself and
-	// forwards each step on its own.
+	// AO forwards batch steps individually. The script runner is panel-only
+	// and must refuse remote sessions locally, never forward script input.
 	for _, arg := range args[1:] {
 		if !strings.HasPrefix(arg, "-") {
-			if arg == "batch" {
+			if arg == "batch" || arg == "run" {
 				return nil, nil, nil
 			}
 			break

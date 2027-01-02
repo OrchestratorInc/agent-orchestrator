@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -64,7 +65,8 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), agyHooksFileName); err != nil {
 		return errors.Errorf("agy.GetAgentHooks: gitignore: %w", err)
 	}
-	return nil
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(browsertool.TerminalCommand(cfg)), TimeoutSeconds: 630}
+	return server.InstallAt(filepath.Join(filepath.Dir(hooksPath), "mcp_config.json"), agyHooksFileName)
 }
 
 // UninstallHooks removes only AO's named AGY hook. A missing file is a no-op.

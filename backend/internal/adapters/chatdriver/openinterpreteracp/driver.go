@@ -4,12 +4,16 @@ package openinterpreteracp
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
+	"time"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/nativeacp"
 )
@@ -31,8 +35,45 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	}, log)
 }
 
-func configure(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	return []string{"acp", "-c", "check_for_update_on_startup=false"}, nil, nil
+const browserCapability = "AO_BROWSER_CAPABILITY"
+
+func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	var overrides map[string]string
+	if cfg.Env[browserCapability] != "" && !snapshotsDisabled(ctx, cfg) {
+		overrides = map[string]string{browserCapability: ""}
+	}
+	return []string{"acp", "-c", "check_for_update_on_startup=false"}, overrides, nil
+}
+
+// Open Interpreter saves exported variables in shell_snapshots on disk.
+// Checking the written file is insufficient: untrusted project settings
+// are ignored. Ask the same binary for its effective flags without the key.
+func snapshotsDisabled(ctx context.Context, cfg acpdriver.LaunchConfig) bool {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := aoprocess.CommandContext(ctx, cfg.ResolvedBinary, "features", "list")
+	cmd.Dir = cfg.WorkspacePath
+	env := maps.Clone(cfg.Env)
+	env[browserCapability] = ""
+	cmd.Env = processenv.Merge(env)
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	var v1, v2 bool
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		switch fields[0] {
+		case "shell_snapshot":
+			v1 = fields[len(fields)-1] == "false"
+		case "shell_snapshot_v2":
+			v2 = fields[len(fields)-1] == "false"
+		}
+	}
+	return v1 && v2
 }
 
 // dropRepeatedReply drops the final agent_message_chunk Open Interpreter 0.0.56 sends after streaming a reply,

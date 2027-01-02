@@ -15,12 +15,15 @@ func TestRestoreAndFreshFallbackForwardRuntimeEnvironment(t *testing.T) {
 		t.Run(nativeID, func(t *testing.T) {
 			agent := &recordingAgent{}
 			meta := domain.SessionMetadata{AgentSessionID: nativeID, Prompt: "resume the task"}
-			_, _, _, err := restoreArgv(context.Background(), agent, "mer-1", "/workspace", meta, "system", "", ports.AgentConfig{}, domain.KindWorker, domain.HarnessCodex, "/data", env)
+			_, _, _, err := restoreArgv(context.Background(), agent, "mer-1", "/workspace", meta, "system", "", ports.AgentConfig{}, domain.KindWorker, "/data", "/bin/ao", env)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(agent.lastRestore.Env, env) {
 				t.Fatalf("restore env = %#v, want %#v", agent.lastRestore.Env, env)
+			}
+			if agent.lastRestore.BrowserRunCommand != "/bin/ao" || (nativeID == "" && agent.lastLaunch.BrowserRunCommand != "/bin/ao") {
+				t.Fatal("lost the browser command during restore")
 			}
 			if nativeID == "" && !reflect.DeepEqual(agent.lastLaunch.Env, env) {
 				t.Fatalf("fresh fallback env = %#v, want %#v", agent.lastLaunch.Env, env)

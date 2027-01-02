@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 )
 
@@ -35,7 +36,10 @@ func devinConfigPath(workspacePath string) string {
 
 // UninstallHooks removes AO's Devin hooks, leaving user-defined hooks untouched.
 func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error {
-	return devinHooks.Uninstall(ctx, workspacePath)
+	if err := devinHooks.Uninstall(ctx, workspacePath); err != nil {
+		return err
+	}
+	return browsertool.InstallBeside(devinConfigPath(workspacePath), "mcp_config.local.json", "")
 }
 
 // AreHooksInstalled reports whether any AO Devin hook is present.

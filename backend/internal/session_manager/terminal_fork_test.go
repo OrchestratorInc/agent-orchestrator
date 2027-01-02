@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -193,6 +194,9 @@ func (a restoreRecordingAgent) GetRestoreCommand(ctx context.Context, cfg ports.
 // the saved gateway while the process env holds the project's key.
 func TestTerminalForkRestoresWithTheForksLaunchEnv(t *testing.T) {
 	m, fake, _, _ := newManager()
+	exe := filepath.Join(t.TempDir(), "ao")
+	m.executable = func() (string, error) { return exe, nil }
+	m.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
 	var restored ports.RestoreConfig
 	m.agents = singleAgent{agent: restoreRecordingAgent{restored: &restored}}
 	rec := domain.SessionRecord{ID: "mer-0", ProjectID: "mer", Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
@@ -203,6 +207,8 @@ func TestTerminalForkRestoresWithTheForksLaunchEnv(t *testing.T) {
 		t.Fatalf("source = %+v, %v", src, err)
 	}
 	env := map[string]string{
+		EnvSessionID:                 "mer-1",
+		EnvBrowserCapability:         "child-only",
 		"AO_CODEX_ENDPOINT_BASE_URL": "https://project.example.com/v1",
 		"AO_CODEX_ENDPOINT_API_KEY":  "sk-project",
 	}
@@ -211,5 +217,8 @@ func TestTerminalForkRestoresWithTheForksLaunchEnv(t *testing.T) {
 	}
 	if restored.Env["AO_CODEX_ENDPOINT_BASE_URL"] != "https://project.example.com/v1" || restored.Env["AO_CODEX_ENDPOINT_API_KEY"] != "sk-project" {
 		t.Fatalf("restore env = %v, want the fork's launch env", restored.Env)
+	}
+	if restored.BrowserRunCommand != exe {
+		t.Fatal("fork did not configure the browser for the child session")
 	}
 }

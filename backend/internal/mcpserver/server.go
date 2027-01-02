@@ -61,6 +61,22 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, vers
 	return newServer(daemon, SessionConfigFromEnv(), version).serve(ctx, in, out)
 }
 
+func newFixedToolServer(daemon Daemon, version string) *server {
+	s := &server{daemon: daemon, cfg: SessionConfigFromEnv()}
+	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	return s
+}
+
+// ServeBrowserRun gives harnesses without the managed tool server just the
+// browser script tool. It never follows a connector relay or loads the catalog.
+func ServeBrowserRun(ctx context.Context, in io.Reader, out io.Writer, version string) error {
+	s := newFixedToolServer(NewDaemonClient(), version)
+	s.addBrowserRunTool()
+	return s.serve(ctx, in, out)
+}
+
 // ServeRender answers MCP messages with html_render (when render is set),
 // ask_user (when ask is set) and suggest_replies beside it (when suggest is
 // set) as the only tools, for a host with no desktop app
@@ -68,10 +84,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, vers
 // daemon stand-in answers through its control plane. The tools, their
 // arguments and their answers are the daemon's here.
 func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string, render, ask, suggest bool) error {
-	s := &server{daemon: daemon, cfg: SessionConfigFromEnv()}
-	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
-		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
-	})
+	s := newFixedToolServer(daemon, version)
 	if render {
 		s.mcp.AddTool(hostedRenderTool, s.callHTMLRender)
 	}

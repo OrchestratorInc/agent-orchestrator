@@ -64,6 +64,16 @@ func TestCommandOutputReachesTheFieldChatShows(t *testing.T) {
 	if read.RawOutput != nil || len(read.Content) != 1 {
 		t.Fatalf("read update = %+v, want its output in content", read)
 	}
+	stream := `{"type":"tool_execution_start","toolCallId":"b","toolName":"browser_run"}
+{"type":"tool_execution_end","toolCallId":"b","toolName":"browser_run","result":{"content":[{"type":"text","text":"clicked"},{"type":"image","data":"iVBORw0KGgo=","mimeType":"image/png"}]}}`
+	if err := Parse(strings.NewReader(stream), FormatPiEvents, sink); err != nil {
+		t.Fatal(err)
+	}
+	content := updates.updates[5].ToolCallUpdate.Content
+	if len(content) != 2 || content[0].Content.Content.Text.Text != "clicked" ||
+		content[1].Content.Content.Image.Data != "iVBORw0KGgo=" || content[1].Content.Content.Image.MimeType != "image/png" {
+		t.Fatalf("missing browser tool text or image in ACP update: %+v", content)
+	}
 }
 
 // fakeProvider writes a shell script that records its argv and stdin, then runs body.
@@ -409,6 +419,64 @@ func TestBridgeKeepsAMintedSessionTheProviderCreatedBeforeFailing(t *testing.T) 
 	turns := strings.Split(string(argv), "\n--turn--\n")
 	if len(turns) != 2 || !strings.Contains(turns[0], "--session-id") || !strings.Contains(turns[1], "--session ") {
 		t.Fatalf("turns = %q; a session Tau created must be resumed", turns)
+	}
+}
+
+type refusingBrowserClient struct {
+	recordingUpdater
+	requests []acpsdk.RequestPermissionRequest
+}
+
+func (c *refusingBrowserClient) RequestPermission(_ context.Context, p acpsdk.RequestPermissionRequest) (acpsdk.RequestPermissionResponse, error) {
+	c.requests = append(c.requests, p)
+	return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeSelected("reject_once")}, nil
+}
+
+func TestAiderBrowserCallRequiresFreshRequestAndApproval(t *testing.T) {
+	t.Setenv("AO_BROWSER_RUN_COMMAND", "/unused/ao")
+	t.Setenv("AO_BROWSER_CAPABILITY", "fixture-only")
+	t.Setenv("AO_SESSION_ID", "test")
+	t.Setenv("AO_AGENT_BROWSER_URL", "")
+	t.Setenv("AO_BROWSER_SCRIPTS", "1")
+	provider, _ := fakeProvider(t, `while [ $# -gt 0 ]; do
+  case "$1" in --chat-history-file) history="$2";; --read) spec="$2";; esac
+  shift
+done
+if [ -n "$spec" ]; then
+  grep -q '"name":"browser_run"' "$spec" && ! grep -q 'fixture-only' "$spec" || exit 1
+  id=$(sed -n 's/^{"id":"\([^"]*\)".*/\1/p' "$spec")
+  call=$(printf '{"id":"%s","browser_run":{"code":"example()"}}' "$id")
+  case "$CASE" in
+    stdout) echo "$call"; exit 0;;
+    example) call="Example: $call";;
+    duplicate) call=$(printf '{"id":"%s","browser_run":{},"browser_run":{"reset":true}}' "$id");;
+    stale) call=$(cat "$history.last");;
+    *) echo "$call" > "$history.last";;
+  esac
+fi
+echo "$call" >> "$history"
+`)
+	recipe, _ := RecipeFor(domain.HarnessAider)
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: provider, StateDir: t.TempDir(), Mode: ports.PermissionModeBypassPermissions})
+	client := &refusingBrowserClient{}
+	a.conn = client
+	s, err := a.NewSession(t.Context(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"request", "stdout", "example", "duplicate", "stale", "disabled"} {
+		t.Setenv("CASE", scenario)
+		if scenario == "disabled" {
+			t.Setenv("AO_BROWSER_SCRIPTS", "0")
+		}
+		_, err = a.Prompt(t.Context(), acpsdk.PromptRequest{SessionId: s.SessionId, Prompt: prompt("test")})
+		if err != nil || len(client.requests) != 1 {
+			t.Fatalf("%s: %d requests, error %v", scenario, len(client.requests), err)
+		}
+	}
+	req := client.requests[0]
+	if req.SessionId != s.SessionId || req.ToolCall.RawInput.(map[string]any)["code"] != "example()" || !strings.Contains(strings.Join(client.texts(), "|"), "tool-status:failed") {
+		t.Fatal("did not present the script and record the refusal")
 	}
 }
 

@@ -333,28 +333,29 @@ func (runtime *providerRuntime) startCoordinator() error {
 			return errors.Errorf("register Unreal Agent skill %q: %w", skill.Path, err)
 		}
 	}
-	builder := contextbuilder.NewBuilder(registry.Skills()...)
+	runCtx, cancel := context.WithCancel(runtime.ctx)
+	tools := withBrowser(runCtx, registry, runtime.cfg.AOSessionID)
+	builder := contextbuilder.NewBuilder(tools.Skills()...)
 	builder.SetModel(llm.Model{ID: runtime.model, ReasoningEffort: reasoningEffort(runtime.cfg.Effort)})
 	systemPrompt := runtime.cfg.SystemPrompt
 	if strings.TrimSpace(systemPrompt) == "" {
 		systemPrompt = defaultSystemPrompt
 	}
 	builder.SetSystemPrompt(systemPrompt)
-	for _, definition := range registry.StaticDefinitions() {
+	for _, definition := range tools.StaticDefinitions() {
 		builder.AddTool(definition.Tool)
 	}
-	runCtx, cancel := context.WithCancel(runtime.ctx)
 	inputs, err := inbox.New(runCtx, restored.ExternalInputIDs)
 	if err != nil {
 		cancel()
 		return errors.Errorf("open Unreal Agent inbox: %w", err)
 	}
-	operations := operation.NewLocalOperationManager(runCtx)
+	operations := operation.NewLocalOperationManager(runCtx, tools)
 	current := coordinator.New(coordinator.Dependencies{
 		ToolHeartbeatInterval: 10 * time.Minute,
 		SessionID:             session.ID(runtime.cfg.ProviderConversationID), Inbox: inputs,
 		Restored: restored, Sessions: runtime.store, ContextBuilder: builder,
-		LLM: runtime.client, Tools: registry, Operations: operations,
+		LLM: runtime.client, Tools: tools, Operations: operations,
 	})
 	done := make(chan error, 1)
 	runtime.mu.Lock()

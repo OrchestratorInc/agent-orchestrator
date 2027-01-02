@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -85,7 +86,20 @@ func (s *server) addCatalogTools() {
 		if t.session && !inSession || t.noToken && withToken || t.backgroundCI && !s.cfg.BackgroundCI {
 			continue
 		}
-		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		// OpenHands' SDK reserves "kind" for the action discriminator.
+		// A collision in any schema aborts the entire turn, including shell
+		// access to the browser. Rename it only on this client's wire.
+		wire := t
+		if s.cfg.MCPClient == string(domain.HarnessOpenHands) && t.props["kind"] != nil {
+			wire.props = maps.Clone(t.props)
+			wire.props["aoKind"] = t.props["kind"]
+			delete(wire.props, "kind")
+			wire.required = slices.Clone(t.required)
+			if i := slices.Index(wire.required, "kind"); i >= 0 {
+				wire.required[i] = "aoKind"
+			}
+		}
+		s.mcp.AddTool(wire.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return s.callCatalog(ctx, t, req.Params.Arguments), nil
 		})
 	}
@@ -104,6 +118,15 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	}
 	if args == nil {
 		args = map[string]any{}
+	}
+	if s.cfg.MCPClient == string(domain.HarnessOpenHands) && t.props["kind"] != nil {
+		if kind, ok := args["aoKind"]; ok {
+			if _, conflict := args["kind"]; conflict {
+				return mcpToolError(errors.New("provide only aoKind"))
+			}
+			args["kind"] = kind
+			delete(args, "aoKind")
+		}
 	}
 	var unsupported string
 	switch t.name {

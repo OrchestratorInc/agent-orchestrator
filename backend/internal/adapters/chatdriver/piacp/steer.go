@@ -50,9 +50,12 @@ func steerExtensionDir(workspacePath string) string {
 // ignored by git. Files in its folder that aren't AO's are left alone, and
 // Steer stays off.
 func installSteerExtension(workspacePath string) error {
-	dir := steerExtensionDir(workspacePath)
+	return installWorkspaceExtension(steerExtensionDir(workspacePath), steerExtensionSentinel, steerExtension)
+}
+
+func installWorkspaceExtension(dir, sentinel string, source []byte) error {
 	for name, sentinel := range map[string]string{
-		steerExtensionFile: steerExtensionSentinel,
+		steerExtensionFile: sentinel,
 		".gitignore":       hookutil.GitignoreSentinel,
 	} {
 		data, err := os.ReadFile(filepath.Join(dir, name)) //nolint:gosec // path built from the session's workspace
@@ -67,7 +70,7 @@ func installSteerExtension(workspacePath string) error {
 	if err := hookutil.EnsureWorkspaceGitignore(dir, steerExtensionFile); err != nil {
 		return err
 	}
-	return hookutil.AtomicWriteFile(filepath.Join(dir, steerExtensionFile), steerExtension, 0o600)
+	return hookutil.AtomicWriteFile(filepath.Join(dir, steerExtensionFile), source, 0o600)
 }
 
 // steerTimeout bounds one steer: connecting, and the extension's answer. The

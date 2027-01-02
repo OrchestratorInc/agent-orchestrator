@@ -1722,6 +1722,7 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	project := store.projects[string(chatTestProject)]
 	project.Config.Env = map[string]string{
 		EnvBrowserCapability:        "project-token",
+		"AO_BROWSER_RUN_COMMAND":    "/untrusted/ao",
 		EnvBrowserRuntimeToken:      "runtime-secret",
 		EnvBrowserRuntimeTokenStdin: "1",
 	}
@@ -1749,12 +1750,103 @@ func TestChatSpawnPersistsBrowserCapabilityBeforeControllerStart(t *testing.T) {
 	if got := start.Env[EnvBrowserCapability]; got != "chat-token" {
 		t.Fatalf("controller capability = %q, want issued token", got)
 	}
+	if start.Env["AO_BROWSER_RUN_COMMAND"] != "" {
+		t.Fatal("project supplied its own browser tool executable")
+	}
 	if start.Env[EnvBrowserRuntimeToken] != "" || start.Env[EnvBrowserRuntimeTokenStdin] != "" {
 		t.Fatalf("browser runtime secrets reached Chat controller: token=%q stdin=%q",
 			start.Env[EnvBrowserRuntimeToken], start.Env[EnvBrowserRuntimeTokenStdin])
 	}
 	if got := rec.Metadata.BrowserCapabilityVerifier; got != "chat-verifier" {
 		t.Fatalf("committed verifier = %q, want chat-verifier", got)
+	}
+}
+
+type browserRegistryAgent struct{ fakeAgent }
+
+func (browserRegistryAgent) PrepareBrowserLaunch(_ context.Context, cfg ports.WorkspaceHookConfig) error {
+	if cfg.ChatMode && cfg.BrowserRunCommand != "" && cfg.Env[EnvBrowserCapability] != "" {
+		cfg.Env["CODEWHALE_MCP_CONFIG"] = filepath.Join(cfg.DataDir, cfg.SessionID, "mcp.json")
+	}
+	return nil
+}
+
+func TestChatBrowserRegistrySurvivesControllerEnvironmentRebuild(t *testing.T) {
+	launcher := &recordingLauncher{}
+	mgr, _, _ := newChatManager(t, launcher)
+	mgr.agents = singleAgent{agent: browserRegistryAgent{}}
+	mgr.browserCapabilities = &recordingBrowserAuthority{authority: browsersvc.NewAuthority()}
+	mgr.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
+	rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
+		ProjectID: chatTestProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessCodewhale, RequestedMode: domain.SessionModeChat,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := launcher.started[0].Env["CODEWHALE_MCP_CONFIG"]; got != filepath.Join(mgr.dataDir, string(rec.ID), "mcp.json") {
+		t.Fatal("missing the session's MCP registry at actual process launch")
+	}
+}
+
+func TestChatExtensionGetsOnlyTheDaemonExecutableForTheCurrentCapability(t *testing.T) {
+	mgr, store, _ := newChatManager(t, &recordingLauncher{})
+	seedChatResumeSession(store, domain.ActivityExited)
+	rec := store.sessions["mer-1"]
+	rec.Harness = domain.HarnessPi
+	store.sessions[rec.ID] = rec
+	exe := filepath.Join(t.TempDir(), "bin", "ao")
+	mgr.executable = func() (string, error) { return exe, nil }
+	mgr.browserCapabilities = &recordingBrowserAuthority{authority: browsersvc.NewAuthority()}
+	project := map[string]string{"AO_BROWSER_RUN_COMMAND": "/untrusted/ao"}
+	for _, enabled := range []bool{true, false} {
+		mgr.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return true })
+		_, env, err := mgr.prepareChatControllerEnv(context.Background(), rec, project, rec.ControllerOwner())
+		want := ""
+		if enabled {
+			want = exe
+		}
+		if err != nil || env["AO_BROWSER_RUN_COMMAND"] != want || env[EnvBrowserCapability] == "" {
+			t.Fatalf("bad browser extension environment (enabled=%t): %v", enabled, err)
+		}
+	}
+	rec.Harness = domain.HarnessDeepSeek
+	store.sessions[rec.ID] = rec
+	mgr.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
+	_, env, err := mgr.prepareChatControllerEnv(context.Background(), rec, project, rec.ControllerOwner())
+	if err != nil || env["AO_BROWSER_RUN_COMMAND"] != exe {
+		t.Fatalf("DeepSeek profile lacks the launch command: %v", err)
+	}
+	servers := mgr.aoMCPServers(context.Background(), rec.Harness, rec.Kind, env)
+	if len(servers) != 1 || servers[0].Env[envBrowserScripts] != "0" || servers[0].Env[EnvBrowserCapability] != "" {
+		t.Fatal("DeepSeek must keep the rest of the catalog without a duplicate script tool or a serialized capability")
+	}
+	servers = mgr.aoMCPServers(context.Background(), domain.HarnessOpenHands, rec.Kind, env)
+	if len(servers) != 1 || servers[0].Env["AO_MCP_CLIENT"] != "openhands" || servers[0].Env[EnvBrowserCapability] != "" {
+		t.Fatal("OpenHands needs its compatible stdio schema without serializing the capability")
+	}
+	for _, enabled := range []bool{true, false} {
+		mgr.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return true })
+		servers = mgr.aoMCPServers(context.Background(), domain.HarnessHermes, rec.Kind, env)
+		if len(servers) != 1 || servers[0].Env["AO_MCP_CLIENT"] != "hermes" ||
+			servers[0].Env[EnvBrowserCapability] != "" || servers[0].BrowserCapabilityInEnv != enabled {
+			t.Fatal("only the active Hermes editor should get its credential at ACP session setup")
+		}
+	}
+	mgr.SetBrowserScripts(func(context.Context) bool { return true }, func() bool { return true })
+	t.Setenv("KIMI_MCP_TOOL_TIMEOUT_MS", "")
+	rec.Harness = domain.HarnessKimi
+	store.sessions[rec.ID] = rec
+	for _, override := range []string{"", "8888"} {
+		want := "630000"
+		if override != "" {
+			project["KIMI_MCP_TOOL_TIMEOUT_MS"] = override
+			want = override
+		}
+		_, env, err := mgr.prepareChatControllerEnv(context.Background(), rec, project, rec.ControllerOwner())
+		if err != nil || env["KIMI_MCP_TOOL_TIMEOUT_MS"] != want {
+			t.Fatalf("Kimi MCP deadline = %q, %v, want %s", env["KIMI_MCP_TOOL_TIMEOUT_MS"], err, want)
+		}
 	}
 }
 
@@ -1821,7 +1913,8 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 		}, true
 	})
 
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+	httpHarnesses := []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessFX}
+	for _, harness := range httpHarnesses {
 		env := map[string]string{EnvSessionID: "sess-" + string(harness), EnvDataDir: mgr.dataDir, EnvRunFile: "/ao-test/running.json"}
 		got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env)
 		if len(got) != 1 {
@@ -1846,8 +1939,8 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 		}
 	}
 
-	if len(minted) != 2 {
-		t.Fatalf("minted = %v, want only claude-code and codex", minted)
+	if len(minted) != len(httpHarnesses) {
+		t.Fatalf("minted = %v, want only %v", minted, httpHarnesses)
 	}
 
 	mgr.SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error) { return domain.OrchestratorModeV2, nil })
@@ -1864,7 +1957,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 		"executable error":    func() (string, error) { return "", errors.New("not found") },
 	} {
 		mgr.executable = execFn
-		for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+		for _, harness := range httpHarnesses {
 			env := map[string]string{EnvSessionID: "no-exec-" + string(harness)}
 			if got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env); got != nil {
 				t.Fatalf("%s (%s): got %+v, want nil", name, harness, got)

@@ -181,6 +181,9 @@ type Manager struct {
 	Path func(workspacePath string) string
 	// Managed is the set of hooks AO installs.
 	Managed []HookSpec
+	// EditSettings optionally reconciles another section of the same file
+	// in the hook install or uninstall's atomic write.
+	EditSettings func(map[string]json.RawMessage)
 }
 
 // Install reconciles AO's managed hooks into the workspace's hooks file,
@@ -228,7 +231,7 @@ func (m Manager) Install(ctx context.Context, workspacePath string) error {
 		}
 	}
 
-	if err := writeHooksFile(hooksPath, topLevel, rawHooks); err != nil {
+	if err := m.writeHooksFile(hooksPath, topLevel, rawHooks); err != nil {
 		return errors.Errorf("%s.GetAgentHooks: %w", m.Label, err)
 	}
 	if err := hookutil.EnsureWorkspaceGitignore(filepath.Dir(hooksPath), filepath.Base(hooksPath)); err != nil {
@@ -294,7 +297,7 @@ func (m Manager) Uninstall(ctx context.Context, workspacePath string) error {
 		}
 	}
 
-	if err := writeHooksFile(hooksPath, topLevel, rawHooks); err != nil {
+	if err := m.writeHooksFile(hooksPath, topLevel, rawHooks); err != nil {
 		return errors.Errorf("%s.UninstallHooks: %w", m.Label, err)
 	}
 	return nil
@@ -394,7 +397,10 @@ func readHooksFile(hooksPath string) (topLevel, rawHooks map[string]json.RawMess
 
 // writeHooksFile folds rawHooks back into topLevel and writes the file
 // atomically. An empty hooks map drops the "hooks" key entirely.
-func writeHooksFile(hooksPath string, topLevel, rawHooks map[string]json.RawMessage) error {
+func (m Manager) writeHooksFile(hooksPath string, topLevel, rawHooks map[string]json.RawMessage) error {
+	if m.EditSettings != nil {
+		m.EditSettings(topLevel)
+	}
 	if len(rawHooks) == 0 {
 		delete(topLevel, "hooks")
 	} else {

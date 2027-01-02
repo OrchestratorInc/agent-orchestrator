@@ -2,6 +2,7 @@ package bridgeacp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 const (
@@ -36,11 +39,72 @@ func runFakePerplexity(dir string, args []string) int {
 		return 1
 	}
 	fmt.Println(`{"type":"session.started","thread_id":"` + fakePerplexitySession + `"}`)
-	fmt.Println(read("events"))
+	events := read("events")
+	for i, flag := range args {
+		if flag != "--attach" || i+1 == len(args) {
+			continue
+		}
+		var def struct{ ID string }
+		data, err := os.ReadFile(args[i+1])
+		if err != nil || json.Unmarshal(data, &def) != nil || def.ID == "" || strings.Contains(string(data), "fixture-only") {
+			return 1
+		}
+		events = strings.ReplaceAll(events, "BROWSER_ID", def.ID)
+	}
+	fmt.Println(events)
 	if strings.Contains(read("events"), "turn.failed") {
 		return 1
 	}
 	return 0
+}
+
+func TestPerplexityBrowserRequiresCompletedAnswerAndApproval(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(fakePerplexityEnv, dir)
+	t.Setenv("AO_BROWSER_RUN_COMMAND", "/unused/ao")
+	t.Setenv("AO_BROWSER_CAPABILITY", "fixture-only")
+	t.Setenv("AO_SESSION_ID", "test")
+	t.Setenv("AO_AGENT_BROWSER_URL", "")
+	t.Setenv("AO_BROWSER_SCRIPTS", "1")
+	provider, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe := perplexityRecipe
+	recipe.Models = nil
+	a := newAgent(ServeConfig{Recipe: recipe, Provider: provider, StateDir: t.TempDir(), Mode: ports.PermissionModeBypassPermissions})
+	client := &refusingBrowserClient{}
+	a.conn = client
+	session, err := a.NewSession(t.Context(), acpsdk.NewSessionRequest{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		answer   = `{"type":"item.completed","item":{"kind":"answer_markdown","markdown":"{\"id\":\"BROWSER_ID\",\"browser_run\":{\"code\":\"example()\"}}"}}` + "\n"
+		complete = `{"type":"turn.completed","status":"completed"}`
+		idle     = `{"id":"` + fakePerplexitySession + `","pending":null}`
+	)
+	for _, tc := range []struct {
+		name, pending, events string
+		want                  int
+	}{
+		{"incomplete", "", answer, 0},
+		{"pending", "unknown", answer + complete, 0},
+		{"thought", idle, strings.Replace(answer, "answer_markdown", "note", 1) + complete, 0},
+		{"multiple", idle, answer + answer + complete, 0},
+		{"wrong status", idle, answer + strings.Replace(complete, `"status":"completed"`, `"status":"failed"`, 1), 0},
+		{"reply", idle, answer + complete, 1},
+	} {
+		for file, value := range map[string]string{"pending": tc.pending, "events": tc.events} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(value), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err = a.Prompt(t.Context(), acpsdk.PromptRequest{SessionId: session.SessionId, Prompt: prompt("test")})
+		if err != nil || len(client.requests) != tc.want {
+			t.Fatalf("%s: %d approvals, want %d, err=%v", tc.name, len(client.requests), tc.want, err)
+		}
+	}
 }
 
 func TestPerplexityChatFollowsThisComputersDeviceID(t *testing.T) {

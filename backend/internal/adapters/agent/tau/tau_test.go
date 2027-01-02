@@ -82,11 +82,13 @@ func TestRestoreUsesExactNativeIDAndReappliesPrivateInstructions(t *testing.T) {
 	id := "8bc1a3fbba2142bcb406fe4a4b6fe21b"
 	cfg := ports.RestoreConfig{Session: ports.SessionRef{WorkspacePath: work, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: id}}, Permissions: ports.PermissionModeBypassPermissions, SystemPromptFile: instructions, Config: ports.AgentConfig{Model: "openrouter/vendor/model"}}
 	p := fixtureRestorePlugin(t, id, work)
+	cfg.BrowserRunCommand = filepath.Join(work, "ao")
+	cfg.DataDir, cfg.Session.ID = t.TempDir(), "mer-1"
 	cmd, ok, err := p.GetRestoreCommand(context.Background(), cfg)
 	if err != nil || !ok {
 		t.Fatalf("restore = %#v, %v, %v", cmd, ok, err)
 	}
-	want := []string{"/test/tau", "--cwd", work, "--approve", "--extension", extensionPath(work), "--append-system-prompt", instructions, "--provider", "openrouter", "--model", "vendor/model", "--session", id}
+	want := []string{"/test/tau", "--cwd", work, "--approve", "--extension", extensionPath(work), "--append-system-prompt", instructions, "--provider", "openrouter", "--model", "vendor/model", "--extension", filepath.Join(cfg.DataDir, "prompts", "mer-1", "browser_run.py"), "--session", id}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("argv = %#v, want %#v", cmd, want)
 	}

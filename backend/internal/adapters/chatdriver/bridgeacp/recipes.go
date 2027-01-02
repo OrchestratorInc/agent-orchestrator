@@ -11,7 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -132,7 +134,7 @@ var ampRecipe = Recipe{
 	Format:       FormatJSONLines,
 	AutoApproves: true,
 	Build: func(t Turn) (Invocation, error) {
-		var args []string
+		args := browsertool.AmpArgs(t.Env[config.EnvBrowserRunCommand])
 		if t.NativeID != "" {
 			args = append(args, "threads", "continue", t.NativeID)
 		}
@@ -408,6 +410,9 @@ var tauRecipe = Recipe{
 	Exists:  tauSessionExists,
 	Build: func(t Turn) (Invocation, error) {
 		args := []string{"--print", "--mode", "json", "--cwd", t.Cwd}
+		if err := browsertool.AppendTauExtension(&args, t.StateDir, t.Env[config.EnvBrowserRunCommand]); err != nil {
+			return Invocation{}, err
+		}
 		id := t.NativeID
 		if id == "" {
 			id = uuid.NewString()

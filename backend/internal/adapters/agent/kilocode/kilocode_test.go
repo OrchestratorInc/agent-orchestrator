@@ -79,15 +79,17 @@ func TestGetLaunchCommandReadsSystemPromptFile(t *testing.T) {
 	}
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
-		SystemPromptFile: file,
-		SessionID:        "sess/file",
+		BrowserRunCommand: "/bin/ao",
+		Env:               map[string]string{"AO_BROWSER_CAPABILITY": "keep-out"},
+		SystemPromptFile:  file,
+		SessionID:         "sess/file",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	want := []string{
-		"env", `KILO_CONFIG_CONTENT={"agent":{"ao-sess-file":{"prompt":"file rules\n"}}}`,
+		"env", `KILO_CONFIG_CONTENT={"agent":{"ao-sess-file":{"prompt":"file rules\n"}},"mcp":{"ao":{"type":"local","command":["/bin/ao","mcp","--browser-run-only"],"timeout":630000}}}`,
 		"kilocode",
 		"--agent", "ao-sess-file",
 	}

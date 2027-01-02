@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/nativeconfig"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -115,10 +116,15 @@ func (p *Plugin) NativeSessionConfigDir(ctx context.Context, env map[string]stri
 	return nativeconfig.FXHome(env, "")
 }
 
-// GetAgentHooks is intentionally a no-op. fx lifecycle integration uses its
-// socket protocol and must not write either repository or user AGENTS.md files.
-func (p *Plugin) GetAgentHooks(ctx context.Context, _ ports.WorkspaceHookConfig) error {
-	return ctx.Err()
+// fx filters inherited variables and shares stdio servers by default.
+// Use project expansion after approval and one process per session.
+func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	server := browsertool.FilteredServer(browsertool.TerminalCommand(cfg))
+	server.Shared = new(bool)
+	return server.InstallIgnoredRoot(ctx, cfg.WorkspacePath)
 }
 
 // GetRestoreCommand resumes the specific native fx session captured by AO.

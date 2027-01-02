@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -137,7 +138,10 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 
 // GetAgentHooks installs Devin's AO-managed workspace hook configuration.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	return devinHooks.Install(ctx, cfg.WorkspacePath)
+	if err := devinHooks.Install(ctx, cfg.WorkspacePath); err != nil {
+		return err
+	}
+	return browsertool.InstallBeside(devinConfigPath(cfg.WorkspacePath), "mcp_config.local.json", browsertool.TerminalCommand(cfg))
 }
 
 // GetRestoreCommand builds `devin [--permission-mode <mode>] -r <agentSessionId>`

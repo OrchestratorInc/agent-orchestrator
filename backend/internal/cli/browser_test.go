@@ -49,6 +49,8 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 		capture.actions = append(capture.actions, capture.body.Action)
 		result := `{"ok":true}`
 		switch capture.body.Action {
+		case "run":
+			result = `{"ok":true,"output":"from page","images":[{"mimeType":"image/png","data":"cG5n"}]}`
 		case "profile":
 			result = capture.profileResult
 			if result == "" {
@@ -102,6 +104,36 @@ func setBrowserIdentity(t *testing.T) {
 	t.Helper()
 	t.Setenv("AO_SESSION_ID", "ao-1")
 	t.Setenv("AO_BROWSER_CAPABILITY", "capability-1")
+}
+
+func TestBrowserRunUsesSessionAndReturnsMCPContent(t *testing.T) {
+	setBrowserIdentity(t)
+	t.Setenv("AO_AGENT_BROWSER_URL", "")
+	t.Setenv("AO_BROWSER_SCRIPTS", "1")
+	capture := &browserRequestCapture{}
+	writeRunFileFor(t, setConfigEnv(t), browserCLIServer(t, capture))
+	run := func() (string, error) {
+		deps := Deps{In: strings.NewReader(`{"code":"console.log(42)","sessionId":"other","timeout_ms":90000}`)}
+		out, _, err := executeCLIRoot(t, deps, "browser", "run", "--json")
+		return out, err
+	}
+	out, err := run()
+	if err != nil || capture.capability != "capability-1" || capture.body.SessionID != "ao-1" ||
+		capture.body.Action != "run" || capture.body.Args["timeoutMs"] != float64(90000) {
+		t.Fatalf("browser run: %v, request %+v", err, capture.body)
+	}
+	if !json.Valid([]byte(out)) || !strings.Contains(out, "BEGIN UNTRUSTED EXTERNAL CONTENT") ||
+		!strings.Contains(out, "cG5n") || strings.Contains(out, capture.capability) {
+		t.Fatalf("browser_run result: %s", out)
+	}
+	for _, key := range []string{"AO_BROWSER_SCRIPTS", "AO_AGENT_BROWSER_URL", "AO_BROWSER_CAPABILITY"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, map[string]string{"AO_BROWSER_SCRIPTS": "0", "AO_AGENT_BROWSER_URL": "http://127.0.0.1:1"}[key])
+			if out, err := run(); err == nil || len(capture.actions) != 1 || !strings.Contains(out, "isError") {
+				t.Fatalf("invalid session reached the engine: err=%v actions=%v", err, capture.actions)
+			}
+		})
+	}
 }
 
 func TestBrowserStatusAndSnapshot(t *testing.T) {

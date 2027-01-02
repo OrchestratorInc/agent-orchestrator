@@ -59,13 +59,13 @@ func TestLaunchAndRestoreV2ArgumentsAndOverlay(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Setenv("OPENCODE_CONFIG", custom)
-				t.Setenv("OPENCODE_CONFIG_CONTENT", `{"providers":{"local":{"name":"mine"}},"permissions":[{"action":"shell","resource":"git push *","effect":"deny"}],"agents":{"user-agent":{"system":"user instructions"},"ao-sess-1":{"description":"preserve me","system":"old"}}}`)
-				cfg := ports.LaunchConfig{Config: ports.AgentConfig{Model: " provider/model "}, SessionID: "sess/1", SystemPrompt: "AO rules", Permissions: tc.mode, Prompt: "--help\n'quoted' $HOME"}
+				t.Setenv("OPENCODE_CONFIG_CONTENT", `{"mcp":{"servers":{"existing":{"type":"local","command":["example"]}}},"providers":{"local":{"name":"mine"}},"permissions":[{"action":"shell","resource":"git push *","effect":"deny"}],"agents":{"user-agent":{"system":"user instructions"},"ao-sess-1":{"description":"preserve me","system":"old"}}}`)
+				cfg := ports.LaunchConfig{BrowserRunCommand: "/bin/ao", Config: ports.AgentConfig{Model: " provider/model "}, SessionID: "sess/1", SystemPrompt: "AO rules", Permissions: tc.mode, Prompt: "--help\n'quoted' $HOME"}
 				var cmd []string
 				var err error
 				if restore {
 					var ok bool
-					cmd, ok, err = New().GetRestoreCommand(context.Background(), ports.RestoreConfig{Config: cfg.Config, SystemPrompt: cfg.SystemPrompt, Permissions: cfg.Permissions, Prompt: cfg.Prompt, Session: ports.SessionRef{ID: cfg.SessionID, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "ses_native"}}})
+					cmd, ok, err = New().GetRestoreCommand(context.Background(), ports.RestoreConfig{BrowserRunCommand: cfg.BrowserRunCommand, Config: cfg.Config, SystemPrompt: cfg.SystemPrompt, Permissions: cfg.Permissions, Prompt: cfg.Prompt, Session: ports.SessionRef{ID: cfg.SessionID, Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "ses_native"}}})
 					if !ok {
 						t.Fatalf("restore not supported: %v", err)
 					}
@@ -91,6 +91,12 @@ func TestLaunchAndRestoreV2ArgumentsAndOverlay(t *testing.T) {
 					t.Fatalf("argv = %#v, want %#v", cmd[2:], want)
 				}
 				var config struct {
+					MCP struct {
+						Servers map[string]struct {
+							Command []string
+							Timeout int
+						}
+					} `json:"mcp"`
 					DefaultAgent string              `json:"default_agent"`
 					Providers    map[string]any      `json:"providers"`
 					Permissions  []map[string]string `json:"permissions"`
@@ -102,6 +108,11 @@ func TestLaunchAndRestoreV2ArgumentsAndOverlay(t *testing.T) {
 				content := strings.TrimPrefix(cmd[1], "OPENCODE_CONFIG_CONTENT=")
 				if err := json.Unmarshal([]byte(content), &config); err != nil {
 					t.Fatal(err)
+				}
+				server := config.MCP.Servers["ao"]
+				if server.Timeout != 630_000 || !reflect.DeepEqual(server.Command, []string{"/bin/ao", "mcp", "--browser-run-only"}) ||
+					!reflect.DeepEqual(config.MCP.Servers["existing"].Command, []string{"example"}) {
+					t.Fatal("V2 must merge the script server alongside existing servers")
 				}
 				agent := config.Agents["ao-sess-1"]
 				if config.DefaultAgent != "ao-sess-1" || agent.System != "AO rules" || agent.Model != "provider/model" || agent.Mode != "primary" || agent.Description != "preserve me" {

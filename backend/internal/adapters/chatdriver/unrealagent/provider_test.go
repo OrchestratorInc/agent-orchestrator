@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ import (
 
 type fakeProviderClient struct {
 	request   chan llm.Request
-	bashFirst bool
+	firstTool string
 }
 
 type writerFunc func([]byte) (int, error)
@@ -35,9 +36,13 @@ func (write writerFunc) Write(value []byte) (int, error) { return write(value) }
 
 func (client *fakeProviderClient) Respond(_ context.Context, request llm.Request, _ llm.RequestOptions) (llm.Response, error) {
 	client.request <- request
-	if client.bashFirst {
-		client.bashFirst = false
-		return llm.Response{ID: "bash-response", Output: []llm.Item{{Type: llm.ItemToolCall, Data: llm.ToolCall{CallID: "bash-call", Name: tool.BashName, Arguments: `{"command":"printf unreal-foreground"}`}}}}, nil
+	if client.firstTool != "" {
+		call := llm.ToolCall{CallID: "tool-call", Name: client.firstTool, Arguments: `{}`}
+		if call.Name == tool.BashName {
+			call.Arguments = `{"command":"printf unreal-foreground"}`
+		}
+		client.firstTool = ""
+		return llm.Response{ID: "tool-response", Output: []llm.Item{{Type: llm.ItemToolCall, Data: call}}}, nil
 	}
 	return llm.Response{
 		ID: "response-1",
@@ -53,23 +58,28 @@ func (client *fakeProviderClient) Respond(_ context.Context, request llm.Request
 func (*fakeProviderClient) Close() error { return nil }
 
 func TestProviderRunsPersistentTurnProtocol(t *testing.T) {
-	for _, bashFirst := range []bool{false, true} {
-		name := "text"
-		if bashFirst {
-			name = "foreground-bash"
-		}
-		t.Run(name, func(t *testing.T) { testProviderRunsPersistentTurnProtocol(t, bashFirst) })
-	}
+	t.Setenv("AO_SESSION_ID", "ao-session")
+	t.Setenv("AO_AGENT_BROWSER_URL", "")
+	t.Setenv("AO_BROWSER_SCRIPTS", "1")
+	t.Setenv("AO_BROWSER_RUN_COMMAND", "/test/ao")
+	t.Setenv("AO_BROWSER_CAPABILITY", "")
+	t.Run("text", func(t *testing.T) { testProviderRunsPersistentTurnProtocol(t, "", "") })
+	t.Run("foreground-bash", func(t *testing.T) { testProviderRunsPersistentTurnProtocol(t, tool.BashName, "unreal-foreground") })
+	t.Run("browser", func(t *testing.T) {
+		t.Setenv("AO_BROWSER_CAPABILITY", "test-only")
+		// Missing code reaches the real script handler without contacting a daemon.
+		testProviderRunsPersistentTurnProtocol(t, "browser_run", "code is required")
+	})
 }
 
-func testProviderRunsPersistentTurnProtocol(t *testing.T, bashFirst bool) {
+func testProviderRunsPersistentTurnProtocol(t *testing.T, firstTool, wantResult string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	inputReader, inputWriter := io.Pipe()
 	outputReader, outputWriter := io.Pipe()
 	stop := context.AfterFunc(ctx, func() { _ = outputReader.Close(); _ = inputWriter.Close() })
 	defer stop()
-	client := &fakeProviderClient{request: make(chan llm.Request, 2), bashFirst: bashFirst}
+	client := &fakeProviderClient{request: make(chan llm.Request, 2), firstTool: firstTool}
 	cfg := providerConfig{
 		AOSessionID: "ao-session", ProviderConversationID: "provider-session",
 		DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
@@ -116,10 +126,10 @@ func testProviderRunsPersistentTurnProtocol(t *testing.T, bashFirst bool) {
 			t.Errorf("missing %s event", kind)
 		}
 	}
-	if bashFirst {
+	if firstTool != "" {
 		for _, kind := range []ports.ChatEventKind{ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted} {
 			if !seen[kind] {
-				t.Errorf("foreground Bash missing %s", kind)
+				t.Errorf("%s missing %s", firstTool, kind)
 			}
 		}
 	}
@@ -128,10 +138,13 @@ func testProviderRunsPersistentTurnProtocol(t *testing.T, bashFirst bool) {
 		if request.Model.ID != "test-model" || !requestContainsUserText(request, "hello") {
 			t.Errorf("model request = %#v", request)
 		}
+		if slices.ContainsFunc(request.Tools, func(item llm.Tool) bool { return item.Name == "browser_run" }) != (firstTool == "browser_run") {
+			t.Error("browser_run must only be listed for an authorized session")
+		}
 	default:
 		t.Error("model was not called")
 	}
-	if bashFirst {
+	if firstTool != "" {
 		select {
 		case request := <-client.request:
 			found := false
@@ -141,16 +154,16 @@ func testProviderRunsPersistentTurnProtocol(t *testing.T, bashFirst bool) {
 				}
 				result := item.Data.(llm.ToolResult)
 				for _, output := range result.Output {
-					if result.CallID == "bash-call" && strings.Contains(fmt.Sprint(output.Value), "unreal-foreground") {
+					if result.CallID == "tool-call" && strings.Contains(fmt.Sprint(output.Value), wantResult) {
 						found = true
 					}
 				}
 			}
 			if !found {
-				t.Fatalf("model did not receive the actual foreground Bash result: %#v", request.Input)
+				t.Fatalf("model did not receive %s result: %#v", firstTool, request.Input)
 			}
 		default:
-			t.Fatal("model did not continue after Bash")
+			t.Fatalf("model did not continue after %s", firstTool)
 		}
 	}
 	if err := json.NewEncoder(inputWriter).Encode(command{
@@ -191,6 +204,14 @@ func requestContainsUserText(request llm.Request, text string) bool {
 		}
 	}
 	return false
+}
+
+func TestInterruptedBrowserOperationDoesNotRepeatOnRecovery(t *testing.T) {
+	r := withBrowser(t.Context(), tool.NewRegistry(tool.StaticTranslators{}), "restored")
+	state := operation.RemoteJobState{}
+	if status := r.run("previous-process", &state); status != operation.StatusFailed || !strings.Contains(state.TerminalError, "interrupted") {
+		t.Fatalf("restored browser operation = %s, %q", status, state.TerminalError)
+	}
 }
 
 func TestEventJournalReplaysUntilAcknowledged(t *testing.T) {

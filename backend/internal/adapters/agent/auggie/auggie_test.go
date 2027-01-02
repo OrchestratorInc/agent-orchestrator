@@ -296,6 +296,7 @@ func TestGetAgentHooksPreservesUserSettingsAndIsIdempotent(t *testing.T) {
 	}
 	original := `{
   "theme": "dark",
+  "mcpServers": {"mine":{"command":"keep"}},
   "hooks": {
     "Stop": [{"hooks": [{"type": "command", "command": "/usr/local/bin/user-stop.sh", "timeout": 1234}]}]
   }
@@ -305,7 +306,7 @@ func TestGetAgentHooksPreservesUserSettingsAndIsIdempotent(t *testing.T) {
 	}
 
 	plugin := &Plugin{}
-	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace}
+	cfg := ports.WorkspaceHookConfig{WorkspacePath: workspace, BrowserRunCommand: filepath.Join(workspace, "bin", "ao")}
 	if err := plugin.GetAgentHooks(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -324,6 +325,15 @@ func TestGetAgentHooksPreservesUserSettingsAndIsIdempotent(t *testing.T) {
 	var theme string
 	if err := json.Unmarshal(settings["theme"], &theme); err != nil || theme != "dark" {
 		t.Fatalf("theme = %q, err = %v; want preserved dark", theme, err)
+	}
+	var servers map[string]struct {
+		Command string
+		Args    []string
+	}
+	if err := json.Unmarshal(settings["mcpServers"], &servers); err != nil ||
+		servers["mine"].Command != "keep" || servers["ao"].Command != cfg.BrowserRunCommand ||
+		!reflect.DeepEqual(servers["ao"].Args, []string{"mcp", "--browser-run-only"}) {
+		t.Fatalf("unexpected MCP configuration: %s", settings["mcpServers"])
 	}
 	var hooks map[string][]hooksjson.MatcherGroup
 	if err := json.Unmarshal(settings["hooks"], &hooks); err != nil {

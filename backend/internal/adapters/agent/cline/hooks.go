@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -141,6 +142,53 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 	if err := hookutil.EnsureWorkspaceGitignore(hooksDir, written...); err != nil {
 		return errors.Errorf("cline.GetAgentHooks: gitignore: %w", err)
 	}
+	if cfg.ChatMode {
+		return nil // prepared after the controller issues its session environment
+	}
+	return p.PrepareBrowserLaunch(ctx, cfg)
+}
+
+// Cline 3 stores ACP's session servers but builds its runtime from the
+// settings file. The override replaces that file, so defer to any existing
+// registry and let the agent use its shell in that case.
+func (*Plugin) PrepareBrowserLaunch(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
+	const key = "CLINE_MCP_SETTINGS_PATH"
+	getenv := launchEnv(cfg.Env)
+	dir := browsertool.SessionDir(cfg.DataDir, cfg.SessionID)
+	if dir == "" || cfg.Env == nil || cfg.BrowserRunCommand == "" {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Cline serializes MCP and shell images as text for the model. Its default
+	// 8,000-character cut even corrupts small screenshots. Use the same
+	// ceiling as its command tool unless the user chose a limit.
+	const limit = "CLINE_MESSAGE_BUILDER_MAX_TOOL_RESULT_CHARS"
+	if getenv(limit) == "" {
+		cfg.Env[limit] = "48000"
+	}
+	if getenv(key) != "" {
+		return nil
+	}
+	const name = "cline_mcp_settings.json"
+	path, err := settingsPath(cfg.WorkspacePath, getenv, key, name)
+	if err != nil {
+		return nil
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	server := browsertool.ProjectServer{Stdio: browsertool.Server(cfg.BrowserRunCommand)}
+	server.Timeout = 630 // seconds
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path = filepath.Join(dir, name)
+	if err := server.InstallPrivate(path); err != nil {
+		return err
+	}
+	cfg.Env[key] = path
 	return nil
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/binaryutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -90,6 +91,9 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 	// Positional tasks such as "sessions" and "--version" are CLI commands.
 	// Deliver through the mounted terminal instead of passing any task in argv.
+	if err := browsertool.AppendTauExtension(&cmd, browsertool.SessionDir(cfg.DataDir, cfg.SessionID), cfg.BrowserRunCommand); err != nil {
+		return nil, err
+	}
 	return append(cmd, "--new-session"), nil
 }
 
@@ -114,6 +118,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 	if err := validateRestoreHistory(ctx, id, cfg.Session.WorkspacePath, cfg.Env); err != nil {
+		return nil, false, err
+	}
+	if err := browsertool.AppendTauExtension(&cmd, browsertool.SessionDir(cfg.DataDir, cfg.Session.ID), cfg.BrowserRunCommand); err != nil {
 		return nil, false, err
 	}
 	return append(cmd, "--session", id), true, nil

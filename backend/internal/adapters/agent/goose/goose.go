@@ -136,6 +136,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 
 	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary, "run")
+	appendBrowserExtension(&cmd, cfg.BrowserRunCommand)
 
 	systemPrompt, err := systemPromptText(cfg)
 	if err != nil {
@@ -179,6 +180,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	}
 
 	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary, "session")
+	appendBrowserExtension(&cmd, cfg.BrowserRunCommand)
 	systemPrompt, err := restoreSystemPromptText(cfg)
 	if err != nil {
 		return nil, false, err
@@ -189,6 +191,15 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	appendModelFlag(&cmd, cfg.Config)
 	cmd = append(cmd, "--resume", "--session-id", agentSessionID)
 	return cmd, true, nil
+}
+
+// Goose parses one command string per temporary extension. Quote the path
+// for that parser, including apostrophes in the install directory.
+func appendBrowserExtension(cmd *[]string, exe string) {
+	if exe != "" {
+		quoted := "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
+		*cmd = append(*cmd, "--with-extension", quoted+" mcp --browser-run-only")
+	}
 }
 
 // SessionInfo surfaces Goose hook-derived metadata. Metadata is intentionally

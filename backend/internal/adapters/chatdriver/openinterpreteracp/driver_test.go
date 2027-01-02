@@ -1,11 +1,44 @@
 package openinterpreteracp
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
+
+	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
 )
+
+func TestBrowserCredentialRequiresEffectiveSnapshotSettings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	const key = "AO_BROWSER_CAPABILITY"
+	ws := t.TempDir()
+	bin := filepath.Join(ws, "interpreter")
+	script := `#!/bin/sh
+test "$1 $2" = "features list" && test -z "$AO_BROWSER_CAPABILITY" || exit 1
+echo "shell_snapshot stable $SNAPSHOT"
+echo "shell_snapshot_v2 under development false"
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"true", "false", "unknown"} {
+		env := map[string]string{key: "never-persist", "SNAPSHOT": state}
+		_, overrides, err := configure(context.Background(), acpdriver.LaunchConfig{ResolvedBinary: bin, WorkspacePath: ws, Env: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value, masked := overrides[key]; masked != (state != "false") || value != "" {
+			t.Fatalf("snapshot %s: credential masking incorrect", state)
+		}
+	}
+}
 
 func TestDropRepeatedReplyKeepsEachReplyOnce(t *testing.T) {
 	rewrite := dropRepeatedReply()

@@ -2306,6 +2306,8 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		launchPrompt = note
 	}
 	launchCfg := ports.LaunchConfig{
+		BrowserRunCommand: m.browserRunCommand(ctx, id, env),
+
 		Env:              env,
 		DataDir:          m.dataDir,
 		SessionID:        string(id),
@@ -5700,15 +5702,16 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if provider, ok := agent.(ports.AgentFreshNativeSessionIDProvider); ok && forceFresh && promptOverride != nil {
 		freshNativeSessionID = provider.NewNativeSessionID()
 	}
+	browserRunCommand := m.browserRunCommand(ctx, rec.ID, env)
 	if restorer, ok := agent.(ports.AgentInteractiveNativeRestorer); ok && !forceFresh {
 		identityUnverified := rec.Metadata.RuntimeLaunchID != "" && rec.Metadata.AgentSessionIDLaunchID != rec.Metadata.RuntimeLaunchID
 		if identityUnverified && requireNativeHistory {
 			err = ErrNotResumable
 		} else if identityUnverified {
 			argv, delivery, mode, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath, rec.Metadata,
-				systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, env)
+				systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, browserRunCommand, true, freshNativeSessionID, env)
 		} else {
-			initialization, err = restorer.PrepareNativeRestore(ctx, ports.RestoreConfig{Env: env, Session: ports.SessionRef{ID: string(rec.ID), WorkspacePath: launchPath, Metadata: nativeRestoreMetadata(rec)}, DataDir: m.dataDir, Kind: rec.Kind, Config: agentConfig, Permissions: agentConfig.Permissions, SystemPrompt: systemPrompt, SystemPromptFile: systemPromptFile})
+			initialization, err = restorer.PrepareNativeRestore(ctx, ports.RestoreConfig{BrowserRunCommand: browserRunCommand, Env: env, Session: ports.SessionRef{ID: string(rec.ID), WorkspacePath: launchPath, Metadata: nativeRestoreMetadata(rec)}, DataDir: m.dataDir, Kind: rec.Kind, Config: agentConfig, Permissions: agentConfig.Permissions, SystemPrompt: systemPrompt, SystemPromptFile: systemPromptFile})
 			if err == nil {
 				argv = initialization.Argv()
 				for key, value := range initialization.LaunchEnv() {
@@ -5717,15 +5720,15 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 				delivery, mode = ports.PromptDeliveryInCommand, RestoreModeNative
 			} else if errors.Is(err, ports.ErrNativeHistoryUnavailable) && !requireNativeHistory {
 				argv, delivery, mode, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath, rec.Metadata,
-					systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, env)
+					systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, browserRunCommand, true, freshNativeSessionID, env)
 			}
 		}
 	} else if forceFresh {
 		argv, delivery, mode, err = freshLaunchArgv(ctx, agent, rec.ID, launchPath, rec.Metadata,
-			systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, true, freshNativeSessionID, env)
+			systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, browserRunCommand, true, freshNativeSessionID, env)
 	} else {
 		argv, delivery, mode, err = restoreArgv(ctx, agent, rec.ID, launchPath, rec.Metadata,
-			systemPrompt, systemPromptFile, agentConfig, rec.Kind, rec.Harness, m.dataDir, env)
+			systemPrompt, systemPromptFile, agentConfig, rec.Kind, m.dataDir, browserRunCommand, env)
 	}
 	if err != nil {
 		m.cleanupSystemPromptDir(rec.ID)
@@ -5736,6 +5739,8 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ErrNotResumable)
 	}
 	launchCfg := ports.LaunchConfig{
+		BrowserRunCommand: browserRunCommand,
+
 		Env:              env,
 		DataDir:          m.dataDir,
 		SessionID:        string(rec.ID),
@@ -8886,7 +8891,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	// panel) and computer use, but none of the other hands-on guidance (devices, privacy prompts,
 	// PR footer, bug reports, the user's skill list) that workers and chats need.
 	v2Orchestrator := kind == domain.KindOrchestrator && cfg.V2
-	browserRun := chat && m.offersBrowserRun(ctx)
+	browserRun := m.browserRoute(ctx, chat)
 	pointer := m.aoSkillPointer(chat, browserRun)
 	if v2Orchestrator {
 		pointer = m.orchestratorV2SkillPointer(chat, browserRun)
@@ -8950,7 +8955,7 @@ func (m *Manager) devicesAreOffered() bool {
 // so the standing prompt stays a short pointer rather than a command dump.
 // aoSkillPointer is the always-on AO guide pointer. The html tools and ao
 // render work only in chat sessions, so only a chat prompt names them.
-func (m *Manager) aoSkillPointer(chat, browserRun bool) string {
+func (m *Manager) aoSkillPointer(chat bool, browserRun browserRoute) string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
 	bugTriageFile := filepath.ToSlash(filepath.Join(skillassets.BugTriageDir(m.dataDir), "SKILL.md"))
 	pointer := "## Using the ao CLI\n\n" +
@@ -8973,17 +8978,34 @@ func (m *Manager) aoSkillPointer(chat, browserRun bool) string {
 }
 
 // browserSection is the Browser panel guidance: the desktop panel, or the host's remote browser.
-func (m *Manager) browserSection(browserRun bool) string {
+func (m *Manager) browserSection(browserRun browserRoute) string {
 	const sameActions = "The `browser` tool on Orchestrator's `ao` MCP server runs the same actions. "
 	const ownBrowser = "Do not use a Codex/host in-app browser connector, `agent.browsers.get(\"iab\")`, or a third-party browser MCP instead: those are separate browsers and cannot see or control it. "
 	browserSection := "## Orchestrator desktop Browser panel\n\n" +
 		"Use `ao browser` directly on the same live page the user sees in this panel—skip `commands/browser.md` for routine actions (`open <url>`, `tabs`, `tab new [url] [--show]`, `tab select <id> [--show]`, `tab close [id]`, `snapshot --interactive --delta`, `act`, `click`/`fill`/`screenshot`, `batch`). " +
 		"Pass `--show` when the user asks to open or switch to a tab in front; read `commands/browser.md` only for Chrome mode, saved credentials, network capture, waits, or errors. " + sameActions + ownBrowser
-	if browserRun {
+	if browserRun != browserCommands {
+		invoke := "call Orchestrator's `ao` tool `browser_run` directly"
+		actions := "Use `ao browser` in the shell"
+		const stdin = "run `ao browser run` in the shell with the `browser_run` arguments from `ao browser run --schema` as JSON on stdin"
+		switch browserRun {
+		case browserNative:
+			invoke = "call `browser_run` directly"
+		case browserManagedMCP:
+			actions = "The `ao` tool `browser` runs single `ao browser` actions: use it"
+		case browserStdin:
+			invoke = stdin
+		case browserStandaloneHermes:
+			invoke = stdin + " (Hermes 0.21 and 0.22 only)"
+		case browserReply:
+			invoke = "reply with only `{\"id\":\"<id from this turn's browser_run file>\",\"browser_run\":{...}}` using the supplied tool arguments"
+		case browserOptional:
+			invoke = "call `browser_run` directly if listed, otherwise " + stdin
+		}
 		browserSection = "## Orchestrator desktop Browser panel\n\n" +
-			"To inspect or control the live page the user sees, call Orchestrator's `ao` tool `browser_run` directly (use `display()` for screenshots). Read `commands/browser-run.md` first. " +
+			"To inspect or control the live page the user sees, " + invoke + " (use `display()` for screenshots). Read `commands/browser-run.md` first. " +
 			"Scope reads to the requested records. For authorized writes, check state first, act once and verify a fresh change on the target. Never automatically repeat a write. " +
-			"The `ao` tool `browser` runs single `ao browser` actions: use it for `tab select <id> --show` when the user asks to see a tab, saved credentials, the user's own Chrome (first run `ao browser target chrome` in the shell; `browser_run` is panel-only), or if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE` or `LEND_ACTION_REFUSED`; for these, read `commands/browser.md`. " +
+			actions + " for `tab select <id> --show` when the user asks to see a tab, saved credentials, the user's own Chrome (first run `ao browser target chrome` in the shell; `browser_run` is panel-only), or if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE` or `LEND_ACTION_REFUSED`; for these, read `commands/browser.md`. " +
 			"Network capture is off by default; never enable it for routine actions. " + ownBrowser
 	}
 	if m.agentBrowserURL != "" {
@@ -9005,7 +9027,7 @@ const chatPagesSection = "## Showing pages in chat\n\n" +
 
 // orchestratorV2SkillPointer is aoSkillPointer for a V2 orchestrator: it points at the short
 // list of coordination commands instead of the full catalog.
-func (m *Manager) orchestratorV2SkillPointer(chat, browserRun bool) string {
+func (m *Manager) orchestratorV2SkillPointer(chat bool, browserRun browserRoute) string {
 	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
 	pointer := "## Using the ao CLI\n\n" +
 		"Guides named `commands/<name>.md` are in `" + dir + "`, never in your workspace. " +
@@ -9442,6 +9464,7 @@ func (m *Manager) runtimeEnvChecked(id domain.SessionID, project domain.ProjectI
 		env[EnvDesktopApp] = "1"
 	}
 	setProtectedEnv(env, EnvBrowserCapability, "", caseInsensitive)
+	setProtectedEnv(env, config.EnvBrowserRunCommand, "", caseInsensitive)
 	setProtectedEnv(env, EnvBrowserRuntimeToken, "", caseInsensitive)
 	setProtectedEnv(env, EnvBrowserRuntimeTokenStdin, "", caseInsensitive)
 	// On a self-hosted host, sessions learn the agent browser's URL so `ao
@@ -9602,6 +9625,26 @@ func (m *Manager) prepareWorkerLaunchEnv(
 	return rec, env, nil
 }
 
+// A controller rebuilds its environment after workspace hooks run. Prepare
+// any launch-only registry against that fresh environment, including on
+// resume. Never copy a previous controller's environment or its capability.
+func (m *Manager) prepareChatAgentEnv(ctx context.Context, rec domain.SessionRecord, workspace string, env map[string]string) error {
+	agent, ok := m.agents.Agent(rec.Harness)
+	if !ok {
+		return nil
+	}
+	m.augmentAgentRuntimeEnv(agent, env)
+	if prep, ok := agent.(interface {
+		PrepareBrowserLaunch(context.Context, ports.WorkspaceHookConfig) error
+	}); ok && env[config.EnvBrowserRunCommand] != "" {
+		return prep.PrepareBrowserLaunch(ctx, ports.WorkspaceHookConfig{
+			SessionID: string(rec.ID), WorkspacePath: workspace, DataDir: m.dataDir, Env: env,
+			ChatMode: true, BrowserRunCommand: env[config.EnvBrowserRunCommand],
+		})
+	}
+	return nil
+}
+
 // prepareChatControllerEnv is the Chat launch variant: the service supplies the
 // exact durable owner selected under its controller gate, while Session Manager
 // retains responsibility for issuing and persisting the split credential.
@@ -9618,6 +9661,21 @@ func (m *Manager) prepareChatControllerEnv(
 	rec, err = m.persistBrowserCapabilityVerifier(ctx, rec, expected, verifier)
 	if err != nil {
 		return rec, nil, errors.Errorf("persist browser capability verifier: %w", err)
+	}
+	switch chatBrowserRoute(rec.Harness) {
+	case browserNative, browserToolOnly, browserOptional, browserReply:
+		env[config.EnvBrowserRunCommand] = m.browserRunCommand(ctx, rec.ID, env)
+	case browserManagedMCP:
+		if rec.Harness == domain.HarnessDeepSeek {
+			env[config.EnvBrowserRunCommand] = m.browserRunCommand(ctx, rec.ID, env)
+		}
+		// ACP cannot specify a per-server timeout. Kimi Code's default
+		// cancels a running browser call at 60 s. Only supply a session
+		// default when the caller hasn't chosen one.
+		const timeout = "KIMI_MCP_TOOL_TIMEOUT_MS"
+		if _, set := env[timeout]; rec.Harness == domain.HarnessKimi && !set && os.Getenv(timeout) == "" && m.browserRunCommand(ctx, rec.ID, env) != "" {
+			env[timeout] = "630000"
+		}
 	}
 	return rec, env, nil
 }
@@ -10004,6 +10062,12 @@ func (m *Manager) prepareWorkspace(ctx context.Context, agent ports.Agent, id do
 		SystemPromptFile: systemPromptFile,
 		Config:           agentConfig,
 		ChatMode:         chatMode,
+	}
+	// Chat installs hooks before the controller's launch gate issues the
+	// capability. Only a path may be prepared here. A server started without
+	// the controller's environment cannot advertise or run the tool.
+	if (chatMode && m.browserCapabilities != nil) || env[EnvBrowserCapability] != "" {
+		hookCfg.BrowserRunCommand = m.browserExecutable(ctx, id, env)
 	}
 	restore.apply(&hookCfg)
 	if err := agent.GetAgentHooks(ctx, hookCfg); err != nil {
@@ -10510,7 +10574,7 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // signals via ok=false (e.g. no native session id captured yet). Returns
 // ErrNotResumable when transcript-preserving restore is required but unavailable,
 // or when a promptless, unresumable worker has nothing to restore from.
-func restoreArgv(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath string, meta domain.SessionMetadata, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, kind domain.SessionKind, _ domain.AgentHarness, dataDir string, env map[string]string) ([]string, ports.PromptDeliveryStrategy, RestoreMode, error) {
+func restoreArgv(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath string, meta domain.SessionMetadata, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, kind domain.SessionKind, dataDir, browserRunCommand string, env map[string]string) ([]string, ports.PromptDeliveryStrategy, RestoreMode, error) {
 	metadata := nativeRestoreMetadata(domain.SessionRecord{Metadata: meta})
 	metadata[ports.MetadataKeySessionMode] = string(domain.SessionModeTUI)
 	metadata[ports.MetadataKeyNativeTranscriptPath] = meta.NativeTranscriptPath
@@ -10520,7 +10584,7 @@ func restoreArgv(ctx context.Context, agent ports.Agent, id domain.SessionID, wo
 		DataDir:       dataDir,
 		Metadata:      metadata,
 	}
-	cfg := ports.RestoreConfig{Session: ref, Kind: kind, DataDir: dataDir, SystemPrompt: systemPrompt, SystemPromptFile: systemPromptFile, Config: agentConfig, Permissions: agentConfig.Permissions, Env: env}
+	cfg := ports.RestoreConfig{BrowserRunCommand: browserRunCommand, Session: ref, Kind: kind, DataDir: dataDir, SystemPrompt: systemPrompt, SystemPromptFile: systemPromptFile, Config: agentConfig, Permissions: agentConfig.Permissions, Env: env}
 	var cmd []string
 	var ok bool
 	var err error
@@ -10548,7 +10612,7 @@ func restoreArgv(ctx context.Context, agent ports.Agent, id domain.SessionID, wo
 	// a saved prompt, rather than stranding the work behind ErrNotResumable. A
 	// worker that never got that far (no id, no prompt) still stays unresumable.
 	return freshLaunchArgv(ctx, agent, id, workspacePath, meta, systemPrompt,
-		systemPromptFile, agentConfig, kind, dataDir, conversationLost, "", env)
+		systemPromptFile, agentConfig, kind, dataDir, browserRunCommand, conversationLost, "", env)
 }
 
 // nativeConversationMissing reports whether the agent can see a persisted
@@ -10583,7 +10647,7 @@ func nativeConversationMissing(ctx context.Context, agent ports.Agent, ref ports
 // freshLaunchArgv builds the non-resume half of restoreArgv. Interface
 // transitions also use it when an adapter proves its reserved id has no
 // persisted history, both for preflight and for the actual target launch.
-func freshLaunchArgv(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath string, meta domain.SessionMetadata, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, kind domain.SessionKind, dataDir string, allowPromptless bool, nativeSessionID string, env map[string]string) ([]string, ports.PromptDeliveryStrategy, RestoreMode, error) {
+func freshLaunchArgv(ctx context.Context, agent ports.Agent, id domain.SessionID, workspacePath string, meta domain.SessionMetadata, systemPrompt, systemPromptFile string, agentConfig ports.AgentConfig, kind domain.SessionKind, dataDir, browserRunCommand string, allowPromptless bool, nativeSessionID string, env map[string]string) ([]string, ports.PromptDeliveryStrategy, RestoreMode, error) {
 	// A saved prompt is replayed fresh. An orchestrator is promptless by design
 	// and relaunches with the system prompt only. A promptless WORKER has no task
 	// and no session id to restore from: do not blank-relaunch it.
@@ -10594,6 +10658,8 @@ func freshLaunchArgv(ctx context.Context, agent ports.Agent, id domain.SessionID
 	// meta.Prompt in argv; after-start agents receive it via the messenger once
 	// the runtime is live.
 	launchCfg := ports.LaunchConfig{
+		BrowserRunCommand: browserRunCommand,
+
 		Env:              env,
 		DataDir:          dataDir,
 		SessionID:        string(id),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -58,12 +59,18 @@ func settingsPath(workspacePath string) string {
 // GetAgentHooks installs AO's Kimchi hooks, preserving user-defined hooks and
 // unrelated settings.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	return kimchiHooks.Install(ctx, cfg.WorkspacePath)
+	if err := kimchiHooks.Install(ctx, cfg.WorkspacePath); err != nil {
+		return err
+	}
+	return browsertool.InstallBeside(settingsPath(cfg.WorkspacePath), "mcp.json", browsertool.TerminalCommand(cfg))
 }
 
 // UninstallHooks removes AO's Kimchi hooks, leaving user-defined hooks untouched.
 func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error {
-	return kimchiHooks.Uninstall(ctx, workspacePath)
+	if err := kimchiHooks.Uninstall(ctx, workspacePath); err != nil {
+		return err
+	}
+	return browsertool.InstallBeside(settingsPath(workspacePath), "mcp.json", "")
 }
 
 // AreHooksInstalled reports whether any AO Kimchi hook is present.

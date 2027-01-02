@@ -2,8 +2,10 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,9 +78,10 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 				t.Setenv("AUTOHAND_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 			}
 			cfg := ports.WorkspaceHookConfig{
-				SessionID:     "proj-1",
-				WorkspacePath: ws,
-				DataDir:       t.TempDir(),
+				SessionID:         "proj-1",
+				WorkspacePath:     ws,
+				DataDir:           t.TempDir(),
+				BrowserRunCommand: filepath.Join(t.TempDir(), "Agent Tools", "ao"),
 			}
 			if ha.Harness == "kimi" {
 				cfg.Env = map[string]string{"KIMI_CODE_HOME": filepath.Join(cfg.DataDir, "kimi")}
@@ -106,6 +109,111 @@ func TestGetAgentHooksFootprintIsGitignored(t *testing.T) {
 				if entry := "/" + filepath.Base(rel); !hasLine(content, entry) {
 					t.Errorf(".gitignore next to %q does not list %q", rel, entry)
 				}
+			}
+		})
+	}
+}
+
+func TestRootBrowserRegistryOnlyInIgnoredWorkspaces(t *testing.T) {
+	for _, ha := range Harnessed() {
+		if ha.Harness != domain.HarnessFX && ha.Harness != domain.HarnessMemcode && ha.Harness != domain.HarnessMuse {
+			continue
+		}
+		t.Run(string(ha.Harness), func(t *testing.T) {
+			dir := t.TempDir()
+			if err := exec.CommandContext(t.Context(), "git", "init", "-q", dir).Run(); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, ".mcp.json")
+			cfg := ports.WorkspaceHookConfig{SessionID: "proj-1", WorkspacePath: dir, DataDir: t.TempDir(), SystemPrompt: "test",
+				Env: map[string]string{"AO_BROWSER_CAPABILITY": "fixture-only"}, BrowserRunCommand: filepath.Join(t.TempDir(), "ao")}
+			install := func() {
+				t.Helper()
+				if err := ha.Agent.GetAgentHooks(t.Context(), cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("!.mcp.json\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			install()
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("left an untracked root configuration")
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("/.mcp.json\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			install()
+			raw, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(raw), "--browser-run-only") || strings.Contains(string(raw), "fixture-only") {
+				t.Fatalf("missing or unsafe browser server: %v", err)
+			}
+			if ha.Harness == domain.HarnessFX && (!strings.Contains(string(raw), `"shared": false`) || !strings.Contains(string(raw), "${AO_BROWSER_CAPABILITY}")) {
+				t.Fatal("fx must use the current session only")
+			}
+			if ha.Harness == domain.HarnessMuse && (!strings.Contains(string(raw), `"transport": "stdio"`) || !strings.Contains(string(raw), `"mode": "optional"`)) {
+				t.Fatal("a missing local server must not block Muse startup")
+			}
+			if ha.Harness == domain.HarnessFX || ha.Harness == domain.HarnessMuse {
+				cfg.ChatMode = true // Chat already receives an ACP server.
+			} else {
+				cfg.BrowserRunCommand = ""
+			}
+			install()
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("left an inactive server")
+			}
+		})
+	}
+}
+
+func TestTerminalProjectMCPServers(t *testing.T) {
+	paths := map[domain.AgentHarness]string{
+		domain.HarnessAgy:    ".agents/mcp_config.json",
+		domain.HarnessCursor: ".cursor/mcp.json",
+		domain.HarnessDevin:  ".devin/mcp_config.local.json",
+		domain.HarnessDroid:  ".factory/mcp.json",
+		domain.HarnessKimchi: ".kimchi/mcp.json",
+	}
+	for _, ha := range Harnessed() {
+		rel, ok := paths[ha.Harness]
+		if !ok {
+			continue
+		}
+		t.Run(string(ha.Harness), func(t *testing.T) {
+			cfg := ports.WorkspaceHookConfig{
+				SessionID: "proj-1", WorkspacePath: t.TempDir(), DataDir: t.TempDir(),
+				BrowserRunCommand: filepath.Join(t.TempDir(), "Agent Tools", "ao"),
+				Env:               map[string]string{"AO_BROWSER_CAPABILITY": "fixture-secret"},
+			}
+			path := filepath.Join(cfg.WorkspacePath, rel)
+			if err := ha.Agent.GetAgentHooks(t.Context(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			var registry struct {
+				MCPServers map[string]struct {
+					Command        string
+					Args           []string
+					TimeoutSeconds int
+				}
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || json.Unmarshal(data, &registry) != nil || strings.Contains(string(data), "fixture-secret") {
+				t.Fatalf("invalid or unsafe browser registry (%v)", err)
+			}
+			server := registry.MCPServers["ao"]
+			if ha.Harness == domain.HarnessAgy && server.TimeoutSeconds < 120 {
+				t.Fatal("Antigravity must allow the full browser timeout")
+			}
+			if server.Command != cfg.BrowserRunCommand || strings.Join(server.Args, " ") != "mcp --browser-run-only" {
+				t.Fatal("expected only the browser server")
+			}
+			cfg.ChatMode = true
+			if err := ha.Agent.GetAgentHooks(t.Context(), cfg); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("stale terminal server")
 			}
 		})
 	}

@@ -27,6 +27,8 @@ func TestRecipeArgv(t *testing.T) {
 		want    []string
 	}{
 		{domain.HarnessAmp, Turn{Prompt: "hi"}, []string{"--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute", "-x"}},
+		{domain.HarnessAmp, Turn{Prompt: "hi", Env: map[string]string{"AO_BROWSER_RUN_COMMAND": "/test path/ao", "AO_BROWSER_CAPABILITY": "private"}},
+			[]string{"--mcp-config", `{"ao":{"command":"/test path/ao","args":["mcp","--browser-run-only"]}}`, "--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute", "-x"}},
 		{domain.HarnessAmp, Turn{Prompt: "hi", NativeID: "T-1", Mode: ports.PermissionModeBypassPermissions, Model: "m"},
 			[]string{"threads", "continue", "T-1", "--no-notifications", "--no-ide", "--stream-json", "--no-archive-after-execute", "--dangerously-allow-all", "--model", "m", "-x"}},
 		{domain.HarnessCrush, Turn{Prompt: "hi", Cwd: "/w", StateDir: state},
@@ -93,12 +95,20 @@ func TestAiderKeepsPrivateHistory(t *testing.T) {
 }
 
 func TestTauMintsSessionID(t *testing.T) {
-	got, err := tauRecipe.Build(Turn{Prompt: "hi", Cwd: "/w"})
+	dir := t.TempDir()
+	got, err := tauRecipe.Build(Turn{Prompt: "hi", Cwd: "/w", StateDir: dir, Env: map[string]string{
+		"AO_BROWSER_RUN_COMMAND": filepath.Join(dir, "bin", "ao"), "AO_BROWSER_CAPABILITY": "keep-out",
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.NativeID == "" || !contains(got.Args, "--session-id") || !contains(got.Args, got.NativeID) {
 		t.Fatalf("tau first turn = %#v", got)
+	}
+	path := filepath.Join(dir, "browser_run.py")
+	source, err := os.ReadFile(path)
+	if err != nil || !contains(got.Args, path) || strings.Contains(string(source)+strings.Join(got.Args, " "), "keep-out") {
+		t.Fatal("Tau must load a private extension without serializing the credential")
 	}
 }
 

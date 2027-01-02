@@ -207,10 +207,14 @@ func TestGetLaunchCommandSystemPromptFileReadError(t *testing.T) {
 
 func TestGetRestoreCommand(t *testing.T) {
 	p := &Plugin{resolvedBinary: "pi"}
+	data := t.TempDir()
 	cmd, ok, err := p.GetRestoreCommand(context.Background(), ports.RestoreConfig{
+		BrowserRunCommand: filepath.Join(data, "bin", "ao"), DataDir: data,
+		Env:              map[string]string{"AO_BROWSER_CAPABILITY": "keep-out"},
 		SystemPrompt:     "restore inline wins",
 		SystemPromptFile: filepath.Join(t.TempDir(), "missing.md"),
 		Session: ports.SessionRef{
+			ID:       "mer-1",
 			Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "019e950e-52e0-7411-961b-d380ca7e610f"},
 		},
 		Permissions: ports.PermissionModeBypassPermissions,
@@ -222,7 +226,12 @@ func TestGetRestoreCommand(t *testing.T) {
 		t.Fatal("ok=false, want true")
 	}
 
-	want := []string{"pi", "--append-system-prompt", "restore inline wins", "--session", "019e950e-52e0-7411-961b-d380ca7e610f"}
+	extension := filepath.Join(data, "prompts", "mer-1", "browser-run.ts")
+	body, err := os.ReadFile(extension)
+	if err != nil || !strings.Contains(string(body), "registerTool") || strings.Contains(string(body), "keep-out") {
+		t.Fatal("expected a private Pi extension without the capability")
+	}
+	want := []string{"pi", "--extension", extension, "--append-system-prompt", "restore inline wins", "--session", "019e950e-52e0-7411-961b-d380ca7e610f"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("cmd = %#v, want %#v", cmd, want)
 	}

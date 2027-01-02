@@ -360,7 +360,7 @@ func TestRestoredChatKeepsItsComputer(t *testing.T) {
 	}
 }
 
-func TestPromptNamesBrowserRunOnlyWhenTheChatCanCallIt(t *testing.T) {
+func TestPromptNamesBrowserRunOnlyWhenAvailable(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	enabled, available := true, true
@@ -370,26 +370,55 @@ func TestPromptNamesBrowserRunOnlyWhenTheChatCanCallIt(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/bin/true", nil },
 	})
 	m.SetBrowserScripts(func(context.Context) bool { return enabled }, func() bool { return available })
-	names := func(harness domain.AgentHarness) bool {
+	promptFor := func(harness domain.AgentHarness, chat bool) string {
 		t.Helper()
-		prompt, err := m.buildSystemPrompt(withPromptHarness(ctx, harness), domain.KindWorker, "mer", "mer-1", "", true)
+		prompt, err := m.buildSystemPrompt(withPromptHarness(ctx, harness), domain.KindWorker, "mer", "mer-1", "", chat)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(prompt, "ao browser") {
 			t.Fatalf("%s prompt names no browser at all", harness)
 		}
-		return strings.Contains(prompt, "browser_run")
+		return prompt
 	}
-	if !names(domain.HarnessClaudeCode) || names(domain.HarnessPi) || names(domain.HarnessAider) {
-		t.Fatal("only chats that connect AO's tools may be told to call browser_run")
+	if !strings.Contains(promptFor(domain.HarnessClaudeCode, true), "tool `browser_run` directly") {
+		t.Fatal("missing managed MCP tool")
+	}
+	if p := promptFor(domain.HarnessCodex, false); !strings.Contains(p, "tool `browser_run` directly") || strings.Contains(p, "tool `browser` runs") {
+		t.Fatal("terminal should name just the script tool")
+	}
+	if !strings.Contains(promptFor(domain.HarnessAider, true), `"browser_run":`) || !strings.Contains(promptFor(domain.HarnessAider, false), "ao browser run") {
+		t.Fatal("Aider only accepts shell suggestions interactively")
+	}
+	if !strings.Contains(promptFor(domain.HarnessPerplexity, true), `"browser_run":`) || strings.Contains(promptFor(domain.HarnessPerplexity, false), "ao browser run") {
+		t.Fatal("Perplexity device commands do not inherit the bridge environment")
+	}
+	if !strings.Contains(promptFor(domain.HarnessOpenHands, true), "ao browser run") {
+		t.Fatal("OpenHands filters the session capability out of its MCP child")
+	}
+	if !strings.Contains(promptFor(domain.HarnessPrimeAgent, true), "ao browser run") {
+		t.Fatal("Prime filters inherited credentials from ACP servers")
+	}
+	if !strings.Contains(promptFor(domain.HarnessHermes, true), "tool `browser_run` directly") {
+		t.Fatal("the shared Hermes gateway has only editor-scoped MCP")
+	}
+	if p := promptFor(domain.HarnessHermes, false); !strings.Contains(p, "ao browser run") || !strings.Contains(p, "Hermes 0.21 and 0.22 only") {
+		t.Fatal("Hermes Terminal cannot promise shell access through the shared gateway")
+	}
+	for _, h := range []domain.AgentHarness{domain.HarnessCodewhale, domain.HarnessVibe, domain.HarnessCline} {
+		for _, chat := range []bool{true, false} {
+			p := promptFor(h, chat)
+			if !strings.Contains(p, "if listed") || !strings.Contains(p, "ao browser run") {
+				t.Fatalf("%s needs a shell route when the user registry or trust settings prevent loading the tool", h)
+			}
+		}
 	}
 	available = false
-	if names(domain.HarnessClaudeCode) {
+	if strings.Contains(promptFor(domain.HarnessClaudeCode, true), "browser_run") || strings.Contains(promptFor(domain.HarnessAider, false), "ao browser run") {
 		t.Fatal("prompt names browser_run without the engine")
 	}
 	available, enabled = true, false
-	if names(domain.HarnessClaudeCode) {
+	if strings.Contains(promptFor(domain.HarnessClaudeCode, true), "browser_run") || strings.Contains(promptFor(domain.HarnessAider, true), "ao browser run") {
 		t.Fatal("prompt names browser_run while Browser scripts are off")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/mcpserver"
 )
 
 type browserStatusDTO struct {
@@ -728,7 +731,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 
 	cmd.AddCommand(newBrowserTargetCommand(ctx, &jsonOutput))
 	cmd.AddCommand(newBrowserChromeCommand(ctx, &jsonOutput))
-	cmd.AddCommand(newBrowserBatchCommand(ctx, &jsonOutput))
+	cmd.AddCommand(newBrowserBatchCommand(ctx, &jsonOutput), newBrowserRunCommand())
 
 	for _, action := range []string{"console", "errors"} {
 		cmd.AddCommand(&cobra.Command{
@@ -759,6 +762,46 @@ func rangeArgs(minimum, maximum int) cobra.PositionalArgs {
 		}
 		return nil
 	}
+}
+
+func newBrowserRunCommand() *cobra.Command {
+	var schema bool
+	cmd := &cobra.Command{
+		Use:   "run",
+		Short: "Read browser_run arguments as JSON on stdin and return its MCP content as JSON",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if schema {
+				tool := mcpserver.BrowserRunDefinition()
+				if tool == nil {
+					return errors.New("browser_run is unavailable in this session")
+				}
+				return writeJSON(cmd.OutOrStdout(), tool)
+			}
+			// Leave room for JSON escaping of the tool's 512 KiB code limit.
+			const limit = 4 << 20
+			args, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), limit+1))
+			if err != nil {
+				return err
+			}
+			if len(args) > limit || !json.Valid(args) {
+				return usageError{errors.New("expected browser_run arguments on stdin as JSON (up to 4 MiB)")}
+			}
+			result, err := mcpserver.RunBrowserScript(cmd.Context(), args)
+			if err != nil {
+				return err
+			}
+			if err := writeJSON(cmd.OutOrStdout(), result); err != nil {
+				return err
+			}
+			if result.IsError {
+				return errors.New("browser_run failed")
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&schema, "schema", false, "Print the browser_run tool definition without running a script")
+	return cmd
 }
 
 func currentBrowserIdentity() (string, string, error) {

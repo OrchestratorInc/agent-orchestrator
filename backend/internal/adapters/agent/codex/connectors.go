@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -24,6 +25,10 @@ func (p *Plugin) ConnectorArgs(_ context.Context, servers []ports.ChatMCPServerC
 		if server.Type == "http" {
 			set(base+".url", server.URL)
 			set(base+".bearer_token_env_var", config.EnvConnectorToken)
+			continue
+		}
+		if server.Name == "ao" {
+			args = append(args, browsertool.CodexArgs(server.Command)...)
 			continue
 		}
 		set(base+".command", server.Command)

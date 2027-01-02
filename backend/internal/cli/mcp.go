@@ -9,7 +9,8 @@ import (
 // `ao mcp` serves mcpserver's tools to an agent started outside the app, and
 // to a chat session on an install without the ao-mcp executable.
 func newMCPCommand(_ *commandContext) *cobra.Command {
-	return &cobra.Command{
+	var browserRunOnly bool
+	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Serve Orchestrator's tools to an agent over stdio MCP",
 		Long: `Serve Orchestrator's tools to an agent over stdio MCP.
@@ -33,7 +34,12 @@ The tools reach the Orchestrator on this machine, which must be running.
 "ao skills install" gives the same agent the guide to the ao commands.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if browserRunOnly {
+				return mcpserver.ServeBrowserRun(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), Version)
+			}
 			return mcpserver.Run(cmd.Context(), cmd.InOrStdin(), cmd.OutOrStdout(), Version)
 		},
 	}
+	cmd.Flags().BoolVar(&browserRunOnly, "browser-run-only", false, "Serve only browser_run for the current session")
+	return cmd
 }

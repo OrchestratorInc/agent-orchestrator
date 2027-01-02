@@ -594,6 +594,17 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 	if err != nil {
 		return err
 	}
+	browserID, spec, err := a.prepareReplyBrowser(ctx, turn, &invocation)
+	if err != nil {
+		return err
+	}
+	if spec != "" {
+		defer func() { _ = os.Remove(spec) }()
+	}
+	return a.runProvider(ctx, turn, sink, invocation, browserID)
+}
+
+func (a *agent) runProvider(ctx context.Context, turn Turn, sink *notifySink, invocation Invocation, browserID string) error {
 	// A minted id is only adopted after the turn succeeds; a failed first turn may never create it.
 	sink.mintedID = invocation.NativeID
 	procCtx, stopProc := context.WithCancel(ctx)
@@ -629,11 +640,14 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 		return errors.Errorf("start %s: %w", filepath.Base(a.cfg.Provider), startErr)
 	}
 	var raw bytes.Buffer
+	var requested map[string]any
 	parsed := make(chan error, 1)
 	go func() {
 		var err error
 		if a.cfg.Recipe.Reply != nil {
 			_, err = io.Copy(&limitedWriter{w: &raw, n: maxLine}, stdout)
+		} else if browserID != "" && a.cfg.Recipe.Format == FormatPerplexityEvents {
+			requested, err = parsePerplexity(stdout, sink, browserID)
 		} else {
 			err = Parse(stdout, a.cfg.Recipe.Format, sink)
 		}
@@ -679,17 +693,23 @@ func (a *agent) run(ctx context.Context, turn Turn, sink *notifySink) error {
 		}
 		return errors.Errorf("%s exited with an error: %s", filepath.Base(a.cfg.Provider), lastLines(detail, 20))
 	}
-	if a.cfg.Recipe.Reply != nil {
-		reply := a.cfg.Recipe.Reply(turn, before)
-		if reply == "" {
-			reply = strings.TrimSpace(raw.String())
-		}
-		sink.Text(reply)
-	}
 	if sink.nativeID == "" && a.cfg.Recipe.Discover != nil && waitErr == nil {
 		if id := a.cfg.Recipe.Discover(turn, before); id != "" {
 			sink.NativeSession(id)
 		}
+	}
+	if requested != nil && exit == nil && sink.failure == "" {
+		return a.runReplyBrowser(turn, sink, browserID, requested)
+	}
+	if a.cfg.Recipe.Reply != nil {
+		reply := a.cfg.Recipe.Reply(turn, before)
+		if args := replyBrowserArgs(browserID, reply); args != nil {
+			return a.runReplyBrowser(turn, sink, browserID, args)
+		}
+		if reply == "" {
+			reply = strings.TrimSpace(raw.String())
+		}
+		sink.Text(reply)
 	}
 	return nil
 }
@@ -897,17 +917,24 @@ func (n *notifySink) ToolRetitled(id, title string) {
 	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateTitle(title)))
 }
 
-func (n *notifySink) ToolFinished(id, output string, failed bool) {
+func (n *notifySink) ToolFinished(id, output string, failed bool, images ...toolImage) {
 	status := acpsdk.ToolCallStatusCompleted
 	if failed {
 		status = acpsdk.ToolCallStatusFailed
 	}
 	opts := []acpsdk.ToolCallUpdateOpt{acpsdk.WithUpdateStatus(status)}
+	var content []acpsdk.ToolCallContent
 	if output != "" && n.commands[id] {
 		// Chat shows a command's output only from rawOutput.
 		opts = append(opts, acpsdk.WithUpdateRawOutput(output))
 	} else if output != "" {
-		opts = append(opts, acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock(output))}))
+		content = append(content, acpsdk.ToolContent(acpsdk.TextBlock(output)))
+	}
+	for _, img := range images {
+		content = append(content, acpsdk.ToolContent(acpsdk.ImageBlock(img.data, img.mimeType)))
+	}
+	if len(content) > 0 {
+		opts = append(opts, acpsdk.WithUpdateContent(content))
 	}
 	n.send(acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), opts...))
 }

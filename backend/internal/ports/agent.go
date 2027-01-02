@@ -1041,6 +1041,10 @@ const (
 
 // LaunchConfig carries inputs needed to build a new agent launch command.
 type LaunchConfig struct {
+	// BrowserRunCommand is the absolute path to ao for a session with
+	// browser scripts. The credential stays in the launch environment.
+	BrowserRunCommand string
+
 	Config      AgentConfig
 	DataDir     string
 	IssueID     string
@@ -1081,14 +1085,17 @@ type AgentConnectorArgs interface {
 
 // WorkspaceHookConfig carries inputs needed to install workspace-local agent hooks.
 type WorkspaceHookConfig struct {
-	Config           AgentConfig
-	DataDir          string
-	Env              map[string]string
-	SessionID        string
-	SystemPrompt     string
-	SystemPromptFile string
-	WorkspacePath    string
-	ChatMode         bool
+	// BrowserRunCommand is a non-secret path, never a credential. Chat
+	// controllers receive their session capability only after hook setup.
+	BrowserRunCommand string
+	Config            AgentConfig
+	DataDir           string
+	Env               map[string]string
+	SessionID         string
+	SystemPrompt      string
+	SystemPromptFile  string
+	WorkspacePath     string
+	ChatMode          bool
 	// Restore fields are empty for fresh launches. NativeSessionID is the exact
 	// selected identity after imported-session preparation, never a guessed id;
 	// ImportConfigDir is set only while that identity is an import's.
@@ -1098,6 +1105,9 @@ type WorkspaceHookConfig struct {
 
 // RestoreConfig carries inputs needed to continue an existing native agent session.
 type RestoreConfig struct {
+	// See LaunchConfig.BrowserRunCommand.
+	BrowserRunCommand string
+
 	Config          AgentConfig
 	DataDir         string
 	Kind            domain.SessionKind

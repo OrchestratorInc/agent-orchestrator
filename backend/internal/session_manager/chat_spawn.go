@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -342,8 +343,8 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			if prepareErr != nil {
 				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, prepareErr)
 			}
-			if agent, ok := m.agents.Agent(in.cfg.Harness); ok {
-				m.augmentAgentRuntimeEnv(agent, launchEnv)
+			if err := m.prepareChatAgentEnv(launchCtx, prepared, in.workspace.Path, launchEnv); err != nil {
+				return nil, errors.Errorf("%w: %w", ErrSpawnBrowser, err)
 			}
 			routeTracker.update(launchCtx, in.cfg.Harness, launchEnv)
 			in.record = prepared
@@ -488,7 +489,9 @@ func (m *Manager) aoMCPServer(sessionID, computerUseTarget string) (ports.ChatMC
 }
 
 func supportsHTTPMCP(harness domain.AgentHarness) bool {
-	return harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex
+	// fx removes the browser capability from inherited stdio environment
+	// variables. Like Claude and Codex it accepts session-scoped HTTP.
+	return harness == domain.HarnessClaudeCode || harness == domain.HarnessCodex || harness == domain.HarnessFX
 }
 
 // aoMCPServers is the tool server every chat session gets: `ao mcp` from the
@@ -522,6 +525,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	// AO_DATA_DIR too: a harness may start the server with exactly this env, and
 	// without it config.Load needs $HOME to find the data dir.
 	serverEnv := make(map[string]string, 5)
+	if harness == domain.HarnessOpenHands || harness == domain.HarnessHermes {
+		serverEnv[config.EnvMCPClient] = string(harness)
+	}
 	for _, key := range []string{EnvSessionID, EnvRunFile, EnvDataDir} {
 		if value := env[key]; value != "" {
 			serverEnv[key] = value
@@ -531,7 +537,9 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 		serverEnv[envComputerUse] = "1"
 		serverEnv[envComputerUseTarget] = target
 	}
-	if scripts := m.browserScripts.Load(); scripts != nil && !scripts.enabled(ctx) {
+	// DSH loads the browser tool via its profile so that long calls do not
+	// inherit the ACP client's 60-second limit. Keep the rest of AO on ACP.
+	if scripts := m.browserScripts.Load(); harness == domain.HarnessDeepSeek || scripts != nil && !scripts.enabled(ctx) {
 		serverEnv[envBrowserScripts] = "0"
 	}
 	if m.backgroundCIEnabled(ctx) {
@@ -543,6 +551,7 @@ func (m *Manager) aoMCPServers(ctx context.Context, harness domain.AgentHarness,
 	command, args := mcpServerCommand(executable)
 	stdio := ports.ChatMCPServerConfig{
 		Name: "ao", Type: "stdio", Command: command, Args: args, Env: serverEnv,
+		BrowserCapabilityInEnv: harness == domain.HarnessHermes && env[EnvAgentBrowserURL] == "" && m.browserScriptsAvailable(ctx),
 	}
 	if supportsHTTPMCP(harness) {
 		if httpCfg, ok := m.aoMCPServer(env[EnvSessionID], env[envComputerUseTarget]); ok {
@@ -900,8 +909,8 @@ func (m *Manager) resumeChatControllerWithWorkspace(
 			if prepareErr != nil {
 				return nil, prepareErr
 			}
-			if agent, ok := m.agents.Agent(rec.Harness); ok {
-				m.augmentAgentRuntimeEnv(agent, launchEnv)
+			if err := m.prepareChatAgentEnv(launchCtx, prepared, launchPath, launchEnv); err != nil {
+				return nil, err
 			}
 			m.applyImportedConfigEnv(launchCtx, rec, launchEnv)
 			routeTracker.update(launchCtx, rec.Harness, launchEnv)

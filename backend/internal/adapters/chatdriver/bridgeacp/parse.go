@@ -21,7 +21,7 @@ type Sink interface {
 	// ToolRetitled renames a tool call opened by ToolStarted.
 	ToolRetitled(id, title string)
 	// ToolFinished settles a tool call opened by ToolStarted.
-	ToolFinished(id string, output string, failed bool)
+	ToolFinished(id string, output string, failed bool, images ...toolImage)
 	// NativeSession reports the provider's own session or thread id, which the next turn continues.
 	NativeSession(id string)
 	// DeviceReached reports that the provider ran a command on, or switched to, a working device.
@@ -29,6 +29,8 @@ type Sink interface {
 	// Failed reports a provider-declared turn failure.
 	Failed(message string)
 }
+
+type toolImage struct{ data, mimeType string }
 
 // Format names how a headless CLI writes a turn to stdout.
 type Format int
@@ -88,13 +90,8 @@ func Parse(r io.Reader, format Format, sink Sink) error {
 			}
 		})
 	case FormatPerplexityEvents:
-		p := &perplexityParser{sink: sink}
-		return scanLines(r, func(line string) {
-			var event perplexityEvent
-			if json.Unmarshal([]byte(line), &event) == nil {
-				p.event(event)
-			}
-		})
+		_, err := parsePerplexity(r, sink, "")
+		return err
 	case FormatJSONLines:
 		p := newEventParser(sink)
 		return scanLines(r, func(line string) {
@@ -492,12 +489,24 @@ func (p *piParser) event(event map[string]any) {
 		}
 		delete(p.open, id)
 		result, _ := event["result"].(map[string]any)
-		p.sink.ToolFinished(id, flattenText(result["content"]), isTrue(event["isError"]))
+		var images []toolImage
+		if stringField(event, "toolName") == "browser_run" {
+			parts, _ := result["content"].([]any)
+			for _, item := range parts {
+				part, _ := item.(map[string]any)
+				mime, data := stringField(part, "mimeType"), stringField(part, "data")
+				if stringField(part, "type") == "image" && data != "" && strings.HasPrefix(mime, "image/") {
+					images = append(images, toolImage{data, mime})
+				}
+			}
+		}
+		p.sink.ToolFinished(id, flattenText(result["content"]), isTrue(event["isError"]), images...)
 	}
 }
 
 type perplexityEvent struct {
 	Type     string          `json:"type"`
+	Status   string          `json:"status"`
 	ThreadID string          `json:"thread_id"`
 	Code     string          `json:"code"`
 	Error    json.RawMessage `json:"error"`
@@ -520,6 +529,51 @@ type perplexityEvent struct {
 			Description string `json:"description"`
 		} `json:"options"`
 	} `json:"questions"`
+}
+
+// Only one complete answer in a successful turn may request the local tool.
+// Never treat a step, thought, pending question or partial stream as a call.
+func parsePerplexity(r io.Reader, sink Sink, browserID string) (map[string]any, error) {
+	p := &perplexityParser{sink: sink}
+	var held string
+	var candidate map[string]any
+	var completed, invalid bool
+	err := scanLines(r, func(line string) {
+		var event perplexityEvent
+		if json.Unmarshal([]byte(line), &event) != nil {
+			return
+		}
+		if browserID != "" {
+			switch event.Type {
+			case "item.completed":
+				if event.Item.Kind != "answer_markdown" {
+					break
+				}
+				if held != "" {
+					p.text(held)
+					held = ""
+				}
+				if !p.wrote && (event.Item.Status == "" || event.Item.Status == "completed") {
+					if candidate = replyBrowserArgs(browserID, event.Item.Markdown); candidate != nil {
+						held = event.Item.Markdown
+						return
+					}
+				}
+			case "turn.completed":
+				completed = held != "" && event.Status == "completed"
+			case "turn.failed", "turn.awaiting_reply", "turn.cancelled", "interaction.requested", "error":
+				invalid = true
+			}
+		}
+		p.event(event)
+	})
+	if held != "" {
+		if err == nil && completed && !invalid && !p.wrote {
+			return candidate, nil
+		}
+		p.text(held)
+	}
+	return nil, err
 }
 
 type perplexityParser struct {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/browsertool"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hooksjson"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -48,12 +49,24 @@ func droidHooksPath(workspacePath string) string {
 
 // GetAgentHooks installs AO's Droid hooks, preserving user-defined hooks.
 func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfig) error {
-	return droidHooks.Install(ctx, cfg.WorkspacePath)
+	if err := droidHooks.Install(ctx, cfg.WorkspacePath); err != nil {
+		return err
+	}
+	return installDroidBrowser(cfg.WorkspacePath, browsertool.TerminalCommand(cfg))
 }
 
 // UninstallHooks removes AO's Droid hooks, leaving user-defined hooks untouched.
 func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error {
-	return droidHooks.Uninstall(ctx, workspacePath)
+	if err := droidHooks.Uninstall(ctx, workspacePath); err != nil {
+		return err
+	}
+	return installDroidBrowser(workspacePath, "")
+}
+
+func installDroidBrowser(workspace, exe string) error {
+	server := browsertool.FilteredServer(exe)
+	server.Type, server.Timeout = "stdio", 630_000
+	return server.Install(filepath.Join(workspace, droidSettingsDirName), droidHooksFileName)
 }
 
 // AreHooksInstalled reports whether any AO Droid hook is present.

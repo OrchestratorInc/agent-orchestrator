@@ -92,6 +92,7 @@ func (m *Manager) TerminalForkSource(ctx context.Context, rec domain.SessionReco
 			restoreID = childID
 		}
 		cmd, ok, err := agent.GetRestoreCommand(ctx, ports.RestoreConfig{
+			BrowserRunCommand: m.browserRunCommand(ctx, target.SessionID, target.Env),
 			Session: ports.SessionRef{
 				ID: string(target.SessionID), WorkspacePath: target.WorkspacePath, DataDir: target.DataDir,
 				Metadata: map[string]string{ports.MetadataKeyAgentSessionID: restoreID, ports.MetadataKeySessionMode: string(domain.SessionModeTUI)},
