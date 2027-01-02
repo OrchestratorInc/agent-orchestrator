@@ -2679,6 +2679,7 @@
 	"settings.harness.installFailure.diskFull": "Недостаточно места на диске для установки. Освободите место и повторите попытку.",
 	"settings.harness.installFailure.permissionDenied": "npm отказано в праве записи в файл. Путь указан в диагностике; затем повторите попытку.",
 	"settings.harness.update": "Обновить",
+	"settings.harness.upgrade": "Перейти на v2",
 	"settings.harness.updateAll": "Обновить всё",
 	"settings.harness.startingAllUpdates": "Запуск обновлений…",
 	"settings.harness.updateAvailable": "Доступно обновление",

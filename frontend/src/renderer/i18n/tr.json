@@ -2600,6 +2600,7 @@
 	"settings.harness.installFailure.diskFull": "Kurulum için yeterli disk alanı yok. Yer açıp tekrar deneyin.",
 	"settings.harness.installFailure.permissionDenied": "npm'in bir dosyaya yazma izni reddedildi. Yolu tanılamalarda görün, ardından tekrar deneyin.",
 	"settings.harness.update": "Güncelle",
+	"settings.harness.upgrade": "Yükselt",
 	"settings.harness.updateAll": "Tümünü güncelle",
 	"settings.harness.startingAllUpdates": "Güncellemeler başlatılıyor…",
 	"settings.harness.updateAvailable": "Güncelleme mevcut",
