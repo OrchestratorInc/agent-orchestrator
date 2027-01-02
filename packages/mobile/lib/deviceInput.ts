@@ -25,9 +25,8 @@ export function encodeButton(platform: DevicePlatform, button: DeviceButton): Ar
 }
 
 /**
- * `&platform=…` for a session holding a device of each platform, which the
- * daemon needs to tell them apart; nothing otherwise, so a daemon from before
- * two devices per session gets the URLs it knows.
+ * `&platform=…` pins the request to the device shown, even if another device
+ * has opened since the last read. Omitted for older daemons.
  */
 function platformParam(platform?: DevicePlatform): string {
 	return platform ? `&platform=${platform}` : "";
