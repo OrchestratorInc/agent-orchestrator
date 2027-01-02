@@ -244,6 +244,45 @@ func TestVibeAuthStatusHonorsSavedAuthMechanism(t *testing.T) {
 	}
 }
 
+func TestVibeAuthStatusAuthorizedFromWindowsSealedSignIn(t *testing.T) {
+	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY", "VIBE_TOKEN_STORE")
+	vibeHome := t.TempDir()
+	t.Setenv("VIBE_HOME", vibeHome)
+	prevGOOS := vibeGOOS
+	t.Cleanup(func() { vibeGOOS = prevGOOS })
+	vibeGOOS = "windows"
+	signedIn := `{"version":1,"entries":{"cli-oidc:v1:sealed-tokens":"sealed"}}`
+	for _, tt := range []struct {
+		name, sealed, store, mechanism string
+		want                           ports.AgentAuthStatus
+	}{
+		{"signed in", signedIn, "", "", ports.AgentAuthStatusAuthorized},
+		{"signed out", `{"version":1,"entries":{}}`, "", "", ports.AgentAuthStatusUnknown},
+		{"file token store", signedIn, "file", "", ports.AgentAuthStatusUnknown},
+		{"api key chosen", signedIn, "", "api_key", ports.AgentAuthStatusUnknown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(vibeHome, "oidc_tokens.sealed.json")
+			_ = os.Remove(path)
+			if tt.sealed != "" {
+				if err := os.WriteFile(path, []byte(tt.sealed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("VIBE_TOKEN_STORE", tt.store)
+			t.Setenv("VIBE_AUTH_MECHANISM", tt.mechanism)
+			ctx, evidence := ports.WithAuthEvidence(context.Background())
+			got, err := (&Plugin{resolvedBinary: "vibe"}).AuthStatus(ctx)
+			if err != nil || got != tt.want {
+				t.Fatalf("AuthStatus = %q, %v; want %q", got, err, tt.want)
+			}
+			if tt.want == ports.AgentAuthStatusAuthorized && evidence.Identity().Method != domain.AgentAccountMethodAccount {
+				t.Fatalf("evidence method = %q, want account", evidence.Identity().Method)
+			}
+		})
+	}
+}
+
 func TestVibeKeyringSearchesOnlyTheCollectionVibeReads(t *testing.T) {
 	clearVibeAuthEnv(t, vibeDefaultAPIKeyEnvVar, "VIBE_CODE_API_KEY")
 	t.Setenv("VIBE_HOME", filepath.Join(t.TempDir(), ".vibe"))
