@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ArtifactsBackend } from "./artifactsBackend";
 
 const fixtures = vi.hoisted(() => ({
-	params: { sessionId: "session-1", hostId: "host-1" },
+	params: { sessionId: "session-1", hostId: "host-1", path: "report.html" },
 	navigation: { setOptions: vi.fn() },
 	router: { push: vi.fn(), navigate: vi.fn() },
 	// No backend yet: a cold start from a notification, or the reconnect after an app switch.
-	backend: null as Partial<Pick<ArtifactsBackend, "list" | "versions">> | null,
+	backend: null as Partial<ArtifactsBackend> | null,
 	unavailable: undefined as string | undefined,
 	unreachable: false,
 	paired: true as boolean | null,
@@ -15,6 +15,14 @@ const fixtures = vi.hoisted(() => ({
 	error: null as string | null,
 	errorStatus: null as number | null,
 	refreshHost: vi.fn(async (_hostId: string) => {}),
+}));
+
+const sharing = vi.hoisted(() => ({
+	listArtifactShares: async () => ({ shares: [], privateLinks: true }),
+	listSessionArtifacts: async () => ({
+		artifacts: ["report.html", "next.html"].map((path) => ({ path, name: path, kind: "html" as const, sha256: "a".repeat(64), size: 12, updatedAt: "" })),
+	}),
+	shareSessionArtifact: vi.fn(async () => ({ share: { id: "new-link" } })),
 }));
 
 vi.mock("react-native", async () => {
@@ -32,6 +40,7 @@ vi.mock("react-native", async () => {
 vi.mock("expo-router", async () => {
 	const { useEffect } = await import("react");
 	return {
+		Stack: { Screen: () => null },
 		useFocusEffect: (effect: () => () => void) => useEffect(effect, [effect]),
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
@@ -44,9 +53,20 @@ vi.mock("./AgentLogo", () => ({ AgentLogo: () => null }));
 vi.mock("./ArtifactPoster", () => ({ ArtifactPoster: () => null }));
 vi.mock("./artifact-menu", () => ({ useArtifactActions: () => ({ openMenu: vi.fn(), menu: null, toast: { current: undefined, show: vi.fn(), hide: vi.fn() } }) }));
 vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
-vi.mock("./haptics", () => ({ haptics: { tap: vi.fn() } }));
+vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn(), success: vi.fn() } }));
+vi.mock("expo-clipboard", () => ({}));
+vi.mock("./api", () => ({ ApiError: class extends Error {} }));
+vi.mock("./artifactsBackend", () => ({ artifactVersionHistory: async () => ({ versions: [], media: false }) }));
+vi.mock("expo-crypto", () => ({ CryptoDigestAlgorithm: { SHA256: "SHA256" }, digest: async () => new Uint8Array(32).fill(0xaa).buffer }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => undefined } }));
+vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({ client: sharing, status: "ready", account: { id: "me" } }) }));
+vi.mock("./cloud/sessionOrg", () => ({ useCloudSessionOrg: () => ({ orgId: "org" }) }));
+vi.mock("./SettingsForm", () => ({
+	SettingsForm: "Form", SettingsSection: "Section", SettingsValueRow: "Value",
+	SettingsButtonRow: "Action", SettingsChoiceSection: "Access",
+}));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
-vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend: fixtures.backend, unavailable: fixtures.unavailable, cloud: Boolean(fixtures.unavailable) }) }));
+vi.mock("./useArtifactsBackend", () => ({ useArtifactsBackend: () => ({ backend: fixtures.backend, unavailable: fixtures.unavailable, cloud: fixtures.backend?.cloud ?? Boolean(fixtures.unavailable) }) }));
 vi.mock("./store", () => {
 	const currentApp = () => ({
 		currentHostId: "host-1",
@@ -79,6 +99,7 @@ vi.mock("./ui", async () => {
 
 import { ArtifactHistorySheet } from "./ArtifactHistorySheet";
 import SessionArtifactsScreen from "../app/artifacts/[sessionId]";
+import ArtifactShareScreen from "../app/artifact-share/[sessionId]";
 import { MachineOfflineState } from "./MachineOfflineState";
 
 let screen: ReactTestRenderer;
@@ -91,6 +112,7 @@ async function openArtifacts() {
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	fixtures.params.path = "report.html";
 	fixtures.backend = null;
 	fixtures.unavailable = undefined;
 	fixtures.unreachable = false;
@@ -103,6 +125,30 @@ afterEach(() => {
 	act(() => { screen?.unmount(); });
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
+});
+
+it("does not publish the previous page or carry public access to the next file during a slow read", async () => {
+	const page = Promise.withResolvers<ArrayBuffer>();
+	const bytes = vi.fn(() => page.promise);
+	const publish = () => nodes("Action").find((row) => row.props.label === "Publish")!.props;
+	fixtures.backend = {
+		cloud: true, canChange: true, key: "cloud", bytes,
+		list: async () => (await sharing.listSessionArtifacts()).artifacts,
+	};
+	await act(async () => { screen = create(<ArtifactShareScreen />); });
+	await act(async () => { nodes("Access")[0].props.onValueChange("anyone"); });
+	expect(nodes("Access")[0].props.selectedValue).toBe("anyone");
+	await act(async () => { publish().onPress(); });
+	expect(bytes).toHaveBeenCalled();
+
+	fixtures.params.path = "next.html";
+	await act(async () => { screen.update(<ArtifactShareScreen />); });
+	await act(async () => { page.resolve(new TextEncoder().encode("<p>hello</p>").buffer); });
+	expect(sharing.shareSessionArtifact).not.toHaveBeenCalled();
+	expect(nodes("Access")[0].props.selectedValue).toBe("restricted");
+	expect(publish().disabled).toBe(false);
+	await act(async () => { publish().onPress(); });
+	expect(sharing.shareSessionArtifact).toHaveBeenCalledExactlyOnceWith("org", "session-1", expect.objectContaining({ path: "next.html", access: "restricted" }));
 });
 
 it("explains unavailable Cloud history instead of waiting for a request that cannot start", async () => {
