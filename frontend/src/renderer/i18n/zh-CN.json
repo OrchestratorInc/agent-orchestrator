@@ -1417,6 +1417,7 @@
 	"sessionAccess.limit": "过去一小时内的访问请求过多。请在 {{minutes}} 分钟后重试。",
 	"sessionAccess.answered": "此请求已处理，列表现在是最新的。",
 	"sessionAccess.closed": "此会话不再接受访问请求。",
+	"sessionAccess.elsewhere": "此会话属于其他组织。请登录该组织后再处理。",
 	"deepLink.noAccess.sessionTitle": "你没有此会话的访问权限",
 	"deepLink.noAccess.projectTitle": "你没有此项目的访问权限",
 	"deepLink.noAccess.askSession": "它未与你共享，或已不存在。请让发送链接的人添加你，然后再次打开链接。",

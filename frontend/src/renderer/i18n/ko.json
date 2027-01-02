@@ -1417,6 +1417,7 @@
 	"sessionAccess.limit": "지난 1시간 동안 액세스 요청이 너무 많았습니다. {{minutes}}분 후에 다시 시도하세요.",
 	"sessionAccess.answered": "이미 처리된 요청입니다. 목록이 최신 상태로 업데이트되었습니다.",
 	"sessionAccess.closed": "이 세션은 더 이상 액세스 요청을 받지 않습니다.",
+	"sessionAccess.elsewhere": "이 세션은 다른 조직에 속해 있습니다. 응답하려면 해당 조직에 로그인하세요.",
 	"deepLink.noAccess.sessionTitle": "이 세션에 대한 액세스 권한이 없습니다",
 	"deepLink.noAccess.projectTitle": "이 프로젝트에 대한 액세스 권한이 없습니다",
 	"deepLink.noAccess.askSession": "나와 공유되지 않았거나 더 이상 존재하지 않습니다. 링크를 보낸 사람에게 추가를 요청한 뒤 다시 열어 주세요.",

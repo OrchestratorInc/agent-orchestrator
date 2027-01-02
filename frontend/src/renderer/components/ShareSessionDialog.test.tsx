@@ -11,6 +11,7 @@ import { useAccessRequestStore } from "../stores/access-request-store";
 import { broadestLink, forgetUrlsMadeHere, isPersonalWorkspace, remainingHours, shareLinkRequest, urlForBroadest } from "./share/linkAccess";
 import { LinkNoAccessDialog } from "./LinkNoAccessDialog";
 import { ShareSessionDialog } from "./ShareSessionDialog";
+import { SessionAccessRequestsElsewhere } from "./share/SessionAccessRequests";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
@@ -279,6 +280,20 @@ describe("general access", () => {
 		renderLink();
 		expect(await screen.findByText("This session has ended")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Request access" })).toBeNull();
+	});
+
+	it("answers a request for a session in another organization there, or says where to answer it", async () => {
+		const request = { id: LINK_A, name: "Alex", email: "alex@example.test" };
+		mocks.client.listSessionAccessRequests.mockResolvedValue({ maxMode: "trusted", requests: [request] });
+		mocks.client.decideSessionAccessRequest.mockResolvedValue({ maxMode: "trusted", requests: [] });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><SessionAccessRequestsElsewhere /></QueryClientProvider>);
+		act(() => useAccessRequestStore.getState().show("s2", LINK_A, "org-2"));
+		await userEvent.click(within(await screen.findByRole("group", { name: "alex@example.test" })).getByRole("button", { name: "Reject" }));
+		await waitFor(() => expect(mocks.client.decideSessionAccessRequest).toHaveBeenCalledWith("org-2", "s2", { requestId: LINK_A, decision: "reject" }));
+		mocks.client.listSessionAccessRequests.mockRejectedValue(new CloudCpError("forbidden", { status: 403 }));
+		act(() => useAccessRequestStore.getState().show("s3", LINK_B, "org-3"));
+		expect(await screen.findByText(/belongs to another organization\. Sign in to that organization/)).toBeInTheDocument();
 	});
 
 	it("opens at the requests from a notification and reads them again when another arrives", async () => {

@@ -12,7 +12,18 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogHeader, Di
 
 const scrollIntoView = (row: HTMLElement | null) => row?.scrollIntoView?.({ block: "nearest" });
 
-export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; sessionId: string }) {
+/** Answers requests for a session outside the organization shown, which has no Share dialog to open. */
+export function SessionAccessRequestsElsewhere() {
+	const orgId = useAccessRequestStore((state) => state.orgId);
+	const sessionId = useAccessRequestStore((state) => state.sessionId);
+	const [target, setTarget] = useState<{ orgId: string; sessionId: string }>();
+	useEffect(() => {
+		if (orgId && sessionId) setTarget({ orgId, sessionId });
+	}, [orgId, sessionId]);
+	return target ? <SessionAccessRequests key={target.sessionId} {...target} elsewhere /> : null;
+}
+
+export function SessionAccessRequests({ orgId, sessionId, elsewhere = false }: { orgId: string; sessionId: string; elsewhere?: boolean }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [open, setOpen] = useState(false);
@@ -55,17 +66,17 @@ export function SessionAccessRequests({ orgId, sessionId }: { orgId: string; ses
 			select("");
 			if (!decide.isPending) decide.reset();
 		}}>
-			<DialogTrigger asChild><Button type="button" variant="quiet" size="icon-sm" className="relative" title={title} aria-label={count ? t("sessionAccess.count", { total: count }) : title}>
+			{!elsewhere && <DialogTrigger asChild><Button type="button" variant="quiet" size="icon-sm" className="relative" title={title} aria-label={count ? t("sessionAccess.count", { total: count }) : title}>
 				<Users className="size-icon-md" aria-hidden="true" />
 				{count > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-center text-caption font-medium leading-4 text-primary-foreground">{count}</span>}
-			</Button></DialogTrigger>
+			</Button></DialogTrigger>}
 			<DialogContent className="max-w-lg">
 				<DialogHeader className="mr-8">
 					<DialogTitle>{title}</DialogTitle>
 					<DialogDescription>{t("sessionAccess.scope")}</DialogDescription>
 				</DialogHeader>
 				<div className="max-h-80 overflow-y-auto">
-					{closed ? <p role="status" className="py-6 text-center text-control text-muted-foreground">{t("sessionAccess.closed")}</p>
+					{closed ? <p role="status" className="py-6 text-center text-control text-muted-foreground">{t(elsewhere && inbox.error instanceof CloudCpError && inbox.error.status === 403 ? "sessionAccess.elsewhere" : "sessionAccess.closed")}</p>
 						: answered && !inbox.isError ? <p role="alert" className="py-2 text-control text-warning">{t("sessionAccess.answered")}</p>
 						: (inbox.isError || decide.isError) && <div role="alert" className="flex items-center justify-between gap-2 py-2 text-control text-warning">
 						{t("sessionAccess.failed")}

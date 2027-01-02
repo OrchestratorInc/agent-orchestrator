@@ -1449,6 +1449,7 @@
 	"sessionAccess.limit": "Too many access requests in the last hour. Try again in {{minutes}} min.",
 	"sessionAccess.answered": "This request was already answered. The list is up to date now.",
 	"sessionAccess.closed": "This session no longer takes access requests.",
+	"sessionAccess.elsewhere": "This session belongs to another organization. Sign in to that organization to answer.",
 	"deepLink.noAccess.sessionTitle": "You don't have access to this session",
 	"deepLink.noAccess.projectTitle": "You don't have access to this project",
 	"deepLink.noAccess.askSession": "It hasn't been shared with you, or it no longer exists. Ask the person who sent the link to add you, then open it again.",

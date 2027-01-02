@@ -1446,6 +1446,7 @@
 	"sessionAccess.limit": "Trop de demandes d’accès au cours de la dernière heure. Réessayez dans {{minutes}} min.",
 	"sessionAccess.answered": "Cette demande a déjà reçu une réponse. La liste est maintenant à jour.",
 	"sessionAccess.closed": "Cette session n’accepte plus de demandes d’accès.",
+	"sessionAccess.elsewhere": "Cette session appartient à une autre organisation. Connectez-vous à cette organisation pour répondre.",
 	"deepLink.noAccess.sessionTitle": "Vous n'avez pas accès à cette session",
 	"deepLink.noAccess.projectTitle": "Vous n'avez pas accès à ce projet",
 	"deepLink.noAccess.askSession": "Elle n'a pas été partagée avec vous, ou elle n'existe plus. Demandez à la personne qui vous a envoyé le lien de vous ajouter, puis rouvrez-le.",

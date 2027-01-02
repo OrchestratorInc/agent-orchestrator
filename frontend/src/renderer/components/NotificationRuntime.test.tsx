@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import type { NotificationDTO, NotificationsCache } from "../lib/notifications";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
+import { useAccessRequestStore } from "../stores/access-request-store";
 import { useUiStore } from "../stores/ui-store";
 import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
 import { TooltipProvider } from "./ui/tooltip";
@@ -224,7 +225,7 @@ describe("NotificationRuntime Cloud notifications", () => {
 		}
 	});
 
-	it("lists a session someone was let into in another organization before its row, popup or OS alert opens it", async () => {
+	it("opens a session or answers a request in another organization from its row, popup or OS alert", async () => {
 		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
 		show.mockClear();
 		cloud.data = { items: [], unreadCount: 0 };
@@ -236,30 +237,40 @@ describe("NotificationRuntime Cloud notifications", () => {
 			</QueryClientProvider>
 		);
 		const view = render(tree());
-		const opened = (orgId: string, open: () => void) => {
+		const opened = ({ orgId, sessionId, type }: CloudCpNotification, open: () => void) => {
 			for (const mock of [navigateToSession, retainLinkedCloudSession, invalidate]) mock.mockClear();
+			act(() => useAccessRequestStore.getState().clear());
 			act(open);
-			const session = { orgId, projectId: "cloud-proj", sessionId: `sess-${orgId}` };
-			expect(navigateToSession).toHaveBeenCalledWith(session.projectId, session.sessionId);
+			if (type === "session_access_requested") {
+				expect(useAccessRequestStore.getState()).toMatchObject({ orgId, sessionId, requestId: "request-1" });
+				return expect(navigateToSession).not.toHaveBeenCalled();
+			}
+			expect(navigateToSession).toHaveBeenCalledWith("cloud-proj", sessionId);
 			if (orgId === "org-1") return expect(retainLinkedCloudSession).not.toHaveBeenCalled();
-			expect(retainLinkedCloudSession).toHaveBeenCalledWith("https://cloud.test", "user-1", session);
+			expect(retainLinkedCloudSession).toHaveBeenCalledWith("https://cloud.test", "user-1", { orgId, projectId: "cloud-proj", sessionId });
 			expect(retainLinkedCloudSession.mock.invocationCallOrder[0]).toBeLessThan(navigateToSession.mock.invocationCallOrder[0]!);
 			expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-shared-workspaces"] });
 		};
 		try {
-			const grants = ["org-1", "org-2"].map((orgId) => cloudNotification(orgId, { orgId, sessionId: `sess-${orgId}`, type: "session_access_granted" }));
-			cloud.data = { items: grants, unreadCount: 2 };
+			const items = [
+				cloudNotification("own", { sessionId: "s1", type: "session_access_granted" }),
+				cloudNotification("granted", { orgId: "org-2", sessionId: "s2", type: "session_access_granted" }),
+				cloudNotification("requested", { orgId: "org-2", sessionId: "s3", type: "session_access_requested", metadata: { accessRequestId: "request-1" } }),
+			];
+			cloud.data = { items, unreadCount: items.length };
 			view.rerender(tree());
-			for (const { id, orgId } of grants) {
-				opened(orgId, () => { for (const listener of clickListeners) listener(`cloud-notification:${id}`); });
-				await waitFor(() => expect(useUiStore.getState().globalToasts.some((toast) => toast.title === `Cloud ${id}`)).toBe(true));
-				opened(orgId, () => useUiStore.getState().globalToasts.find((toast) => toast.title === `Cloud ${id}`)!.onOpen!());
+			const popup = (title: string) => useUiStore.getState().globalToasts.find((toast) => toast.title === title);
+			for (const item of items) {
+				opened(item, () => { for (const listener of clickListeners) listener(`cloud-notification:${item.id}`); });
+				await waitFor(() => expect(popup(item.title)).toBeDefined());
+				opened(item, () => popup(item.title)!.onOpen!());
 				fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
-				const row = await screen.findByText(`Cloud ${id}`);
-				opened(orgId, () => { fireEvent.click(row); });
+				const row = await screen.findByText(item.title);
+				opened(item, () => { fireEvent.click(row); });
 			}
 			view.unmount();
 		} finally {
+			useAccessRequestStore.getState().clear();
 			useUiStore.getState().clearGlobalToast();
 			useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 			cloud.data = undefined;

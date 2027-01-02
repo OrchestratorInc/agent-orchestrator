@@ -1374,6 +1374,7 @@
 	"sessionAccess.limit": "Son bir saatte çok fazla erişim isteği gönderildi. {{minutes}} dk sonra yeniden deneyin.",
 	"sessionAccess.answered": "Bu istek zaten yanıtlandı. Liste artık güncel.",
 	"sessionAccess.closed": "Bu oturum artık erişim isteği kabul etmiyor.",
+	"sessionAccess.elsewhere": "Bu oturum başka bir kuruluşa ait. Yanıtlamak için o kuruluşta oturum açın.",
 	"deepLink.noAccess.sessionTitle": "Bu oturuma erişiminiz yok",
 	"deepLink.noAccess.projectTitle": "Bu projeye erişiminiz yok",
 	"deepLink.noAccess.askSession": "Sizinle paylaşılmamış ya da artık mevcut değil. Bağlantıyı gönderen kişiden sizi eklemesini isteyin, ardından bağlantıyı yeniden açın.",

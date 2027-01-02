@@ -1417,6 +1417,7 @@
 	"sessionAccess.limit": "直近1時間のアクセスリクエストが多すぎます。{{minutes}}分後にもう一度お試しください。",
 	"sessionAccess.answered": "このリクエストにはすでに回答済みです。一覧は最新の状態です。",
 	"sessionAccess.closed": "このセッションはアクセスリクエストの受付を終了しました。",
+	"sessionAccess.elsewhere": "このセッションは別の組織のものです。回答するには、その組織にサインインしてください。",
 	"deepLink.noAccess.sessionTitle": "このセッションへのアクセス権がありません",
 	"deepLink.noAccess.projectTitle": "このプロジェクトへのアクセス権がありません",
 	"deepLink.noAccess.askSession": "あなたと共有されていないか、すでに存在しません。リンクを送った人に追加を依頼してから、もう一度開いてください。",
