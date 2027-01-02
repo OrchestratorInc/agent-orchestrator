@@ -41,3 +41,24 @@ it.each([["Add comment to review", "comment"], ["Send comment now", "send"]] as 
 	await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 	expect(onAction).toHaveBeenCalledExactlyOnceWith(action, "Is there a way for it ");
 });
+
+it("edits a queued comment: saves instead of queueing, and can delete it", async () => {
+	const onAction = vi.fn();
+	const onDelete = vi.fn();
+	const onClose = vi.fn();
+	await act(async () => { renderer = create(<SelectionComposer label="Button" busy={false} initialText="Make it green" editing closeLabel="Close comment" onAction={onAction} onDelete={onDelete} onClose={onClose} />); });
+	const find = (label: string) => renderer!.root.findByProps({ accessibilityLabel: label }).props;
+	expect(renderer!.root.findAllByProps({ accessibilityLabel: "Add comment to review" })).toHaveLength(0);
+	expect(renderer!.root.findAllByProps({ accessibilityLabel: "Clear selection" })).toHaveLength(0);
+	await act(async () => find("Save comment").onPress());
+	expect(onAction).toHaveBeenCalledExactlyOnceWith("comment", "Make it green");
+	act(() => find("Delete comment").onPress());
+	act(() => find("Close comment").onPress());
+	expect(onDelete).toHaveBeenCalledOnce();
+	expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("has no delete button for a new comment", async () => {
+	await act(async () => { renderer = create(<SelectionComposer label="Lines 3-4" busy={false} onAction={vi.fn()} onClose={vi.fn()} />); });
+	expect(renderer!.root.findAllByProps({ accessibilityLabel: "Delete comment" })).toHaveLength(0);
+});

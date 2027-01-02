@@ -1,7 +1,10 @@
 import type { ReviewComment } from "./reviewStore";
 
+/** What the list shows of a comment: Files' review and the preview's both fit. */
+export type QueuedComment = Pick<ReviewComment, "id" | "label" | "feedback">;
+
 export type QueuedCommentsProps = {
-	comments: readonly ReviewComment[];
+	comments: readonly QueuedComment[];
 	onRemove: (id: string) => void;
 	/** Holds the list still while the review is going out. */
 	disabled?: boolean;

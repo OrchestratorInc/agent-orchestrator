@@ -11,8 +11,7 @@ import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { duration, fontScaleCap, gutter, iconSize, space, spring, touchTarget, type } from "../tokens";
 import { useReducedMotion } from "../useReducedMotion";
-import { queuedCommentLabel, type QueuedCommentsProps } from "./QueuedComments.types";
-import type { ReviewComment } from "./reviewStore";
+import { queuedCommentLabel, type QueuedComment, type QueuedCommentsProps } from "./QueuedComments.types";
 
 export type { QueuedCommentsProps } from "./QueuedComments.types";
 
@@ -39,7 +38,7 @@ export function QueuedComments({ comments, onRemove, disabled = false }: QueuedC
 	);
 }
 
-function QueuedCommentRow({ comment, onRemove, disabled }: { comment: ReviewComment; onRemove: (id: string) => void; disabled: boolean }) {
+function QueuedCommentRow({ comment, onRemove, disabled }: { comment: QueuedComment; onRemove: (id: string) => void; disabled: boolean }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("icon", { tone: "destructive" });
