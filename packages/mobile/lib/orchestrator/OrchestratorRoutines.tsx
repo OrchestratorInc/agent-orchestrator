@@ -90,7 +90,7 @@ export function OrchestratorRoutines({ backend, projectId, revision = 0, readOnl
 					>
 						<View style={styles.text}>
 							<Text style={[styles.name, routine.paused && styles.quiet]} numberOfLines={1}>{routine.name}</Text>
-							<Text style={styles.schedule} numberOfLines={1}>{routine.paused ? `${routine.scheduleText} · Paused` : routine.scheduleText}</Text>
+							<Text style={styles.schedule}>{routine.paused ? `${routine.scheduleText} · Paused` : routine.scheduleText}</Text>
 							{wrong ? <Text style={styles.wrong}>{wrong}</Text> : null}
 						</View>
 						{readOnly ? null : (

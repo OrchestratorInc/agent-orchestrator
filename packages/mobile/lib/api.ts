@@ -2509,7 +2509,7 @@ export async function removeProjectRepo(cfg: ServerConfig, projectId: string, na
 }
 
 /** Work an orchestrator does on a schedule. */
-export type OrchestratorRoutine = { id: string; name: string; scheduleText: string; paused: boolean; lastResult?: string };
+export type OrchestratorRoutine = { id: string; name: string; scheduleText: string; /** The zone it runs in; absent from an older computer. */ timezone?: string; paused: boolean; lastResult?: string };
 
 /** The routines a user gave it, without those Orchestrator runs for its objective. A machine too old for routines lists none. */
 export async function listProjectRoutines(cfg: ServerConfig, projectId: string): Promise<OrchestratorRoutine[]> {
