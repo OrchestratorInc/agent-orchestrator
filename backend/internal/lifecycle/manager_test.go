@@ -3007,6 +3007,39 @@ func (s *discussionStore) ListReviewRunsBySession(context.Context, domain.Sessio
 	return s.runs, nil
 }
 
+func TestDraftFeedbackSurvivesReadinessChangesWithoutRepeating(t *testing.T) {
+	now := time.Now().UTC()
+	rec := working("mer-1")
+	rec.CreatedAt, rec.AutoInjectReview = now, true
+	st := &discussionStore{fakeStore: newFakeStore(), details: map[string]domain.PullRequestDetails{}}
+	st.sessions[rec.ID] = rec
+	st.prs[rec.ID] = []domain.PullRequest{{URL: "pr1", Draft: true, Author: "owner"}}
+	st.details["pr1"] = domain.PullRequestDetails{Conversation: []domain.PullRequestConversationComment{
+		{ID: "c1", Author: "alice", Body: "handle missing values", CreatedAt: now},
+	}}
+	st.comments["pr1"] = []domain.PullRequestComment{{ID: "c2", Author: "alice", Body: "fix this line", AutoInjectReview: true}}
+	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", State: domain.ReviewChangesRequest, Author: "bob", Body: "add coverage", AutoInjectReview: true}}
+	msg := &fakeMessenger{}
+	m := New(st, msg)
+	m.clock = func() time.Time { return now }
+	o := ports.PRObservation{
+		Fetched: true, URL: "pr1", CI: domain.CIFailing, Review: domain.ReviewChangesRequest, Mergeability: domain.MergeConflicting,
+		Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "build broke"}},
+	}
+	for _, draft := range []bool{true, true, false, true} {
+		o.Draft, st.prs[rec.ID][0].Draft = draft, draft
+		if err := m.ApplyPRObservation(ctx, rec.ID, o); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(msg.msgs, "\n")
+		for _, want := range []string{"handle missing values", "fix this line", "add coverage", "build broke", "merge conflicts"} {
+			if strings.Count(got, want) != 1 {
+				t.Fatalf("draft=%v, want %q once in %q", draft, want, got)
+			}
+		}
+	}
+}
+
 // Comment-only reviews and conversation comments reach the worker like
 // changes-requested reviews do, except a bot's, the worker's own (posted as
 // the PR author), AO's reviewer's, and anything from before the session.
