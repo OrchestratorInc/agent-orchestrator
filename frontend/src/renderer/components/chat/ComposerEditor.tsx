@@ -71,6 +71,7 @@ import type { DictationStage } from "./useDictation";
 import { isWebLink } from "../../lib/external-link-policy";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { readPullRequestLink } from "../../lib/pull-request-link";
+import { captureRendererException } from "../../lib/telemetry";
 import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { BubbleReplies } from "./BubbleReplies";
@@ -2118,7 +2119,7 @@ export const ComposerEditor = memo(forwardRef<
 		editable: !locked,
 		theme: { paragraph: "m-0" },
 		onError(error: Error) {
-			throw error;
+			void captureRendererException(error, { operation: "composer_update" });
 		},
 	};
 

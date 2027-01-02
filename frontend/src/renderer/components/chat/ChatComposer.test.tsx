@@ -243,6 +243,25 @@ describe("send key preference", () => {
 /* ---- the keyboard contract the composer already had ---------------------- */
 
 describe("send keys", () => {
+	it("keeps the previous draft and sends the next edit after a failed editor update", async () => {
+		const sessionId = "failed-editor-update";
+		const { field, onSend } = renderComposer({ draftSessionId: sessionId });
+		await typeInComposer(field, "Blue");
+		const editor = (field as HTMLElement & { __lexicalEditor?: LexicalEditor }).__lexicalEditor!;
+		act(() => {
+			editor.update(() => {
+				$getRoot().clear();
+				throw new Error("Failed composer update");
+			});
+		});
+		expect(composerWireText(field)).toBe("Blue");
+
+		await typeInComposer(field, " sky");
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.text).toBe("Blue sky"));
+		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		await waitFor(() => expect(onSend.mock.calls[0]?.[0]).toBe("Blue sky"));
+	});
+
 	it("enables the Send button for a file-only draft and sends the capture once", async () => {
 		const sessionId = "file-only-send-button";
 		const { onSend } = renderComposer({ draftSessionId: sessionId, fileReferencesEnabled: true });
