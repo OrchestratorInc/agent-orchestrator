@@ -22,6 +22,7 @@ import { markSessionLinks } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
 import { SubagentSourceContext } from "../../hooks/subagent-source";
+import { useTruncatedText } from "../../hooks/useTruncatedText";
 import { useChatLinkWorkspaces } from "./ChatMarkdown";
 import { COMPOSER_CHIP_LINK_CLASS } from "./ComposerChip";
 import { ActivityTransition, ChatHostId, ResponseSpinner } from "./ChatTimelineItems";
@@ -40,6 +41,7 @@ import {
 import type { ConversationActivity } from "../../types/conversation";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
 import { Pressable } from "../ui/pressable";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
@@ -68,21 +70,37 @@ export function SubagentsBubble({ launches, harness, onOpen }: {
 }) {
 	const { t } = useTranslation();
 	const names = useMemo(
-		() => launches.map((launch) => {
-			const { title } = readSubagent(launch, [], false);
-			const face = (
-				<>
-					<AgentAvatar decorative provider={harness ?? "claude-code"} className={STARTED_AGENT_MARK_CLASS} />
-					<span className="min-w-0 truncate">{title}</span>
-				</>
-			);
-			return onOpen ? (
-				<Pressable key={launch.id} title={title} className={cn(STARTED_AGENT_NAME_CLASS, COMPOSER_CHIP_LINK_CLASS)} onClick={() => onOpen(launch.id)}>{face}</Pressable>
-			) : <span key={launch.id} title={title} className={STARTED_AGENT_NAME_CLASS}>{face}</span>;
-		}),
+		() => launches.map((launch) => (
+			<StartedSubagentChip
+				key={launch.id}
+				title={readSubagent(launch, [], false).title}
+				provider={harness ?? "claude-code"}
+				onOpen={onOpen && (() => onOpen(launch.id))}
+			/>
+		)),
 		[launches, harness, onOpen],
 	);
 	return <StartedAgentsBubble data-testid="subagent-team" createdAt={launches[0]?.createdAt} names={names} sentence={(list) => t("bots.chat.startedSubagents", { count: launches.length, list })} />;
+}
+
+function StartedSubagentChip({ title, provider, onOpen }: { title: string; provider: string; onOpen?: () => void }) {
+	const { ref, isTruncated } = useTruncatedText<HTMLSpanElement>(title);
+	const face = (
+		<>
+			<AgentAvatar decorative provider={provider} className={STARTED_AGENT_MARK_CLASS} />
+			<span ref={ref} className="min-w-0 truncate">{title}</span>
+		</>
+	);
+	return (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				{onOpen
+					? <Pressable className={cn(STARTED_AGENT_NAME_CLASS, COMPOSER_CHIP_LINK_CLASS)} onClick={onOpen}>{face}</Pressable>
+					: <span className={STARTED_AGENT_NAME_CLASS}>{face}</span>}
+			</TooltipTrigger>
+			{isTruncated ? <TooltipContent className="max-w-80">{title}</TooltipContent> : null}
+		</Tooltip>
+	);
 }
 
 export function SubagentTeam({

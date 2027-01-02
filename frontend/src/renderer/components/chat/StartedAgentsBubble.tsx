@@ -4,13 +4,13 @@ import { cn } from "../../lib/utils";
 import { MessageTimestamp } from "./ChatTimelineItems";
 import { CopyButton } from "./CopyButton";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
-import { COMPOSER_CHIP_CLASS } from "./ComposerChip";
+import { composerChipClass } from "./ComposerChip";
 
 /** Stands for the names in a translated sentence, so each language places them itself. */
 const NAMES = "";
 
 /** A started worker's or subagent's name in the sentence: the chat's session chip, its mark then its name. */
-export const STARTED_AGENT_NAME_CLASS = cn(COMPOSER_CHIP_CLASS, "text-foreground");
+export const STARTED_AGENT_NAME_CLASS = cn(composerChipClass("session"), "min-w-0");
 export const STARTED_AGENT_MARK_CLASS = "size-icon-sm! shrink-0 self-center";
 
 const LEADING_PUNCTUATION = /^\p{P}*/u;
