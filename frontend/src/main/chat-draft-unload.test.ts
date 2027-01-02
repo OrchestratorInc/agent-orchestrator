@@ -50,6 +50,8 @@ function createMacQuitHarness(initialRisks: ChatDraftBoundaryKind[] = []) {
 		closeWindow: () => closeMainWindow(),
 		hideDock: vi.fn(),
 		quit: () => appQuit(),
+		externalQuitStarted: vi.fn(),
+		exit: vi.fn(),
 	});
 
 	const closeMainWindow = (): boolean => {
