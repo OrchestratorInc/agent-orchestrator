@@ -44,6 +44,7 @@ import { markSessionArchived, workspaceQueryKey, workspaceQueryKeyForHost } from
 import { resumeAgentError, resumeInFlight, resumeOpenElsewhere } from "./useCanResumeAgent";
 import { useRestoreSession } from "./useRestoreSession";
 import { useLatestCallback } from "./useStable";
+import { useStopTurn } from "./useStopTurn";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 import { chatControllerSettled } from "../../../../packages/shared/chat/conversation-refresh";
 import type { ChatDraftExcerptReference } from "../lib/chat-drafts";
@@ -154,9 +155,6 @@ interface ConversationSendMutationInput {
 interface ConversationSessionMutationInput {
 	targetSessionId: string;
 }
-
-/** How long Stop shows progress before it can be pressed again for the same turn. */
-const STOP_RETRY_AFTER_MS = 10_000;
 
 interface ConversationInterruptMutationInput extends ConversationSessionMutationInput {
 	/** The running turn the user pressed Stop on; the daemon refuses to stop any other. */
@@ -285,6 +283,16 @@ function sendLocalEcho(clientMessageId: string, input: ConversationSendInput): C
 	};
 }
 
+function sendEchoPlacement(queryClient: QueryClient, sessionId: string, hostId?: string): Pick<ConversationLocalEcho, "backgroundWake" | "queued"> {
+	// Only the live page is read again: older pages keep the controller and
+	// turn states from when the reader scrolled up, so a turn running then
+	// would mark every later send to an idle agent as queued.
+	const live = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(sessionId, hostId))?.pages[0];
+	const backgroundWake = live?.controller.state === "hibernated";
+	const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
+	return { backgroundWake, queued: turnActive && !backgroundWake };
+}
+
 function addConversationLocalEcho(
 	queryClient: QueryClient,
 	targetSessionId: string,
@@ -292,13 +300,17 @@ function addConversationLocalEcho(
 ): void {
 	settleAcceptedSendsWithDroppedConversation(queryClient);
 	// An echo shown while an agent switch ran is replaced by its send's own.
-	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => ({
-		...current,
-		[targetSessionId]: [
-			...(current[targetSessionId] ?? []).filter((existing) => existing.clientMessageId !== echo.clientMessageId),
-			echo,
-		],
-	}));
+	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
+		const echoes = current[targetSessionId] ?? [];
+		const shown = echoes.find((existing) => existing.clientMessageId === echo.clientMessageId);
+		return {
+			...current,
+			[targetSessionId]: [
+				...echoes.filter((existing) => existing.clientMessageId !== echo.clientMessageId),
+				shown ? { ...echo, createdAt: shown.createdAt } : echo,
+			],
+		};
+	});
 }
 
 const settlingClients = new WeakSet<QueryClient>();
@@ -1986,7 +1998,24 @@ export type ConversationRowsFrame = {
 	page?: WireSnapshot;
 	reason?: string;
 	code?: string;
+	/** Changed rows as edits to the copy the stream last sent, for a stream that asked with chatAppend=1. */
+	patches?: ConversationRowPatch[];
 };
+
+/**
+ * A changed row as edits to the copy the stream last sent it. Paths are keys
+ * and array indexes joined by dots, from the row. `append` gives each string
+ * that grew as [its length in UTF-16 code units before, the text added];
+ * `set` gives every other changed value whole.
+ */
+export type ConversationRowPatch = {
+	kind: "message" | "activity";
+	id: string;
+	append?: Record<string, [at: number, suffix: string]>;
+	set?: Record<string, unknown>;
+};
+
+type WireRow = WireMessage | WireActivity;
 
 /** Fields that describe which rows a read covered, not the chat: each page keeps its own. */
 /** Page frames that only add rows; older loaded pages still hold the history. */
@@ -1996,6 +2025,13 @@ const ROWS_PAGE_SHAPE = new Set(["messages", "activities", "turns", "oldestSeque
 
 /** The last page fields each followed chat's frames described, as the wire spells them. */
 const conversationRowEnvelopes = new WeakMap<QueryClient, Map<string, Record<string, unknown>>>();
+/**
+ * Every row each followed chat's stream sent, by `kind:id`, as the wire spells
+ * it: the daemon patches exactly these copies, so they follow the frames alone,
+ * never a read over HTTP.
+ */
+const conversationRowsSent = new WeakMap<QueryClient, Map<string, Map<string, WireRow>>>();
+let rowPatchMisfitWarned = false;
 let rowsDigestMismatchWarned = false;
 
 /**
@@ -2075,6 +2111,116 @@ function patchConversationRows(
 	return { ...page, items: itemsChanged ? items : page.items, turns: turnsChanged ? keptTurns : page.turns };
 }
 
+/** Applies a patch to a copy of `row`, or answers undefined when it does not fit. */
+export function patchWireRow<T extends object>(row: T, patch: ConversationRowPatch): T | undefined {
+	const copied = new WeakSet<object>();
+	const copy = <V extends object>(value: V): V => {
+		const next = (Array.isArray(value) ? [...value] : { ...value }) as V;
+		copied.add(next);
+		return next;
+	};
+	const root = copy(row) as unknown as Record<string, unknown>;
+	const edit = (path: string, change: (held: unknown) => { value: unknown } | undefined): boolean => {
+		const segments = path.split(".");
+		let container: Record<string, unknown> | unknown[] = root;
+		for (let index = 0; ; index += 1) {
+			const segment = segments[index]!;
+			if (segment === "__proto__") return false;
+			const isArray = Array.isArray(container);
+			const at = isArray ? Number(segment) : -1;
+			if (isArray && !(/^\d+$/.test(segment) && at < (container as unknown[]).length)) return false;
+			const held = isArray ? (container as unknown[])[at] : Object.hasOwn(container, segment) ? (container as Record<string, unknown>)[segment] : undefined;
+			const last = index === segments.length - 1;
+			let next: unknown;
+			if (last) {
+				const changed = change(held);
+				if (!changed) return false;
+				next = changed.value;
+			} else {
+				if (typeof held !== "object" || held === null) return false;
+				next = copied.has(held) ? held : copy(held);
+			}
+			if (isArray) (container as unknown[])[at] = next;
+			else (container as Record<string, unknown>)[segment] = next;
+			if (last) return true;
+			container = next as Record<string, unknown> | unknown[];
+		}
+	};
+	for (const [path, op] of Object.entries(patch.append ?? {})) {
+		const [at, suffix] = Array.isArray(op) ? op : [];
+		const fits = edit(path, (held) => (typeof held === "string" && held.length === at && typeof suffix === "string" ? { value: held + suffix } : undefined));
+		if (!fits) return undefined;
+	}
+	for (const [path, value] of Object.entries(patch.set ?? {})) {
+		if (!edit(path, () => ({ value }))) return undefined;
+	}
+	return root as unknown as T;
+}
+
+/** Drops what the stream sent for a host's chats that its stream no longer follows. */
+export function keepConversationRowsSentFor(queryClient: QueryClient, hostId: string, followed: readonly string[]): void {
+	const chats = conversationRowsSent.get(queryClient);
+	if (!chats) return;
+	const keep = new Set(followed.map((sessionId) => rereadChatKey(hostId, sessionId)));
+	for (const key of [...chats.keys()]) if (key.startsWith(rereadChatKey(hostId, "")) && !keep.has(key)) chats.delete(key);
+}
+
+/**
+ * Keeps the copies of what the stream sent in step with a frame, and turns its
+ * patches into whole rows. Answers the frame with them in place, and whether a
+ * patch did not fit what the stream sent (the chat is then read over HTTP).
+ */
+function resolveConversationRowPatches(queryClient: QueryClient, chat: string, frame: ConversationRowsFrame): { frame: ConversationRowsFrame; misfit: boolean } {
+	let chats = conversationRowsSent.get(queryClient);
+	if (!chats) conversationRowsSent.set(queryClient, (chats = new Map()));
+	if (frame.mode === "error") {
+		chats.delete(chat);
+		return { frame, misfit: false };
+	}
+	const keep = (sent: Map<string, WireRow>, rows: readonly WireRow[] | undefined) => {
+		for (const row of rows ?? []) sent.set(`${row.kind}:${row.id}`, row);
+	};
+	if (frame.mode === "page" || frame.mode === "sync") {
+		const sent = new Map<string, WireRow>();
+		keep(sent, frame.mode === "page" ? frame.page?.messages : frame.messages);
+		keep(sent, frame.mode === "page" ? frame.page?.activities : frame.activities);
+		chats.set(chat, sent);
+		return { frame, misfit: false };
+	}
+	let sent = chats.get(chat);
+	if (!sent) chats.set(chat, (sent = new Map()));
+	// The daemon stops following a row once it falls to the floor.
+	const from = frame.from ?? 0;
+	for (const [key, row] of sent) if (row.sequence <= from) sent.delete(key);
+	for (const id of frame.removed?.messages ?? []) sent.delete(`message:${id}`);
+	for (const id of frame.removed?.activities ?? []) sent.delete(`activity:${id}`);
+	keep(sent, frame.messages);
+	keep(sent, frame.activities);
+	if (!frame.patches?.length) return { frame, misfit: false };
+	const messages = [...(frame.messages ?? [])];
+	const activities = [...(frame.activities ?? [])];
+	let misfit = false;
+	for (const patch of frame.patches) {
+		const key = `${patch.kind}:${patch.id}`;
+		const held = sent.get(key);
+		const row = held && patchWireRow(held, patch);
+		if (!row) {
+			// Nothing later can build on this row; the read that follows replaces it.
+			sent.delete(key);
+			misfit = true;
+			continue;
+		}
+		sent.set(key, row);
+		if (patch.kind === "message") messages.push(row as WireMessage);
+		else activities.push(row as WireActivity);
+	}
+	if (misfit && !rowPatchMisfitWarned) {
+		rowPatchMisfitWarned = true;
+		console.warn(`A pushed row patch for ${frame.sessionId} does not fit the row the host sent; reading the chat instead.`);
+	}
+	return { frame: { ...frame, messages, activities, patches: undefined }, misfit };
+}
+
 /**
  * Applies a chat_rows frame to a chat's cache: a remote chat's (hostId set) or a
  * local one's. Anything it cannot apply safely (no page fields to build on, a
@@ -2084,8 +2230,8 @@ function patchConversationRows(
  * start: by default a remote chat's tail read, or a local chat's reload. A chat
  * not loaded yet only records the page fields; its open read loads it.
  */
-export function applyConversationRows(queryClient: QueryClient, hostId: string | undefined, frame: ConversationRowsFrame, refresh?: () => void): void {
-	const { sessionId } = frame;
+export function applyConversationRows(queryClient: QueryClient, hostId: string | undefined, received: ConversationRowsFrame, refresh?: () => void): void {
+	const { sessionId } = received;
 	const key = conversationQueryKey(sessionId, hostId);
 	const reread = refresh ?? (hostId
 		? () => refreshRemoteConversationOnce(queryClient, sessionId, hostId)
@@ -2093,6 +2239,9 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 	let envelopes = conversationRowEnvelopes.get(queryClient);
 	if (!envelopes) conversationRowEnvelopes.set(queryClient, (envelopes = new Map()));
 	const chat = rereadChatKey(hostId ?? "", sessionId);
+	// Patches build on what the stream sent, whether or not the chat is loaded.
+	const { frame, misfit } = resolveConversationRowPatches(queryClient, chat, received);
+	if (misfit) reread();
 	const shown = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 	// A local chat's live page may show streamed text (live deltas) over the rows
 	// the daemon stored; a frame patches the stored rows and the text goes back on.
@@ -2950,19 +3099,9 @@ export function useConversationCommands(
 
 	const send = useMutation({
 		onMutate: (variables: ConversationSendMutationInput) => {
-			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(
-				conversationQueryKey(variables.targetSessionId, hostId),
-			);
-			// Only the live page is read again: older pages keep the controller and
-			// turn states from when the reader scrolled up, so a turn running then
-			// would mark every later send to an idle agent as queued.
-			const live = current?.pages[0];
-			const backgroundWake = live?.controller.state === "hibernated";
-			const turnActive = live?.turns.some((turn) => turn.state === "running" || turn.state === "queued") ?? false;
 			addConversationLocalEcho(queryClient, stateKey(variables.targetSessionId), {
 				...sendLocalEcho(variables.clientMessageId, variables.input),
-				backgroundWake,
-				queued: turnActive && !backgroundWake,
+				...sendEchoPlacement(queryClient, variables.targetSessionId, hostId),
 				providerSwitch: switchEcho(variables.input.switchDisplay, variables.input.providerSwitch?.targetHarness, newestCachedSequence(queryClient, variables.targetSessionId, hostId)),
 			});
 			queryClient.setQueryData<ConversationDispatchTrackingBySession>(
@@ -3640,26 +3779,7 @@ export function useConversationCommands(
 		},
 		[queryClient, sessionId, stateSessionId],
 	);
-	// The turn this surface already asked to stop. The daemon accepts Stop at once,
-	// but the agent takes a moment to wind the turn down and it shows as running
-	// until then. A second press (or Escape) in that window is the same request, so
-	// it is dropped here instead of reaching the daemon again.
-	const activeStopKey = stateSessionId && activeTurnId ? `${stateSessionId}\u0000${activeTurnId}` : undefined;
-	const stopRequestedRef = useRef<string | undefined>(undefined);
-	const [stopRequestedKey, setStopRequestedKey] = useState<string>();
-	const stoppingTurn = activeStopKey !== undefined && stopRequestedKey === activeStopKey;
-	const releaseStop = useCallback((key: string) => {
-		if (stopRequestedRef.current !== key) return;
-		stopRequestedRef.current = undefined;
-		setStopRequestedKey(undefined);
-	}, []);
-	// An agent that accepted the cancel but never ends the turn must not leave Stop
-	// disabled for good. After a while the button works again, so the user can retry.
-	useEffect(() => {
-		if (!stopRequestedKey) return;
-		const timer = setTimeout(() => releaseStop(stopRequestedKey), STOP_RETRY_AFTER_MS);
-		return () => clearTimeout(timer);
-	}, [releaseStop, stopRequestedKey]);
+	const { stopTurn, stoppingTurn } = useStopTurn(stateSessionId && activeTurnId ? `${stateSessionId}\u0000${activeTurnId}` : undefined);
 	const sendTargetsCurrentSession = send.variables?.targetSessionId === sessionId;
 	// A refused agent switch shows in the composer's own switch notice, not again as a send error.
 	const sendCode = apiErrorCode(send.error);
@@ -3714,6 +3834,15 @@ export function useConversationCommands(
 			},
 		);
 	});
+	const previewSendCommand = useLatestCallback((clientMessageId: string, text: string, held: boolean) => {
+		if (!sessionId) return;
+		const agentStopped = !terminated && !held && !resumingAgent && conversationControllerState(queryClient, sessionId, hostId) === "stopped";
+		const direct = !terminated && !held && !agentStopped;
+		addConversationLocalEcho(queryClient, stateKey(sessionId), {
+			...sendLocalEcho(clientMessageId, { text }),
+			...(direct ? sendEchoPlacement(queryClient, sessionId, hostId) : held ? { delivery: "held" as const } : {}),
+		});
+	});
 	const echoBeforeSend = useLatestCallback((
 		echo: Pick<ConversationLocalEcho, "clientMessageId" | "text" | "excerpts">,
 		providerSwitch?: { targetHarness: string; display: ConversationSwitchDisplay },
@@ -3736,23 +3865,7 @@ export function useConversationCommands(
 	) => resolveInput.mutateAsync({ requestId, action, content }));
 	const interruptCommand = useLatestCallback(() => {
 		if (!sessionId) return;
-		const key = activeStopKey;
-		if (key) {
-			if (stopRequestedRef.current === key) return;
-			stopRequestedRef.current = key;
-			setStopRequestedKey(key);
-		}
-		interrupt.mutate({ targetSessionId: sessionId, turnId: activeTurnId }, {
-			// Nothing was stopping: the turn had not started, or it already ended.
-			// The refetch shows which, and Stop stays usable if it is still there.
-			onSuccess: (stopped) => {
-				if (key && !stopped) releaseStop(key);
-			},
-			// The Stop did not land, so the turn is still the user's to stop.
-			onError: () => {
-				if (key) releaseStop(key);
-			},
-		});
+		stopTurn(() => interrupt.mutateAsync({ targetSessionId: sessionId, turnId: activeTurnId }));
 	});
 	const resumeAgentCommand = useLatestCallback(() => resume.mutateAsync());
 	const compactCommand = useLatestCallback(() => compact.mutateAsync());
@@ -3879,6 +3992,8 @@ export function useConversationCommands(
 		acknowledgeAcceptedTurn,
 		localEchos: stateSessionId ? localEchosBySession[stateSessionId] ?? NO_LOCAL_ECHOS : NO_LOCAL_ECHOS,
 		acknowledgeLocalEcho,
+		/** Shows a message as its send will, while the files it carries finish uploading. */
+		previewSend: previewSendCommand,
 		/** Shows a message at once while the agent switch it waits for runs. */
 		echoBeforeSend,
 		/** Takes back a message shown before a send that never went out. */
@@ -4668,6 +4783,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			hasRetryAttempt: turn.hasRetryAttempt,
 			hasHumanPrompt: turn.hasHumanPrompt,
 			hasEventPrompt: turn.hasEventPrompt,
+			userPrompted: turn.userPrompted,
 			errorMessage: turn.errorMessage,
 			failureCode: turn.failureCode,
 			usageLimit: turn.usageLimit ? {
@@ -4699,6 +4815,7 @@ export function toSnapshot(wire: WireSnapshot): ConversationSnapshot {
 			// Current state of the turn rather than history: the provider re-sends the
 			// whole plan on every revision and the daemon overwrites this, which is why
 			// the surface reads it here instead of walking the timeline for plan rows.
+			quickReplies: turn.quickReplies,
 			plan: turn.plan
 				? {
 						explanation: turn.plan.explanation || undefined,
@@ -4886,6 +5003,14 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	return mergePagesList([live, older]);
 }
 
+const TERMINAL_DELIVERY = /^\s*<ao-(session|report)-delivery id="[^"]*">\n([\s\S]*)\n<\/ao-\1-delivery>\s*$/;
+
+/** A terminal's agent records what Orchestrator sent it inside a delivery tag; Chat shows it as its own deliveries. One sent from Chat has a client id and stays as written. */
+function terminalDelivery(wire: WireMessage): Pick<ConversationMessage, "origin" | "text"> | undefined {
+	const text = wire.role === "user" && wire.origin === "human" && !wire.clientMessageId ? TERMINAL_DELIVERY.exec(wire.text)?.[2] : undefined;
+	return text === undefined ? undefined : { origin: "automation", text };
+}
+
 function toMessage(wire: WireMessage): ConversationMessage {
 	return {
 		kind: "message",
@@ -4918,6 +5043,7 @@ function toMessage(wire: WireMessage): ConversationMessage {
 		senderHost: wire.senderHost,
 		clientMessageId: wire.clientMessageId,
 		createdAt: wire.createdAt,
+		...terminalDelivery(wire),
 	};
 }
 

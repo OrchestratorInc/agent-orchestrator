@@ -3218,7 +3218,7 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale, _, _ := s.GetProject(ctx, "ao")
-	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentity{Name: "Ops", Color: "green"}, nil); err != nil || !ok {
+	if ok, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("green")}); err != nil || !ok {
 		t.Fatalf("set bot: ok=%v err=%v", ok, err)
 	}
 	staleConfig := stale.Config
@@ -3259,6 +3259,25 @@ func TestProjectConfigWritesKeepBotAndRoot(t *testing.T) {
 	got, _, _ = s.GetProject(ctx, "ao")
 	if got.Config.Identity == nil || got.Config.Identity.V2Marked || got.Config.Identity.Name != "Ops" || got.Config.Identity.Color != "green" {
 		t.Fatalf("config = %+v, want only the bot's V2 mark cleared", got.Config)
+	}
+	stopped := domain.StoppedOrchestratorWork{SessionID: "ao-1", StoppedAt: time.Now().UTC()}
+	if err := s.SetProjectStoppedWork(ctx, "ao", stopped); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetProjectIdentity(ctx, "ao", domain.OrchestratorIdentityEdit{Name: new("Ops"), Color: new("red")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearProjectStoppedWork(ctx, "ao", "ao-2"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = s.GetProject(ctx, "ao"); got.Config.Identity.StoppedWork == nil || *got.Config.Identity.StoppedWork != stopped {
+		t.Fatalf("a save of the identity lost the stopped work: %+v", got.Config.Identity)
+	}
+	if err := s.ClearProjectStoppedWork(ctx, "ao", "ao-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ = s.GetProject(ctx, "ao"); got.Config.Identity.StoppedWork != nil {
+		t.Fatalf("stopped work = %+v, want none", got.Config.Identity.StoppedWork)
 	}
 }
 

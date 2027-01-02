@@ -388,3 +388,36 @@ func TestSettingsCommitAttributionRequiresBoolean(t *testing.T) {
 		t.Fatalf("status=%d response=%+v err=%v", w.Code, got, err)
 	}
 }
+
+type browserScriptsSettingsService struct {
+	hibernationSettingsService
+	scripts bool
+}
+
+func (s *browserScriptsSettingsService) SetBrowserScripts(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.scripts = enabled
+	return settingssvc.Snapshot{BrowserScripts: enabled}, nil
+}
+
+func TestSettingsBrowserScriptsSwitchAndHiding(t *testing.T) {
+	svc := &browserScriptsSettingsService{scripts: true}
+	available := true
+	c := &SettingsController{Svc: svc, BrowserScriptsAvailable: func() bool { return available }}
+	patch := func(body string) (int, SettingsResponse) {
+		w := httptest.NewRecorder()
+		c.setBrowserScripts(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/browser-scripts", strings.NewReader(body)))
+		var got SettingsResponse
+		_ = json.Unmarshal(w.Body.Bytes(), &got)
+		return w.Code, got
+	}
+	if code, _ := patch(`{}`); code != http.StatusBadRequest || !svc.scripts {
+		t.Fatalf("missing enabled: status=%d stored=%v", code, svc.scripts)
+	}
+	if code, got := patch(`{"enabled":false}`); code != http.StatusOK || svc.scripts || got.BrowserScripts == nil || *got.BrowserScripts {
+		t.Fatalf("switch off: status=%d stored=%v response=%v", code, svc.scripts, got.BrowserScripts)
+	}
+	available = false
+	if _, got := patch(`{"enabled":true}`); got.BrowserScripts != nil {
+		t.Fatal("the switch must be absent without a script engine")
+	}
+}

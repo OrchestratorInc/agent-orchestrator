@@ -1,0 +1,46 @@
+diff --git a/node_modules/react-native-webview/src/WebView.android.tsx b/node_modules/react-native-webview/src/WebView.android.tsx
+index 15e9dee..23b1c39 100644
+--- a/node_modules/react-native-webview/src/WebView.android.tsx
++++ b/node_modules/react-native-webview/src/WebView.android.tsx
+@@ -95,6 +95,9 @@ const WebViewComponent = forwardRef<unknown, AndroidWebViewProps>(
+       nativeConfig,
+       onShouldStartLoadWithRequest: onShouldStartLoadWithRequestProp,
+       injectedJavaScriptObject,
++      // Orchestrator hides scroll bars unless a screen asks for one.
++      showsHorizontalScrollIndicator = false,
++      showsVerticalScrollIndicator = false,
+       ...otherProps
+     },
+     ref,
+@@ -258,6 +261,8 @@ const WebViewComponent = forwardRef<unknown, AndroidWebViewProps>(
+       <NativeWebView
+         key="webViewKey"
+         {...otherProps}
++        showsHorizontalScrollIndicator={showsHorizontalScrollIndicator}
++        showsVerticalScrollIndicator={showsVerticalScrollIndicator}
+         messagingEnabled={typeof onMessageProp === 'function'}
+         messagingModuleName={messagingModuleName}
+         hasOnScroll={!!otherProps.onScroll}
+diff --git a/node_modules/react-native-webview/src/WebView.ios.tsx b/node_modules/react-native-webview/src/WebView.ios.tsx
+index 970acb0..43000ff 100644
+--- a/node_modules/react-native-webview/src/WebView.ios.tsx
++++ b/node_modules/react-native-webview/src/WebView.ios.tsx
+@@ -78,6 +78,9 @@ const WebViewComponent = forwardRef<unknown, IOSWebViewProps>(
+       decelerationRate: decelerationRateProp,
+       onShouldStartLoadWithRequest: onShouldStartLoadWithRequestProp,
+       removeIosKeyboardObserver,
++      // Orchestrator hides scroll bars unless a screen asks for one.
++      showsHorizontalScrollIndicator = false,
++      showsVerticalScrollIndicator = false,
+       ...otherProps
+     },
+     ref,
+@@ -199,6 +202,8 @@ const WebViewComponent = forwardRef<unknown, IOSWebViewProps>(
+       <NativeWebView
+         key="webViewKey"
+         {...otherProps}
++        showsHorizontalScrollIndicator={showsHorizontalScrollIndicator}
++        showsVerticalScrollIndicator={showsVerticalScrollIndicator}
+         fraudulentWebsiteWarningEnabled={fraudulentWebsiteWarningEnabled}
+         javaScriptEnabled={javaScriptEnabled}
+         cacheEnabled={cacheEnabled}

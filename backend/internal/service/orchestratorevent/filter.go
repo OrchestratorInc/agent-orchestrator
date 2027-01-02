@@ -34,10 +34,12 @@ type FilterStore interface {
 	CloseOrchestratorFollowUp(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	CloseOrchestratorFollowUpAttempt(ctx context.Context, id string, status domain.FollowUpStatus, at time.Time) (bool, error)
 	RearmOrchestratorFollowUp(ctx context.Context, id string, dueAt time.Time) (bool, error)
+	RearmPRWatch(ctx context.Context, id string) (bool, error)
 	SetOrchestratorFollowUpFiredTurn(ctx context.Context, id, turnID string) error
 	RecentDeliveredReport(ctx context.Context, id domain.SessionID, state domain.ReportState, since time.Time) (domain.ReportRecord, bool, error)
 	HoldRepeatReport(ctx context.Context, report domain.ReportRecord, repeats int64, replaced []string, reason string, availableAt, at time.Time) (bool, error)
 	ListReportsBySession(ctx context.Context, id domain.SessionID) ([]domain.ReportRecord, error)
+	ChatWork(ctx context.Context, id domain.SessionID) (domain.ChatWork, error)
 }
 
 // StuckCooldown is how long a worker's further stuck reports ride along after one reached the orchestrator.
@@ -138,7 +140,8 @@ func (f *Filter) plainName(ctx context.Context, id domain.SessionID) string {
 	return string(id)
 }
 
-// DueEvents renders the project's follow-ups due by at; each closes once its message is sent.
+// DueEvents renders the project's follow-ups due by at. Each closes once its message is sent, except a PR watch, which
+// waits for what happens next.
 func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at time.Time) ([]reportsvc.DueEvent, error) {
 	timers, err := f.store.ListDueOrchestratorTimers(ctx, at)
 	if err != nil {
@@ -181,10 +184,16 @@ func (f *Filter) DueEvents(ctx context.Context, projectID domain.ProjectID, at t
 			status = domain.FollowUpTimedOut
 			why = "Watch " + fu.ID + " on " + f.plainName(ctx, fu.TargetSessionID) + " timed out."
 		}
-		id := fu.ID
-		out = append(out, reportsvc.DueEvent{Key: "follow_up:" + id, Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
+		id, stays := fu.ID, fu.ForPR() && !fu.EndsPRWatch()
+		out = append(out, reportsvc.DueEvent{Key: fu.FiringKey(), Text: text, Why: why, Commit: func(ctx context.Context, turnID string) error {
 			firedErr := f.store.SetOrchestratorFollowUpFiredTurn(ctx, id, turnID)
-			if _, err := f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC()); err != nil {
+			var err error
+			if stays {
+				_, err = f.store.RearmPRWatch(ctx, id)
+			} else {
+				_, err = f.store.CloseOrchestratorFollowUp(ctx, id, status, f.now().UTC())
+			}
+			if err != nil {
 				return err
 			}
 			return firedErr
@@ -278,7 +287,7 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	now := f.now().UTC()
 	routineResult := false
 	if self.TargetSessionID == "" {
-		if saved, err := f.saveUserStarted(ctx, self, earlier, now); err != nil || saved {
+		if saved, err := f.saveUsersOwn(ctx, self, earlier, now); err != nil || saved {
 			return err
 		}
 		config, err := f.projectConfig(ctx, self.ProjectID)
@@ -326,18 +335,28 @@ func (f *Filter) report(ctx context.Context, event domain.OrchestratorEvent) err
 	return nil
 }
 
-// saveUserStarted lets a report of a worker the user started themselves ride along on the
-// orchestrator's next turn without waking it, unless a follow-up waits for it.
-func (f *Filter) saveUserStarted(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, now time.Time) (bool, error) {
+// saveUsersOwn lets a report of a worker the user started themselves, or a blocked one about what they asked a worker, ride
+// along on the orchestrator's next turn without waking it, unless a follow-up waits for it.
+func (f *Filter) saveUsersOwn(ctx context.Context, self domain.ReportRecord, earlier []domain.ReportRecord, now time.Time) (bool, error) {
 	session, ok, err := f.store.GetSession(ctx, self.SessionID)
-	if err != nil || !ok || !session.StartedByUser {
+	if err != nil || !ok {
 		return false, err
+	}
+	reason := domain.ReportReasonUserStarted
+	if !session.StartedByUser {
+		if self.State != domain.ReportBlocked || !asksInChat(session) {
+			return false, nil
+		}
+		if work, err := f.store.ChatWork(ctx, session.ID); err != nil || work.ForOrchestrator(self.CreatedAt) {
+			return false, err
+		}
+		reason = domain.ReportReasonUserAsked
 	}
 	if awaited, err := f.matchesWatch(ctx, self); err != nil || awaited {
 		return false, err
 	}
 	// Never due on its own: only a turn that happens anyway (a wake or the user's message) takes it along.
-	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, domain.ReportReasonUserStarted, domain.ReportHeldUntil); err != nil {
+	if _, err := f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterRideAlong, reason, domain.ReportHeldUntil); err != nil {
 		return false, err
 	}
 	return true, f.retireSuperseded(ctx, self, earlier, now)
@@ -528,6 +547,9 @@ func (f *Filter) applyDefault(ctx context.Context, self domain.ReportRecord, ear
 		at, err := f.gatherFrom(ctx, self.ProjectID, self.CreatedAt)
 		if err != nil {
 			return err
+		}
+		if isQuestionReport(self.ID) {
+			at = self.CreatedAt
 		}
 		_, err = f.store.SetReportFilterDecision(ctx, self.ID, domain.ReportFilterWake, domain.ReportReasonGather, at)
 		return err

@@ -324,6 +324,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				},
 				browser: {
 					reconnectRuntime: async () => undefined,
+					giveBack: async () => undefined,
+					setAgentTurns: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 					nativeCompositionEnabled: true,
 					ensure: async (sessionId: string) => navState(`preview:${sessionId}`),
@@ -485,6 +487,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 				appState: {
 					firstRunLaunch: () => false,
 					sideBySide: () => false,
+					localOnly: () => false,
 					getMigration: async () => ({ status: "completed" }),
 					setMigration: async () => undefined,
 					getExperimentCohort: async () => null,
@@ -549,6 +552,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					syncAccountHosts: async () => undefined,
 					rename: async () => false,
 					linkAccountHost: async () => undefined,
+					takePendingAddLink: async () => null,
+					onAddLink: () => () => undefined,
 					add: async () => "offline" as const,
 					update: async () => "offline" as const,
 					remove: async () => undefined,
@@ -589,6 +594,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					takePendingShareLink: async () => null,
 					onOpenSharedArtifact: () => () => undefined,
 					takePendingSharedArtifact: async () => null,
+					onSlackReturn: () => () => undefined,
+					takePendingSlackReturn: async () => null,
 					openSharedArtifactWindow: async () => undefined,
 					pushFolderToRepository: async () => ({ status: "error" as const, code: "invalid_request" as const, message: "not available in e2e" }),
 					previewFolderUpload: async () => ({ status: "error" as const, code: "invalid_request" as const, message: "not available in e2e" }),
@@ -622,6 +629,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					agentBrowserUrl: async () => "",
 					desktopEndpoint: async () => null,
 				},
+				slides: { exportPdf: async () => false },
 			} satisfies AoBridge;
 			(window as unknown as { __aoFakeUpdates: { setStatus: (status: UpdateStatus) => void } }).__aoFakeUpdates = {
 				setStatus: emitUpdateStatus,
@@ -1458,6 +1466,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 				},
 				browser: {
 					reconnectRuntime: async () => undefined,
+					giveBack: async () => undefined,
+					setAgentTurns: async () => undefined,
 					getRuntimeState: async () => ({ connected: false, connecting: false, rejected: false }),
 					nativeCompositionEnabled: true,
 					ensure: async (sessionId: string) => navState(`preview:${sessionId}`),
@@ -1614,7 +1624,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenOrchestrator: unsubscribe },
-				appState: { firstRunLaunch: () => false, sideBySide: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
+				appState: { firstRunLaunch: () => false, sideBySide: () => false, localOnly: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 					link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
@@ -1669,6 +1679,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					syncAccountHosts: async () => undefined,
 					rename: async () => false,
 					linkAccountHost: async () => undefined,
+					takePendingAddLink: async () => null,
+					onAddLink: () => () => undefined,
 					add: async () => "offline" as const,
 					update: async () => "offline" as const,
 					remove: async () => undefined,
@@ -1709,6 +1721,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					takePendingShareLink: async () => null,
 					onOpenSharedArtifact: () => () => undefined,
 					takePendingSharedArtifact: async () => null,
+					onSlackReturn: () => () => undefined,
+					takePendingSlackReturn: async () => null,
 					openSharedArtifactWindow: async () => undefined,
 					pushFolderToRepository: async () => ({ status: "error" as const, code: "invalid_request" as const, message: "not available in e2e" }),
 					previewFolderUpload: async () => ({ status: "error" as const, code: "invalid_request" as const, message: "not available in e2e" }),
@@ -1742,6 +1756,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					agentBrowserUrl: async () => "",
 					desktopEndpoint: async () => null,
 				},
+				slides: { exportPdf: async () => false },
 			} satisfies AoBridge;
 			(window as unknown as { ao: unknown }).ao = ao;
 		},

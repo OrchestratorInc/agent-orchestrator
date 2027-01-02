@@ -1,5 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
+import { canStartSessions } from "../../../../../../packages/shared/session/session-unavailable-agents";
 import type { components } from "../../../../api/schema";
 import type { AgentAuthPlan } from "../../../hooks/useAgentAuth";
 import type { AgentReadinessSnapshot } from "../../../hooks/useAgentReadinessQuery";
@@ -14,7 +15,7 @@ import {
 	type AgentUpdateAdvisory,
 	type InstallJob,
 } from "../../../hooks/useHarnessUpdates";
-import type { AgentId } from "../../../lib/agent-options";
+import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { isBuiltInAgent, isUnusedBuiltInAgent } from "../../../lib/agent-select-options";
 import type { AuthTerminalWorkflow } from "./HarnessAuthTerminalPanel";
 import type { HarnessTone } from "./harness-ui";
@@ -59,6 +60,8 @@ export type HarnessDescribeInput = {
 /** Everything the list row and the harness page show for one harness. */
 export function describeHarness(input: HarnessDescribeInput) {
 	const { agentId, t, plan, job, readinessAgent, authPlan, authState, attempt, actionError, pending } = input;
+	const cannotStart = canStartSessions(agentId) ? undefined
+		: { label: t("agentSwitch.cannotStart"), description: t("settings.harness.cannotStartHint", { agent: agentLabel(agentId) }) };
 	const isInstalled = input.installed;
 	const isBuiltIn = isInstalled && isBuiltInAgent(readinessAgent);
 	const isUnusedBuiltIn = isInstalled && isUnusedBuiltInAgent(readinessAgent);
@@ -111,6 +114,9 @@ export function describeHarness(input: HarnessDescribeInput) {
 		account.organization,
 		account.provider,
 	].filter(Boolean).join(" · ") || undefined : undefined;
+	// Shown even when empty, so a balance Perplexity did not report is not mistaken for none used.
+	const perplexityUsage = agentId === "perplexity" && authStatus === "authorized"
+		? { details: account?.usageDetails, text: account?.usage, plan: account?.plan, checkedAt: readinessAgent?.authentication.checkedAt } : undefined;
 	const rowAuthWorkflow = input.authWorkflow;
 	const authBusy = Boolean((rowAuthWorkflow && rowAuthWorkflow.phase !== "finished") || authState?.pending);
 	const needsLogin = needsHarnessLogin(authPlan, authStatus);
@@ -158,9 +164,9 @@ export function describeHarness(input: HarnessDescribeInput) {
 		: stage === "installing" ? (percent === undefined ? t("settings.harness.installing") : t("settings.harness.progress.installingPercent", { percent }))
 		: currentOperation === "update" ? t("settings.harness.updating")
 		: currentOperation === "install" ? t("settings.harness.installing") : t("settings.harness.working");
-	const rowError = actionError ?? authState?.error ?? (jobFailed ? npmInstallFailureSummary(job, t) ?? job?.error ?? t("settings.harness.installFailed") : undefined);
+	const rowError = actionError ?? authState?.error ?? (jobFailed ? installFailureSummary(job, t) ?? job?.error ?? t("settings.harness.installFailed") : undefined);
 	const listTone: HarnessTone = !isInstalled || isUnusedBuiltIn ? (rowError ? "error" : "off")
-		: rowError || needsLogin || perplexityNotConnected ? "error" : "ok";
+		: rowError || (needsLogin && !cannotStart) || perplexityNotConnected ? "error" : "ok";
 	const authProgress = rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin")
 		: rowAuthWorkflow?.phase === "closing" ? t("settings.harness.authClosing")
 		: rowAuthWorkflow && rowAuthWorkflow.phase !== "running" ? rowAuthWorkflow.reason ?? t("settings.harness.loginUnknown")
@@ -169,7 +175,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const installNote = isInstalled || installationPending ? undefined
 		: job?.status === "interrupted" ? t("settings.harness.interrupted")
 		: installMethod && availableMethodsLabel ? t("settings.harness.availableWith", { method: availableMethodsLabel }) : plan?.reason ?? t("settings.harness.manualRequired");
-	const statusLabel = isInstalled ? rowError ?? (authBusy ? authProgress : authSummary)
+	const statusLabel = isInstalled ? rowError ?? (authBusy ? authProgress : cannotStart?.label ?? authSummary)
 		: installationPending ? t("settings.harness.installationUnknown")
 		: job?.status === "interrupted" ? t("settings.harness.interrupted")
 		: rowError ?? installNote;
@@ -177,9 +183,10 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const versionUnverified = Boolean(advisoryQuery?.isError || job?.status === "verifying" || (currentOperation === "update" && (busy || failed)));
 	const canRelogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && (authStatus === "authorized" || authStatus === "configured"));
 	return {
+		cannotStart,
 		agentId, plan, job, isInstalled, isBuiltIn, isUnusedBuiltIn, availableMethods, installMethod, methodId, maintenanceMethod, canUpdate, manualOnly, updateReason,
 		advisoryQuery, advisory, updateUnknown, updateAvailable, currentVersion, busy, failed, jobFailed, currentOperation, readinessAgent,
-		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, perplexityFolderMissing, canConnect, unverifiedProvider, accountDescription, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
+		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, perplexityFolderMissing, canConnect, unverifiedProvider, accountDescription, perplexityUsage, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
 		showUpdate, hasDiagnostics, installWarning, rowError, versionText, versionUnverified, updatedAt: input.updatedAt, progressLabel, installationPending, installNote, listTone, statusLabel,
 	};
 }
@@ -190,11 +197,11 @@ export function reportsAuthDiagnostic(agent: { authentication: { diagnostics?: {
 
 export type HarnessDetails = ReturnType<typeof describeHarness>;
 
-function npmInstallFailureSummary(job: InstallJob | undefined, t: TFunction): string | undefined {
+function installFailureSummary(job: InstallJob | undefined, t: TFunction): string | undefined {
+	if (job?.failureCause === "disk_full") return t("settings.harness.installFailure.diskFull");
 	if (job?.method !== "npm") return undefined;
 	switch (job.failureCause) {
 		case "network": return t("settings.harness.installFailure.network");
-		case "disk_full": return t("settings.harness.installFailure.diskFull");
 		case "permission_denied": return t("settings.harness.installFailure.permissionDenied");
 		default: return undefined;
 	}

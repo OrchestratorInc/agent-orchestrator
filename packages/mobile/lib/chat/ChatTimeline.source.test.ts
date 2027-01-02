@@ -79,7 +79,9 @@ describe("streaming response layout", () => {
 	// newer than the conversation's (liveReplies) reaches the reply alone.
 	it("paces a live reply and treats it as streaming until it has caught up", () => {
 		const reply = source.slice(source.indexOf("function AssistantReply"), source.indexOf("const TimelineItem"));
-		expect(reply).toContain("const written = useLiveReplyText(message);");
+		expect(reply).toContain("const live = useLiveReplyText(message);");
+		// Newer live text is as the agent wrote it, so an orchestrator's tag or leading ellipsis comes off here; a settled row's text is left to its era.
+		expect(reply).toContain("const written = useOrchestratorChat().v2 && live !== message.text ? withoutWakeTag(live) : live;");
 		expect(reply).toContain("const text = usePacedReply(message.id, written, message.streaming);");
 		expect(reply).toContain("const revealing = text.length < written.length;");
 		expect(reply).toContain("streaming={message.streaming || revealing}");
@@ -108,7 +110,7 @@ describe("a sent message", () => {
 		expect(source).toContain("return room ? { minHeight: roomOffset + room } : undefined;");
 		// Three quarters of the way up, not all the way.
 		expect(source).toContain("share: SENT_ROOM_SHARE");
-		expect(source.match(/<View style=\{roomStyle\}>/g)).toHaveLength(5);
+		expect(source.match(/<View style=\{roomStyle\}(?: onLayout=\{onFoldLayout\})?>/g)).toHaveLength(5);
 		expect(source.match(/\{roomEnd\(roomStyle\)\}/g)).toHaveLength(5);
 	});
 
@@ -347,7 +349,7 @@ describe("jump to latest", () => {
 	// followed. It must not count against coming to rest at the end, and a
 	// follow that resumes catches up on it.
 	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; advancedPhase.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		// Only momentum after the person's drag is theirs: Android's for the list's
 		// own send scroll stopped the follow and offered the jump unasked.
@@ -525,7 +527,7 @@ describe("card shape", () => {
 	// r8 with 1px, r12 with a hairline and r16 had grown up side by side.
 	it("gives every card one radius and one edge width", () => {
 		expect(styles).toContain('const card = { borderRadius: radius.md, borderCurve: "continuous", borderWidth: rowDividerWidth } as const;');
-		for (const name of ["systemSignal", "planCard", "requestCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
+		for (const name of ["systemSignal", "planCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
 		expect(styles).not.toMatch(/borderRadius: \d/);
 		// The origin message's 2pt bar is a quote mark, not an edge.
 		expect(styles).not.toMatch(/[bB]order(?!LeftWidth: 2)\w*Width: \d/);
@@ -666,7 +668,7 @@ describe("following the newest message", () => {
 	});
 
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { endSeek(); olderAskedAt.current = undefined; advancedPhase.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
 		expect(source).toContain("const atEnd = resting && !followsTail.current && committedEnd() - scrollOffset.current < RESUME_SLOP;");

@@ -328,6 +328,9 @@ func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args 
 	if err != nil {
 		return err
 	}
+	if err := c.refuseSlidesOrSheet(ctx, scope, file); err != nil {
+		return err
+	}
 	if scope.hosted {
 		var result shareResult
 		if err := c.postJSON(ctx, scope.hostedShares(), map[string]string{"path": file}, &result); err != nil {
@@ -361,6 +364,24 @@ func (c *commandContext) artifactShare(ctx context.Context, out io.Writer, args 
 		return writeJSON(out, result)
 	}
 	return writeShareSummary(out, result)
+}
+
+// refuseSlidesOrSheet refuses a slide deck or sheet while the More Artifacts
+// preview is on. A hosted session cannot read the person's setting, so it publishes as before.
+func (c *commandContext) refuseSlidesOrSheet(ctx context.Context, scope shareScope, file string) error {
+	if scope.hosted || !sharepage.IsSlidesOrSheet(file) {
+		return nil
+	}
+	var settings struct {
+		MoreArtifacts bool `json:"moreArtifacts"`
+	}
+	if err := c.recordsJSON(ctx, scope, http.MethodGet, "settings", nil, &settings); err != nil {
+		return err
+	}
+	if !settings.MoreArtifacts {
+		return nil
+	}
+	return exitError{code: exitRefused, err: errors.New(sharepage.SlidesOrSheetMessage)}
 }
 
 func (c *commandContext) privateShare(ctx context.Context, file, shareID string) (string, error) {

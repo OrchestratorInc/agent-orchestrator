@@ -29,6 +29,7 @@ export interface ComposerMention {
 	/** A bot on another of the user's machines: that machine's id and name. */
 	hostId?: string;
 	host?: string;
+	cloudOrgId?: string;
 	/** For a bot: which of the text's `@Name`s its chip is, counting from 0. */
 	at?: number;
 }
@@ -203,7 +204,7 @@ export function isPathQuery(query: string): boolean {
 }
 
 function nameMatch(name: string, query: string): number | null {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trimStart().toLowerCase();
 	const haystack = name.toLowerCase();
 	if (needle === "") return 0;
 	if (haystack.startsWith(needle)) return 1;

@@ -3,10 +3,13 @@ import {
 	sessionDeliverables,
 	STANDALONE_WORKSPACE_ID,
 	type ArtifactKind,
+	type SessionArtifact,
 	type WorkspaceSummary,
 	type WorkspaceSession,
 } from "../types/workspace";
 import { deliverableArtifacts, type ArtifactBundle } from "../../../../packages/shared/artifacts/deliverables";
+import { artifactFileType as fileType, artifactTitle as fileTitle, isSheetPath, type ArtifactFileType } from "../../../../packages/shared/artifacts/artifact-names";
+export { isSlidesOrSheet } from "../../../../packages/shared/artifacts/artifact-names";
 import type { KeptArtifactSet } from "../hooks/useKeptArtifacts";
 import type { TFunction } from "i18next";
 import type { CloudShareAccess, HostShareLink } from "../../shared/cloud-share";
@@ -15,9 +18,22 @@ import type { CloudCpSharedArtifact } from "./cloud-cp/types";
 import { fileMediaKind } from "./file-media";
 import { isSvgPath } from "./image-files";
 import { sessionUiKey } from "./hosts";
+import { moreArtifactsOn } from "./more-artifacts";
+import { queryClient } from "./query-client";
 import { isArchivedSession } from "./standalone-archive";
 
-/** The largest artifact read as text, so also the largest one that can be edited. */
+const namedAsSheet = (path: string) => isSheetPath(path) && moreArtifactsOn(queryClient);
+
+/** An artifact's file name as a person would say it. A spreadsheet page is named as one only in the More Artifacts preview. */
+export function artifactTitle(name: string): string {
+	return fileTitle(namedAsSheet(name) ? name.replace(/\.sheet(?=\.html?$)/i, "") : name);
+}
+
+export function artifactFileType(artifact: { kind: ArtifactKind; path: string }): ArtifactFileType {
+	return namedAsSheet(artifact.path) ? "spreadsheet" : fileType(artifact);
+}
+
+/** The largest text artifact that can be edited in the viewer. */
 export const MAX_ARTIFACT_TEXT_BYTES = 256 * 1024;
 /** The largest page whose text can be edited in place. */
 export const MAX_ARTIFACT_SOURCE_BYTES = 8 * 1024 * 1024;
@@ -35,6 +51,8 @@ export type ArtifactRow = {
 	inlineUrl?: string;
 	rawUrl?: string;
 	updatedAt: string;
+	/** The file's bytes, where its list gives them. */
+	size?: number;
 	sessionId: string;
 	sessionTitle: string;
 	cloud?: WorkspaceSession["cloud"];
@@ -75,6 +93,11 @@ export type ArtifactRow = {
 	 */
 	shared?: { linkId: string; viewerUrl?: string; access: CloudShareAccess; contentType?: string };
 };
+
+/** A session's artifact as a row, for drawing its preview. `hostId` names the machine when the session itself does not. */
+export function sessionArtifactRow(session: WorkspaceSession, artifact: SessionArtifact, hostId?: string): ArtifactRow {
+	return { ...artifact, sessionId: session.id, sessionTitle: session.title, cloud: session.cloud, hostId: session.hostId ?? hostId };
+}
 
 /** The group ID of the links shared with this person. */
 export const SHARED_WITH_ME_GROUP_ID = "shared-with-me";
@@ -268,6 +291,7 @@ export function groupArtifactsByProject(workspaces: readonly WorkspaceSummary[],
 					inlineUrl: artifact.inlineUrl,
 					rawUrl: artifact.rawUrl,
 					updatedAt: artifact.updatedAt,
+					size: artifact.size,
 					sessionId: session.id,
 					sessionTitle: orchestratorTitle && isOrchestratorSession(session) ? orchestratorTitle : session.title,
 					cloud: session.cloud,
@@ -340,6 +364,7 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 		inlineUrl: artifact.inlineUrl,
 		rawUrl: artifact.rawUrl,
 		updatedAt: artifact.updatedAt,
+		size: artifact.size,
 		sessionId: set.sessionId,
 		sessionTitle: set.title,
 		...(projectId ? { projectId } : {}),
@@ -355,13 +380,14 @@ function keptArtifactRows(set: KeptArtifactSet, projectId: string | undefined): 
 /**
  * What a card says after its name: the machine it is on, whose it is, and why
  * it is view only. An archived session's files stay listed, and so do those
- * of a deleted session or removed project that were kept.
+ * of a deleted session or removed project that were kept. Without a place or
+ * owner, that part is left out.
  */
-export function artifactContext(t: TFunction, row: Pick<ArtifactRow, "archived" | "kept">, placeName: string, owner: ArtifactOwner): string {
+export function artifactContext(t: TFunction, row: Pick<ArtifactRow, "archived" | "kept">, placeName: string, owner?: ArtifactOwner): string {
 	const reason = row.kept === "session-deleted"
 		? t("artifacts.deletedSession")
 		: row.kept === "project-removed" ? t("artifacts.removedProject") : row.archived ? t("artifacts.archivedSession") : "";
-	return [placeName, t(`artifacts.owner.${owner}`), reason].filter(Boolean).join(" · ");
+	return [placeName, owner ? t(`artifacts.owner.${owner}`) : "", reason].filter(Boolean).join(" · ");
 }
 
 /** Total artifacts across groups, for the sidebar badge. */

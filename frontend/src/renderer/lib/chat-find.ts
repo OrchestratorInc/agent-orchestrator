@@ -1,8 +1,9 @@
-import { unified } from "unified";
+import { unified, type PluggableList } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import type { Root, RootContent } from "mdast";
 import foldExceptions from "./chat-find-fold.json";
+import { remarkMath } from "./remark-math";
 import { isBareBreakTag, isFlowParent } from "./remark-html-breaks";
 
 export type FindOccurrence = { messageId: string; revision: number; sequence: number; block: number; start: number; end: number };
@@ -10,21 +11,27 @@ export type FindOccurrence = { messageId: string; revision: number; sequence: nu
 const exceptions: Record<string, string> = foldExceptions;
 const findWhitespace = /[\p{White_Space}\uFEFF]/u;
 export const isEmptyFindQuery = (query: string): boolean => /^[\p{White_Space}\uFEFF]*$/u.test(query);
-const inlineKinds = new Set(["text", "inlineCode", "html", "emphasis", "strong", "delete", "link", "linkReference", "break"]);
+const inlineKinds = new Set(["text", "inlineCode", "html", "emphasis", "strong", "delete", "link", "linkReference", "break", "inlineMath"]);
 
 /** The daemon uses Goldmark; shared fixtures lock the displayed-text boundary. */
-export function findBlocks(source: string, isMarkdown: boolean): string[] {
+export function findBlocks(source: string, isMarkdown: boolean, math = false, { plugins = [], joinCells = false }: { plugins?: PluggableList; joinCells?: boolean } = {}): string[] {
 	if (!isMarkdown) return [source];
 	const markdown = unified().use(remarkParse).use(remarkGfm);
+	if (math) markdown.use(remarkMath);
+	markdown.use(plugins);
 	const blocks: string[] = [];
 	const inline = (node: RootContent): string => {
-		if (node.type === "image" || node.type === "imageReference") return "";
+		if (node.type === "image" || node.type === "imageReference" || node.type === "inlineMath") return "";
 		// An inline bare <br> renders as a line break (remark-html-breaks).
 		if (node.type === "break" || node.type === "html" && isBareBreakTag(node.value)) return "\n";
 		if ("value" in node) return node.value;
 		return "children" in node ? node.children.map((child) => inline(child as RootContent)).join("") : "";
 	};
 	const visit = (node: Root | RootContent) => {
+		if (joinCells && node.type === "tableRow") {
+			blocks.push(node.children.map((cell) => cell.children.map(inline).join("")).filter(Boolean).join(" · "));
+			return;
+		}
 		if (node.type === "code") {
 			if (!["mermaid", "math"].includes((node.lang ?? "").toLowerCase())) blocks.push(`${node.value}\n`);
 		} else if ("children" in node) {

@@ -4,6 +4,7 @@ import {
 	attentionZone,
 	attentionZoneOrder,
 	isOrchestratorSession,
+	isProjectBotWorkspace,
 	repositoryPath,
 	sessionIsActive,
 	workerSessions,
@@ -24,6 +25,7 @@ import {
 } from "./session-reviews";
 import { canonicalPRUrl, newerPRState, prRepositoryFromUrl, prRepositoryLabels, samePRUrl } from "./pr-display";
 import { matchPullRequest, parsePullRequestQuery, pullRequestMentionRank, type PullRequestIdentity } from "./pull-request-query";
+import { sessionUiKey } from "./hosts";
 import { foldSearchText, foldWithOffsets, NON_ASCII } from "./search-text";
 import { parseArtifactLink, parseSessionLink } from "./session-links";
 import { appI18n, type MessageKey } from "../i18n";
@@ -35,7 +37,7 @@ import { renderedSnippetText } from "./chat-annotation-navigation";
 import { getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
 import { importableProject } from "./session-import";
 import type { ReactNode } from "react";
-import type { ArtifactRow } from "./artifacts";
+import { artifactTitle, type ArtifactRow } from "./artifacts";
 import type { PickerArtifact } from "./artifact-picker";
 import type { MenuEntry } from "../components/menu-model";
 
@@ -62,8 +64,10 @@ export type NavigateTarget =
 	| { to: "/usage" }
 	| { to: "/automations" }
 	| { to: "/artifacts" }
+	| { to: "/pull-requests" }
 	| { to: "/projects/$projectId"; params: { projectId: string } }
-	| { to: "/projects/$projectId/settings"; params: { projectId: string } }
+	| { to: "/projects/$projectId/settings"; params: { projectId: string }; hostId?: string }
+	| { to: "/host/$hostId/project/$projectId"; params: { hostId: string; projectId: string } }
 	| { to: "/projects/$projectId/sessions/$sessionId"; params: { projectId: string; sessionId: string } }
 	| { to: "/sessions/$sessionId"; params: { sessionId: string } }
 	| { to: "/host/$hostId/project/$projectId/session/$sessionId"; params: { hostId: string; projectId: string; sessionId: string } }
@@ -84,12 +88,12 @@ export type WorkspaceFileSearchItem = {
 
 export type CommandAction =
 	| { kind: "navigate"; target: NavigateTarget }
-	| { kind: "open-new-task"; projectId: string }
+	| { kind: "open-new-task"; projectId: string; hostId?: string }
 	| { kind: "open-new-project" }
 	| { kind: "open-session-import"; projectId?: string }
-	| { kind: "open-orchestrator"; projectId: string }
+	| { kind: "open-orchestrator"; projectId: string; hostId?: string }
 	/** No project: every project's archived sessions. */
-	| { kind: "open-archive"; projectId?: string }
+	| { kind: "open-archive"; projectId?: string; hostId?: string }
 	| { kind: "open-session-actions"; sessionId: string }
 	| { kind: "open-file-search"; projectId: string; target?: WorkspaceFileSearchTarget }
 	| { kind: "open-workspace-file"; target: WorkspaceFileSearchTarget; path: string; line?: number }
@@ -140,7 +144,7 @@ export type CommandAction =
  * (Theme, Color theme, Language, ...) and renaming a session in the field.
  */
 export type PaletteMenuView =
-	| { mode: "project-actions"; projectId: string }
+	| { mode: "project-actions"; projectId: string; hostId?: string }
 	| { mode: "menu-submenu"; sessionId: string; entryId: string; title: string }
 	| { mode: "choices"; menu: string; title: string }
 	| { mode: "rename-session"; sessionId: string }
@@ -185,6 +189,8 @@ export type CommandItem = {
 	shortcut?: AppShortcutId;
 	/** A menu entry's own icon, drawn in place of the group's. */
 	icon?: ReactNode;
+	/** An Orchestrator V2 bot's look: the row leads with its mascot. */
+	botLook?: string;
 	/** A choice's current state: a check, or its value at the end of the row. */
 	checked?: boolean;
 	state?: string;
@@ -196,6 +202,9 @@ export type CommandItem = {
 
 export type CommandPaletteContext = {
 	workspaces: WorkspaceSummary[];
+	/** The other machines' projects; only their orchestrators are listed. */
+	remoteWorkspaces?: readonly WorkspaceSummary[];
+	hostLabels?: ReadonlyMap<string, string>;
 	currentProjectId?: string;
 	currentSessionId?: string;
 	currentHostId?: string;
@@ -560,35 +569,44 @@ export type ProjectActionContext = {
 	remove?: () => void;
 };
 
+/** The bot a project shows as; a Cloud project switched to V2 does in V1 too, as in the sidebar. */
+export function projectBotOf(workspace: WorkspaceSummary, orchestrators = false): WorkspaceSummary["identity"] | undefined {
+	return (orchestrators || workspace.cloudOrchestratorMode === "v2") && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+}
+
 /** A project's actions, as its sidebar ⋮ and right-click menu offer them. */
 export function buildProjectActions(workspace: WorkspaceSummary, ctx: ProjectActionContext, t: TFunction = appI18n.t): CommandItem[] {
 	const isStandalone = workspace.id === STANDALONE_WORKSPACE_ID;
 	const isAgent = Boolean(workspace.standaloneAgent);
 	const archivedCount = isStandalone ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
 	const items: CommandItem[] = [];
+	const host = workspace.hostId ? { hostId: workspace.hostId } : {};
 	const row = (id: string, title: string, action: CommandAction, extra: Partial<CommandItem> = {}) =>
 		items.push({ id: `project-action:${id}`, group: "current", title, action, ...extra });
 	if (!isAgent) {
-		row("new-task", t("shell.newTask"), { kind: "open-new-task", projectId: workspace.id }, { disabled: ctx.restarting, shortcut: "new-session" });
+		row("new-task", t("shell.newTask"), { kind: "open-new-task", projectId: workspace.id, ...host }, { disabled: ctx.restarting, shortcut: "new-session" });
 	}
 	if (!isStandalone && !isAgent && (!workspace.shared || ctx.hasOrchestrator)) {
-		row("orchestrator", ctx.hasOrchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower"), { kind: "open-orchestrator", projectId: workspace.id }, { disabled: ctx.restarting });
+		row("orchestrator", ctx.hasOrchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower"), { kind: "open-orchestrator", projectId: workspace.id, ...host }, { disabled: ctx.restarting });
 	}
 	if (!isStandalone && !isAgent) {
 		// It was "Open dashboard" until it took the app's own word. A search for the
 		// old name still finds it: the English word, and the old word and whole old
 		// label in the language on screen (never shown, only matched).
-		row("board", t("shell.openDashboard"), { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } }, { keywords: ["dashboard", t("shell.dashboard"), t("shell.openDashboardFormer")] });
+		const board: NavigateTarget = workspace.hostId
+			? { to: "/host/$hostId/project/$projectId", params: { hostId: workspace.hostId, projectId: workspace.id } }
+			: { to: "/projects/$projectId", params: { projectId: workspace.id } };
+		row("board", t("shell.openDashboard"), { kind: "navigate", target: board }, { keywords: ["dashboard", t("shell.dashboard"), t("shell.openDashboardFormer")] });
 	}
 	if (archivedCount > 0) {
-		row("archive", t("shell.archivedSessions"), { kind: "open-archive", projectId: workspace.id }, { state: String(archivedCount) });
+		row("archive", t("shell.archivedSessions"), { kind: "open-archive", projectId: workspace.id, ...host }, { state: String(archivedCount) });
 	}
 	if (workspace.path && !workspace.hostId) row("copy-path", t("editor.copyPath"), { kind: "run", run: ctx.copyPath });
 	if (ctx.canPin) {
 		row("pin", ctx.isPinned ? t("shell.unpinProject") : t("shell.pinProject"), { kind: "run", run: () => ctx.setPinned(!ctx.isPinned) });
 	}
 	if (!isStandalone && !isAgent) {
-		row("settings", t("shell.projectSettings"), { kind: "navigate", target: { to: "/projects/$projectId/settings", params: { projectId: workspace.id } } });
+		row("settings", t("shell.projectSettings"), { kind: "navigate", target: { to: "/projects/$projectId/settings", params: { projectId: workspace.id }, ...host } });
 		// Matches the sidebar: a Cloud project is deleted for good, and a project
 		// shared from another organization is its organization's to delete.
 		if (ctx.remove && !workspace.shared) {
@@ -739,17 +757,25 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		items.push(sessionCommand(workspace, session, "attention", t, archivedLabel));
 	}
 
+	const remoteBots = (ctx.remoteWorkspaces ?? []).filter((candidate) => projectBotOf(candidate, ctx.orchestrators));
 	// Cloud standalone agents belong to Sessions, not projects; their sessions are listed.
-	for (const workspace of workspaces.filter((candidate) => candidate.id !== STANDALONE_WORKSPACE_ID && !candidate.standaloneAgent)) {
+	for (const workspace of [...workspaces.filter((candidate) => candidate.id !== STANDALONE_WORKSPACE_ID && !candidate.standaloneAgent), ...remoteBots]) {
+		const bot = projectBotOf(workspace, ctx.orchestrators);
+		const host = workspace.hostId ? { hostId: workspace.hostId } : {};
+		const machine = workspace.hostId ? ctx.hostLabels?.get(workspace.hostId) ?? workspace.hostId : undefined;
 		items.push({
-			id: `project:${workspace.id}`,
+			id: `project:${sessionUiKey(workspace.id, workspace.hostId)}`,
 			group: "projects",
-			title: workspace.name,
+			title: bot?.name ?? workspace.name,
+			...(bot ? { botLook: bot.color } : {}),
 			...(workspace.kind === CLOUD_PROJECT_KIND ? { subtitle: t("shell.cloudProjectBadge") } : {}),
-			keywords: [workspace.path],
+			...(machine ? { machine } : {}),
+			keywords: [workspace.path, ...(bot ? [workspace.name] : []), ...(machine ? [machine] : [])],
 			names: [workspace.repo && repositoryPath(workspace.repo)?.toLowerCase()].filter((name): name is string => Boolean(name)),
-			action: { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } },
-			secondaryAction: { kind: "open-view", view: { mode: "project-actions", projectId: workspace.id } },
+			action: bot
+				? { kind: "open-orchestrator", projectId: workspace.id, ...host }
+				: { kind: "navigate", target: { to: "/projects/$projectId", params: { projectId: workspace.id } } },
+			secondaryAction: { kind: "open-view", view: { mode: "project-actions", projectId: workspace.id, ...host } },
 		});
 	}
 
@@ -803,6 +829,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		title: t("artifacts.title"),
 		keywords: ["deliverables", "outputs", "documents"],
 		action: { kind: "navigate", target: { to: "/artifacts" } },
+	});
+	items.push({
+		id: "global-pull-requests",
+		group: "global",
+		title: t("pullRequests.title"),
+		keywords: ["prs", "pr", "reviews", "merge"],
+		action: { kind: "navigate", target: { to: "/pull-requests" } },
 	});
 	const archivedTotal = workspaces.reduce((sum, workspace) => sum + workerSessions(workspace.sessions).filter(isArchivedSession).length, 0);
 	if (archivedTotal > 0) {
@@ -1575,12 +1608,14 @@ export function buildSessionSearchCommands(
 	query: string,
 	t: TFunction = appI18n.t,
 	workspaces: readonly WorkspaceSummary[] = [],
+	orchestrators = false,
 ): CommandItem[] {
 	return hits.map((hit, index): CommandItem => {
-		const sessionName = hit.sessionName || hit.sessionId;
 		const workspace = workspaces.find((workspace) => workspace.kind !== CLOUD_PROJECT_KIND && workspace.hostId === hit.hostId
 			&& (workspace.id === hit.projectId || (!hit.projectId && workspace.id === STANDALONE_WORKSPACE_ID)));
 		const session = workspace?.sessions.find((session) => session.id === hit.sessionId);
+		const bot = orchestrators && workspace && session && isOrchestratorSession(session) && isProjectBotWorkspace(workspace) ? workspace.identity : undefined;
+		const sessionName = bot?.name || hit.sessionName || hit.sessionId;
 		// A recency browse has no query, so it has no match kind to report: the
 		// row is the session itself, and claiming "session" as a match kind would
 		// suggest a name match that did not happen. A reviewer-chat match says so,
@@ -1597,6 +1632,7 @@ export function buildSessionSearchCommands(
 			id: `search:${hit.hostId ?? ""}:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
 			group: "search" as CommandGroupId,
 			title: sessionName,
+			...(bot ? { botLook: bot.color } : {}),
 			...sessionTimestampFields(session),
 			...(hit.sessionState === "terminated" ? { state: t("artifacts.archivedSession") } : {}),
 			// A session on another machine says which one: the same id can exist
@@ -1719,7 +1755,7 @@ export function buildArtifactCommands(matches: readonly PickerArtifact[], hostLa
 		return {
 			id: `artifact:${item.key}`,
 			group: "artifacts",
-			title: row.name,
+			title: artifactTitle(row.name),
 			...(place ? { subtitle: place } : {}),
 			...(machine ? { machine } : {}),
 			keywords: [row.path, item.groupName, row.sessionTitle].filter(Boolean),

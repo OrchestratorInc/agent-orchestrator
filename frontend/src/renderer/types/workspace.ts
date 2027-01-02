@@ -177,6 +177,8 @@ export type WorkspaceSession = {
 	 * sessions from before the daemon recorded it.
 	 */
 	roleAgent?: AgentProvider;
+	model?: string;
+	effort?: string;
 	/** Reviewer selected for this session; absent means use the project default. */
 	reviewerHarness?: ReviewerHarnessId;
 	/** Per-session reviewer override, including hidden fields preserved across saves. */
@@ -581,6 +583,20 @@ export function newestActiveOrchestrator(sessions: WorkspaceSession[]): Workspac
 	);
 }
 
+/** The terminal orchestrator that a Chat one took over from, kept so its conversation can still be opened. */
+export function earlierTerminalOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
+	if (!isOrchestratorSession(current) || current.mode !== "chat") return undefined;
+	return sessions
+		.filter((session) => isOrchestratorSession(session) && session.mode === "tui" && sessionNewer(current, session))
+		.reduce<WorkspaceSession | undefined>((newest, session) => (!newest || sessionNewer(session, newest) ? session : newest), undefined);
+}
+
+/** The Chat orchestrator that took over from this terminal one. */
+export function newerChatOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
+	if (!isOrchestratorSession(current) || current.mode !== "tui") return undefined;
+	return sessions.find((session) => earlierTerminalOrchestrator(sessions, session)?.id === current.id);
+}
+
 function sessionNewer(a: WorkspaceSession, b: WorkspaceSession): boolean {
 	const aCreated = timestamp(a.createdAt);
 	const bCreated = timestamp(b.createdAt);
@@ -741,6 +757,8 @@ export type WorkspaceSummary = {
 	cloudOrchestratorMode?: "v1" | "v2";
 	/** Who made a Cloud project (a control-plane user id); absent from control planes that do not say. */
 	cloudCreatedByUserId?: string;
+	/** A Cloud orchestrator only its owner lists, so it is the signed-in person's. */
+	cloudPrivateOrchestrator?: boolean;
 	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
 	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];
@@ -777,14 +795,23 @@ export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identit
 
 export function isWorkerTarget(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): boolean {
 	if (!session || isOrchestratorSession(session) || session.workspaceId === STANDALONE_WORKSPACE_ID) return false;
-	const sameSource = (project: WorkspaceSummary) =>
-		(project.kind === CLOUD_PROJECT_KIND) === Boolean(session.cloud) && project.hostId === session.hostId;
-	const project = projects.find((candidate) => candidate.id === session.workspaceId && sameSource(candidate));
+	const project = projects.find((candidate) => candidate.id === session.workspaceId && sameSource(session, candidate));
 	if (isScratchpadWorkspace(project)) return false;
 	if (project && isProjectBotWorkspace(project)) return true;
-	return Boolean(session.parentSessionId && projects.some((candidate) =>
-		sameSource(candidate) && isProjectBotWorkspace(candidate) &&
-		candidate.sessions.some((parent) => parent.id === session.parentSessionId && isOrchestratorSession(parent))));
+	return parentOrchestratorProject(session, projects) !== undefined;
+}
+
+function sameSource(session: WorkspaceSession, project: WorkspaceSummary): boolean {
+	return (project.kind === CLOUD_PROJECT_KIND) === Boolean(session.cloud) && project.hostId === session.hostId;
+}
+
+/** The project whose orchestrator started this session, which can be another than the session's own. */
+export function parentOrchestratorProject(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): WorkspaceSummary | undefined {
+	if (!session?.parentSessionId || isOrchestratorSession(session)) return undefined;
+	const candidates = projects.filter((project) => sameSource(session, project) && isProjectBotWorkspace(project));
+	const listed = candidates.find((project) => project.sessions.some((parent) => parent.id === session.parentSessionId && isOrchestratorSession(parent)));
+	// Cloud lists only its newest sessions, but keeps a parent in its worker's project.
+	return listed ?? (session.cloud ? candidates.find((project) => project.id === session.workspaceId) : undefined);
 }
 
 /**

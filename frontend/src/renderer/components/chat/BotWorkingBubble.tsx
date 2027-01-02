@@ -13,18 +13,21 @@ export { workingPhrase, type WorkingPhrase };
 /**
  * The live edge of a bot's turn in a bubbles chat: its face, moving while it
  * works, and beside it, outside any bubble, what it is doing, with the light
- * sweep the live row has in every chat. No timer, command or output. The row is
+ * sweep the live row has in every chat. No command or output, and a time only
+ * for a compaction, which has nothing else to show it is moving. The row is
  * one line, as tall as a line of reply, for the whole turn, and always has words:
  * with nothing more specific to say it is "Working on it". As the work changes, new
  * words replace the old ones in place, at once; after a send they wait, then fade in
  * (useBotWords). They are cut to the line and nothing grows or shrinks, so neither
  * the face nor the chat around it moves.
  */
-export function BotWorkingBubble({ face, phrase, label, resting, immediate = false, enters = false }: {
+export function BotWorkingBubble({ face, phrase, label, time, resting, immediate = false, enters = false }: {
 	face: ReactNode;
 	phrase?: WorkingPhrase;
 	/** Said as given in place of the phrase: setup, or a compaction. */
 	label?: string;
+	/** How long the label's work has run, shown after it. */
+	time?: string;
 	/** The bot only waits (on something, or on the reader): the face rests. */
 	resting?: boolean;
 	/** These words show at once, even right after a send. */
@@ -47,6 +50,11 @@ export function BotWorkingBubble({ face, phrase, label, resting, immediate = fal
 			    line of reply stand the same height. */}
 			<div className="bot-working-label chat-bubble flex min-w-0 select-none text-sm leading-body-md">
 				<BotWords key={settled ? "settled" : "first"} text={text} fades={settled} sweepAt={replaces ? sweepAt : undefined} />
+				{time && text === label ? (
+					<span aria-live="off" className="ml-2 shrink-0 self-center text-xs tabular-nums text-passive" data-testid="bot-working-time">
+						{time}
+					</span>
+				) : null}
 			</div>
 		</div>
 	);

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -373,6 +374,13 @@ func (s *Store) commitSessionControllerEpoch(
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.txQueries(tx)
+	previous, err := q.GetSession(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("read controller owner for %s: %w", id, err)
+	}
 	var rows int64
 	if restore {
 		rows, err = q.RestoreSessionControllerEpoch(ctx, gen.RestoreSessionControllerEpochParams{
@@ -400,6 +408,14 @@ func (s *Store) commitSessionControllerEpoch(
 	}
 	if rows == 0 {
 		return false, nil
+	}
+	if chatID := previous.ProviderConversationID; !restore && source == domain.SessionModeChat && nativeID != "" && chatID != "" && chatID != nativeID {
+		// Chat only resumes, and only avoids replaying, the id its branch holds.
+		if err := q.ReplaceConversationBranchProvider(ctx, gen.ReplaceConversationBranchProviderParams{
+			ProviderConversationID: nativeID, ExpectedProviderConversationID: chatID, SessionID: &id,
+		}); err != nil {
+			return false, errors.Errorf("rename Chat provider for %s: %w", id, err)
+		}
 	}
 	if source == domain.SessionModeChat && target == domain.SessionModeTUI && nativeID == "" {
 		// A fresh TUI will choose its own native identity. Release the unused
@@ -519,6 +535,15 @@ func (s *Store) EnqueueSessionInterfaceTransitionMessage(
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTxDB(ctx, "queue interface transition message", func(q *gen.Queries, db gen.DBTX) error {
+		pending, err := q.ListPendingSessionInterfaceTransitionMessages(ctx, transitionID)
+		if err != nil {
+			return err
+		}
+		if clientMessageID != "" && slices.ContainsFunc(pending, func(row gen.ListPendingSessionInterfaceTransitionMessagesRow) bool {
+			return row.ClientMessageID == clientMessageID
+		}) {
+			return nil
+		}
 		if err := q.EnqueueSessionInterfaceTransitionMessage(ctx, gen.EnqueueSessionInterfaceTransitionMessageParams{
 			SenderSessionID: opts.SenderSessionID, SenderName: opts.SenderName, AuthoredByUser: opts.AuthoredByUser,
 			SenderHostID: opts.SenderHost.HostID, SenderHostSessionID: opts.SenderHost.SessionID, SenderHostProjectID: opts.SenderHost.ProjectID,
