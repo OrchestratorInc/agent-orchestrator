@@ -31,7 +31,15 @@ func TestReclaimFreePagesContinuesWhileRowsAreDeleted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.PruneTelemetryEventsBefore(ctx, time.Now(), rows); err != nil {
+	if _, err := store.PruneTelemetryEventsBefore(ctx, time.Now(), batches/2*rows); err != nil {
+		t.Fatal(err)
+	}
+	size, err := store.PageCount(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	free, err := store.FreelistCount(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
@@ -39,14 +47,20 @@ func TestReclaimFreePagesContinuesWhileRowsAreDeleted(t *testing.T) {
 		defer close(done)
 		reclaimFreePages(ctx, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
-	for range batches - 1 {
+	for range batches / 2 {
 		if _, err := store.PruneTelemetryEventsBefore(ctx, time.Now(), rows); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(time.Millisecond)
 	}
 	<-done
-	if free, err := store.FreelistCount(ctx); err != nil || free >= sqlitestore.MaxVacuumPages {
-		t.Fatalf("free pages left = %d, error %v; want the pass to finish", free, err)
+	// Only count pages that were free before the pass began: on a stalled
+	// machine it may rightly finish before the last rows are deleted.
+	left, err := store.PageCount(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size-left <= free-sqlitestore.MaxVacuumPages {
+		t.Fatalf("pages given back = %d of %d; want the pass to finish", size-left, free)
 	}
 }
