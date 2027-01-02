@@ -252,7 +252,7 @@ func resolveBranchView(ctx context.Context, root, name string, project domain.Pr
 	}
 	view := resolvedWorkspaceView{WorkspaceViewInfo: WorkspaceViewInfo{Kind: WorkspaceViewBranch, Name: displayName, TipSHA: tip}, root: root}
 	defaultName, defaultRef, defaultSHA := viewDefaultBranch(ctx, root, project, projectOK)
-	isDefault := displayName == defaultName
+	isDefault := isDefaultBranchView(displayName, ref, defaultName, defaultRef)
 	if isDefault && strings.HasPrefix(ref, "refs/heads/") && strings.HasPrefix(defaultName, "refs/remotes/") {
 		if _, err := gitWorkspaceOutput(ctx, root, "show-ref", "--verify", "--quiet", defaultName); err == nil {
 			isDefault = false
@@ -276,6 +276,25 @@ func resolveBranchView(ctx context.Context, root, name string, project domain.Pr
 	view.logArgs = []string{"--first-parent", tip}
 	view.maxCommits = maxRecentCommits
 	return view, nil
+}
+
+func isDefaultBranchView(name, ref, defaultName, defaultRef string) bool {
+	if defaultName == "" {
+		return false
+	}
+	if name == defaultName {
+		return true
+	}
+	if defaultRef == "" {
+		return false
+	}
+	if ref == defaultRef || ref == "refs/remotes/"+defaultRef {
+		return true
+	}
+	if defaultRef == defaultName || defaultRef == "refs/heads/"+defaultName {
+		return ref == "refs/remotes/origin/"+strings.TrimPrefix(defaultName, "refs/heads/")
+	}
+	return false
 }
 
 // viewDefaultBranch names the default branch a branch view measures from,
