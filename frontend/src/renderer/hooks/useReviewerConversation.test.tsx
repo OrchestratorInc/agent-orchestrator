@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
-import { reviewerConversationQueryKey, useReviewerConversationCommands } from "./useReviewerConversation";
+import { reviewerConversationQueryKey, useReviewerConversation, useReviewerConversationCommands } from "./useReviewerConversation";
 
 const mocks = vi.hoisted(() => ({ patch: vi.fn(), post: vi.fn(), client: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: mocks.client }));
@@ -63,5 +63,25 @@ it("surfaces a failed reviewer restore and permits retry", async () => {
 	act(() => result.current.resumeAgent("worker-1"));
 	await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(2));
 	await waitFor(() => expect(result.current.resumeError).toBeUndefined());
+	client.clear();
+});
+
+it("loads the requested older page after a reviewer refresh finishes", async () => {
+	const page = { data: { oldestSequence: 20, latestSequence: 30, hasMoreBefore: true, turns: [] } };
+	let finish!: (value: typeof page) => void;
+	const get = vi.fn().mockResolvedValueOnce(page)
+		.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+		.mockResolvedValue({ data: { ...page.data, oldestSequence: 1, hasMoreBefore: false } });
+	mocks.client.mockReturnValue({ GET: get });
+	const client = new QueryClient();
+	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+	const { result } = renderHook(() => useReviewerConversation("review", "host"), { wrapper });
+	await waitFor(() => expect(result.current.hasOlder).toBe(true));
+	const refresh = client.invalidateQueries({ queryKey: reviewerConversationQueryKey("review", "host") });
+	act(() => result.current.loadOlder());
+	expect(get).toHaveBeenCalledTimes(2);
+	await act(async () => { finish(page); await refresh; });
+	await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
+	expect(get.mock.calls[2][1].params.query.beforeSequence).toBe(20);
 	client.clear();
 });
