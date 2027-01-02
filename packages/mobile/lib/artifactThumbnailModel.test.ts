@@ -188,6 +188,33 @@ describe("painted posters", () => {
 		}
 	});
 
+	it("defers a second turn's brief reveals without postponing a settled refresh", () => {
+		vi.useFakeTimers();
+		try {
+			const visible = start();
+			visible.current!.finish(image);
+			const reveal = () => start(key, { deferWarm: true });
+			for (let i = 0; i < 5; i++) {
+				const brief = reveal();
+				vi.advanceTimersByTime(100);
+				expect(brief.current).toBeUndefined();
+				brief.leave();
+			}
+			expect(vi.getTimerCount()).toBe(0);
+			const settled = reveal();
+			vi.advanceTimersByTime(100);
+			const sibling = reveal();
+			vi.advanceTimersByTime(80);
+			expect(readFrame(key, true)).toBe(image);
+			expect(sibling.current).toBeUndefined();
+			const fresh = { ...image, __expo_shared_object_id__: 2 };
+			settled.current!.finish(fresh);
+			expect(readFrame(key, true)).toBe(fresh);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("isolates grants even with the same host key, as well as sessions, paths, versions and appearance", () => {
 		start().current!.finish(image);
 		for (const other of [
