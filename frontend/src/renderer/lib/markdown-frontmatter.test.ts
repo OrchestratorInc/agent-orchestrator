@@ -1,4 +1,5 @@
 // @vitest-environment node
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { clampPreviewText, isMarkdownFilePath, isMarkdownPreviewPath, parseMarkdownFrontmatter, stripMarkdownFrontmatter, stripMarkdownPreviewAnchor } from "./markdown-frontmatter";
 
@@ -92,5 +93,45 @@ describe("parseMarkdownFrontmatter", () => {
 		expect(isMarkdownFilePath("docs/check?draft.md")).toBe(true);
 		expect(isMarkdownFilePath("docs/guide.md?draft")).toBe(false);
 		expect(isMarkdownFilePath("docs/notes.txt")).toBe(false);
+	});
+
+	it("preserves invariants across arbitrary markdown, frontmatter blocks, and long multiline previews", async () => {
+		const yamlVal = fc.stringMatching(/^[a-zA-Z0-9 _.-]{1,30}$/);
+		const bodyText = fc.array(fc.string({ maxLength: 80, size: "max" }), { minLength: 1, maxLength: 8 }).map((lines) => lines.join("\n"));
+		const mdText = fc.oneof(
+			fc.string({ minLength: 281, maxLength: 400, size: "max" }),
+			bodyText,
+			fc.tuple(fc.constantFrom("", "\uFEFF"), fc.constantFrom("\n", "\r\n"), yamlVal, yamlVal, bodyText).map(
+				([bom, eol, name, desc, body]) => `${bom}---${eol}name: ${name}${eol}description: ${desc}${eol}---${eol}${body}`,
+			),
+			fc.tuple(yamlVal, bodyText).map(([name, body]) => `---\nname: ${name}\n${body}`),
+			fc.tuple(fc.string({ maxLength: 60, size: "max" }), bodyText).map(([garbage, body]) => `---\n${garbage}\n---\n${body}`),
+		);
+		const statuses = new Set<string>();
+		let sawClamped = false;
+		await fc.assert(
+			fc.property(mdText, (raw) => {
+				const parsed = parseMarkdownFrontmatter(raw);
+				statuses.add(parsed.status);
+				expect(["ok", "absent", "malformed"]).toContain(parsed.status);
+				const stripped = stripMarkdownFrontmatter(raw);
+				expect(stripped.length).toBeLessThanOrEqual(raw.length);
+				if (parsed.status === "absent") {
+					expect(stripped).toBe(raw);
+				}
+				const clamped = clampPreviewText(raw);
+				expect(clamped.length).toBeLessThanOrEqual(280);
+				expect(clamped).not.toMatch(/[\r\n]/);
+				if (raw.replace(/\s+/g, " ").trim().length > 280) {
+					sawClamped = true;
+					expect(clamped.endsWith("...")).toBe(true);
+				}
+			}),
+			{ numRuns: 500 },
+		);
+		expect(statuses.has("ok")).toBe(true);
+		expect(statuses.has("absent")).toBe(true);
+		expect(statuses.has("malformed")).toBe(true);
+		expect(sawClamped).toBe(true);
 	});
 });

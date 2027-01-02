@@ -85,6 +85,7 @@ export function isLoopbackHost(hostname: string): boolean {
 	const host = hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
 	if (host === "localhost" || host.endsWith(".localhost") || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
 	if (host === "::1" || host === "0.0.0.0" || host === "::") return true;
+	if (/^::ffff:(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0)$/.test(host)) return true;
 	// IPv4-mapped IPv6, which the URL parser writes in hex (::ffff:7f00:1 is
 	// 127.0.0.1): loopback when the embedded address is 127/8 or 0.0.0.0.
 	const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);

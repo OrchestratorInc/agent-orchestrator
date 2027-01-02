@@ -23,7 +23,7 @@ export function sanitizeBrowserURL(raw: string): string {
 		const withoutFragment = raw.split("#", 1)[0] ?? "";
 		const withoutQuery = withoutFragment.split("?", 1)[0] ?? "";
 		return withoutQuery
-			.replace(/^([a-z][a-z\d+.-]*:\/\/)[^/@\s]+@/i, "$1")
+			.replace(/^([a-z][a-z\d+.-]*:\/\/)[^/\s]+@/i, "$1")
 			.slice(0, 2_000);
 	}
 }

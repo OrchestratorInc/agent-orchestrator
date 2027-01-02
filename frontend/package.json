@@ -78,6 +78,7 @@
 		"app-builder-lib": "^26.15.3",
 		"cross-zip": "^4.0.1",
 		"electron": "44.13.1",
+		"fast-check": "^5.0.1",
 		"jsdom": "^29.1.1",
 		"openapi-typescript": "^7.13.0",
 		"oxc-transform-react": "0.164.0",
