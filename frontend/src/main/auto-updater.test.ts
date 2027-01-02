@@ -205,6 +205,8 @@ describe("macOS differential update policy", () => {
   it("keeps production downloads full-only even after Developer Mode hydration", async () => {
     const production = await vi.importActual<{ default: { enabled: boolean } }>("../../scripts/mac-differential-rollout.json");
     expect(production.default.enabled).toBe(false);
+    const trust = await vi.importActual<{ default: object }>("../../scripts/mac-differential-v2-trust.json");
+    expect(trust.default).toEqual({});
     const { module, autoUpdater } = await importAutoUpdater(nightly, { rolloutReady: production.default.enabled });
     const stockLogger = autoUpdater.logger;
     await module.setMacDifferentialUpdates(stateDir, true);

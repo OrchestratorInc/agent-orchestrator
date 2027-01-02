@@ -35,7 +35,7 @@ The signed payload has:
 | `schemaVersion` | Exactly numeric `2`; missing, string or unknown versions deny |
 | `minimumClientVersion` | Canonical exact SemVer; running version must be greater than or equal, with SemVer prerelease ordering |
 | `protocol` | Exactly `ao-mac-differential-v2` |
-| `repository` | Exactly `Untrivial-ai/agent-orchestrator` |
+| `repository` | Exactly `OrchestratorInc/agent-orchestrator`, the owner published builds bake into `app-update.yml` |
 | `channel` | Exactly `nightly` in PR1 |
 | `enabled` | Exactly boolean `true`; false/malformed denies |
 | `issuedAt` | Canonical UTC ISO timestamp, no more than 72 hours old and never in the future |
@@ -148,8 +148,9 @@ The explicit resolver uses Electron's supported `net.fetch` API in production.
 Metadata is bounded to 256 KiB, compressed maps to 8 MiB, decoded maps to 32 MiB,
 and each merged range/copy operation to 1 MiB. Only one complete ZIP map with
 contiguous coverage is supported; unknown map structures deny. Requests are
-sequential, require exact HTTP status and Content-Range/length, and have a total
-attempt timeout. Multi-range HTTP responses are not used.
+sequential, require exact HTTP status and Content-Range/length. An attempt ends
+after 30 seconds without a written block, not after a fixed total time.
+Multi-range HTTP responses are not used.
 
 Reconstruction uses exclusively owned FileHandles, never network pipes or
 WriteStreams. Cached baseline bytes are SHA-512-verified on the same open handle
@@ -215,3 +216,20 @@ delta reconstruction with measured savings, and an isolated real Squirrel swap
 whose installed bundle identity matches the candidate. The local rollout gate
 and public keyring remain disabled until that evidence and the private conductor
 contract are both reviewed.
+
+## Gates before switching on
+
+Keep `scripts/mac-differential-rollout.json` false and the keyring empty until all of
+these pass and are reviewed:
+
+1. The release pipeline generates, signs, uploads, downloads again and verifies the v2
+   assets, as described in "Local generation and conductor contract".
+2. Only the public key and its validity window are added to
+   `scripts/mac-differential-v2-trust.json`. The private key never enters this repository.
+3. A signed, notarized old nightly updates to a new one through the differential path and
+   real Squirrel, then relaunches with a healthy daemon. The reconstructed ZIP and the
+   installed app both pass `verify-mac-artifact.sh`, on arm64 and x64.
+4. The packaged app falls back to one full download when the manifest is missing, denied
+   or expired and when a range fails.
+5. Removing the manifest, and publishing `enabled: false`, each return clients to full
+   downloads.
