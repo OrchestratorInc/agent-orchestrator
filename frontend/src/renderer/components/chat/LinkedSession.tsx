@@ -9,7 +9,7 @@ import { BotMascot } from "../bots/BotMascot";
 import { useProjectOrchestratorBot } from "../projectbots/ProjectBotsSidebar";
 
 /** What a session's chip shows: an orchestrator's mascot and name where it is a bot, else its agent's logo and title. */
-export type NamedSession = { title?: string; mark?: ReactNode };
+export type NamedSession = { title?: string; mark?: ReactNode; url?: string };
 
 type Render = (named: NamedSession) => ReactNode;
 
@@ -35,6 +35,7 @@ function SessionElsewhere({ target, children }: { target: SessionLinkTarget; chi
 function FoundSession({ found, children }: { found?: ListedSession; children: Render }) {
 	const named: NamedSession = {
 		title: found?.session.title?.trim(),
+		url: found?.session.url,
 		mark: found?.session.provider ? <AgentAvatar provider={found.session.provider} decorative className="size-icon-sm! shrink-0 self-center" /> : undefined,
 	};
 	// The mode is read only for an orchestrator, so other session chips add no settings reader.
@@ -45,7 +46,13 @@ function FoundSession({ found, children }: { found?: ListedSession; children: Re
 
 function OrchestratorLink({ workspace, fallback, children }: { workspace: WorkspaceSummary; fallback: NamedSession; children: Render }) {
 	const bot = useProjectOrchestratorBot(workspace);
-	return <>{children(bot ? { title: bot.name, mark: <BotMascot color={bot.color} size="xs" className="shrink-0 self-center" /> } : fallback)}</>;
+	return <>{children(bot ? { ...fallback, title: bot.name, mark: <BotMascot color={bot.color} size="xs" className="shrink-0 self-center" /> } : fallback)}</>;
+}
+
+/** Renders `children` with the web address of the session a link names, or nothing while no list has one. */
+export function LinkedSessionUrl({ href, sourceHostId, sourceKind, children }: { href: string; sourceHostId?: string; sourceKind?: "cloud"; children: (url: string) => ReactNode }) {
+	const { workspaces, ready } = useSessionLinkSource(sourceHostId, sourceKind);
+	return <LinkedSession href={href} workspaces={workspaces} ready={ready}>{({ url }) => url ? children(url) : null}</LinkedSession>;
 }
 
 /** The mark of a session named outside a chat's link context; `fallback` until its list is read. */

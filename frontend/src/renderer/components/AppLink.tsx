@@ -25,7 +25,7 @@ import { HoverCard, HoverCardTrigger } from "./ui/hover-card";
 export const AppBrowserLinkContext = createContext<((url: string) => void) | undefined>(undefined);
 
 /** Shared web-link behavior; native fragments and special schemes retain their handlers. */
-export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, inAppOnly, filePath, menuPath, onFileOpen, hoverPreview, onHoverIntent, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
+export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, inAppOnly, webAddress, filePath, menuPath, onFileOpen, hoverPreview, onHoverIntent, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
 	onBrowserOpen?: (url: string) => void;
 	inAppLink?: (url: string) => boolean;
 	/**
@@ -35,6 +35,8 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	 */
 	systemBrowser?: boolean;
 	inAppOnly?: boolean;
+	/** For a link that is not a web page itself: renders the menu's external browser item with the page's address, when it has one. */
+	webAddress?: (item: (url: string) => ReactNode) => ReactNode;
 	filePath?: string;
 	/** A displayed filesystem path whose click navigates elsewhere, such as an artifact link. */
 	menuPath?: string;
@@ -116,6 +118,12 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 			{anchor}
 		</HoverCardTrigger>
 	) : anchor;
+	const externalBrowserItem = (url: string) => (
+		<ContextMenuItem onSelect={() => void openLinkInSystemBrowser(url)}>
+			<ExternalLink aria-hidden="true" />
+			{t("link.openInExternalBrowser")}
+		</ContextMenuItem>
+	);
 	const pullRequest = readPullRequestLink(href);
 	const menu = pullRequest ? (
 		<PullRequestContextMenu copyUrl={href} hostId={owners?.hostId} onOpen={() => anchorRef.current?.click()} sessionId={owners?.sessionId} url={pullRequest.url}>
@@ -137,12 +145,7 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 						{t("link.openInAO")}
 					</ContextMenuItem>
 				)}
-				{webLink && !inAppOnly && (
-					<ContextMenuItem onSelect={() => void openLinkInSystemBrowser(href)}>
-						<ExternalLink aria-hidden="true" />
-						{t("link.openInExternalBrowser")}
-					</ContextMenuItem>
-				)}
+				{webLink ? !inAppOnly && externalBrowserItem(href) : webAddress?.(externalBrowserItem)}
 				{(showBrowserAction || (filePath && onFileOpen)) && <ContextMenuSeparator />}
 				{contextPath && pathMenuContext ? <ChatPathMenuItems path={contextPath} /> : (
 					<ContextMenuItem onSelect={() => void aoBridge.clipboard.writeText(href)}>
