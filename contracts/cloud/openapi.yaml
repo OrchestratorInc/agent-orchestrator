@@ -20871,6 +20871,9 @@ components:
           type: boolean
         autoInjectReview:
           type: boolean
+        autoInjectConflicts:
+          type: boolean
+          description: Whether the session's agent is asked to fix merge conflicts. Absent from older control planes, where autoInjectCI decides it.
         terminateOnPrMerge:
           type: boolean
         displayName:
@@ -23414,6 +23417,9 @@ components:
           type: boolean
         autoInjectReview:
           type: boolean
+        autoInjectConflicts:
+          type: boolean
+          description: Whether the session's agent is asked to fix merge conflicts. A request with autoInjectCI and without this sets both.
         terminateOnPrMerge:
           type: boolean
     CloudReviewerHarness:

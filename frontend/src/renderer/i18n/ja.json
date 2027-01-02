@@ -7574,6 +7574,7 @@
 	"move.warnTranscript": "会話はクラウドに移動しませんでした（{{reason}}）。Cloud のセッションは要約メモから始まり、会話全体はこのコンピューターに残ります。",
 	"move.warnSidecar": "サブエージェントの記録と保存されたツール出力は移動しませんでした（{{reason}}）。これらはこのコンピューターに残ります。",
 	"move.warnInterface": "Orchestrator Cloud はチャットで {{agent}} を実行できないため、セッションはそこでターミナルで続行します。",
+	"move.warnAutoFix": "セッションの「{{label}}」の設定はクラウドに引き継がれず、そこではすべてオンになっています。クラウドのセッションで変更してください。",
 	"move.sidecarTooLarge": "サブエージェントの記録と保存されたツール出力は Orchestrator Cloud のアップロード上限を超えているため、このコンピューターに残ります。",
 	"move.summaryExisting": "このセッションと会話全体が Cloud プロジェクト <project>{{project}}</project> に移動します。このコンピューターではアーカイブされます。",
 	"move.summaryNew": "このセッションと会話全体が新しい Cloud プロジェクト <project>{{project}}</project> に移動します。このコンピューターではアーカイブされます。",

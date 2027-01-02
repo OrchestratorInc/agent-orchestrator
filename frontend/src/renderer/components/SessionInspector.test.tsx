@@ -3154,6 +3154,27 @@ describe("SessionInspector PR section", () => {
     expect(screen.getByRole("switch", { name: "Automatically fix CI failures" })).toBeChecked();
   });
 
+  it("saves a Cloud session's CI switch without changing its merge conflict switch, and shows that switch only when Cloud returns it", async () => {
+    cloudCpMockState.enabled = true;
+    try {
+      const cloud = { orgId: "cloud-org-1" };
+      const first = renderWithQuery(<SessionInspector session={session([pr(7, "open")], { cloud, autoInjectConflicts: true })} />);
+      await openAutoFix();
+      await userEvent.click(screen.getByRole("switch", { name: "Automatically fix CI failures" }));
+      await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("cloud-org-1", "sess-1", { autoInjectCI: false, autoInjectConflicts: true }));
+      first.unmount();
+
+      cloudCpMock.updateSessionPreferences.mockClear();
+      renderWithQuery(<SessionInspector session={session([pr(7, "open")], { cloud })} />);
+      await openAutoFix();
+      expect(screen.queryByRole("switch", { name: "Automatically fix merge conflicts" })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("switch", { name: "Automatically fix CI failures" }));
+      await waitFor(() => expect(cloudCpMock.updateSessionPreferences).toHaveBeenCalledWith("cloud-org-1", "sess-1", { autoInjectCI: false }));
+    } finally {
+      cloudCpMockState.enabled = false;
+    }
+  });
+
   it("shows no merge conflict switch on a daemon without one, and restores CI when its second request fails", async () => {
     patchMock
       .mockResolvedValueOnce({ data: {}, response: { status: 200 } })

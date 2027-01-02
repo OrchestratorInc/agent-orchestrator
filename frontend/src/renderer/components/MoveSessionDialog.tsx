@@ -628,6 +628,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 						terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind !== "orchestrator"),
 						autoInjectReview: session.autoInjectReview ?? false,
 						autoInjectCI: session.autoInjectCI ?? false,
+						...(session.autoInjectConflicts === undefined ? {} : { autoInjectConflicts: session.autoInjectConflicts }),
 					},
 				},
 			};
