@@ -77,6 +77,8 @@ import { ArrowUp, AtSign, CornerUpRight, Mic, Paperclip, Play, Plus, Square } fr
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { SendsDirectly } from "./chatBubble";
 import { useDictation } from "./useDictation";
+import { PREPARE_DICTATION_EVERY_MS, useCloudDictation, type CloudDictationSession } from "./useCloudDictation";
+import { setDictationSource } from "../../lib/dictation-preferences";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
@@ -571,6 +573,7 @@ export const ChatComposer = memo(function ChatComposer({
 	onStageAttachments,
 	onUpdateAttachmentLeases,
 	cloudAttachments,
+	cloudDictation: cloudDictationSession,
 	nativeImages,
 	onSteer,
 	steerTakesExcerpts = false,
@@ -772,6 +775,8 @@ export const ChatComposer = memo(function ChatComposer({
 	 * page: it runs in the main process and is dropped on a reload.
 	 */
 	cloudAttachments?: { maxBytes: number };
+	/** The Cloud session this box can dictate through, when its organization is offered Cloud dictation. */
+	cloudDictation?: CloudDictationSession;
 	/** Send the same staged bytes as native ACP image blocks when negotiated. */
 	nativeImages?: boolean;
 	/**
@@ -1019,8 +1024,10 @@ export const ChatComposer = memo(function ChatComposer({
 	const [draftMentionsBot, setDraftMentionsBot] = useState(() => readSavedMentions().some((mention) => mention.kind === "bot"));
 	const formRef = useRef<HTMLFormElement>(null);
 	const dictationUpgrade = useDictationUpgrade(attachmentScopeKey);
+	const cloudDictation = useCloudDictation(cloudDictationSession);
 	const dictation = useDictation({
 		ownerKey: attachmentScopeKey,
+		start: cloudDictation.on ? cloudDictation.start : undefined,
 		onSubmit: (event) => {
 			// Enter belongs to whatever else has it: an open dialog or menu, or a control outside this composer.
 			if (isDialogOrMenuOpen()) return false;
@@ -1040,6 +1047,26 @@ export const ChatComposer = memo(function ChatComposer({
 		},
 	});
 	const dictating = dictation.phase !== "idle";
+	// Has the next Cloud recording's ticket ready, so pressing the microphone waits for nothing.
+	const prepareCloudDictation = cloudDictation.prepare;
+	useEffect(() => {
+		if (dictating) return;
+		prepareCloudDictation();
+		const timer = window.setInterval(prepareCloudDictation, PREPARE_DICTATION_EVERY_MS);
+		return () => window.clearInterval(timer);
+	}, [dictating, prepareCloudDictation]);
+	const dictatesInCloud = useRef(cloudDictation.on);
+	dictatesInCloud.current = cloudDictation.on;
+	const requestDictation = () =>
+		cloudDictation.on
+			? cloudDictation.requestStart((afterConsent) => {
+					if (afterConsent) hold.reset();
+					dictation.toggle();
+				})
+			: dictationUpgrade.requestStart(() => {
+					// Cloud may have been chosen while this waited; it takes a press of its own.
+					if (!dictatesInCloud.current) dictation.toggle();
+				});
 	// Hold mode records only while the mic button is pressed.
 	const hold = useDictationHold(dictation);
 	const holdStartedHere = useRef(false);
@@ -1053,11 +1080,12 @@ export const ChatComposer = memo(function ChatComposer({
 	const chatRunsElsewhere = Boolean(sessionMentions?.hostId || sessionMentions?.cloud);
 	// A model download carries on in the background: the mic button shows how far along it is.
 	const dictationInstall = useDictationInstall();
+	const dictatesOnDevice = canDictate && !cloudDictation.on;
 	useEffect(() => {
-		if (canDictate) void refreshDictationStatus();
-	}, [canDictate]);
-	const downloadingModel = canDictate && dictationInstall.model !== "" && !dictating;
-	const loadingModel = canDictate && !downloadingModel && dictationInstall.preparing && !dictating;
+		if (dictatesOnDevice) void refreshDictationStatus();
+	}, [dictatesOnDevice]);
+	const downloadingModel = dictatesOnDevice && dictationInstall.model !== "" && !dictating;
+	const loadingModel = dictatesOnDevice && !downloadingModel && dictationInstall.preparing && !dictating;
 	const downloadPercent = Math.round(dictationInstall.fraction * 100);
 	const filePicker = useRef<HTMLInputElement>(null);
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
@@ -4800,6 +4828,11 @@ export const ChatComposer = memo(function ChatComposer({
 				{dictation.error ? (
 					<p role="status" className="px-1.5 text-xs leading-snug text-warning">
 						{dictation.error}
+						{cloudDictation.on ? (
+							<Button type="button" variant="link" size="xs" onClick={() => setDictationSource("device")}>
+								{t("dictation.useOnDevice")}
+							</Button>
+						) : null}
 					</p>
 				) : null}
 				{steerRefusal ?? steerOutcomeNotice ? (
@@ -4951,6 +4984,11 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center gap-2">
+						{canDictate && cloudDictation.offered ? (
+							<span className="text-xs text-muted-foreground" data-dictation-source={cloudDictation.on ? "cloud" : "device"}>
+								{t(cloudDictation.on ? "dictation.cloud" : "dictation.onDevice")}
+							</span>
+						) : null}
 						{canDictate ? (
 							<Tooltip>
 								<TooltipTrigger asChild>
@@ -4972,7 +5010,7 @@ export const ChatComposer = memo(function ChatComposer({
 															holdStartedHere.current = hold.press();
 															if (!holdStartedHere.current) return;
 															editor.current?.focus();
-															void dictationUpgrade.requestStart(dictation.toggle);
+															void requestDictation();
 														}
 													: undefined
 											}
@@ -4991,7 +5029,7 @@ export const ChatComposer = memo(function ChatComposer({
 												hold.reset();
 												editor.current?.focus();
 												if (dictating) dictation.toggle();
-												else void dictationUpgrade.requestStart(dictation.toggle);
+												else void requestDictation();
 											}}
 											data-shortcut-target="dictate"
 											data-telemetry-id="composer.dictation"
@@ -5065,6 +5103,7 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 				</div>
 			{dictationUpgrade.dialog}
+			{cloudDictation.dialog}
 			</form>,
 	);
 });

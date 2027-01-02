@@ -4501,6 +4501,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/dictation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read whether the caller can use Cloud dictation, and the time left.
+         * @description 404 CLOUD_DICTATION_DISABLED when the control plane does not serve Cloud dictation (offering.features leaves out cloud-dictation).
+         */
+        get: operations["getDictationStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/dictation-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a ticket for one recording into a Cloud session's draft.
+         * @description The caller must be able to write in the session. Issuing a ticket neither wakes a paused session nor sends it anything. Refusals: 402 PLAN_REQUIRED when the plan does not include Cloud dictation; 402 DICTATION_LIMIT_REACHED when its time is used up, with details.resetsAt when it renews; 409 DICTATION_CONSENT_REQUIRED when consentVersion is not the current one; 409 DICTATION_ACTIVE when the caller is already dictating; 503 DICTATION_BUSY when there is no capacity now; and 404 CLOUD_DICTATION_DISABLED when the control plane does not serve Cloud dictation.
+         */
+        post: operations["createDictationTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/dictation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Upgrade to a dictation WebSocket using a short-lived ticket.
+         * @description Carries one recording. The server sends `ready`, then the client sends
+         *     audio as binary messages: signed 16-bit little-endian mono PCM at
+         *     16 kHz, whole samples, at most 32000 bytes (one second) each. Text
+         *     messages are JSON, a DictationClientMessage from the client and a
+         *     DictationServerMessage from the server.
+         *
+         *     The client sends `stop` to finish and waits for `end`, or `cancel` to
+         *     discard the recording, after which the server closes the connection
+         *     without `end`. `end` and `error` are each the last message before the
+         *     server closes. A connection cannot be resumed; the client keeps the
+         *     text it has and asks for a new ticket.
+         *
+         *     The control plane relays audio to its transcription provider and
+         *     stores neither audio nor text. A client ignores message types it does
+         *     not know.
+         *
+         *     With a ticket that came with `direct`, the client streams audio to
+         *     the provider itself, and this connection only times and authorizes the
+         *     recording: the client opens both at once, sends no audio here, and
+         *     sends `stop` or `cancel` here as the recording ends. Time counts
+         *     from connecting until then. On `end` or `error` from here the client
+         *     ends the recording at the provider too. Their `text` is empty, because
+         *     the control plane never has it.
+         *
+         */
+        get: operations["connectDictation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/render-pages/{token}": {
         parameters: {
             query?: never;
@@ -7098,7 +7181,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. cloud-dictation when the control plane transcribes speech for Cloud sessions (getDictationStatus says whether the organization's plan includes it); without it the Dictation operations answer 404 CLOUD_DICTATION_DISABLED and a client shows none of it. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -12772,6 +12855,91 @@ export interface components {
             /** @description Lifetime in seconds. */
             expiresIn: number;
             scopes: components["schemas"]["TerminalScope"][];
+        };
+        DictationStatus: {
+            /** @description Whether the caller can start a recording, apart from consent and capacity. */
+            available: boolean;
+            /** @description Why available is false: plan_required, limit_reached, or provider_unavailable while the provider refuses the service. A client treats a value it does not know as unavailable. */
+            unavailableReason?: string;
+            /** @description The company that transcribes the audio, as the consent notice names it. */
+            provider: string;
+            /** @description The consent notice a person must accept before recording. A client that has no notice for this version offers no Cloud dictation. */
+            consentVersion: string;
+            /** @description Seconds of audio the organization has used in the current period. */
+            usedSeconds: number;
+            /** @description Seconds the plan includes in the period. Absent when there is no limit. */
+            limitSeconds?: number;
+            /**
+             * Format: date-time
+             * @description When usedSeconds returns to zero. Absent when it does not.
+             */
+            resetsAt?: string;
+        };
+        DictationTicketInput: {
+            /** @description The DictationStatus.consentVersion the person accepted. */
+            consentVersion: string;
+            /** @description The spoken language as a BCP 47 tag. Omitted, it is detected. */
+            language?: string;
+            /** @description Asks to stream audio straight to the provider. The answer leaves direct out when that is not possible, and the ticket is then for a relayed recording. */
+            direct?: boolean;
+        };
+        DictationTicket: {
+            ticket: string;
+            /** @description Lifetime in seconds. */
+            expiresIn: number;
+            /** @description The longest this recording may be, at most the time the plan has left. */
+            maxDurationSeconds: number;
+            direct?: components["schemas"]["DictationDirect"];
+        };
+        DictationDirect: {
+            /** @description What the provider's connection speaks: elevenlabs is ElevenLabs' realtime speech to text. A client that does not know it asks for another ticket without direct. */
+            protocol: string;
+            /** @description The provider's WebSocket address, with a single-use token for one recording of at most maxDurationSeconds. A secret: never log it. */
+            url: string;
+        };
+        DictationClientMessage: {
+            /** @enum {string} */
+            type: "stop" | "cancel";
+        };
+        DictationServerMessage: components["schemas"]["DictationReadyMessage"] | components["schemas"]["DictationTextMessage"] | components["schemas"]["DictationEndMessage"] | components["schemas"]["DictationErrorMessage"];
+        DictationReadyMessage: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "ready";
+        };
+        DictationTextMessage: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "text";
+            /** @description Everything heard so far in this recording. Replaces the previous text. */
+            text: string;
+        };
+        DictationEndMessage: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "end";
+            /** @description The final text of the whole recording. Empty when no speech was heard. */
+            text: string;
+            /** @description Why the recording ended: stopped by the client, max_duration, server_restart, no_audio when audio stopped arriving, or provider_ended when the provider closed it normally. A client treats a value it does not know as stopped. */
+            reason: string;
+        };
+        DictationErrorMessage: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "error";
+            /** @description DICTATION_PROVIDER_FAILED, DICTATION_BUSY, DICTATION_ACCESS_LOST or DICTATION_INVALID_AUDIO. A client shows message for a code it does not know. */
+            code: string;
+            message: string;
+            /** @description Everything heard before the failure, for the client to keep in the draft. */
+            text: string;
         };
         WorkspaceEntry: {
             name: string;
@@ -21935,6 +22103,78 @@ export interface operations {
                 kind: components["schemas"]["TerminalKind"];
                 /** @description Must match the terminalId supplied when minting the ticket. */
                 terminalId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket protocol upgrade accepted. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDictationStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's Cloud dictation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationStatus"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createDictationTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DictationTicketInput"];
+            };
+        };
+        responses: {
+            /** @description Short-lived, single-use dictation ticket. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationTicket"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    connectDictation: {
+        parameters: {
+            query: {
+                ticket: string;
             };
             header?: never;
             path?: never;

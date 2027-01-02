@@ -57,6 +57,13 @@ describe("packaged renderer CSP", () => {
 		expect(connectSrc).toContain("wss://api.aoagents.dev");
 	});
 
+	it("lets Cloud dictation reach its provider, and nothing else of it", () => {
+		const connectSrc = contentSecurityPolicy("build")
+			.split("; ")
+			.find((directive) => directive.startsWith("connect-src"));
+		expect(connectSrc?.split(" ").filter((source) => source.includes("elevenlabs"))).toEqual(["wss://api.elevenlabs.io"]);
+	});
+
 	it("lets chat image copy and save fetch data: images", () => {
 		const connectSrc = contentSecurityPolicy("build")
 			.split("; ")

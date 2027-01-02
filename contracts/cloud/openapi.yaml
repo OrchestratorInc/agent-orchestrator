@@ -24,6 +24,7 @@ tags:
   - name: Reviews
   - name: Events
   - name: Terminal
+  - name: Dictation
   - name: Workspace
   - name: Artifacts
   - name: Providers
@@ -9023,6 +9024,99 @@ paths:
           description: WebSocket protocol upgrade accepted.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/dictation:
+    get:
+      operationId: getDictationStatus
+      tags: [Dictation]
+      summary: Read whether the caller can use Cloud dictation, and the time left.
+      description: >-
+        404 CLOUD_DICTATION_DISABLED when the control plane does not serve
+        Cloud dictation (offering.features leaves out cloud-dictation).
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      responses:
+        "200":
+          description: The organization's Cloud dictation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DictationStatus"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/dictation-ticket:
+    post:
+      operationId: createDictationTicket
+      tags: [Dictation]
+      summary: Issue a ticket for one recording into a Cloud session's draft.
+      description: >-
+        The caller must be able to write in the session. Issuing a ticket
+        neither wakes a paused session nor sends it anything. Refusals: 402
+        PLAN_REQUIRED when the plan does not include Cloud dictation; 402
+        DICTATION_LIMIT_REACHED when its time is used up, with
+        details.resetsAt when it renews; 409 DICTATION_CONSENT_REQUIRED when
+        consentVersion is not the current one; 409 DICTATION_ACTIVE when the
+        caller is already dictating; 503 DICTATION_BUSY when there is no
+        capacity now; and 404 CLOUD_DICTATION_DISABLED when the control plane
+        does not serve Cloud dictation.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+        - $ref: "#/components/parameters/SessionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DictationTicketInput"
+      responses:
+        "201":
+          description: Short-lived, single-use dictation ticket.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DictationTicket"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/dictation:
+    get:
+      operationId: connectDictation
+      tags: [Dictation]
+      summary: Upgrade to a dictation WebSocket using a short-lived ticket.
+      description: |
+        Carries one recording. The server sends `ready`, then the client sends
+        audio as binary messages: signed 16-bit little-endian mono PCM at
+        16 kHz, whole samples, at most 32000 bytes (one second) each. Text
+        messages are JSON, a DictationClientMessage from the client and a
+        DictationServerMessage from the server.
+
+        The client sends `stop` to finish and waits for `end`, or `cancel` to
+        discard the recording, after which the server closes the connection
+        without `end`. `end` and `error` are each the last message before the
+        server closes. A connection cannot be resumed; the client keeps the
+        text it has and asks for a new ticket.
+
+        The control plane relays audio to its transcription provider and
+        stores neither audio nor text. A client ignores message types it does
+        not know.
+
+        With a ticket that came with `direct`, the client streams audio to
+        the provider itself, and this connection only times and authorizes the
+        recording: the client opens both at once, sends no audio here, and
+        sends `stop` or `cancel` here as the recording ends. Time counts
+        from connecting until then. On `end` or `error` from here the client
+        ends the recording at the provider too. Their `text` is empty, because
+        the control plane never has it.
+      security: []
+      parameters:
+        - name: ticket
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "101":
+          description: WebSocket protocol upgrade accepted.
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/render-pages/{token}:
     get:
       operationId: getSessionRenderPage
@@ -14479,6 +14573,10 @@ components:
             recorded and a client shows none and reads none. slack when people
             can connect a Slack workspace and give their own Orchestrator V2
             orchestrators Slack bots (the Slack operations); without it a
+            client shows none of it. cloud-dictation when the control plane
+            transcribes speech for Cloud sessions (getDictationStatus says
+            whether the organization's plan includes it); without it the
+            Dictation operations answer 404 CLOUD_DICTATION_DISABLED and a
             client shows none of it. Empty when none apply.
           items:
             type: string
@@ -26560,6 +26658,166 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TerminalScope"
+    DictationStatus:
+      type: object
+      additionalProperties: false
+      required: [available, provider, consentVersion, usedSeconds]
+      properties:
+        available:
+          type: boolean
+          description: Whether the caller can start a recording, apart from consent and capacity.
+        unavailableReason:
+          type: string
+          description: >-
+            Why available is false: plan_required, limit_reached, or
+            provider_unavailable while the provider refuses the service. A
+            client treats a value it does not know as unavailable.
+        provider:
+          type: string
+          description: The company that transcribes the audio, as the consent notice names it.
+        consentVersion:
+          type: string
+          minLength: 1
+          description: >-
+            The consent notice a person must accept before recording. A client
+            that has no notice for this version offers no Cloud dictation.
+        usedSeconds:
+          type: integer
+          minimum: 0
+          description: Seconds of audio the organization has used in the current period.
+        limitSeconds:
+          type: integer
+          minimum: 0
+          description: Seconds the plan includes in the period. Absent when there is no limit.
+        resetsAt:
+          type: string
+          format: date-time
+          description: When usedSeconds returns to zero. Absent when it does not.
+    DictationTicketInput:
+      type: object
+      additionalProperties: false
+      required: [consentVersion]
+      properties:
+        consentVersion:
+          type: string
+          minLength: 1
+          description: The DictationStatus.consentVersion the person accepted.
+        language:
+          type: string
+          minLength: 2
+          maxLength: 35
+          description: The spoken language as a BCP 47 tag. Omitted, it is detected.
+        direct:
+          type: boolean
+          description: >-
+            Asks to stream audio straight to the provider. The answer leaves
+            direct out when that is not possible, and the ticket is then for a
+            relayed recording.
+    DictationTicket:
+      type: object
+      additionalProperties: false
+      required: [ticket, expiresIn, maxDurationSeconds]
+      properties:
+        ticket:
+          type: string
+        expiresIn:
+          type: integer
+          minimum: 1
+          description: Lifetime in seconds.
+        maxDurationSeconds:
+          type: integer
+          minimum: 1
+          description: The longest this recording may be, at most the time the plan has left.
+        direct:
+          $ref: "#/components/schemas/DictationDirect"
+    DictationDirect:
+      type: object
+      required: [protocol, url]
+      properties:
+        protocol:
+          type: string
+          description: >-
+            What the provider's connection speaks: elevenlabs is ElevenLabs'
+            realtime speech to text. A client that does not know it asks for
+            another ticket without direct.
+        url:
+          type: string
+          description: >-
+            The provider's WebSocket address, with a single-use token for one
+            recording of at most maxDurationSeconds. A secret: never log it.
+    DictationClientMessage:
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [stop, cancel]
+    DictationServerMessage:
+      oneOf:
+        - $ref: "#/components/schemas/DictationReadyMessage"
+        - $ref: "#/components/schemas/DictationTextMessage"
+        - $ref: "#/components/schemas/DictationEndMessage"
+        - $ref: "#/components/schemas/DictationErrorMessage"
+      discriminator:
+        propertyName: type
+        mapping:
+          ready: "#/components/schemas/DictationReadyMessage"
+          text: "#/components/schemas/DictationTextMessage"
+          end: "#/components/schemas/DictationEndMessage"
+          error: "#/components/schemas/DictationErrorMessage"
+    DictationReadyMessage:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [ready]
+    DictationTextMessage:
+      type: object
+      required: [type, text]
+      properties:
+        type:
+          type: string
+          enum: [text]
+        text:
+          type: string
+          description: Everything heard so far in this recording. Replaces the previous text.
+    DictationEndMessage:
+      type: object
+      required: [type, text, reason]
+      properties:
+        type:
+          type: string
+          enum: [end]
+        text:
+          type: string
+          description: The final text of the whole recording. Empty when no speech was heard.
+        reason:
+          type: string
+          description: >-
+            Why the recording ended: stopped by the client, max_duration,
+            server_restart, no_audio when audio stopped arriving, or
+            provider_ended when the provider closed it normally. A client
+            treats a value it does not know as stopped.
+    DictationErrorMessage:
+      type: object
+      required: [type, code, message, text]
+      properties:
+        type:
+          type: string
+          enum: [error]
+        code:
+          type: string
+          description: >-
+            DICTATION_PROVIDER_FAILED, DICTATION_BUSY, DICTATION_ACCESS_LOST or
+            DICTATION_INVALID_AUDIO. A client shows message for a code it does
+            not know.
+        message:
+          type: string
+        text:
+          type: string
+          description: Everything heard before the failure, for the client to keep in the draft.
     WorkspaceEntry:
       type: object
       additionalProperties: false

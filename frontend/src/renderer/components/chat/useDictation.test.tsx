@@ -1,6 +1,8 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DictationEvent } from "../../../shared/dictation";
+import { acceptCloudDictation, setDictationSource } from "../../lib/dictation-preferences";
+import { useCloudDictation, type CloudDictationSession } from "./useCloudDictation";
 import { useDictation } from "./useDictation";
 
 const sound = vi.hoisted(() => ({ play: vi.fn() }));
@@ -304,5 +306,183 @@ describe("handing dictation from one composer to another", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("Cloud dictation", () => {
+	it.each(["finishes", "times out"])("does not start after the user left while another recording %s", async (how) => {
+		vi.useFakeTimers();
+		try {
+			const first = record();
+			const cloudStart = vi.fn(async () => undefined);
+			const second = renderHook(() => useDictation({ onText: vi.fn(), onEnd: vi.fn(), ownerKey: "chat-b", start: cloudStart }));
+			bridge.start.mockClear();
+			act(() => second.result.current.toggle());
+			expect(second.result.current.phase).toBe("starting");
+			act(() => void window.dispatchEvent(new Event("blur")));
+			expect(second.result.current.phase).toBe("idle");
+			if (how === "finishes") emit({ type: "end", text: "First words." });
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(8000);
+			});
+			act(() => void window.dispatchEvent(new Event("focus")));
+			expect(cloudStart).not.toHaveBeenCalled();
+			expect(bridge.start).not.toHaveBeenCalled();
+			if (how === "finishes") expect(first.target.onText).toHaveBeenLastCalledWith("First words.");
+			else emit({ type: "end", text: "Late words." });
+
+			act(() => second.result.current.toggle());
+			expect(cloudStart).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("ends the recording when the recorder changes, keeps the words, and waits for a new press", () => {
+		const target = { onText: vi.fn(), onEnd: vi.fn(), ownerKey: "chat-a" };
+		const cloudStart = vi.fn(async () => undefined);
+		const hook = renderHook(({ start }: { start?: () => Promise<void> }) => useDictation({ ...target, start }), {
+			initialProps: { start: cloudStart } as { start?: () => Promise<void> },
+		});
+		for (const spoken of ["", "words so far"]) {
+			act(() => hook.result.current.toggle());
+			if (spoken) {
+				emit({ type: "listening" });
+				emit({ type: "text", text: spoken });
+			}
+			bridge.cancel.mockClear();
+			hook.rerender({ start: undefined });
+			expect(bridge.cancel).toHaveBeenCalledTimes(1);
+			expect(hook.result.current.phase).toBe("idle");
+			hook.rerender({ start: cloudStart });
+		}
+		expect(target.onText).toHaveBeenLastCalledWith("words so far");
+		expect(cloudStart).toHaveBeenCalledTimes(2);
+		expect(bridge.start).not.toHaveBeenCalled();
+	});
+
+	it.each(["the app loses focus", "On-device is chosen"])("does not start when %s during the status check", async (how) => {
+		let answer!: (status: object) => void;
+		const client = { getDictationStatus: () => new Promise((resolve) => { answer = resolve; }) };
+		const session = { client, baseUrl: "https://cloud.test", orgId: "org", sessionId: "session", userId: "user-c" } as unknown as CloudDictationSession;
+		acceptCloudDictation("user-c", "1");
+		setDictationSource("cloud");
+		try {
+			const { result } = renderHook(() => useCloudDictation(session));
+			const onStart = vi.fn();
+			let checking!: Promise<void>;
+			act(() => { checking = result.current.requestStart(onStart); });
+			act(() => {
+				if (how === "the app loses focus") window.dispatchEvent(new Event("blur"));
+				else setDictationSource("device");
+			});
+			await act(async () => {
+				answer({ available: true, provider: "ElevenLabs", consentVersion: "1", usedSeconds: 0 });
+				await checking;
+			});
+			expect(onStart).not.toHaveBeenCalled();
+		} finally {
+			setDictationSource("device");
+		}
+	});
+
+	it("does not record until the user agrees, and asks each account separately", async () => {
+		const client = { getDictationStatus: async () => ({ available: true, provider: "ElevenLabs", consentVersion: "1", usedSeconds: 0 }) };
+		const onStart = vi.fn();
+		let start = async () => {};
+		function Harness({ userId }: { userId: string }) {
+			const cloud = useCloudDictation({ client, baseUrl: "https://cloud.test", orgId: "org", sessionId: "session", userId } as unknown as CloudDictationSession);
+			start = cloud.start;
+			return (
+				<>
+					<button onClick={() => void cloud.requestStart(onStart)}>Dictate</button>
+					{cloud.dialog}
+				</>
+			);
+		}
+		const dictate = () => fireEvent.click(screen.getByText("Dictate"));
+		setDictationSource("cloud");
+		try {
+			const view = render(<Harness userId="user-a" />);
+			await expect(start()).rejects.toThrow();
+			expect(bridge.start).not.toHaveBeenCalled();
+			dictate();
+			fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+			expect(onStart).not.toHaveBeenCalled();
+			dictate();
+			const allow = await screen.findByRole("button", { name: "Allow and start" });
+			expect(onStart).not.toHaveBeenCalled();
+			fireEvent.click(allow);
+			expect(onStart).toHaveBeenCalledTimes(1);
+
+			view.rerender(<Harness userId="user-b" />);
+			dictate();
+			await screen.findByRole("button", { name: "Allow and start" });
+			expect(onStart).toHaveBeenCalledTimes(1);
+		} finally {
+			setDictationSource("device");
+		}
+	});
+
+	type Recording = { url: URL; maxDurationSeconds: number; direct?: { url: string; relay(): Promise<URL> } };
+	const opened = () => {
+		const [open] = bridge.start.mock.lastCall as unknown as [() => Promise<Recording>];
+		return open();
+	};
+	function cloudSession(direct?: { protocol: string; url: string }) {
+		let issued = 0;
+		const client = {
+			getDictationStatus: vi.fn(async () => ({ available: true, provider: "ElevenLabs", consentVersion: "1", usedSeconds: 0 })),
+			createDictationTicket: vi.fn(async (_org: string, _session: string, asked: { direct?: boolean }) => ({
+				ticket: `ticket-${++issued}`,
+				expiresIn: 840,
+				maxDurationSeconds: 300,
+				...(asked.direct && direct ? { direct } : {}),
+			})),
+		};
+		return { client, session: { client, baseUrl: "https://cloud.test", orgId: "org", sessionId: "session", userId: "prepared" } as unknown as CloudDictationSession };
+	}
+
+	it("gets a ticket ahead of the press only for Cloud and once the user agreed, and starts with it at once", async () => {
+		const { client, session } = cloudSession({ protocol: "elevenlabs", url: "wss://api.elevenlabs.io/x?token=one" });
+		const { result } = renderHook(() => useCloudDictation(session));
+		const prepare = () => act(async () => result.current.prepare());
+		await prepare();
+		act(() => setDictationSource("cloud"));
+		try {
+			await prepare();
+			expect(client.createDictationTicket).not.toHaveBeenCalled();
+			acceptCloudDictation("prepared", "1");
+			await prepare();
+			await prepare();
+			expect(client.createDictationTicket).toHaveBeenCalledTimes(1);
+
+			const onStart = vi.fn();
+			act(() => void result.current.requestStart(onStart));
+			expect(onStart).toHaveBeenCalledWith(false);
+			expect(client.getDictationStatus).not.toHaveBeenCalled();
+			await act(() => result.current.start());
+			const first = await opened();
+			expect(first.url.href).toBe("wss://cloud.test/api/cloud/v1/dictation?ticket=ticket-1");
+			expect(first.direct?.url).toBe("wss://api.elevenlabs.io/x?token=one");
+			expect(client.createDictationTicket).toHaveBeenCalledTimes(1);
+
+			// Each ticket starts one recording.
+			await act(() => result.current.start());
+			expect((await opened()).url.search).toBe("?ticket=ticket-2");
+		} finally {
+			act(() => setDictationSource("device"));
+		}
+	});
+
+	it("has the control plane relay when it offers a provider this version cannot speak to", async () => {
+		const { client, session } = cloudSession({ protocol: "another", url: "wss://another.test" });
+		acceptCloudDictation("prepared", "1");
+		const { result } = renderHook(() => useCloudDictation(session));
+		await act(() => result.current.start());
+		const recording = await opened();
+		expect(recording.direct).toBeUndefined();
+		expect(recording.url.search).toBe("?ticket=ticket-2");
+		expect(client.createDictationTicket.mock.lastCall?.[2]).toEqual({ consentVersion: "1" });
 	});
 });

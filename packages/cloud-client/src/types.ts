@@ -247,6 +247,12 @@ export type TerminalKind = Schemas["TerminalKind"];
 export type TerminalScope = Schemas["TerminalScope"];
 export type TerminalTicket = Schemas["TerminalTicket"];
 
+export type DictationStatus = Schemas["DictationStatus"];
+export type DictationTicketInput = Schemas["DictationTicketInput"];
+export type DictationTicket = Schemas["DictationTicket"];
+export type DictationClientMessage = Schemas["DictationClientMessage"];
+export type DictationServerMessage = Schemas["DictationServerMessage"];
+
 export type WorkspaceEntry = Schemas["WorkspaceEntry"];
 export type WorkspaceEntryPage = Schemas["WorkspaceEntryPage"];
 export type WorkspaceFile = Schemas["WorkspaceFile"];

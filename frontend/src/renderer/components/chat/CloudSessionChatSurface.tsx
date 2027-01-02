@@ -17,7 +17,7 @@ import { SubagentSourceContext } from "../../hooks/subagent-source";
 import { useCachedQueryData } from "../../hooks/useCloudScriptRuns";
 import { cloudModelCatalogQueryOptions, invalidateCloudModelCatalogs, unavailableCloudModels } from "../../hooks/useCloudModelCatalog";
 import { useCloudOffering } from "../../hooks/useCloudOffering";
-import { COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
+import { CLOUD_DICTATION_FEATURE, COMMAND_RUNS_FEATURE, MENTIONS_FEATURE, ORCHESTRATOR_MENTIONS_FEATURE, QUEUED_DELETE_FEATURE, QUEUED_EDIT_FEATURE, QUEUED_STEER_ATTACHMENTS_FEATURE, QUEUED_STEER_FEATURE, REPOSITORY_REQUESTS_FEATURE, TURN_CONTINUE_FEATURE } from "../../lib/cloud-offering";
 import { quotesComment } from "../../lib/worker-message";
 import { useCloudChatControls } from "./useCloudChatControls";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
@@ -3624,6 +3624,9 @@ export function CloudSessionChatSurface({
 			commandError={commandFailure ? commandFailure.summary : modelsError}
 			commandErrorDetail={commandFailure?.detail}
 			headerActions={headerActions}
+			cloudDictation={cloud && ready && !readOnly && offering.features.includes(CLOUD_DICTATION_FEATURE)
+				? { client, baseUrl, orgId: cloud.orgId, sessionId: session.id, userId }
+				: undefined}
 			connectorDock={cloud && session.isTerminated !== true && offering.features.includes(REPOSITORY_REQUESTS_FEATURE)
 				? <SessionRepositoryRequests key={session.id} orgId={cloud.orgId} projectId={session.workspaceId} sessionId={session.id} version={live?.repositoryRequestsVersion} />
 				: undefined}

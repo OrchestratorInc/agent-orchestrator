@@ -189,6 +189,8 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 			mode === "serve" ? "ws://localhost:*" : "",
 			...POSTHOG_ORIGINS,
 			...CLOUD_CP_WS_ORIGINS,
+			// Cloud dictation streams audio straight to its provider (dictation-direct.ts).
+			"wss://api.elevenlabs.io",
 		]
 			.filter(Boolean)
 			.join(" "),

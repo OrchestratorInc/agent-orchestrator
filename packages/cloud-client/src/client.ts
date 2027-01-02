@@ -45,6 +45,9 @@ import type {
   CurrentAccount,
   DeleteProjectResponse,
   DeleteSessionResponse,
+  DictationStatus,
+  DictationTicket,
+  DictationTicketInput,
   SessionPinResponse,
   SessionReadResponse,
   SessionAgentUsageLimitResponse,
@@ -1457,6 +1460,29 @@ export class CloudClient {
     url.searchParams.set("after", String(options.after ?? 0));
     url.searchParams.set("kind", options.kind ?? "workspace");
     if (options.terminalId) url.searchParams.set("terminalId", options.terminalId);
+    return url.toString();
+  }
+
+  getDictationStatus(orgId: string, options: RequestOptions = {}): Promise<DictationStatus> {
+    return this.request(this.orgPath(orgId, "/dictation"), { signal: options.signal });
+  }
+
+  createDictationTicket(
+    orgId: string,
+    sessionId: string,
+    input: DictationTicketInput,
+    options: RequestOptions = {},
+  ): Promise<DictationTicket> {
+    return this.request(
+      this.orgPath(orgId, `/sessions/${encodeURIComponent(sessionId)}/dictation-ticket`),
+      { method: "POST", body: input, signal: options.signal },
+    );
+  }
+
+  dictationUrl(ticket: string): string {
+    const url = new URL(`${this.baseUrl}/api/cloud/v1/dictation`);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("ticket", ticket);
     return url.toString();
   }
 

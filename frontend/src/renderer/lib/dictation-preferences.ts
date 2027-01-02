@@ -1,4 +1,5 @@
 /** Dictation preferences that belong to this install rather than to a model. */
+import { useSyncExternalStore } from "react";
 import { appI18n } from "../i18n";
 import type { DictationStatus } from "./dictation-install";
 
@@ -9,6 +10,8 @@ const keys = {
 	languageMigrated: "ao.dictation.language.migrated",
 	microphone: "ao.dictation.microphone",
 	stopAfterSilence: "ao.dictation.stopAfterSilence",
+	source: "ao.dictation.source",
+	cloudConsent: "ao.dictation.cloudConsent",
 } as const;
 
 /** Toggle: the mic button starts and stops. Hold: it records while pressed. Auto: silence finishes it. */
@@ -47,6 +50,43 @@ export function dictationMode(): DictationMode {
 
 export function setDictationMode(mode: DictationMode) {
 	write(keys.mode, mode);
+}
+
+/** What transcribes speech in a Cloud session. Everywhere else is always on-device. */
+export type DictationSource = "device" | "cloud";
+
+const sourceListeners = new Set<() => void>();
+
+function dictationSource(): DictationSource {
+	return read(keys.source) === "cloud" ? "cloud" : "device";
+}
+
+function onDictationSource(listener: () => void) {
+	sourceListeners.add(listener);
+	return () => {
+		sourceListeners.delete(listener);
+	};
+}
+
+export function setDictationSource(source: DictationSource) {
+	write(keys.source, source);
+	for (const listener of sourceListeners) listener();
+}
+
+export function useDictationSource(): DictationSource {
+	return useSyncExternalStore(onDictationSource, dictationSource);
+}
+
+/** Consent that storage would not keep, so accepting it still starts the recording. */
+const unsavedConsent = new Map<string, string>();
+
+export function cloudDictationAccepted(userId: string, version: string): boolean {
+	return read(`${keys.cloudConsent}.${userId}`) === version || unsavedConsent.get(userId) === version;
+}
+
+export function acceptCloudDictation(userId: string, version: string) {
+	write(`${keys.cloudConsent}.${userId}`, version);
+	if (!cloudDictationAccepted(userId, version)) unsavedConsent.set(userId, version);
 }
 
 let syncedLanguage: string | null | undefined;

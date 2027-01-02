@@ -108,6 +108,7 @@ export const MENTIONS_FEATURE = "mentions";
  */
 export const CLOUD_DESKTOP_FEATURE = "cloud-desktop";
 export const REPOSITORY_REQUESTS_FEATURE = "repository-requests";
+export const CLOUD_DICTATION_FEATURE = "cloud-dictation";
 /**
  * Offering feature the control plane sends when the org may run sessions on
  * its own compute accounts (bring-your-own compute): Settings > Compute, the

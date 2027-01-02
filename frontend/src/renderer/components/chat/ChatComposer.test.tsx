@@ -5,6 +5,8 @@ import * as sessionSwitch from "../../hooks/useSessionSwitchSnap";
 import * as dictationUpgrade from "./DictationUpgradeDialog";
 import { dictationClient } from "../../lib/dictation-client";
 import type { DictationEvent } from "../../../shared/dictation";
+import { acceptCloudDictation, setDictationSource } from "../../lib/dictation-preferences";
+import type { CloudDictationSession } from "./useCloudDictation";
 import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
@@ -4830,6 +4832,34 @@ describe("sending a dictated message", () => {
 			expect(composerWireText(field)).toBe("First sentence. Second sentence. Third sentence.");
 		} finally {
 			view.unmount(); subscription.mockRestore(); start.mockRestore(); useUiStore.setState({ developerMode: previous, dictation: previousDictation });
+		}
+	});
+	it("offers On-device after an interrupted Cloud recording, keeping the draft unsent and the microphone off", async () => {
+		const listeners = new Set<(event: DictationEvent) => void>();
+		const subscription = vi.spyOn(dictationClient, "onEvent").mockImplementation((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; });
+		const start = vi.spyOn(dictationClient, "start").mockResolvedValue();
+		const previousDictation = useUiStore.getState().dictation;
+		useUiStore.setState({ dictation: true });
+		acceptCloudDictation("user", "1");
+		setDictationSource("cloud");
+		const client = { getDictationStatus: async () => ({ available: true, provider: "ElevenLabs", consentVersion: "1", usedSeconds: 0 }) };
+		const onSend = vi.fn();
+		const view = render(<ChatComposer onSend={onSend} cloudDictation={{ client, baseUrl: "https://cloud.test", orgId: "org", sessionId: "session", userId: "user" } as unknown as CloudDictationSession} />);
+		const emit = (event: DictationEvent) => act(() => { for (const listener of listeners) listener(event); });
+		try {
+			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+			emit({ type: "listening" });
+			emit({ type: "text", text: "Words so far" });
+			emit({ type: "error", message: "Cloud dictation disconnected." });
+			expect(screen.getByText("Cloud", { selector: "[data-dictation-source]" })).toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "Use On-device" }));
+			expect(screen.getByText("On-device", { selector: "[data-dictation-source]" })).toBeInTheDocument();
+			expect(composerWireText(screen.getByLabelText("Message the agent"))).toBe("Words so far");
+			expect(onSend).not.toHaveBeenCalled();
+			expect(start).toHaveBeenCalledTimes(1);
+		} finally {
+			view.unmount(); subscription.mockRestore(); start.mockRestore(); setDictationSource("device"); useUiStore.setState({ dictation: previousDictation });
 		}
 	});
 	it("keeps a finished dictation in the composer without an undo row", async () => {

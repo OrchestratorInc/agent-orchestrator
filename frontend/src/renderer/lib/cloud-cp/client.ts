@@ -228,6 +228,8 @@ import type {
 
 const API_PREFIX = "/api/cloud/v1";
 
+import type { DictationStatus, DictationTicket, DictationTicketInput } from "../../../../../packages/cloud-client/src/types";
+
 export interface CloudCpClientOptions {
 	/** Control-plane origin, e.g. "https://cloud.example.com". A trailing slash is tolerated. */
 	baseUrl: string;
@@ -940,6 +942,14 @@ export interface CloudCpClient {
 	listMyCommentThreads(query?: CloudCpCommentThreadQuery, options?: CloudCpRequestOptions): Promise<CloudCpCommentThreadPage>;
 	/** How many open threads are unread for the caller, for the Threads badge. */
 	countMyUnreadCommentThreads(options?: CloudCpRequestOptions): Promise<{ count: number }>;
+
+	getDictationStatus(orgId: string, options?: CloudCpRequestOptions): Promise<DictationStatus>;
+	createDictationTicket(
+		orgId: string,
+		sessionId: string,
+		body: DictationTicketInput,
+		options?: CloudCpRequestOptions,
+	): Promise<DictationTicket>;
 
 	createTerminalTicket(
 		orgId: string,
@@ -1905,6 +1915,13 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 			}),
 		countMyUnreadCommentThreads: (o) => requestJson("GET", "/me/comment-threads/unread-count", { signal: o?.signal }),
+
+		getDictationStatus: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/dictation`, { signal: o?.signal }),
+		createDictationTicket: (orgId, sessionId, body, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/dictation-ticket`, {
+				body,
+				signal: o?.signal,
+			}),
 
 		createTerminalTicket: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/terminal-ticket`, {

@@ -14,6 +14,11 @@ vi.mock("../../lib/dictation-client", () => ({
 		authorize: async () => ({ granted: true }),
 	},
 }));
+const cloud = vi.hoisted(() => ({ features: [] as string[], status: vi.fn() }));
+vi.mock("../../hooks/useCloudOffering", () => ({ useCloudOffering: () => ({ features: cloud.features, org: { id: "org" } }) }));
+vi.mock("../../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({ client: { getDictationStatus: cloud.status }, ready: true, baseUrl: "https://cloud.test", userId: "user" }),
+}));
 const initial = {
 	selected: "native-macos",
 	installing: "",
@@ -28,6 +33,7 @@ const initial = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	resetDictationInstall();
+	cloud.features = [];
 	api.GET.mockResolvedValue({ data: initial });
 });
 afterEach(() => {
@@ -217,4 +223,20 @@ it("shows System default once when Windows also lists a default device", async (
 	const microphone = screen.getByRole("combobox", { name: "Microphone" });
 	await waitFor(() => expect(api.GET).toHaveBeenCalled());
 	expect(microphone).toHaveTextContent(/^System default$/);
+});
+
+it.each([
+	{ available: false, unavailableReason: "plan_required", selectable: false },
+	{ available: true, unavailableReason: undefined, selectable: true },
+])("lets Cloud be chosen only on a plan that includes it: $selectable", async ({ selectable, ...status }) => {
+	cloud.features = ["cloud-dictation"];
+	cloud.status.mockResolvedValue({ ...status, provider: "ElevenLabs", consentVersion: "1", usedSeconds: 0 });
+	renderSection();
+	await waitFor(() => expect(cloud.status).toHaveBeenCalled());
+	if (!selectable) await screen.findByText(/Your plan doesn't include Cloud dictation/);
+	screen.getByRole("combobox", { name: "Cloud sessions" }).focus();
+	await userEvent.keyboard("{Enter}");
+	const choice = await screen.findByRole("option", { name: "Cloud" });
+	if (selectable) await waitFor(() => expect(choice).not.toHaveAttribute("aria-disabled"));
+	else expect(choice).toHaveAttribute("aria-disabled", "true");
 });
