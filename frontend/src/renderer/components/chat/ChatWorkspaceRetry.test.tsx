@@ -137,15 +137,61 @@ describe("ChatWorkspace retry", () => {
 		expect(retry).not.toHaveBeenCalled();
 	});
 
-	it("lets Resume on a picked agent go ahead behind a queued message, which a plain retry cannot", () => {
+	it("resumes a limited turn while follow-ups wait in the queue", async () => {
 		const snapshot = limitedSnapshot();
 		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
 		snapshot.turns.push({ id: "queued", state: "queued", requestedAt: new Date().toISOString() });
-		const { unmount } = render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
-		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
+		const retry = vi.fn();
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry }} />);
+		await userEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(retry).toHaveBeenCalledWith("turn-1");
 		unmount();
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), resumeOnPick: vi.fn() }} />);
 		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+	});
+
+	it("hands off the held request while the limited agent's settings are unconfirmed", async () => {
+		const snapshot = { ...limitedSnapshot(), settingsUnconfirmed: true };
+		snapshot.turns.push({ id: "queued", state: "queued", requestedAt: new Date().toISOString() });
+		const retryControl = { retry: vi.fn(), resumeOn: "Claude Code", resumeOnPick: vi.fn(), setAutoResume: vi.fn() };
+		render(<ChatWorkspace snapshot={snapshot} retryControl={retryControl} />);
+		await userEvent.click(screen.getByRole("button", { name: "Resume on Claude Code" }));
+		expect(retryControl.resumeOnPick).toHaveBeenCalledWith("turn-1");
+		expect(retryControl.retry).not.toHaveBeenCalled();
+		expect(retryControl.setAutoResume).not.toHaveBeenCalled();
+	});
+
+	it("blocks retry on an unconfirmed model without blocking cancellation", () => {
+		const snapshot = limitedSnapshot(true);
+		const retryControl = { retry: vi.fn(), resumeOn: "Mini", setAutoResume: vi.fn() };
+		const view = render(<ChatWorkspace snapshot={{ ...snapshot, settingsUnconfirmed: true }} retryControl={retryControl} />);
+		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Cancel auto-resume" })).toBeEnabled();
+		const model = { id: "model", name: "Model", type: "select" as const, currentValue: "mini", choices: [] };
+		view.rerender(<ChatWorkspace snapshot={snapshot} configOptions={[{ ...model, unconfirmed: true }]} retryControl={retryControl} />);
+		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Cancel auto-resume" })).toBeEnabled();
+		view.rerender(<ChatWorkspace snapshot={snapshot} configOptions={[model]} retryControl={retryControl} />);
+		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeEnabled();
+	});
+
+	it.each([true, false])("can opt in at reset while manual retry waits for settings (pending %s)", async (pending) => {
+		const snapshot = { ...limitedSnapshot(), settingsUnconfirmed: !pending };
+		const retryControl = { retry: vi.fn(), resumeOn: "Mini", setAutoResume: vi.fn() };
+		render(<ChatWorkspace snapshot={snapshot} retryControl={retryControl} configOptionPending={pending} />);
+		expect(screen.getByRole("button", { name: "Resume on Mini" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Auto-resume at reset" }));
+		expect(retryControl.setAutoResume).toHaveBeenCalledWith("turn-1", true);
+		expect(retryControl.retry).not.toHaveBeenCalled();
+	});
+
+	it("can schedule recovery at reset while follow-ups wait in the queue", async () => {
+		const snapshot = limitedSnapshot();
+		snapshot.turns.push({ id: "queued", state: "queued", requestedAt: new Date().toISOString() });
+		const setAutoResume = vi.fn();
+		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn(), setAutoResume }} />);
+		await userEvent.click(screen.getByRole("button", { name: "Auto-resume at reset" }));
+		expect(setAutoResume).toHaveBeenCalledWith("turn-1", true);
 	});
 
 	it("offers nothing on an event's limited turn once a newer turn ran", () => {

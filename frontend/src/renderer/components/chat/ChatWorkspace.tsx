@@ -3050,13 +3050,14 @@ function ChatWorkspaceContent({
 					limitedAt={session?.cloud ? undefined : limitedTurn.completedAt}
 					onResume={() => { void Promise.resolve(retryControl.resumeOnPick ? retryControl.resumeOnPick(limitedTurn.id) : retryControl.retry(limitedTurn.id)).catch(() => undefined); }}
 					resumeOn={retryControl.resumeOn}
-					onAutoResumeChange={retryControl.setAutoResume
+					onAutoResumeChange={retryControl.setAutoResume && (limitedTurn.usageLimit.autoResume || !retryControl.resumeOn || !retryControl.resumeOnPick)
 						? (enabled) => { void Promise.resolve(retryControl.setAutoResume?.(limitedTurn.id, enabled)).catch(() => undefined); }
 						: undefined}
 					pending={retryControl.pending || retryControl.autoResumePending}
-					// Resume on a picked agent is a send, which the daemon takes behind queued messages
-					// (a failed turn holds them). Only a plain retry needs every turn closed.
-					disabled={Boolean((retryControl.resumeOnPick ? snapshot.turns.some((entry) => entry.state === "running") : durableTurn) || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
+					// A usage limit holds follow-ups in the queue until the failed turn resumes.
+					disabled={Boolean(durableTurn?.state === "running" || busy || newWorkDisabled || agentInputDisabled || controllerTransitioning || agentResuming || agentSwitch?.account?.progress)}
+					// A handoff sends the picked agent's own settings. Only a retry reuses this snapshot's settings.
+					resumeDisabled={configOptionPending || (!retryControl.resumeOnPick && (snapshot.settingsUnconfirmed || configOptions?.some((option) => option.unconfirmed)))}
 					error={(retryControl.turnId === limitedTurn.id ? retryControl.error : undefined) ??
 						(retryControl.autoResumeTurnId === limitedTurn.id ? retryControl.autoResumeError : undefined)}
 					// Until an agent is picked, say that picking one is a way on.

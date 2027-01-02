@@ -14,12 +14,14 @@ export interface UsageLimitNoticeProps {
 	/** When the turn hit the limit. Resume waits for the reset lookup that follows. */
 	limitedAt?: string;
 	onResume?: () => void;
-	/** The picked agent or model Resume carries on with now. The limited one's reset does not matter to it, so Resume is all that is offered. */
+	/** The agent or model to resume on immediately. Picking it leaves an armed retry in place. */
 	resumeOn?: string;
 	onAutoResumeChange?: (enabled: boolean) => void;
 	pending?: boolean;
 	/** Prevents starting work; cancellation only waits for an in-flight request. */
 	disabled?: boolean;
+	/** A settings write only blocks immediate dispatch. The timer belongs to the held turn. */
+	resumeDisabled?: boolean;
 	error?: string;
 	/** Another way forward, said before the controls. Left out once a resume is scheduled: the user chose to wait. */
 	hint?: ReactNode;
@@ -80,6 +82,7 @@ export function UsageLimitNotice({
 	onAutoResumeChange,
 	pending = false,
 	disabled = false,
+	resumeDisabled = false,
 	error,
 	hint,
 	className,
@@ -93,10 +96,10 @@ export function UsageLimitNotice({
 	const changesAt = resetAt ?? lookupEndsAt;
 	const actionError = error ?? usageLimit.resumeError;
 	const picked = Boolean(onResume && resumeOn);
-	const scheduled = usageLimit.autoResume && !picked;
+	const scheduled = usageLimit.autoResume;
 	const showResume = onResume && (picked || (resetAt === undefined && !scheduled && now >= lookupEndsAt));
 	const lookingUp = !picked && !scheduled && resetAt === undefined && now < lookupEndsAt;
-	const showAutoResume = onAutoResumeChange && !picked && (scheduled || lookingUp || (resetAt !== undefined && !ready));
+	const showAutoResume = onAutoResumeChange && (scheduled || lookingUp || (resetAt !== undefined && !ready));
 	const resetTime = resetAt === undefined || ready ? null : new Intl.DateTimeFormat(i18n.language,
 		resetAt - now < 86_400_000 ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }).format(resetAt);
 
@@ -120,7 +123,7 @@ export function UsageLimitNotice({
 			aria-busy={pending || undefined}
 			className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1", className)}
 		>
-			{showAutoResume && !scheduled ? hint : null}
+			{showAutoResume && !scheduled && !picked ? hint : null}
 			{scheduled ? (
 				<span role="status" className="text-pretty text-xs text-muted-foreground">
 					{ready ? t("chat.usageLimit.waiting") : resetTime ? t("chat.usageLimit.scheduledAt", { time: resetTime }) : t("chat.usageLimit.scheduled")}
@@ -137,7 +140,7 @@ export function UsageLimitNotice({
 				<Button
 					loading={pending} loadingLabel={t("settings.harness.working")}
 					type="button" size="sm" variant="primary" onClick={onResume}
-					disabled={disabled}
+					disabled={disabled || resumeDisabled}
 				>
 					<Play aria-hidden="true" className="size-icon-sm" />
 					{resumeOn ? t("chat.usageLimit.resumeOn", { name: resumeOn }) : t("chat.usageLimit.resume")}

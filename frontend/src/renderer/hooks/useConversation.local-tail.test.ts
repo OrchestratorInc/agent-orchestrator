@@ -144,13 +144,14 @@ describe("refreshLocalConversationTail", () => {
 	});
 
 	it("keeps a settings pick whose write is still pending over the daemon's older settings", async () => {
-		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [{ ...live, settings: { model: "picked" } } as ConversationSnapshot, older], pageParams: [undefined, 1] });
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [{ ...live, settings: { model: "picked" }, settingsUnconfirmed: true } as ConversationSnapshot, older], pageParams: [undefined, 1] });
 		const pick = client.getMutationCache().build(client, { mutationKey: ["conversation-settings"], mutationFn: () => new Promise<never>(() => {}) });
 		void pick.execute({ targetSessionId: "s1", settings: { model: "picked" } });
 		getMock.mockResolvedValueOnce(wire({ settings: { model: "saved" }, afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4), wireMessage("r2", "t2", 6, "partial and more")] }));
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
 		const livePage = cached()!.pages[0];
 		expect(livePage.settings).toEqual({ model: "picked" });
+		expect(livePage.settingsUnconfirmed).toBe(true);
 		expect(livePage.items.find((item) => item.id === "r2")).toMatchObject({ text: "partial and more" });
 	});
 

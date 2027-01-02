@@ -586,10 +586,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		[connectorAgent, connectorServers, connectorsBlocked, connectorsContainer, connectorsOn, hostId, snapshot?.harness, offerConnectorRestart, ownSignIn, ownToggle, session.id],
 	);
 	const connectorDock = <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} />;
-	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
-	// That is not the agent working, so a switch then runs at once and the daemon keeps the queue.
-	const queueHeldByFailure = queuedTurnCount > 0 && !hasRunningTurn && !controllerBusy &&
-		snapshot?.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled")?.state === "failed";
+	const latestSettledTurn = snapshot?.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled");
+	const queueHeldByFailure = queuedTurnCount > 0 && !hasRunningTurn && !controllerBusy && latestSettledTurn?.state === "failed";
 	// While the agent works, another one can still be picked: the message sent to it queues,
 	// and the daemon switches when that message's turn comes.
 	const switchWaitsForAgent = agentBusy && !queueHeldByFailure;
@@ -1169,6 +1167,30 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		const catalogName = models.find((m) => m.id === pendingCurrentModelId)?.displayName;
 		return agentModelDisplayLabel(currentHarness, choiceName ?? catalogName ?? pendingCurrentModelId);
 	}, [currentHarness, currentModelOption?.choices, models, pendingCurrentModelId, pendingSwitch]);
+	const limitedTurn = latestSettledTurn?.usageLimit ? latestSettledTurn : undefined;
+	// A model picked during a turn applies to the next request. Capture the original
+	// choice while it runs, before a limit or a pending save can hide that choice.
+	const baselineTurn = limitedTurn ?? runningTurn;
+	const defaultedTurnId = baselineTurn && !baselineTurn.model ? baselineTurn.id : undefined;
+	const modelReady = !settingsLoading && targetChatControllerReady && !controllerTransitioning &&
+		!configOptions.pending && !liveModelOption?.unconfirmed && !commands.choosingSettings && !snapshot?.settingsUnconfirmed;
+	// Reopening the same held turn must not make the new choice its original model.
+	const readLimitBaseline = () => ({ model: readChatLastModel(uiSessionId, currentHarness, defaultedTurnId) ?? liveModel ?? "" });
+	const limitBaseline = useQuery({
+		queryKey: ["chat-limit-model", uiSessionId, currentHarness, defaultedTurnId],
+		enabled: Boolean(defaultedTurnId && modelReady),
+		initialData: defaultedTurnId && modelReady ? readLimitBaseline : undefined,
+		queryFn: readLimitBaseline,
+		staleTime: "static",
+	}).data;
+	useEffect(() => {
+		if (currentHarness && defaultedTurnId && limitBaseline) {
+			rememberChatLastModel(uiSessionId, currentHarness, limitBaseline.model, defaultedTurnId);
+		}
+	}, [currentHarness, defaultedTurnId, limitBaseline, uiSessionId]);
+	const movedModel = limitedTurn && liveModel && (limitedTurn.model ? limitedTurn.model !== liveModel
+		: limitBaseline && limitBaseline.model !== liveModel);
+	const resumeOn = pendingSwitch ? agentLabel(pendingSwitch.harness) : movedModel ? pendingModelLabel : undefined;
 	const sameAgentPendingDiff = Boolean(
 		runningTurn &&
 		!pendingSwitch &&
@@ -1674,13 +1696,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				customEndpointCatalog={customEndpointCatalog}
 				onChooseSettings={hasProviderMode ? undefined : commands.chooseSettings}
 				// A Scratchpad session has no project to remember a mode for.
-				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || (can(renderSnapshot, "config_options") && !configOptions.loaded)
+				onRememberPermissions={session.workspaceId === STANDALONE_WORKSPACE_ID || snapshot?.settingsUnconfirmed || (can(renderSnapshot, "config_options") && !configOptions.loaded)
 					? undefined : projectPermissions.remember}
 				rememberPermissionsPending={projectPermissions.pending}
 				rememberPermissionsError={projectPermissions.error}
 				rememberedPermissionMode={projectPermissions.savedMode}
 				appPermissionMode={projectPermissions.appMode}
-				onRememberForAllProjects={projectPermissions.rememberForAll}
+				onRememberForAllProjects={snapshot?.settingsUnconfirmed ? undefined : projectPermissions.rememberForAll}
 				configOptions={offeredConfigOptions}
 				onChooseConfigOption={configOptions.setOption}
 				configOptionPending={configOptions.pending || commands.choosingSettings}
@@ -1699,7 +1721,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				onOpenFileDefault={onOpenFileDefault}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
-				retryControl={pendingSwitch ? { ...commands.retryControl, resumeOnPick: resumeOnPickedAgent, resumeOn: agentLabel(pendingSwitch.harness) } : commands.retryControl}
+				retryControl={resumeOn ? { ...commands.retryControl, resumeOn, resumeOnPick: resumeOnPickedAgent } : commands.retryControl}
 				onEditMessage={commands.editMessage}
 				editMessagePending={commands.editMessagePending}
 				editMessageError={commands.editMessageError}

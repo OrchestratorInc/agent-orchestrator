@@ -298,7 +298,7 @@ function addConversationLocalEcho(
 	targetSessionId: string,
 	echo: ConversationLocalEcho,
 ): void {
-	settleAcceptedSendsWithDroppedConversation(queryClient);
+	watchConversationEvictions(queryClient);
 	// An echo shown while an agent switch ran is replaced by its send's own.
 	queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
 		const echoes = current[targetSessionId] ?? [];
@@ -315,7 +315,7 @@ function addConversationLocalEcho(
 
 const settlingClients = new WeakSet<QueryClient>();
 
-function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): void {
+function watchConversationEvictions(queryClient: QueryClient): void {
 	if (settlingClients.has(queryClient)) return;
 	settlingClients.add(queryClient);
 	queryClient.getQueryCache().subscribe((event) => {
@@ -327,6 +327,9 @@ function settleAcceptedSendsWithDroppedConversation(queryClient: QueryClient): v
 				? sessionUiKey(second, first)
 				: undefined;
 		if (!key) return;
+		// In-flight writes still belong to this session if it reopens with a new Query.
+		const batches = settingsBatches.get(queryClient);
+		if (batches && !batches.get(event.query.queryHash)?.pending) batches.delete(event.query.queryHash);
 		queryClient.setQueryData<ConversationLocalEchosBySession>(conversationLocalEchosQueryKey, (current = {}) => {
 			const echoes = current[key];
 			const pending = echoes?.filter((echo) => !echo.turnId);
@@ -487,7 +490,7 @@ function claimConversationDispatch(
 	operation: ConversationDispatchOperation,
 	sourceTurnId?: string,
 ): boolean {
-	settleAcceptedSendsWithDroppedConversation(queryClient);
+	watchConversationEvictions(queryClient);
 	const current =
 		queryClient.getQueryData<ConversationDispatchTrackingBySession>(
 			conversationDispatchTrackingQueryKey,
@@ -1071,6 +1074,7 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 /** Refresh only the live page; refetching an infinite query downloads all older history. */
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
+	const reconcileSettings = guardSettingsRead(queryClient, key);
 	const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 	const answers = acceptedAnswers.get(hashKey(key));
 	let latest: ConversationSnapshot;
@@ -1087,7 +1091,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 			const merged = current?.pages.length ? mergeConversationTailRead(current.pages[0], wire, floor, settled) : undefined;
 			if (merged && current) {
 				queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
-				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
+				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [reconcileSettings(merged), ...current.pages.slice(1)] });
 				forgetRereadsOnControllerChange(queryClient, sessionId, hostId, priorControllerState, merged.controller.state);
 				// The tail covered every row above the floor, which is below every
 				// running row of the live page, so only older pages can be stale.
@@ -1109,7 +1113,7 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
 	const currentLive = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 	if (prior && (currentLive?.conversationId !== prior.conversationId || currentLive?.activeBranchId !== prior.activeBranchId)) return;
-	applyLiveConversationPage(queryClient, key, latest);
+	applyLiveConversationPage(queryClient, key, reconcileSettings(latest));
 	forgetRereadsOnControllerChange(queryClient, sessionId, hostId, priorControllerState, latest.controller.state);
 	// Rows that slid out of the new page stay in the live page uncovered.
 	await rereadUncoveredUnsettledActivities(queryClient, key, sessionId, hostId, latest.oldestSequence);
@@ -1315,6 +1319,43 @@ export async function refreshLocalConversationTail(queryClient: QueryClient, ses
 
 const LOCAL_TAIL_ATTEMPTS = 3;
 const CONVERSATION_SETTINGS_MUTATION_KEY = ["conversation-settings"];
+class SettingsRejected extends Error {}
+
+function settingsWriteError(error: unknown, status: number | undefined): unknown {
+	return status && status >= 400 && status < 500 && status !== 408
+		? new SettingsRejected(apiErrorMessage(error), { cause: error })
+		: error;
+}
+
+type SettingsSelection = Pick<ConversationSnapshot, "conversationId" | "harness" | "settings" | "settingsUnconfirmed">;
+interface SettingsBatch {
+	selection?: SettingsSelection;
+	latest: number;
+	pending: boolean;
+	settings?: TurnSettings;
+	unconfirmed: boolean;
+}
+const settingsBatches = new WeakMap<QueryClient, Map<string, SettingsBatch>>();
+
+function keepCurrentSettings(page: ConversationSnapshot, current: SettingsSelection | undefined): ConversationSnapshot {
+	if (!current || current.conversationId !== page.conversationId || current.harness !== page.harness) return page;
+	return { ...page, settings: current.settings, settingsUnconfirmed: current.settingsUnconfirmed };
+}
+
+// Only a read started after the last write settled can confirm the daemon's settings.
+function guardSettingsRead(client: QueryClient, key: QueryKey) {
+	const session = hashKey(key);
+	const batch = () => settingsBatches.get(client)?.get(session);
+	const started = batch();
+	const pending = started?.pending;
+	return (page: ConversationSnapshot) => {
+		const latest = batch();
+		if (!pending && started === latest) return page;
+		const current = cachedLivePage(client, key);
+		if (!current && !latest?.pending) scheduleEvictedInitialReadRefresh(client, key);
+		return keepCurrentSettings(page, current ?? (latest ?? started)?.selection);
+	};
+}
 
 async function readLocalConversationTail(queryClient: QueryClient, sessionId: string): Promise<boolean | "raced"> {
 	// The open read of a chat that changed while it was closed writes a whole live
@@ -1362,9 +1403,10 @@ async function readLocalConversationTail(queryClient: QueryClient, sessionId: st
 	const mergedWithLive = applyLiveDeltaOverlayToPage(queryClient, sessionId, merged);
 	if (liveDeltaRegressed(currentOrigin, currentLive, mergedWithLive)) return false;
 	const picking = settingsPickPending(queryClient, sessionId);
-	const live = picking ? { ...mergedWithLive, settings: currentLive.settings } : mergedWithLive;
+	const picked = picking ? { settings: currentLive.settings, settingsUnconfirmed: currentLive.settingsUnconfirmed } : undefined;
+	const live = picked ? { ...mergedWithLive, ...picked } : mergedWithLive;
 	const nextOrigin = mergedWithLive !== merged
-		? (picking ? { ...merged, settings: currentLive.settings } : merged)
+		? (picked ? { ...merged, ...picked } : merged)
 		: undefined;
 	if (nextOrigin) {
 		liveDeltaOrigin.set(live, nextOrigin);
@@ -1472,8 +1514,7 @@ function selectLiveDeltaEvictionCandidate(
 	return bySession.keys().next().value;
 }
 
-function scheduleEvictedInitialReadRefresh(queryClient: QueryClient, sessionId: string): void {
-	const key = conversationQueryKey(sessionId);
+function scheduleEvictedInitialReadRefresh(queryClient: QueryClient, key: QueryKey): void {
 	const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
 	const pending = query?.promise;
 	if (!pending) return;
@@ -2247,6 +2288,15 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 	// the daemon stored; a frame patches the stored rows and the text goes back on.
 	const current = shown && !hostId ? { ...shown, pages: storedConversationPages(shown.pages) } : shown;
 	const live = current?.pages[0];
+	// Streamed frames can reuse settings from before the write, even after it settles.
+	const reconcileSettings = (page: ConversationSnapshot) => {
+		if (!live || page.conversationId !== live.conversationId || page.harness !== live.harness) return page;
+		if (live.settingsUnconfirmed || (!hostId && settingsPickPending(queryClient, sessionId))) return keepCurrentSettings(page, live);
+		if (!settingsBatches.get(queryClient)?.has(hashKey(key)) || deepEqualValue(page.settings, live.settings)) return page;
+		if (frame.mode === "rows" && frame.set?.settings === undefined && !frame.unset?.includes("settings")) return keepCurrentSettings(page, live);
+		reread();
+		return { ...page, settings: live.settings, settingsUnconfirmed: true };
+	};
 	if (frame.mode === "error" || (frame.mode === "page" && !frame.page)) {
 		envelopes.delete(chat);
 		reread();
@@ -2263,7 +2313,7 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 			const before = held.get(`${item.kind}:${item.id}`);
 			return before && sameConversationItem(before, item) ? before : item;
 		});
-		const page = { ...latest, items };
+		const page = reconcileSettings({ ...latest, items });
 		if (PAGE_KEEPS_OLDER_PAGES.has(frame.reason ?? "")) {
 			const overlaid = hostId ? page : applyLiveDeltaOverlayToPage(queryClient, sessionId, page);
 			if (overlaid !== page) liveDeltaOrigin.set(overlaid, page);
@@ -2345,9 +2395,7 @@ export function applyConversationRows(queryClient: QueryClient, hostId: string |
 	for (const field of Object.keys(fields)) {
 		if (field !== "items" && field !== "turns" && deepEqualValue(held[field], fields[field])) fields[field] = held[field];
 	}
-	// A local settings pick still being written stays on screen, as a tail read keeps it.
-	if (!hostId && settingsPickPending(queryClient, sessionId)) next.settings = live.settings;
-	pages[0] = next;
+	pages[0] = reconcileSettings(next);
 	writeConversationRows(queryClient, key, sessionId, hostId, { ...current, pages }, frame.from);
 	if (frame.rowsDigest && conversationRowsDigest(pages, from) !== frame.rowsDigest) {
 		if (!rowsDigestMismatchWarned) {
@@ -2503,6 +2551,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 				const earlierReload = query?.state.fetchStatus === "fetching" && !query.state.fetchMeta?.fetchMore ? query.promise : undefined;
 				const loaded = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages;
 				const before = loaded?.[0];
+				const reconcileSettings = guardSettingsRead(queryClient, key);
 				const beforeOrigin = before ? (liveDeltaOrigin.get(before) ?? before) : undefined;
 				const floor = beforeOrigin ? remoteConversationFloor(beforeOrigin) : 0;
 				const tailCovered = Boolean(
@@ -2560,6 +2609,7 @@ export function refreshLocalConversationOnce(queryClient: QueryClient, sessionId
 					void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
 					return;
 				}
+				latest = reconcileSettings(latest);
 				const overlaid = applyLiveDeltaOverlayToPage(queryClient, sessionId, latest);
 				if (overlaid !== latest) liveDeltaOrigin.set(overlaid, latest);
 				applyLiveConversationPage(queryClient, key, overlaid);
@@ -2794,6 +2844,7 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 		queryKey: conversationQueryKey(sessionId, hostId),
 		initialPageParam: undefined as number | undefined,
 		queryFn: async ({ client, pageParam }) => {
+			const reconcileSettings = pageParam === undefined ? guardSettingsRead(client, conversationQueryKey(sessionId, hostId)) : undefined;
 			const startEpoch = !hostId ? conversationNonDeltaEpoch(client, sessionId) : 0;
 			if (!hostId && pageParam === undefined) {
 				clearEvictedPendingFetchOverlay(client, sessionId);
@@ -2806,7 +2857,7 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 						fetched = await fetchConversationPage(sessionId, hostId, pageParam);
 					}
 					if (consumeEvictedPendingFetchOverlay(client, sessionId)) {
-						scheduleEvictedInitialReadRefresh(client, sessionId);
+						scheduleEvictedInitialReadRefresh(client, conversationQueryKey(sessionId));
 					}
 				}
 			} catch (err) {
@@ -2815,10 +2866,11 @@ export function conversationQueryOptions(sessionId: string, hostId?: string) {
 				}
 				throw err;
 			}
+			if (reconcileSettings) fetched = reconcileSettings(fetched);
 			if (!hostId && pageParam === undefined) bumpConversationNonDeltaEpoch(client, sessionId);
 			const page = !hostId && pageParam === undefined ? applyLiveDeltaOverlayToPage(client, sessionId, fetched) : fetched;
 			if (!hostId && pageParam === undefined && consumeEvictedPendingFetchOverlay(client, sessionId)) {
-				scheduleEvictedInitialReadRefresh(client, sessionId);
+				scheduleEvictedInitialReadRefresh(client, conversationQueryKey(sessionId));
 			}
 			if (page !== fetched) liveDeltaOrigin.set(page, fetched);
 			if (!hostId && pageParam !== undefined) {
@@ -3396,15 +3448,12 @@ export function useConversationCommands(
 		onSuccess: invalidate,
 	});
 
-	// The picker stays usable while a pick is being saved, so picks can overlap. Each is
-	// written after the one before it, and only the newest one's answer is kept.
-	const settingsWrites = useRef({ queue: Promise.resolve() as Promise<unknown>, latest: 0 });
-	const setSnapshotSettings = (targetSessionId: string, settings: TurnSettings) => {
+	const setSnapshotSettings = (targetSessionId: string, settings: TurnSettings, settingsUnconfirmed: boolean) => {
 		if (!hostId) bumpConversationNonDeltaEpoch(queryClient, targetSessionId);
 		return queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(targetSessionId, hostId), (current) =>
 			current ? {
 				...current,
-				pages: current.pages.map((page, index) => index === 0 ? { ...page, settings } : page),
+				pages: current.pages.map((page, index) => index === 0 ? { ...page, settings, settingsUnconfirmed } : page),
 			} : current,
 		);
 	};
@@ -3437,43 +3486,67 @@ export function useConversationCommands(
 			}
 		},
 	});
+	const settingsKey = [...CONVERSATION_SETTINGS_MUTATION_KEY, stateSessionId];
+	const choosingSettings = useIsMutating({ mutationKey: settingsKey }) > 0;
 	const chooseSettings = useMutation({
-		// A tail refresh keeps a pick on screen while its write is pending (refreshLocalConversationTail).
-		mutationKey: CONVERSATION_SETTINGS_MUTATION_KEY,
-		// Shown at once, so the next pick builds on this one rather than on the saved settings.
+		mutationKey: settingsKey,
+		// Serialize writes across remounts while showing each new pick immediately.
+		scope: { id: hashKey(settingsKey) },
 		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
-			await queryClient.cancelQueries({ queryKey: conversationQueryKey(targetSessionId, hostId) });
-			setSnapshotSettings(targetSessionId, settings);
-			return { write: ++settingsWrites.current.latest };
-		},
-		mutationFn: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
-			const write = settingsWrites.current.queue.then(async () => {
-				const { data, error } = await clientForSessionHost(hostId).PATCH(
-					"/api/v1/sessions/{sessionId}/conversation/settings",
-					{
-						params: { path: { sessionId: targetSessionId } },
-						body: settings,
-						// Later picks wait behind this one, so it must not hang forever.
-						signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
-					},
-				);
-				if (error) throw error;
-				return data;
-			});
-			settingsWrites.current.queue = write.catch(() => undefined);
-			return write;
-		},
-		onError: (_error, { targetSessionId }, context) => {
-			if (context?.write === settingsWrites.current.latest) refreshSessionInBackground(targetSessionId);
-		},
-		// Confirm from the daemon's response before enabling Remember. A background
-		// snapshot refetch can be slow; it must not expose the previous permission.
-		onSuccess: async (settings, { targetSessionId }, context) => {
-			refreshOrchestratorDefaults(queryClient, hostId);
-			if (context?.write !== settingsWrites.current.latest) return;
 			const queryKey = conversationQueryKey(targetSessionId, hostId);
 			await queryClient.cancelQueries({ queryKey });
-			if (settings) setSnapshotSettings(targetSessionId, settings as TurnSettings);
+			watchConversationEvictions(queryClient);
+			let batches = settingsBatches.get(queryClient);
+			if (!batches) settingsBatches.set(queryClient, (batches = new Map()));
+			const key = hashKey(queryKey);
+			const previous = batches.get(key);
+			const page = cachedLivePage(queryClient, queryKey);
+			const batch: SettingsBatch = previous?.pending ? previous : {
+				latest: 0,
+				pending: true,
+				settings: page?.settings,
+				unconfirmed: Boolean(page?.settingsUnconfirmed),
+			};
+			if (page) batch.selection = { conversationId: page.conversationId, harness: page.harness, settings, settingsUnconfirmed: true };
+			batches.set(key, batch);
+			const optimistic = setSnapshotSettings(targetSessionId, settings, true)?.pages[0]?.settings;
+			return { batch, write: ++batch.latest, optimistic };
+		},
+		mutationFn: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
+			const { data, error, response } = await clientForSessionHost(hostId).PATCH(
+				"/api/v1/sessions/{sessionId}/conversation/settings",
+				{
+					params: { path: { sessionId: targetSessionId } },
+					body: settings,
+					signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
+				},
+			);
+			if (error) throw settingsWriteError(error, response?.status);
+			return data;
+		},
+		// Reconcile before enabling Resume or Remember, even if the refetch stalls.
+		onSettled: async (settings, error, { targetSessionId, settings: picked }, context) => {
+			if (!context) return;
+			const { batch, write, optimistic } = context;
+			const queryKey = conversationQueryKey(targetSessionId, hostId);
+			if (!(error instanceof SettingsRejected)) {
+				batch.settings = settings ?? picked;
+				batch.unconfirmed = !settings;
+			}
+			if (!error) {
+				refreshOrchestratorDefaults(queryClient, hostId);
+				if (write === batch.latest) await queryClient.cancelQueries({ queryKey });
+			}
+			if (write !== batch.latest) return;
+			batch.pending = false;
+			if (batch.selection && batch.settings) {
+				batch.selection = { ...batch.selection, settings: batch.settings, settingsUnconfirmed: batch.unconfirmed };
+			}
+			if (!queryClient.getQueryState(queryKey)) settingsBatches.get(queryClient)?.delete(hashKey(queryKey));
+			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(queryKey)?.pages[0]?.settings;
+			if (batch.settings && (!(error instanceof SettingsRejected) || current === optimistic)) {
+				setSnapshotSettings(targetSessionId, batch.settings, batch.unconfirmed);
+			}
 			refreshSessionInBackground(targetSessionId);
 		},
 	});
@@ -4008,7 +4081,7 @@ export function useConversationCommands(
 		resumeError: resume.error ? apiErrorMessage(resume.error) : undefined,
 		resumeOpenElsewhere: resumeOpenElsewhere(resume.error),
 		compact: compactCommand,
-		choosingSettings: chooseSettings.isPending && chooseSettings.variables?.targetSessionId === sessionId,
+		choosingSettings,
 		chooseSettings: chooseSettingsCommand,
 		/** Saves settings the agent only reads when it starts, then restarts it. The conversation is resumed, not replaced. */
 		chooseStartSettings: chooseStartSettingsCommand,
@@ -4290,7 +4363,10 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		queryKey,
 		enabled: readEnabled,
 		retry: false,
-		refetchInterval: () => (writes.current.open > 0 || (!hostId && getEventsConnectionState() === "connected") ? false : 5_000),
+		refetchInterval: (catalog) => {
+			if (writes.current.open > 0) return false;
+			return hostId || getEventsConnectionState() !== "connected" || catalog.state.data?.some((option) => option.unconfirmed) ? 5_000 : false;
+		},
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/conversation/config-options",
@@ -4324,13 +4400,19 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 			writes.current.pendingByOption.set(optionId, (writes.current.pendingByOption.get(optionId) ?? 0) + 1);
 			await queryClient.cancelQueries({ queryKey });
 			const previous = queryClient.getQueryData<ChatConfigOption[]>(queryKey);
+			const model = previous?.some((option) => option.id === optionId && (option.category === "model" || option.id === "model"));
 			queryClient.setQueryData<ChatConfigOption[]>(queryKey, previous?.map((option) => option.id !== optionId ? option
-				: "value" in value ? { ...option, currentValue: value.value } : { ...option, currentBoolean: value.enabled }));
-			return { previous, write: ++writes.current.latest, controllerEpoch: conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId)) };
+				: "value" in value ? { ...option, currentValue: value.value, ...(model && { unconfirmed: true }) } : { ...option, currentBoolean: value.enabled }));
+			return { previous, model, write: ++writes.current.latest, controllerEpoch: conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId)) };
 		},
-		onError: (_error, { optionId }, context) => {
+		onError: (error, { optionId }, context) => {
 			// A switch since the pick replaced the list; the old agent's must not come back.
 			if (!context?.previous || context.controllerEpoch !== conversationProviderCatalogEpoch(queryClient, sessionUiKey(sessionId as string, hostId))) return;
+			if (context.model && !(error instanceof SettingsRejected)) {
+				writes.current.confirmed = undefined;
+				configOptionsChangedWhileWriting.add(JSON.stringify(queryKey));
+				return;
+			}
 			if (context.write === writes.current.latest) {
 				queryClient.setQueryData(queryKey, writes.current.confirmed ?? context.previous);
 				return;
@@ -4378,14 +4460,14 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 		// with other efforts), sending it would only be refused, so it is dropped instead.
 		const confirmed = writes.current.confirmed;
 		if (confirmed && "value" in value && confirmed.some((option) => option.id === optionId && option.type === "select" && option.choices.length === 0)) {
-			throw new Error(appI18n.t("chat.configOption.noChoices"));
+			throw new SettingsRejected(appI18n.t("chat.configOption.noChoices"));
 		}
 		if (confirmed && !offersValue(confirmed, optionId, value)) return { controllerEpoch, options: confirmed };
 		// A read already in flight when the user picked would otherwise land
 		// after this mutation's setQueryData and put the pre-change catalog
 		// back, reverting the picker to the old value until the next poll.
 		await queryClient.cancelQueries({ queryKey });
-		const { data, error } = await clientForSessionHost(hostId).PATCH(
+		const { data, error, response } = await clientForSessionHost(hostId).PATCH(
 			"/api/v1/sessions/{sessionId}/conversation/config-options/{configId}",
 			{
 				params: {
@@ -4399,7 +4481,7 @@ export function useConversationConfigOptions(sessionId: string | undefined, enab
 				signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
 			},
 		);
-		if (error) throw error;
+		if (error) throw settingsWriteError(error, response?.status);
 		const options = toChatConfigOptions(data?.options);
 		writes.current.confirmed = options;
 		return { controllerEpoch, options };

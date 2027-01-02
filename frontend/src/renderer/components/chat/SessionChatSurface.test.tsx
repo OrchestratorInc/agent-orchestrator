@@ -5,7 +5,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatConfigOption, ChatModel, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ChatConfigOption, ChatModel, ConversationMessage, ConversationSnapshot, TurnSettings } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
@@ -121,7 +121,8 @@ const sideMocks = vi.hoisted(() => ({
 	activeId: "existing-side" as string | undefined,
 	attach: undefined as undefined | ((excerpt: ChatDraftExcerptReference) => Promise<void>),
 	agentSwitch: undefined as AgentSwitchProps | undefined,
-	retryControl: undefined as { resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
+	chooseSettings: undefined as ((settings: TurnSettings) => void) | undefined,
+	retryControl: undefined as { resumeOn?: string; resumeOnPick?: (turnId: string) => Promise<unknown>; retry: (turnId: string) => unknown } | undefined,
 	stageAttachments: undefined as unknown,
 	settingsReady: undefined as boolean | undefined,
 	shownSettings: undefined as unknown,
@@ -287,7 +288,7 @@ vi.mock("./ChatWorkspace", async () => {
 			newWorkDisabled?: boolean;
 			onLinkOpen?: (url: string) => void;
 			onRememberPermissions?: unknown;
-			onChooseSettings?: unknown;
+			onChooseSettings?: typeof sideMocks.chooseSettings;
 			onContinueTurn?: () => Promise<unknown> | void;
 			session?: WorkspaceSession;
 			configOptionError?: string;
@@ -306,6 +307,7 @@ vi.mock("./ChatWorkspace", async () => {
 			sideMocks.connectorsMenu = connectorsMenu;
 			sideMocks.attach = onAddToSideChat;
 			sideMocks.agentSwitch = agentSwitch;
+			sideMocks.chooseSettings = onChooseSettings;
 			sideMocks.retryControl = retryControl;
 			sideMocks.rollback = onRollback;
 			sideMocks.promoteQueuedTurn = onPromoteQueuedTurn;
@@ -1383,6 +1385,85 @@ describe("SessionChatSurface usage-limited chat", () => {
 			targetHarness: "claude-code", queueWhenBusy: true,
 		}));
 		expect(conversationCommandState.send).not.toHaveBeenCalled();
+	});
+
+	it("offers immediate Resume on the selected model or agent while the original model waits for reset", async () => {
+		const usageLimit = { autoResume: false, resetsAt: new Date(Date.now() + 60_000).toISOString() };
+		const held = { ...limited, model: "claude-opus-4-7", usageLimit };
+		conversationState.snapshot = {
+			...snapshotFor(session.id), harness: "claude-code", turns: [held, queued], settings: { model: held.model },
+		};
+		const client = new QueryClient();
+		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>;
+		const view = render(surface());
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
+		conversationState.snapshot = { ...conversationState.snapshot, settings: { model: "claude-sonnet-4-6" } };
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toMatch(/sonnet/i);
+		await act(async () => sideMocks.agentSwitch?.onPendingChange({ harness: "codex" }));
+		expect(sideMocks.retryControl?.resumeOn).toBe("Codex");
+	});
+
+	it("waits for the chosen model when the limited turn ran on the agent default", () => {
+		let client = new QueryClient();
+		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "codex" }} /></Wrapper>;
+		conversationState.snapshot = { ...snapshotFor(session.id), turns: [limited] };
+		const view = render(surface());
+		act(() => sideMocks.chooseSettings?.({ model: "gpt-5.4-mini" }));
+		act(() => sideMocks.chooseSettings?.({ model: "rejected" }));
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
+		conversationState.snapshot = { ...conversationState.snapshot, settings: { model: "gpt-5.4-mini" } };
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i);
+		view.unmount();
+		client = new QueryClient();
+		const reopened = render(surface());
+		expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i);
+		conversationState.snapshot = { ...conversationState.snapshot, turns: [{ ...limited, id: "another-turn" }] };
+		reopened.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
+	});
+
+	it.each([false, true])("offers Resume for a model picked mid-turn without a recorded model (unconfirmed at limit: %s)", async (unconfirmed) => {
+		const id = `mid-turn-${unconfirmed}`;
+		const running = { id, state: "running" as const, requestedAt: limited.requestedAt };
+		const held = { ...limited, id, usageLimit: { autoResume: false, resetsAt: new Date(Date.now() + 60_000).toISOString() } };
+		const client = new QueryClient();
+		const surface = (cache = client) => <Wrapper client={cache}><SessionChatSurface session={{ ...session, provider: "codex" }} /></Wrapper>;
+		conversationState.snapshot = {
+			...snapshotFor(session.id), controller: { state: "busy" }, turns: [running, queued], settings: { model: "gpt-5.4" },
+		};
+		const view = render(surface());
+		conversationState.snapshot = { ...conversationState.snapshot, settings: { model: "gpt-5.4-mini" }, settingsUnconfirmed: unconfirmed };
+		view.rerender(surface());
+		conversationState.snapshot = { ...conversationState.snapshot, controller: { state: "ready" }, turns: [held, queued] };
+		view.rerender(surface());
+		if (unconfirmed) {
+			view.unmount();
+			conversationState.snapshot = { ...conversationState.snapshot, settingsUnconfirmed: false };
+			render(surface(new QueryClient()));
+		}
+		await waitFor(() => expect(sideMocks.retryControl?.resumeOn).toMatch(/mini/i));
+	});
+
+	it("detects provider model changes when the limited turn has no recorded model", () => {
+		withTurns([limited, queued]);
+		configState.loaded = true;
+		const modelOption = (currentValue: string): ChatConfigOption => ({
+			id: "model", category: "model", name: "Model", type: "select", currentValue,
+			choices: [{ value: "opus", name: "Opus" }, { value: "sonnet", name: "Sonnet" }],
+		});
+		configState.options = [modelOption("opus")];
+		const client = new QueryClient();
+		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session, provider: "claude-code" }} /></Wrapper>;
+		const view = render(surface());
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
+		configState.options = [modelOption("sonnet")];
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toMatch(/sonnet/i);
+		configState.options = [modelOption("opus")];
+		view.rerender(surface());
+		expect(sideMocks.retryControl?.resumeOn).toBeUndefined();
 	});
 
 	it("resumes on the picked agent, switching in the same request", async () => {
@@ -2674,6 +2755,17 @@ describe("controller catalogs during an interface handoff", () => {
 });
 
 describe("project remembering waits for provider permissions", () => {
+	it("does not offer to remember an approval mode until the save is confirmed", () => {
+		conversationState.snapshot = { capabilities: [], settings: { approvalMode: "auto" }, settingsUnconfirmed: true };
+		const client = new QueryClient();
+		const surface = () => <Wrapper client={client}><SessionChatSurface session={{ ...session }} /></Wrapper>;
+		const view = render(surface());
+		expect(screen.getByTestId("remember-available")).toHaveTextContent("false");
+		conversationState.snapshot = { ...conversationState.snapshot, settingsUnconfirmed: false };
+		view.rerender(surface());
+		expect(screen.getByTestId("remember-available")).toHaveTextContent("true");
+	});
+
 	it.each([undefined, "Catalog unavailable"])("withholds Remember when provider catalog is not known (%s)", (error) => {
 		conversationState.snapshot = { capabilities: ["config_options"] };
 		configState.error = error;
