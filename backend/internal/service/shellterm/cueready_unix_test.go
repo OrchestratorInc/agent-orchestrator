@@ -266,6 +266,8 @@ func TestCueShellRunsCommandAtFirstPromptWithoutInput(t *testing.T) {
 		{name: "bashrc replaces PROMPT_COMMAND", shell: "bash", bashrc: "PROMPT_COMMAND='history -a'\n"},
 		{name: "bashrc PROMPT_COMMAND ends in semicolon", shell: "bash", bashrc: "PROMPT_COMMAND='history -a;'\n"},
 		{name: "bashrc with set -e ends in a failed check", shell: "bash", bashrc: "set -e\n[ -f ~/missing ] && . ~/missing\n"},
+		{name: "bashrc with set -u replaces PROMPT_COMMAND", shell: "bash", bashrc: "set -u\nPROMPT_COMMAND='history -a'\n"},
+		{name: "bashrc PROMPT_COMMAND array runs before the command", shell: "bash", bashrc: "PROMPT_COMMAND=(true 'rm -f ~/ran')\n"},
 		{name: "zsh", shell: "zsh"},
 		{name: "fish", shell: "fish"},
 	} {

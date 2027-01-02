@@ -17,8 +17,13 @@ import (
 const cueBashRC = `if [ -f ~/.bashrc ]; then . ~/.bashrc || :; fi
 case "${PROMPT_COMMAND[*]-}" in
 *AO_CUE_READY_SENT*) ;;
-*) PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND
-}${AO_CUE_HOOK-}" ;;
+*)
+if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]] && (( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501 )); then
+PROMPT_COMMAND+=("${AO_CUE_HOOK-}")
+else
+PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND
+}${AO_CUE_HOOK-}"
+fi ;;
 esac
 unset AO_CUE_HOOK
 `
@@ -121,7 +126,7 @@ func prepareCueShell(dataDir string, argv []string, env map[string]string, comma
 			run = " if [ -f " + shellSingleQuote(commandFile) + " ]; then . " + shellSingleQuote(commandFile) + "; fi;"
 			result.autorun = true
 		}
-		hook := "if [ -z \"$AO_CUE_READY_SENT\" ]; then printf ready > " + shellSingleQuote(result.file) + "; AO_CUE_READY_SENT=1;" + run + " fi"
+		hook := "if [ -z \"${AO_CUE_READY_SENT-}\" ]; then printf ready > " + shellSingleQuote(result.file) + "; AO_CUE_READY_SENT=1;" + run + " fi"
 		if runtime.GOOS != "windows" {
 			rcfile, err := writeCueBashRC(dir)
 			if err != nil {
