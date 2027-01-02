@@ -667,6 +667,13 @@ func TestAReportArrivesWholeOrNotAtAll(t *testing.T) {
 		}
 		old("interrupted")
 	}
+	limit := maxVerifyFiles
+	maxVerifyFiles = 3 << 10
+	if _, err := deliver(t, folder, out, result, 0); err == nil || !strings.Contains(err.Error(), "its files are larger than") {
+		t.Errorf("too much arrives: err = %v", err)
+	}
+	maxVerifyFiles = limit
+	old("too large")
 	missing := result
 	missing.TestLog = "test.log"
 	if _, err := deliver(t, folder, out, missing, 0); err == nil || !strings.Contains(err.Error(), "test.log is not among its files") {
