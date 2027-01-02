@@ -4106,6 +4106,7 @@
 	"settings.harness.remoteBrowserAuthNote": "O login no navegador pode exigir um navegador no host ou encaminhamento da porta de retorno.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "Atualizar",
+	"settings.harness.upgrade": "Atualizar para a v2",
 	"settings.harness.updateAll": "Atualizar todos",
 	"settings.harness.startingAllUpdates": "Iniciando atualizações…",
 	"settings.harness.updateAvailable": "Atualização disponível",

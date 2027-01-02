@@ -4009,6 +4009,7 @@
 	"settings.harness.remoteBrowserAuthNote": "ブラウザーでのサインインには、ホスト上のブラウザーまたはコールバックポートの転送が必要な場合があります。",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "更新",
+	"settings.harness.upgrade": "アップグレード",
 	"settings.harness.updateAll": "すべて更新",
 	"settings.harness.startingAllUpdates": "更新を開始中…",
 	"settings.harness.updateAvailable": "アップデート可能",

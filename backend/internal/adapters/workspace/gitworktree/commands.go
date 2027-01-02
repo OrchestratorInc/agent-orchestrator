@@ -58,6 +58,22 @@ func worktreeAddNewBranchArgs(repo, branch, path, baseRef string, force bool) []
 	return append(args, "-b", branch, path, baseRef)
 }
 
+// worktreeAddPath returns the worktree path in the arguments built by
+// worktreeAddBranchArgs and worktreeAddNewBranchArgs.
+func worktreeAddPath(args []string) (string, bool) {
+	if len(args) < 5 || args[2] != "worktree" || args[3] != "add" {
+		return "", false
+	}
+	rest := args[4:]
+	if rest[0] == worktreeAddForce {
+		rest = rest[1:]
+	}
+	if len(rest) > 2 && rest[0] == "-b" {
+		rest = rest[2:]
+	}
+	return rest[0], true
+}
+
 // worktreeRemoveArgs intentionally omits --force: a dirty worktree (uncommitted
 // agent work) MUST cause `git worktree remove` to fail, so the post-prune
 // "still registered" check in Destroy surfaces the refusal to the Session
