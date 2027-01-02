@@ -881,6 +881,14 @@ export interface CloudDeepLinkSignIn {
   signIn?: CloudSignInContext;
 }
 
+// Whether an account is saved and no sign-in is still waiting for its return
+// link. An abandoned attempt stays stored after it expires, so it doesn't count.
+async function isSignedInWithNothingPending(dataDir: string): Promise<boolean> {
+  const { session, pkce } = await withAuthMutation(dataDir, () => readAuthStore(dataDir));
+  return session !== null && !isLocalSession(session) && (!pkce || pkce.expiresAt < Date.now());
+}
+
+/** Null when the link has nothing to sign in with, so the caller only brings the app forward. */
 export async function handleCloudDeepLink(
   rawURL: string,
   dataDir: string,
@@ -892,16 +900,16 @@ export async function handleCloudDeepLink(
   let completed: CompletedCloudSignIn;
   try {
     const error = url.searchParams.get("error");
-    if (error) {
+    if (error !== null) {
       throw new Error(
         url.searchParams.get("error_description") || `WorkOS sign-in failed: ${error}`,
       );
     }
-    completed = await completeCloudSignIn(
-      url.searchParams.get("code"),
-      url.searchParams.get("state"),
-      dataDir,
-    );
+    const code = url.searchParams.get("code");
+    const callbackState = url.searchParams.get("state");
+    // The return page drops its query, so reloading its tab opens the bare link.
+    if (code === null && callbackState === null && (await isSignedInWithNothingPending(dataDir))) return null;
+    completed = await completeCloudSignIn(code, callbackState, dataDir);
   } catch (error) {
     noteCloudSignInState({ phase: "failed", reason: signInFailureReason(error), source });
     throw error;
@@ -941,7 +949,7 @@ function startLoopbackCallbackServer(dataDir: string): void {
     void (async () => {
       try {
         const error = requestURL.searchParams.get("error");
-        if (error) {
+        if (error !== null) {
           throw new Error(
             requestURL.searchParams.get("error_description") ||
               `WorkOS sign-in failed: ${error}`,
