@@ -129,3 +129,42 @@ func TestQwenProviderAddsTheRouteEndpointToAnExistingModel(t *testing.T) {
 		t.Fatalf("Qwen settings = %s, %v", data, err)
 	}
 }
+
+func TestQwenProviderUsesTheAnthropicRootURL(t *testing.T) {
+	for name, before := range map[string]string{
+		"new model":                            `{}`,
+		"saved by older release":               `{"modelProviders":{"anthropic":[{"id":"claude-test","envKey":"ANTHROPIC_API_KEY","baseUrl":"https://api.anthropic.com/v1"}]}}`,
+		"another model saved by older release": `{"modelProviders":{"anthropic":[{"id":"claude-other","envKey":"ANTHROPIC_API_KEY","baseUrl":"https://api.anthropic.com/v1"},{"id":"claude-test","envKey":"ANTHROPIC_API_KEY"}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("QWEN_HOME", dir)
+			path := filepath.Join(dir, "settings.json")
+			if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := saveQwenProvider(t.Context(), "ANTHROPIC_API_KEY", "claude-test"); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings struct {
+				ModelProviders struct {
+					Anthropic []struct {
+						BaseURL string `json:"baseUrl"`
+					} `json:"anthropic"`
+				} `json:"modelProviders"`
+			}
+			if err := json.Unmarshal(data, &settings); err != nil || len(settings.ModelProviders.Anthropic) == 0 {
+				t.Fatalf("Qwen settings = %s, %v", data, err)
+			}
+			for _, model := range settings.ModelProviders.Anthropic {
+				if model.BaseURL != "https://api.anthropic.com" {
+					t.Fatalf("Qwen settings = %s", data)
+				}
+			}
+		})
+	}
+}
