@@ -2786,7 +2786,7 @@ WHERE t.conversation_id = sqlc.arg(conversation_id)
   )
   AND (sqlc.arg(provider_turn_id) = '' OR t.provider_turn_id = sqlc.arg(provider_turn_id))
   AND t.started_at > sqlc.arg(after_at)
-  AND t.completed_at > sqlc.arg(after_at)
+  AND t.completed_at > sqlc.arg(completed_after)
 ORDER BY t.completed_at DESC LIMIT 1;
 
 -- Session conversations still waiting for the user to sign in again, with the

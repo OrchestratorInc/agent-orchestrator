@@ -7252,7 +7252,7 @@ WHERE t.conversation_id = ?1
   )
   AND (?3 = '' OR t.provider_turn_id = ?3)
   AND t.started_at > ?4
-  AND t.completed_at > ?4
+  AND t.completed_at > ?5
 ORDER BY t.completed_at DESC LIMIT 1
 `
 
@@ -7261,6 +7261,7 @@ type SelectVerifiedAuthenticationTurnParams struct {
 	Generation     interface{}
 	ProviderTurnID interface{}
 	AfterAt        sql.NullTime
+	CompletedAfter sql.NullTime
 }
 
 // A completed turn proves usable authentication only for the current controller
@@ -7271,6 +7272,7 @@ func (q *Queries) SelectVerifiedAuthenticationTurn(ctx context.Context, arg Sele
 		arg.Generation,
 		arg.ProviderTurnID,
 		arg.AfterAt,
+		arg.CompletedAfter,
 	)
 	var i ConversationTurn
 	err := row.Scan(

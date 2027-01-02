@@ -2797,9 +2797,17 @@ func authenticationEvidence(ctx context.Context, q *gen.Queries, conversationID,
 	if account.AuthChangedAt != nil && account.AuthChangedAt.After(cutoff) {
 		cutoff = *account.AuthChangedAt
 	}
+	// A completion already verified cannot advance the account. Bound the
+	// indexed lookup before SQLite builds the list of archived completions.
+	// An overlapping turn may have started before the last verification.
+	completedAfter := cutoff
+	if account.ReauthRequiredAt == nil && account.AuthVerifiedAt != nil && account.AuthVerifiedAt.After(completedAfter) {
+		completedAfter = *account.AuthVerifiedAt
+	}
 	turn, err := q.SelectVerifiedAuthenticationTurn(ctx, gen.SelectVerifiedAuthenticationTurnParams{
 		ConversationID: conversationID, Generation: generation, ProviderTurnID: providerTurnID,
-		AfterAt: sql.NullTime{Time: cutoff, Valid: true},
+		AfterAt:        sql.NullTime{Time: cutoff, Valid: true},
+		CompletedAfter: sql.NullTime{Time: completedAfter, Valid: true},
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return account, nil, nil
