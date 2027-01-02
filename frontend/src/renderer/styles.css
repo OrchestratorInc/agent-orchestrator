@@ -8488,7 +8488,7 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
 	color: inherit;
 }
 
-[data-chat-find-surface] ::highlight(chat-annotation-draft) {
+[data-chat-selection] ::highlight(chat-annotation-draft) {
 	background-color: var(--color-term-selection-light);
 	color: inherit;
 }
@@ -8499,12 +8499,12 @@ html[data-native-browser-composition="true"] .browser-popout-frame {
  * --color-comment-quote-edge (tokens.css) is the quote's edge in the comment
  * pane and the "From a comment thread" card, the same hue.
  */
-[data-chat-find-surface] ::highlight(ao-comment) {
+[data-chat-comments] ::highlight(ao-comment) {
 	background-color: var(--color-comment-highlight);
 	color: inherit;
 }
 
-[data-chat-find-surface] ::highlight(ao-comment-active) {
+[data-chat-comments] ::highlight(ao-comment-active) {
 	background-color: var(--color-comment-highlight-strong);
 	color: inherit;
 }

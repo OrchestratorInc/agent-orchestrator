@@ -5023,7 +5023,8 @@ export function Timeline({
 	// Coming back to a chat the reader left mid-history reopens there, not at the end.
 	const pendingReading = useRef<ReadingPosition | undefined>(readingPositions.get(uiSessionId));
 	const pinnedRef = useRef(!pendingReading.current);
-	const [pinned, setPinned] = useState(!pendingReading.current);
+	const [followState, setFollowState] = useState<"opening" | "following" | "reading">(pendingReading.current ? "reading" : "opening");
+	const pinned = followState !== "reading";
 	const getScroller = useCallback(() => scroller.current, []);
 	// A bubbles chat keeps its newest bubble still while a reply streams above it (useScrollFollow).
 	const followsBubbles = Boolean(useContext(BubbleReplies));
@@ -5070,7 +5071,7 @@ export function Timeline({
 	}, []);
 	const setPinnedNow = useCallback((next: boolean) => {
 		pinnedRef.current = next;
-		setPinned(next);
+		setFollowState(next ? "following" : "reading");
 	}, []);
 	// The reader took over (scrolled up, opened a disclosure): stop following.
 	const releaseFollow = useCallback(() => {
@@ -6556,7 +6557,10 @@ export function Timeline({
 			lastScrollTop.current = instance.scrollElement.scrollTop;
 		},
 		rangeExtractor: (range) => {
-			const indexes = defaultRangeExtractor(range);
+			const visibleTurns = range.endIndex - range.startIndex + 1;
+			const indexes = defaultRangeExtractor(followState === "opening" && range.endIndex === range.count - 1
+				? { ...range, overscan: Math.min(range.overscan, visibleTurns) }
+				: range);
 			let added = false;
 			const editing = messageEdit ? groups.findIndex((group) => turnEditing(group, messageEdit)) : -1;
 			if (editing >= 0 && !indexes.includes(editing)) {
@@ -8044,6 +8048,9 @@ export function Timeline({
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
+			data-chat-find-open={find.open ? "" : undefined}
+			data-chat-comments={commentColumn ? "" : undefined}
+			data-chat-selection={selectionAction || editingAnnotation ? "" : undefined}
 			className="relative flex min-h-0 flex-1 flex-col [--edge-fade-end-size:var(--space-3)] [--edge-fade-surface:var(--color-bg-primary)]"
 			data-testid="chat-timeline"
 			// The timeline is a fixed-size flex item with its own scroll viewport.
