@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { isSupportedImageAttachment, useLocalImageUrls } from "./useLocalImageUrls";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { appI18n } from "../i18n";
+import { raceAbort } from "../lib/cloud-cp/transport";
 import { chatDraftScopeSessionId } from "../lib/chat-drafts";
 import { INLINE_ATTACHMENT_BYTES, type OutgoingAttachment } from "../lib/attachment-uploads";
 import { isCloudAttachmentReference } from "../lib/cloud-attachment-reference";
@@ -8,6 +11,7 @@ import { isCloudAttachmentReference } from "../lib/cloud-attachment-reference";
 // paste/drop time instead of after submit. Files have no size cap: one too
 // large to inline is streamed to the daemon from disk (lib/attachment-uploads).
 export const MAX_ATTACHMENTS = 8;
+export const attachmentLimitMessage = () => appI18n.t("chat.draft.attachmentLimit", { max: MAX_ATTACHMENTS });
 
 const mb = (bytes: number) => Math.round(bytes / (1024 * 1024));
 
@@ -21,11 +25,6 @@ export type FileAttachment = {
 	bytes: number;
 	/** File name for display. */
 	name: string;
-	/**
-	 * URL used to render the thumbnail preview (for images only): a data: URL of
-	 * the bytes read, or, for an image too large to read, an object URL of the
-	 * file on disk.
-	 */
 	dataUrl?: string;
 	/**
 	 * Base64 payload without the "data:...;base64," prefix, for upload. Only a
@@ -81,7 +80,7 @@ export type FileAttachmentOptions = {
 };
 
 /** A file still being read or staged. Its type is known from the start, so its placeholder can take the shape its tile will. */
-type PendingFileAttachment = Pick<FileAttachment, "id" | "name" | "mimeType" | "file">;
+type PendingFileAttachment = Pick<FileAttachment, "id" | "name" | "mimeType" | "file"> & { batchIds: readonly string[] };
 
 type SharedAttachmentUpdate = {
 	pending: number;
@@ -91,6 +90,7 @@ type SharedAttachmentUpdate = {
 };
 
 type SharedAttachmentEntry = {
+	tail?: Promise<unknown>;
 	pending: Map<symbol, PendingFileAttachment[]>;
 	generation: number;
 	listeners: Map<symbol, (update: SharedAttachmentUpdate) => void>;
@@ -335,24 +335,17 @@ export function purgeFileAttachments(key: string): void {
 	if (entry.listeners.size === 0) sharedAttachmentEntries.delete(key);
 }
 
-// Client-side mirror of the backend image-preview allowlist. Non-image files can
-// still be attached; they render with the generic file icon.
-const SUPPORTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp"]);
+export { isSupportedImageAttachment };
 
-export const isSupportedImageAttachment = (type: string) =>
-	SUPPORTED_IMAGE_TYPES.has(type.toLowerCase().trim());
-
-/**
- * A thumbnail URL for an image too large to read. It names the file on disk
- * rather than holding its bytes, so it is not revoked: it costs a handle, and
- * the attachment may be shown again after a remount.
- */
-const fileObjectUrl = (file: File): string | undefined =>
-	typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : undefined;
-
-const readFileAsBase64 = (file: File): Promise<{ dataUrl: string; data: string }> =>
+const readFileAsBase64 = (file: File, signal: AbortSignal): Promise<{ dataUrl: string; data: string }> =>
 	new Promise((resolve, reject) => {
 		const reader = new FileReader();
+		const abort = () => {
+			reader.abort();
+			reject(signal.reason);
+		};
+		signal.addEventListener("abort", abort, { once: true });
+		reader.onloadend = () => signal.removeEventListener("abort", abort);
 		reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
 		reader.onload = () => {
 			const dataUrl = typeof reader.result === "string" ? reader.result : "";
@@ -393,18 +386,24 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 	const [preparing, setPreparing] = useState(() => sharedAttachmentPending(initialKey));
 	const [pendingAttachments, setPendingAttachments] = useState<PendingFileAttachment[]>(() =>
 		initialKey ? [...(sharedAttachmentEntries.get(initialKey)?.pending.values() ?? [])].flat() : []);
+	const { urls: previewUrls, startPreviews } = useLocalImageUrls(
+		[...attachments, ...pendingAttachments].slice(0, MAX_ATTACHMENTS).flatMap(({ file }) => file ?? []),
+		maxAttachmentBytes,
+	);
 	const attachmentsRef = useRef<FileAttachment[]>(initialAttachments);
 	const initialKeyRef = useRef(initialKey);
 	const listenerTokenRef = useRef(Symbol("file-attachment-listener"));
+	const localPending = useRef(new Set<PendingFileAttachment>());
 	const pendingReadsRef = useRef<Set<Promise<unknown>>>(new Set());
-	const addQueueRef = useRef<Promise<unknown>>(Promise.resolve());
-	const queuedAddsRef = useRef(0);
+	const addQueueRef = useRef<Promise<unknown> | undefined>(undefined);
 	const generationRef = useRef(0);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (initialKeyRef.current === initialKey) return;
 		generationRef.current++;
 		initialKeyRef.current = initialKey;
+		addQueueRef.current = undefined;
+		pendingReadsRef.current.clear();
 		attachmentsRef.current = initialAttachments;
 		setAttachments(initialAttachments);
 		setError(null);
@@ -428,63 +427,45 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		});
 	}, [initialKey, onAttachmentsChange]);
 
+	const reportError = useCallback((message: string) => {
+		const append = (previous?: string | null) => previous ? previous + " " + message : message;
+		if (initialKey) notifySharedAttachmentEntry(initialKey, { error: append(sharedAttachmentEntries.get(initialKey)?.error) });
+		else setError(append);
+	}, [initialKey]);
+
 	const processFiles = useCallback(async (batch: { file: File; id: string }[], generation: number, sharedWork?: SharedAttachmentWork): Promise<FileAttachment[]> => {
 		if (generationRef.current !== generation) return [];
 		if (initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork)) return [];
 		// A file removed while it waited is not read, staged or attached.
 		const cancelled = (id: string) => pendingFileControllers.get(id)?.signal.aborted !== false;
-		const pendingIds = new Map(batch.map(({ file, id }) => [file, id]));
-		const files = batch.flatMap(({ file, id }) => (cancelled(id) ? [] : [file]));
-		// Filter out directories - they have type "" and size 0 in most browsers
-		const validFiles = files.filter((file) => {
-			// Exclude directories (they typically have no type and size 0)
-			// Also exclude items that might be folders based on common patterns
-			if (file.type === "" && file.name.endsWith("/")) return false;
-			// Some browsers report directories as size 0 with empty type
-			if (file.type === "" && file.size === 0) return false;
-			return true;
-		});
-
-		if (validFiles.length === 0) return [];
-
+		const files = batch.filter(({ id }) => !cancelled(id));
+		if (!files.length) return [];
 		const errors = new Set<string>();
-		// Block SVG files for security (active content)
-		const blockedFiles = validFiles.filter(
-			(file) => file.type.toLowerCase().trim() === "image/svg+xml",
-		);
-		if (blockedFiles.length > 0) {
-			errors.add("SVG files are not supported for security reasons.");
-		}
-		const valid = validFiles.filter(
-			(file) => file.type.toLowerCase().trim() !== "image/svg+xml",
-		);
 
 		// Check metadata before each read so rejected files never enter JS memory.
 		// Only a small file is read; a large one stays a handle on disk and is
 		// streamed to the daemon when it is sent.
 		const pendingReads = (async () => {
-			const results: Array<{ file: File; result?: { dataUrl: string; data: string } }> = [];
-			for (const file of valid) {
+			const results: Array<{ id: string; file: File; result?: { dataUrl: string; data: string } }> = [];
+			for (const { id, file } of files) {
+				if (cancelled(id)) continue;
 				if (generationRef.current !== generation ||
 					(initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork))) break;
-				if (maxAttachmentBytes !== undefined && file.size > maxAttachmentBytes) {
-					errors.add(`Each file must be under ${mb(maxAttachmentBytes)} MB.`);
-					continue;
-				}
 				if (attachmentsRef.current.length + results.length >= MAX_ATTACHMENTS) {
-					errors.add(`You can attach up to ${MAX_ATTACHMENTS} files.`);
+					errors.add(attachmentLimitMessage());
 					break;
 				}
 				if (maxAttachmentBytes === undefined && file.size > INLINE_ATTACHMENT_BYTES) {
-					results.push({ file });
+					results.push({ id, file });
 					continue;
 				}
-				const result = await readFileAsBase64(file).catch(() => null);
+				const result = await readFileAsBase64(file, pendingFileControllers.get(id)!.signal).catch(() => null);
+				if (cancelled(id)) continue;
 				if (!result) {
 					errors.add(`Some files couldn't be read and were skipped.`);
 					continue;
 				}
-				results.push({ file, result });
+				results.push({ id, file, result });
 			}
 			return results;
 		})();
@@ -495,15 +476,16 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		if (initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork)) return [];
 
 		const fresh: FileAttachment[] = [];
-		for (const { file, result } of results) {
+		for (const { id, file, result } of results) {
+			if (cancelled(id)) continue;
 			const isImage = file.type.startsWith("image/") && isSupportedImageAttachment(file.type);
 			// The file keeps its pending id, which its chip and cancellation use.
 			fresh.push({
-				id: pendingIds.get(file) ?? crypto.randomUUID(),
+				id,
 				mimeType: file.type || "application/octet-stream",
 				bytes: file.size,
 				name: file.name,
-				dataUrl: isImage ? result?.dataUrl ?? fileObjectUrl(file) : undefined,
+				dataUrl: isImage ? result?.dataUrl : undefined,
 				data: result?.data,
 				file,
 			});
@@ -513,7 +495,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		const acceptedFresh: FileAttachment[] = [];
 		for (const a of fresh) {
 			if (accepted.length >= MAX_ATTACHMENTS) {
-				errors.add(`You can attach up to ${MAX_ATTACHMENTS} files.`);
+				errors.add(attachmentLimitMessage());
 				break;
 			}
 			accepted.push(a);
@@ -523,8 +505,15 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		// Append to the live list, read after any wait: a removal that happened
 		// while bytes were being staged must not resurrect an older snapshot.
 		const commit = (prepared: FileAttachment[]) => {
-			const next = [...attachmentsRef.current, ...prepared];
+			const shared = initialKey ? sharedAttachmentEntries.get(initialKey)?.attachments : undefined;
+			const latest = shared?.map((item) => attachmentsRef.current.find(({ id }) => id === item.id) ?? item);
+			const next = [...(latest ?? attachmentsRef.current), ...prepared];
 			added = [...added, ...prepared];
+			if (prepareEach && added.length > 1) {
+				const order = (item: FileAttachment) => batch.findIndex(({ id }) => id === item.id);
+				added.sort((a, b) => order(a) - order(b));
+				next.sort((a, b) => order(a) - order(b));
+			}
 			attachmentsRef.current = next;
 			setAttachments(next);
 			onAttachmentsChange?.(next);
@@ -546,7 +535,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 				const signal = pendingFileControllers.get(attachment.id)?.signal;
 				if (!signal || signal.aborted) return;
 				try {
-					const [prepared] = await prepareAttachments([attachment], signal);
+					const [prepared] = await raceAbort(prepareAttachments([attachment], signal), signal);
 					if (!prepared) throw new Error("Attachment staging returned an incomplete result");
 					if (!current() || signal.aborted) return;
 					commit([prepared]);
@@ -567,7 +556,8 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 					// Removing a file waits for its batch and drops it; removing them
 					// all lets the preparer stop.
 					const signals = acceptedFresh.flatMap((attachment) => pendingFileControllers.get(attachment.id)?.signal ?? []);
-					prepared = await prepareAttachments(acceptedFresh, whenAllAborted(signals));
+					const signal = whenAllAborted(signals);
+					prepared = await raceAbort(prepareAttachments(acceptedFresh, signal), signal);
 					if (generationRef.current !== generation) return [];
 					if (initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork)) return [];
 					if (prepared.length !== acceptedFresh.length) {
@@ -576,10 +566,14 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 				} catch {
 					if (generationRef.current !== generation) return [];
 					if (initialKey && sharedWork && !sharedAttachmentWorkIsCurrent(initialKey, sharedWork)) return [];
-					errors.add("Files couldn’t be saved. Nothing was attached.");
-					const message = Array.from(errors).join(" ");
-					setError(message);
-					if (initialKey) notifySharedAttachmentEntry(initialKey, { error: message });
+					const failed = acceptedFresh.filter(({ id }) => !cancelled(id));
+					if (failed.length) {
+						const names = failed.map(({ name }) => name).join(", ");
+						const pending = initialKey ? sharedAttachmentEntries.get(initialKey)?.pending.size : localPending.current.size;
+						const otherFiles = attachmentsRef.current.length || (pending ?? 0) > (initialKey ? 1 : failed.length);
+						errors.add(otherFiles ? appI18n.t("chat.draft.attachFailed", { names }) : "Files couldn’t be saved. Nothing was attached.");
+					}
+					if (errors.size) reportError([...errors].join(" "));
 					return [];
 				}
 			}
@@ -587,52 +581,82 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 			const kept = prepared.filter((_, index) => !cancelled(acceptedFresh[index]!.id));
 			if (kept.length > 0) commit(kept);
 		}
-		const nextError = errors.size > 0 ? Array.from(errors).join(" ") : null;
-		setError(nextError);
-		if (initialKey) notifySharedAttachmentEntry(initialKey, { error: nextError });
+		if (errors.size && current()) reportError([...errors].join(" "));
 		return added;
-	}, [initialKey, maxAttachmentBytes, onAttachmentsChange, prepareAttachments, prepareEach]);
+	}, [initialKey, maxAttachmentBytes, onAttachmentsChange, prepareAttachments, prepareEach, reportError]);
+
+	const getPendingAttachments = useCallback(() => initialKey
+		? [...(sharedAttachmentEntries.get(initialKey)?.pending.values() ?? [])].flat()
+		: [...localPending.current], [initialKey]);
 
 	/** Resolves with the attachments this batch actually added, staged when staging is on. */
-	const addFiles = useCallback((files: Iterable<File>, ids?: ReadonlyMap<File, string>): Promise<FileAttachment[]> => {
+	const addFiles = useCallback((files: Iterable<File>, ids?: ReadonlyMap<File, string>, reservedSlots = 0): Promise<FileAttachment[]> => {
 		// Serialize batches. Two paste/drop events can arrive before React publishes
 		// `preparing`; processing both against the same attachment snapshot could
 		// otherwise exceed count/byte caps or overwrite one batch with the other.
-		const batch = Array.from(files);
-		if (batch.length === 0) return Promise.resolve([]);
 		const sharedKey = initialKey;
+		const entry = sharedKey ? sharedEntry(sharedKey) : undefined;
+		const previous = entry ? entry.tail : addQueueRef.current;
+		if (!previous) {
+			setError(null);
+			if (sharedKey) notifySharedAttachmentEntry(sharedKey, { error: null });
+		}
+		const pendingFiles = getPendingAttachments();
+		const occupied = new Set([...attachmentsRef.current, ...pendingFiles].map(({ id }) => id));
+		const batch: File[] = [];
+		const errors = new Set<string>();
+		for (const file of files) {
+			if (!file.type && (!file.size || file.name.endsWith("/"))) continue;
+			if (file.type.toLowerCase().trim() === "image/svg+xml") {
+				errors.add("SVG files are not supported for security reasons.");
+			} else if (maxAttachmentBytes !== undefined && file.size > maxAttachmentBytes) {
+				errors.add(`Each file must be under ${mb(maxAttachmentBytes)} MB.`);
+			} else if (occupied.size + batch.length + reservedSlots >= MAX_ATTACHMENTS) {
+				errors.add(attachmentLimitMessage());
+				break;
+			} else batch.push(file);
+		}
+		if (errors.size) reportError([...errors].join(" "));
+		if (!batch.length) return Promise.resolve([]);
+		startPreviews(batch);
 		const generation = generationRef.current;
-		const pending = batch.map((file) => ({ id: ids?.get(file) ?? crypto.randomUUID(), name: file.name, mimeType: file.type, file }));
+		const batchIds = batch.map((file) => ids?.get(file) ?? crypto.randomUUID());
+		const pending = batch.map((file, index) => ({ id: batchIds[index]!, name: file.name, mimeType: file.type, file, batchIds }));
 		for (const file of pending) pendingFileControllers.set(file.id, new AbortController());
 		const entries = batch.map((file, index) => ({ file, id: pending[index]!.id }));
 		const sharedWork = sharedKey ? beginSharedAttachmentWork(sharedKey, pending) : undefined;
-		if (!sharedKey) setPendingAttachments((current) => [...current, ...pending]);
-		queuedAddsRef.current += 1;
+		if (!sharedKey) {
+			for (const item of pending) localPending.current.add(item);
+			setPendingAttachments((current) => [...current, ...pending]);
+		}
 		setPreparing(true);
 		// Preserve the hook's existing contract: the first FileReader starts in the
 		// same turn as addFiles. Only a later overlapping batch needs to wait for the
 		// current queue, otherwise callers cannot observe the pending read immediately.
-		const run =
-			queuedAddsRef.current === 1
-				? processFiles(entries, generation, sharedWork)
-				: addQueueRef.current.then(() => processFiles(entries, generation, sharedWork));
+		const start = () => processFiles(entries, generation, sharedWork);
+		const run = previous ? previous.then(start) : start();
 		const settled = run
 			.catch((): FileAttachment[] => {
-				setError("Some files couldn’t be prepared and were skipped.");
+				if (generation === generationRef.current && (!sharedKey || !sharedWork || sharedAttachmentWorkIsCurrent(sharedKey, sharedWork))) {
+					reportError("Some files couldn’t be prepared and were skipped.");
+				}
 				return [];
 			})
 			.finally(() => {
 				for (const file of pending) pendingFileControllers.delete(file.id);
-				queuedAddsRef.current = Math.max(0, queuedAddsRef.current - 1);
+				if (entry?.tail === settled) entry.tail = undefined;
+				if (addQueueRef.current === settled) addQueueRef.current = undefined;
 				if (sharedKey && sharedWork) endSharedAttachmentWork(sharedKey, sharedWork.token);
 				else {
+					for (const item of pending) localPending.current.delete(item);
 					setPendingAttachments((current) => current.filter((file) => !pending.some((item) => item.id === file.id)));
-					if (queuedAddsRef.current === 0) setPreparing(false);
+					if (!addQueueRef.current && generation === generationRef.current) setPreparing(false);
 				}
 			});
+		if (entry) entry.tail = settled;
 		addQueueRef.current = settled;
 		return settled;
-	}, [initialKey, processFiles]);
+	}, [getPendingAttachments, initialKey, maxAttachmentBytes, processFiles, reportError, startPreviews]);
 
 	/**
 	 * Clear the notice about files that were not attached. Their files are gone,
@@ -652,9 +676,13 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 	const cancelPending = useCallback((id: string) => {
 		pendingFileControllers.get(id)?.abort();
 		if (initialKey) removeSharedPendingFile(initialKey, id, true);
-		else setPendingAttachments((current) => current.filter((file) => file.id !== id));
-		dismissError();
-	}, [dismissError, initialKey]);
+		else {
+			for (const file of localPending.current) {
+				if (file.id === id) localPending.current.delete(file);
+			}
+			setPendingAttachments((current) => current.filter((file) => file.id !== id));
+		}
+	}, [initialKey]);
 
 	const remove = useCallback((id: string) => {
 		const next = attachmentsRef.current.filter((a) => a.id !== id);
@@ -674,6 +702,13 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 	const clear = useCallback(() => {
 		generationRef.current++;
 		pendingReadsRef.current.clear();
+		if (!initialKey) {
+			setPreparing(false);
+			addQueueRef.current = undefined;
+			abortPendingFiles(localPending.current);
+			localPending.current.clear();
+			setPendingAttachments([]);
+		}
 		attachmentsRef.current = [];
 		setAttachments([]);
 		onAttachmentsChange?.([]);
@@ -715,11 +750,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 	);
 
 	const toSettledPayload = useCallback(async (): Promise<FileAttachmentPayload[]> => {
-		while (queuedAddsRef.current > 0) {
-			const queued = addQueueRef.current;
-			await queued;
-			if (queued === addQueueRef.current && queuedAddsRef.current === 0) break;
-		}
+		while (addQueueRef.current) await addQueueRef.current;
 		while (pendingReadsRef.current.size > 0) {
 			await Promise.allSettled(Array.from(pendingReadsRef.current));
 		}
@@ -736,13 +767,14 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		[initialKey],
 	);
 	const hasPendingWork = useCallback(
-		() => queuedAddsRef.current > 0 || pendingReadsRef.current.size > 0 || sharedAttachmentPending(initialKey),
+		() => Boolean(addQueueRef.current) || pendingReadsRef.current.size > 0 || sharedAttachmentPending(initialKey),
 		[initialKey],
 	);
 
 	return {
 		attachments,
 		pendingAttachments,
+		previewUrls,
 		error,
 		preparing,
 		addFiles,
@@ -753,6 +785,7 @@ export function useFileAttachments(options: FileAttachmentOptions = {}) {
 		reconcilePersistedAttachments,
 		restoreAttachments,
 		getAttachments: () => attachmentsRef.current,
+		getPendingAttachments,
 		toPayload,
 		toSettledPayload,
 		attachmentSignature,

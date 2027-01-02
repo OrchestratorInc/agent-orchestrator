@@ -505,8 +505,12 @@ const panelSides = ["side", "other"].map((id, index) => ({
 	updatedAt: "2026-01-01T00:00:00Z",
 }));
 
-function SidePanelHarness() {
-	const chat = useIndependentSideChats("session", [], [], async () => [], false);
+function SidePanelHarness({ stage = async () => [], leases, backend }: {
+	stage?: Parameters<typeof useIndependentSideChats>[3];
+	leases?: Parameters<typeof useIndependentSideChats>[9];
+	backend?: Parameters<typeof useIndependentSideChats>[10];
+}) {
+	const chat = useIndependentSideChats("session", [], [], stage, false, true, undefined, undefined, true, leases, backend);
 	useEffect(() => {
 		chat.show("side");
 	}, []);
@@ -552,6 +556,69 @@ describe("side panel navigation and recovery", () => {
 		put.mockResolvedValue({});
 		post.mockResolvedValue({ data: { side: panelSides[0] } });
 		remove.mockResolvedValue({});
+	});
+
+	it("reuses exactly one cancelled side image slot while a full batch is staging", async () => {
+		const backend = { ...daemonSideChatBackend, maxAttachments: 3 };
+		const uploads: ((paths: string[]) => void)[] = [];
+		const stage = vi.fn(() => new Promise<string[]>(resolve => uploads.push(resolve)));
+		const { container } = render(<SidePanelHarness stage={stage} backend={backend} />);
+		await screen.findByLabelText("Side chat question");
+		const pick = (...names: string[]) => fireEvent.change(container.querySelector('input[type="file"]')!, {
+			target: { files: names.map(name => new File(["image"], name, { type: "image/png" })) },
+		});
+		pick("a.png", "b.png", "c.png");
+		await waitFor(() => expect(uploads).toHaveLength(1));
+		fireEvent.click(screen.getByLabelText("Remove a.png"));
+		pick("d.png");
+		await waitFor(() => expect(uploads).toHaveLength(2));
+		await act(async () => uploads[0]!(["/a.png", "/b.png", "/c.png"]));
+		pick("extra.png");
+		await waitFor(() => expect(screen.queryByLabelText("Remove extra.png")).toBeNull());
+		await act(async () => uploads[1]!(["/d.png"]));
+		expect(uploads).toHaveLength(2);
+		fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+		await waitFor(() => expect(post).toHaveBeenCalledOnce());
+		expect(post.mock.calls[0][1].body.resources.map((r: { name: string }) => r.name)).toEqual(["b.png", "c.png", "d.png"]);
+	});
+
+	it("unblocks a waiting send when the last side image is removed and releases its late path", async () => {
+		let finish!: (paths: string[]) => void;
+		const stage = vi.fn(() => new Promise<string[]>(resolve => { finish = resolve; }));
+		const leases = vi.fn(async () => []);
+		const { container } = render(<SidePanelHarness stage={stage} leases={leases} />);
+		await screen.findByLabelText("Side chat question");
+		fireEvent.change(container.querySelector('input[type="file"]')!, {
+			target: { files: [new File(["image"], "late.png", { type: "image/png" })] },
+		});
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+		expect(post).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByLabelText("Remove late.png"));
+		await waitFor(() => expect(post).toHaveBeenCalledOnce());
+		expect(post.mock.calls[0][1].body.resources ?? []).toEqual([]);
+		await act(async () => finish(["/late"]));
+		expect(leases).toHaveBeenCalledWith(["/late"]);
+		expect(screen.queryByLabelText("Remove late.png")).toBeNull();
+	});
+
+	it("previews side images during staging and excludes a removed one from the draft when the batch lands", async () => {
+		let finish!: (paths: string[]) => void;
+		const stage = vi.fn(() => new Promise<string[]>((resolve) => { finish = resolve; }));
+		const { container } = render(<SidePanelHarness stage={stage} />);
+		await screen.findByLabelText("Side chat question");
+		const files = ["a.png", "b.png"].map(name => new File(["image"], name, { type: "image/png" }));
+		fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } });
+		const preview = screen.getByLabelText("Remove b.png").closest("li")!.querySelector("img")!.src;
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		fireEvent.click(screen.getByLabelText("Remove a.png"));
+		await act(async () => finish(["/scratch/a.png", "/scratch/b.png"]));
+		expect(screen.queryByLabelText("Remove a.png")).toBeNull();
+		expect(screen.getByLabelText("Remove b.png").closest("li")!.querySelector("img")!.src).toBe(preview);
+		await waitFor(() => expect(put.mock.calls.some(([, options]) => {
+			const draft = JSON.parse(options.body.contentJson);
+			return draft.attachments.length === 1 && draft.attachments[0].path === "/scratch/b.png";
+		})).toBe(true));
 	});
 
 	it.each([

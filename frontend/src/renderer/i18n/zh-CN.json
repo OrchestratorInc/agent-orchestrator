@@ -5135,6 +5135,8 @@
 	"chat.draft.recordMessageFailed": "无法在本地记录接受结果。请使用相同的投递 ID 安全重试以确认结果。",
 	"chat.draft.abandonFailed": "无法清除本地记录，因此无法放弃恢复。不会自动重新发送任何内容。",
 	"chat.draft.abandonedSteer": "已放弃恢复。之前的内容可能已投递；再次发送可能导致重复。",
+	"chat.draft.attachmentLimit": "最多可附加 {{max}} 个文件。",
+	"chat.draft.attachFailed": "无法添加附件 {{names}}。",
 	"chat.draft.readAttachmentFailed": "无法读取已保存的附件。已保留您的草稿。",
 	"chat.draft.queueSaveFailed": "无法保存排队消息的编辑。已保留您的草稿。",
 	"chat.draft.sendAttachmentsFailed": "消息未发送。已保留您的草稿和附件，以便重试。",

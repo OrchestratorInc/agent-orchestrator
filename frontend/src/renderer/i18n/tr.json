@@ -5095,6 +5095,8 @@
 	"chat.draft.recordMessageFailed": "İleti kabulü yerelde kaydedilemedi. Aynı teslim kimliğiyle uzlaşmak için güvenle yeniden deneyin.",
 	"chat.draft.abandonFailed": "Yerel kaydı temizlenemediği için kurtarmadan vazgeçilemedi. Otomatik olarak hiçbir şey yeniden gönderilmez.",
 	"chat.draft.abandonedSteer": "Kurtarmadan vazgeçildi. Önceki yönlendirme zaten iletilmiş olabilir; bu taslağı şimdi göndermek yineleyebilir.",
+	"chat.draft.attachmentLimit": "En fazla {{max}} dosya ekleyebilirsiniz.",
+	"chat.draft.attachFailed": "{{names}} eklenemedi.",
 	"chat.draft.readAttachmentFailed": "Kayıtlı ek okunamadı. Taslağınız korundu.",
 	"chat.draft.queueSaveFailed": "Sıraya alınmış ileti düzenlemesi kaydedilemedi. Taslağınız korundu.",
 	"chat.draft.sendAttachmentsFailed": "İleti gönderilmedi. Yeniden deneyebilmeniz için taslağınız ve ekleriniz korundu.",

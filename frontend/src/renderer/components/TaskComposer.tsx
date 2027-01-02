@@ -8,7 +8,7 @@ import {
 	type TaskComposerModelControl,
 	type TaskComposerModelCatalog,
 } from "@aoagents/product-ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { RequiredAgentField } from "./CreateProjectAgentSheet";
@@ -409,6 +409,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const requestRef = useRef<{ payload: string; id: string } | undefined>(undefined);
 	const {
 		attachments,
+		pendingAttachments,
+		previewUrls,
+		cancelPending,
 		error: attachmentError,
 		addFiles,
 		remove: removeAttachment,
@@ -437,6 +440,15 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// settings: the control plane gives it a project of its own.
 	const isCloudStandalone = !hostId && projectId === CLOUD_STANDALONE_WORKSPACE_ID;
 	const isCloudProject = !hostId && (Boolean(cloudProject) || isCloudStandalone);
+	const previousOwner = useRef<readonly string[] | undefined>(undefined);
+	useLayoutEffect(() => {
+		const owner = isCloudProject ? ["cloud", cloudBaseUrl, cloudUserId, cloudOrg?.id ?? ""] : ["local", hostId ?? ""];
+		const previous = previousOwner.current;
+		previousOwner.current = owner;
+		if (previous?.some((value, index) => (!isCloudProject || value !== "") && value !== owner[index])) {
+			clearAttachments();
+		}
+	}, [isCloudProject, hostId, cloudBaseUrl, cloudUserId, cloudOrg?.id, clearAttachments]);
 	// Coder projects keep their own New Task dialog and start-up untouched.
 	const isCoderCloudProject = isCloudProject && !isCloudStandalone && projectSandboxProvider(cloudProject?.config, cloudOffering) === CODER_PROVIDER;
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
@@ -2218,10 +2230,16 @@ export function useTaskLaunch({ projectId, hostId }: {
 			},
 		},
 		attachments: {
-			items: attachments.map(({ id, name, dataUrl }) => ({ id, name, previewUrl: dataUrl })),
+			items: [
+				...attachments.map(({ id, name, dataUrl, file }) => ({ id, name, previewUrl: (file && previewUrls.get(file)) ?? dataUrl })),
+				...pendingAttachments.flatMap(({ id, name, file }) => {
+					const previewUrl = file && previewUrls.get(file);
+					return previewUrl ? [{ id, name, previewUrl }] : [];
+				}),
+			],
 			error: attachmentError,
 			onAddFiles: (files: File[]) => void addFiles(files),
-			onRemove: removeAttachment,
+			onRemove: (id: string) => pendingAttachments.some((item) => item.id === id) ? cancelPending(id) : removeAttachment(id),
 		},
 		showEffort,
 		chatModels,

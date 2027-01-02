@@ -286,6 +286,20 @@ describe("send keys", () => {
 		expect((await screen.findByRole("button", { name: "Remove shot.png" })).closest("li")).toHaveClass("size-14");
 		expect(screen.getByRole("button", { name: "Remove notes.txt" }).closest("li")).toHaveClass("w-50");
 	});
+	it("keeps a slow picture ahead of a Cloud upload that finishes first", async () => {
+		const first = deferred<string[]>();
+		const stage = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce([".ao/attachments/b.png"]);
+		const { field } = renderComposer({ onStageAttachments: stage, cloudAttachments: { maxBytes: 1024 } });
+		fireEvent.paste(field, { clipboardData: clipboardData([png("a.png"), png("b.png")]) });
+		const ready = await screen.findByLabelText("Remove b.png");
+		const pending = screen.getByLabelText("Attaching a.png");
+		expect(pending.compareDocumentPosition(ready) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		first.resolve([".ao/attachments/a.png"]);
+		const landed = await screen.findByLabelText("Remove a.png");
+		expect(landed.compareDocumentPosition(ready) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(stage).toHaveBeenCalledTimes(2);
+	});
+
 	it("cancels a Cloud upload from its chip, never holds the page for it, and lets the message go", async () => {
 		const sessionId = "composer-cloud-cancel";
 		const signals: AbortSignal[] = [];
@@ -307,6 +321,18 @@ describe("send keys", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled());
 		fireEvent.keyDown(field, { key: "Enter" });
 		await waitFor(() => expect(onSend).toHaveBeenCalledWith("without the file", undefined, expect.any(String)));
+	});
+	it("sends the remaining text when a pending upload is explicitly cancelled after Enter", async () => {
+		const stage = vi.fn(() => new Promise<string[]>(() => undefined));
+		const { field, onSend } = renderComposer({ onStageAttachments: stage, cloudAttachments: { maxBytes: 1024 } });
+		await typeInComposer(field, "keep this");
+		fireEvent.paste(field, { clipboardData: clipboardData([textFile("cancel.txt")]) });
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		fireEvent.keyDown(field, { key: "Enter" });
+		fireEvent.click(screen.getByLabelText("Cancel attaching cancel.txt"));
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]![0]).toBe("keep this");
+		expect(onSend.mock.calls[0]![1]).toBeUndefined();
 	});
 	it("still asks before leaving while a local file is staged", async () => {
 		const sessionId = "composer-local-pending";
@@ -3655,6 +3681,106 @@ describe("attachments", () => {
 			vi.unstubAllGlobals();
 		});
 
+		it.each(["local", "cloud"])("keeps a drop and a picker selection behind a held paste in %s chat", async (mode) => {
+			const finish = deferred<string[]>();
+			const path = (letter: string) => mode === "cloud"
+				? `ao-cloud-attachment:6f1c2a8e-0b1d-4c3e-9f5a-2d7e8b9c0a1${letter}/${letter}.png`
+				: `.ao/attachments/image-${letter}.png`;
+			const stage = vi.fn().mockReturnValueOnce(finish.promise)
+				.mockResolvedValueOnce([path("b")])
+				.mockResolvedValueOnce([path("c")]);
+			const { field, onSend } = renderComposer({
+				draftSessionId: `intake-${mode}`,
+				onStageAttachments: stage,
+				cloudAttachments: mode === "cloud" ? { maxBytes: 1024 } : undefined,
+			});
+			const files = ["a.png", "b.png", "c.png"].map(png);
+			const read = FileReader.prototype.readAsDataURL;
+			let release!: () => void;
+			const hold = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementationOnce(function (this: FileReader, blob) {
+				release = () => read.call(this, blob);
+			});
+			try {
+				fireEvent.paste(field, { clipboardData: clipboardData(files.slice(0, 1)) });
+				fireEvent.drop(field, { dataTransfer: clipboardData(files.slice(1, 2)) });
+				fireEvent.change(field.closest("form")!.querySelector('input[type="file"]')!, { target: { files: files.slice(2) } });
+				const strip = screen.getByLabelText("Attached files");
+				const sources = () => Array.from(strip.querySelectorAll("img"), (img) => img.src);
+				const pending = sources();
+				expect(pending).toHaveLength(3);
+				pending.forEach((url, index) => expect(blobs.get(url)).toBe(files[index]));
+				expect(stage).not.toHaveBeenCalled();
+				release();
+				await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+				expect(screen.getByLabelText("Send message")).toBeDisabled();
+				finish.resolve([path("a")]);
+				await screen.findByLabelText("Remove c.png");
+				expect(sources()).toEqual(pending);
+				expect(stage.mock.calls.map(([batch]) => batch[0].name)).toEqual(["a.png", "b.png", "c.png"]);
+				fireEvent.keyDown(field, { key: "Enter" });
+				await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+				expect(onSend.mock.calls[0]![0]).toMatch(/a\.png[\s\S]*b\.png[\s\S]*c\.png/);
+			} finally {
+				hold.mockRestore();
+			}
+		});
+
+		it("keeps the failed drop alert and stops a waiting send when the queued selection succeeds", async () => {
+			const finish = deferred<string[]>();
+			const stage = vi.fn().mockReturnValueOnce(finish.promise)
+				.mockRejectedValueOnce(new Error("offline"))
+				.mockResolvedValueOnce([".ao/attachments/image-c.png"]);
+			const { field, onSend } = renderComposer({ onStageAttachments: stage, cloudAttachments: { maxBytes: 1024 } });
+			await typeInComposer(field, "inspect");
+			fireEvent.paste(field, { clipboardData: clipboardData([png("a.png")]) });
+			await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+			fireEvent.drop(field, { dataTransfer: clipboardData([png("b.png")]) });
+			fireEvent.change(field.closest("form")!.querySelector('input[type="file"]')!, { target: { files: [png("c.png")] } });
+			fireEvent.keyDown(field, { key: "Enter" });
+			finish.resolve([".ao/attachments/image-a.png"]);
+			await screen.findByLabelText("Remove c.png");
+			await waitFor(() => expect(screen.getByLabelText("Send message")).toBeEnabled());
+			expect(screen.getByRole("alert")).toHaveTextContent("b.png: offline");
+			expect(screen.getByLabelText("Remove a.png")).toBeInTheDocument();
+			expect(onSend).not.toHaveBeenCalled();
+		});
+
+		it("shows both pasted images before the first read, keeps the survivor through staging and drops a cancelled file", async () => {
+			const finish = deferred<string[]>();
+			const stage = vi.fn(() => finish.promise);
+			const { field, onSend } = renderComposer({ onStageAttachments: stage, cloudAttachments: { maxBytes: 1024 } });
+			const first = png("first.png");
+			const second = png("second.png");
+			const read = FileReader.prototype.readAsDataURL;
+			let release!: () => void;
+			const hold = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementationOnce(function (this: FileReader, blob) {
+				release = () => read.call(this, blob);
+			});
+			try {
+				fireEvent.paste(field, { clipboardData: clipboardData([first, second]) });
+				const firstSrc = screen.getByLabelText("Attaching first.png").querySelector("img")!.src;
+				const secondSrc = screen.getByLabelText("Attaching second.png").querySelector("img")!.src;
+				expect(blobs.get(firstSrc)).toBe(first);
+				expect(blobs.get(secondSrc)).toBe(second);
+				expect(stage).not.toHaveBeenCalled();
+				fireEvent.click(screen.getByLabelText("Cancel attaching first.png"));
+				expect(revoked).toContain(firstSrc);
+				release();
+				await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+				expect(stage).toHaveBeenCalledWith([expect.objectContaining({ name: "second.png", data: expect.any(String) })], expect.any(AbortSignal));
+				expect(onSend).not.toHaveBeenCalled();
+				expect(screen.getByLabelText("Attaching second.png").querySelector("img")!.src).toBe(secondSrc);
+				finish.resolve(["ao-cloud-attachment:6f1c2a8e-0b1d-4c3e-9f5a-2d7e8b9c0a11/second.png"]);
+				const remove = await screen.findByLabelText("Remove second.png");
+				expect(remove.closest("li")!.querySelector("img")!.src).toBe(secondSrc);
+				expect(revoked).not.toContain(secondSrc);
+				fireEvent.click(remove);
+				await waitFor(() => expect(revoked).toContain(secondSrc));
+			} finally {
+				hold.mockRestore();
+			}
+		});
+
 		it("opens an in-memory file by click, and closing keeps the draft, the file and the caret's focus", async () => {
 			const { field, onSend } = renderComposer({ draftSessionId: "reader-memory", holdAttachments: true });
 			await typeInComposer(field, "read this");
@@ -4431,7 +4557,7 @@ it.each([
 	fireEvent.paste(screen.getByLabelText("Message the agent"), { clipboardData: clipboardData([png()]) });
 	await screen.findByLabelText("Remove shot.png");
 	expect(screen.getByRole("list", { name: "Attached files" }).querySelector("img"))
-		.toHaveAttribute("src", expect.stringContaining("data:image/png;base64,"));
+		.toHaveAttribute("src", expect.stringMatching(/^blob:/));
 	view.unmount();
 	// A new renderer only has persisted descriptors, never cached image bytes.
 	purgeFileAttachmentsForSession(draftSessionId);

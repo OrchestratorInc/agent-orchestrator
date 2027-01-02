@@ -5301,6 +5301,8 @@
 	"chat.draft.recordMessageFailed": "Não foi possível registrar a aceitação localmente. Tente novamente com o mesmo ID de entrega para confirmá-la.",
 	"chat.draft.abandonFailed": "Não foi possível abandonar a recuperação porque seu registro local não pôde ser apagado. Nada será reenviado automaticamente.",
 	"chat.draft.abandonedSteer": "A recuperação foi abandonada. O conteúdo anterior pode já ter sido entregue; enviá-lo novamente pode duplicá-lo.",
+	"chat.draft.attachmentLimit": "Você pode anexar até {{max}} arquivos.",
+	"chat.draft.attachFailed": "Não foi possível anexar {{names}}.",
 	"chat.draft.readAttachmentFailed": "Não foi possível ler o anexo salvo. Seu rascunho foi mantido.",
 	"chat.draft.queueSaveFailed": "Não foi possível salvar a edição da mensagem na fila. Seu rascunho foi mantido.",
 	"chat.draft.sendAttachmentsFailed": "Mensagem não enviada. Seu rascunho e seus anexos foram mantidos para tentar novamente.",

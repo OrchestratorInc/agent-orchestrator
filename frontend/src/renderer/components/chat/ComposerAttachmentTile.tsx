@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { MessageSquarePlus, Play, X } from "@/components/app-icons";
+import { Loader2, MessageSquarePlus, Play, X } from "@/components/app-icons";
 import { isSupportedImageAttachment } from "../../hooks/useFileAttachments";
 import { artifactTitle, type ArtifactRow } from "../../lib/artifacts";
 import { mediaCrossOrigin } from "../../lib/file-media";
@@ -367,13 +367,20 @@ function TextThumbnail({ file, url }: { file?: File; url?: string }) {
  * the shape the finished tile will be, a square for an image or a video and a
  * card for any other file, so nothing changes size when the file lands.
  */
-export function ComposerPendingTile({ name, mimeType, file, statusLabel, cancelLabel, onCancel, onOpenFile }: { name: string; mimeType: string; file?: File; statusLabel: string; cancelLabel: string; onCancel: () => void; onOpenFile?: (source: ComposerFileSource) => void }) {
+export function ComposerPendingTile({ name, mimeType, file, imageSrc, statusLabel, cancelLabel, onCancel, onOpenFile }: { name: string; mimeType: string; file?: File; imageSrc?: string; statusLabel: string; cancelLabel: string; onCancel: () => void; onOpenFile?: (source: ComposerFileSource) => void }) {
 	const onOpen = openAttachedFile({ name, file }, onOpenFile);
 	const cancel = <ComposerTileRemove label={cancelLabel} onRemove={onCancel} />;
 	if (isSupportedImageAttachment(mimeType) || attachmentPreviewKind(name) === "video") {
 		return (
 			<li role="status" aria-label={statusLabel} className={cn(TILE_CLASS, "size-14")}>
-				<span aria-hidden="true" className={cn(SQUARE_CLASS, "block bg-surface motion-safe:animate-pulse")} />
+				{imageSrc ? (
+					<span aria-hidden="true" className={cn(SQUARE_CLASS, "relative block bg-surface")}>
+						<img src={imageSrc} alt="" className="block size-full object-cover" />
+						<span className="absolute bottom-1 left-1 rounded-full bg-background p-0.5">
+							<Loader2 className="size-icon-xs motion-safe:animate-spin" />
+						</span>
+					</span>
+				) : <span aria-hidden="true" className={cn(SQUARE_CLASS, "block bg-surface motion-safe:animate-pulse")} />}
 				{cancel}
 			</li>
 		);

@@ -86,21 +86,86 @@ describe("ChatComposer artifact picker", () => {
 		await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 	});
 
-	it("waits for an artifact still being read before sending", async () => {
-		let finish!: (response: Response) => void;
-		vi.mocked(globalThis.fetch).mockImplementation(() => new Promise<Response>((resolve) => { finish = resolve; }));
-		const onSend = vi.fn();
-		render(<ChatComposer draftSessionId="composer-artifact-slow" onSend={onSend} holdAttachments artifactPicker />, { wrapper: Providers });
+	async function holdNotesRead() {
+		const read = Promise.withResolvers<Response>();
+		vi.mocked(globalThis.fetch).mockReturnValue(read.promise);
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Notes/ }));
-		expect(await screen.findByRole("status", { name: "Attaching notes.md" })).toBeInTheDocument();
+		await screen.findByRole("status", { name: "Attaching notes.md" });
+		return () => read.resolve(new Response("# hello", { headers: { "content-type": "text/markdown" } }));
+	}
 
+	const pickFiles = (...names: string[]) => fireEvent.change(document.querySelector('input[type="file"]')!, {
+		target: { files: names.map((name) => new File(["text"], name, { type: "text/plain" })) },
+	});
+
+	it("reserves a slot for a reading artifact across overlapping file selections", async () => {
+		const onSend = vi.fn();
+		render(<ChatComposer draftSessionId="artifact-slots" onSend={onSend} holdAttachments artifactPicker />, { wrapper: Providers });
+		pickFiles("1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt");
+		await screen.findByLabelText("Remove 6.txt");
+		const finish = await holdNotesRead();
+		pickFiles("7.txt", "8.txt");
+		await screen.findByLabelText("Remove 7.txt");
+		expect(screen.queryByLabelText("Remove 8.txt")).toBeNull();
+		expect(screen.getByRole("alert")).toHaveTextContent("You can attach up to 8 files.");
+		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Enter" });
+		finish();
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]?.[1].map((file: File) => file.name)).toEqual([
+			"1.txt", "2.txt", "3.txt", "4.txt", "5.txt", "6.txt", "7.txt", "notes.md",
+		]);
+	});
+
+	it("keeps the draft when a queued file fails during an artifact read", async () => {
+		const onSend = vi.fn();
+		const first = Promise.withResolvers<string[]>();
+		const stage = vi.fn().mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValueOnce([".ao/attachments/notes.md"]);
+		render(<ChatComposer draftSessionId="artifact-queue" onSend={onSend} onStageAttachments={stage} artifactPicker />, { wrapper: Providers });
+		const field = screen.getByLabelText("Message the agent");
+		await typeInLexicalEditor(field, "summarise");
+		const finish = await holdNotesRead();
+		pickFiles("first.txt");
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		pickFiles("second.txt");
+		fireEvent.keyDown(field, { key: "Enter" });
+		first.resolve([".ao/attachments/first.txt"]);
+		await screen.findByRole("alert");
+		finish();
+		await waitFor(() => expect(screen.getByLabelText("Send message")).toBeEnabled());
+		expect(onSend).not.toHaveBeenCalled();
+		expect(screen.getByRole("alert")).toHaveTextContent("second.txt");
+		expect(screen.getByLabelText("Remove notes.md")).toBeInTheDocument();
+		expect(screen.getByLabelText("Remove first.txt")).toBeInTheDocument();
+		expect(lexicalEditorText(field)).toBe("summarise");
+	});
+
+	it("stops a waiting send when an artifact reads successfully but fails staging", async () => {
+		const onSend = vi.fn();
+		const stage = vi.fn().mockRejectedValue(new Error("offline"));
+		render(<ChatComposer draftSessionId="artifact-stage" onSend={onSend} onStageAttachments={stage} artifactPicker />, { wrapper: Providers });
+		const field = screen.getByLabelText("Message the agent");
+		await typeInLexicalEditor(field, "summarise");
+		const finish = await holdNotesRead();
+		fireEvent.keyDown(field, { key: "Enter" });
+		finish();
+		await screen.findByRole("alert");
+		await waitFor(() => expect(screen.getByLabelText("Send message")).toBeEnabled());
+		expect(onSend).not.toHaveBeenCalled();
+		expect(lexicalEditorText(field)).toBe("summarise");
+	});
+
+	it("waits for an artifact still being read before sending", async () => {
+		const onSend = vi.fn();
+		render(<ChatComposer draftSessionId="composer-artifact-slow" onSend={onSend} holdAttachments artifactPicker />, { wrapper: Providers });
+		const finish = await holdNotesRead();
 		await typeInLexicalEditor(screen.getByLabelText("Message the agent"), "summarise");
 		await userEvent.click(screen.getByLabelText("Message the agent"));
 		await userEvent.keyboard("{Enter}");
 		expect(onSend).not.toHaveBeenCalled();
-		finish(new Response("# hello", { headers: { "content-type": "text/markdown" } }));
+		finish();
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(onSend.mock.calls[0]?.[1]).toEqual([{ mimeType: "text/markdown", data: btoa("# hello"), name: "notes.md" }]);
 	});
@@ -135,11 +200,7 @@ describe("ChatComposer artifact picker", () => {
 		expect(lexicalEditorText(screen.getByLabelText("Message the agent"))).toBe("summarise");
 	});
 
-	it("keeps the error for an artifact that could not be read when others in the batch attach", async () => {
-		mocks.groups[0]!.rows.push({ ...mocks.groups[0]!.rows[0]!, path: "out/broken.md", name: "broken.md", rawUrl: "http://127.0.0.1:1/raw/broken.md" });
-		vi.mocked(globalThis.fetch).mockImplementation(async (input) => String(input).endsWith("/broken.md")
-			? new Response("", { status: 500 })
-			: new Response("# hello", { headers: { "content-type": "text/markdown" } }));
+	async function pickBothArtifacts() {
 		// Browse all's list is virtualized: give it room to render rows.
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
 			const height = this.id === "artifact-browse-list" ? 600 : 44;
@@ -147,7 +208,6 @@ describe("ChatComposer artifact picker", () => {
 		});
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
 		vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
-		render(<ChatComposer draftSessionId="composer-artifact-partial" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: Providers });
 		await userEvent.click(screen.getByRole("button", { name: "Add" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /Artifacts/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Browse all artifacts…" }));
@@ -155,6 +215,34 @@ describe("ChatComposer artifact picker", () => {
 		const options = await within(list).findAllByRole("option");
 		for (const option of options) await userEvent.click(option);
 		await userEvent.click(screen.getByRole("button", { name: "Add 2" }));
+	}
+
+	it("sends the surviving artifact once when its sibling was cancelled before Enter", async () => {
+		mocks.groups[0]!.rows.push({ ...mocks.groups[0]!.rows[0]!, path: "out/keep.md", name: "keep.md", rawUrl: "http://127.0.0.1:1/raw/keep.md" });
+		const onSend = vi.fn();
+		const upload = Promise.withResolvers<string[]>();
+		const stage = vi.fn((_batch: { name?: string }[]) => upload.promise);
+		render(<ChatComposer draftSessionId="artifact-cancel" onSend={onSend} onStageAttachments={stage} artifactPicker />, { wrapper: Providers });
+		const field = screen.getByLabelText("Message the agent");
+		await typeInLexicalEditor(field, "summarise");
+		await pickBothArtifacts();
+		await waitFor(() => expect(stage).toHaveBeenCalledOnce());
+		fireEvent.click(screen.getByLabelText("Cancel attaching notes.md"));
+		fireEvent.keyDown(field, { key: "Enter" });
+		expect(onSend).not.toHaveBeenCalled();
+		upload.resolve(stage.mock.calls[0]![0].map((file) => `.ao/attachments/${file.name}`));
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]![0]).toContain("keep.md");
+		expect(onSend.mock.calls[0]![0]).not.toContain("notes.md");
+	});
+
+	it("keeps the error for an artifact that could not be read when others in the batch attach", async () => {
+		mocks.groups[0]!.rows.push({ ...mocks.groups[0]!.rows[0]!, path: "out/broken.md", name: "broken.md", rawUrl: "http://127.0.0.1:1/raw/broken.md" });
+		vi.mocked(globalThis.fetch).mockImplementation(async (input) => String(input).endsWith("/broken.md")
+			? new Response("", { status: 500 })
+			: new Response("# hello", { headers: { "content-type": "text/markdown" } }));
+		render(<ChatComposer draftSessionId="composer-artifact-partial" onSend={vi.fn()} holdAttachments artifactPicker />, { wrapper: Providers });
+		await pickBothArtifacts();
 		await screen.findByLabelText("Remove notes.md");
 		// The one that attached doesn't hide the one that didn't.
 		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't add broken.md");

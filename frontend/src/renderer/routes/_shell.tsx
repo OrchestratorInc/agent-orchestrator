@@ -724,7 +724,13 @@ function ShellLayout() {
 				else highlighted = undefined;
 			} else if (!firstEntryIsDirectory(event)) {
 				const target = composerDropTargetFor(event.target);
-				highlight(target?.accepts() ? target : undefined);
+				const accepts = target?.accepts();
+				highlight(accepts ? target : undefined);
+				if (target && !accepts) {
+					event.preventDefault();
+					if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
+					return;
+				}
 			}
 			event.preventDefault();
 			if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
