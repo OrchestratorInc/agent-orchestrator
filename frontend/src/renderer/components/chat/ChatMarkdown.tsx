@@ -779,7 +779,7 @@ function MarkdownLink(props: MarkdownLinkProps) {
 function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
 	const workspaces = useChatLinkWorkspaces();
 	const ready = useContext(ChatLinkWorkspacesReady);
-	return <MarkdownLinkTarget {...props} sessionRoute={ready ? sessionLinkForWebLink(props.href, workspaces) : undefined} />;
+	return <MarkdownLinkTarget {...props} sessionRoute={sessionLinkForWebLink(props.href, ready ? workspaces : EMPTY_LINK_WORKSPACES)} />;
 }
 
 /**
@@ -1123,7 +1123,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		>
 			{sentSessionChip && route ? (
 				canReadSessions
-					? <LinkedSessionChipFace href={route} label={sentSessionChip} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+					? <LinkedSessionChipFace href={route} label={sentSessionChip} bare={bareSession} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 					: <ComposerChipFace kind="session" value={route} label={sentSessionChip} />
 			) : chip && pullRequest ? <PullRequestChipContent href={pullRequest.url} repo={chip.repo} number={chip.number} /> : site ? (
 				<LinkSiteChipContent url={href!}>{children}</LinkSiteChipContent>
