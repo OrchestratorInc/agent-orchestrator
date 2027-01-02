@@ -58,7 +58,7 @@ describe("ElicitationHistory", () => {
 		})} />);
 		expect(screen.getByText("What should the new agent work on?")).toBeVisible();
 		expect(screen.getByText("Review PR #10")).toBeVisible();
-		expect(screen.queryByText("Answered")).not.toBeInTheDocument();
+		expect(screen.getByText("Answered")).toBeVisible();
 		expect(screen.queryByText("Agent task")).not.toBeInTheDocument();
 		expect(screen.queryByText(/Recommended/)).not.toBeInTheDocument();
 		expect(screen.queryByText(/native reviewer/)).not.toBeInTheDocument();
