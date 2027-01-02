@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -375,7 +376,53 @@ func claudePromptResponseFailure(response acpsdk.PromptResponse, model string) e
 			}
 		}
 	}
-	return ports.NewChatProviderFailure(strings.TrimSpace(title), strings.TrimSpace(details), cause)
+	return ports.WithChatProviderReason(
+		ports.NewChatProviderFailure(strings.TrimSpace(title), strings.TrimSpace(details), cause),
+		ports.ChatProviderReason{Code: claudeFailureCode(failure), HTTPStatus: claudeAPIStatus(title + "\n" + details)})
+}
+
+// claudeFailureCode names a claude-agent-acp session failure. The bridge keeps
+// its own kind private, so the category, reason and actions it sends stand in.
+func claudeFailureCode(failure map[string]any) string {
+	actions, _ := failure["actions"].([]any)
+	switch failure["category"] {
+	case "connection":
+		return "connection_lost"
+	case "request":
+		return "bad_request"
+	case "limit":
+		switch {
+		case slices.Contains(actions, any("retry")):
+			return "rate_limited"
+		case slices.Contains(actions, any("new_session")):
+			return "session_limit_reached"
+		default:
+			return "quota_exhausted"
+		}
+	case "service":
+		switch {
+		case failure["reason"] == "forbidden":
+			return "forbidden"
+		case slices.Contains(actions, any("new_session")):
+			return "agent_internal_error"
+		default:
+			return "provider_error"
+		}
+	default:
+		return "provider_unrecognized"
+	}
+}
+
+var claudeAPIStatusPattern = regexp.MustCompile(`\bAPI Error: ([45]\d{2})\b`)
+
+// claudeAPIStatus is the HTTP status in Claude Code's "API Error: 529 ..." text, or 0.
+func claudeAPIStatus(text string) int {
+	match := claudeAPIStatusPattern.FindStringSubmatch(text)
+	if match == nil {
+		return 0
+	}
+	status, _ := strconv.Atoi(match[1])
+	return status
 }
 
 // claudeVersionTooOldFailure recognizes the API rejecting a model the installed
@@ -384,14 +431,15 @@ func claudePromptResponseFailure(response acpsdk.PromptResponse, model string) e
 // "API Error: 400 {json}" with the remedy.
 func claudeVersionTooOldFailure(title, details, model string) error {
 	text := title + "\n" + details
+	reason := ports.ChatProviderReason{Code: "agent_version_too_old", HTTPStatus: claudeAPIStatus(text)}
 	parsed, ok := claudecode.ParseVersionTooOld(text)
 	if !ok {
 		if !claudecode.IsVersionTooOld(text) {
 			return nil
 		}
-		return ports.NewChatProviderFailure(
+		return ports.WithChatProviderReason(ports.NewChatProviderFailure(
 			"The installed Claude Code is too old for this model. Run `claude update`, then try again.",
-			"", ports.ErrAgentVersionTooOld)
+			"", ports.ErrAgentVersionTooOld), reason)
 	}
 	model = strings.TrimSpace(model)
 	if model != "" && !isClaudeNativeModelAlias(model) {
@@ -403,11 +451,11 @@ func claudeVersionTooOldFailure(title, details, model string) error {
 	if model != "" {
 		subject = model
 	}
-	return ports.NewChatProviderFailure(
+	return ports.WithChatProviderReason(ports.NewChatProviderFailure(
 		fmt.Sprintf("Claude Code %s does not support %s; version %s or newer is required.",
 			parsed.Installed, subject, parsed.Required),
 		"Run `claude update` (or update the Claude desktop app), then try again.",
-		ports.ErrAgentVersionTooOld)
+		ports.ErrAgentVersionTooOld), reason)
 }
 
 // claudeValidateModel refuses a model the installed Claude Code is known to be
