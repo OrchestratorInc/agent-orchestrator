@@ -1987,8 +1987,8 @@ function PaletteRow({
 	);
 	if (!item.pullRequest || item.action?.kind !== "navigate") return row;
 	const { target } = item.action;
-	const owner = "params" in target && "sessionId" in target.params ? target.params : undefined;
-	return <PullRequestContextMenu hostId={owner && "hostId" in owner ? owner.hostId : undefined} onOpen={onSelect} ownerId={owner?.sessionId} url={item.pullRequest.url}>{row}</PullRequestContextMenu>;
+	const owner: { sessionId: string; hostId?: string } | undefined = "params" in target && "sessionId" in target.params ? target.params : undefined;
+	return <PullRequestContextMenu hostId={owner?.hostId} onOpen={onSelect} ownerId={owner?.sessionId} url={item.pullRequest.url}>{row}</PullRequestContextMenu>;
 }
 
 /** The open session's actions the blank list shows; the others wait for a search. */
