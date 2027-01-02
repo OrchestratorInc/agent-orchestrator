@@ -1,7 +1,8 @@
-import { Stack, useLocalSearchParams } from "expo-router";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { AoError } from "../../../../shared/telemetry/ao-error";
+import { backOr } from "../../../lib/backNavigation";
 import { userFacingError } from "../../../lib/connectionError";
 import { PillHeaderFrame } from "../../../lib/headerPill";
 import { LoadingState } from "../../../lib/LoadingState";
@@ -20,6 +21,7 @@ export default function OrchestratorTextScreen() {
 function OrchestratorTextPage() {
 	const { projectId, hostId, field: named, handoffKey } = useLocalSearchParams<{ projectId: string; hostId: string; field?: string; handoffKey?: string }>();
 	const field: OrchestratorTextField = named === "instructions" ? "instructions" : "objective";
+	const router = useRouter();
 	const { backend, presentation, readOnly, refresh } = useOrchestratorTarget(projectId, hostId);
 	const [handoff] = useState(() => textHandoff(handoffKey));
 	useEffect(() => () => dropTextHandoff(handoffKey), [handoffKey]);
@@ -49,6 +51,11 @@ function OrchestratorTextPage() {
 	return (
 		<View style={styles.screen}>
 			<Stack.Screen options={{ title: ORCHESTRATOR_TEXT[field].title }} />
+			{missing && Platform.OS === "ios" ? (
+				<Stack.Toolbar placement="left">
+					<Stack.Toolbar.Button onPress={() => backOr(router)}>{readOnly ? "Close" : "Cancel"}</Stack.Toolbar.Button>
+				</Stack.Toolbar>
+			) : null}
 			{error ? <EmptyState icon="unplug" title="Couldn't load instructions" message={error} action={<Button title="Try again" icon="refresh-cw" onPress={() => { setError(undefined); setAttempt((n) => n + 1); }} />} />
 				: loaded === undefined ? (backend && presentation ? <View style={styles.center}><LoadingState label="Loading" /></View> : <EmptyState icon="unplug" title="This orchestrator isn't available" />)
 				: (
