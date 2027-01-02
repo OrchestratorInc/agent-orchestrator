@@ -362,9 +362,13 @@ type notifyingTrigger struct {
 	called chan domain.SessionID
 }
 
-func (f *notifyingTrigger) TriggerAuto(_ context.Context, id domain.SessionID, _ domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
-	f.called <- id
-	return reviewcore.TriggerResult{Created: true}, nil
+func (f *notifyingTrigger) TriggerAuto(ctx context.Context, id domain.SessionID, _ domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
+	select {
+	case f.called <- id:
+		return reviewcore.TriggerResult{Created: true}, nil
+	case <-ctx.Done():
+		return reviewcore.TriggerResult{}, ctx.Err()
+	}
 }
 
 func TestCoordinatorPeriodicallyEvaluatesPersistedFacts(t *testing.T) {
