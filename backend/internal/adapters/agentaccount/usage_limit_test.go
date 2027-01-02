@@ -446,3 +446,49 @@ echo '{"type":"control_response","response":{"subtype":"success","request_id":"a
 		t.Fatalf("limits = %+v, %v", limits, err)
 	}
 }
+
+func TestUsageDropsMalformedResetsWithoutLosingSiblings(t *testing.T) {
+	now := time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
+	for _, raw := range []string{`"tomorrow"`, `"2026-02-31T02:03:04Z"`, `"2026-08-03T10:00:00+24:00"`, `123`, `""`} {
+		t.Run("agy/"+raw, func(t *testing.T) {
+			var data agyUsageData
+			if err := json.Unmarshal([]byte(`{"groups":[{"buckets":[
+				{"id":"bad","remaining_fraction":1,"reset_time":`+raw+`},
+				{"id":"good","remaining_fraction":0.5,"reset_time":null}]}]}`), &data); err != nil {
+				t.Fatal(err)
+			}
+			got := data.limits(now)
+			if !got.Incomplete || len(got.Windows) != 1 || got.Windows[0].ID != "good" || got.Windows[0].UsedPercent != 50 || got.Windows[0].ResetsAt != nil {
+				t.Fatalf("limits = %+v", got)
+			}
+		})
+		t.Run("claude/"+raw, func(t *testing.T) {
+			var body claudeUsageBody
+			if err := json.Unmarshal([]byte(`{"rate_limits":{"five_hour":{"utilization":0,"resets_at":`+raw+`},
+				"seven_day":{"utilization":100,"resets_at":"2026-08-03T10:00:00Z"}}}`), &body); err != nil {
+				t.Fatal(err)
+			}
+			got := body.limits(now)
+			if !got.Incomplete || got.AutoResumeResetsAt != nil || len(got.Windows) != 1 || got.Windows[0].ID != "seven_day" || got.Windows[0].ResetsAt == nil {
+				t.Fatalf("limits = %+v", got)
+			}
+		})
+	}
+}
+
+func TestClaudeMalformedResetCannotOpenAffectedScope(t *testing.T) {
+	var body claudeUsageBody
+	if err := json.Unmarshal([]byte(`{"rate_limits":{"five_hour":{"utilization":0,"resets_at":null},"seven_day_opus":{"utilization":99,"resets_at":"broken"}}}`), &body); err != nil {
+		t.Fatal(err)
+	}
+	got := body.limits(time.Unix(1, 0))
+	if !got.Incomplete || len(got.Windows) != 1 || got.Windows[0].ID != "five_hour" {
+		t.Fatalf("limits = %+v", got)
+	}
+	if room, ok := got.HandoffHeadroom(domain.AgentAccountProviderClaude, "opus"); ok {
+		t.Fatalf("hidden Opus meter allowed handoff with %v%% headroom", room)
+	}
+	if room, ok := got.HandoffHeadroom(domain.AgentAccountProviderClaude, "sonnet"); !ok || room != 100 {
+		t.Fatalf("unaffected Sonnet headroom = %v, %v", room, ok)
+	}
+}

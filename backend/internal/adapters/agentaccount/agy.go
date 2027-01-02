@@ -436,12 +436,12 @@ type agyUsageGroup struct {
 }
 
 type agyUsageBucket struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Window            string   `json:"window"`
-	RemainingFraction *float64 `json:"remaining_fraction"`
-	ResetTime         string   `json:"reset_time"`
-	Disabled          bool     `json:"disabled"`
+	ID                string     `json:"id"`
+	Name              string     `json:"name"`
+	Window            string     `json:"window"`
+	RemainingFraction *float64   `json:"remaining_fraction"`
+	ResetTime         usageReset `json:"reset_time"`
+	Disabled          bool       `json:"disabled"`
 }
 
 func decodeAgyPrintResponse(raw []byte) (agyPrintResponse, bool) {
@@ -550,7 +550,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 			if bucket.Disabled {
 				continue
 			}
-			if bucket.RemainingFraction == nil {
+			if bucket.RemainingFraction == nil || bucket.ResetTime.invalid {
 				out.Incomplete = true
 				continue
 			}
@@ -591,11 +591,9 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 				DurationMinutes: durationMinutes,
 				Scope:           scope,
 			}
-			if rawReset := strings.TrimSpace(bucket.ResetTime); rawReset != "" {
-				if at, err := time.Parse(time.RFC3339Nano, rawReset); err == nil && at.Unix() > 0 {
-					utc := at.UTC()
-					window.ResetsAt = &utc
-				}
+			if at := bucket.ResetTime.at; at != nil && at.Unix() > 0 {
+				utc := at.UTC()
+				window.ResetsAt = &utc
 			}
 			groupWindows = append(groupWindows, window)
 		}
