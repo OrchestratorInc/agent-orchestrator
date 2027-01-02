@@ -226,10 +226,14 @@ test ran on another machine. See
 In a Cloud session the report and the video are added to the session's
 artifacts. After you open the pull request, also attach the video to it:
 `gh pr edit <url> --attach '<path of video.mp4>#The change in use'`. Check
-first that it shows no secret and no customer's data.
-GitHub takes it only from a person's connected account. When it answers that
-attaching needs write access, do not try again: say in the pull request that
-the video is in the session's artifacts.
+first that it shows no secret and no customer's data, and for a public
+repository no name of a private repository or branch: the video names all that
+were tested. GitHub takes it only from a person's connected account. When it
+answers that attaching needs write access, do not try again: say in the pull
+request that the video is in the session's artifacts.
+
+When the run says that the change edits files of `.ao/`, say that in the pull
+request too.
 
 The video comes from the machine's browser service (`AO_AGENT_BROWSER_URL` is
 set, as in Cloud sessions). Without one, a machine that has `agent-browser`,

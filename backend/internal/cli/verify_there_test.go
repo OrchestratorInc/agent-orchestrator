@@ -229,7 +229,7 @@ func TestAForksCodeRunsOnlyWhenItIsTrusted(t *testing.T) {
 	stop := aRemoteHostThat(t, func(context.Context, io.ReadWriter) error { asked = true; return nil }, nil)
 	root := shopCheckout(t, runningApp(t))
 	origin := filepath.Join(filepath.Dir(root), "acme", "shop")
-	for _, args := range [][]string{{"checkout", "-q", "--detach"}, {"commit", "-q", "--allow-empty", "-m", "theirs"}, {"update-ref", "refs/pull/12/head", "HEAD"}, {"switch", "-q", "-"}} {
+	for _, args := range [][]string{{"checkout", "-q", "--detach"}, {"mv", ".gitignore", ".ao/theirs"}, {"commit", "-q", "-m", "theirs"}, {"update-ref", "refs/pull/12/head", "HEAD"}, {"switch", "-q", "-"}} {
 		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", origin, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -237,7 +237,10 @@ func TestAForksCodeRunsOnlyWhenItIsTrusted(t *testing.T) {
 	verifyFork := func(args ...string) (ran bool, err error) {
 		t.Helper()
 		out, _, err := executeCLI(t, noBrowserProgram, append(append([]string{"verify", "--out", t.TempDir(), "--with", "#12"}, args...), "--", "echo the test ran")...)
-		return strings.Contains(out, "\nthe test ran\n"), err
+		if ran = strings.Contains(out, "\nthe test ran\n"); ran && !strings.Contains(out, "This change edits .ao/theirs, which decides what is tested") {
+			t.Errorf("it does not say that the pull request edits the test:\n%s", out)
+		}
+		return ran, err
 	}
 	for _, machine := range []string{"here", "build box"} {
 		ran, err := verifyFork("--on", machine)
@@ -914,6 +917,10 @@ func TestVerifyTestsTheChangeWithTheNewestMain(t *testing.T) {
 		}
 	}
 	land("landed.txt", "meanwhile")
+	land(".ao/landed", "not this change's")
+	recipeFile, script := filepath.Join(root, ".ao/verify.json"), filepath.Join(root, ".ao/flow.sh")
+	recipe, _ := os.ReadFile(recipeFile)
+	const note = "decides what is tested"
 	for _, machine := range []string{"build box", hereMachine} {
 		dir := t.TempDir()
 		out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", machine, "--out", dir, "--", "cat landed.txt && ./flow.sh")
@@ -926,8 +933,26 @@ func TestVerifyTestsTheChangeWithTheNewestMain(t *testing.T) {
 				t.Errorf("%s: the report lacks %q", machine, want)
 			}
 		}
-		if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", machine, "--as-is", "--out", dir, "--", "test ! -e landed.txt && ./flow.sh"); err != nil {
-			t.Errorf("%s: --as-is: err = %v\n%s", machine, err, out)
+		if strings.Contains(string(page)+out, note) {
+			t.Errorf("%s: an edit of the recipe that is not this change's:\n%s", machine, out)
+		}
+		if err := errors.Join(os.WriteFile(recipeFile, append(slices.Clone(recipe), '\n'), 0o600), os.WriteFile(script, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"--as-is", "--", "test ! -e landed.txt && ./flow.sh"}, {"--", "./flow.sh"}} {
+			out, _, err := executeCLI(t, noBrowserProgram, append([]string{"verify", "--on", machine, "--out", dir}, args...)...)
+			if err != nil {
+				t.Errorf("%s: %v: err = %v\n%s", machine, args, err, out)
+			}
+			page, _ := os.ReadFile(filepath.Join(dir, "report.html"))
+			for _, want := range []string{".ao/verify.json", ".ao/flow.sh", note} {
+				if !strings.Contains(string(page), want) || !strings.Contains(out, want) {
+					t.Errorf("%s: %v: the report or the output lacks %q:\n%s", machine, args, want, out)
+				}
+			}
+		}
+		if err := errors.Join(os.WriteFile(recipeFile, recipe, 0o600), os.Remove(script)); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--base", "typo", "--out", t.TempDir()); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--base typo: ") {

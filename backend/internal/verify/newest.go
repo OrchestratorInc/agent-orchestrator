@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -83,6 +84,30 @@ func WithNewest(ctx context.Context, root, branch string) (dir string, remove fu
 			source.Base.Branch, conflict.files, source.Base.Branch)
 	}
 	return dir, remove, source, err
+}
+
+// RecipeEdits are the files of .ao that the change in the checkout at dir edits,
+// compared with base, or with what this clone knows of origin's default branch.
+func RecipeEdits(ctx context.Context, dir string, base *Base) []string {
+	from := "refs/remotes/origin/HEAD"
+	if base != nil && base.Commit != "" {
+		from = base.Commit
+	}
+	folder := path.Dir(RecipePath)
+	edited, err := Git(ctx, dir, "diff", "--name-only", "--merge-base", from, "--", folder)
+	if err != nil {
+		return nil // no origin to compare with
+	}
+	added, _ := Git(ctx, dir, "ls-files", "--others", "--exclude-standard", "--", folder)
+	return strings.FieldsFunc(edited+"\n"+added, func(r rune) bool { return r == '\n' })
+}
+
+// RecipeNote says what a person checks before the result counts, or "".
+func (r *Result) RecipeNote() string {
+	if len(r.RecipeEdits) == 0 {
+		return ""
+	}
+	return "This change edits " + strings.Join(r.RecipeEdits, ", ") + ", which decides what is tested. Read that part before you rely on the result."
 }
 
 // newestBase fetches branch from the origin of the throwaway copy at dir. It is

@@ -430,6 +430,7 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 	if recipe, err = verify.LoadRecipe(checkout); err != nil && (run.url == "" || run.test == "") {
 		return nil, usageError{err}
 	}
+	result.RecipeEdits = verify.RecipeEdits(ctx, checkout, source.Base)
 	// Before the needs: they are those of the test that runs.
 	if run.test != "" {
 		recipe.Test = run.test
@@ -566,6 +567,9 @@ func (c *commandContext) finishVerify(ctx context.Context, cmd *cobra.Command, l
 			_, _ = fmt.Fprintf(log, "Video:  %s\n", filepath.Join(outDir, result.Video))
 		} else if result.NoVideo != "" {
 			_, _ = fmt.Fprintf(log, "No video: %s\n", result.NoVideo)
+		}
+		if note := result.RecipeNote(); note != "" {
+			_, _ = fmt.Fprintln(log, note)
 		}
 	}
 	if !result.OK {

@@ -175,6 +175,8 @@ type Result struct {
 	// Base is the newest default branch that was merged in for the test.
 	Base  *Base  `json:"base,omitempty"`
 	Repos []Repo `json:"repos,omitempty"`
+	// RecipeEdits are the files of .ao that the tested change edits itself.
+	RecipeEdits []string `json:"recipeEdits,omitempty"`
 	// Machine is the one it ran on, when that is not the computer it was asked
 	// for on.
 	Machine string `json:"machine,omitempty"`

@@ -198,6 +198,7 @@ func Unpack(ctx context.Context, lockDir, place string, packed Packed, objects i
 	// run may be doing the same now, which is as good.
 	if branch, err := Git(ctx, clone, "symbolic-ref", "--short", "HEAD"); err == nil {
 		_, _ = Git(ctx, clone, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
+		_, _ = Git(ctx, clone, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/"+branch)
 	}
 	if err := os.MkdirAll(place, 0o700); err != nil {
 		return "", nil, err
