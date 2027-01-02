@@ -900,9 +900,6 @@ func (s *Service) customEndpointEnv(agentID string) (map[string]string, error) {
 	return env, nil
 }
 
-// runtimeCredentialEnv is the credential AO adds to agentID's local sessions
-// (a Claude setup token saved through AO's login menu), so the catalog lists
-// the models those sessions can run even with no native login on the computer.
 func (s *Service) runtimeCredentialEnv(ctx context.Context, agentID string) map[string]string {
 	if s.dataDir == "" {
 		return nil

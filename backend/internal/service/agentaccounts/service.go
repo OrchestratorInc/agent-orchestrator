@@ -96,22 +96,22 @@ func servesHarness(provider ports.AgentAccountProviderCLI, p domain.AgentAccount
 // Service is the account catalog, its cached readings, and the per-session
 // launch environment.
 type Service struct {
-	store     ports.AgentAccountStore
-	providers map[domain.AgentAccountProvider]ports.AgentAccountProviderCLI
-	root      string // account folders live in root/<provider>/<id>
-	terminals Terminals
+	claudeUpgrade *claudeUpgrade
+	store         ports.AgentAccountStore
+	providers     map[domain.AgentAccountProvider]ports.AgentAccountProviderCLI
+	root          string // account folders live in root/<provider>/<id>
+	terminals     Terminals
 	// stopAgents stops every running agent on an account before it is removed.
 	stopAgents func(context.Context, string) error
 	limitLog   ports.AgentLimitReadingStore
 	log        *slog.Logger
 	now        func() time.Time
 
-	mu                 sync.Mutex
-	readings           map[string]*reading
-	refreshes          map[string]*accountRefresh
-	readSeq            uint64
-	setupTokenReplaced map[string]uint64
-	logins             map[string]*login
+	mu        sync.Mutex
+	readings  map[string]*reading
+	refreshes map[string]*accountRefresh
+	readSeq   uint64
+	logins    map[string]*login
 
 	backgroundWaiters map[string]bool
 	// removing prevents launches and refreshes while removal is in progress.
@@ -283,6 +283,7 @@ func (s *Service) SetLimitLog(log ports.AgentLimitReadingStore) {
 
 // KeepReadingLimits records window history while no screen asks for limits.
 func (s *Service) KeepReadingLimits(ctx context.Context, every time.Duration) {
+	s.checkClaudeLogins(ctx)
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -707,10 +708,6 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	return r
 }
 
-func (s *Service) setupTokenSupersededLocked(account domain.AgentAccount, r *reading) bool {
-	return r != nil && account.SetupToken() && r.seq <= s.setupTokenReplaced[account.ID]
-}
-
 func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *reading {
 	provider := s.providers[account.Provider]
 	if provider == nil {
@@ -823,6 +820,9 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 		}
 	}
 	if err == nil {
+		if account.Provider == domain.AgentAccountProviderClaude && identity.LoggedIn && !r.mismatch {
+			s.finishClaudeUpgrade(ctx, account.ID)
+		}
 		confirmed := r.identity
 		r.confirmed, r.confirmedSeq = &confirmed, r.seq
 	}
@@ -836,10 +836,6 @@ func (s *Service) probe(ctx context.Context, account domain.AgentAccount) *readi
 	if caller.Err() != nil || s.removing[account.ID] || s.removed[account.ID] {
 		s.mu.Unlock()
 		return r
-	}
-	if s.setupTokenSupersededLocked(account, r) {
-		s.mu.Unlock()
-		return &reading{limitsConflict: ports.ErrAgentAccountChanged, identityErr: ports.ErrAgentAccountChanged.Error()}
 	}
 	if err == nil && r.limits != nil && r.limitsErr == "" {
 		email, plan := identity.Email, identity.Plan
@@ -1342,16 +1338,14 @@ type LoginStart struct {
 	OperationID string
 	Provider    domain.AgentAccountProvider
 	// Terminal is a sign-in run in a terminal; AuthOperationID one run through
-	// the CLI in the background, which the app follows as a UI login. Account
-	// is set when the sign-in finished at once (a setup token).
+	// the CLI in the background, which the app follows as a UI login.
 	Terminal        shellterm.ShellTerminal
 	AuthOperationID string
-	Account         *AccountView
 }
 
 // LoginRequest picks how a sign-in runs. An empty Method opens the CLI's own
 // sign-in in a terminal. Secret is the credential of a method that takes one
-// (a setup token, an OpenAI API key); Name labels a new account without an
+// (an OpenAI API key); Name labels a new account without an
 // email of its own.
 type LoginRequest struct {
 	Method string
@@ -1381,7 +1375,7 @@ func (s *Service) StartSignInAgain(ctx context.Context, accountID string, req Lo
 	}
 	// A terminal sign-in can pick any login, so its kind is unknown: a Console
 	// account signed in there as a subscription would keep its metered kind.
-	if req.Method == "" && (account.SetupToken() || account.Kind == domain.AgentAccountKindMetered) {
+	if req.Method == "" && account.Kind == domain.AgentAccountKindMetered {
 		return LoginStart{}, ports.ErrAgentAccountKindMismatch
 	}
 	if req.Method != "" {
@@ -1402,6 +1396,9 @@ func (s *Service) newAccountPath(provider ports.AgentAccountProviderCLI) (id, ho
 }
 
 func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider, account *domain.AgentAccount, req LoginRequest) (LoginStart, error) {
+	if strings.HasPrefix(strings.TrimSpace(req.Secret), "sk-ant-oat") || (p == domain.AgentAccountProviderClaude && req.Secret != "") {
+		return LoginStart{}, ports.ErrAgentAccountKeyRejected
+	}
 	if req.Method != "" {
 		return s.startUILogin(ctx, p, account, req)
 	}
@@ -1746,7 +1743,6 @@ func (s *Service) Remove(ctx context.Context, accountID string) error {
 	s.removed[accountID] = true
 	s.cancelRefreshLocked(accountID)
 	delete(s.readings, accountID)
-	delete(s.setupTokenReplaced, accountID)
 	delete(s.lastOrg, accountID)
 	s.mu.Unlock()
 	s.historyMu.Unlock()
@@ -1938,10 +1934,7 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 	if current.ID != account.ID || current.Home != account.Home || !strings.EqualFold(current.Email, account.Email) {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
-	s.mu.Lock()
-	superseded := s.setupTokenSupersededLocked(account, r)
-	s.mu.Unlock()
-	if superseded || (r != nil && r.mismatch) {
+	if r != nil && r.mismatch {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountChanged
 	}
 	if r == nil {

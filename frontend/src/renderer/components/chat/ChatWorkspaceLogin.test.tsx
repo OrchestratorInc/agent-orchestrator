@@ -13,7 +13,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
-import { chatFixture } from "../../lib/chat-fixture";
+import { chatFixture, chatFixtureSettled } from "../../lib/chat-fixture";
 import type { ConversationSnapshot } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { renderChat as render } from "../../test/render-chat";
@@ -349,6 +349,23 @@ describe("ChatWorkspace refused login", () => {
 			get.mockRestore();
 			act(() => useUiStore.setState({ accountLogin: null }));
 		}
+	});
+
+	it("offers the affected Claude account before the first refusal and unlocks without retrying a turn", async () => {
+		const snapshot = { ...chatFixtureSettled, harness: "claude-code" };
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const key = ["agent-accounts", "session", snapshot.sessionId];
+		client.setQueryData(key, { claude: "saved", claudeSignInRequired: true });
+		const retry = vi.fn();
+		render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} retryControl={{ retry }} /></QueryClientProvider>);
+		expect(band()).toHaveTextContent("Sign in to Claude Code");
+		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-readonly", "true");
+		await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+		expect(useUiStore.getState().accountLogin).toBe("saved");
+		await act(async () => { client.setQueryData(key, { claude: "saved" }); });
+		await waitFor(() => expect(screen.queryByTestId("login-band")).toBeNull());
+		expect(screen.getByLabelText("Message the agent")).not.toHaveAttribute("aria-readonly", "true");
+		expect(retry).not.toHaveBeenCalled();
 	});
 
 	it("follows a local account switch while a refused message is still on screen", async () => {

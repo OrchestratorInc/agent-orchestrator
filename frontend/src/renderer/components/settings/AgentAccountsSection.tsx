@@ -43,8 +43,8 @@ const API_KEY_METHOD = "env_ANTHROPIC_API_KEY";
  * saved account of each kind in again; a method always makes its own kind. */
 const accountMethods: Record<ManagedAgentAccountProvider, { add: string[] } & Partial<Record<AccountKind, string[]>>> = {
 	claude: {
-		add: ["browser", "console", "sso", "setup_token", API_KEY_METHOD],
-		subscription: ["browser", "sso"], metered: ["console"], setup_token: ["setup_token"], api_key: [API_KEY_METHOD],
+		add: ["browser", "console", "sso", API_KEY_METHOD],
+		subscription: ["browser", "sso"], metered: ["console"], api_key: [API_KEY_METHOD],
 	},
 	codex: {
 		add: ["browser", "device_code", "api_key", "access_token"],
@@ -134,9 +134,9 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 		const allowed = account ? accountMethods[provider][account.kind] ?? [] : accountMethods[provider].add;
 		return (loginMethods ?? []).filter((method) => allowed.includes(method.id));
 	};
-	// A key, setup token or Console login signs in only through the panel: a
+	// A key or Console login signs in only through the panel: a
 	// terminal sign-in could pick another kind of login.
-	const panelOnly = (account?: AgentAccount) => account?.kind === "api_key" || account?.kind === "setup_token" || account?.kind === "metered";
+	const panelOnly = (account?: AgentAccount) => account?.kind === "api_key" || account?.kind === "metered";
 	// Until its methods load, such an account has nothing to sign in with.
 	const signInReady = (account: AgentAccount) => !panelOnly(account) || methodsFor(account).length > 0;
 	const rows = withoutSameLogins(providerAccounts, providerAccounts.find((account) => account.default)?.id);
@@ -219,7 +219,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 		if (pending) void actions.cancelLogin(pending).catch(() => undefined);
 		setSignIn({ account, endpoint });
 	};
-	// A sign-in that finished at once (a key or token) leaves nothing to follow.
+	// A sign-in that finished at once (a key) leaves nothing to follow.
 	const finishedAtOnce = (method: string): AgentLoginSnapshot => ({ id: "", agentId: harness, method, status: "succeeded", expiresAt: new Date().toISOString() });
 	const credentialError = (err: unknown) => {
 		const code = err instanceof Error ? apiErrorCode(err.cause) : undefined;
@@ -228,7 +228,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 			: err instanceof Error ? err.message : String(err));
 	};
 	// Runs method for the account. An API key is checked and saved by the
-	// daemon, a setup token saved at once; any other method signs the account's
+	// daemon. Any other method signs the account's
 	// own folder in in the background, which the panel follows like the
 	// harness's own sign-in.
 	const startAccountSignIn = async (method: string, secret: string, name: string, color?: AgentAccountColor): Promise<AgentLoginSnapshot> => {
@@ -250,9 +250,9 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, cliLo
 			const started = target
 				? await actions.signInAgain(target.id, request)
 				: await actions.startLogin(provider, { ...request, ...(name ? { name } : {}) });
-			if (started.account || !started.authOperationId) {
+			if (!started.authOperationId) {
 				await actions.refresh();
-				if (current()) finishedAccount.current = started.account?.id ?? target?.id;
+				if (current()) finishedAccount.current = target?.id;
 				return finishedAtOnce(method);
 			}
 			if (!current()) {
@@ -491,13 +491,12 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 }) {
 	const { t, i18n } = useTranslation();
 	const kind = account.kind;
-	// A key or setup token is AO's to replace; any other sign-in signs in again.
-	const replaces = kind === "api_key" || kind === "setup_token";
+	// A key is AO's to replace; any other sign-in signs in again.
+	const replaces = kind === "api_key";
 	const plan = formatPlanName(account.plan);
 	const resets = account.limits?.resetCredits ?? 0;
 	const badge = kind === "api_key" ? t("settings.agentAccounts.apiKeyBadge")
 		: kind === "metered" ? t("settings.agentAccounts.meteredBadge")
-		: kind === "setup_token" ? t("settings.agentAccounts.setupTokenBadge")
 		: null;
 	const meta = (kind === "api_key" ? [
 		// An API key account bills per token and has no limits to show.
@@ -508,7 +507,6 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 		account.loggedIn ? t("settings.agentAccounts.apiKeyBilled") : t("settings.agentAccounts.signedOut"),
 	] : [
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
-		kind === "setup_token" && account.keyHint ? t("settings.agentAccounts.tokenEnding", { hint: account.keyHint }) : null,
 		// An API key (or a cloud provider login) in the CLI's own folder launches
 		// it but is not a subscription: no limits, and no account to move to.
 		account.signedIn ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("settings.agentAccounts.signedOut"),
@@ -533,7 +531,7 @@ function AccountRow({ account, name, aoTokens, busy, cliLogin, onMakeDefault, on
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: agentAccountUsable(account) ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button> : null}
 				{onEdit ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onEdit}>{t("settings.agentAccounts.edit")}</Button> : null}
-				{replaces ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || !onReplaceKey} onClick={onReplaceKey}>{t(kind === "api_key" ? "settings.agentAccounts.replaceKey" : "settings.agentAccounts.replaceToken")}</Button> : null}
+				{replaces ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || !onReplaceKey} onClick={onReplaceKey}>{t("settings.agentAccounts.replaceKey")}</Button> : null}
 				{resets > 0 ? <Tooltip><TooltipTrigger asChild><Button loading={busy === `reset:${account.id}`} loadingLabel={t("settings.harness.working")} type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={onUseReset}><RotateCcw aria-hidden="true" />{t("settings.codexAccounts.useReset")}</Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.resetCount", { count: resets })}</TooltipContent></Tooltip> : null}
 				{account.device
 					? cliLogin?.canLogout && account.loggedIn ? <Button type="button" size="sm" variant="ghost" disabled={busy !== null || cliLogin.disabled} onClick={cliLogin.onLogout}>{t("settings.harness.logout")}</Button> : null

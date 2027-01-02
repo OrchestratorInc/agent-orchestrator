@@ -29,10 +29,6 @@ func (s *Service) SetUILogin(login UILogin) {
 	s.uiLogin = login
 }
 
-// setupTokenMethod saves a `claude setup-token` token as an account's sign-in;
-// no CLI sign-in runs.
-const setupTokenMethod = "setup_token"
-
 // methodKind is the kind of account a sign-in method makes, and whether the
 // provider's accounts take that method at all. An API key method of Claude
 // Code is not here: AddAPIKeyAccount saves those.
@@ -44,8 +40,6 @@ func methodKind(p domain.AgentAccountProvider, method string) (domain.AgentAccou
 			return domain.AgentAccountKindSubscription, true
 		case "console":
 			return domain.AgentAccountKindMetered, true
-		case setupTokenMethod:
-			return domain.AgentAccountKindSetupToken, true
 		}
 	case domain.AgentAccountProviderCodex:
 		switch method {
@@ -105,9 +99,6 @@ func (s *Service) startUILogin(ctx context.Context, p domain.AgentAccountProvide
 	if _, ok := methodKind(p, req.Method); !ok {
 		return LoginStart{}, ports.ErrAgentAccountMethodInvalid
 	}
-	if req.Method == setupTokenMethod {
-		return s.saveSetupToken(ctx, p, account, req)
-	}
 	// Codex saves an API key without asking OpenAI, so a mistyped one would
 	// only fail at the first turn.
 	if p == domain.AgentAccountProviderCodex && req.Method == "api_key" {
@@ -156,104 +147,4 @@ func (s *Service) startUILogin(ctx context.Context, p domain.AgentAccountProvide
 	s.logins[id] = &login{id: id, provider: p, home: home, account: account, method: req.Method, authOp: authOp, name: cleanAPIKeyName(req.Name)}
 	s.mu.Unlock()
 	return LoginStart{OperationID: id, Provider: p, AuthOperationID: authOp}, nil
-}
-
-// setupTokenSaver keeps a setup token as an account folder's sign-in.
-type setupTokenSaver interface {
-	SaveSetupToken(home, token string) error
-	SetupTokenOf(home string) (string, error)
-}
-
-// saveSetupToken saves token as a new setup token account, or as account's new
-// token. The CLI must report the folder signed in with it before it is kept; a
-// refused replacement puts the earlier token back.
-func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvider, account *domain.AgentAccount, req LoginRequest) (LoginStart, error) {
-	provider := s.providers[p]
-	saver, ok := provider.(setupTokenSaver)
-	if !ok {
-		return LoginStart{}, ports.ErrAgentAccountMethodInvalid
-	}
-	signedIn := func(home string) error {
-		identity, err := provider.Identity(ctx, home)
-		if err != nil {
-			return errors.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
-		}
-		if !identity.SignedIn {
-			return ports.ErrAgentAccountKeyRejected
-		}
-		return nil
-	}
-	if account != nil {
-		s.keyMu.Lock()
-		defer s.keyMu.Unlock()
-		if s.beingRemoved(account.ID) {
-			return LoginStart{}, ports.ErrAgentAccountUnknown
-		}
-		previous, previousErr := saver.SetupTokenOf(account.Home)
-		if err := saver.SaveSetupToken(account.Home, req.Secret); err != nil {
-			return LoginStart{}, err
-		}
-		if err := signedIn(account.Home); err != nil {
-			if previousErr == nil {
-				if restoreErr := saver.SaveSetupToken(account.Home, previous); restoreErr != nil {
-					s.log.Warn("restore setup token after a refused replace", "account", account.ID, "error", restoreErr)
-				}
-			}
-			return LoginStart{}, err
-		}
-		if previousErr != nil || previous != strings.TrimSpace(req.Secret) {
-			s.mu.Lock()
-			s.cancelRefreshLocked(account.ID)
-			delete(s.readings, account.ID)
-			if s.setupTokenReplaced == nil {
-				s.setupTokenReplaced = make(map[string]uint64)
-			}
-			s.setupTokenReplaced[account.ID] = s.readSeq
-			s.mu.Unlock()
-		}
-		updated := *account
-		updated.KeyHint = apiKeyHint(req.Secret)
-		if err := s.store.UpdateAgentAccountKeyHint(ctx, account.ID, updated.KeyHint); err != nil {
-			return LoginStart{}, err
-		}
-		return s.finishSetupToken(ctx, updated)
-	}
-	id, home := s.newAccountPath(provider)
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		return LoginStart{}, errors.Errorf("create account folder: %w", err)
-	}
-	keep := false
-	defer func() {
-		if !keep {
-			s.removeFolder(home)
-		}
-	}()
-	if err := s.prepare(provider, home); err != nil {
-		return LoginStart{}, err
-	}
-	if err := saver.SaveSetupToken(home, req.Secret); err != nil {
-		return LoginStart{}, err
-	}
-	if err := signedIn(home); err != nil {
-		return LoginStart{}, err
-	}
-	created := domain.AgentAccount{
-		ID: id, Provider: p, Home: home, Kind: domain.AgentAccountKindSetupToken,
-		Name: cleanAPIKeyName(req.Name), KeyHint: apiKeyHint(req.Secret), CreatedAt: s.now(),
-	}
-	if err := s.createColored(ctx, &created, ""); err != nil {
-		return LoginStart{}, err
-	}
-	keep = true
-	return s.finishSetupToken(ctx, created)
-}
-
-func (s *Service) finishSetupToken(ctx context.Context, account domain.AgentAccount) (LoginStart, error) {
-	s.read(ctx, account)
-	s.notifyDefaultChanged(account.Provider)
-	view, err := s.view(ctx, account.ID)
-	if err != nil {
-		return LoginStart{}, err
-	}
-	return LoginStart{Provider: account.Provider, Account: &view}, nil
 }

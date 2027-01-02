@@ -361,6 +361,9 @@ func (c ProjectConfig) Validate() error {
 	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
 		return err
 	}
+	if err := ValidateProjectLoginEnv(c.Env); err != nil {
+		return err
+	}
 	seenEnv := make(map[string]bool, len(c.Env))
 	for key, value := range c.Env {
 		if !validEnvName(key) || strings.ContainsRune(value, '\x00') {
@@ -427,6 +430,15 @@ func (c ProjectConfig) Validate() error {
 		return err
 	}
 	return ValidateRoutines(c.Routines)
+}
+
+func ValidateProjectLoginEnv(env map[string]string) error {
+	for name := range env {
+		if strings.EqualFold(name, "CLAUDE_CODE_OAUTH_TOKEN") {
+			return errors.New("CLAUDE_CODE_OAUTH_TOKEN cannot be saved in project settings. Sign in to Claude Code with claude auth login.")
+		}
+	}
+	return nil
 }
 
 func validEnvName(name string) bool {

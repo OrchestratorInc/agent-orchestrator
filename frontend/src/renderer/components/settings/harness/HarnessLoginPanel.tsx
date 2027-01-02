@@ -36,7 +36,7 @@ type MenuAction = "previous" | "next" | "select" | "1" | "2" | "3" | "4" | "5" |
  * Saved provider keys, their device setting and models do not apply. */
 export type AccountLoginMode = {
 	/** Runs method for the account and returns its sign-in. One that finished
-	 * at once (an API key or setup token) has no id: nothing is left to follow. */
+	 * at once (an API key) has no id: nothing is left to follow. */
 	start: (method: string, secret: string, name: string, color?: AgentAccountColor) => Promise<AgentLoginSnapshot>;
 	/** A new account takes a name for a key or token; a saved one keeps its own. */
 	named: boolean;
@@ -81,7 +81,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
-	const availableMethods = remote && agentId === "codex" ? methods.filter((item) => item.id !== "browser") : methods;
+	const availableMethods = agentId === "claude-code" ? methods.filter((item) => !item.secret || item.id === "env_ANTHROPIC_API_KEY")
+		: remote && agentId === "codex" ? methods.filter((item) => item.id !== "browser") : methods;
 	const [methodId, setMethodId] = useState(endpoint?.initiallyOpen ? "" : availableMethods[0]?.id ?? "browser");
 	// The base URL row is not one of the harness's methods, so it opens on its
 	// own; opening it or a method closes the other.
@@ -544,8 +545,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		: running && approvesInBrowser ? t(operation?.deviceCode ? "settings.harness.loginUi.matchCode" : "settings.harness.loginUi.waiting")
 		: running ? selectedMethodId === "native" ? t(operation?.nativePrompt === "terminal_required" ? "settings.harness.loginUi.nativeFallback" : operation?.nativePrompt === "menu" ? "settings.harness.loginUi.nativeMenu" : stalled ? "settings.harness.loginUi.nativeStalled" : "settings.harness.loginUi.nativeWaiting") : t(method?.secret ? "settings.harness.loginUi.saving" : operation?.deviceCode ? "settings.harness.loginUi.waitingForCode" : "settings.harness.loginUi.waiting") : "";
 
-	const secretPlaceholder = (id: string) => id === "setup_token" ? t("settings.harness.loginUi.setupTokenPlaceholder")
-		: id === "api_key" ? t(agentId === "claude-code" ? "settings.harness.loginUi.claudeKeyPlaceholder" : "settings.harness.loginUi.openaiKeyPlaceholder")
+	const secretPlaceholder = (id: string) => id === "api_key" ? t(agentId === "claude-code" ? "settings.harness.loginUi.claudeKeyPlaceholder" : "settings.harness.loginUi.openaiKeyPlaceholder")
 		: undefined;
 	// Account sign-ins and API keys are separate lists; the note that applies
 	// to every AO-managed key is said once, under its list.
@@ -572,7 +572,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		if (item.id.startsWith("env_")) return account ? t("settings.agentAccounts.addApiKeyHint") : savedKeySummary(t, providerKeyFor(item.id)) ?? t("settings.apiKeys.notSet");
 		return t(`settings.harness.loginUi.hints.${key}`, { defaultValue: key.endsWith("_browser") ? t("settings.harness.loginUi.browserHint") : item.label });
 	};
-	const secretLabel = (id: string) => t(id === "setup_token" ? "settings.harness.loginUi.setupToken" : id === "access_token" ? "settings.harness.loginUi.accessToken" : "settings.harness.loginUi.apiKey");
+	const secretLabel = (id: string) => t(id === "access_token" ? "settings.harness.loginUi.accessToken" : "settings.harness.loginUi.apiKey");
 	const fieldLabelClass = "block text-xs leading-4 text-settings-muted";
 	// Pickers take the same surface, height and inset as the shared Input so
 	// the provider, key and model fields read as one form.

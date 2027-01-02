@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -576,7 +575,6 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "browser", []string{"auth", "login", "--claudeai"}, false},
 		{"claude-code", "console", []string{"auth", "login", "--console"}, false},
 		{"claude-code", "sso", []string{"auth", "login", "--sso"}, false},
-		{"claude-code", "setup_token", nil, true},
 		{"cline", "browser", []string{"auth", "cline"}, false},
 		{"kiro", "browser", []string{"login", "--license", "free"}, false},
 		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
@@ -1342,56 +1340,20 @@ func TestTerminalLoginExcludesBackgroundUntilConfirmedExit(t *testing.T) {
 	}
 }
 
-func TestUILoginSavesClaudeSetupTokenWithoutNativeCommand(t *testing.T) {
-	dataDir := t.TempDir()
-	svc := NewWithAgentResolver(executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil }), nil, nil, dataDir)
-	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd {
-		t.Fatal("setup token launched a native command")
-		return nil
-	}
-	t.Cleanup(svc.Close)
-	for _, invalid := range []string{"", "sk-ant-api03-not-a-setup-token", "sk-ant-oat01 has spaces", "sk-ant-oat"} {
-		_, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", invalid)
-		var apiErr *apierr.Error
-		if !errors.As(err, &apiErr) || apiErr.Kind != apierr.KindInvalid {
-			t.Fatalf("accepted invalid setup token %q: %v", invalid, err)
+func TestClaudeRejectsLegacyCredentials(t *testing.T) {
+	svc := loginTestService(t, "succeed")
+	svc.dataDir = t.TempDir()
+	for _, method := range []string{"setup_token", "env_ANTHROPIC_API_KEY"} {
+		if _, err := svc.StartLogin(t.Context(), "claude-code", method, "sk-ant-oat-fixture-only"); err == nil {
+			t.Fatalf("accepted legacy credential for %s", method)
 		}
-	}
-	if _, err := os.Stat(claudecode.LocalOAuthTokenPath(dataDir)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("invalid token was saved: %v", err)
-	}
-	const token = "sk-ant-oat01-ui-setup-token"
-	started, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", "  "+token+"  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if started.Status != "succeeded" || started.Method != "setup_token" {
-		t.Fatalf("started=%+v", started)
-	}
-	data, _ := json.Marshal(started)
-	if strings.Contains(string(data), token) {
-		t.Fatalf("token leaked into snapshot: %s", data)
-	}
-	saved, err := os.ReadFile(claudecode.LocalOAuthTokenPath(dataDir))
-	if err != nil || string(saved) != token {
-		t.Fatalf("saved=%q err=%v", saved, err)
-	}
-	// A finished save does not block a later sign-in or cancellation.
-	if _, err := svc.CancelLogin(t.Context(), "claude-code", started.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", token); err != nil {
-		t.Fatalf("replacing the setup token: %v", err)
 	}
 }
 
-func TestUILoginNativeClaudeSignInClearsSavedSetupToken(t *testing.T) {
+func TestUILoginNativeClaudeSignInReleasesKey(t *testing.T) {
 	svc := loginTestService(t, "succeed")
 	svc.executables = executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil })
 	svc.dataDir = t.TempDir()
-	if err := claudecode.SaveLocalOAuthToken(svc.dataDir, []byte("sk-ant-oat01-earlier-setup-token")); err != nil {
-		t.Fatal(err)
-	}
 	claimAnthropicKeyForClaude(t, svc.dataDir)
 	started, err := svc.StartLogin(t.Context(), "claude-code", "browser", "")
 	if err != nil {
@@ -1414,10 +1376,6 @@ func TestUILoginNativeClaudeSignInClearsSavedSetupToken(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err := os.Stat(claudecode.LocalOAuthTokenPath(svc.dataDir)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("earlier setup token survived a newer sign-in: %v", err)
-	}
-	// So does an API key saved from Claude Code's panel.
 	assertClaudeKeyReleased(t, svc.dataDir)
 }
 
@@ -1446,35 +1404,6 @@ func assertClaudeKeyReleased(t *testing.T, dataDir string) {
 	}
 	if keys, err := providerkeys.Load(dataDir); err != nil || keys["ANTHROPIC_API_KEY"] != "sk-ant-api03-earlier" {
 		t.Fatalf("shared key was not kept: %v %v", keys, err)
-	}
-}
-
-func TestUILoginClaudeSetupTokenReleasesItsAPIKeyClaim(t *testing.T) {
-	dataDir := t.TempDir()
-	svc := NewWithAgentResolver(executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil }), nil, nil, dataDir)
-	t.Cleanup(svc.Close)
-	claimAnthropicKeyForClaude(t, dataDir)
-	if _, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", "sk-ant-oat01-newer-setup-token"); err != nil {
-		t.Fatal(err)
-	}
-	assertClaudeKeyReleased(t, dataDir)
-}
-
-func TestUILoginClaudeSetupTokenKeepsTheAPIKeyWhenTheTokenCannotBeSaved(t *testing.T) {
-	dataDir := t.TempDir()
-	svc := NewWithAgentResolver(executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil }), nil, nil, dataDir)
-	t.Cleanup(svc.Close)
-	claimAnthropicKeyForClaude(t, dataDir)
-	// A non-empty directory where the token file belongs cannot be replaced.
-	if err := os.MkdirAll(filepath.Join(claudecode.LocalOAuthTokenPath(dataDir), "child"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", "sk-ant-oat01-unsaved-setup-token"); err == nil {
-		t.Fatal("StartLogin succeeded although the setup token could not be saved")
-	}
-	// The previous sign-in, the API key saved from Claude Code's panel, stays.
-	if inject, withhold, err := providerkeys.ForSession(dataDir, "claude-code"); err != nil || len(withhold) != 0 || inject["ANTHROPIC_API_KEY"] != "sk-ant-api03-earlier" {
-		t.Fatalf("Claude Code lost its API key after a failed token save: withhold=%v err=%v", withhold, err)
 	}
 }
 
@@ -1541,12 +1470,12 @@ func TestLoginExcludesTerminalLoginSurvivingDaemonRestart(t *testing.T) {
 		t.Fatalf("expected the adopted terminal to exclude terminal login too: %v", err)
 	}
 	// Each harness is excluded only by its own surviving terminal.
-	if _, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", "sk-ant-oat01-unrelated-harness"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_IN_PROGRESS" {
+	if _, err := svc.StartLogin(t.Context(), "claude-code", "env_ANTHROPIC_API_KEY", "fixture"); !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_IN_PROGRESS" {
 		t.Fatalf("expected the Claude terminal to exclude Claude login: %v", err)
 	}
 	terminals.alive = map[string]bool{}
 	terminals.probes = nil
-	if _, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", "sk-ant-oat01-after-terminal-exit"); err != nil {
+	if _, err := svc.StartLogin(t.Context(), "claude-code", "env_ANTHROPIC_API_KEY", "fixture"); err != nil {
 		t.Fatalf("login after the terminal exited: %v", err)
 	}
 }
@@ -1559,7 +1488,7 @@ func TestLoginExcludesRenamedLegacyTerminal(t *testing.T) {
 	}
 	svc := NewWithAgentResolver(executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil }), nil, terminals, dataDir)
 	t.Cleanup(svc.Close)
-	_, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", "sk-ant-oat01-renamed-terminal")
+	_, err := svc.StartLogin(t.Context(), "claude-code", "env_ANTHROPIC_API_KEY", "fixture")
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_IN_PROGRESS" {
 		t.Fatalf("expected the harness workspace terminal to exclude login: %v", err)
@@ -1574,7 +1503,7 @@ func TestLoginFailsClosedWhenSurvivingTerminalsCannotBeChecked(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			svc := NewWithAgentResolver(executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil }), nil, terminals, t.TempDir())
 			t.Cleanup(svc.Close)
-			_, err := svc.StartLogin(t.Context(), "claude-code", "setup_token", "sk-ant-oat01-unchecked-terminal")
+			_, err := svc.StartLogin(t.Context(), "claude-code", "env_ANTHROPIC_API_KEY", "fixture")
 			var apiErr *apierr.Error
 			if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_TERMINAL_UNKNOWN" {
 				t.Fatalf("expected an inconclusive check to refuse login: %v", err)
@@ -1665,22 +1594,16 @@ func TestSignInFailsWhenTheKeyClaimCannotBeReleased(t *testing.T) {
 
 // `ao claude-login` runs Claude Code's own login in a terminal and then asks
 // the daemon to record it, so the daemon alone changes AO's key claims.
-func TestRecordSignInReleasesTheKeyClaimAndEarlierSetupToken(t *testing.T) {
+func TestRecordSignInReleasesTheKeyClaim(t *testing.T) {
 	dataDir := t.TempDir()
 	svc := NewWithAgentResolver(executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil }), nil, nil, dataDir)
 	t.Cleanup(svc.Close)
-	if err := claudecode.SaveLocalOAuthToken(dataDir, []byte("sk-ant-oat01-earlier-setup-token")); err != nil {
-		t.Fatal(err)
-	}
 	claimAnthropicKeyForClaude(t, dataDir)
 	released, err := svc.RecordSignIn(t.Context(), "claude-code")
 	if err != nil || released != "ANTHROPIC_API_KEY" {
 		t.Fatalf("RecordSignIn = %q, %v", released, err)
 	}
 	assertClaudeKeyReleased(t, dataDir)
-	if _, err := os.Stat(claudecode.LocalOAuthTokenPath(dataDir)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("earlier setup token survived a newer sign-in: %v", err)
-	}
 	if released, err := svc.RecordSignIn(t.Context(), "claude-code"); err != nil || released != "" {
 		t.Fatalf("second RecordSignIn = %q, %v; want nothing left to release", released, err)
 	}
@@ -1824,12 +1747,8 @@ func TestCancelledNativeStartRetainsFailedCleanup(t *testing.T) {
 	}
 }
 
-func TestHiddenClaudeLoginCannotReplaceItsOwnSetupToken(t *testing.T) {
+func TestHiddenClaudeLoginRequiresNativeSignIn(t *testing.T) {
 	dataDir := t.TempDir()
-	token := []byte("sk-ant-oat01-existing-test-token")
-	if err := claudecode.SaveLocalOAuthToken(dataDir, token); err != nil {
-		t.Fatal(err)
-	}
 	pty := &guidedTerminalFake{}
 	auth := &signInProberFake{state: domain.AgentAuthenticationAuthorized, account: &domain.AgentAccountIdentity{
 		Method: domain.AgentAccountMethodToken, SourceKind: domain.AgentCredentialSourceEnvironment,
@@ -1852,9 +1771,8 @@ func TestHiddenClaudeLoginCannotReplaceItsOwnSetupToken(t *testing.T) {
 		t.Fatal("terminal exit was not observed")
 	}
 	result, err := svc.Login(t.Context(), "claude-code", started.ID)
-	got, readErr := os.ReadFile(claudecode.LocalOAuthTokenPath(dataDir))
-	if err != nil || result.Status != "failed" || readErr != nil || string(got) != string(token) {
-		t.Fatalf("exit without replacement: status=%q err=%v token read=%v", result.Status, err, readErr)
+	if err != nil || result.Status != "failed" {
+		t.Fatalf("exit without replacement: status=%q err=%v", result.Status, err)
 	}
 }
 

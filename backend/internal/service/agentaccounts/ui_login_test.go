@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"strings"
 	"sync"
 	"testing"
 
@@ -115,45 +114,6 @@ func TestUILoginRefusesASubscriptionMethodSignedInWithAKey(t *testing.T) {
 	}
 }
 
-// A setup token is saved as a subscription account at once, but only when
-// Claude Code signs in with it; a refused replacement keeps the earlier token.
-func TestSetupTokenAccount(t *testing.T) {
-	ctx := context.Background()
-	claude := &fakeClaude{signedInAs: map[string]string{"": "a@example.com"}}
-	svc, store, ui := newUILoginService(t, claude)
-
-	if _, err := svc.StartLogin(ctx, domain.AgentAccountProviderClaude, LoginRequest{Method: "setup_token", Secret: "sk-ant-oat01-bad-token-0000"}); !errors.Is(err, ports.ErrAgentAccountKeyRejected) {
-		t.Fatalf("refused token: err = %v", err)
-	}
-	if len(store.accounts) != 0 {
-		t.Fatal("a refused token was saved")
-	}
-	start, err := svc.StartLogin(ctx, domain.AgentAccountProviderClaude, LoginRequest{Method: "setup_token", Secret: "sk-ant-oat01-good-token-1111", Name: "CI"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if start.Account == nil || start.OperationID != "" || len(ui.started) != 0 {
-		t.Fatalf("start = %+v, ui = %v", start, ui.started)
-	}
-	account := start.Account.Account
-	if !account.SetupToken() || account.PerToken() || account.Name != "CI" || account.KeyHint != "1111" || !start.Account.SignedIn {
-		t.Fatalf("setup token account = %+v (signed in %v)", account, start.Account.SignedIn)
-	}
-
-	if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: "sk-ant-oat01-bad-token-2222"}); !errors.Is(err, ports.ErrAgentAccountKeyRejected) {
-		t.Fatalf("refused replacement: err = %v", err)
-	}
-	if token, _ := claude.SetupTokenOf(account.Home); token != "sk-ant-oat01-good-token-1111" {
-		t.Fatalf("after a refused replacement the token is %q", token)
-	}
-	if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "browser"}); !errors.Is(err, ports.ErrAgentAccountKindMismatch) {
-		t.Fatalf("browser sign-in of a setup token account: err = %v", err)
-	}
-	if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{}); !errors.Is(err, ports.ErrAgentAccountKindMismatch) {
-		t.Fatalf("terminal sign-in of a setup token account: err = %v", err)
-	}
-}
-
 // A metered folder now signed in as another email, or to another organization,
 // is not the account: it cannot be picked, and is shown not logged in.
 func TestMeteredAccountRefusesAnotherLoginOrOrganization(t *testing.T) {
@@ -198,81 +158,6 @@ func TestMeteredAccountRefusesAnotherLoginOrOrganization(t *testing.T) {
 	}
 	if err := svc.ValidateAccount(ctx, domain.HarnessClaudeCode, id); !errors.Is(err, ports.ErrAgentAccountSignedOut) {
 		t.Fatalf("another login: err = %v, want ErrAgentAccountSignedOut", err)
-	}
-}
-
-// An accepted setup token replacement keeps the new token and its hint.
-func TestSetupTokenReplacement(t *testing.T) {
-	ctx := context.Background()
-	claude := &fakeClaude{signedInAs: map[string]string{"": "a@example.com"}}
-	claude.windows = []domain.AgentAccountLimitWindow{{UsedPercent: 91}}
-	svc, store, _ := newUILoginService(t, claude)
-	start, err := svc.StartLogin(ctx, domain.AgentAccountProviderClaude, LoginRequest{Method: "setup_token", Secret: "sk-ant-oat01-good-token-1111"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	account := start.Account.Account
-	if start.Account.Limits == nil || start.Account.Limits.Windows[0].UsedPercent != 91 {
-		t.Fatalf("initial limits = %+v", start.Account.Limits)
-	}
-	initialFixture, err := claude.SetupTokenOf(account.Home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replacementFixture := strings.TrimSuffix(initialFixture, "1111") + "3333"
-	var replaced LoginStart
-	claude.onLimits = func() {
-		claude.limitsErr = context.DeadlineExceeded
-		replaced, err = svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: replacementFixture})
-		if err != nil {
-			t.Fatal(err)
-		}
-		claude.limitsErr = nil
-	}
-	if late := svc.read(ctx, account); late.limitsConflict == nil || late.limits != nil || late.knownUnusable() {
-		t.Fatalf("late usage after replacement = %+v", late)
-	}
-	if cached := svc.cachedReading(account.ID); cached == nil || cached.limits != nil {
-		t.Fatalf("cached usage after replacement = %+v", cached)
-	}
-	if replaced.Account == nil || replaced.Account.Account.KeyHint != "3333" || store.accounts[0].KeyHint != "3333" {
-		t.Fatalf("replaced = %+v, stored hint %q", replaced.Account, store.accounts[0].KeyHint)
-	}
-	if replaced.Account.Limits != nil || replaced.Account.LimitsErr == "" {
-		t.Fatalf("replacement inherited limits: %+v", replaced.Account)
-	}
-	if token, _ := claude.SetupTokenOf(account.Home); token != replacementFixture {
-		t.Fatal("the replacement was not saved")
-	}
-	store.bindings = map[domain.SessionID]string{"session": account.ID}
-	for i, refresh := range []bool{false, true} {
-		claude.windows = []domain.AgentAccountLimitWindow{{UsedPercent: 91}}
-		svc.read(ctx, account)
-		lookups := 0
-		store.onLookup = func() {
-			lookups++
-			if lookups == 2 {
-				claude.windows = []domain.AgentAccountLimitWindow{{UsedPercent: 7}}
-				fixture := []string{initialFixture, replacementFixture}[i]
-				if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: fixture}); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-		_, limits, err := svc.SessionLimits(ctx, "session", domain.HarnessClaudeCode, refresh)
-		if !errors.Is(err, ports.ErrAgentAccountChanged) || len(limits.Windows) != 0 {
-			t.Errorf("refresh=%v, usage across replacement = %+v, %v", refresh, limits, err)
-		}
-	}
-	store.onLookup = nil
-	claude.onLimits = func() {
-		if _, err := svc.StartSignInAgain(ctx, account.ID, LoginRequest{Method: "setup_token", Secret: replacementFixture + "\n"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	_, limits, err := svc.SessionLimits(ctx, "session", domain.HarnessClaudeCode, true)
-	if err != nil || len(limits.Windows) != 1 || limits.Windows[0].UsedPercent != 7 {
-		t.Fatalf("unchanged login = %+v, %v", limits, err)
 	}
 }
 

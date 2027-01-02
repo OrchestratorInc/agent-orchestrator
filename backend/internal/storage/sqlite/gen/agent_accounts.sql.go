@@ -13,6 +13,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const acknowledgeClaudeProjectNotices = `-- name: AcknowledgeClaudeProjectNotices :exec
+DELETE FROM claude_project_notices
+`
+
+func (q *Queries) AcknowledgeClaudeProjectNotices(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, acknowledgeClaudeProjectNotices)
+	return err
+}
+
 const addDeletedSessionAccountUsage = `-- name: AddDeletedSessionAccountUsage :exec
 INSERT INTO deleted_session_account_usage (
     account_id, day, model_id, input_tokens, cached_input_tokens, output_tokens, estimated_cost_nanos
@@ -173,6 +182,60 @@ func (q *Queries) CancelSessionTurnAutoResume(ctx context.Context, arg CancelSes
 	return err
 }
 
+const claudeProjectNotices = `-- name: ClaudeProjectNotices :many
+SELECT project_id, first_version FROM claude_project_notices ORDER BY project_id
+`
+
+func (q *Queries) ClaudeProjectNotices(ctx context.Context) ([]ClaudeProjectNotice, error) {
+	rows, err := q.db.QueryContext(ctx, claudeProjectNotices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaudeProjectNotice{}
+	for rows.Next() {
+		var i ClaudeProjectNotice
+		if err := rows.Scan(&i.ProjectID, &i.FirstVersion); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const clearClaudeProjectCredentials = `-- name: ClearClaudeProjectCredentials :exec
+UPDATE projects SET config = json_set(config, '$.env', json((
+    SELECT json_group_object(key, value) FROM json_each(config, '$.env')
+    WHERE upper(key) <> 'CLAUDE_CODE_OAUTH_TOKEN'
+)))
+WHERE id IN (SELECT project_id FROM claude_project_notices) AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(config) THEN config END, '$.env')
+              WHERE upper(key) = 'CLAUDE_CODE_OAUTH_TOKEN')
+`
+
+func (q *Queries) ClearClaudeProjectCredentials(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearClaudeProjectCredentials)
+	return err
+}
+
+const clearClaudeRepoCredentials = `-- name: ClearClaudeRepoCredentials :exec
+UPDATE workspace_repos SET setup = json_set(setup, '$.env', json((
+    SELECT json_group_object(key, value) FROM json_each(setup, '$.env')
+    WHERE upper(key) <> 'CLAUDE_CODE_OAUTH_TOKEN'
+)))
+WHERE project_id IN (SELECT project_id FROM claude_project_notices) AND EXISTS (SELECT 1 FROM json_each(setup, '$.env') WHERE upper(key) = 'CLAUDE_CODE_OAUTH_TOKEN')
+`
+
+func (q *Queries) ClearClaudeRepoCredentials(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearClaudeRepoCredentials)
+	return err
+}
+
 const createAgentAccount = `-- name: CreateAgentAccount :exec
 INSERT INTO agent_accounts (id, provider, home, email, plan, kind, name, key_hint, color, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -263,6 +326,15 @@ func (q *Queries) DeletedSessionAccountUsageSince(ctx context.Context, sinceDay 
 	return items, nil
 }
 
+const finishClaudeLoginMigration = `-- name: FinishClaudeLoginMigration :exec
+DELETE FROM retired_claude_logins WHERE account_id = ?
+`
+
+func (q *Queries) FinishClaudeLoginMigration(ctx context.Context, accountID string) error {
+	_, err := q.db.ExecContext(ctx, finishClaudeLoginMigration, accountID)
+	return err
+}
+
 const getAgentAccountDefault = `-- name: GetAgentAccountDefault :one
 SELECT account_id FROM agent_account_defaults WHERE provider = ?
 `
@@ -349,6 +421,47 @@ func (q *Queries) ListDeviceAgentAccountIdentities(ctx context.Context) ([]Devic
 	for rows.Next() {
 		var i DeviceAgentAccountIdentity
 		if err := rows.Scan(&i.AccountID, &i.Name, &i.Color); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordRetiredClaudeLogin = `-- name: RecordRetiredClaudeLogin :exec
+INSERT OR IGNORE INTO retired_claude_logins (account_id) VALUES (?)
+`
+
+func (q *Queries) RecordRetiredClaudeLogin(ctx context.Context, accountID string) error {
+	_, err := q.db.ExecContext(ctx, recordRetiredClaudeLogin, accountID)
+	return err
+}
+
+const retiredClaudeLogins = `-- name: RetiredClaudeLogins :many
+SELECT DISTINCT account_id, first_version FROM retired_claude_logins
+`
+
+type RetiredClaudeLoginsRow struct {
+	AccountID    string
+	FirstVersion string
+}
+
+func (q *Queries) RetiredClaudeLogins(ctx context.Context) ([]RetiredClaudeLoginsRow, error) {
+	rows, err := q.db.QueryContext(ctx, retiredClaudeLogins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RetiredClaudeLoginsRow{}
+	for rows.Next() {
+		var i RetiredClaudeLoginsRow
+		if err := rows.Scan(&i.AccountID, &i.FirstVersion); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -532,6 +645,29 @@ func (q *Queries) SessionAgentAccountUsageSince(ctx context.Context, arg Session
 	return items, nil
 }
 
+const sessionUsedRetiredClaudeLogin = `-- name: SessionUsedRetiredClaudeLogin :one
+SELECT EXISTS (
+    SELECT 1 FROM retired_claude_logins r
+    JOIN sessions s ON s.id = ?
+    JOIN projects p ON p.id = s.project_id
+    WHERE r.account_id = ? AND (r.project_id = '' OR r.project_id = s.project_id)
+      AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.config) THEN p.config END, '$.env')
+          WHERE upper(key) IN ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY') AND value <> '')
+)
+`
+
+type SessionUsedRetiredClaudeLoginParams struct {
+	ID        domain.SessionID
+	AccountID string
+}
+
+func (q *Queries) SessionUsedRetiredClaudeLogin(ctx context.Context, arg SessionUsedRetiredClaudeLoginParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, sessionUsedRetiredClaudeLogin, arg.ID, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const setAgentAccountDefault = `-- name: SetAgentAccountDefault :exec
 INSERT INTO agent_account_defaults (provider, account_id) VALUES (?, ?)
 ON CONFLICT (provider) DO UPDATE SET account_id = excluded.account_id
@@ -563,6 +699,24 @@ func (q *Queries) SetDeviceAgentAccountIdentity(ctx context.Context, arg SetDevi
 	return err
 }
 
+const startClaudeLoginMigration = `-- name: StartClaudeLoginMigration :exec
+UPDATE retired_claude_logins SET first_version = ? WHERE first_version = ''
+`
+
+func (q *Queries) StartClaudeLoginMigration(ctx context.Context, firstVersion string) error {
+	_, err := q.db.ExecContext(ctx, startClaudeLoginMigration, firstVersion)
+	return err
+}
+
+const startClaudeProjectNotices = `-- name: StartClaudeProjectNotices :exec
+UPDATE claude_project_notices SET first_version = ? WHERE first_version = ''
+`
+
+func (q *Queries) StartClaudeProjectNotices(ctx context.Context, firstVersion string) error {
+	_, err := q.db.ExecContext(ctx, startClaudeProjectNotices, firstVersion)
+	return err
+}
+
 const updateAgentAccountIdentity = `-- name: UpdateAgentAccountIdentity :execrows
 UPDATE agent_accounts SET name = ?, color = ? WHERE id = ?
 `
@@ -582,7 +736,7 @@ func (q *Queries) UpdateAgentAccountIdentity(ctx context.Context, arg UpdateAgen
 }
 
 const updateAgentAccountKeyHint = `-- name: UpdateAgentAccountKeyHint :execrows
-UPDATE agent_accounts SET key_hint = ? WHERE id = ? AND kind IN ('api_key', 'setup_token')
+UPDATE agent_accounts SET key_hint = ? WHERE id = ? AND kind = 'api_key'
 `
 
 type UpdateAgentAccountKeyHintParams struct {

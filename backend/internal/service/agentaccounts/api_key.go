@@ -327,7 +327,7 @@ func (s *Service) accountLaunchEnv(provider ports.AgentAccountProviderCLI, accou
 // cleanAPIKey trims key, which must be one token of printable characters.
 func cleanAPIKey(key string) (string, error) {
 	key = strings.TrimSpace(key)
-	if key == "" || len(key) > 16*1024 || strings.IndexFunc(key, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }) >= 0 {
+	if strings.HasPrefix(key, "sk-ant-oat") || key == "" || len(key) > 16*1024 || strings.IndexFunc(key, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }) >= 0 {
 		return "", ports.ErrAgentAccountKeyRejected
 	}
 	return key, nil

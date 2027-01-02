@@ -205,6 +205,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAgentAccountListQuery":                     "AgentAccountListQuery",
 	"ControllersAgentAccountUsageQuery":                    "AgentAccountUsageQuery",
 	"ControllersAgentAccountResponse":                      "AgentAccountResponse",
+	"ControllersClaudeLoginNoticeResponse":                 "ClaudeLoginNoticeResponse",
 	"ControllersAgentAccountsResponse":                     "AgentAccountsResponse",
 	"ControllersUpdateAgentAccountRequest":                 "UpdateAgentAccountRequest",
 	"ControllersStartAgentAccountLoginRequest":             "StartAgentAccountLoginRequest",
@@ -4194,6 +4195,14 @@ func agentOperations() []operation {
 			method: http.MethodGet, path: "/api/v1/agents/accounts/usage", id: "getAgentAccountUsage", tag: "agents",
 			summary: "Sum each account's model usage in AO sessions", pathParams: []any{controllers.AgentAccountUsageQuery{}},
 			resps: []respUnit{{http.StatusOK, controllers.AgentAccountUsageResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/accounts/claude-login-notice", id: "getClaudeLoginNotice", tag: "agents",
+			summary: "List projects that need a Claude login settings notice", resps: []respUnit{{http.StatusOK, controllers.ClaudeLoginNoticeResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/accounts/claude-login-notice", id: "acknowledgeClaudeLoginNotice", tag: "agents",
+			summary: "Acknowledge the Claude login settings notice and clear retired project credentials", resps: []respUnit{{http.StatusNoContent, nil}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/agents/accounts/login", id: "startAgentAccountLogin", tag: "agents",

@@ -99,7 +99,6 @@ export function agentAccountName(account: Pick<AgentAccount, "email" | "provider
 	if (account.kind === "api_key") return account.name || t("settings.agentAccounts.apiKeyDefaultName");
 	// A name the user gave leads, so two logins of one provider tell apart at a glance.
 	if (account.email) return account.name && account.name !== account.email ? `${account.name} · ${account.email}` : account.email;
-	// A setup token or a metered sign-in can report no email; its label stands in.
 	if (account.name) return account.name;
 	return account.provider === "claude" && account.signedIn
 		? t("settings.agentAccounts.oauthToken")
@@ -199,9 +198,10 @@ export async function fetchSessionAgentAccounts(sessionId: string, hostId?: Host
 }
 
 export function useSessionAgentAccounts(sessionId: string | undefined, hostId?: HostId) {
-	return useQuery({
+	return useQuery<components["schemas"]["SessionAgentAccountsResponse"]>({
 		queryKey: sessionAccountsKey(sessionId ?? "", hostId),
 		enabled: Boolean(sessionId),
+		refetchInterval: (query) => query.state.data?.claudeSignInRequired ? 15_000 : false,
 		queryFn: ({ signal }) => fetchSessionAgentAccounts(sessionId ?? "", hostId, signal),
 	});
 }
@@ -259,19 +259,11 @@ export function useAgentAccountActions(hostId?: HostId) {
 		 * the app follows its authOperationId; without one it runs in a terminal. */
 		startLogin: async (provider: ManagedAgentAccountProvider, request: AgentAccountLoginRequest = {}) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/login", { body: { provider, ...request } }));
-			if (result.account) {
-				cancelAccountLimitsRefresh(queryClient, queryKey);
-				void refreshLogin(result.provider);
-			}
 			return result;
 		},
 		/** Signs a saved account in again in its own folder; verify and cancel are the same as a new sign-in. */
 		signInAgain: async (accountId: string, request: Omit<AgentAccountLoginRequest, "name"> = {}) => {
 			const result = unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/login", { params: { path: { accountId } }, body: request }));
-			if (result.account) {
-				cancelAccountLimitsRefresh(queryClient, queryKey);
-				void refreshLogin(result.provider);
-			}
 			return result;
 		},
 		verifyLogin: async (operationId: string) => {

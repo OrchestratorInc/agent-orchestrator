@@ -18,6 +18,7 @@ export interface ChatLoginBandProps {
 	/** The remote host whose login it is; omitted for this computer. */
 	host?: string;
 	state: ChatLoginState;
+	beforeSend?: boolean;
 	/** The refused message sends again by itself once the login takes. */
 	queued: boolean;
 	onLogin: () => void;
@@ -34,7 +35,7 @@ export interface ChatLoginBandProps {
  * and what to do about it, then how the login is going. It sits where the user was
  * about to write, so the timeline keeps only a quiet line under the message.
  */
-export function ChatLoginBand({ harness, agent, host, state, queued, onLogin, onSendAgain, error, signedOut }: ChatLoginBandProps) {
+export function ChatLoginBand({ harness, agent, host, state, beforeSend, queued, onLogin, onSendAgain, error, signedOut }: ChatLoginBandProps) {
 	const { t } = useTranslation();
 	let mark;
 	let title: string;
@@ -80,8 +81,8 @@ export function ChatLoginBand({ harness, agent, host, state, queued, onLogin, on
 			: undefined;
 	} else {
 		mark = <AgentAvatar provider={harness} decorative className="size-4 shrink-0" />;
-		title = host ? t("chat.login.signedOutOnHost", { agent, host }) : t("chat.login.signedOut", { agent });
-		detail = queued ? t("chat.login.sendsOnceIn") : t("chat.login.sendAgainOnceIn");
+		title = beforeSend ? t("settings.agentAccounts.loginTitle", { provider: agent }) : host ? t("chat.login.signedOutOnHost", { agent, host }) : t("chat.login.signedOut", { agent });
+		detail = beforeSend ? undefined : queued ? t("chat.login.sendsOnceIn") : t("chat.login.sendAgainOnceIn");
 		// A login fixed before the daemon looks again (a terminal, a token that
 		// refreshed) is sent from here, without a trip through the Harness page.
 		action = (

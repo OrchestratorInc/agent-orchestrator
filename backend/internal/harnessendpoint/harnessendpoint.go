@@ -748,6 +748,9 @@ func keyEnvNames(spec Spec) string {
 func normalize(spec Spec, in Input) (Config, error) {
 	baseURL := strings.TrimSpace(in.BaseURL)
 	apiKey := strings.TrimSpace(in.APIKey)
+	if strings.HasPrefix(apiKey, "sk-ant-oat") {
+		return Config{}, &ValidationError{Message: "Enter an API key or sign in through Claude Code."}
+	}
 	model := strings.TrimSpace(in.Model)
 	for _, value := range []string{baseURL, apiKey, model} {
 		if strings.ContainsAny(value, "\r\n\x00") {

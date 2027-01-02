@@ -230,15 +230,9 @@ export function CloudHarnessLoginPanel({ agent, account, endpoint, onClose, onPe
 		setError(null);
 		loginCancelledRef.current = false;
 		try {
-			// One login for local and cloud: the credential becomes the caller's
-			// personal cloud connection and, for Claude Code, is also persisted
-			// locally so local sessions use the same login. Only the default
-			// account's (the main process reads which account the control plane
-			// saved it as): another account must not change what local sessions use.
 			await aoBridge.cloud.connectProviderAuth({
 				baseUrl,
 				provider: agent,
-				persistLocalClaudeToken: agent === "claude-code",
 				...(account ? { account: account.id } : {}),
 			});
 			await finish();

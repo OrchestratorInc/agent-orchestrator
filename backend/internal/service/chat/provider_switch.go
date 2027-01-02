@@ -39,7 +39,7 @@ func (s *Service) SetAgentChoiceRecorder(recorder AgentChoiceRecorder) {
 
 // TargetEnvPreparer builds the launch environment of a chat as the given agent
 // would start it: that agent's endpoint and credential policy, then its own
-// runtime environment (an AO-saved Claude setup token). A switch needs it
+// runtime environment. A switch needs it
 // because the source's prepared environment follows the source agent's policy.
 type TargetEnvPreparer interface {
 	PrepareChatEnvForHarness(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner) (map[string]string, error)
@@ -955,10 +955,6 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 	// The source may have been rejoined after a daemon restart. The target is a
 	// new provider with no host to rejoin, so it must be allowed to start one.
 	targetCfg.ReconnectOnly = false
-	// The prepared env follows the source agent's endpoint and credential
-	// policy. Without the target's own, an agent signed in through AO (Claude
-	// Code's saved setup token) reads as signed out and the start fails as an
-	// unavailable driver.
 	s.useTargetEnv(id, &targetCfg)
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,

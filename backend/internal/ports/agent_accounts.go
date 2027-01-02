@@ -106,8 +106,7 @@ type AgentAccountCheckedCombinedReader interface {
 type AgentAccountStore interface {
 	ListAgentAccounts(ctx context.Context) ([]domain.AgentAccount, error)
 	CreateAgentAccount(ctx context.Context, account domain.AgentAccount) error
-	// UpdateAgentAccountKeyHint records the last characters of an API key or
-	// setup token account's new credential; ErrAgentAccountUnknown otherwise.
+	// UpdateAgentAccountKeyHint records the last characters of an API key.
 	UpdateAgentAccountKeyHint(ctx context.Context, id, hint string) error
 	// UpdateAgentAccountIdentity sets the account's name and color (empty color
 	// clears it); ErrAgentAccountUnknown when no account has the id.

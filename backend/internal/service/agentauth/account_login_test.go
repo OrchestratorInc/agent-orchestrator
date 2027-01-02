@@ -3,18 +3,16 @@ package agentauth
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 )
 
 // An account folder signs in only through the CLI's own sign-in: never a key
-// AO saves, a setup token AO writes, or the guided native terminal.
+// AO saves, or the guided native terminal.
 func TestAccountLoginMethods(t *testing.T) {
 	for _, tc := range []struct {
 		agent, method string
@@ -23,7 +21,7 @@ func TestAccountLoginMethods(t *testing.T) {
 		{"claude-code", "browser", true},
 		{"claude-code", "console", true},
 		{"claude-code", "sso", true},
-		{"claude-code", claudeSetupTokenMethod, false},
+		{"claude-code", "setup_token", false},
 		{"claude-code", "env_ANTHROPIC_API_KEY", false},
 		{"claude-code", "native", false},
 		{"codex", "browser", true},
@@ -44,7 +42,7 @@ func TestAccountLoginMethods(t *testing.T) {
 func TestStartAccountLoginRefusesOtherMethods(t *testing.T) {
 	s := &Service{}
 	folder := ports.AgentAccountFolder{Env: map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()}}
-	for _, method := range []string{"env_ANTHROPIC_API_KEY", claudeSetupTokenMethod, "native"} {
+	for _, method := range []string{"env_ANTHROPIC_API_KEY", "setup_token", "native"} {
 		if _, err := s.StartAccountLogin(context.Background(), "claude-code", method, "secret", folder); err == nil {
 			t.Fatalf("StartAccountLogin(%q) succeeded", method)
 		}
@@ -75,15 +73,10 @@ func TestReserveLoginKeepsAccountSignInsApart(t *testing.T) {
 	}
 }
 
-// An account folder's sign-in leaves the computer's own login alone: an earlier
-// setup token and an API key saved from Claude Code's panel both stay.
 func TestAccountSignInKeepsTheComputersOwnLogin(t *testing.T) {
 	svc := loginTestService(t, "succeed")
 	svc.executables = executableFinderFunc(func(name string) (string, error) { return "/test/bin/" + name, nil })
 	svc.dataDir = t.TempDir()
-	if err := claudecode.SaveLocalOAuthToken(svc.dataDir, []byte("sk-ant-oat01-earlier-setup-token")); err != nil {
-		t.Fatal(err)
-	}
 	claimAnthropicKeyForClaude(t, svc.dataDir)
 	started, err := svc.StartAccountLogin(t.Context(), "claude-code", "browser", "", ports.AgentAccountFolder{Env: map[string]string{"CLAUDE_CONFIG_DIR": t.TempDir()}})
 	if err != nil {
@@ -105,9 +98,6 @@ func TestAccountSignInKeepsTheComputersOwnLogin(t *testing.T) {
 			t.Fatal("account sign-in did not finish")
 		}
 		time.Sleep(10 * time.Millisecond)
-	}
-	if _, err := os.Stat(claudecode.LocalOAuthTokenPath(svc.dataDir)); err != nil {
-		t.Fatalf("an account sign-in removed the computer's setup token: %v", err)
 	}
 	if inject, withhold, err := providerkeys.ForSession(svc.dataDir, "claude-code"); err != nil || inject["ANTHROPIC_API_KEY"] != "sk-ant-api03-earlier" || len(withhold) != 0 {
 		t.Fatalf("an account sign-in released Claude Code's key: inject=%v withhold=%v err=%v", inject, withhold, err)

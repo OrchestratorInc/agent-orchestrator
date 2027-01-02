@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentaccounts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -290,4 +292,78 @@ func TestRunningAgentAccountsNamesEachSessionsAccount(t *testing.T) {
 	session.IsTerminated = true
 	mustNoError(t, s.UpdateSession(ctx, session))
 	want()
+}
+
+type upgradingClaude struct {
+	ports.AgentAccountProviderCLI
+	signedIn bool
+}
+
+func (*upgradingClaude) Provider() domain.AgentAccountProvider {
+	return domain.AgentAccountProviderClaude
+}
+func (c *upgradingClaude) Identity(context.Context, string) (domain.AgentAccountIdentityCheck, error) {
+	return domain.AgentAccountIdentityCheck{LoggedIn: c.signedIn, SignedIn: c.signedIn}, nil
+}
+func (*upgradingClaude) Limits(context.Context, string) (domain.AgentAccountLimits, error) {
+	return domain.AgentAccountLimits{}, nil
+}
+
+func TestRetireLocalClaudeLogins(t *testing.T) {
+	for _, test := range []struct {
+		name, file          string
+		native, nextRelease bool
+	}{
+		{"menu", "setup-token", false, false}, {"fallback", "oauth-token", false, false}, {"native", "oauth-token", true, false}, {"account", ".ao-oauth-token", false, false}, {"next release", "setup-token", false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := newTestStore(t)
+			session := seedUsageSession(t, s, domain.HarnessClaudeCode)
+			dir := t.TempDir()
+			root := filepath.Join(dir, "agent-accounts")
+			folder := filepath.Join(dir, "harnesses", "claude-code")
+			id := "device-claude"
+			if test.file == ".ao-oauth-token" {
+				id = "saved"
+				folder = filepath.Join(root, "claude", id)
+				mustNoError(t, s.CreateAgentAccount(ctx, domain.AgentAccount{Provider: domain.AgentAccountProviderClaude, ID: id, Home: folder, CreatedAt: time.Now()}))
+			}
+			mustNoError(t, os.MkdirAll(folder, 0700))
+			legacy := filepath.Join(folder, test.file)
+			native := filepath.Join(folder, ".credentials.json")
+			mustNoError(t, os.WriteFile(legacy, []byte("fixture"), 0600))
+			mustNoError(t, os.WriteFile(native, []byte("untouched"), 0600))
+			cli := &upgradingClaude{signedIn: test.native}
+			start := func(version string) *agentaccounts.Service {
+				svc := agentaccounts.New(s, []ports.AgentAccountProviderCLI{cli}, root, nil, nil)
+				mustNoError(t, svc.MigrateClaudeLogins(ctx, s, dir, version))
+				return svc
+			}
+			svc := start("1")
+			if svc.ClaudeSignInRequired(ctx, session.ID, id) == test.native {
+				t.Fatal("incorrect sign-in requirement")
+			}
+			if !test.native {
+				if _, err := os.Stat(legacy); err != nil {
+					t.Fatal("credential removed before replacement")
+				}
+				if test.nextRelease {
+					svc = start("2")
+				} else {
+					cli.signedIn = true
+					svc = start("1")
+				}
+				if svc.ClaudeSignInRequired(ctx, session.ID, id) != test.nextRelease {
+					t.Fatal("incorrect sign-in requirement after restart")
+				}
+			}
+			if _, err := os.Stat(legacy); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("old credential left behind")
+			}
+			if b, err := os.ReadFile(native); err != nil || string(b) != "untouched" {
+				t.Fatal("native login changed")
+			}
+		})
+	}
 }

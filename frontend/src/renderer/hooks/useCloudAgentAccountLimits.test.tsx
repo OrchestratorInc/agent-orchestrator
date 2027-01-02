@@ -170,24 +170,6 @@ describe("usage refresh scope", () => {
 		return { ...hook, client };
 	}
 
-	it.each(["add", "replace"])(`does not join a refresh started before an immediate setup token %s`, async (operation) => {
-		const client = new QueryClient();
-		const { result } = renderHook(() => useAgentAccountActions(), { wrapper: wrapper(client) });
-		const old = Promise.withResolvers<unknown>();
-		const saved = { id: "saved", provider: "claude", keyHint: "1234" };
-		mocks.local.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ data: { accounts: [saved] } });
-		mocks.login.mockResolvedValueOnce({ data: { account: saved } });
-		const first = result.current.refresh();
-		const request = { method: "setup_token" } as const;
-		if (operation === "replace") await result.current.signInAgain(saved.id, request);
-		else await result.current.startLogin("claude", request);
-		const latest = result.current.refresh();
-		old.resolve({ data: { accounts: [] } });
-		await Promise.all([first, latest]);
-		expect(client.getQueryData(agentAccountsQueryKey)).toEqual([saved]);
-		expect(mocks.local).toHaveBeenCalledTimes(2);
-	});
-
 	it.each(["user", "server"])("keeps the active Cloud refresh when an old %s finishes a mutation", async (change) => {
 		const client = new QueryClient();
 		const { result, rerender } = renderHook(() => useCloudAgentAccountActions(), { wrapper: wrapper(client) });

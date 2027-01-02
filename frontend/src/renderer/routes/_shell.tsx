@@ -21,6 +21,7 @@ import { DaemonFailureBanner } from "../components/DaemonFailureBanner";
 import { DaemonStartupLoader } from "../components/DaemonStartupLoader";
 import { NotificationRuntime } from "../components/NotificationCenter";
 import { HarnessUpdateNotice } from "../components/HarnessUpdateNotice";
+import { ClaudeLoginNotice } from "../components/ClaudeLoginNotice";
 import { TrayRuntime } from "../components/TrayRuntime";
 import { BrowserTurnRuntime } from "../components/BrowserTurnRuntime";
 import { CloudBotMentionRuntime } from "../components/chat/CloudBotMentionRuntime";
@@ -2156,6 +2157,7 @@ function ShellLayout() {
 			<SidebarToastProvider>
 				{shellReady ? (<>
 				<NotificationRuntime />
+				{daemonIsReady && !firstRunOnboardingOpen ? <ClaudeLoginNotice /> : null}
 				{firstRunOnboardingOpen || skipIntroScreens ? null : <HarnessUpdateNotice enabled={daemonIsReady && harnessUpdateChecksDue} />}
 				<TrayRuntime workspaces={workspaces} remoteWorkspaces={remoteWorkspaces} remoteHosts={remoteHosts} />
 				<BrowserTurnRuntime />

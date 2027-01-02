@@ -55,6 +55,10 @@ func Load(dataDir string) (map[string]string, error) {
 		return nil, errors.New("provider key store is invalid")
 	}
 	for name, value := range keys {
+		if strings.HasPrefix(strings.TrimSpace(value), "sk-ant-oat") {
+			delete(keys, name)
+			continue
+		}
 		if !validName(name) || !validValue(value) {
 			return nil, errors.New("provider key store contains an invalid credential")
 		}
@@ -261,5 +265,5 @@ func validName(name string) bool {
 }
 
 func validValue(value string) bool {
-	return len(value) <= 16*1024 && !strings.ContainsAny(value, "\r\n\x00")
+	return !strings.HasPrefix(strings.TrimSpace(value), "sk-ant-oat") && len(value) <= 16*1024 && !strings.ContainsAny(value, "\r\n\x00")
 }

@@ -103,7 +103,7 @@ describe("CloudHarnessLoginPanel", () => {
 		await user.click(await screen.findByRole("button", { name: "Log in with Google" }));
 		expect(screen.queryByText("Checking…")).toBeNull();
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
-			baseUrl: "https://cloud.example.test", provider: "agy", persistLocalClaudeToken: false,
+			baseUrl: "https://cloud.example.test", provider: "agy",
 		});
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
@@ -116,7 +116,7 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(screen.queryByRole("textbox")).toBeNull();
 	});
 
-	it("logs in through the browser as a personal credential that also covers local sessions", async () => {
+	it("logs in through the browser as a personal credential", async () => {
 		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
 		const user = userEvent.setup();
 		const { onClose } = renderPanel();
@@ -125,7 +125,6 @@ describe("CloudHarnessLoginPanel", () => {
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
 			baseUrl: "https://cloud.example.test",
 			provider: "claude-code",
-			persistLocalClaudeToken: true,
 		});
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
@@ -258,18 +257,15 @@ describe("CloudHarnessLoginPanel", () => {
 		await waitFor(() => expect(onClose).toHaveBeenCalled());
 	});
 
-	it("saves a login as another account, leaving the local login to the main process", async () => {
+	it("saves a login as another account", async () => {
 		bridgeMocks.connectProviderAuth.mockResolvedValue(undefined);
 		const user = userEvent.setup();
 		const { onClose } = renderPanel("claude-code", { id: "new" });
 		await user.click(screen.getByRole("button", { name: "Log in with Anthropic" }));
 
-		// The main process keeps it for local sessions only if the control plane
-		// saved it as the default account.
 		expect(bridgeMocks.connectProviderAuth).toHaveBeenCalledWith({
 			baseUrl: "https://cloud.example.test",
 			provider: "claude-code",
-			persistLocalClaudeToken: true,
 			account: "new",
 		});
 		await waitFor(() => expect(onClose).toHaveBeenCalled());

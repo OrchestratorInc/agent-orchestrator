@@ -478,7 +478,6 @@ const claudeMethods = [
 	{ id: "browser", label: "Claude subscription", secret: false },
 	{ id: "console", label: "Anthropic Console", secret: false },
 	{ id: "sso", label: "Organization SSO", secret: false },
-	{ id: "setup_token", label: "Setup token", secret: true },
 	{ id: "env_ANTHROPIC_API_KEY", label: "Anthropic API key", secret: true },
 ];
 const keyAccount = { id: "acct-key", provider: "claude", device: false, default: false, signedIn: false, loggedIn: true, kind: "api_key", name: "Work", keyHint: "cdef" };
@@ -493,7 +492,7 @@ it("adds an account through the harness's own sign-in panel, offering every Clau
 	renderPanelWithMethods();
 	await user.click(await screen.findByRole("button", { name: "Add account" }));
 
-	for (const name of ["Claude subscription", "Anthropic Console", "Organization SSO", "Setup token", "Anthropic API key"]) {
+	for (const name of ["Claude subscription", "Anthropic Console", "Organization SSO", "Anthropic API key"]) {
 		expect(screen.getByRole("button", { name })).toBeInTheDocument();
 	}
 	// The account panel has no terminal: the in-app sign-in is the way in.

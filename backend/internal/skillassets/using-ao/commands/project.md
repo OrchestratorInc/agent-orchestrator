@@ -226,7 +226,7 @@ ao project set-config <id> [flags]
 | `--clear` | Clear all config | - |
 | `--config-json string` | Full config as a JSON object (overrides field flags) | - |
 | `--default-branch string` | Base branch new session worktrees are created from | - |
-| `--env stringArray` | Env var `KEY=VALUE` forwarded into sessions (repeatable) | - |
+| `--env stringArray` | Env var `KEY=VALUE` forwarded into sessions (repeatable). For Claude Code, use `claude auth login`. Project settings reject `CLAUDE_CODE_OAUTH_TOKEN`. | - |
 | `--json` | Output the updated project as JSON | - |
 | `--model string` | Agent model override (e.g. `claude-opus-4-5`) | - |
 | `--orchestrator-agent string` | Harness override for orchestrator sessions | - |

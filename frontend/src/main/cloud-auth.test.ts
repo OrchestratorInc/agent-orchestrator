@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { EventEmitter } from "node:events";
-import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -431,13 +431,31 @@ describe("native WorkOS authentication", () => {
     ).rejects.toThrow("Sign in to Orchestrator Cloud before connecting a provider.");
   });
 
-  describe("Claude browser login local fallback token", () => {
+  describe("Claude browser login", () => {
     const tokenFile = () => path.join(dataDir, "harnesses", "claude-code", "oauth-token");
+    it("removes the unused desktop copy and leaves the daemon copy for migration", async () => {
+      const daemonFile = path.join(dataDir, "data", "harnesses", "claude-code", "oauth-token");
+      for (const file of [tokenFile(), daemonFile]) {
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, "fixture");
+      }
+      vi.stubEnv("AO_DATA_DIR", "");
+      try {
+        installCloudIPC(() => dataDir, mocks.notifyRenderers);
+        await vi.waitFor(async () => {
+          await expect(readFile(tokenFile())).rejects.toMatchObject({ code: "ENOENT" });
+        });
+        expect(await readFile(daemonFile, "utf8")).toBe("fixture");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     const connect = async () => {
       const handler = mocks.ipcHandle.mock.calls.find(
         ([channel]) => channel === "cloud:connectProviderAuth",
       )?.[1] as (event: unknown, input: unknown) => Promise<void>;
-      return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", persistLocalClaudeToken: true });
+      return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code" });
     };
 
     beforeEach(async () => {
@@ -491,7 +509,7 @@ describe("native WorkOS authentication", () => {
       expect(save).not.toHaveBeenCalled();
       await connect();
       expect(save).toHaveBeenCalledTimes(1);
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     });
 
     it("finishes a confirmed Claude save if Cancel races the successful response", async () => {
@@ -500,7 +518,7 @@ describe("native WorkOS authentication", () => {
         return new Response("{}");
       });
       await connect();
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     });
 
     it("ignores a late Cloud save after a cancelled Claude login and a successful retry", async () => {
@@ -520,13 +538,13 @@ describe("native WorkOS authentication", () => {
       answer(new Response("{}"));
       await expect(first).rejects.toThrow("cancelled");
       expect(signal.aborted).toBe(true);
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     });
 
-    it("keeps the local token once the cloud credential is saved", async () => {
+    it("does not save a local copy after a successful upload", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
       await connect();
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     });
 
     it("does not leave a local token behind when the cloud save fails", async () => {
@@ -541,16 +559,14 @@ describe("native WorkOS authentication", () => {
       await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     });
 
-    // Local sessions use the default account's login: an account login is
-    // kept locally only when the control plane saved it as the default.
     const connectAccount = async (account: string) => {
       const handler = mocks.ipcHandle.mock.calls.find(
         ([channel]) => channel === "cloud:connectProviderAuth",
       )?.[1] as (event: unknown, input: unknown) => Promise<{ accountId: string } | undefined>;
-      return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", persistLocalClaudeToken: true, account });
+      return handler({}, { baseUrl: "https://cloud.example", provider: "claude-code", account });
     };
 
-    it("keeps an added account's token only when the control plane made it the default", async () => {
+    it("never stores a local copy for either account", async () => {
       const answer = (isDefault: boolean) => new Response(JSON.stringify({ agentAccount: { id: "a", isDefault } }), { status: 201 });
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(false));
       await connectAccount("new");
@@ -558,10 +574,10 @@ describe("native WorkOS authentication", () => {
 
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(answer(true));
       await connectAccount("new");
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     });
 
-    it("returns only the saved ID and keeps the default fallback through a late Cancel", async () => {
+    it("returns only the saved ID through a late Cancel", async () => {
       const accountId = "33333333-3333-4333-8333-333333333333";
       vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, init) => {
         const response = new Response("{}");
@@ -573,10 +589,10 @@ describe("native WorkOS authentication", () => {
         return response;
       });
       await expect(connectAccount("new")).resolves.toStrictEqual({ accountId });
-      await expect(readFile(tokenFile(), "utf8")).resolves.toBe("sk-ant-oat01-test-token");
+      await expect(readFile(tokenFile(), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     });
 
-    it("keeps a signed-in-again account's token only when it is the default", async () => {
+    it("does not save a local copy on sign-in again", async () => {
       vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         new Response(JSON.stringify({ agentAccount: { id: "a", isDefault: false } }), { status: 200 }));
       await connectAccount("33333333-3333-4333-8333-333333333333");

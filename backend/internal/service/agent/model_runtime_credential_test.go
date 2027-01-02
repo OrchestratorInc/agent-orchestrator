@@ -24,12 +24,10 @@ func (a runtimeCredentialAgent) RuntimeCredentialEnv(dataDir string, _ map[strin
 	if dataDir != a.dataDir {
 		return nil
 	}
-	return map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-saved"}
+	return map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "runtime-fixture"}
 }
 
-// A setup token saved through AO's login menu is the only credential on a
-// computer with no native Claude login, so local discovery must carry it or the
-// catalog finds no credential and goes stale.
+// Model discovery and local sessions use the same runtime overrides.
 func TestModelDiscoveryRequestCarriesRuntimeCredential(t *testing.T) {
 	dataDir := t.TempDir()
 	svc := newService([]agentregistry.HarnessAgent{{
@@ -43,8 +41,8 @@ func TestModelDiscoveryRequestCarriesRuntimeCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if request.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat01-saved" {
-		t.Fatalf("discovery env = %v, want the saved setup token", request.Env)
+	if request.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "runtime-fixture" {
+		t.Fatalf("discovery env = %v, want the runtime override", request.Env)
 	}
 
 	// A cloud credential scope reflects the pushed credential, not this computer's.
@@ -111,7 +109,7 @@ func TestModelDiscoveryRequestFollowsSavedDefaultAccount(t *testing.T) {
 		if home != "" && request.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "" {
 			t.Fatal("saved account discovery inherited the computer's OAuth token")
 		}
-		if home == "" && request.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat01-saved" {
+		if home == "" && request.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "runtime-fixture" {
 			t.Fatal("computer login lost its runtime credential")
 		}
 	}

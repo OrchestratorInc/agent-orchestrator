@@ -169,11 +169,6 @@ func writeAccountList(cmd *cobra.Command, accounts []agentAccount) error {
 			plan = "API billing"
 		case account.Kind == "metered":
 			state, plan = "signed out", "API billing"
-		case account.Kind == "setup_token" && plan == "":
-			plan = "Setup token"
-			if !account.SignedIn {
-				state = "signed out"
-			}
 		case !account.SignedIn:
 			state = "signed out"
 		}
@@ -208,7 +203,7 @@ func accountLabel(account agentAccount) string {
 	}
 	label := account.Email
 	if label == "" {
-		// A setup token or metered sign-in can have no email; its name stands in.
+		// A metered sign-in can have no email; its name stands in.
 		label = account.Name
 	}
 	if label == "" {

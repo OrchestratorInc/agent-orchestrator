@@ -935,6 +935,9 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		chatSvc.SetAgentReadiness(agentSvc)
 	}
 	agentAccountSvc = newAgentAccounts(cfg, store, codexHome, agentDeps.CodexAccounts, log)
+	if err := agentAccountSvc.MigrateClaudeLogins(ctx, store, cfg.DataDir, cmp.Or(cfg.Telemetry.AppVersion, buildVersion, "dev")); err != nil {
+		log.Warn("upgrade Claude sign-in", "error", err)
+	}
 	agentAccountSvc.SetLimitLog(store)
 	go agentAccountSvc.KeepReadingLimits(ctx, time.Minute)
 	// The mode-aware messenger, so a Chat original is told as a chat message.

@@ -20,6 +20,8 @@ import (
 // AgentAccountService is the HTTP boundary of the Claude Code and Codex
 // subscription accounts AO launches agents with.
 type AgentAccountService interface {
+	ClaudeProjectNotices() []string
+	AcknowledgeClaudeProjectNotices(context.Context) error
 	List(context.Context, bool) ([]agentaccounts.AccountView, error)
 	ListDisplay(context.Context, bool) ([]agentaccounts.AccountView, error)
 	StartLogin(context.Context, domain.AgentAccountProvider, agentaccounts.LoginRequest) (agentaccounts.LoginStart, error)
@@ -34,6 +36,7 @@ type AgentAccountService interface {
 	ConsumeResetCredit(context.Context, string, string) (domain.CodexResetCreditOutcome, error)
 	Usage(context.Context, int) ([]agentaccounts.AccountUsage, error)
 	SessionAccounts(context.Context, domain.SessionID) (map[domain.AgentAccountProvider]string, error)
+	ClaudeSignInRequired(context.Context, domain.SessionID, string) bool
 }
 
 // AgentAccountSessionMover moves a session's agent to another account.
@@ -57,6 +60,8 @@ type AgentAccountsController struct {
 // Register adds the account routes.
 func (c *AgentAccountsController) Register(r chi.Router) { //nolint:dupl // route tables share one shape by design; each line is a distinct route
 	r.Get("/agents/accounts", c.list)
+	r.Get("/agents/accounts/claude-login-notice", c.claudeNotice)
+	r.Post("/agents/accounts/claude-login-notice", c.claudeNotice)
 	r.Get("/agents/accounts/usage", c.usage)
 	r.Post("/agents/accounts/login", c.startLogin)
 	r.Post("/agents/accounts/login/{operationId}/verify", c.verifyLogin)
@@ -166,10 +171,6 @@ func writeAgentAccountLoginStart(w http.ResponseWriter, start agentaccounts.Logi
 	out := StartAgentAccountLoginResponse{OperationID: start.OperationID, Provider: start.Provider, AuthOperationID: start.AuthOperationID}
 	if start.Terminal.HandleID != "" {
 		out.ShellTerminal = &CodexAccountLoginTerminalResponse{HandleID: start.Terminal.HandleID, Title: start.Terminal.Title, CreatedAt: start.Terminal.CreatedAt}
-	}
-	if start.Account != nil {
-		account := agentAccountResponse(*start.Account)
-		out.Account = &account
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, out)
 }
@@ -332,16 +333,18 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 		apispec.NotImplemented(w, r, "GET", "/api/v1/agents/accounts/sessions/{sessionId}")
 		return
 	}
-	accounts, err := c.Svc.SessionAccounts(r.Context(), domain.SessionID(strings.TrimSpace(chi.URLParam(r, "sessionId"))))
+	id := domain.SessionID(strings.TrimSpace(chi.URLParam(r, "sessionId")))
+	accounts, err := c.Svc.SessionAccounts(r.Context(), id)
 	if err != nil {
 		writeAgentAccountError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionAgentAccountsResponse{
-		Claude:   accounts[domain.AgentAccountProviderClaude],
-		Codex:    accounts[domain.AgentAccountProviderCodex],
-		Agy:      accounts[domain.AgentAccountProviderAgy],
-		Opencode: accounts[domain.AgentAccountProviderOpencode],
+		ClaudeSignInRequired: c.Svc.ClaudeSignInRequired(r.Context(), id, accounts[domain.AgentAccountProviderClaude]),
+		Claude:               accounts[domain.AgentAccountProviderClaude],
+		Codex:                accounts[domain.AgentAccountProviderCodex],
+		Agy:                  accounts[domain.AgentAccountProviderAgy],
+		Opencode:             accounts[domain.AgentAccountProviderOpencode],
 	})
 }
 
@@ -435,4 +438,20 @@ func writeAgentAccountError(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		envelope.WriteError(w, r, err)
 	}
+}
+
+func (c *AgentAccountsController) claudeNotice(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/agents/accounts/claude-login-notice")
+		return
+	}
+	if r.Method == http.MethodPost {
+		if err := c.Svc.AcknowledgeClaudeProjectNotices(r.Context()); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ClaudeLoginNoticeResponse{Projects: c.Svc.ClaudeProjectNotices()})
 }

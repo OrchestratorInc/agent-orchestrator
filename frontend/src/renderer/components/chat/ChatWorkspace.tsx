@@ -10448,7 +10448,8 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	// Only a login for the account this session runs on fixes it.
 	const provider = agentAccountProviderFor(snapshot.harness);
 	const stored = useUiStore((state) => state.loginReturn);
-	const readsAccount = Boolean(provider && !hostId && !cloud && (refused || needsReauth(snapshot)));
+	const localClaude = provider === "claude" && !hostId && !cloud;
+	const readsAccount = Boolean(localClaude || (provider && !hostId && !cloud && (refused || needsReauth(snapshot))));
 	const binding = useSessionAgentAccounts(readsAccount ? snapshot.sessionId : undefined);
 	const accountPending = readsAccount && (binding.isPending || binding.fetchStatus !== "idle");
 	const known = readsAccount && !accountPending && binding.isSuccess ? binding.data : undefined;
@@ -10468,6 +10469,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	const sendError = refusedId && forRefused(retryControl?.turnId) ? retryControl?.error : undefined;
 	const loggedInAt = accountPending || (readsAccount && loginReturn?.accountId && binding.isError) ? undefined : loginReturn?.loggedInAt;
 	const loggedIn = loggedInAt !== undefined || loginConfirmed;
+	const needsClaudeLogin = localClaude && !refused && !loggedIn && binding.data?.claudeSignInRequired === true;
 	// The message this chat sends again on its own, from the moment it starts until
 	// that send settles: the retry's own pending state shows a render later, and the
 	// band must not offer Send again for a message already on its way.
@@ -10511,7 +10513,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 	useEffect(() => {
 		const ui = useUiStore.getState();
 		if (loginReturn?.accountPending) {
-			if (!readsAccount) ui.clearLoginReturn(snapshot.sessionId);
+			if (!readsAccount || (!refusedId && !needsClaudeLogin && !needsReauth(snapshot))) ui.clearLoginReturn(snapshot.sessionId);
 			else if (!accountPending) ui.setLoginReturnAccount(snapshot.sessionId, accountId);
 			return;
 		}
@@ -10525,6 +10527,7 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		// and then nothing more waits on it. Settings closed without a login drops it
 		// too, so a later refusal starts signed out rather than waiting.
 		if (!refusedId) {
+			if (loginReturn.loggedInAt !== undefined && binding.data?.claudeSignInRequired) void binding.refetch();
 			if (loginReturn.loggedInAt !== undefined || !settingsOpen) ui.clearLoginReturn(snapshot.sessionId);
 			return;
 		}
@@ -10573,10 +10576,11 @@ function useChatLogin({ snapshot, retryable, retryControl, hostId, cloud, newWor
 		// login finished where this chat does not look always has a way on. A cloud
 		// chat reads as refused only while its agent's Cloud connection is missing or
 		// invalid (the Cloud surface marks it), so it stays shut until that works.
-		locked: Boolean(refused) && (cloud || (resendable &&
+		locked: needsClaudeLogin || (localClaude && !refused && binding.isPending) || Boolean(refused) && (cloud || (resendable &&
 			(state === "signedOut" || state === "waiting" || (state === "failed" && !loggedIn)))),
-		...(refused ? {
+		...(refused || needsClaudeLogin ? {
 			band: {
+				beforeSend: needsClaudeLogin,
 				harness: snapshot.harness,
 				agent: agentLabel(snapshot.harness),
 				...(hostId ? { host: labelForHost(hostId) ?? hostId } : {}),
