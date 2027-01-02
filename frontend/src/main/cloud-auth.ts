@@ -23,6 +23,7 @@ import { isWebDistinctId, type CloudAccount, type CloudSignInContext } from "../
 // functions, so the static ES cycle is safe at module-init time.
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { revokeLocalSession } from "./cloud-auth-local";
+import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { providerAuthAvailable, providerAuthFlow } from "./provider-auth-flow";
 
 // persistLocalClaudeOAuthToken writes a captured Claude setup-token under the AO
@@ -1155,6 +1156,7 @@ export function installCloudIPC(
   // Runs before an explicit sign-out completes, so its effects are durable even
   // if the app quits right after.
   onSignedOut: () => Promise<void> = async () => undefined,
+  controlPlaneUrl: ControlPlaneUrlResolver = async () => null,
 ): void {
   notifyRenderersFn = notifyRenderers;
   ipcMain.handle("cloud:getSession", () => getCloudSessionCached(getDataDir()));
@@ -1252,6 +1254,9 @@ export function installCloudIPC(
     }
     if (base.protocol !== "https:" && !(base.protocol === "http:" && (base.hostname === "localhost" || base.hostname === "127.0.0.1"))) throw new Error("Cloud control plane must use HTTPS.");
     if (base.username !== "" || base.password !== "" || base.search !== "" || base.hash !== "") throw new Error("Cloud control plane URL must not include credentials, a query string, or a fragment.");
+    const configured = await controlPlaneUrl();
+    if (!configured) throw new AoError("CLOUD_NOT_CONFIGURED", "No Orchestrator Cloud control plane is configured.");
+    if (!sameControlPlaneUrl(baseUrl, configured)) throw new AoError("CLOUD_CONTROL_PLANE_MISMATCH", "Cloud control plane URL is not the configured Orchestrator Cloud control plane.");
     const dataDir = getDataDir();
     cancelProviderAuth();
     const attempt = { controller: new AbortController(), saved: false };
