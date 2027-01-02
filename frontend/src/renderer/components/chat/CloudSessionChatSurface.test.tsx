@@ -336,6 +336,32 @@ describe("CloudSessionChatSurface", () => {
 				expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledOnce();
 			});
 
+			it("neither switches nor sends when the awaited account save fails", async () => {
+				cloudMocks.listAgentAccounts.mockResolvedValue({ agentAccounts: [
+					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid" },
+					{ id: "b-1", agent: "claude-code", name: "Work", validationState: "valid" },
+					{ id: "b-2", agent: "claude-code", name: "Personal", validationState: "valid" },
+				] });
+				cloudMocks.getSessionAgentAccount.mockImplementation(async (_org: string, _session: string, options?: { agent?: string }) =>
+					options?.agent === "claude-code" ? { agent: "claude-code", accountId: "b-1" } : { agent: "codex", accountId: "a-1" });
+				let failSave = (_error: Error) => {};
+				cloudMocks.setNextSessionAgentAccount.mockReset().mockImplementation(() => new Promise((_resolve, reject) => { failSave = reject; }));
+				renderSurface();
+				const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+				await waitFor(() => expect(chat()?.agentSwitch?.account?.value).toBe("a-1"));
+				act(() => chat().agentSwitch.onPendingChange({ harness: "claude-code" }));
+				await waitFor(() => expect(chat().agentSwitch.pendingAccount?.value).toBe("b-1"));
+				act(() => chat().agentSwitch.pendingAccount.onPick("b-2"));
+				await waitFor(() => expect(chat().agentSwitch.pendingAccount).toMatchObject({ value: "b-2", disabled: true }));
+
+				let sent: Promise<unknown> = Promise.resolve();
+				act(() => { sent = chat().onSend("only on Personal", undefined, "pick-then-send"); });
+				const refused = expect(sent).rejects.toMatchObject({ code: "AGENT_SWITCH_FAILED" });
+				await act(async () => { failSave(new Error("Sign in to Claude again")); await refused; });
+				expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+				expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
+			});
+
 			it.each(["valid", "invalid"])("judges a failed turn by the %s bound login even when the default says otherwise", async (bound) => {
 				const other = bound === "valid" ? "invalid" : "valid";
 				cloudMocks.listUserProviderConnections.mockResolvedValue({ providerConnections: [
