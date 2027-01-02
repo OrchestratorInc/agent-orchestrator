@@ -109,6 +109,22 @@ func TestParseRepository(t *testing.T) {
 			want:   ports.SCMRepo{Provider: "gitlab", Host: "gitlab.mycompany.com", Owner: "eng/team", Name: "widget", Repo: "eng/team/widget"},
 			ok:     true,
 		},
+		{
+			name:   "custom ssh login with self-managed nested namespace",
+			remote: "git-service@gitlab.mycompany.com:eng/team/widget.git",
+			want:   ports.SCMRepo{Provider: "gitlab", Host: "gitlab.mycompany.com", Owner: "eng/team", Name: "widget", Repo: "eng/team/widget"},
+			ok:     true,
+		},
+		{
+			name:   "empty ssh login rejected",
+			remote: "@gitlab.mycompany.com:eng/team/widget.git",
+			ok:     false,
+		},
+		{
+			name:   "custom ssh login on non-allowlisted host rejected",
+			remote: "git-service@gitlab.attacker.example:eng/team/widget.git",
+			ok:     false,
+		},
 		// Non-allowlisted self-managed host is rejected (review Item 5).
 		{
 			name:   "non-allowlisted self-managed host rejected",

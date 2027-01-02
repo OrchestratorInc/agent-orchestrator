@@ -110,7 +110,7 @@ func (p *Provider) parseGitLabRepo(remote string) (ports.SCMRepo, bool) {
 	return ports.SCMRepo{}, false
 }
 
-var sshRemoteRe = regexp.MustCompile(`^git@([^:]+):(.+)$`)
+var sshRemoteRe = regexp.MustCompile(`^[^@:/\s]+@([^@:/\s]+):(.+)$`)
 
 // splitOwnerRepo splits a GitLab project path into owner (namespace, possibly
 // nested like "group/subgroup") and name (the final repo segment). A bare
