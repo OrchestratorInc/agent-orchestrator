@@ -910,11 +910,20 @@ func workspaceBaseRefCandidates(defaultBranch string) []string {
 		seen[ref] = struct{}{}
 		refs = append(refs, ref)
 	}
-	if !strings.HasPrefix(defaultBranch, "origin/") && !strings.HasPrefix(defaultBranch, "refs/") {
-		add("origin/" + defaultBranch)
-		add("refs/remotes/origin/" + defaultBranch)
+	if strings.HasPrefix(defaultBranch, "refs/") {
+		add(defaultBranch)
+		return refs
 	}
-	add(defaultBranch)
+	if strings.HasPrefix(defaultBranch, "origin/") {
+		add("refs/remotes/" + defaultBranch)
+		add("refs/heads/" + defaultBranch)
+		return refs
+	}
+	add("refs/remotes/origin/" + defaultBranch)
+	if strings.Contains(defaultBranch, "/") {
+		add("refs/remotes/" + defaultBranch)
+	}
+	add("refs/heads/" + defaultBranch)
 	return refs
 }
 

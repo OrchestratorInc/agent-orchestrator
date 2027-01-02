@@ -137,7 +137,7 @@ export function ReviewChangesMenu({ mode, value, stats, scopes, commitsAvailable
 	}
 
 	const emptyLabel = mode === "view" && commits.rangeMode !== "recent" && commits.baseRef
-		? t("files.changes.noBranchCommits", { base: commits.baseRef })
+		? t("files.changes.noBranchCommits", { base: commits.baseRef.replace(/^refs\/(?:heads|remotes)\//, "") })
 		: t("files.noCommits");
 	// A ticked commit further down than the shown page stays reachable without
 	// paging to it.

@@ -198,7 +198,7 @@ func (s *Service) getSelectionDiffs(ctx context.Context, id domain.SessionID, in
 	}
 	slices.Sort(diffPaths)
 	diffPaths = slices.Compact(diffPaths)
-	patch, err := workspacereader.ReadGitPatch(ctx, workspaceGitReader(selection.root), workspacereader.GitPatchOptions{Revisions: []string{selection.before, selection.after}, Paths: diffPaths, ContextLines: input.ContextLines, IgnoreWhitespace: input.IgnoreWhitespace, Limit: maxWorkspaceDiffGroupBytes})
+	patch, err := workspacereader.ReadGitPatch(ctx, workspaceGitReader(selection.root), workspacereader.GitPatchOptions{Revisions: []string{"--ignore-submodules=none", selection.before, selection.after}, Paths: diffPaths, ContextLines: input.ContextLines, IgnoreWhitespace: input.IgnoreWhitespace, Limit: maxWorkspaceDiffGroupBytes})
 	if err != nil {
 		// As in GetWorkspaceDiffs, a failed patch is reported on its group.
 		result.Groups[0].Errors = []WorkspaceDiffError{{Code: "WORKSPACE_DIFF_FAILED", Message: "Unable to load this repository's diff"}}
@@ -342,7 +342,7 @@ func commitNotFound() error {
 // selectionFiles lists the files changed between before and after. Sizes are
 // read from after's tree, never the worktree, and nothing is editable.
 func selectionFiles(ctx context.Context, root, before, after string) ([]WorkspaceFileSummary, bool, error) {
-	changes, _, err := workspacereader.ReadGitChanges(ctx, workspaceGitReader(root), []string{before, after})
+	changes, _, err := workspacereader.ReadGitChanges(ctx, workspaceGitReader(root), []string{"--ignore-submodules=none", before, after})
 	if err != nil {
 		return nil, false, err
 	}

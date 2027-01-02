@@ -300,7 +300,7 @@ func ReadGitLog(ctx context.Context, execute GitExecutor, revArgs []string, inpu
 		positions[commit.SHA] = i
 	}
 	for start := 0; start < len(commits); {
-		args = []string{"log", "--no-walk=unsorted", "--encoding=UTF-8", format, "--raw", "--numstat", "-z", "--find-renames", "--no-color", "--no-ext-diff", "--no-textconv"}
+		args = []string{"log", "--no-walk=unsorted", "--root", "--encoding=UTF-8", format, "--raw", "--numstat", "-z", "--find-renames", "--ignore-submodules=none", "--no-color", "--no-ext-diff", "--no-textconv"}
 		if slices.Contains(revArgs, "--first-parent") {
 			args = append(args, "--first-parent")
 		}

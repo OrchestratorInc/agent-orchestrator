@@ -288,11 +288,18 @@ describe("ReviewChangesMenu", () => {
 	});
 
 	it("names the base when another branch has no commits of its own", async () => {
-		renderMenu({ mode: "view", value: { kind: "commits", shas: [] } }, { rows: [], rangeMode: "since_base", baseRef: "main" });
-		await openMenu();
-		expect(screen.getByRole("menuitem", { name: "No commits that aren't on main" })).toBeInTheDocument();
-		// There is nothing for All commits to select.
-		expect(screen.queryByRole("menuitemcheckbox", { name: /^All commits/ })).not.toBeInTheDocument();
+		for (const [baseRef, shown] of [
+			["main", "main"],
+			["refs/heads/main", "main"],
+			["refs/remotes/origin/main", "origin/main"],
+		] as const) {
+			const { view } = renderMenu({ mode: "view", value: { kind: "commits", shas: [] } }, { rows: [], rangeMode: "since_base", baseRef });
+			await openMenu();
+			expect(screen.getByRole("menuitem", { name: `No commits that aren't on ${shown}` })).toBeInTheDocument();
+			// There is nothing for All commits to select.
+			expect(screen.queryByRole("menuitemcheckbox", { name: /^All commits/ })).not.toBeInTheDocument();
+			view.unmount();
+		}
 	});
 
 	it("drops Commits from the menu when the branch has none, and keeps it while they load", async () => {
