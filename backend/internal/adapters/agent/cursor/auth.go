@@ -4,13 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/authprobe"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 var (
@@ -42,10 +48,27 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 	if err != nil && ctx.Err() != nil {
 		return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, steps, err
 	}
-	if err == nil && status == ports.AgentAuthStatusAuthorized {
-		if unconfirmed {
+	if err == nil && status == ports.AgentAuthStatusAuthorized && unconfirmed {
+		// The lookup failure means either a rejected login or an unreachable
+		// Cursor. `models` sends the saved login to Cursor, so its answer tells
+		// them apart: a rejection signs Cursor out (the env key may still
+		// apply); anything else keeps the login with the caveat.
+		rejected, step, verifyErr := verifyCursorLogin(ctx, binary)
+		if verifyErr != nil {
+			ports.RecordAuthEvidence(ctx, domain.AgentAccountIdentity{})
+			return ports.AgentAuthStatusUnknown, domain.AgentAccountIdentity{}, append(steps, step), verifyErr
+		}
+		if rejected {
+			status = ports.AgentAuthStatusUnauthorized
+			steps = append(steps, step)
+			// `status` recorded itself as the deciding credential; Cursor
+			// rejected that login, so it no longer decides anything.
+			ports.RecordAuthEvidence(ctx, domain.AgentAccountIdentity{})
+		} else {
 			steps = append(steps, domain.NewAgentAuthDiagnostic("cursor-agent status", "account_unconfirmed"))
 		}
+	}
+	if err == nil && status == ports.AgentAuthStatusAuthorized {
 		return status, cursorLoginAccount(ctx, cursorConfigPath()), steps, nil
 	}
 	if name := authprobe.CredentialEnvironment(ctx, domain.AgentAccountMethodAPIKey, "CURSOR_API_KEY"); name != "" {
@@ -56,10 +79,61 @@ func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuth
 
 // cursorAccountUnconfirmed reports `cursor-agent status` output for a saved
 // login whose account lookup failed. The CLI still exits 0 and says "Logged
-// in", whether Cursor rejected the login or could not be reached, so this is
-// a caveat on the verdict, not a sign-out.
+// in", whether Cursor rejected the login or could not be reached, so the login
+// is verified with `models` before it counts as a sign-out.
 func cursorAccountUnconfirmed(out []byte) bool {
 	return strings.Contains(strings.ToLower(string(out)), "unable to fetch user details")
+}
+
+// cursorLoginVerifyTimeout bounds the `models` call that verifies an
+// unconfirmed login. With the 3s `status` probe it stays inside the Cursor
+// readiness auth budget (cursorAuthCheckTimeout in the agent service).
+const cursorLoginVerifyTimeout = 6 * time.Second
+
+const cursorLoginVerifyWaitDelay = 2 * time.Second
+
+// cursorLoginCredentialEnv are the variables that authorize the Cursor CLI
+// without the saved login. The verification drops them, so it tests the
+// saved login alone; a configured key is judged separately afterwards.
+var cursorLoginCredentialEnv = []string{"CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"}
+
+// cursorModelsRunner runs `cursor-agent models` with env; tests replace it.
+var cursorModelsRunner = func(ctx context.Context, binary string, env []string) ([]byte, error) {
+	cmd := aoprocess.CommandContext(ctx, binary, "models")
+	cmd.Env = env
+	aoprocess.ConfigureTreeCancellation(cmd)
+	cmd.WaitDelay = cursorLoginVerifyWaitDelay
+	return cmd.CombinedOutput()
+}
+
+// verifyCursorLogin reports whether Cursor rejected the saved login. Only a
+// clear sign-in answer ("Authentication required") is a rejection; a model
+// list, a timeout or any other failure is inconclusive. It returns an error
+// only when the caller's context ended.
+func verifyCursorLogin(ctx context.Context, binary string) (bool, domain.AgentAuthDiagnostic, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, cursorLoginVerifyTimeout)
+	defer cancel()
+	started := time.Now()
+	out, runErr := cursorModelsRunner(probeCtx, binary, withoutEnv(agentlaunch.ProcessEnvForLaunchBinary(probeCtx, binary), cursorLoginCredentialEnv, runtime.GOOS == "windows"))
+	status := ports.AgentAuthStatusUnknown
+	if runErr != nil && !errors.Is(runErr, exec.ErrWaitDelay) && probeCtx.Err() == nil && authprobe.CursorLoginRejected(string(out)) {
+		status = ports.AgentAuthStatusUnauthorized
+	}
+	step := authprobe.CommandStep(binary, []string{"models"}, status, runErr, probeCtx.Err(), started)
+	if err := ctx.Err(); err != nil {
+		return false, step, err
+	}
+	return status == ports.AgentAuthStatusUnauthorized, step, nil
+}
+
+// withoutEnv returns env minus the named variables.
+func withoutEnv(env, names []string, ignoreCase bool) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.ContainsFunc(names, func(drop string) bool {
+			return name == drop || (ignoreCase && strings.EqualFold(name, drop))
+		})
+	})
 }
 
 // cursorConfigPath is where the Cursor CLI records its login; tests point it

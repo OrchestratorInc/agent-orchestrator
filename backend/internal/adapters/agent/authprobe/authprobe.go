@@ -118,6 +118,11 @@ func CommandDiagnostic(method string, status ports.AgentAuthStatus, err, context
 	return step
 }
 
+// CursorLoginRejected matches only the Cursor CLI's own rejection, because its model rows can say "no token required".
+func CursorLoginRejected(out string) bool {
+	return strings.Contains(strings.ToLower(out), "authentication required")
+}
+
 // StatusFromText classifies common CLI auth/status output.
 func StatusFromText(out string) ports.AgentAuthStatus {
 	text := strings.ToLower(out)
