@@ -1,13 +1,13 @@
 import * as DocumentPicker from "expo-document-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, TextInput, View, type TextInputInstance } from "react-native";
+import { ActivityIndicator, Pressable, View, type TextInputInstance } from "react-native";
 import Animated from "react-native-reanimated";
 import { AppSymbol } from "../AppSymbol";
 import { InlineBanner } from "../InlineBanner";
+import { GrowingTextInput } from "../growing-text-input";
 import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { textSelectionColors } from "../textSelection";
 import { iconSize, stateOpacity, touchTarget } from "../tokens";
 import { DictationField } from "../voice/DictationField";
 import { MicKey } from "../voice/MicKey";
@@ -177,7 +177,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				    While the reviewer works there is no Send, only Stop, so Return is still
 				    taken but does nothing, rather than turning into a newline for that turn. */}
 				<HardwareReturn style={[styles.inputSlot, listening && hiddenField]} enabled={!stopped && !submitting && !resolvingSend && !completedRetry} onReturn={() => { if (!busy) send("keyboard"); }}>
-					<TextInput
+					<GrowingTextInput
 						ref={inputRef}
 						onLayout={pasteLayout}
 						accessibilityLabel="Reply to reviewer"
@@ -187,7 +187,6 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 						onBlur={blurred}
 						placeholder={stopped ? "Reviewer is stopped" : "Reply to reviewer…"}
 						placeholderTextColor={t.textTertiary}
-						{...textSelectionColors(t)}
 						multiline
 						maxLength={COMPOSER_MAX_CHARS}
 						editable={!stopped && !submitting}

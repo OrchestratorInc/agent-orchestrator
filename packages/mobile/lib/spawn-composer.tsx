@@ -1,6 +1,6 @@
 import { useIsFocused, useNavigation, type NativeStackNavigationProp } from "expo-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, TextInput, View, type TextInputInstance, type ViewInstance } from "react-native";
+import { ActivityIndicator, Keyboard, Platform, Pressable, StyleSheet, View, type TextInputInstance, type ViewInstance } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { ChatAttachmentMenu, ComposerMenuAnchor } from "./chat/ChatAttachmentMenu";
 import { ComposerGlass } from "./chat/composer-glass";
@@ -11,6 +11,7 @@ import type { ChatSkill } from "./chat/types";
 import type { ComposerImageAsset, PasteOverflow } from "./chat/composerImages";
 import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./chat/composerStyles";
 import { ComposerExpandButton, useComposerDraftLong, useComposerEditor } from "./chat/useComposerEditor";
+import { GrowingTextInput } from "./growing-text-input";
 import { usePressFeedback } from "./pressFeedback";
 import type { SpawnComposerVoice } from "./spawn-composer-controls.types";
 import { useImagePaste } from "./chat/useImagePaste";
@@ -18,7 +19,6 @@ import { useSettledField } from "./chat/useSettledField";
 import { DictationField } from "./voice/DictationField";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { textSelectionColors } from "./textSelection";
 import { iconSize, radius, space, stateOpacity, touchTarget } from "./tokens";
 import type { EffortSliderSwitch } from "./useEffortSlider";
 import { useKeysWithPickers } from "./useKeysWithPickers";
@@ -186,7 +186,7 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 				{/* The padding is this frame's on iOS, as in the chat's composer
 				    (COMPOSER_FIELD_FRAMED); a tap on it still lands in the field. */}
 				<Pressable accessible={false} onPress={() => field.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField]}>
-				<TextInput
+				<GrowingTextInput
 					ref={field}
 					onLayout={(event) => { pasteLayout(event); onFieldLayout(event); }}
 					accessibilityLabel="Task prompt"
@@ -200,7 +200,6 @@ export function SpawnComposer({ prompt, onChangePrompt, placeholder, attachments
 					placeholder={placeholder}
 					placeholderTextColor={t.textTertiary}
 					maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
-					{...textSelectionColors(t)}
 					// Grows on its own between the style's min and max height, as the
 					// chat's field does: a height set from the content-size event lagged
 					// a line behind and scrolled the top line out of view.

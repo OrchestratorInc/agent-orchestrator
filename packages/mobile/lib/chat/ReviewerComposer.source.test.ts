@@ -16,7 +16,7 @@ describe("reviewer attachment composer", () => {
 		const pill = source.slice(source.indexOf("<View style={[styles.composer"));
 		const tray = pill.indexOf("<ComposerAttachmentTray items={trayItems}");
 		expect(tray).toBeGreaterThan(0);
-		expect(tray).toBeLessThan(pill.indexOf("<TextInput"));
+		expect(tray).toBeLessThan(pill.indexOf("<GrowingTextInput"));
 	});
 
 	it("only sends or interrupts and has no ordinary session actions", () => {

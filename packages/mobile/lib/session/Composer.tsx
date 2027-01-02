@@ -6,6 +6,7 @@ import { COMPOSER_DISC, COMPOSER_FONT_SCALE_CAP, COMPOSER_RADIUS, composerStyleR
 import { useSettledField } from "../chat/useSettledField";
 import { DictationField } from "../voice/DictationField";
 import type { VoiceState } from "../voice/types";
+import { GrowingTextInput } from "../growing-text-input";
 import { usePressFeedback } from "../pressFeedback";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
@@ -131,7 +132,7 @@ export function Composer({
 						pointerEvents="none"
 						accessibilityElementsHidden
 					/> : null}
-					<TextInput
+					<GrowingTextInput
 						ref={field}
 						style={[styles.input, fieldSize.field, styles.inputLeading, dictating && styles.hiddenField]}
 						accessibilityLabel={toTerminal ? "Text for the terminal" : "Message the agent"}
@@ -148,7 +149,6 @@ export function Composer({
 						spellCheck={!toTerminal}
 						multiline
 						keyboardAppearance={scheme}
-						{...textSelectionColors(t)}
 						// No autoFocus: the bar is always mounted now, so focusing on mount
 						// would pop the keyboard over the terminal every time the screen opens.
 					/>

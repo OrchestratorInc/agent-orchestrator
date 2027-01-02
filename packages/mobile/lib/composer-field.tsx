@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore, type Ref } from "react";
-import { TextInput, type TextInputInstance, type TextInputProps, type TextInputSelectionChangeEvent } from "react-native";
-import { textSelectionColors } from "./textSelection";
-import { useTheme } from "./ThemeProvider";
+import { type TextInputInstance, type TextInputProps, type TextInputSelectionChangeEvent } from "react-native";
+import { GrowingTextInput } from "./growing-text-input";
 import type { EffortSliderSwitch } from "./useEffortSlider";
 
 /** Whether any of a composer's overlays is open, re-rendering the caller only when that changes. */
@@ -35,7 +34,6 @@ export function ComposerField({ overlays, caretHidden, onSelectionChange, onChan
 	overlays: readonly EffortSliderSwitch[];
 	ref?: Ref<TextInputInstance>;
 }) {
-	const t = useTheme();
 	const covered = useAnyOverlayOpen(overlays);
 	const field = useRef<TextInputInstance | null>(null);
 	const selection = useRef({ start: 0, end: 0 });
@@ -50,8 +48,7 @@ export function ComposerField({ overlays, caretHidden, onSelectionChange, onChan
 		if (start !== end) field.current?.setSelection?.(end, end);
 	}, [covered]);
 	return (
-		<TextInput
-			{...textSelectionColors(t)}
+		<GrowingTextInput
 			{...props}
 			ref={attach}
 			caretHidden={covered || caretHidden}
