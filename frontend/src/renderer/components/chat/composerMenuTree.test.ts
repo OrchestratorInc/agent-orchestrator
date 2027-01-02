@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ChatSkill } from "../../types/conversation";
 import type { ComposerFeatureEntry } from "./composerFeatures";

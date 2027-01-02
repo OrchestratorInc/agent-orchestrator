@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from "vitest";
 import type { WrappedStats } from "../../../shared/wrapped";
 import type { CloudCpSession } from "../../lib/cloud-cp/types";

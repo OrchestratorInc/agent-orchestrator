@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { fillCells, pasteRange, readTsv, writeTsv } from "./sheet-fill";
 import { applySheetChange, cellKey, keepsPlaces, readSheetTabs, type SheetCell, type SheetChange } from "./sheet-file";

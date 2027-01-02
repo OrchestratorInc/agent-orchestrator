@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { createHash } from "node:crypto";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 
 import { claimWebDownload, parseWebDownloadMatch, WEB_DOWNLOAD_MATCH_URL, webDownloadBuild } from "./web-download-match";

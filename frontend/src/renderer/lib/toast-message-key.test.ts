@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { createAppI18n } from "../i18n/instance";
 import { toastMessageKey } from "./toast-message-key";

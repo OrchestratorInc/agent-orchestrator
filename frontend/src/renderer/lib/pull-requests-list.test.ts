@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { PRState, PullRequestFacts } from "../types/workspace";
 import { countPullRequestsByState, type PullRequestListRow } from "./pull-requests-list";
