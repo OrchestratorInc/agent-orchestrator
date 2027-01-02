@@ -977,6 +977,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSubmitReviewInput":     "SubmitReviewInput",
 	// domain review entities
 	"DomainReviewRun":                  "ReviewRun",
+	"DomainUnsubmittedReviewMessage":   "UnsubmittedReviewMessage",
 	"ReviewPRReviewState":              "PRReviewState",
 	"SessionimportCandidate":           "SessionImportCandidate",
 	"SessionimportPreview":             "SessionImportPreview",
@@ -4939,7 +4940,7 @@ func reviewOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/reviews", id: "listReviews", tag: "reviews",
 			summary:    "List a worker's code-review runs",
-			pathParams: []any{controllers.SessionIDParam{}},
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ListReviewsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListReviewsResponse{}},
 				{http.StatusUnprocessableEntity, envelope.APIError{}},

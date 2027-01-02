@@ -12636,6 +12636,8 @@ export interface components {
             reviewerSurface?: components["schemas"]["DomainReviewerSurface"];
             reviews: components["schemas"]["PRReviewState"][];
             runs: components["schemas"]["ReviewRun"][];
+            /** @description What reviewers last wrote in Chat passes that ended without a submit. These are not review results. Present only when the request asks for them. */
+            unsubmittedMessages?: null | components["schemas"]["UnsubmittedReviewMessage"][];
         };
         ListRoutinesResponse: {
             routines: components["schemas"]["RoutineResponse"][];
@@ -15798,6 +15800,15 @@ export interface components {
         UnregisterPushDeviceResponse: {
             deleted: boolean;
             token: string;
+        };
+        UnsubmittedReviewMessage: {
+            /** Format: date-time */
+            createdAt: string;
+            harness: string;
+            message: string;
+            prUrl: string;
+            runId: string;
+            targetSha: string;
         };
         UpdateAccountHandoffRequest: {
             enabled: null | boolean;
@@ -43404,7 +43415,10 @@ export interface operations {
     };
     listReviews: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Include what reviewers last wrote in Chat passes that ended without a submit. */
+                unsubmittedMessages?: boolean;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
