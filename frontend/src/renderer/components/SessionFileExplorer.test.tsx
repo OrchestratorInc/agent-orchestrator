@@ -5,6 +5,7 @@ import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { SessionFiles } from "./SessionFiles";
+import { InspectorPanelVisibleContext } from "./InspectorPanelVisibleContext";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { TooltipProvider } from "./ui/tooltip";
 import { useUiStore } from "../stores/ui-store";
@@ -13,6 +14,8 @@ import { sessionUiKey } from "../lib/hosts";
 import type { TreeNode } from "../hooks/useSessionWorkspaceTree";
 import type { WorkspaceSession } from "../types/workspace";
 
+const cloudClient = vi.hoisted(() => ({ resumeSession: vi.fn() }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: cloudClient, ready: true, baseUrl: "https://cloud.test" }) }));
 const { getMock, postMock, hostAGetMock, hostBGetMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), hostAGetMock: vi.fn(), hostBGetMock: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
@@ -145,6 +148,19 @@ describe("SessionFileExplorer", () => {
 		renderWithQuery(<SessionFiles session={session} />);
 		await waitFor(() => expect(getMock).toHaveBeenCalled());
 		expect(screen.queryByText("Setting up this session's workspace…")).toBeNull();
+	});
+
+	it("wakes a paused Cloud session for an unread file list only while the panel is on screen", async () => {
+		cloudClient.resumeSession.mockReset().mockResolvedValue({});
+		const session = { id: "paused-session", mode: "chat", runtimeConnected: false, cloud: { orgId: "org-1", desiredState: "paused", observedState: "stopped" } } as unknown as WorkspaceSession;
+		const panel = (visible: boolean) => <InspectorPanelVisibleContext.Provider value={visible}><SessionFiles session={session} /></InspectorPanelVisibleContext.Provider>;
+		const hidden = renderWithQuery(panel(false));
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+		expect(cloudClient.resumeSession).not.toHaveBeenCalled();
+		hidden.unmount();
+		renderWithQuery(panel(true));
+		await waitFor(() => expect(cloudClient.resumeSession).toHaveBeenCalledWith("org-1", "paused-session"));
+		expect(getMock).not.toHaveBeenCalled();
 	});
 
 	it("warms the exact file query on hover so opening it needs no second request", async () => {

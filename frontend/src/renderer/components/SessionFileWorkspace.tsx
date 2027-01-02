@@ -1,7 +1,7 @@
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { snapshotAnnotationSource } from "../lib/files-review-selection";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import type { FileOpenOptions, FileViewMode, SaveFileEdit } from "./FileContentPane";
@@ -15,6 +15,7 @@ export function SessionFileWorkspace({
 	annotation,
 	commitSha,
 	hostId,
+	notice,
 	initialEditing = false,
 	initialLine,
 	annotationRange,
@@ -39,6 +40,7 @@ export function SessionFileWorkspace({
 	previousPath?: string;
 	commitSha?: string;
 	hostId?: string;
+	notice?: ReactNode;
 	initialEditing?: boolean;
 	initialLine?: number;
 	annotationRange?: FileAnnotationRange;
@@ -109,6 +111,7 @@ export function SessionFileWorkspace({
 	}, [restoreScrollPosition, scrollKey]);
 	return (
 		<section className="relative flex h-full min-h-0 flex-col bg-background" data-testid="session-file-workspace">
+			{notice}
 			<div
 				className="board-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
 				data-testid="session-file-scroll"

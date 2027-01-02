@@ -1074,7 +1074,7 @@ describe("send keys", () => {
 		await waitFor(() =>
 			expect(readChatSessionDraft(sessionId).composer.text).toBe("restored draft "),
 		);
-		expect(onDraftInput).toHaveBeenCalledWith("restored draft ", expect.anything(), true);
+		expect(onDraftInput).toHaveBeenCalledWith("restored draft ", expect.anything(), true, true);
 		firstView.unmount();
 
 		render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} />);
@@ -1894,6 +1894,24 @@ describe("sent message recall", () => {
 		expect(composerWireText(field)).toBe("");
 		expect(press(field, "ArrowDown")).toBe(false);
 		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("reports a recalled message as a draft change but not as the user's edit until they type", async () => {
+		const onDraftInput = vi.fn();
+		const { field } = renderComposer({ sentMessages: SENT, onDraftInput });
+		await typeInComposer(field, "my draft");
+		await placeLexicalCaret(field, 0);
+		onDraftInput.mockClear();
+
+		press(field, "ArrowUp");
+		expect(onDraftInput).toHaveBeenLastCalledWith("latest question", 0, true, false);
+		press(field, "ArrowDown");
+		expect(onDraftInput).toHaveBeenLastCalledWith("my draft", 0, true, false);
+		press(field, "ArrowUp");
+		expect(onDraftInput.mock.calls.some((call) => call[3] === true)).toBe(false);
+
+		await typeInComposer(field, "edited");
+		await waitFor(() => expect(onDraftInput.mock.calls.some((call) => call[3] === true)).toBe(true));
 	});
 
 	it("starts from a typed draft only at its start and brings the draft back", async () => {
@@ -5884,7 +5902,7 @@ describe("post-paint snapshot deferral", () => {
 				vi.advanceTimersByTime(0);
 			});
 			expect(onDraftInput).toHaveBeenCalledTimes(1);
-			expect(onDraftInput).toHaveBeenCalledWith("hi", 2, false);
+			expect(onDraftInput).toHaveBeenCalledWith("hi", 2, false, true);
 		} finally {
 			rafSpy.mockRestore();
 			cancelSpy.mockRestore();
@@ -5914,7 +5932,7 @@ describe("post-paint snapshot deferral", () => {
 			await act(async () => {
 				fireEvent.keyDown(field, { key: "Enter" });
 			});
-			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length, false);
+			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length, false, true);
 			expect(onSend).toHaveBeenCalledTimes(1);
 			expect(onSend.mock.calls[0]?.[0]).toBe("instant send");
 		} finally {

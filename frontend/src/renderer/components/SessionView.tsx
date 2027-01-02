@@ -118,6 +118,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { parseChatDraftBoundaryKinds, type ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
+import { CloudFilesWake } from "./CloudFilesWake";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
 import { sessionPreviewUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
@@ -1352,6 +1353,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 		// still asks, in case the list has not yet seen its worker connect
 		// (cloudCheckoutOnOpen, the phone's rule too).
 		const facts = cloudSessionFacts(session);
+		// A paused chat stays paused while it is only read: typing or sending wakes it.
+		if (session.mode === "chat" && cloudLifecycleStage(session) === "paused") return;
 		void requestCloudResume(Boolean(facts && cloudCheckoutOnOpen(facts))).catch(() => {
 			// Keep the paused lifecycle projection visible. A later message, shell
 			// open, or route visit can issue a fresh explicit resume intent.
@@ -4837,6 +4840,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 													source={request?.source} annotationRange={request?.annotationRange}
 													previousPath={request?.previousPath}
 													annotation={fileAnnotation}
+													notice={session?.cloud ? <CloudFilesWake path={request?.path ?? fileKey} session={session} shown={visible && !filesPoppedOut} /> : undefined}
 													commitSha={request?.commitSha}
 													initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
 													initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
