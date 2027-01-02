@@ -38,11 +38,13 @@ export const terminateSessionMutationKey = ["terminate-session"] as const;
  * plane for a cloud session, to also delete the session's artifact files; only
  * the archive dialog sets it.
  */
-export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean };
+export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean; children?: "reparent" | "archive" };
 
 type TerminateResult = {
 	/** Whether the daemon or control plane confirmed it deleted the artifacts. */
 	artifactsDeleted: boolean;
+	/** Why some of the sessions it started were left as they were, when the daemon says. */
+	childrenError?: string;
 	/** How many of the deleted artifacts' public links could not be unpublished. */
 	linksLive: number;
 };
@@ -55,10 +57,10 @@ type TerminateResult = {
 async function terminateSession(queryClient: QueryClient, session: TerminateSessionRequest): Promise<TerminateResult> {
 	const baseUrl = session.deleteArtifacts ? queryClient.getQueryData<Settings>(settingsQueryKey)?.cloudControlPlaneUrl ?? "" : "";
 	const links = session.deleteArtifacts ? await prepareArchiveUnpublish(baseUrl, session) : undefined;
-	const { artifactsDeleted, keptArtifactIds } = await archiveSession(queryClient, session);
+	const { artifactsDeleted, keptArtifactIds, childrenError } = await archiveSession(queryClient, session);
 	evictArtifactFramesForSession(session.id, session.hostId);
 	if (artifactsDeleted) pruneDeletedComments(session, keptArtifactIds);
-	return { artifactsDeleted, linksLive: artifactsDeleted && links ? await links.unpublish(keptArtifactIds) : 0 };
+	return { artifactsDeleted, childrenError, linksLive: artifactsDeleted && links ? await links.unpublish(keptArtifactIds) : 0 };
 }
 
 /** Deleted files take their comments along; a Cloud session's are kept without a host. */
@@ -76,8 +78,7 @@ function pruneDeletedComments(session: WorkspaceSession, keptArtifactIds: readon
 	}
 }
 
-type ArchiveResult = {
-	artifactsDeleted: boolean;
+type ArchiveResult = Omit<TerminateResult, "linksLive"> & {
 	/** The counted artifacts the daemon kept, as another file took their path during the delete. */
 	keptArtifactIds: readonly string[];
 };
@@ -99,13 +100,15 @@ async function archiveSession(queryClient: QueryClient, session: TerminateSessio
 
 	const { data, error, response } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/{sessionId}/kill", {
 		params: { path: { sessionId: session.id } },
-		body: session.deleteArtifacts ? deleteArtifactsBody(session) : undefined,
+		body: session.deleteArtifacts || session.children
+			? { ...(session.deleteArtifacts ? deleteArtifactsBody(session) : {}), ...(session.children ? { children: session.children } : {}) }
+			: undefined,
 	});
 	if (error) {
 		const fallback = response ? `Failed to terminate session (${response.status})` : "Failed to terminate session";
 		throw apiErrorException(error, fallback);
 	}
-	return { artifactsDeleted: data?.artifactsDeleted === true, keptArtifactIds: data?.keptArtifactIds ?? [] };
+	return { artifactsDeleted: data?.artifactsDeleted === true, keptArtifactIds: data?.keptArtifactIds ?? [], childrenError: data?.childrenError || undefined };
 }
 
 /** Names each counted file by its path and ID, so the daemon deletes nothing when one changed since the dialog. */
@@ -216,7 +219,7 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 			}
 			return { workspace, cloud };
 		},
-		onSuccess: async ({ artifactsDeleted, linksLive }, session) => {
+		onSuccess: async ({ artifactsDeleted, childrenError, linksLive }, session) => {
 			useUiStore.getState().resetFilesSelection(sessionUiKey(session.id, session.hostId));
 			void captureRendererEvent("ao.sessions.killed", { project_id: session.workspaceId });
 			// The archive stands either way. A failed delete, or a host whose daemon
@@ -225,6 +228,9 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 				useUiStore.getState().showGlobalToast(t("archive.artifactsNotDeleted"), t("archive.artifactsNotDeletedBody"), "error");
 			}
 			warnLinksStillLive(t, linksLive);
+			// The archive stands; the sessions it started that could not be archived
+			// or moved up are still where they were, which the refresh below shows.
+			if (childrenError) useUiStore.getState().showGlobalToast(t("archive.childrenNotSettled"), childrenError, "error");
 			// Reinforce before refresh; keep the optimistic id until this refetch finishes.
 			const queryKey = workspaceQueryKeyForHost(session.hostId);
 			queryClient.setQueryData<WorkspaceSummary[]>(queryKey, (workspaces) =>
@@ -245,6 +251,9 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 			const ctx = context as TerminateMutationContext | undefined;
 			if (ctx?.workspace) queryClient.setQueryData(ctx.workspace[0], ctx.workspace[1]);
 			for (const [key, sessions] of ctx?.cloud ?? []) queryClient.setQueryData(key, sessions);
+			// The daemon may have archived or moved some of the sessions it
+			// started before the archive itself failed, which the snapshot predates.
+			if (session.children) void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) });
 		},
 		onSettled: (_data, error, session) => {
 			if (!error) clearOptimisticSessionKill(session.id, session.hostId);

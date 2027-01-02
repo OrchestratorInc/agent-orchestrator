@@ -223,8 +223,8 @@ describe("ReadOnlyFileView", () => {
 		expect(onRevealLineConsumed).toHaveBeenLastCalledWith(2);
 	});
 
-	it("marks a revealed line, then clears the mark", async () => {
-		vi.useFakeTimers({ shouldAdvanceTime: true });
+	it("marks a revealed line, then clears the mark", () => {
+		vi.useFakeTimers();
 		try {
 			render(
 				<ReadOnlyFileView
@@ -234,7 +234,8 @@ describe("ReadOnlyFileView", () => {
 					sessionId="sess-1"
 				/>,
 			);
-			await waitFor(() => expect(screen.getByTestId("pierre-file").dataset.selectedLines).toBe("120-120"));
+			act(() => vi.advanceTimersToNextFrame());
+			expect(screen.getByTestId("pierre-file").dataset.selectedLines).toBe("120-120");
 			act(() => vi.advanceTimersByTime(REVEALED_LINE_HIGHLIGHT_MS));
 			expect(screen.getByTestId("pierre-file").dataset.selectedLines).toBeUndefined();
 		} finally {

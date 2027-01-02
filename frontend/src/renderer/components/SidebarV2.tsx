@@ -34,7 +34,7 @@ import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../li
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
 import { folderScope as folderScopeOf, foldersOf, useListedFolders, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
-import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, workerSessions, CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { newestActiveOrchestrator, openPRs, sessionsArchivedWith, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, workerSessions, CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
@@ -567,7 +567,7 @@ const centerPanelEdge = () => document.querySelector(".center-panel-surface");
 type SessionRowMutations = {
 	pinSession: (session: WorkspaceSession) => void;
 	unpinSession: (session: WorkspaceSession) => void;
-	terminateSession: (session: WorkspaceSession & { deleteArtifacts?: boolean }, onKilled?: (session: WorkspaceSession) => void) => void;
+	terminateSession: (session: WorkspaceSession & Partial<SessionArchiveChoice>, onKilled?: (session: WorkspaceSession) => void) => void;
 	killingSessionKey: string | null;
 };
 
@@ -1038,12 +1038,16 @@ export const SidebarV2 = memo(function SidebarV2({
 		: onRemoveProject(project.id, project.kind === CLOUD_PROJECT_KIND));
 	const openOrchestratorSettings = useLatestCallback((projectId: string, cloudOrgId?: string, hostId?: string) =>
 		hostId ? onConfigureRemoteProject(hostId, projectId) : selection.goSettings(projectId, cloudOrgId));
-	const handleListEntryKilled = useLatestCallback((killed: WorkspaceSession) => {
+	const handleListEntryKilled = useLatestCallback((killed: WorkspaceSession & Partial<SessionArchiveChoice>) => {
 		for (const entries of [listEntries, ...sharedSections.map((section) => section.entries)]) {
 			const index = entries.findIndex((entry) => entry.session.id === killed.id && entry.session.hostId === killed.hostId);
 			if (index === -1) continue;
 			if (entries[index]!.key !== activeListKey) return;
-			const next = entries[index + 1] ?? entries[index - 1];
+			const gone = killed.children === "archive"
+				? sessionsArchivedWith(workspaces.flatMap((workspace) => workspace.sessions).filter((session) => session.workspaceId === killed.workspaceId), killed.id, true)
+				: undefined;
+			const remains = (entry: SidebarListEntry) => entry.hostId !== killed.hostId || entry.session.workspaceId !== killed.workspaceId || !gone?.has(entry.session.id);
+			const next = entries.slice(index + 1).find(remains) ?? entries.slice(0, index).findLast(remains);
 			if (next) openListEntry(next);
 			else selection.goHome();
 			return;
@@ -4378,9 +4382,9 @@ const SessionActions = memo(function SessionActions({
 		onArchiveOpenChange(true);
 	};
 
-	const confirmArchive = ({ deleteArtifacts }: SessionArchiveChoice) => {
+	const confirmArchive = (choice: SessionArchiveChoice) => {
 		onArchiveOpenChange(false);
-		mutations?.terminateSession({ ...session, deleteArtifacts }, onKilled);
+		mutations?.terminateSession({ ...session, ...choice }, onKilled);
 	};
 
 	const pinned = session.isPinned === true;

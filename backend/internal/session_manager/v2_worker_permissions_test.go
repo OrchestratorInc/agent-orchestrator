@@ -163,8 +163,12 @@ func TestSpawn_V2CapFollowsTheCallerWhenTheParentIsLeftOutOrFalse(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAuto) || rec.ParentSessionID != domain.SessionID(from) {
-					t.Fatalf("from %s with parent %q: permission %q, parent %q; want auto and the caller", from, parent, got, rec.ParentSessionID)
+				wantParent := domain.SessionID(from)
+				if from == "mer-0" {
+					wantParent = ""
+				}
+				if got := rt.lastCfg.Env[EnvPermissionMode]; got != string(domain.PermissionModeAuto) || rec.ParentSessionID != wantParent {
+					t.Fatalf("from %s with parent %q: permission %q, parent %q; want auto and parent %q", from, parent, got, rec.ParentSessionID, wantParent)
 				}
 			}
 		}

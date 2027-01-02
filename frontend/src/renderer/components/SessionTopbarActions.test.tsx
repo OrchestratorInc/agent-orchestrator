@@ -1010,7 +1010,7 @@ describe("SessionArchiveShortcut", () => {
 		openArchiveConfirm();
 		await clickKillDialogConfirm();
 
-		expect(onKilledMock).toHaveBeenCalledWith("proj-1", "orch-1");
+		expect(onKilledMock).toHaveBeenCalledWith("proj-1", "orch-1", undefined);
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		resolveKill({ data: { ok: true, sessionId: "sess-1" }, error: undefined });
 	});
@@ -1052,7 +1052,7 @@ describe("SessionArchiveShortcut", () => {
 		await clickKillDialogConfirm();
 
 		await waitFor(() => {
-			expect(onKilledMock).toHaveBeenCalledWith("proj-1", undefined);
+			expect(onKilledMock).toHaveBeenCalledWith("proj-1", undefined, undefined);
 		});
 	});
 
