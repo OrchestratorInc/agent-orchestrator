@@ -266,6 +266,8 @@ export type WorkspaceSession = {
 	autoInjectReview?: boolean;
 	/** Whether CI failures are automatically injected into the worker. */
 	autoInjectCI?: boolean;
+	/** Whether merge conflicts are automatically injected into the worker. Absent where they follow autoInjectCI: an older daemon, and Cloud. */
+	autoInjectConflicts?: boolean;
 	/** The Orchestrator Cloud session this session moved to; it is archived here and continues there. */
 	movedTo?: { orgId: string; sessionId: string; at?: string };
 	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */

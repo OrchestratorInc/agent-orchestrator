@@ -62,8 +62,9 @@ ao project rm <project-id>
 | `trackerIntake` | Opt-in, read-only issue intake that can start workers. Also requires `AO_TRACKER_INTAKE=on` in the daemon environment. |
 | `containerReap` | Project-wide opt-out from Orchestrator's session-container cleanup (`{"disabled": true}`). |
 | `terminateOnPrMerge` | Default for new workers: end the session once its pull request merges. Unset uses the daemon default (`AO_TERMINATE_ON_PR_MERGE`, on). No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
-| `autoInjectCI` | Default for new sessions: send failing CI checks and merge conflicts to the agent. Unset means on. No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
+| `autoInjectCI` | Default for new sessions: send failing CI checks to the agent. Unset means on. No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
 | `autoInjectReview` | Default for new sessions: send pull-request review comments to the agent. Unset means on. No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
+| `autoInjectConflicts` | Default for new sessions: send merge conflicts to the agent. Unset follows `autoInjectCI`. No `set-config` flag or Project Settings control sets it yet; use `--config-json` after copying the current config. Each session also has its own switch. |
 | `browserTemporary` | When `true`, each session's desktop browser opens in a temporary signed-out profile that is cleared when the session ends. A profile chosen for one session still wins. |
 | `attribution` | `disableCommitTrailer` and `disablePRFooter` turn off Orchestrator's co-author trailer and PR footer. Matters only while the attribution beta is on. |
 | `doneReports` | Orchestrator V2: whether a worker's done report wakes the orchestrator, `wake` (default) or `log`. |

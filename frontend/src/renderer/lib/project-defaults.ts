@@ -20,8 +20,8 @@ export type ProjectDefaults = {
 	reviewerAgent?: string;
 	/** Start the Add Project sheet's issue intake switched on. */
 	assignedIssues: boolean;
-	/** Send failing checks and merge conflicts to the chat's agent to fix (one
-	 * daemon switch covers both). */
+	/** Send failing checks and merge conflicts to the chat's agent to fix
+	 * (conflicts follow the project's CI setting unless it sets its own). */
 	fixChecks: boolean;
 	/** Send PR review comments to the chat's agent to fix. */
 	fixReviewComments: boolean;

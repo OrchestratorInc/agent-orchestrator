@@ -186,6 +186,7 @@ export const mockWorkspaces: WorkspaceSummary[] = [
 				kanbanColumn: "validating",
 				displayStatus: "Fixing CI failures",
 				autoInjectCI: true,
+				autoInjectConflicts: true,
 				createdAt: hoursAgo(8),
 				updatedAt: minutesAgo(46),
 				activity: { state: "idle", lastActivityAt: minutesAgo(46) },

@@ -622,6 +622,7 @@ export function sampleV2EnsureChat(projectId, now = new Date()) {
 			chatProviderPreserved: false,
 			autoInjectCI: false,
 			autoInjectReview: false,
+			autoInjectConflicts: false,
 			autoReviewEnabled: false,
 			terminateOnPrMerge: false,
 			workspacePublished: false,

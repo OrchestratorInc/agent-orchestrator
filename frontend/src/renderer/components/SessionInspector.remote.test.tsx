@@ -70,6 +70,7 @@ it("sends inspector policy and review mutations to the selected host with equal 
 	</QueryClientProvider>);
 
 	const a = renderInspector("box-a");
+	await userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
 	await userEvent.click(screen.getByRole("switch", { name: "Automatically fix CI failures" }));
 	await waitFor(() => expect(mutations).toContain("PATCH http://127.0.0.1:4000/api/v1/sessions/same-session/auto-inject-ci"));
 	a.unmount();
