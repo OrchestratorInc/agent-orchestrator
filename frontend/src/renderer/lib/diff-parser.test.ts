@@ -91,26 +91,57 @@ describe("parseUnifiedDiff", () => {
 		expect(parseUnifiedDiff(raw).filter((row) => row.kind === "hunk")).toHaveLength(2);
 	});
 
-	it("never throws on arbitrary strings and keeps intra-line segments lossless", async () => {
+	it("never throws on arbitrary diffs and keeps row numbering and intra-line segments valid", async () => {
+		const diffLine = fc.oneof(
+			fc.constantFrom(
+				"@@ -1,2 +1,2 @@",
+				"@@ @@",
+				"@@ -10 +20 @@ fn()",
+				"diff --git a/f.ts b/f.ts",
+				"--- a/f.ts",
+				"+++ b/f.ts",
+				"\\ No newline at end of file",
+			),
+			fc.tuple(fc.constantFrom(" ", "+", "-", ""), fc.string({ maxLength: 60, size: "max" }).map((s) => s.replace(/[\r\n]/g, ""))).map(
+				([prefix, text]) => `${prefix}${text}`,
+			),
+		);
+		const diffInput = fc.tuple(
+			fc.array(diffLine, { minLength: 1, maxLength: 24 }),
+			fc.constantFrom("\n", "\r\n"),
+		).map(([lines, eol]) => lines.join(eol));
+		let sawBodyRow = false;
 		await fc.assert(
-			fc.property(fc.string({ maxLength: 400 }), (raw) => {
+			fc.property(diffInput, (raw) => {
 				const parsed = parseUnifiedDiff(raw);
 				for (const row of parsed) {
 					if (row.segments) {
 						expect(row.segments.map((s) => s.text).join("")).toBe(row.text);
 					}
-					if (row.kind === "add") expect(row.oldNo).toBeNull();
-					if (row.kind === "del") expect(row.newNo).toBeNull();
+					if (row.kind === "add") {
+						sawBodyRow = true;
+						expect(row.oldNo).toBeNull();
+						expect(typeof row.newNo).toBe("number");
+					} else if (row.kind === "del") {
+						sawBodyRow = true;
+						expect(row.newNo).toBeNull();
+						expect(typeof row.oldNo).toBe("number");
+					} else if (row.kind === "context") {
+						sawBodyRow = true;
+						expect(typeof row.oldNo).toBe("number");
+						expect(typeof row.newNo).toBe("number");
+					}
 				}
 			}),
 			{ numRuns: 500 },
 		);
+		expect(sawBodyRow).toBe(true);
 	});
 
-	it("preserves exact line counts and text in counted hunks even for header-like lines", async () => {
+	it("preserves exact line counts, numbering, and text in counted hunks even for header-like lines", async () => {
 		const lineText = fc.oneof(
 			fc.constantFrom("-- old", "++ new", "diff --git a/x b/x", "index 123..456", "plain line", "const a = 1;"),
-			fc.string({ maxLength: 40 }).map((s) => s.replace(/[\r\n]/g, "")),
+			fc.string({ maxLength: 40, size: "max" }).map((s) => s.replace(/[\r\n]/g, "")),
 		);
 		const entry = fc.tuple(fc.constantFrom(" ", "+", "-"), lineText);
 		await fc.assert(
@@ -131,11 +162,27 @@ describe("parseUnifiedDiff", () => {
 					const parsed = parseUnifiedDiff(diff);
 					const body = parsed.filter((r) => r.kind !== "hunk");
 					expect(body).toHaveLength(entries.length);
+					let expectedOld = oldStart;
+					let expectedNew = newStart;
 					for (let i = 0; i < entries.length; i += 1) {
 						const [marker, text] = entries[i]!;
 						const row = body[i]!;
 						expect(row.kind).toBe(marker === "+" ? "add" : marker === "-" ? "del" : "context");
 						expect(row.text).toBe(text);
+						if (marker === "+") {
+							expect(row.oldNo).toBeNull();
+							expect(row.newNo).toBe(expectedNew);
+							expectedNew += 1;
+						} else if (marker === "-") {
+							expect(row.oldNo).toBe(expectedOld);
+							expect(row.newNo).toBeNull();
+							expectedOld += 1;
+						} else {
+							expect(row.oldNo).toBe(expectedOld);
+							expect(row.newNo).toBe(expectedNew);
+							expectedOld += 1;
+							expectedNew += 1;
+						}
 						if (row.segments) {
 							expect(row.segments.map((s) => s.text).join("")).toBe(text);
 						}

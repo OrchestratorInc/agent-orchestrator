@@ -159,23 +159,42 @@ describe("deep-links properties", () => {
 	});
 
 	it("parseSlackReturnLink enforces mutual exclusion and character allowlists", async () => {
+		const validState = fc.stringMatching(/^[\w-]{20,200}$/, { size: "max" });
+		const validCode = fc.stringMatching(/^[\w.-]{1,64}$/, { size: "max" });
+		const validError = fc.stringMatching(/^\w{1,64}$/, { size: "max" });
+		const invalidState = fc.oneof(
+			fc.stringMatching(/^[\w-]{0,19}$/, { size: "max" }),
+			fc.stringMatching(/^[\w-]{201,220}$/, { size: "max" }),
+			fc.constant("bad state with spaces!"),
+		);
+
 		await fc.assert(
-			fc.property(fc.string(), fc.string(), fc.string(), (state, code, error) => {
-				const params = new URLSearchParams();
-				if (state) params.append("state", state);
-				if (code) params.append("code", code);
-				if (error) params.append("error", error);
-				const parsed = parseSlackReturnLink(`ao-app://slack?${params.toString()}`);
-				if (!parsed) return;
-				expect(parsed.state).toMatch(/^[\w-]{20,200}$/);
-				if ("code" in parsed) {
-					expect("error" in parsed).toBe(false);
-					expect(parsed.code).toMatch(/^[\w.-]{1,512}$/);
-				} else {
-					expect(parsed.error).toMatch(/^\w{1,64}$/);
-				}
+			fc.property(validState, validCode, (state, code) => {
+				const params = new URLSearchParams({ state, code });
+				expect(parseSlackReturnLink(`ao-app://slack?${params.toString()}`)).toEqual({ state, code });
 			}),
-			{ numRuns: 500 },
+			{ numRuns: 300 },
+		);
+		await fc.assert(
+			fc.property(validState, validError, (state, error) => {
+				const params = new URLSearchParams({ state, error });
+				expect(parseSlackReturnLink(`ao-app://slack?${params.toString()}`)).toEqual({ state, error });
+			}),
+			{ numRuns: 300 },
+		);
+		await fc.assert(
+			fc.property(validState, validCode, validError, (state, code, error) => {
+				const both = new URLSearchParams({ state, code, error });
+				expect(parseSlackReturnLink(`ao-app://slack?${both.toString()}`)).toBeNull();
+			}),
+			{ numRuns: 200 },
+		);
+		await fc.assert(
+			fc.property(invalidState, validCode, (state, code) => {
+				const params = new URLSearchParams({ state, code });
+				expect(parseSlackReturnLink(`ao-app://slack?${params.toString()}`)).toBeNull();
+			}),
+			{ numRuns: 200 },
 		);
 	});
 });

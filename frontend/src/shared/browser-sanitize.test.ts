@@ -27,15 +27,31 @@ describe("browser-sanitize properties", () => {
 				alphaNum(6, 16),
 				alphaNum(6, 16),
 				(scheme, user, pass, paramKey, paramVal, hash) => {
-					const raw = `${scheme}://${user}:${pass}@example.test/p?${paramKey}=${paramVal}#${hash}`;
+					const u = `u_${user}`;
+					const p = `p_${pass}`;
+					const k = `k_${paramKey}`;
+					const v = `v_${paramVal}`;
+					const h = `h_${hash}`;
+					const raw = `${scheme}://${u}:${p}@example.test/p?${k}=${v}#${h}`;
 					const safe = sanitizeBrowserURL(raw);
-					expect(safe).not.toContain(pass);
-					expect(safe).not.toContain(paramVal);
-					expect(safe).not.toContain(`#${hash}`);
+					const parsedSafe = new URL(safe);
+					expect(parsedSafe.username).toBe("");
+					expect(parsedSafe.password).toBe("");
+					expect(parsedSafe.hash).toBe("");
+					expect(parsedSafe.searchParams.get(k)).toBe("[redacted]");
+					expect(safe).not.toContain(p);
+					expect(safe).not.toContain(v);
+					expect(safe).not.toContain(h);
 					expect(sanitizeBrowserURL(safe)).toBe(safe);
+
 					const page = browserPageURL(raw);
-					expect(page).not.toContain(pass);
-					expect(page).not.toContain(`${user}:`);
+					const parsedPage = new URL(page);
+					expect(parsedPage.username).toBe("");
+					expect(parsedPage.password).toBe("");
+					expect(parsedPage.searchParams.get(k)).toBe(v);
+					expect(parsedPage.hash).toBe(`#${h}`);
+					expect(page).not.toContain(p);
+					expect(page).not.toContain(`${u}:`);
 				},
 			),
 			{ numRuns: 500 },
@@ -50,12 +66,8 @@ describe("browser-sanitize properties", () => {
 				alphaNum(5, 10),
 				alphaNum(6, 12),
 				(user, passHead, passTail, secret) => {
-					const raw = `https://${user}:${passHead}@${passTail}@example.test:99999/path?token=${secret}#frag`;
-					const safe = sanitizeBrowserURL(raw);
-					expect(safe).not.toContain(passHead);
-					expect(safe).not.toContain(passTail);
-					expect(safe).not.toContain(secret);
-					expect(safe).toBe("https://example.test:99999/path");
+					const raw = `https://u_${user}:p_${passHead}@t_${passTail}@example.test:99999/path?token=s_${secret}#frag`;
+					expect(sanitizeBrowserURL(raw)).toBe("https://example.test:99999/path");
 				},
 			),
 			{ numRuns: 200 },
