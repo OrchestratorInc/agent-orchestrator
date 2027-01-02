@@ -1273,7 +1273,7 @@ func normalizePath(raw string) (string, error) {
 	abs = filepath.Clean(abs)
 	// A folder's name may start or end with whitespace: trimming it could pick a neighbouring folder.
 	if raw != strings.TrimSpace(raw) {
-		if _, err := os.Lstat(abs); err != nil {
+		if exists, err := folderExists(abs); err != nil || !exists {
 			return "", apierr.Invalid("INVALID_PATH", fmt.Sprintf("No folder can be opened at exactly %q. The path starts or ends with whitespace; remove it if that is a mistake", raw), nil)
 		}
 	}
