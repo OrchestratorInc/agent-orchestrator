@@ -2724,3 +2724,55 @@ func TestFetchRequestedBranchReportsOnlyAnUnansweredLookup(t *testing.T) {
 		})
 	}
 }
+
+// A hook that outlives git holds its output pipe, so waiting for the pipe would
+// keep an automation's launch slot until the hook ended by itself.
+func TestWorkspaceIntegrationAddReturnsWhileHookHangs(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+	started, release := filepath.Join(tmp, "started"), filepath.Join(tmp, "release")
+	hook := "#!/bin/sh\necho x >'" + filepath.ToSlash(started) + "'\nwhile [ ! -e '" + filepath.ToSlash(release) + "' ]; do sleep 0.1; done\n"
+	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "post-checkout"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o644) })
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/hook", BaseBranch: "main"}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := ws.Create(ctx, cfg)
+		done <- err
+	}()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("hook never started")
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancelled create succeeded")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("create still waits for the hook after its context ended")
+	}
+	retryCtx, cancelRetry := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancelRetry()
+	info, err := ws.Create(retryCtx, cfg)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if status := gitOutput(t, git, info.Path, "status", "--porcelain"); status != "" {
+		t.Errorf("retried worktree is not complete:\n%s", status)
+	}
+}
