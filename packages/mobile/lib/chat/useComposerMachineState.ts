@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 
 import { shouldPoll } from "../appStatePoll";
 import { UNKNOWN_PHONE_NETWORK } from "../linkHealth";
-import { composerMachineState, composerMachineStateKey, machineFreshness, type ComposerMachineState } from "../machineFreshness";
+import { composerMachineState, composerMachineStateKey, machineFreshness, type ComposerMachineState, type MachineIssue } from "../machineFreshness";
 import { useApp, useAppSelector, useAppSnapshot } from "../store";
 import { FRESHNESS_TICK_MS } from "../useMachineFreshness";
 
@@ -80,4 +80,11 @@ export function useComposerMachineState(hostId: string | undefined): ComposerMac
 
 	// eslint-disable-next-line react-hooks/exhaustive-deps -- key covers the state and its words
 	return useMemo(() => current, [key]);
+}
+
+/** `useMachineIssues` for the one machine a page is on, without following the rest of the store. */
+export function useMachineIssue(hostId: string | undefined): MachineIssue | null {
+	const kind = useComposerMachineState(hostId)?.kind;
+	const machine = useAppSelector((app) => app.hostStates.find((host) => host.hostId === hostId)?.name.trim()) || "your machine";
+	return useMemo(() => (kind ? { kind, machine } : null), [kind, machine]);
 }

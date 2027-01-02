@@ -1,7 +1,7 @@
 import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/community/menu";
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { AppSymbol } from "./AppSymbol";
 import { Feather } from "./icons";
 import { useOpenPage } from "./pageNavigation";
@@ -55,6 +55,7 @@ export const PRCard = memo(function PRCard({
 	position = "only",
 	now,
 	merging = false,
+	lastKnown = false,
 	onLinkCopied,
 }: {
 	pr: DashboardPR;
@@ -69,6 +70,8 @@ export const PRCard = memo(function PRCard({
 	now?: number;
 	/** A merge started from its page is still running. */
 	merging?: boolean;
+	/** Its machine can't be reached, so the row shows the last thing heard. */
+	lastKnown?: boolean;
 	/** Called once the pull request's link is on the clipboard. */
 	onLinkCopied?: () => void;
 }) {
@@ -128,11 +131,11 @@ export const PRCard = memo(function PRCard({
 			onLongPress={Platform.OS === "android" ? fingerMenu.open : undefined}
 			style={({ pressed }) => [styles.row, groupedRowCorners(position), menuWidth.style, pressed && feedback.pressed]}
 		>
-			<View style={styles.glyph}>
+			<View style={[styles.glyph, lastKnown && styles.lastKnown]}>
 				<Feather name="git-pull-request" size={iconSize.lg} color={state.color} />
 			</View>
 			<View style={[styles.content, !ends && styles.divided]}>
-				<View style={styles.copy}>
+				<View style={[styles.copy, lastKnown && styles.lastKnown]}>
 					<Text style={styles.title} numberOfLines={2}>{title}</Text>
 					<Text style={styles.subtitle} numberOfLines={1}>
 						{`#${pr.number}`}
@@ -190,12 +193,15 @@ export const PRCard = memo(function PRCard({
 });
 
 /** A section's heading over its card, in line with the rows' text, with its count. */
-export function PRSectionHeader({ label, count }: { label: string; count: number }) {
+export function PRSectionHeader({ label, count, trailing }: { label: string; count: number; trailing?: ReactNode }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
-		<View accessible accessibilityRole="header" accessibilityLabel={`${label}, ${count}`} style={styles.sectionHeader}>
-			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionLabel}>{label}</Text>
-			<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionCount}>{count}</Text>
+		<View>
+			<View accessible accessibilityRole="header" accessibilityLabel={`${label}, ${count}`} style={styles.sectionHeader}>
+				<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionLabel}>{label}</Text>
+				<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.sectionCount}>{count}</Text>
+			</View>
+			{trailing ? <View pointerEvents="box-none" style={styles.sectionTrailing}>{trailing}</View> : null}
 		</View>
 	);
 }
@@ -228,8 +234,10 @@ const makeStyles = (t: Theme) =>
 		title: { ...type.headline, color: t.textPrimary },
 		subtitle: { ...type.footnote, color: t.textSecondary },
 		trailing: { flexDirection: "row", alignItems: "center", gap: space.xs, alignSelf: "flex-start", minHeight: type.headline.lineHeight },
+		lastKnown: { opacity: 0.5 },
 		age: { ...type.footnote, color: t.textTertiary, fontVariant: ["tabular-nums"] },
 		sectionHeader: { flexDirection: "row", alignItems: "baseline", gap: space.xs, paddingHorizontal: gutter * 2, paddingTop: space.xl, paddingBottom: space.sm },
+		sectionTrailing: { position: "absolute", top: 0, right: 0, bottom: 0, maxWidth: "70%", justifyContent: "flex-end", paddingRight: gutter * 2, paddingBottom: space.xxs },
 		sectionLabel: { ...type.subheadline, fontFamily: type.headline.fontFamily, fontWeight: type.headline.fontWeight, color: t.textPrimary },
 		sectionCount: { ...type.subheadline, color: t.textTertiary, fontVariant: ["tabular-nums"] },
 		// Takes no touches: the row under it has them all.

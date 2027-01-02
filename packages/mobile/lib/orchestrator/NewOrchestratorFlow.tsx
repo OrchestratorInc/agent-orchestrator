@@ -13,6 +13,7 @@ import type { ServerConfig } from "../config";
 import { CLOUD_HOST_ID } from "../cloud/mapping";
 import { userFacingError } from "../connectionError";
 import { haptics } from "../haptics";
+import { machineBlocks, machineIssueTitle, type MachineIssue } from "../machineFreshness";
 import { loadProjectPlaces } from "../localProject/recentFolders";
 import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
@@ -60,7 +61,7 @@ const NO_PROJECTS: readonly ProjectInfo[] = [];
 
 const isGone = (cause: unknown) => String((cause as { code?: unknown } | undefined)?.code ?? "").toUpperCase() === "PROJECT_NOT_FOUND";
 
-export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, initialPlaceId, elsewhere = [], onElsewhere, onMaking, onCreated, onSetUpFailed }: {
+export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, initialPlaceId, elsewhere = [], issues, onElsewhere, onMaking, onCreated, onSetUpFailed }: {
 	places: readonly OrchestratorPlace[];
 	/** Orchestrator V2 machines out of reach: listed, never picked. */
 	offline?: readonly { id: string; label: string }[];
@@ -68,6 +69,8 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 	initialPlaceId: string;
 	/** Machines without Orchestrator V2, which make a project instead. */
 	elsewhere?: readonly { id: string; label: string }[];
+	/** What stops each machine, by its id. */
+	issues?: ReadonlyMap<string, MachineIssue>;
 	onElsewhere?(id: string): void;
 	/** The name of the one being made; undefined once that stopped. */
 	onMaking?(name: string | undefined): void;
@@ -318,6 +321,8 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 	// Out of reach for a moment, Cloud keeps showing what was picked.
 	const cloudGate = cloud && cloudReadiness !== "ready" && !(cloudReadiness === "loading" && place) && !(cloudReadiness === "agent" && madeId) ? cloudReadiness : undefined;
 	const offlineMachine = cloud || place?.connected ? undefined : (place ?? machines[0]);
+	const issue = issues?.get(cloud ? CLOUD_HOST_ID : (place ?? machines[0])?.id ?? "");
+	const stopped = issue ? machineIssueTitle(issue) : offlineMachine ? `${offlineMachine.label} isn't connected.` : undefined;
 	return (
 		<View style={styles.screen}>
 			<KeyboardAwareScrollView bottomOffset={space.lg} contentInsetAdjustmentBehavior="automatic" keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={styles.page}>
@@ -346,10 +351,10 @@ export function NewOrchestratorFlow({ places, offline = [], cloudReadiness, init
 				)}
 			</KeyboardAwareScrollView>
 			{error ? <Text accessibilityRole="alert" style={[styles.error, styles.stepError]}>{error}</Text> : null}
-			{offlineMachine ? <Text style={[styles.machine, styles.stepError]}>{`${offlineMachine.label} isn't connected.`}</Text> : null}
+			{stopped ? <Text style={[styles.machine, styles.stepError]}>{stopped}</Text> : null}
 			<View style={styles.actions}>
 				<Button title="Back" variant="secondary" onPress={() => setStep("meet")} disabled={Boolean(madeId)} style={styles.action} />
-				<Button title={createLabel} onPress={() => void create()} disabled={!place?.connected || Boolean(cloudGate) || (cloud && !madeId && cloudReadiness === "loading") || nameTaken} style={styles.action} />
+				<Button title={createLabel} onPress={() => void create()} disabled={!place?.connected || machineBlocks(issue) || Boolean(cloudGate) || (cloud && !madeId && cloudReadiness === "loading") || nameTaken} style={styles.action} />
 			</View>
 			{effortSlider}
 		</View>

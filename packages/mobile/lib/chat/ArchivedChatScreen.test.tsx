@@ -10,6 +10,10 @@ const fixtures = vi.hoisted(() => ({
 		connection: "open",
 		unreachable: false,
 		linkHealth: "ok",
+		phoneOffline: false,
+		phoneNetwork: { connected: true, internet: true },
+		getPrimaryLastSyncAt: (): number | undefined => undefined,
+		hostStates: [] as object[],
 		projects: [{ id: "project-1", name: "Agent Orchestrator" }],
 		sessions: [],
 		restore: vi.fn(async (_id: string, _hostId?: string) => {}),
@@ -43,6 +47,7 @@ vi.mock("react-native", async () => ({
 	StyleSheet: { create: (styles: object) => styles, absoluteFill: {}, hairlineWidth: 1 },
 	View: await host("View"),
 	Text: await host("Text"),
+	AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }) }));
 vi.mock("expo-router", () => ({ useNavigation: () => fixtures.navigation, useRouter: () => fixtures.router }));
@@ -55,7 +60,7 @@ vi.mock("../store", () => ({
 vi.mock("../haptics", () => ({ haptics: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../divider", () => ({ rowDividerWidth: 1 }));
-vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
+vi.mock("./ShimmerText", async () => ({ ShimmerText: await host("ShimmerText") }));
 vi.mock("../AppSymbol", async () => ({ AppSymbol: await host("AppSymbol") }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
 vi.mock("../ui", async () => ({ Button: await host("Button"), EmptyState: await host("EmptyState") }));
@@ -78,7 +83,7 @@ vi.mock("./useConversation", () => ({
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-import { ArchivedChatScreen, RESTORE_FAILED_COPY, RESTORE_OFFLINE_COPY } from "./ArchivedChatScreen";
+import { ArchivedChatScreen, RESTORE_FAILED_COPY } from "./ArchivedChatScreen";
 
 const archived: DashboardSession = {
 	id: "old-a",
@@ -100,7 +105,12 @@ const is = (node: ReactTestInstance, name: string) => (node.type as unknown) ===
 const restoreButton = (tree: ReactTestRenderer) => tree.root.findAll((node) => is(node, "Button") && node.props.title === "Restore")[0] as ReactTestInstance | undefined;
 const texts = (tree: ReactTestRenderer) => tree.root.findAllByType("Text" as never).map((node) => node.props.children);
 
+// It answers, but turned the phone away.
+const liveMac = { hostId: "mac", name: "Studio", connection: "open", loading: false, error: null, errorStatus: null, lastSyncAt: 0 };
+const unreachableMac = { ...liveMac, connection: "closed", error: "rejected the password", errorStatus: 401 };
+
 beforeEach(() => {
+	fixtures.app.hostStates = [liveMac];
 	fixtures.app.connection = "open";
 	fixtures.app.restore.mockReset().mockResolvedValue(undefined);
 	fixtures.conversationCalls.length = 0;
@@ -155,13 +165,13 @@ describe("ArchivedChatScreen", () => {
 		expect(texts(tree)).toContain(RESTORE_FAILED_COPY);
 	});
 
-	it("disables Restore while the machine is offline, and says why", () => {
-		fixtures.app.connection = "closed";
+	// A machine that is down can't restore: the bar says so once, with Retry in Restore's place.
+	it("offers Retry in place of Restore while the machine can't be reached", () => {
+		fixtures.app.hostStates = [unreachableMac];
 		const tree = render();
-		expect(restoreButton(tree)!.props.disabled).toBe(true);
-		expect(texts(tree)).toContain(RESTORE_OFFLINE_COPY);
-		act(() => restoreButton(tree)!.props.onPress());
-		expect(fixtures.app.restore).not.toHaveBeenCalled();
+		expect(restoreButton(tree)).toBeUndefined();
+		expect(texts(tree)).toContain("Can't reach Studio");
+		expect(texts(tree)).not.toContain("Archived");
 	});
 
 	it("offers no Restore for a session the daemon cannot restore", () => {
@@ -189,7 +199,7 @@ describe("ArchivedChatScreen", () => {
 	it("says the machine is offline, not loading, when it opens offline with no saved history", () => {
 		const shown = fixtures.conversation.snapshot;
 		Object.assign(fixtures.conversation, { snapshot: undefined, loading: true });
-		Object.assign(fixtures.app, { connection: "closed", unreachable: true, linkHealth: "unreachable" });
+		Object.assign(fixtures.app, { connection: "closed", unreachable: true, linkHealth: "unreachable", hostStates: [unreachableMac] });
 		try {
 			const tree = render();
 			const states = tree.root.findAllByType("EmptyState" as never).map((node) => node.props.title);

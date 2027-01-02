@@ -273,7 +273,7 @@ describe("WorkerListRow", () => {
 			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		act(() => {
-			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" unreachable isRenaming={false} updated="2m" {...handlers} />);
+			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" issue={{ kind: "unreachable", machine: "Mac" }} isRenaming={false} updated="2m" {...handlers} />);
 		});
 		const dimmed = renderer.root.findAll((node) => Array.isArray(node.props.style) && node.props.style.some((value: { opacity?: number } | false) => value && value.opacity === 0.5));
 		// The whole row dims as one, lead and lines together.
@@ -357,6 +357,20 @@ describe("worker board haptics", () => {
 		expect(Alert.alert).toHaveBeenCalledTimes(1);
 		expect(fired()).toEqual([haptics.warning]);
 		expect(vi.mocked(haptics.warning)).toHaveBeenCalledTimes(1);
+		act(() => renderer.unmount());
+	});
+
+	// It used to end in an unhandled rejection: the row stayed and nothing said why.
+	it("says why an archive failed", async () => {
+		const { Alert } = await import("react-native");
+		vi.mocked(Alert.alert).mockClear();
+		boardStore.kill.mockReset().mockRejectedValueOnce(new Error("Studio didn't answer"));
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(<WorkerBoardList sessions={[session]} contentBottomInset={0} refreshing={false} onRefresh={vi.fn()} />); });
+		act(() => renderer.root.findByType("RowInteraction" as never).props.onAction("delete"));
+		const buttons = vi.mocked(Alert.alert).mock.calls[0][2]!;
+		await act(async () => { buttons.find((button) => button.style === "destructive")!.onPress!(); });
+		expect(vi.mocked(Alert.alert).mock.calls[1]).toEqual(["Couldn't archive this session", "Studio didn't answer"]);
 		act(() => renderer.unmount());
 	});
 });
@@ -746,6 +760,24 @@ describe("a machine that pages its archive", () => {
 		expect(rows(renderer).map((row) => row.kind)).toEqual(["archive", "archive-status"]);
 		act(() => { retry!.props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
+		act(() => renderer.unmount());
+	});
+
+	// It said "This machine is offline" with a Retry of its own, and kept saying so once the machine was back.
+	it("names the machine a page waits on, and loads the page once it is back", async () => {
+		archivePages.requests.length = 0;
+		const mac = { hostId: "mac", name: "Mac", connection: "open", loading: false, error: null, errorStatus: null, lastSyncAt: 0 };
+		const scoped = (host: object) => <appContext.Provider value={{ currentHostId: "host-1", notificationsUnread: 0, hostStates: [host] } as never}>{board([live])}</appContext.Provider>;
+		const labels = () => renderer.root.findAllByType("Text" as never).map((node) => node.props.children);
+		let renderer!: ReactTestRenderer;
+		act(() => { renderer = create(scoped({ ...mac, connection: "closed", error: "rejected the password", errorStatus: 401 })); });
+		act(() => { archiveHeader(renderer).props.onPress(); });
+		await act(async () => { archivePages.requests.shift()!.reject(new Error("socket hang up")); });
+		expect(labels()).toContain("Can't reach Mac");
+		expect(renderer.root.findAll((node) => node.props.accessibilityLabel === "Retry loading archived sessions")).toHaveLength(0);
+		await act(async () => { renderer.update(scoped(mac)); });
+		await answer({ sessions: [arch("a1", 1)], nextCursor: null });
+		expect(archivedIds(renderer)).toEqual(["a1"]);
 		act(() => renderer.unmount());
 	});
 

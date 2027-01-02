@@ -6,9 +6,9 @@ import { mobileReachablePreviewURL, type DashboardSession } from "../api";
 import { AppSymbol } from "../AppSymbol";
 import { userFacingError } from "../connectionError";
 import { rowDividerWidth } from "../divider";
-import { FreshnessLine } from "../FreshnessLine";
 import { haptics } from "../haptics";
 import { InlineBanner } from "../InlineBanner";
+import { machineBlocks, machineIssueTitle } from "../machineFreshness";
 import { openGitHub } from "../openGitHub";
 import { beginRestore, endRestore, useRestoreInFlight } from "../archive/restoreGate";
 import { canRestore } from "../sessionStatus";
@@ -27,10 +27,11 @@ import { useChatPushTiming } from "./chatPushTiming";
 import { errorBanner } from "./conversationBanners";
 import { ConversationTitle } from "./ConversationTitle";
 import { conversationProjectLabel } from "./conversationHeaderModel";
+import { ShimmerText } from "./ShimmerText";
+import { useMachineIssue } from "./useComposerMachineState";
 import { useMobileConversation } from "./useConversation";
 
 export const RESTORE_FAILED_COPY = "Couldn't restore this session.";
-export const RESTORE_OFFLINE_COPY = "Unavailable while this machine is offline.";
 
 const nothing = async () => {};
 
@@ -97,10 +98,12 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 		[getAppState, sessionNamesKey],
 	);
 
-	// The board's restore: the session's machine must be reachable, one request
-	// at a time, and a failure stays here with its reason. Success needs nothing
-	// more: the route shows the live chat once the session is live.
-	const offline = connection !== "open";
+	// The board's restore: the session's machine must be reachable (one that is
+	// reconnecting is waited for), one request at a time, and a failure stays
+	// here with its reason. Success needs nothing more: the route shows the live
+	// chat once the session is live.
+	const issue = useMachineIssue(currentHostId ?? undefined);
+	const blocked = machineBlocks(issue);
 	const restorable = canRestore(session);
 	const [restoring, setRestoring] = useState(false);
 	const [restoreError, setRestoreError] = useState<string>();
@@ -110,7 +113,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	// One Restore at a time across the app (see restoreGate).
 	const restoreInFlight = useRestoreInFlight();
 	const restoreSession = useCallback(async () => {
-		if (restoringRef.current || offline || !restorable) return;
+		if (restoringRef.current || blocked || !restorable) return;
 		const gateKey = `archived-chat\n${currentHostId ?? ""}\n${session.id}`;
 		if (!beginRestore(gateKey)) return;
 		restoringRef.current = true;
@@ -128,27 +131,32 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 			restoringRef.current = false;
 			if (mounted.current) setRestoring(false);
 		}
-	}, [currentHostId, getAppState, offline, restorable, session.id]);
+	}, [blocked, currentHostId, getAppState, restorable, session.id]);
 
+	// The bar says what stops the machine, unless the page above it already does
+	// in place of a conversation this phone never read.
+	const barIssue = snapshot ? issue : null;
 	const bar = (
 		<View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, space.sm) }]}>
 			<View style={styles.barRow}>
-				<AppSymbol name="archive" size={iconSize.md} color={t.textSecondary} />
+				<AppSymbol name={blocked && barIssue ? "offline" : "archive"} size={iconSize.md} color={t.textSecondary} />
 				<View style={styles.barCopy}>
-					<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.barTitle}>Archived</Text>
+					{barIssue?.kind === "reconnecting"
+						? <ShimmerText text={machineIssueTitle(barIssue)} style={styles.barTitle} color={t.textTertiary} highlight={t.textPrimary} active />
+						: <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={fontScaleCap.body} style={styles.barTitle}>{barIssue ? machineIssueTitle(barIssue) : "Archived"}</Text>}
 					{restoreError ? (
 						<Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={styles.barError}>{restoreError}</Text>
-					) : restorable && offline ? (
-						<Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.barNote}>{RESTORE_OFFLINE_COPY}</Text>
 					) : null}
 				</View>
-				{restorable ? (
+				{barIssue?.kind === "unreachable" ? (
+					<Button title="Retry" variant="secondary" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />
+				) : restorable ? (
 					<Button
 						title="Restore"
 						variant="secondary"
 						icon={workerActionSymbol("restore")}
 						loading={restoring}
-						disabled={offline || (restoreInFlight && !restoring)}
+						disabled={blocked || (restoreInFlight && !restoring)}
 						onPress={() => void restoreSession()}
 					/>
 				) : null}
@@ -170,7 +178,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	} else if (!snapshot && connection !== "open" && linkHealth === "reconnecting") {
 		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Centered>;
 	} else if (!snapshot && unreachable) {
-		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Centered>;
+		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Centered>;
 	} else if ((conversation.loading && !snapshot) || holdArrivingSnapshot) {
 		content = <Centered alert={false}><EmptyState busy title="Loading conversation…" /></Centered>;
 	} else if (!snapshot && conversation.errorUnreachable) {
@@ -199,7 +207,6 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 
 	return (
 		<View style={styles.screen} testID="archived-chat">
-			<FreshnessLine hostId={currentHostId ?? undefined} retrying={retryingMachine} onRetry={retryMachine} />
 			{/* A refresh that failed over saved history, as the live chat shows it:
 			    the machine can answer the board and still fail this conversation. */}
 			{snapshot && loadError && dismissedError !== loadError.key ? (
@@ -232,6 +239,5 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	barRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: touchTarget },
 	barCopy: { flex: 1, minWidth: 0, gap: space.hair },
 	barTitle: { fontFamily: "DMSans_500Medium", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "500" },
-	barNote: { fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	barError: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 });

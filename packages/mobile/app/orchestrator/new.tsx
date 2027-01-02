@@ -3,11 +3,13 @@ import { useCallback, useRef, useState } from "react";
 import { Alert, StyleSheet, View } from "react-native";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { CLOUD_HOST_ID } from "../../lib/cloud/mapping";
+import { machineIssueTitle } from "../../lib/machineFreshness";
 import { NewOrchestratorFlow } from "../../lib/orchestrator/NewOrchestratorFlow";
 import { useOrchestratorPlaces } from "../../lib/orchestrator/useOrchestratorPlaces";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
-import { EmptyState } from "../../lib/ui";
+import { useMachineIssues } from "../../lib/useMachineFreshness";
+import { Button, EmptyState } from "../../lib/ui";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
@@ -21,6 +23,15 @@ export default function NewOrchestratorScreen() {
 	const { refreshProjects, refreshSessions } = useCloud();
 	const [making, setMaking] = useState<string>();
 	const { places, offline, cloud, elsewhere } = useOrchestratorPlaces();
+	const issues = useMachineIssues();
+	const waitingId = offline.find(({ id }) => issues.has(id))?.id;
+	const waitingFor = waitingId ? issues.get(waitingId) : undefined;
+	const [retrying, setRetrying] = useState(false);
+	const retry = () => {
+		if (!waitingId) return;
+		setRetrying(true);
+		void refreshHost(waitingId).catch(() => {}).finally(() => setRetrying(false));
+	};
 	const newProject = (id: string) => router.push({ pathname: "/cloud/new-project", params: id === CLOUD_HOST_ID ? { placement: "cloud" } : { placement: "local", hostId: id } });
 
 	// Setup can finish while another page is over this one: it goes on once this one shows again, and never after Back.
@@ -56,13 +67,23 @@ export default function NewOrchestratorScreen() {
 					cloudReadiness={cloud}
 					initialPlaceId={(places.find((item) => item.id === hostId) ?? places.find((item) => item.connected) ?? places[0]).id}
 					elsewhere={elsewhere}
+					issues={issues}
 					onElsewhere={newProject}
 					onMaking={setMaking}
 					onCreated={onCreated}
 					onSetUpFailed={onSetUpFailed}
 				/>
 			) : (
-				<EmptyState icon="unplug" title="Nowhere to make an orchestrator" />
+				<EmptyState
+					icon="unplug"
+					title={waitingFor ? machineIssueTitle(waitingFor) : "Nowhere to make an orchestrator"}
+					action={waitingFor?.kind === "unreachable" || elsewhere.length ? (
+						<>
+							{waitingFor?.kind === "unreachable" ? <Button title="Retry" icon="refresh" loading={retrying} onPress={retry} /> : null}
+							{elsewhere.map((item) => <Button key={item.id} title={`New project on ${item.label}`} variant="ghost" onPress={() => newProject(item.id)} />)}
+						</>
+					) : undefined}
+				/>
 			)}
 		</View>
 	);

@@ -7,6 +7,7 @@ import Animated, { Easing, FadeIn, scrollTo, useAnimatedRef, useAnimatedReaction
 import { scheduleOnRN } from "react-native-worklets";
 import { hostedProjectKey, type HostedProjectRow } from "./hostedRows";
 import { orchestratorStatus, type OrchestratorProjectRow } from "./orchestratorView";
+import { machineBlocks, machineIssueTitle, type MachineIssue } from "./machineFreshness";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { font, duration, easingCurve, fontScaleCap, gutter, radius, space, type } from "./tokens";
@@ -138,6 +139,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	busyProjects,
 	selectedProjectKey,
 	scope,
+	issues,
 	onOpen,
 }: {
 	rows: readonly HostedProjectRow[];
@@ -145,6 +147,8 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	selectedProjectKey?: string;
 	/** What the rows are filtered to (a machine's chip); a new one draws without animating. */
 	scope?: string;
+	/** What stops each machine, by host id (see useMachineIssues). */
+	issues?: ReadonlyMap<string, MachineIssue>;
 	onOpen: (row: OrchestratorProjectRow) => void;
 }) {
 	const styles = useThemedStyles(makeStyles);
@@ -343,6 +347,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 				picture={pictures.get(key)}
 				busy={busyProjects.has(key)}
 				selected={key === selectedProjectKey}
+				issue={issues?.get(row.project.hostId)}
 				onOpen={open}
 				moveBy={moveBy}
 				canMoveLater={index < keys.length - 1}
@@ -609,6 +614,8 @@ type OrchestratorSquareProps = {
 	picture?: string;
 	busy: boolean;
 	selected: boolean;
+	/** What stops its machine: its state is the last one heard, so the dot rests. */
+	issue?: MachineIssue;
 	/** What pressing does, when it is not opening the orchestrator. */
 	hint?: string;
 	onOpen: (row: OrchestratorProjectRow) => void;
@@ -617,7 +624,7 @@ type OrchestratorSquareProps = {
 	canMove?: { left: boolean; right: boolean };
 };
 
-export function OrchestratorSquare({ row, machine, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: OrchestratorSquareProps) {
+export function OrchestratorSquare({ row, machine, picture, busy, selected, issue, hint, onOpen, onMove, canMove = NO_MOVES }: OrchestratorSquareProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const focused = useIsFocused();
@@ -629,6 +636,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 	const face = presentation.kind === "orchestrator" ? presentation : undefined;
 	const name = presentation.name;
 	const state = face && orchestratorListState(row.link);
+	const blocked = machineBlocks(issue);
 	const needsYou = state === "needs-you" && !busy;
 	const replies = unreadReplies(row, useLatestMessage(row.project.hostId, face ? row.link?.id : undefined), useCloudReadMarks());
 	const unread = face && replies.count ? unreadLabel(replies) : undefined;
@@ -640,7 +648,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${face ? name : `${name} orchestrator`}${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}${unread ? `, ${unread} unread` : ""}`}
+			accessibilityLabel={`${face ? name : `${name} orchestrator`}${machine ? ` on ${machine}` : cloud ? ", Cloud" : ""}, ${status.label}${issue && blocked ? `, ${machineIssueTitle(issue)}` : ""}${unread ? `, ${unread} unread` : ""}`}
 			accessibilityHint={hint ?? (running ? "Opens the orchestrator" : "Starts the orchestrator")}
 			accessibilityState={{ busy, disabled: busy, selected }}
 			accessibilityActions={[
@@ -661,6 +669,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						style={[
 							styles.square,
 							face && styles.faceSquare,
+							blocked && styles.lastKnown,
 							selected && (face ? styles.faceSelected : styles.squareSelected),
 							pressed && (face ? styles.facePressed : styles.squarePressed),
 						]}
@@ -670,7 +679,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						) : face ? (
 							// A stopped or never-started orchestrator rests dimmed, as a logo does.
 							<View style={!running && !selected && styles.logoIdle}>
-								<WorkingOrchestratorFace look={face.look} size={SQUARE} working={focused && state === "working"} />
+								<WorkingOrchestratorFace look={face.look} size={SQUARE} working={focused && state === "working" && !issue} />
 							</View>
 						) : logo && loadedUri ? null : (
 							<Text
@@ -716,7 +725,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 							<View style={[styles.dotSlot, unread && styles.unreadSlot]}>
 								{unread ? (
 									<UnreadCount label={unread} />
-								) : running ? (
+								) : running && !issue ? (
 									<Dot color={status.color} size={8} breathing={status.breathing} />
 								) : (
 									<View style={styles.hollowDot} />
@@ -774,6 +783,7 @@ const makeStyles = (t: Theme) =>
 		// Inset by the selection ring, so the ring stays visible around the logo.
 		logo: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: radius.md - 1.5, borderCurve: "continuous", overflow: "hidden" },
 		logoIdle: { opacity: 0.45 },
+		lastKnown: { opacity: 0.55 },
 		monogram: { fontFamily: font.semibold, fontSize: type.callout.fontSize, fontWeight: "600" },
 		cloudMark: { position: "absolute", bottom: -5, right: -5 },
 		dotSlot: {

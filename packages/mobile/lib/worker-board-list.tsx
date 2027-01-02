@@ -1,6 +1,6 @@
 import { totalMemory } from "expo-device";
 import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type RefObject } from "react";
 import { Alert, FlatList, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps, type ListViewToken } from "react-native";
 import { useWorkerScrollbar } from "./worker-scrollbar";
 import { BoardRowScope, createVisibleRows, VisibleRowsContext } from "./boardRowVisibility";
@@ -21,9 +21,10 @@ import { usePressFeedback } from "./pressFeedback";
 import { refreshControlColors } from "./refreshControlColors";
 import { Spinner } from "./Spinner";
 import { useApp } from "./store";
-import type { MachineFreshness } from "./machineFreshness";
+import { machineBlocks, machineIssueTitle, type MachineIssue } from "./machineFreshness";
 import { useForeground } from "./useForeground";
-import { useMachineFreshness } from "./useMachineFreshness";
+import { useMachineIssues } from "./useMachineFreshness";
+import { useRefreshActions } from "./useRefreshActions";
 import type { Theme } from "./theme";
 import { statusVisual } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
@@ -155,6 +156,7 @@ function WorkerBoard({
 	identityKey,
 	archiveSources = NO_ARCHIVE_SOURCES,
 	archiveFooter = false,
+	listAge,
 	onEmptyChange,
 	onScroll,
 	onScrollEnd,
@@ -223,6 +225,8 @@ function WorkerBoard({
 	 * yet" copy is not, so it keeps the plain Archive row.
 	 */
 	archiveFooter?: boolean;
+	/** How old the rows are, at the end of the first heading, or above rows without one; an empty state says it itself. Memoized by the page: a new one draws every row again. */
+	listAge?: ReactNode;
 	/**
 	 * Told whether `ListEmptyComponent` is what the board shows (with Archive
 	 * beneath it or not), so a page whose empty state offers its own way to
@@ -233,9 +237,9 @@ function WorkerBoard({
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
-	const { projects, allProjects, currentHostId, kill, renameWorker, setWorkerPinned, setWorkerRead, restore, resumeAgent } = useApp();
-	// Each machine's dot beside its name on the rows; only drawn where rows name their machine.
-	const freshness = useMachineFreshness();
+	const { projects, allProjects, currentHostId, kill, renameWorker, setWorkerPinned, setWorkerRead, restore, resumeAgent, refreshHost } = useApp();
+	// What stops each machine's actions, for its rows.
+	const issues = useMachineIssues();
 	const [renamingWorkerId, setRenamingWorkerId] = useState<string>();
 	// The rows are memoised on their session, so a live text-size change would
 	// leave them drawn at the old size's measurements, cut into fragments,
@@ -300,6 +304,26 @@ function WorkerBoard({
 		inline: fresh.archived,
 		refreshToken: archiveRefresh,
 	});
+	// The machine a page waits on, unless another one failed for a reason of its own.
+	const archiveHost = pagedArchive.pending.some(({ hostId, error }) => error && !issues.has(hostId))
+		? undefined
+		: pagedArchive.pending.find(({ hostId }) => issues.has(hostId))?.hostId;
+	const archiveIssue = archiveHost === undefined ? undefined : issues.get(archiveHost);
+	const { retry: reachArchive, retrying: reachingArchive } = useRefreshActions(async () => {
+		if (archiveHost !== undefined) await refreshHost(archiveHost);
+	}, { scope: archiveHost ?? "" });
+	const retryArchive = pagedArchive.retry;
+	const heldPages = pagedArchive.pending.flatMap(({ hostId, error }) => (error && issues.has(hostId) ? [hostId] : [])).join("\n");
+	const heldHosts = useRef(new Set<string>());
+	useEffect(() => {
+		// Back: the page that failed meanwhile loads by itself, once.
+		for (const hostId of heldHosts.current) {
+			if (issues.has(hostId)) continue;
+			heldHosts.current.delete(hostId);
+			retryArchive(hostId);
+		}
+		for (const hostId of heldPages.split("\n")) if (hostId) heldHosts.current.add(hostId);
+	}, [heldPages, issues, retryArchive]);
 	// A restored session is live by the next poll, before the archive refreshes.
 	const liveKeys = useMemo(() => new Set(freshLive.map(hostedSessionKey)), [freshLive]);
 	const archived = useMemo(
@@ -575,6 +599,14 @@ function WorkerBoard({
 		}
 	}, [restore, resumeAgent]);
 
+	const archive = useCallback(async (session: DashboardSession) => {
+		try {
+			await kill(session.id, sessionHostId(session));
+		} catch (cause) {
+			haptics.error();
+			Alert.alert("Couldn't archive this session", userFacingError(cause, "Please try again."));
+		}
+	}, [kill]);
 	const confirmDeleteSession = useCallback((session: DashboardSession) => {
 		haptics.warning();
 		// A cloud session's attached files go with it, which its copy says.
@@ -584,10 +616,10 @@ function WorkerBoard({
 			copy.message,
 			[
 				{ text: copy.cancel, style: "cancel" },
-				{ text: copy.confirm, style: "destructive", onPress: () => void kill(session.id, sessionHostId(session)).catch(() => {}) },
+				{ text: copy.confirm, style: "destructive", onPress: () => void archive(session) },
 			],
 		);
-	}, [kill]);
+	}, [archive]);
 
 	// An archived row opens its conversation read-only, with Restore (ArchivedChatScreen).
 	const openArchived = useCallback((session: DashboardSession) => {
@@ -610,11 +642,13 @@ function WorkerBoard({
 		recover: runWorkerRecovery,
 	}), [renameWorker, updateWorkerPin, updateWorkerRead, confirmDeleteSession, runWorkerRecovery]);
 	const ownerOf = useWorkerOwners(currentHostId);
+	const firstHeading = listData.find((item) => item.kind === "header")?.key;
 	const renderItem = useCallback(({ item }: { item: BoardRow }) => {
 		if (item.kind === "archive") return <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} />;
-		if (item.kind === "archive-status") return <ArchiveStatusRow loading={pagedArchive.loading} error={pagedArchive.error}
+		if (item.kind === "archive-status") return <ArchiveStatusRow issue={archiveIssue} reaching={reachingArchive} onReach={reachArchive} loading={pagedArchive.loading} error={pagedArchive.error}
 			hasMore={pagedArchive.hasMore} onRetry={pagedArchive.retry} onLoadMore={pagedArchive.loadMore} />;
 		if (item.kind === "header") return <ListSectionHeader label={item.label} open={item.open} bare icon={SECTION_ICONS[item.key.replace("header:", "")]}
+			trailing={item.key === firstHeading ? listAge : undefined}
 			onToggle={item.collapsible ? () => toggleSection(item.key.replace("header:", "")) : undefined} />;
 		if (item.kind === "archived") return <ArchivedWorkerRow session={item.session} nowBucket={nowBucket}
 			projectName={showProject ? projectNameFor(item.session) : item.session.harness || "Agent"}
@@ -626,9 +660,9 @@ function WorkerBoard({
 			ownerLook={owner?.look}
 			isRenaming={renamingWorkerId === item.key}
 			onSwipeOpen={openExclusiveSwipe} onSwipeClose={closeExclusiveSwipe} actions={actions} showMachine={showMachine}
-			freshness={freshness.get(sessionHostId(item.session) ?? currentHostId ?? "")} />;
-	}, [archiveHeaderCount, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
-		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, openArchived, freshness, ownerOf]);
+			issue={issues.get(sessionHostId(item.session) ?? currentHostId ?? "")} />;
+	}, [archiveHeaderCount, archiveIssue, reachArchive, reachingArchive, archiveShown, pagedArchive.loading, pagedArchive.error, pagedArchive.hasMore, pagedArchive.retry, pagedArchive.loadMore, toggleArchive, toggleSection, currentHostId, nowBucket, showProject, showMachine, projectNameFor,
+		renamingWorkerId, openExclusiveSwipe, closeExclusiveSwipe, actions, openArchived, issues, ownerOf, listAge, firstHeading]);
 
 	// An empty board's message is centred in what the bars leave of the page.
 	// Grown to the list's frame, as `flexGrow` grows it, an iOS list inset for
@@ -706,6 +740,7 @@ function WorkerBoard({
 			{Platform.OS === "android" && ListHeaderComponent
 				? <BoardRowScope rowKey={BOARD_HEADER} paused={scrolling}>{ListHeaderComponent}</BoardRowScope>
 				: ListHeaderComponent}
+			{listAge && !firstHeading && !showsEmpty ? <View style={styles.looseAge}>{listAge}</View> : null}
 			{archiveOnly ? ListEmptyComponent : null}
 			{archiveOnly ? <ArchiveHeader count={archiveHeaderCount} open={archiveShown} onToggle={toggleArchive} /> : null}
 		</View>
@@ -784,8 +819,8 @@ const SECTION_ICONS: Record<string, AppSymbolProps["name"]> = {
 type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
 	"session" | "hostId" | "projectName" | "ownerLook" | "updated" | "isRenaming" | "activeSwipeId" | "onSwipeOpen" | "onSwipeClose"> & {
 	showMachine: boolean;
-	/** The row's machine's freshness: dims the row once it can't be reached. */
-	freshness?: MachineFreshness;
+	/** What stops the row's machine. */
+	issue?: MachineIssue;
 	actions: {
 		renameStart(id: string | undefined): void;
 		rename(id: string, title: string, hostId?: string): Promise<void>;
@@ -797,10 +832,9 @@ type BoundWorkerRowProps = Pick<ComponentProps<typeof WorkerListRow>,
 };
 
 // Bind once per changed session, not once per whole-board context publication.
-const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, freshness, ...props }: BoundWorkerRowProps) {
+const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, ...props }: BoundWorkerRowProps) {
 	const session = props.session;
 	const rowKey = hostedSessionKey(session);
-	// Freshness shows once, on the machine's filter chip; rows only dim when it can't be reached.
 	const machine = useMemo(() => (showMachine ? sessionMachineIdentity(session) : undefined), [session, showMachine]);
 	const handlers = useMemo(() => ({
 		onRenameStart: () => actions.renameStart(rowKey),
@@ -812,12 +846,16 @@ const BoundWorkerRow = memo(function BoundWorkerRow({ actions, showMachine, fres
 		onResume: () => { void actions.recover(session, "resume"); },
 		onRestore: () => { void actions.recover(session, "restore"); },
 	}), [actions, session, rowKey]);
-	return <WorkerListRow {...props} rowKey={rowKey} machine={machine} unreachable={freshness === "unreachable"} {...handlers} />;
+	return <WorkerListRow {...props} rowKey={rowKey} machine={machine} {...handlers} />;
 });
 
-// Below a paged archive: the next page loading, a failure to retry, or a way to
-// ask for more when the end of the list was reached before a page arrived.
-const ArchiveStatusRow = memo(function ArchiveStatusRow({ loading, error, hasMore, onRetry, onLoadMore }: {
+// Below a paged archive: the machine it waits on, the next page loading, a failure
+// to retry, or a way to ask for more when the end of the list was reached before a page arrived.
+const ArchiveStatusRow = memo(function ArchiveStatusRow({ issue, reaching, onReach, loading, error, hasMore, onRetry, onLoadMore }: {
+	issue?: MachineIssue;
+	/** Whether the issue's machine is being reached for again. */
+	reaching: boolean;
+	onReach(): Promise<unknown>;
 	loading: boolean;
 	error: string | null;
 	hasMore: boolean;
@@ -828,11 +866,25 @@ const ArchiveStatusRow = memo(function ArchiveStatusRow({ loading, error, hasMor
 	const styles = useThemedStyles(makeStyles);
 	const buttonFeedback = usePressFeedback("button");
 	const rowFeedback = usePressFeedback("row");
+	if (issue) {
+		return (
+			<View style={styles.archiveStatus}>
+				<Text style={styles.archiveStatusText} numberOfLines={1}>{machineIssueTitle(reaching && issue.kind === "unreachable" ? { ...issue, kind: "reconnecting" } : issue)}</Text>
+				{issue.kind === "unreachable" && !reaching ? (
+					<Pressable accessibilityRole="button" accessibilityLabel={`Retry ${issue.machine}`} onPress={() => void onReach().catch(() => {})}
+						android_ripple={buttonFeedback.android_ripple}
+						style={({ pressed }) => [styles.archiveRetry, pressed && buttonFeedback.pressed]}>
+						<Text style={styles.archiveStatusAction}>Retry</Text>
+					</Pressable>
+				) : null}
+			</View>
+		);
+	}
 	if (error) {
 		return (
 			<View style={styles.archiveStatus}>
 				<Text accessibilityRole="alert" style={[styles.archiveStatusText, { color: t.red }]} numberOfLines={2}>{error}</Text>
-				<Pressable accessibilityRole="button" accessibilityLabel="Retry loading archived sessions" onPress={onRetry}
+				<Pressable accessibilityRole="button" accessibilityLabel="Retry loading archived sessions" onPress={() => onRetry()}
 					android_ripple={buttonFeedback.android_ripple}
 					style={({ pressed }) => [styles.archiveRetry, pressed && buttonFeedback.pressed]}>
 					<Text style={styles.archiveStatusAction}>Retry</Text>
@@ -892,6 +944,7 @@ const makeStyles = (t: Theme) =>
 		},
 		archiveLabel: { fontFamily: "DMSans_500Medium", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "500", flex: 1 },
 		archiveCount: { color: t.textFaint, fontSize: type.footnote.fontSize, fontWeight: "600", fontFamily: t.fontMono },
+		looseAge: { paddingHorizontal: space.lg },
 		archiveStatus: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm, minHeight: 56, paddingHorizontal: space.lg },
 		archiveStatusText: { flexShrink: 1, fontFamily: "DMSans_400Regular", color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		archiveRetry: { minHeight: touchTarget, justifyContent: "center", paddingHorizontal: space.sm, borderRadius: radius.sm, borderCurve: "continuous", overflow: "hidden" },

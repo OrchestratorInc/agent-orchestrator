@@ -63,6 +63,8 @@ import {
 	type PhoneNetwork,
 	type PollOutcome,
 } from "./linkHealth";
+import { HELD_WAIT_MS } from "./heldBackend";
+import { machineFreshness } from "./machineFreshness";
 import { IncompatibleHostVersionError } from "./race";
 import { lastAnsweredRequestAt, onRequestAnswered } from "./answeredRequests";
 import { primeInstallId } from "./installId";
@@ -212,7 +214,7 @@ type AppState = {
 	 *
 	 * Deliberately a getter rather than a value: a timestamp that changed on every
 	 * successful tick would re-render every consumer of this store once per poll.
-	 * Read it through useMachineFreshness or FreshnessLine, which own the clock.
+	 * Read it through useMachineFreshness or ListAge, which own the clock.
 	 */
 	getLastSyncAt: () => number;
 	/**
@@ -239,6 +241,8 @@ type AppState = {
 	 * when that attempt settles without a route. See machineConnection.
 	 */
 	waitForConnection: (hostId?: string) => Promise<ServerConfig>;
+	/** The machine an action runs on: one that dropped a moment ago is waited for, one that is down fails at once. */
+	actionConfig: (hostId?: string) => Promise<ServerConfig>;
 	switchHost: (id: string) => Promise<void>;
 	refresh: () => Promise<void>;
 	refreshHost: (hostId: string) => Promise<void>;
@@ -395,6 +399,7 @@ export function HostScope({ hostId, children }: { hostId: string; children: Reac
 			getLastSyncAt: () => host?.lastSyncAt ?? 0,
 			refresh: () => app.refreshHost(hostId),
 			waitForConnection: () => app.waitForConnection(hostId),
+			actionConfig: (id) => app.actionConfig(id ?? hostId),
 			spawn: (opts) => app.spawn({ ...opts, hostId }),
 			launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, hostId),
 			merge: (pr) => app.merge(pr, hostId),
@@ -443,6 +448,7 @@ function cloudScope(app: AppState): AppState {
 		getLastSyncAt: () => Date.now(),
 		refresh: () => app.refreshHost(CLOUD_HOST_ID),
 		waitForConnection: () => Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY)),
+		actionConfig: (id) => id ? app.actionConfig(id) : Promise.reject(new AoError("MACHINE_RECONNECTING", RECONNECTING_ACTION_COPY)),
 		spawn: (opts) => app.spawn({ ...opts, hostId: CLOUD_HOST_ID }),
 		launchConductor: (projectId, clean, mode) => app.launchConductor(projectId, clean, mode, CLOUD_HOST_ID),
 		merge: (pr) => app.merge(pr, CLOUD_HOST_ID),
@@ -1406,7 +1412,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			// machine's must not keep this one's from showing.
 			setKnownProjects((current) => current.machine === machine && current.known ? current : { machine, projects: saved.projects ?? [], known: saved.projects !== null });
 			setSessionMachine((current) => current || machine);
-			// The freshness line says how old it is: this machine's sync time, read
+			// The list's heading says how old it is: this machine's sync time, read
 			// through getPrimaryLastSyncAt, which answers only for its owner.
 			if (!lastSyncAtRef.current) {
 				lastSyncAtRef.current = saved.savedAt;
@@ -1679,6 +1685,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		}
 		else await otherHosts.refreshHost(hostId);
 	}, [selectedHostId, fetchAll, reloadConfig, otherHosts.refreshHost]);
+	// Actions tapped while a machine reconnects, waiting for it to answer.
+	const [answerWaiters] = useState(() => createConnectionWaiters(HELD_WAIT_MS));
+	const hostStatesRef = useRef(hostStates);
+	hostStatesRef.current = hostStates;
+	// An action kept from before another machine was selected must not run on that one.
+	const ownConfig = useCallback((hostId: string): ServerConfig | null => {
+		const c = configForHost(hostId);
+		return c && hostRouteMatches(hostId, c.hostId) ? c : null;
+	}, [configForHost]);
+	useEffect(() => {
+		for (const host of hostStates) {
+			const answered = host.connection === "open" && answerWaiters.has(host.hostId) ? ownConfig(host.hostId) : null;
+			if (answered) answerWaiters.resolve(host.hostId, answered);
+		}
+	}, [answerWaiters, hostStates, ownConfig]);
+	// Waits HELD_WAIT_MS at most.
+	const actionConfig = useCallback(async (hostId?: string): Promise<ServerConfig> => {
+		const id = hostId ?? selectedHostId;
+		const host = hostStatesRef.current.find((item) => item.hostId === id);
+		const known = host && ownConfig(host.hostId);
+		if (!host || (host.connection === "open" && known)) return requireConfig(hostId);
+		const network = trustedNetwork();
+		if (isPhoneOffline(network) || machineFreshness(host, network, Date.now()) === "unreachable") {
+			if (known) return known;
+			throw new MachineUnreachableError(host.name);
+		}
+		const answer = answerWaiters.wait(host.hostId, () => new MachineUnreachableError(host.name));
+		if (!host.reach.attempting) void refreshHost(host.hostId).catch(() => {});
+		return answer;
+	}, [answerWaiters, ownConfig, refreshHost, requireConfig, selectedHostId, trustedNetwork]);
 	const hasCloud = Boolean(cloud);
 	const refreshAll = useCallback(async () => {
 		await Promise.all([
@@ -1734,12 +1770,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		async (projectId: string, clean = false, mode?: SessionMode, hostId?: string) =>
 			trackFeature("conductor", async () => {
 				if (isCloudHost(hostId)) return launchCloudOrchestrator(cloudActionsRef.current, projectId, mode);
-				const c = requireConfig(hostId);
+				const c = await actionConfig(hostId);
 				const link = await apiLaunchOrchestrator(c, projectId, clean, mode);
 				await refreshHost(c.hostId ?? "");
 				return link;
 			}),
-		[requireConfig, refreshHost],
+		[actionConfig, refreshHost],
 	);
 
 	const merge = useCallback(
@@ -1757,53 +1793,53 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		async (id: string, hostId?: string) =>
 			trackFeature("kill", async () => {
 				if (isCloudHost(hostId)) return archiveCloudSession(cloudActionsRef.current, id);
-				const c = requireConfig(hostId);
+				const c = await actionConfig(hostId);
 				await killSession(c, id);
 				await refreshHost(c.hostId ?? "");
 			}),
-		[requireConfig, refreshHost],
+		[actionConfig, refreshHost],
 	);
 
 	const renameWorker = useCallback(
 		async (id: string, displayName: string, hostId?: string) => {
 			if (isCloudHost(hostId)) return renameCloudSession(cloudActionsRef.current, id, displayName);
-			const c = requireConfig(hostId);
+			const c = await actionConfig(hostId);
 			await apiRenameSession(c, id, displayName);
 			await refreshHost(c.hostId ?? "");
 		},
-		[requireConfig, refreshHost],
+		[actionConfig, refreshHost],
 	);
 
 	const setWorkerPinned = useCallback(
 		async (id: string, pinned: boolean, hostId?: string) => {
 			if (isCloudHost(hostId)) return setCloudSessionPinned(cloudActionsRef.current, id, pinned);
-			const c = requireConfig(hostId);
+			const c = await actionConfig(hostId);
 			await (pinned ? apiPinSession(c, id) : apiUnpinSession(c, id));
 			await refreshHost(c.hostId ?? "");
 		},
-		[requireConfig, refreshHost],
+		[actionConfig, refreshHost],
 	);
 
 	const setWorkerRead = useCallback(
 		async (id: string, read: boolean, replyAt?: string | null, hostId?: string) => {
 			if (isCloudHost(hostId)) return;
 			if (read && !replyAt) return;
-			const c = requireConfig(hostId);
+			const c = await actionConfig(hostId);
 			await (read && replyAt ? apiMarkSessionRead(c, id, replyAt) : apiMarkSessionUnread(c, id));
 			await refreshHost(c.hostId ?? "");
 		},
-		[requireConfig, refreshHost],
+		[actionConfig, refreshHost],
 	);
 
 	const restore = useCallback(
 		async (id: string, hostId?: string) =>
 			trackFeature("restore", async () => {
 				if (isCloudHost(hostId)) return restoreCloudSession(cloudActionsRef.current, id);
-				const c = requireConfig(hostId);
+				const c = await actionConfig(hostId);
 				await restoreSession(c, id);
 				await refreshHost(c.hostId ?? "");
 			}),
-		[requireConfig, refreshHost],
+		[actionConfig, refreshHost],
 	);
 
 	// Distinct from restore, and the chat screen already relies on the
@@ -1813,11 +1849,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 		async (id: string, hostId?: string) =>
 			trackFeature("restore", async () => {
 				if (isCloudHost(hostId)) return resumeCloudAgent(cloudActionsRef.current, id);
-				const c = requireConfig(hostId);
+				const c = await actionConfig(hostId);
 				await resumeSessionAgent(c, id);
 				await refreshHost(c.hostId ?? "");
 			}),
-		[requireConfig, refreshHost],
+		[actionConfig, refreshHost],
 	);
 
 	const send = useCallback(async (id: string, message: string, hostId?: string) => {
@@ -1875,6 +1911,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			getLastSyncAt,
 			getPrimaryLastSyncAt,
 			waitForConnection,
+			actionConfig,
 			reloadConfig,
 			switchHost,
 			refresh,
@@ -1927,6 +1964,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 			phoneNetwork,
 			getLastSyncAt,
 			waitForConnection,
+			actionConfig,
 			reloadConfig,
 			switchHost,
 			refresh,

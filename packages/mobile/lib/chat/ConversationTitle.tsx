@@ -45,6 +45,7 @@ export function ConversationTitle({
 	subtitle,
 	harness,
 	state,
+	away = false,
 	face,
 	working = false,
 	owner,
@@ -53,6 +54,8 @@ export function ConversationTitle({
 	subtitle: string;
 	harness?: string | null;
 	state?: string;
+	/** Its machine isn't answering: the state is only the last one heard, so its dot is quiet. */
+	away?: boolean;
 	/** A V2 orchestrator's look token: its face leads instead of the agent's logo. */
 	face?: string;
 	/** That orchestrator is at work, not waiting on the reader, and its chat is on screen: the face moves. */
@@ -66,11 +69,11 @@ export function ConversationTitle({
 	// the bar's buttons ran the title under the actions menu.
 	const { width: windowWidth } = useWindowDimensions();
 	const maxWidth = Math.min(MAX_TITLE_WIDTH, windowWidth - BAR_CHROME);
-	const stateColor = state === "busy" ? t.orange : state === "ready" ? t.green : state === "stopped" ? t.red : t.amber;
+	const stateColor = away ? t.textFaint : state === "busy" ? t.orange : state === "ready" ? t.green : state === "stopped" ? t.red : t.amber;
 	const stateLabel = state ? conversationStateLabel(state) : undefined;
 
 	const shownSubtitle = owner ? `by ${owner.name}` : subtitle;
-	const label = conversationTitleAccessibilityLabel(title, shownSubtitle, harness, state);
+	const label = conversationTitleAccessibilityLabel(title, shownSubtitle, harness, away ? undefined : state);
 	// The lead mark and the two lines, as the bar's direct children either way.
 	const body = [
 		face ? <WorkingOrchestratorFace key="mark" look={face} size={FACE} working={working} /> : <AgentLogo key="mark" harness={harness} size={22} />,

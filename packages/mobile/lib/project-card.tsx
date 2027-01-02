@@ -1,9 +1,10 @@
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { OrchestratorIcon } from "./orchestrator-icon";
 import {
 	orchestratorButtonCopy,
+	orchestratorIssueLine,
 	orchestratorStatus,
 	projectBlockerLine,
 	projectCardSummary,
@@ -17,10 +18,12 @@ import { rowDividerWidth } from "./divider";
 import { usePressFeedback } from "./pressFeedback";
 import { Spinner } from "./Spinner";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { fontScaleCap, iconSize, radius, space, touchTarget, type } from "./tokens";
+import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "./tokens";
 import { Dot } from "./ui";
 import { MachineIdentity } from "./MachineIdentity";
-import { freshnessAccessibilityLabel, type MachineFreshness } from "./machineFreshness";
+import { freshnessAccessibilityLabel, type MachineFreshness, type MachineIssue } from "./machineFreshness";
+import { haptics } from "./haptics";
+import { ShimmerText } from "./chat/ShimmerText";
 import { machineAppearance } from "./machineAppearance";
 import { AppSymbol } from "./AppSymbol";
 
@@ -49,8 +52,10 @@ export const ProjectCard = memo(function ProjectCard({
 	busy,
 	showMachine = true,
 	freshness,
+	issue,
 	onOpenProject,
 	onOrchestrator,
+	onRetry,
 	shared,
 }: {
 	row: HostedProjectRow;
@@ -67,8 +72,12 @@ export const ProjectCard = memo(function ProjectCard({
 	showMachine?: boolean;
 	/** The project's machine's freshness, for the dot beside its name. */
 	freshness?: MachineFreshness;
+	/** What stops the project's machine. */
+	issue?: MachineIssue;
 	onOpenProject: (row: OrchestratorProjectRow) => void;
 	onOrchestrator: (row: OrchestratorProjectRow) => void;
+	/** Reaches for the project's machine again. */
+	onRetry?: (row: OrchestratorProjectRow) => Promise<unknown>;
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const t = useTheme();
@@ -76,6 +85,11 @@ export const ProjectCard = memo(function ProjectCard({
 	const summary = projectCardSummary(row);
 	const blocker = projectBlockerLine(row);
 	const blockerColor = blocker ? statusVisual(t, blocker.status).color : undefined;
+	const control = useOrchestratorControl(row, busy, issue, onOrchestrator, onRetry);
+	const buttonShown = !shared || row.action === "open";
+	const issueLine = control.issue && orchestratorIssueLine(row, control.issue, status.label);
+	// The line about starting one names the machine itself, except while the phone is offline.
+	const namesMachine = Boolean(issueLine) && row.action !== "open" && control.issue?.kind !== "offline";
 	return (
 		<TrailingActionRow
 			style={styles.row}
@@ -84,14 +98,14 @@ export const ProjectCard = memo(function ProjectCard({
 				row.project.name,
 				...(shared?.lines ?? []),
 				showMachine && !shared ? [`${row.project.hostName} machine`, freshnessAccessibilityLabel(freshness)].filter(Boolean).join(", ") : null,
-				`orchestrator ${status.label}`,
+				issueLine || `orchestrator ${status.label}`,
 				summary.workers,
 				blocker ? `${blocker.reason}: ${blocker.worker}` : null,
 			].filter(Boolean).join(", ")}
 			accessibilityHint="Opens the project"
 			onPress={() => onOpenProject(row)}
-			trailingAction={shared && row.action !== "open" ? undefined : { label: orchestratorButtonCopy(row, busy).label, onPress: () => onOrchestrator(row) }}
-			trailing={shared && row.action !== "open" ? undefined : <OrchestratorPill row={row} busy={busy} onPress={onOrchestrator} />}
+			trailingAction={buttonShown && !control.disabled ? { label: control.label, onPress: control.press } : undefined}
+			trailing={buttonShown ? <OrchestratorPill name={row.project.name} control={control} /> : undefined}
 			footer={blocker ? (
 				// Under the pill rather than beside it, so the worker's name has the
 				// row's width. The reason comes first, in the colour the worker's own
@@ -119,19 +133,13 @@ export const ProjectCard = memo(function ProjectCard({
 			</View>
 
 			{/* The orchestrator's state, the fleet's size, and where it runs. */}
-			<View style={styles.summaryRow}>
-				<Dot color={status.color} size={6} breathing={status.breathing} />
-				<Text style={[styles.summaryStrong, styles.statusLabel, { color: status.color }]} numberOfLines={1}>
-					{status.label}
-				</Text>
-				<Text style={styles.summary} numberOfLines={1}>
-					{` · ${summary.workers}`}
-				</Text>
+			<View style={[styles.summaryRow, showMachine && styles.summaryRowWithMachine]}>
+				<OrchestratorStateLine status={status} detail={summary.workers} issue={control.issue} issueLine={issueLine} />
 				{shared ? (
 					<Text testID="shared-project-by" style={[styles.summary, styles.sharedBy]} numberOfLines={1}>
 						{shared.lines[0]}
 					</Text>
-				) : showMachine ? (
+				) : showMachine && !namesMachine ? (
 					<MachineIdentity
 						name={row.project.hostName}
 						appearance={machineAppearance({ id: row.project.hostId, name: row.project.hostName, appearance: row.project.hostAppearance })}
@@ -211,42 +219,108 @@ function TrailingActionRow({
 
 const PLAY_PATH = "M7.5 5.9v12.2a1.6 1.6 0 0 0 2.45 1.36l9.6-6.1a1.6 1.6 0 0 0 0-2.72l-9.6-6.1A1.6 1.6 0 0 0 7.5 5.9Z";
 
+type OrchestratorControl = {
+	label: string;
+	face: "play" | "open" | "retry";
+	busy: boolean;
+	disabled: boolean;
+	press(): void;
+	/** What stops the machine now: reconnecting while its Retry runs. */
+	issue?: MachineIssue;
+};
+
+/**
+ * What the orchestrator's button does. Starting one takes its machine, so while
+ * that can't be reached the button reaches for it instead, and it is off while
+ * the phone is offline. Opening a running one always works.
+ */
+function useOrchestratorControl(
+	row: OrchestratorProjectRow,
+	busy: boolean,
+	issue: MachineIssue | undefined,
+	onPress: (row: OrchestratorProjectRow) => void,
+	onRetry: ((row: OrchestratorProjectRow) => Promise<unknown>) | undefined,
+): OrchestratorControl {
+	const [retrying, setRetrying] = useState(false);
+	const copy = orchestratorButtonCopy(row, busy);
+	const control = { label: copy.label, face: copy.running ? "open" : "play", busy, disabled: busy, press: () => onPress(row), issue } as const;
+	if (row.action === "open" || busy) return control;
+	if (issue?.kind === "offline") return { ...control, disabled: true };
+	if (issue?.kind !== "unreachable" || !onRetry) return control;
+	const retry = async () => {
+		haptics.tap();
+		setRetrying(true);
+		try {
+			await onRetry(row);
+		} catch {
+			// The line goes back to saying the machine can't be reached.
+		} finally {
+			setRetrying(false);
+		}
+	};
+	return {
+		label: `Retry ${issue.machine}`,
+		face: "retry",
+		busy: retrying,
+		disabled: retrying,
+		press: () => void retry(),
+		issue: retrying ? { ...issue, kind: "reconnecting" } : issue,
+	};
+}
+
+/** The orchestrator's state and a detail, or what stops its machine in their place. */
+function OrchestratorStateLine({ status, detail, issue, issueLine }: {
+	status: { label: string; color: string; breathing: boolean };
+	detail: string;
+	issue?: MachineIssue;
+	issueLine?: string | null;
+}) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeStyles);
+	if (issueLine && issue?.kind === "reconnecting") return <ShimmerText text={issueLine} style={styles.summary} color={t.textTertiary} highlight={t.textPrimary} active />;
+	if (issueLine) return <Text style={styles.summary} numberOfLines={1}>{issueLine}</Text>;
+	// Nothing confirms the state while the machine reconnects, so its mark rests.
+	const color = issue ? t.textTertiary : status.color;
+	return (
+		<>
+			<Dot color={color} size={6} breathing={status.breathing && !issue} />
+			<Text style={[styles.summaryStrong, styles.statusLabel, { color }]} numberOfLines={1}>
+				{status.label}
+			</Text>
+			<Text style={styles.summary} numberOfLines={1}>
+				{` · ${detail}`}
+			</Text>
+		</>
+	);
+}
+
 /**
  * The orchestrator's round button at a row's end: a play button to start or
  * resume it, and the orchestrator's own mark once it runs and opens. Not a
  * chevron: at a row's end a chevron reads as "open this row", and the row
  * opens the project.
  */
-function OrchestratorPill({
-	row,
-	busy,
-	onPress,
-}: {
-	row: OrchestratorProjectRow;
-	busy: boolean;
-	onPress: (row: OrchestratorProjectRow) => void;
-}) {
+function OrchestratorPill({ name, control }: { name: string; control: OrchestratorControl }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const copy = orchestratorButtonCopy(row, busy);
-	const live = copy.running;
-	// One quiet fill for both faces: a solid accent disc outweighed the name.
+	const { label, face, busy, disabled, press } = control;
+	// One quiet fill for every face: a solid accent disc outweighed the name.
 	const ink = t.textPrimary;
 	const feedback = usePressFeedback("button", { tone: "neutral" });
 	return (
 		<Pressable
 			accessibilityRole="button"
-			accessibilityLabel={`${copy.label}, ${row.project.name}`}
-			accessibilityState={{ busy, disabled: busy }}
-			disabled={busy}
+			accessibilityLabel={`${label}, ${name}`}
+			accessibilityState={{ busy, disabled }}
+			disabled={disabled}
 			hitSlop={PILL_HIT_SLOP}
 			android_ripple={feedback.android_ripple}
-			onPress={() => onPress(row)}
-			style={({ pressed }) => [styles.pill, pressed && feedback.pressed]}
+			onPress={press}
+			style={({ pressed }) => [styles.pill, disabled && !busy && styles.pillOff, pressed && feedback.pressed]}
 		>
-			{busy
-				? <Spinner size={iconSize.sm} color={ink} />
-				: <OrchestratorGlyph live={live} color={ink} />}
+			{busy ? <Spinner size={iconSize.sm} color={ink} />
+				: face === "retry" ? <AppSymbol name="refresh" size={iconSize.md} color={ink} />
+				: <OrchestratorGlyph live={face === "open"} color={ink} />}
 		</Pressable>
 	);
 }
@@ -293,13 +367,19 @@ export function ProjectPageHeader({
 	row,
 	stats,
 	busy,
+	issue,
 	onPress,
+	onRetry,
 	shared,
 }: {
 	row: OrchestratorProjectRow;
 	stats: ProjectPageStats;
 	busy: boolean;
+	/** What stops the project's machine. */
+	issue?: MachineIssue;
 	onPress: (row: OrchestratorProjectRow) => void;
+	/** Reaches for the project's machine again. */
+	onRetry?: (row: OrchestratorProjectRow) => Promise<unknown>;
 	/**
 	 * A project shared with this person: who shared it, said over the stats as
 	 * the desktop's people mark says it. A guest opens a running orchestrator
@@ -318,6 +398,8 @@ export function ProjectPageHeader({
 	// A strip of zeros says nothing: past the worker count, only what is there.
 	].filter((tile, index) => index === 0 || tile.value > 0);
 	const orchestratorShown = !shared || row.action === "open";
+	const control = useOrchestratorControl(row, busy, issue, onPress, onRetry);
+	const issueLine = control.issue && orchestratorIssueLine(row, control.issue, status.label);
 	return (
 		<View>
 			{shared ? (
@@ -343,10 +425,10 @@ export function ProjectPageHeader({
 			{orchestratorShown ? <TrailingActionRow
 				style={styles.orchestratorCard}
 				bodyStyle={styles.orchestratorBody}
-				accessibilityLabel={`${orchestratorButtonCopy(row, busy).label}, ${status.label}, ${row.detail}`}
-				disabled={busy}
-				onPress={() => onPress(row)}
-				trailing={<OrchestratorPill row={row} busy={busy} onPress={onPress} />}
+				accessibilityLabel={`${control.label}, ${issueLine || status.label}, ${row.detail}`}
+				disabled={control.disabled}
+				onPress={control.press}
+				trailing={<OrchestratorPill name={row.project.name} control={control} />}
 			>
 				{/* The worker row's three lines — eyebrow, title, detail — so the
 				    orchestrator reads as one of the rows below. */}
@@ -360,13 +442,7 @@ export function ProjectPageHeader({
 					Orchestrator
 				</Text>
 				<View style={styles.summaryRow}>
-					<Dot color={status.color} size={6} breathing={status.breathing} />
-					<Text style={[styles.summaryStrong, styles.statusLabel, { color: status.color }]} numberOfLines={1}>
-						{status.label}
-					</Text>
-					<Text style={styles.summary} numberOfLines={1}>
-						{` · ${row.detail}`}
-					</Text>
+					<OrchestratorStateLine status={status} detail={row.detail} issue={control.issue} issueLine={issueLine} />
 				</View>
 			</TrailingActionRow> : null}
 		</View>
@@ -402,6 +478,8 @@ const makeStyles = (t: Theme) =>
 		projectMachineIdentity: { maxWidth: 132, flexShrink: 1 },
 
 		summaryRow: { flexDirection: "row", alignItems: "center", minWidth: 0 },
+		// The machine's glyph sets the line's height, and the line keeps it when its words take the glyph's place.
+		summaryRowWithMachine: { minHeight: 22 },
 		summaryStrong: { fontFamily: "DMSans_600SemiBold", flexShrink: 0, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		statusLabel: { marginLeft: space.xs },
 		summary: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
@@ -414,6 +492,8 @@ const makeStyles = (t: Theme) =>
 		// A soft filled circle on the page, as the old labelled pill was filled;
 		// `overflow` keeps the Android ripple inside it.
 		pill: { width: PILL_SIZE, height: PILL_SIZE, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, overflow: "hidden", backgroundColor: t.bgElevated },
+
+		pillOff: { opacity: stateOpacity.disabled },
 
 		stats: { flexDirection: "row", marginHorizontal: space.lg, marginTop: space.xxs, borderTopWidth: rowDividerWidth, borderBottomWidth: rowDividerWidth, borderColor: t.borderSubtle },
 		stat: { flex: 1, alignItems: "center", paddingVertical: space.sm, gap: space.none },

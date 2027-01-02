@@ -41,6 +41,9 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 	const [written, setWritten] = useState(saved?.written);
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState<string>();
+	const { blocked = false } = useOrchestratorChat();
+	const locked = sending || blocked;
+	useEffect(() => setError(undefined), [blocked]);
 	useEffect(() => keepQuestionDraft(activity.id, { answers, step, written }), [activity.id, answers, step, written]);
 	if (!question) return null;
 
@@ -58,7 +61,7 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 			haptics.error();
 		}
 	};
-	const problem = error ? <Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={styles.error}>{error}</Text> : null;
+	const problem = error && !blocked ? <Text accessibilityRole="alert" maxFontSizeMultiplier={fontScaleCap.body} style={styles.error}>{error}</Text> : null;
 
 	const show = (next: number, from: InputAnswers) => {
 		const other = questions[next]?.other;
@@ -88,7 +91,7 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 		setAnswers({ ...answers, [question.name]: toggleInputValue(Array.isArray(chosen) ? chosen : [], value) });
 	};
 	const sendWritten = () => {
-		if (!sending && written?.trim()) answer(withWritten(answers, question, written));
+		if (!locked && written?.trim()) answer(withWritten(answers, question, written));
 	};
 
 	return (
@@ -100,16 +103,16 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 				</View>
 				<View accessibilityRole={question.multi ? undefined : "radiogroup"} style={styles.options}>
 					{question.options.map((option) => (
-						<OptionRow key={option.value} label={option.label} detail={option.description} multi={question.multi} picked={picked(option.value)} disabled={sending} sending={sending && !question.multi && picked(option.value)} onPress={() => pick(option.value)} />
+						<OptionRow key={option.value} label={option.label} detail={option.description} multi={question.multi} picked={picked(option.value)} disabled={locked} sending={sending && !question.multi && picked(option.value)} onPress={() => pick(option.value)} />
 					))}
-					{question.other ? <OtherAnswer key={question.name} label={question.other.label} text={written} maxLength={question.other.maxLength} disabled={sending} sending={sending && !question.multi && Boolean(written?.trim())} onChange={setWritten} onSend={sendWritten} /> : null}
+					{question.other ? <OtherAnswer key={question.name} label={question.other.label} text={written} maxLength={question.other.maxLength} disabled={locked} sending={sending && !question.multi && Boolean(written?.trim())} onChange={setWritten} onSend={sendWritten} /> : null}
 				</View>
 				{problem}
 				<CardFooter total={questions.length} at={step}>
-					{step > 0 ? <CardAction label="Back" disabled={sending} onPress={back} /> : null}
+					{step > 0 ? <CardAction label="Back" disabled={locked} onPress={back} /> : null}
 					{/* A required question can't be left blank, so its Skip dismisses the whole request. */}
-					<CardAction label="Skip" disabled={sending} onPress={() => question.required ? void send("cancel") : answer(withAnswer(answers, question))} />
-					{question.multi ? <CardAction label="Continue" primary disabled={sending || (isBlank(chosen) && !written?.trim())} sending={sending} onPress={() => answer(withWritten(answers, question, written))} /> : null}
+					<CardAction label="Skip" disabled={locked} onPress={() => question.required ? void send("cancel") : answer(withAnswer(answers, question))} />
+					{question.multi ? <CardAction label="Continue" primary disabled={locked || (isBlank(chosen) && !written?.trim())} sending={sending} onPress={() => answer(withWritten(answers, question, written))} /> : null}
 				</CardFooter>
 			</View>
 		</ReplyBubble>

@@ -1,10 +1,11 @@
 import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/community/menu";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { PRBlockReason } from "../../shared/pr/pr-readiness";
 import type { PRMergeMethod } from "./api";
 import { AppSymbol } from "./AppSymbol";
 import { rowDividerWidth } from "./divider";
+import { machineBlocks, machineIssueTitle, type MachineIssue } from "./machineFreshness";
 import { mergeMethodLabel } from "./prMergeMethod";
 import type { MergeReadiness, MergeTone } from "./prMerge";
 import type { PRNextStep } from "./prNextStep";
@@ -31,7 +32,7 @@ export function swipeLabel(method: PRMergeMethod, queue: boolean): string {
  * what stops it in the swipe's place; a draft or closed PR gets the button
  * that moves it on; a queued one its place and a way out.
  */
-export function PRNextStepDock({ step, readiness, number, bottomInset, method, onMethod, merging, merged, busy, disabled, error, onMerge, onAccessibilityMerge, onStateAction, onDequeue }: {
+export function PRNextStepDock({ step, readiness, number, bottomInset, method, onMethod, merging, merged, busy, disabled, issue, error, onMerge, onAccessibilityMerge, onStateAction, onDequeue, onRetry }: {
 	step: Exclude<PRNextStep, { kind: "reply" } | { kind: "request" } | { kind: "none" }>;
 	readiness: MergeReadiness;
 	number: number;
@@ -43,17 +44,39 @@ export function PRNextStepDock({ step, readiness, number, bottomInset, method, o
 	/** A state change or queue removal is in flight. */
 	busy?: "state" | "dequeue";
 	disabled: boolean;
+	/** What stops the machine that would run the step. */
+	issue?: MachineIssue | null;
 	/** Why the last merge failed, said beside the swipe that failed. */
 	error?: string;
 	onMerge: () => Promise<boolean>;
 	onAccessibilityMerge: () => void;
 	onStateAction: (action: "ready" | "reopen") => void;
 	onDequeue: () => void;
+	/** Reaches for the machine again. */
+	onRetry?: () => Promise<unknown>;
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const t = useTheme();
+	const [retrying, setRetrying] = useState(false);
+	const retry = async () => {
+		setRetrying(true);
+		try {
+			await onRetry?.();
+		} catch {
+			// The bar still says the machine can't be reached.
+		} finally {
+			setRetrying(false);
+		}
+	};
 	let body: ReactNode;
-	switch (step.kind) {
+	// What the PR waits on still reads as last heard; a step the machine would run can't be taken.
+	if (issue && machineBlocks(issue) && step.kind !== "blocked" && !merged && !merging) {
+		const title = machineIssueTitle(issue);
+		const [label, reason] = step.kind !== "merge" ? [title] : issue.kind === "offline" ? ["Offline · can't merge"] : ["Can't merge", title];
+		body = <StatusBar glyph="offline" tone="muted" label={label} reason={reason} accessibilityLabel={`PR #${number}: ${label}.`} trailing={issue.kind === "unreachable" && onRetry
+			? <ReviewActionButton label="Retry" accessibilityLabel={`Retry ${issue.machine}`} icon={symbols.refresh} tone="outlined" busy={retrying} disabled={retrying} onPress={() => void retry()} />
+			: null} />;
+	} else switch (step.kind) {
 		// One swipe from the drag to merged: drawn in two places it would start
 		// over as the merge lands, and skip its fade to the merged purple.
 		case "merge":

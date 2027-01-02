@@ -12,7 +12,9 @@ import { collectPRs, prFilterCounts, prInFilter, prLifecycle, prListSections, ty
 import { refreshControlColors } from "../../lib/refreshControlColors";
 import { Spinner } from "../../lib/Spinner";
 import { StackRootBack } from "../../lib/StackRootBack";
-import { FreshnessLine } from "../../lib/FreshnessLine";
+import { ListAge } from "../../lib/ListAge";
+import { machineBlocks } from "../../lib/machineFreshness";
+import { useMachineIssues } from "../../lib/useMachineFreshness";
 import { useApp } from "../../lib/store";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { isCloudHost } from "../../lib/cloud/mapping";
@@ -223,9 +225,13 @@ function PRList() {
 		await refreshAll();
 	});
 
+	const issues = useMachineIssues();
+	// Speaks for one machine only when every PR here is on it.
+	const ageHostId = useMemo(() => shownRows.every(({ session }) => session.hostId === shownRows[0].session.hostId) ? shownRows[0]?.session.hostId : undefined, [shownRows]);
+	const firstSection = sections[0]?.key;
 	const renderSectionHeader = useCallback(({ section }: { section: (typeof sections)[number] }) => (
-		<PRSectionHeader label={section.label} count={section.data.length} />
-	), []);
+		<PRSectionHeader label={section.label} count={section.data.length} trailing={section.key === firstSection ? <ListAge hostId={ageHostId} onRetry={retry} /> : undefined} />
+	), [ageHostId, firstSection, retry]);
 	const renderPRCard = useCallback(({ item: { pr, session }, index, section }: { item: (typeof sections)[number]["data"][number]; index: number; section: (typeof sections)[number] }) => {
 		const config = summaryConfigFor(session.hostId);
 		return (
@@ -239,10 +245,11 @@ function PRList() {
 				now={now}
 				merging={merges.get(prMergeKey(session.hostId, pr.url))?.status === "merging"}
 				summary={isCloudHost(session.hostId) ? cloudSummaries.summaryFor(session.id, pr.number) : config ? summaries.summaryFor(config, session.id, pr.number) : undefined}
+				lastKnown={machineBlocks(issues.get(session.hostId))}
 				onLinkCopied={linkCopied}
 			/>
 		);
-	}, [cloudSummaries, environmentCount, linkCopied, merges, now, showProject, summaries, summaryConfigFor]);
+	}, [cloudSummaries, environmentCount, issues, linkCopied, merges, now, showProject, summaries, summaryConfigFor]);
 
 	if (!configured) {
 		return (
@@ -262,8 +269,9 @@ function PRList() {
 		<>
 			{singleMachine && !routeHostId ? <ProjectSwitcher /> : null}
 			<PRFilterControl filter={filter} counts={counts} onChange={setFilter} />
-			{/* Speaks for one machine only when every PR here is on it. */}
-			<FreshnessLine hostId={singleMachine ? hostStates[0].hostId : routeHostId ?? undefined} retrying={retrying} onRetry={retry} />
+			{filtered.length === 0 && !listLoading && !error ? (
+				<View style={styles.emptyAge}><ListAge hostId={singleMachine ? hostStates[0].hostId : routeHostId} onRetry={retry} /></View>
+			) : null}
 		</>
 	);
 
@@ -329,5 +337,6 @@ const makeStyles = (t: Theme) =>
 		// first native view, and the bar found no scroll view to inset it for.
 		screen: { flex: 1 },
 		center: { flex: 1, alignItems: "center", justifyContent: "center" },
+		emptyAge: { paddingHorizontal: space.lg },
 		footer: { alignItems: "center", paddingVertical: space.lg },
 	});

@@ -26,13 +26,15 @@ const fixtures = vi.hoisted(() => ({
 	hostStates: [] as object[],
 	// The machine's verified connection; false while it is being re-raced (after an app switch).
 	connected: true,
+	phoneOffline: false,
+	refreshHost: vi.fn(async () => {}),
 }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
-		ActivityIndicator: host("ActivityIndicator"), Alert: { alert: vi.fn() }, Platform: { OS: "ios", select: (options: { ios?: unknown; default?: unknown }) => options.ios ?? options.default },
+		ActivityIndicator: host("ActivityIndicator"), AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) }, Alert: { alert: vi.fn() }, Platform: { OS: "ios", select: (options: { ios?: unknown; default?: unknown }) => options.ios ?? options.default },
 		Pressable: ({ children, style, ...props }: { children?: React.ReactNode | ((state: { pressed: boolean }) => React.ReactNode); style?: unknown }) =>
 			React.createElement("Pressable", { ...props, style: typeof style === "function" ? style({ pressed: false }) : style }, typeof children === "function" ? children({ pressed: false }) : children),
 		RefreshControl: host("RefreshControl"), ScrollView: host("ScrollView"), Text: host("Text"), View: host("View"),
@@ -94,6 +96,11 @@ vi.mock("./store", () => {
 		hostStates: fixtures.hostStates,
 		allProjects: [{ id: "repo", hostId: "other", name: "Wrong" }, { id: "repo", hostId: "dev", name: "Northwind" }],
 		cloud: null,
+		getPrimaryLastSyncAt: () => undefined,
+		getLastSyncAt: () => 0,
+		linkHealth: "ok",
+		phoneOffline: fixtures.phoneOffline,
+		refreshHost: fixtures.refreshHost,
 	});
 	return {
 		HostScope: ({ children }: { children: unknown }) => children,
@@ -394,6 +401,42 @@ it("says it is reconnecting when Review now or the merge runs before the machine
 	expect(alerts()).toEqual([]);
 	await act(async () => { await renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Review now").props.onPress(); });
 	expect(fixtures.triggerSessionReview).toHaveBeenCalledTimes(1);
+});
+
+// Opened with no machine to read it from, the page used to spin for good.
+it("says the phone is offline instead of loading a review it cannot read", async () => {
+	fixtures.phoneOffline = true;
+	fixtures.connected = false;
+	try {
+		await act(async () => { renderer = create(<ReviewDetailScreen />); });
+		expect(renderer!.root.findAll((node) => (node.type as unknown) === "Spinner")).toHaveLength(0);
+		expect(renderer!.root.find((node) => (node.type as unknown) === "EmptyState").props.title).toBe("You're offline");
+	} finally {
+		fixtures.phoneOffline = false;
+		fixtures.connected = true;
+	}
+});
+
+// The swipe cannot run without the machine, so the bar says what stops it.
+it("says why it can't merge while the phone is offline", async () => {
+	fixtures.getSession.mockRejectedValue(new Error("not found"));
+	fixtures.getSessionPR.mockImplementation(async () => [{
+		url: "https://github.com/acme/repo/pull/12", htmlUrl: "https://github.com/acme/repo/pull/12", number: 12, title: "Improve mobile review", state: "open", provider: "github",
+		repo: "acme/repo", author: "ao", sourceBranch: "ao/fix", targetBranch: "main", additions: 1, deletions: 0, changedFiles: 1, detailsObservedAt: "2026-11-08T21:00:00Z", headSha: "abcdef123456",
+		ci: { state: "passing", failingChecks: [] }, review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] },
+		mergeability: { state: "mergeable", reasons: [] },
+	}]);
+	await render("comments");
+	const swipes = () => renderer!.root.findAll((node) => (node.type as unknown) === "SwipeToMerge");
+	expect(swipes()).toHaveLength(1);
+	fixtures.phoneOffline = true;
+	try {
+		await act(async () => { renderer!.update(<ReviewDetailScreen />); });
+		expect(swipes()).toHaveLength(0);
+		expect(renderer!.root.findAll((node) => node.props.children === "Offline · can't merge").length).toBeGreaterThan(0);
+	} finally {
+		fixtures.phoneOffline = false;
+	}
 });
 
 // Two taps on Send all before the page re-renders read the same open comments

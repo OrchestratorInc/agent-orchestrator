@@ -18,6 +18,10 @@ export type OrchestratorChat = {
 	face?: { name: string; look: string; character: BotCharacter };
 	/** It is still on its way to its hello (useOrchestratorSetup). */
 	settingUp?: boolean;
+	/** Its machine isn't answering: what it was doing is the last thing heard, so its face rests. */
+	resting?: boolean;
+	/** Its machine can't take an answer now; the message box says why. */
+	blocked?: boolean;
 	/** Its turn is over, but agents it started are still at work (useWaitsOnAgents). */
 	waitsOnAgents?: boolean;
 	/** The look of another orchestrator on its machine, for the answers it brings here. */

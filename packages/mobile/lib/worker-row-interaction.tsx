@@ -84,6 +84,7 @@ export function WorkerRowInteraction({
 	accessibilityHint,
 	onPress,
 	actions,
+	menuNote,
 	onAction,
 	onSwipeOpen,
 	onSwipeClose,
@@ -103,7 +104,7 @@ export function WorkerRowInteraction({
 	const translation = useSharedValue(0);
 	const swipe = useSharedValue(RESTING);
 	const rowWidth = menuWidth.width ?? 0;
-	const canFullSwipe = enabled && swipeable && actions.some((action) => action.id === FULL_SWIPE_ACTION);
+	const canFullSwipe = enabled && swipeable && actions.some((action) => action.id === FULL_SWIPE_ACTION && !action.disabled);
 
 	// What the UI thread tells the row, read on the JS thread so a settle that
 	// began before a new render reports to the board's current handlers.
@@ -148,6 +149,9 @@ export function WorkerRowInteraction({
 	useEffect(() => {
 		if (activeSwipeId && activeSwipeId !== sessionId) close();
 	}, [activeSwipeId, close, sessionId]);
+	useEffect(() => {
+		if (!swipeable && (open || railMounted)) close();
+	}, [close, open, railMounted, swipeable]);
 
 	const runAction = useCallback((id: WorkerActionId) => {
 		// Close the swipe rail first: leaving it open behind a sheet or an alert
@@ -220,6 +224,7 @@ export function WorkerRowInteraction({
 						<WorkerRowContextMenu
 							onPress={onPress}
 							actions={actions}
+							menuNote={menuNote}
 							onAction={runAction}
 							accessibilityLabel={accessibilityLabel}
 							accessibilityHint={accessibilityHint}

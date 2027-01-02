@@ -273,7 +273,7 @@ export function useMobileConversation(
 		waitForConnection?: () => Promise<ServerConfig>;
 		/**
 		 * For a screen that shows the machine's own status (the session chat's
-		 * FreshnessLine): a read the machine does not answer, with the transcript
+		 * composer): a read the machine does not answer, with the transcript
 		 * shown, raises no error and is read again by itself. `machineAnswering`
 		 * is the board's view; while it still hears the machine, a few such reads
 		 * in a row (QUIET_READ_FAILURES_BEFORE_ERROR) report the error after all,

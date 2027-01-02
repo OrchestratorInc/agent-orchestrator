@@ -21,6 +21,7 @@ vi.mock("../ThemeProvider", () => {
 });
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
+import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, InputProperty } from "./types";
 
@@ -63,6 +64,20 @@ describe("an orchestrator's question in its chat", () => {
 		await act(async () => tree.unmount());
 		await open(ask({ question_0: two.question_0 }));
 		expect(row("Dev").props.accessibilityState.checked).toBe(true);
+	});
+
+	it("takes no answer while its machine can't, and leaves saying why to the message box", async () => {
+		const card = (blocked: boolean) => <OrchestratorChatContext.Provider value={{ on: true, v2: true, blocked }}><OrchestratorQuestionCard activity={activity} harness="claude-code" onResolve={resolve} /></OrchestratorChatContext.Provider>;
+		const activity = ask({ question_0: two.question_0 });
+		resolve.mockRejectedValueOnce(new Error("No connection"));
+		await act(async () => { tree = create(card(false)); });
+		await press("Dev");
+		await act(async () => tree.update(card(true)));
+		expect(shown()).not.toContain("No connection");
+		for (const label of ["Dev", "Skip"]) expect(row(label).props.disabled).toBe(true);
+		await act(async () => tree.update(card(false)));
+		expect(row("Dev").props.disabled).toBe(false);
+		expect(shown()).not.toContain("No connection");
 	});
 
 	it("skips an optional question, and dismisses a required one", async () => {

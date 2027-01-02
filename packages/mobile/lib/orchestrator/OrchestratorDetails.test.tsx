@@ -25,8 +25,9 @@ vi.mock("./LiveOrchestratorFace", () => ({ LiveOrchestratorFace: "LiveOrchestrat
 vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), error: vi.fn(), tap: vi.fn(), success: vi.fn() } }));
 vi.mock("../ui", async () => {
 	const { createElement } = await import("react");
-	return { Button: ({ title, onPress }: { title: string; onPress(): void }) => createElement("Button", { title, onPress }) };
+	return { Button: ({ title, onPress, disabled }: { title: string; onPress(): void; disabled?: boolean }) => createElement("Button", { title, onPress, disabled }) };
 });
+vi.mock("../ListAge", () => ({ ListAge: "ListAge" }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
 vi.mock("../connectionError", () => ({ userFacingError: (cause: unknown) => (cause instanceof Error ? cause.message : "failed") }));
 vi.mock("../ThemeProvider", () => {
@@ -35,6 +36,7 @@ vi.mock("../ThemeProvider", () => {
 });
 vi.mock("../theme", () => ({ statusVisual: () => ({ label: "Working", color: "#0f0" }) }));
 
+import { MachineUnreachableError } from "../machineConnection";
 import { OrchestratorDetails } from "./OrchestratorDetails";
 
 async function render(element: React.ReactElement): Promise<ReactTestRenderer> {
@@ -45,8 +47,8 @@ async function render(element: React.ReactElement): Promise<ReactTestRenderer> {
 
 const presentation = { kind: "orchestrator" as const, name: "Release Captain", look: "orange.drummer", character: "drummer" as const, objective: "Ship it." };
 const props = (extra = {}) => ({
-	backend, config: {} as never, projectId: "release", presentation, machineName: "Mac", projects: [{ id: "site", name: "site", path: "/repos/site" }] as never, workers: [{ id: "w-1", displayName: "Fix flaky test", status: "working" }] as never,
-	onSaved: vi.fn(), onOpenChat: vi.fn(), onOpenWorker: vi.fn(), ...extra,
+	backend, config: {} as never, connect: async () => ({}) as never, hostId: "mac", projectId: "release", presentation, machineName: "Mac", projects: [{ id: "site", name: "site", path: "/repos/site" }] as never, workers: [{ id: "w-1", displayName: "Fix flaky test", status: "working" }] as never,
+	onSaved: vi.fn(), onRetry: vi.fn(), onOpenChat: vi.fn(), onOpenWorker: vi.fn(), ...extra,
 });
 const texts = (tree: ReactTestRenderer) => tree.root.findAll((node) => node.type === ("Text" as never)).flatMap((node) => node.children).filter((child) => typeof child === "string");
 
@@ -182,6 +184,62 @@ describe("OrchestratorDetails", () => {
 		await act(async () => tree.root.findAllByProps({ testID: "github-repo-acme/api" }).at(-1)!.props.onPress());
 		expect(cloneOntoMachine).toHaveBeenCalledWith({}, "https://github.com/acme/api.git");
 		expect(backend.addRepo).toHaveBeenCalledWith("release", "/home/ao/projects/api");
+	});
+
+	it("locks its controls while its machine is down, and keeps what was typed for when it is back", async () => {
+		const routine = { id: "rt_1", name: "Morning brief", scheduleText: "Weekdays at 9:00", paused: false };
+		backend.listRepos.mockResolvedValue([{ name: "docs", source: "/home/docs", fixed: false }]);
+		backend.listRoutines.mockResolvedValue([routine]);
+		backend.saveIdentity.mockResolvedValue(undefined);
+		const p = props();
+		const tree = await render(<OrchestratorDetails {...p} />);
+		act(() => tree.root.findByProps({ testID: "details-objective" }).props.onChangeText("Ship faster."));
+		act(() => tree.root.findByProps({ testID: "details-name" }).props.onChangeText("Ship Captain"));
+
+		const down = { kind: "unreachable" as const, machine: "Mac" };
+		await act(async () => tree.update(<OrchestratorDetails {...p} issue={down} chatOpens={false} />));
+		await act(async () => tree.root.findByProps({ testID: "details-name" }).props.onBlur());
+		for (const title of ["Open chat", "Save objective"]) expect(tree.root.findByProps({ title }).props.disabled).toBe(true);
+		for (const testID of ["details-face", "details-repo-add", "details-repo-remove-docs"]) expect(tree.root.findAllByProps({ testID }).at(-1)!.props.disabled).toBe(true);
+		expect(tree.root.findByType("Switch" as never).props.disabled).toBe(true);
+		expect(tree.root.findByProps({ testID: "details-objective" }).props.value).toBe("Ship faster.");
+		expect(backend.saveIdentity).not.toHaveBeenCalled();
+
+		backend.listRoutines.mockResolvedValue([{ ...routine, paused: true }]);
+		await act(async () => tree.update(<OrchestratorDetails {...p} />));
+		expect(backend.saveIdentity.mock.calls).toEqual([["release", { name: "Ship Captain" }]]);
+		expect(tree.root.findByProps({ title: "Save objective" }).props.disabled).toBe(false);
+		expect(texts(tree)).toContain("Weekdays at 9:00 · Paused");
+	});
+
+	it("keeps a name its machine never answered for, and saves it once when it is back", async () => {
+		backend.saveIdentity.mockRejectedValueOnce(new MachineUnreachableError("Mac")).mockResolvedValue(undefined);
+		const p = props();
+		const tree = await render(<OrchestratorDetails {...p} issue={{ kind: "reconnecting", machine: "Mac" }} />);
+		const field = () => tree.root.findByProps({ testID: "details-name" });
+		act(() => field().props.onChangeText("Ship Captain"));
+		await act(async () => field().props.onSubmitEditing());
+		expect(field().props.value).toBe("Ship Captain");
+		expect(backend.saveIdentity).toHaveBeenCalledTimes(1);
+		await act(async () => tree.update(<OrchestratorDetails {...p} />));
+		expect(backend.saveIdentity.mock.calls).toEqual([["release", { name: "Ship Captain" }], ["release", { name: "Ship Captain" }]]);
+		expect(field().props.value).toBe("Ship Captain");
+	});
+
+	it("saves one name at a time, so an earlier save that fails never undoes a later one", async () => {
+		let refuse!: (cause: Error) => void;
+		backend.saveIdentity.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; })).mockResolvedValue(undefined);
+		const tree = await render(<OrchestratorDetails {...props()} />);
+		const field = () => tree.root.findByProps({ testID: "details-name" });
+		act(() => field().props.onChangeText("First"));
+		await act(async () => field().props.onSubmitEditing());
+		act(() => field().props.onChangeText("Second"));
+		await act(async () => field().props.onBlur());
+		expect(backend.saveIdentity).toHaveBeenCalledTimes(1);
+		await act(async () => refuse(new Error("Offline")));
+		expect(backend.saveIdentity.mock.calls.at(-1)).toEqual(["release", { name: "Second" }]);
+		expect(backend.saveIdentity).toHaveBeenCalledTimes(2);
+		expect(field().props.value).toBe("Second");
 	});
 
 	it("changes nothing for someone who can't manage it", async () => {

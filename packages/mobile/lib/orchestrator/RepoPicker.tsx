@@ -58,7 +58,7 @@ export function RepoAction({ icon, label, expanded, disabled, onPress, testID }:
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	return (
-		<Pressable testID={testID} accessibilityRole="button" accessibilityState={{ expanded, disabled }} disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.row, styles.action, pressed && styles.rowOn]}>
+		<Pressable testID={testID} accessibilityRole="button" accessibilityState={{ expanded, disabled }} disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.row, styles.action, pressed && styles.rowOn, disabled && styles.dim]}>
 			<Feather name={icon} size={iconSize.sm} color={t.textSecondary} />
 			<Text style={styles.actionLabel}>{label}</Text>
 		</Pressable>

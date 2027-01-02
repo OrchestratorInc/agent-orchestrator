@@ -92,13 +92,7 @@ export function freshnessAccessibilityLabel(freshness: MachineFreshness | undefi
 	}
 }
 
-/**
- * The one line under the page title, or null when the page has nothing to say.
- *
- * Only for a page whose rows are all on one machine, where a dot on every row
- * would repeat itself, and for the phone being offline, which affects every
- * machine at once. A page showing several machines leaves it to their dots.
- */
+/** What a machine's state says in one line, or null when there is nothing to say (see composerMachineState). */
 export function freshnessLine({
 	machine,
 	freshness,
@@ -172,4 +166,30 @@ export function composerMachineState({
 /** A string that changes only when the composer's state or words do, for memo keys. */
 export function composerMachineStateKey(state: ComposerMachineState | null): string {
 	return state ? `${state.kind}\n${state.text}` : "";
+}
+
+/** What a machine's state does to the actions that need it. */
+export type MachineIssue = {
+	kind: ComposerMachineState["kind"];
+	/** The machine's name, for copy. */
+	machine: string;
+};
+
+/** Whether actions that need the machine can't run now. While it reconnects they wait for it instead. */
+export function machineBlocks(issue: Pick<MachineIssue, "kind"> | null | undefined): boolean {
+	return issue ? issue.kind !== "reconnecting" : false;
+}
+
+/** What the controls that need the machine say while it can't run them. */
+export function machineIssueTitle(issue: MachineIssue): string {
+	if (issue.kind === "offline") return "You're offline";
+	return issue.kind === "unreachable" ? `Can't reach ${issue.machine}` : `Reconnecting to ${issue.machine}…`;
+}
+
+/** How old a list is, at the end of its first heading. */
+export function listAgeText(kind: MachineIssue["kind"], lastSyncAt: number, now: number): string {
+	if (kind === "reconnecting") return "Reconnecting…";
+	const age = lastSyncAt > 0 && now - lastSyncAt >= 60_000 ? staleAgeLabel(now - lastSyncAt) : "";
+	if (kind === "offline") return age ? `Offline · as of ${age}` : "Offline";
+	return age ? `As of ${age}` : "Can't reach";
 }

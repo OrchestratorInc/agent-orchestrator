@@ -3,7 +3,7 @@ import { AppState } from "react-native";
 
 import { shouldPoll } from "./appStatePoll";
 import { UNKNOWN_PHONE_NETWORK } from "./linkHealth";
-import { freshnessByHost, freshnessKey, type MachineFreshness } from "./machineFreshness";
+import { freshnessByHost, freshnessKey, type MachineFreshness, type MachineIssue } from "./machineFreshness";
 import { useApp } from "./store";
 
 type Store = ReturnType<typeof useApp>;
@@ -68,4 +68,25 @@ export function useMachineFreshness(): ReadonlyMap<string, MachineFreshness> {
 
 	// eslint-disable-next-line react-hooks/exhaustive-deps -- key covers every state in the map
 	return useMemo(() => (key ? current : NO_FRESHNESS), [key]);
+}
+
+const NO_ISSUES: ReadonlyMap<string, MachineIssue> = new Map();
+
+/**
+ * What stops each machine's actions now, by host id; empty while all answer.
+ * The phone being offline counts against every machine, Orchestrator Cloud
+ * too. The map and its values keep their identity until some machine's changes.
+ */
+export function useMachineIssues(): ReadonlyMap<string, MachineIssue> {
+	const { hostStates, cloud, phoneOffline, linkHealth } = useApp();
+	const freshness = useMachineFreshness();
+	const offline = phoneOffline || linkHealth === "phone-offline";
+	const issues = [...hostStates, ...(cloud ? [cloud] : [])].flatMap(({ hostId, name }): [string, MachineIssue][] => {
+		const state = freshness.get(hostId);
+		const kind = offline ? "offline" : state === "unreachable" ? "unreachable" : state === "lagging" ? "reconnecting" : undefined;
+		return kind ? [[hostId, { kind, machine: name.trim() || "your machine" }]] : [];
+	});
+	const key = JSON.stringify(issues);
+	// eslint-disable-next-line react-hooks/exhaustive-deps -- key covers every issue in the map
+	return useMemo(() => (issues.length ? new Map(issues) : NO_ISSUES), [key]);
 }

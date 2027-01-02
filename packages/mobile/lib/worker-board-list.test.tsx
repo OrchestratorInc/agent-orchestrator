@@ -71,7 +71,7 @@ vi.mock("./ThemeProvider", () => ({
 	useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme),
 }));
 vi.mock("./archive/useArchivedSessions", () => ({
-	useArchivedSessions: () => ({ rows: [], total: 0, loading: false, error: null, hasMore: false, retry: vi.fn(), loadMore: vi.fn() }),
+	useArchivedSessions: () => ({ rows: [], total: 0, loading: false, error: null, hasMore: false, pending: [], retry: vi.fn(), loadMore: vi.fn() }),
 }));
 vi.mock("./worker-list-row", () => ({ WorkerListRow: "WorkerListRow" }));
 vi.mock("./archived-worker-row", () => ({ ArchivedWorkerRow: "ArchivedWorkerRow" }));

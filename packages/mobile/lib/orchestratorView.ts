@@ -1,6 +1,7 @@
 // Presentation rules for the orchestrator tab. Pure — no React Native or Expo
 // imports — so the lifecycle mapping is unit-testable, the same split as
 // prView.ts / pushStatus.ts.
+import { machineBlocks, machineIssueTitle, type MachineIssue } from "./machineFreshness";
 import { agentBlocked, boardZoneOf, isArchived } from "./agentsView";
 import { userFacingError } from "./connectionError";
 import type { DashboardSession, OrchestratorLink, ProjectInfo } from "./api";
@@ -485,6 +486,17 @@ export function orchestratorButtonCopy(row: OrchestratorProjectRow, busy: boolea
 		case "resume": return { label: "Resume orchestrator", short: "Resume", running: false };
 		case "start": return { label: "Start orchestrator", short: "Start", running: false };
 	}
+}
+
+/**
+ * What a project's line says instead of its orchestrator's state while its
+ * machine is in `issue`: whether one can be started, or how a running one was
+ * last seen. Null while a running one's state still stands (reconnecting).
+ */
+export function orchestratorIssueLine(row: OrchestratorProjectRow, issue: MachineIssue, label: string): string | null {
+	if (row.action === "open") return machineBlocks(issue) ? `Last seen ${label.toLowerCase()}` : null;
+	if (issue.kind === "reconnecting") return machineIssueTitle(issue);
+	return issue.kind === "offline" ? `Offline · can't ${row.action} it` : `${machineIssueTitle(issue)} to ${row.action} it`;
 }
 
 /**

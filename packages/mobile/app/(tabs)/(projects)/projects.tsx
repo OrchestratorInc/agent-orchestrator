@@ -19,8 +19,8 @@ import { useTabBarFrost } from "../../../lib/frost";
 import type { OrchestratorProjectRow } from "../../../lib/orchestratorView";
 import { ProjectCard } from "../../../lib/project-card";
 import { refreshControlColors } from "../../../lib/refreshControlColors";
-import { FreshnessLine } from "../../../lib/FreshnessLine";
-import { useMachineFreshness } from "../../../lib/useMachineFreshness";
+import { ListAge } from "../../../lib/ListAge";
+import { useMachineFreshness, useMachineIssues } from "../../../lib/useMachineFreshness";
 import { useApp } from "../../../lib/store";
 import { UnpairedState } from "../../../lib/UnpairedState";
 import type { Theme } from "../../../lib/theme";
@@ -66,9 +66,12 @@ export default function ProjectsScreen() {
 		cloud,
 		notificationsUnread,
 		refreshAll,
+		refreshHost,
+		linkHealth,
 	} = useApp();
 	// Each card's machine dot. Changes only when some machine's state does.
 	const freshness = useMachineFreshness();
+	const issues = useMachineIssues();
 	const { status: cloudStatus, notificationsUnread: cloudUnread, watch: watchCloud, projectsLoaded: cloudProjectsLoaded, projectsError: cloudProjectsError, refreshProjects: refreshCloudProjects, client: cloudClient, org: cloudOrg } = useCloud();
 	// A Free organization runs no cloud agents, so a new cloud project could never run anything.
 	const cloudPlan = useCloudPlan(cloudClient, cloud ? cloudOrg?.id : undefined);
@@ -93,7 +96,8 @@ export default function ProjectsScreen() {
 	const orchestratorsOn = useOrchestratorV2();
 	const modeOf = useOrchestratorModes();
 	const cloudOrchestrators = useCloudOrchestratorOffer();
-	const newOrchestrator = orchestratorsOn && (cloudOrchestrators || hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2"));
+	const newOrchestrator = orchestratorsOn && (cloudOrchestrators || hostStates.some((host) => (host.connection === "open" || issues.get(host.hostId)?.kind === "reconnecting") && modeOf(host.hostId) === "v2"));
+	const canCreate = canCreateCloudProject || canCreateLocalProject || newOrchestrator;
 	const newProject = useCallback(() => router.push(newOrchestrator ? "/orchestrator/new" : "/cloud/new-project"), [newOrchestrator, router]);
 	// With no machine connected the sheet can only make a cloud project, so it says so.
 	const newProjectLabel = newOrchestrator ? "New orchestrator" : canCreateLocalProject ? "New project" : "New cloud project";
@@ -103,17 +107,11 @@ export default function ProjectsScreen() {
 	const { refreshing, onRefresh, retrying, retry } = useRefreshActions(refreshAll);
 	const cloudRetry = useRefreshActions(refreshCloudProjects);
 	const unpaired = !configured && hostStates.length === 0 && !cloud && !cloudPending;
-	// The title's accessory: under the large title on iOS, pinned under the bar
-	// on Android, where the bar's frost washed out a line placed in the page.
-	// It speaks for the one machine when every project is on it; with several
-	// machines, each card's machine wears its own dot.
-	const freshnessLine = unpaired ? null : <FreshnessLine hostId={!cloud && hostStates.length === 1 ? hostStates[0].hostId : undefined} retrying={retrying} onRetry={retry} />;
 	// On iOS, New project sits at the end of the page's own title line, so
 	// the bar keeps the board's items as they are. Android's large title is the
 	// bar's own, on the row its actions sit on, so there it is the bar's "+".
 	const largeTitle = useInlineLargeTitle(boardTitle("(projects)"), {
-		action: canCreateCloudProject || canCreateLocalProject ? <TitleActionButton icon="add" accessibilityLabel={newProjectLabel} onPress={newProject} testID="new-project-title" /> : undefined,
-		accessory: freshnessLine,
+		action: canCreate ? <TitleActionButton icon="add" accessibilityLabel={newProjectLabel} onPress={newProject} testID="new-project-title" /> : undefined,
 	});
 	const tabBar = useTabBarFrost();
 	const listRef = useRef<FlatList<ListItem>>(null);
@@ -161,12 +159,13 @@ export default function ProjectsScreen() {
 	}, [ownItems, sharedEntries]);
 	const failure = useBoardFailure();
 	const failureKind = useBoardFailureKind();
+	const machinesDown = hostStates.length > 1 && linkHealth !== "phone-offline";
 	// The same guards as the render below: nothing while unpaired or while the
 	// spinner stands in for the list.
 	const spinnerShown = (fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady;
 	useErrorShown(unpaired || spinnerShown || rows.length > 0 || sharedEntries.length > 0 ? null
 		: cloudFailed ? "cloud_unavailable"
-			: fleetError && !cloud ? (hostStates.length > 1 ? "unreachable" : failureKind)
+			: fleetError && !cloud ? (machinesDown ? "unreachable" : failureKind)
 				: null);
 
 	const showMachine = hostStates.length + (cloud ? 1 : 0) > 1;
@@ -175,26 +174,39 @@ export default function ProjectsScreen() {
 		if (!hostId) return;
 		router.push({ pathname: "/project/[id]", params: { id: row.project.id, hostId } });
 	}, [router]);
+	const retryMachine = useCallback(
+		async (row: OrchestratorProjectRow) => { if ("hostId" in row.project && typeof row.project.hostId === "string") await refreshHost(row.project.hostId); },
+		[refreshHost],
+	);
 	const openEntry = useCallback((entry: OrchestratorEntry) => openOrchestrator(entry.row), [openOrchestrator]);
 	const openDetails = useCallback((entry: OrchestratorEntry) => {
 		router.push({ pathname: "/orchestrator/[projectId]", params: { projectId: entry.row.project.id, hostId: entry.row.project.hostId } });
 	}, [router]);
+	const ageHostId = !cloud && hostStates.length === 1 ? hostStates[0].hostId : undefined;
+	const aged = ageHostId ? issues.has(ageHostId) : [...issues.values()].some(({ kind }) => kind === "offline");
+	const listAge = useMemo(() => aged ? <View style={styles.age}><ListAge hostId={ageHostId} onRetry={retry} /></View> : undefined, [aged, ageHostId, retry, styles]);
+	// Without the Orchestrators heading it sits above the rows, unless the page's failure view already says it.
+	const looseAge = listAge && items[0]?.kind !== "header" && (items.length > 0 || !fleetError || cloud)
+		? <View style={styles.looseAge}>{listAge}</View>
+		: undefined;
 	const renderItem = useCallback(({ item }: { item: ListItem }) => {
-		if (item.kind === "header") return <ListSectionHeader label={item.label} count={item.count} />;
+		if (item.kind === "header") return <ListSectionHeader label={item.label} count={item.count} trailing={item.key === "header:orchestrators" ? listAge : undefined} />;
 		if (item.kind === "shared-header") return <View testID="shared-with-you"><ListSectionHeader label="Shared with you" count={item.count} icon="shared" /></View>;
 		if (item.kind === "shared") return <SharedProjectCard entry={item.entry} />;
-		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} busy={busyProjects.has(hostedProjectKey(item.entry.row.project))} freshness={showMachine ? freshness.get(item.entry.row.project.hostId) : undefined} onOpen={openEntry} onLongPress={openDetails} />;
+		if (item.kind === "orchestrator") return <OrchestratorListRow entry={item.entry} showMachine={showMachine} busy={busyProjects.has(hostedProjectKey(item.entry.row.project))} freshness={showMachine ? freshness.get(item.entry.row.project.hostId) : undefined} issue={issues.get(item.entry.row.project.hostId)} onOpen={openEntry} onLongPress={openDetails} />;
 		return (
 			<ProjectCard
 				row={item.row}
 				busy={busyProjects.has(hostedProjectKey(item.row.project))}
 				showMachine={showMachine}
 				freshness={showMachine ? freshness.get(item.row.project.hostId) : undefined}
+				issue={issues.get(item.row.project.hostId)}
 				onOpenProject={openProject}
 				onOrchestrator={openOrchestrator}
+				onRetry={retryMachine}
 			/>
 		);
-	}, [busyProjects, freshness, openDetails, openEntry, openOrchestrator, openProject, showMachine]);
+	}, [busyProjects, freshness, issues, listAge, openDetails, openEntry, openOrchestrator, openProject, retryMachine, showMachine]);
 
 	if (unpaired) {
 		return (
@@ -215,7 +227,6 @@ export default function ProjectsScreen() {
 			{(fleetLoading || cloudPending || cloudLoading) && allProjects.length === 0 && !cloudReady ? (
 				<TabPageScroll>
 					{largeTitle.header}
-					{largeTitle.accessory}
 					<View style={styles.center}>
 						<LoadingState label="Loading projects" />
 					</View>
@@ -232,7 +243,7 @@ export default function ProjectsScreen() {
 					// Android's tab bar is clear and the list runs on under it.
 					contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl + tabBar.inset }}
 					refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={largeTitle.topInset} {...refreshControlColors(t)} />}
-					ListHeaderComponent={<>{largeTitle.header}{largeTitle.accessory}</>}
+					ListHeaderComponent={largeTitle.header || looseAge ? <>{largeTitle.header}{looseAge}</> : undefined}
 					onScroll={largeTitle.onScroll}
 					scrollEventThrottle={largeTitle.onScroll ? 16 : undefined}
 					renderItem={renderItem}
@@ -246,9 +257,9 @@ export default function ProjectsScreen() {
 							/>
 						) : fleetError && !cloud ? (
 							<EmptyState
-								icon={hostStates.length > 1 ? "unplug" : failure.icon}
-								title={hostStates.length > 1 ? "No machines connected" : failure.title}
-								message={hostStates.length > 1 ? undefined : failure.hint}
+								icon={machinesDown ? "unplug" : failure.icon}
+								title={machinesDown ? "No machines connected" : failure.title}
+								message={machinesDown ? undefined : failure.hint}
 								action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={retrying} onPress={retry} />}
 							/>
 						) : (
@@ -262,7 +273,7 @@ export default function ProjectsScreen() {
 					}
 				/>
 			)}
-			<BoardHeaderItems unread={unreadCount} onAdd={Platform.OS === "android" && (canCreateCloudProject || canCreateLocalProject) ? newProject : undefined} addLabel={newProjectLabel} />
+			<BoardHeaderItems unread={unreadCount} onAdd={Platform.OS === "android" && canCreate ? newProject : undefined} addLabel={newProjectLabel} />
 			{largeTitle.edge}
 			{tabBar.frost}
 		</View>
@@ -300,5 +311,8 @@ const makeStyles = (t: Theme) =>
 		// first native view, so the large title and the tab bar found no scroll
 		// view to follow and stayed expanded over the rows.
 		screen: { flex: 1 },
+		// Over the heading's rule.
+		looseAge: { paddingHorizontal: space.lg },
+		age: { paddingLeft: space.sm, backgroundColor: t.bgBase },
 		center: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
 	});

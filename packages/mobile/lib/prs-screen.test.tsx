@@ -1,4 +1,5 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HostedSession } from "./hostedRows";
 import type { HostSnapshot } from "./otherHosts";
@@ -62,7 +63,8 @@ vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
 vi.mock("./pr-filter-control", () => ({ PRFilterControl: "PRFilterControl" }));
 vi.mock("./ProjectSwitcher", () => ({ ProjectSwitcher: "ProjectSwitcher" }));
-vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
+vi.mock("./useMachineFreshness", () => ({ useMachineIssues: () => new Map() }));
+vi.mock("./ListAge", () => ({ ListAge: "ListAge" }));
 vi.mock("./UnpairedState", () => ({ UnpairedState: "UnpairedState" }));
 vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({}), useBoardFailureKind: () => "unreachable" }));
 // Its own focus effect would replace the screen's in this file's single-callback focus fixture.
@@ -242,15 +244,16 @@ it("refreshes without a haptic of its own", async () => {
 // iOS's refresh control scrolls the list down by its spinner's height when
 // `refreshing` turns on without a pull, and never scrolls it back, so each
 // Retry would leave the page ~60 pt lower.
-it("retries from the freshness line without turning on the pull-to-refresh spinner", async () => {
+it("retries from the first heading without turning on the pull-to-refresh spinner", async () => {
 	let answer!: () => void;
 	fixture.refreshAll.mockImplementationOnce(() => new Promise<void>((resolve) => { answer = resolve; }));
-	fixture.hostStates = fixture.hostStates.slice(0, 1);
+	fixture.allSessions = fixture.allSessions.slice(0, 1);
 	act(() => { renderer = create(<PRsScreen />); });
 	const refreshing = () => renderer!.root.findByType("SectionList" as never).props.refreshControl.props.refreshing;
-	type Header = { props: { children: ({ type: unknown; props: { onRetry?: () => void } } | null)[] } };
-	const banner = (renderer!.root.findByType("SectionList" as never).props.ListHeaderComponent as Header).props.children.find((child) => child?.type === "FreshnessLine")!;
-	await act(async () => { banner.props.onRetry!(); });
+	const list = renderer!.root.findByType("SectionList" as never);
+	const heading = list.props.renderSectionHeader({ section: list.props.sections[0] }) as ReactElement<{ trailing: ReactElement<{ hostId?: string; onRetry: () => void }> }>;
+	expect(heading.props.trailing.props.hostId).toBe("mac");
+	await act(async () => { heading.props.trailing.props.onRetry(); });
 	expect(fixture.refreshAll).toHaveBeenCalledTimes(1);
 	expect(fixture.reload).toHaveBeenCalledTimes(1);
 	expect(refreshing()).toBe(false);

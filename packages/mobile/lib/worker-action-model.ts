@@ -12,6 +12,7 @@
  * the branch's commits stay, which is what Restore rebuilds from. A "Stop" entry
  * would therefore be a second name for the same call.
  */
+import { machineBlocks, machineIssueTitle, type MachineIssue } from "./machineFreshness";
 import { symbols, type PlatformSymbol } from "./symbols";
 
 export type WorkerActionId = "open" | "pin" | "unpin" | "markRead" | "markUnread" | "rename" | "resume" | "restore" | "openPr" | "delete";
@@ -21,7 +22,12 @@ export type WorkerAction = {
 	title: string;
 	/** Marks an irreversible row action as destructive in the native menu. */
 	destructive?: boolean;
+	/** The session's machine can't be reached to run it. */
+	disabled?: boolean;
 };
+
+/** A row's menu: the actions the phone can always run, then the machine's, under what they wait for. */
+export type WorkerMenu = { actions: WorkerAction[]; machine?: { title: string; actions: WorkerAction[] } };
 
 export type WorkerActionState = {
 	pinned: boolean;
@@ -75,6 +81,28 @@ export function workerContextActions(state: WorkerActionState): WorkerAction[] {
 	return actions;
 }
 
+/** Open and the pull request show what the phone already has; every other action runs on the machine. */
+const PHONE_ACTIONS: ReadonlySet<WorkerActionId> = new Set(["open", "openPr"]);
+
+/** The actions a session offers while its machine is in `issue`: disabled if it can't run them. */
+export function workerActionsDuring(actions: WorkerAction[], issue: MachineIssue | undefined): WorkerAction[] {
+	if (!machineBlocks(issue)) return actions;
+	return actions.map((action) => (PHONE_ACTIONS.has(action.id) ? action : { ...action, disabled: true }));
+}
+
+/** What heads the machine's actions while it is in `issue`. */
+export function workerMenuNote(issue: MachineIssue | undefined): string | undefined {
+	if (!issue) return undefined;
+	return machineBlocks(issue) ? machineIssueTitle(issue) : `Runs once ${issue.machine} is back`;
+}
+
+/** The menu's sections: one, or the machine's actions apart under `note`. */
+export function workerMenuSections(actions: WorkerAction[], note: string | undefined): WorkerMenu {
+	const machine = note ? actions.filter((action) => !PHONE_ACTIONS.has(action.id)) : [];
+	if (!note || machine.length === 0) return { actions };
+	return { actions: actions.filter((action) => PHONE_ACTIONS.has(action.id)), machine: { title: note, actions: machine } };
+}
+
 /**
  * The row's menu as screen-reader actions, for VoiceOver's Actions rotor and
  * TalkBack's actions menu: neither reader can swipe a row open or long-press
@@ -82,12 +110,12 @@ export function workerContextActions(state: WorkerActionState): WorkerAction[] {
  * row's own activation and is not repeated.
  */
 export function workerAccessibilityActions(actions: readonly WorkerAction[]): { name: WorkerActionId; label: string }[] {
-	return actions.filter((action) => action.id !== "open").map((action) => ({ name: action.id, label: action.title }));
+	return actions.filter((action) => action.id !== "open" && !action.disabled).map((action) => ({ name: action.id, label: action.title }));
 }
 
 /** The action a screen reader asked for, if the row offers it. */
 export function workerActionNamed(actions: readonly WorkerAction[], name: string): WorkerActionId | undefined {
-	return actions.find((action) => action.id === name)?.id;
+	return actions.find((action) => action.id === name && !action.disabled)?.id;
 }
 
 /** Confirmation copy for every Archive entry point, word for word desktop's (SessionArchiveDialog). */

@@ -19,12 +19,14 @@ import { useReducedMotion } from "./useReducedMotion";
 import { workerRowAccessibilityLabel, workerRowPullRequest, type WorkerRowPullRequest } from "./workerRowPullRequest";
 import { prMergeKey, usePRMerges } from "./prMergeTracker";
 import { textSelectionColors } from "./textSelection";
-import { workerContextActions, type WorkerActionId } from "./worker-action-model";
+import { workerActionsDuring, workerContextActions, workerMenuNote, type WorkerActionId } from "./worker-action-model";
 import { WorkerRowActions } from "./worker-row-actions";
 import { WorkerRowInteraction } from "./worker-row-interaction";
 import { Spinner } from "./Spinner";
+import { LatticeActiveContext } from "./chat/latticeActivity";
 import { BoardRowScope } from "./boardRowVisibility";
 import { LatticeCometLoader } from "./chat/LatticeCometLoader";
+import { machineBlocks, type MachineIssue } from "./machineFreshness";
 import { normalizeConversationTitle } from "./chat/conversationMenuModel";
 import { useOpenPage } from "./pageNavigation";
 import { iconSize, space, type } from "./tokens";
@@ -47,7 +49,7 @@ export const WorkerListRow = memo(
 	projectName,
 	ownerLook,
 	machine,
-	unreachable = false,
+	issue,
 	isRenaming,
 	activeSwipeId,
 	updated,
@@ -71,10 +73,10 @@ export const WorkerListRow = memo(
 	ownerLook?: string;
 	machine?: { name: string; appearance: MachineAppearance };
 	/**
-	 * The row's machine can't be reached, so what it shows is the last thing
-	 * heard. Dimmed rather than hidden: the rows are still worth reading.
+	 * What stops the row's machine. Out of reach, the row shows the last thing
+	 * heard: dimmed rather than hidden, as it is still worth reading.
 	 */
-	unreachable?: boolean;
+	issue?: MachineIssue;
 	isRenaming: boolean;
 	activeSwipeId?: string;
 	updated: string;
@@ -103,6 +105,7 @@ export const WorkerListRow = memo(
 	const renaming = useRef(isRenaming);
 	renaming.current = isRenaming;
 	const row = workerRowPresentation(t, session, projectName);
+	const blocked = machineBlocks(issue);
 	// Starts at the title the effect below keeps it at, so a new row does not
 	// render twice: choosing a machine on the board builds every row again.
 	const [renameTitle, setRenameTitle] = useState(row.title);
@@ -198,7 +201,7 @@ export const WorkerListRow = memo(
 	// closed and #15 open, "Open PR" opens #15.
 	const reviewRoute = pr ? reviewRouteForPR(session.id, pr.lead, sessionHostId(session) ?? hostId) : undefined;
 	const terminated = session.isTerminated === true || session.status === "terminated";
-	const contextActions = workerContextActions({
+	const contextActions = workerActionsDuring(workerContextActions({
 		pinned: Boolean(session.isPinned),
 		terminated,
 		restorable: canRestore(session),
@@ -210,7 +213,7 @@ export const WorkerListRow = memo(
 		shared,
 		readable: !cloudRow && typeof session.unread === "boolean" && (session.unread || Boolean(session.replyAt)),
 		unread: workerUnread(session),
-	});
+	}), issue);
 
 	const runAction = useCallback((id: WorkerActionId) => {
 		switch (id) {
@@ -244,8 +247,8 @@ export const WorkerListRow = memo(
 			sessionId={rowKey ?? session.id}
 			enabled={!isRenaming}
 			activeSwipeId={activeSwipeId}
-			rightActions={shared ? null : renderRightActions()}
-			swipeable={!shared}
+			rightActions={shared || blocked ? null : renderRightActions()}
+			swipeable={!shared && !blocked}
 			shellStyle={styles.shell}
 			foregroundStyle={styles.foreground}
 			rowStyle={styles.row}
@@ -260,12 +263,13 @@ export const WorkerListRow = memo(
 				pr,
 				machine: machine?.name,
 				updated,
-				unreachable,
+				unreachable: blocked,
 				unread: workerUnread(session),
 				preview,
 			})}
 			onPress={openSession}
 			actions={contextActions}
+			menuNote={workerMenuNote(issue)}
 			onAction={runAction}
 			onSwipeOpen={onSwipeOpen}
 			onSwipeClose={onSwipeClose}
@@ -283,7 +287,8 @@ export const WorkerListRow = memo(
 					harness={session.harness}
 					ownerLook={ownerLook}
 					machine={machine}
-					unreachable={unreachable}
+					unreachable={blocked}
+					still={Boolean(issue)}
 					isRenaming
 					renameTitle={renameTitle}
 					renameSaving={renameSaving}
@@ -305,7 +310,8 @@ export const WorkerListRow = memo(
 					harness={session.harness}
 					ownerLook={ownerLook}
 					machine={machine}
-					unreachable={unreachable}
+					unreachable={blocked}
+					still={Boolean(issue)}
 					access={access}
 					peopleSessionId={cloudRow ? session.id : undefined}
 					styles={styles}
@@ -325,7 +331,7 @@ export const WorkerListRow = memo(
 		prev.hostId === next.hostId &&
 		prev.machine?.name === next.machine?.name &&
 		prev.machine?.appearance.symbol === next.machine?.appearance.symbol &&
-		prev.unreachable === next.unreachable &&
+		prev.issue === next.issue &&
 		prev.isRenaming === next.isRenaming &&
 		prev.activeSwipeId === next.activeSwipeId &&
 		prev.session === next.session &&
@@ -398,6 +404,7 @@ function WorkerRowContents({
 	ownerLook,
 	machine,
 	unreachable = false,
+	still = false,
 	access,
 	peopleSessionId,
 	isRenaming = false,
@@ -424,6 +431,8 @@ function WorkerRowContents({
 	ownerLook?: string;
 	machine?: { name: string; appearance: MachineAppearance };
 	unreachable?: boolean;
+	/** Nothing has confirmed the state lately, so a working mark rests. */
+	still?: boolean;
 	access?: { role?: "viewer" | "editor"; via?: string };
 	/** A Cloud session's id: someone else in it shows as circles, as on the desktop's board. */
 	peopleSessionId?: string;
@@ -446,7 +455,8 @@ function WorkerRowContents({
 	const quiet = readState === false && (indicator === null || indicator === "merged");
 	const lead = (
 		<View style={styles.lead}>
-			{indicator === "working" ? <LatticeCometLoader color={t.orange} />
+			{indicator === "working" && still ? <LatticeActiveContext.Provider value={false}><LatticeCometLoader color={t.textFaint} /></LatticeActiveContext.Provider>
+			: indicator === "working" ? <LatticeCometLoader color={t.orange} />
 			: indicator ? <WorkerMarkerIcon marker={indicator} t={t} />
 			: <View testID="worker-status-ring" style={styles.ring} />}
 		</View>

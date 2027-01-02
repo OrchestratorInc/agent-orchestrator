@@ -7,7 +7,9 @@ import { classifyConnectionFailure, describeConnectionFailure, userFacingError }
 import { haptics } from "./haptics";
 import { orchestratorLaunchRefusal, type OrchestratorProjectRow } from "./orchestratorView";
 import { hostedRowKey } from "./hostedRows";
+import { machineBlocks, machineIssueTitle } from "./machineFreshness";
 import { useApp } from "./store";
+import { useMachineIssues } from "./useMachineFreshness";
 import { isCloudHost } from "./cloud/mapping";
 import { machineOrchestrators, useCloudOrchestrators } from "./orchestrator/backend";
 import { ENSURE_CHAT_GIVE_UP_MS, ENSURE_CHAT_POLL_MS, ensureChatStep } from "./orchestrator/ensureChat";
@@ -28,7 +30,8 @@ function rowHostId(row: OrchestratorProjectRow, fallback?: string): string {
  */
 export function useOrchestratorLauncher() {
 	const router = useRouter();
-	const { currentHostId, configForHost, refreshHost, launchConductor } = useApp();
+	const { currentHostId, configForHost, refreshHost, launchConductor, actionConfig } = useApp();
+	const issues = useMachineIssues();
 	const [busyProjects, setBusyProjects] = useState<ReadonlySet<string>>(() => new Set());
 	// A ref as well as state: state is a render behind, and a fast double tap must
 	// not slip a second launch in before the first one has re-rendered.
@@ -84,9 +87,13 @@ export function useOrchestratorLauncher() {
 			}
 			const httpStatus = cause instanceof ApiError ? cause.status : undefined;
 			const target = configForHost(hostId);
+			if (!target) {
+				Alert.alert("Couldn't start the orchestrator", userFacingError(cause));
+				return;
+			}
 			const copy = describeConnectionFailure(classifyConnectionFailure(httpStatus), {
-				host: target?.host ?? "",
-				port: target?.httpPort ?? "",
+				host: target.host,
+				port: target.httpPort,
 				platform: Platform.OS,
 			});
 			Alert.alert(copy.title, copy.message);
@@ -102,16 +109,17 @@ export function useOrchestratorLauncher() {
 	const runEnsureChat = useCallback(async (row: OrchestratorProjectRow, hostId: string) => {
 		const key = hostedRowKey(hostId, row.project.id);
 		if (launching.current.has(key)) return;
-		const target = configForHost(hostId);
-		const backend = isCloudHost(hostId) ? cloudBackend : target ? machineOrchestrators(target) : undefined;
-		if (!backend) {
+		if (isCloudHost(hostId) && !cloudBackend) {
 			void runLaunch(row);
 			return;
 		}
+		let target = configForHost(hostId);
 		launching.current.add(key);
 		setBusy(key, true);
 		let fallBack = false;
 		try {
+			// A machine that is reconnecting is waited for.
+			const backend = isCloudHost(hostId) ? cloudBackend! : machineOrchestrators(target = await actionConfig(hostId));
 			const giveUpAt = Date.now() + ENSURE_CHAT_GIVE_UP_MS;
 			for (;;) {
 				const step = ensureChatStep(await backend.ensureChat(row.project.id));
@@ -150,15 +158,27 @@ export function useOrchestratorLauncher() {
 			// Its agent cannot chat: it opens as the project's orchestrator always has.
 			if (fallBack) void runLaunch(row);
 		}
-	}, [cloudBackend, configForHost, openSession, refreshHost, router, runLaunch, setBusy]);
+	}, [cloudBackend, configForHost, openSession, refreshHost, router, runLaunch, setBusy, actionConfig]);
 
 	/** Opens a running orchestrator, or starts or resumes one that is not. */
 	const openOrchestrator = useCallback((row: OrchestratorProjectRow) => {
 		const hostId = rowHostId(row, currentHostId);
 		const shownV2 = modeOf(hostId) === "v2";
+		// Only the machine can start one, so one that can't be reached says so at once.
+		const start = (chat: boolean) => {
+			const issue = issues.get(hostId);
+			if (issue && machineBlocks(issue)) {
+				Alert.alert(machineIssueTitle(issue), undefined, issue.kind === "offline" ? undefined : [
+					{ text: "Cancel", style: "cancel" },
+					{ text: "Retry", onPress: () => void refreshHost(hostId).catch(() => {}) },
+				]);
+				return;
+			}
+			void (chat ? runEnsureChat(row, hostId) : runLaunch(row));
+		};
 		if (shownV2 && row.project.opensInV2) {
 			haptics.tap();
-			void runEnsureChat(row, hostId);
+			start(true);
 			return;
 		}
 		const v2 = shownV2 && Boolean(row.project.identity) && !row.project.identity?.chatUnsupported;
@@ -170,8 +190,8 @@ export function useOrchestratorLauncher() {
 			return;
 		}
 		haptics.tap();
-		void (v2 ? runEnsureChat(row, hostId) : runLaunch(row));
-	}, [currentHostId, modeOf, openSession, runEnsureChat, runLaunch]);
+		start(v2);
+	}, [currentHostId, issues, modeOf, openSession, refreshHost, runEnsureChat, runLaunch]);
 
 	return { busyProjects, openOrchestrator, openSession };
 }

@@ -41,6 +41,7 @@ import { requestDockModel } from "./requestDockModel";
 import { useConnectorRequests } from "./useConnectorRequests";
 import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
+import { machineBlocks } from "../machineFreshness";
 import { useComposerMachineState } from "./useComposerMachineState";
 import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
@@ -767,7 +768,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	}, [cardShowing, connectorShowing, navigation]);
 	// Android's title pill leads with the way back (see `HeaderPill`).
 	const goBack = useCallback(() => backOr(router), [router]);
-	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request && !chatQuestion;
+	const machineAway = Boolean(machineState);
+	const faceWorking = Boolean(orchestratorFace) && chatFocused && headerState === "busy" && !request && !chatQuestion && !machineAway;
 	useLayoutEffect(() => {
 		navigation.setOptions({
 			headerTitle: () => {
@@ -777,6 +779,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 						subtitle={headerSubtitle}
 						harness={headerHarness}
 						state={headerState}
+						away={machineAway}
 						face={orchestratorFace?.look}
 						working={faceWorking}
 						owner={headerOwner}
@@ -785,7 +788,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				return PILL_HEADER ? <HeaderPill onBack={goBack}>{heading}</HeaderPill> : heading;
 			},
 		});
-	}, [faceWorking, goBack, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
+	}, [faceWorking, machineAway, goBack, headerHarness, headerOwner, headerState, headerSubtitle, navigation, orchestratorFace?.look, title, t]);
 	// The route keeps its options when it swaps this screen for the terminal,
 	// which sets only `title`. A `headerTitle` left here outranks it, so the bar
 	// stayed on this screen's last state: the Chat controller the switch stopped,
@@ -831,7 +834,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [accountRestarting, config, conversation.react, session.id, wakesOnSend]);
 	const replyTo = useCallback(({ text, ...source }: ChatExcerpt) => addResponseToChat(text, source), [addResponseToChat]);
-	const messageActions = useMessageActions({ on: Boolean(orchestratorFace), items: conversation.snapshot?.items, storageKey: composerKey, newId: clientMessageId, onReact: canAnswer ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
+	const messageActions = useMessageActions({ on: Boolean(orchestratorFace), items: conversation.snapshot?.items, storageKey: composerKey, newId: clientMessageId, onReact: canAnswer && !machineBlocks(machineState) ? reactTo : undefined, onReply: canAnswer ? replyTo : undefined });
 	useSwipeToReply(canAnswer);
 	const showMessage = useCallback((source: MessageSource) => messageActions?.finder.show?.(source), [messageActions?.finder]);
 	const quoteHandled = useCallback((id: string) => setQuoteRequest((current) => current?.id === id ? undefined : current), []);
@@ -943,9 +946,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		hadOrchestrator: orchestratorOn && !orchestratorV2 && Boolean(orchestratorLink?.identity),
 		settingUp,
+		resting: Boolean(machineState),
+		blocked: machineBlocks(machineState),
 		waitsOnAgents,
 		lookOf: (projectId: string) => bots?.find((bot) => bot.projectId === projectId)?.look,
-	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, waitsOnAgents, bots]);
+	}), [orchestratorLink, orchestratorOn, orchestratorV2, faceName, faceLook, faceCharacter, scheme, settingUp, machineState, waitsOnAgents, bots]);
 	// The composer's view of the conversation: unchanged while a reply streams,
 	// so the composer does not re-render with every word (see composerSnapshot).
 	const sentTurnId = startupView?.openingTurnId ?? wakingTurnId(conversation.snapshot, wakingId);

@@ -8,8 +8,8 @@ import { hostRouteMatches } from "../../lib/hostRoute";
 import { useOrchestratorNames } from "../../lib/orchestrator/useOrchestratorPresentation";
 import { orchestratorProjectSections, projectDetailSessions, projectPageStats } from "../../lib/orchestratorView";
 import { ProjectMachineIndicator, ProjectPageHeader } from "../../lib/project-card";
-import { FreshnessLine } from "../../lib/FreshnessLine";
-import { useMachineFreshness } from "../../lib/useMachineFreshness";
+import { ListAge } from "../../lib/ListAge";
+import { useMachineFreshness, useMachineIssues } from "../../lib/useMachineFreshness";
 import { rememberLastProject } from "../../lib/lastProject";
 import { HostScope, useApp } from "../../lib/store";
 import { useCloud } from "../../lib/cloud/CloudProvider";
@@ -121,7 +121,7 @@ function ProjectScreenContent() {
 	const glassInset = useGlassBarInset();
 	const fab = useFabExpanded();
 	const { id, hostId: routeHostId } = useLocalSearchParams<{ id: string; hostId?: string }>();
-	const { config, currentHostId, hostStates: machineStates, cloud, connection, loading, refresh, projects, sessions, orchestrators, archive, linkHealth } = useApp();
+	const { config, currentHostId, hostStates: machineStates, cloud, connection, loading, refresh, refreshHost, projects, sessions, orchestrators, archive, linkHealth } = useApp();
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const { busyProjects, openOrchestrator } = useOrchestratorLauncher();
 
@@ -154,7 +154,7 @@ function ProjectScreenContent() {
 	);
 
 	// No haptic of its own: each platform's refresh control gives the feedback
-	// it gives everywhere, and the Retry banner that runs it too buzzes once.
+	// it gives everywhere, and the Retry buttons that run it too buzz once.
 	// Retry never drives the pull spinner: see useRefreshActions.
 	const { refreshing, onRefresh, retry, retrying } = useRefreshActions(refresh);
 
@@ -182,6 +182,11 @@ function ProjectScreenContent() {
 	// The header's machine label wears its dot too, so the page says which
 	// machine is behind even after the line under the title scrolls away.
 	const machineFreshness = useMachineFreshness().get(currentHostId ?? "");
+	const issue = useMachineIssues().get(currentHostId ?? "");
+	const retryMachine = useCallback(async () => { if (currentHostId) await refreshHost(currentHostId); }, [currentHostId, refreshHost]);
+	// One Retry on the page: the orchestrator's card has it when there is one to start.
+	const cardRetries = row !== undefined && row.action !== "open";
+	const listAge = useMemo(() => <ListAge hostId={currentHostId} onRetry={cardRetries ? undefined : retry} />, [cardRetries, currentHostId, retry]);
 	// iOS has no floating action button. New task is the compose button at the
 	// bottom right, as the board's tab bar sets it apart and as Notes and Mail
 	// place it: a bottom toolbar's trailing item, on the system's glass. Android
@@ -253,6 +258,7 @@ function ProjectScreenContent() {
 					contentInsetAdjustmentBehavior="automatic"
 					sessions={projectSessions}
 					archiveSources={archiveSources}
+					listAge={listAge}
 					onEmptyChange={setNoWorkersShown}
 					showProject={false}
 					contentBottomInset={insets.bottom + addFabClearance + space.xxl}
@@ -261,21 +267,18 @@ function ProjectScreenContent() {
 					refreshing={refreshing}
 					onRefresh={onRefresh}
 					ListHeaderComponent={
-						<>
-						{/* In the list, under the title: a line with no fill of its own
-						    can't float over rows the way the old banner did. */}
-						<FreshnessLine hostId={currentHostId} retrying={retrying} onRetry={retry} />
 						<ProjectPageHeader
 							row={row}
 							stats={stats}
 							busy={busyProjects.has(hostedRowKey(currentHostId ?? "", row.project.id))}
+							issue={issue}
 							onPress={openOrchestrator}
+							onRetry={retryMachine}
 						/>
-						</>
 					}
 					ListEmptyComponent={
 						<View>
-							<ListSectionHeader label="Workers" count={0} />
+							<ListSectionHeader label="Workers" count={0} trailing={issue ? <View style={styles.age}>{listAge}</View> : undefined} />
 							<EmptyState
 								icon="moon"
 								title="No workers yet"
@@ -294,5 +297,7 @@ function ProjectScreenContent() {
 const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		screen: { flex: 1, backgroundColor: t.bgBase },
+		// Over the heading's rule, as the rule would run behind the text.
+		age: { paddingLeft: space.sm, backgroundColor: t.bgBase },
 		center: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 60 },
 	});
