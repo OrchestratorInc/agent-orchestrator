@@ -132,6 +132,7 @@ const CLEAR_HEADER = SYSTEM_GLASS_HEADER || Platform.OS === "android";
 
 /** The worker's Plan mode, as the composer's settings show a provider's switch. */
 const PLAN_OPTION_ID = "plan";
+const MISSING_SESSION = { title: "Session not found", message: "It may have been deleted, or you may not have access to it." };
 
 type CloudSessionScreenProps = {
 	sessionId: string;
@@ -1000,6 +1001,13 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			</View>
 		);
 	}
+	if (!snapshot && conversation.missing) {
+		return (
+			<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>
+				<EmptyState icon="search" title={MISSING_SESSION.title} message={MISSING_SESSION.message} action={<Button title="Open board" icon="workers" variant="secondary" onPress={() => router.dismissTo("/")} />} />
+			</View>
+		);
+	}
 	if (!session || !orgId) {
 		return (
 			<View accessibilityRole={conversation.error ? "alert" : undefined} style={[styles.center, { paddingTop: headerOverlap }]}>
@@ -1117,7 +1125,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 					onSecondary={canSwitch ? requestSwitch : undefined}
 				/>
 			) : null}
-			{conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
+			{conversation.missing && snapshot ? <InlineBanner tone="danger" icon="warning" title={MISSING_SESSION.title} body={MISSING_SESSION.message} />
+				: conversation.error && snapshot ? <InlineBanner tone="danger" icon="offline" title="Showing the last update" body={conversation.error} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} /> : null}
 		</>
 	);
 

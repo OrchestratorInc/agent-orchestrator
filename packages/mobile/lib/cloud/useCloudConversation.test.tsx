@@ -1884,3 +1884,57 @@ describe("queued messages", () => {
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
 	});
 });
+
+describe("a session Cloud can't find", () => {
+	const gone = () => new CloudError("The requested resource was not found.", { status: 404, code: "not_found" });
+
+	it("is missing with nothing to show while the board still lists it, even when the chat's read fails another way", async () => {
+		const client = cloud();
+		(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValue(gone());
+		client.listChatEvents.mockRejectedValue(new CloudError("offline", { status: 0 }));
+		await open(client);
+		await settle();
+		expect(chat.missing).toBe(true);
+		expect(chat.snapshot).toBeNull();
+	});
+
+	it("is not missing when Cloud can't be reached or fails", async () => {
+		for (const status of [0, 500]) {
+			const client = cloud();
+			(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValue(new CloudError("x", { status }));
+			await open(client);
+			await settle();
+			expect(chat.missing).toBe(false);
+			expect(chat.error).toBeTruthy();
+			close();
+		}
+	});
+
+	it("is not undone by an older read that answers late", async () => {
+		const client = cloud();
+		const getSession = client.getSession as ReturnType<typeof vi.fn>;
+		await open(client);
+		await settle();
+		let answerOlder!: (value: unknown) => void;
+		getSession.mockImplementationOnce(() => new Promise((resolve) => { answerOlder = resolve; })).mockRejectedValueOnce(gone());
+		let older!: Promise<void>;
+		await act(async () => { older = chat.refresh(); await chat.refresh(); });
+		expect(chat.missing).toBe(true);
+		await act(async () => { answerOlder({ session: SESSION }); await older; });
+		expect(chat.missing).toBe(true);
+	});
+
+	it("stays missing through an outage and opens once Cloud finds it again", async () => {
+		const client = cloud();
+		(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValueOnce(gone()).mockRejectedValueOnce(new CloudError("offline", { status: 0 }));
+		await open(client);
+		await settle();
+		expect(chat.missing).toBe(true);
+		await act(async () => { await chat.refresh(); });
+		expect(client.getSession).toHaveBeenCalledTimes(2);
+		expect(chat.missing).toBe(true);
+		await act(async () => { await chat.refresh(); });
+		expect(chat.missing).toBe(false);
+		expect(chat.error).toBeNull();
+	});
+});

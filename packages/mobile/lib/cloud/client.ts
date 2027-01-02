@@ -3,7 +3,7 @@ import type { InputResponse } from "../chat/types";
 import { noteRequestAnswered } from "../answeredRequests";
 import { isTimeoutError, request } from "../request";
 import { CLOUD_API_PREFIX, cloudAddressIsSafe, cloudWebSocketBase } from "./config";
-import { CloudAuthError, CloudError, isPlanRefusal } from "./errors";
+import { CloudAuthError, CloudError, isPlanRefusal, statusOnlyCloudMessage } from "./errors";
 import { FREE_HOUR_USED_CODE, FREE_HOUR_USED_MESSAGE } from "./plan";
 import type {
 	CloudArtifact,
@@ -187,13 +187,13 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | u
  * only without the body's message and code.
  */
 function refusalWithoutBody(response: Response): CloudError {
-	const message = `Orchestrator Cloud request failed (${response.status}).`;
+	const message = statusOnlyCloudMessage(response.status);
 	if (response.status === 401) return new CloudAuthError(message, { status: 401 });
 	return new CloudError(message, { status: response.status, retryAfterMs: retryAfterMs(response.headers.get("retry-after")) });
 }
 
 async function errorFromResponse(response: Response): Promise<CloudError> {
-	let message = `Orchestrator Cloud request failed (${response.status}).`;
+	let message = statusOnlyCloudMessage(response.status);
 	let code: string | undefined;
 	let requestId: string | undefined;
 	let details: Record<string, unknown> | undefined;
