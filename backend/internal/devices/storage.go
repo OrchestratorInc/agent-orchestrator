@@ -1,8 +1,11 @@
 package devices
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,13 +19,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-// The storage sweep deletes what an app build leaves behind in AO's
-// worktrees once nobody needs it: Xcode's DerivedData for a worktree that is
-// gone, and the build outputs of sessions untouched for a few days. Each is
-// rebuilt on the next build. Shared caches (Gradle, CocoaPods, Xcode's module
-// cache) stay, because they keep every rebuild fast, and nothing outside AO's
-// worktrees is touched: not the user's own projects, not their DerivedData.
-
 // WorkspaceInfo is what the storage sweep and the Storage page need to know
 // about a session's worktree.
 type WorkspaceInfo struct {
@@ -31,11 +27,13 @@ type WorkspaceInfo struct {
 	// unknown, and an unknown session's worktree is left alone.
 	LastActive time.Time
 	// Busy is an agent at work in it now.
-	Busy    bool
-	Session domain.SessionID
-	Title   string
-	Project string
-	Ended   bool
+	Busy       bool
+	Session    domain.SessionID
+	Title      string
+	Project    string
+	Ended      bool
+	EndedAt    time.Time
+	Generation int64
 }
 
 // WorkspaceLister lists the sessions' worktrees, ended sessions included.
@@ -49,9 +47,12 @@ var (
 	sweepEvery = 24 * time.Hour
 )
 
-// staleBuildsAfter is how long a session goes untouched before its build
-// outputs are deleted.
-const staleBuildsAfter = 72 * time.Hour
+const (
+	archiveGrace          = 72 * time.Hour
+	staleBuildsAfter      = 72 * time.Hour
+	openSessionInactivity = 21 * 24 * time.Hour
+	sweepBatchSize        = 4
+)
 
 // plutilTimeout bounds reading one DerivedData folder's info.plist.
 const plutilTimeout = 10 * time.Second
@@ -82,21 +83,35 @@ var holdsWork = func(ctx context.Context, worktree, dir string) bool {
 	if err != nil {
 		return true
 	}
-	out, err := process.CommandContext(ctx, "git", "-C", worktree, "ls-files", "--cached", "--others", "--exclude-standard", "--", rel).Output()
+	out, err := process.CommandContext(ctx, "git", "-C", worktree, "--literal-pathspecs", "ls-files", "--cached", "--others", "--exclude-standard", "--", rel).Output()
 	return err != nil || strings.TrimSpace(string(out)) != ""
 }
 
 // StorageSweep is what one sweep freed.
 type StorageSweep struct {
-	// BuildOutputs and DerivedData are the bytes deleted from each.
-	BuildOutputs int64
+	SessionFiles int64
 	DerivedData  int64
-	// Removed lists the folders deleted.
-	Removed []string
+	Removed      []string
+	more         bool
 }
 
-// sweepStorageLoop runs the sweep, and those of made devices (made.go) and saved builds (builds.go), once after sweepDelay and then every
-// sweepEvery until ctx ends.
+type archiveObservation struct {
+	Generation int64
+	Since      time.Time
+}
+
+type sweepState struct {
+	After   string
+	Undated map[domain.SessionID]archiveObservation
+}
+
+func (ws WorkspaceInfo) eligibleForPackages(now time.Time) bool {
+	if ws.Ended {
+		return !ws.EndedAt.IsZero() && now.Sub(ws.EndedAt) >= archiveGrace && now.Sub(ws.LastActive) >= archiveGrace
+	}
+	return !ws.LastActive.IsZero() && now.Sub(ws.LastActive) > openSessionInactivity
+}
+
 func (s *Service) sweepStorageLoop(ctx context.Context) {
 	defer s.background.Done()
 	timer := time.NewTimer(sweepDelay)
@@ -107,131 +122,108 @@ func (s *Service) sweepStorageLoop(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
-		s.sweepStorage(ctx)
+		if s.sweepStorage(ctx).more {
+			timer.Reset(time.Minute)
+			continue
+		}
 		s.sweepMade(ctx)
 		s.sweepBuilds(ctx)
 		timer.Reset(sweepEvery)
 	}
 }
 
-// sweepStorage deletes stale build outputs and DerivedData while device
-// support is on. What an earlier delete left goes either way.
 func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 	var swept StorageSweep
 	s.filesMu.Lock()
-	defer s.filesMu.Unlock()
 	s.emptySweptDirs()
-	if s.cfg.Workspaces == nil || !Enabled(s.cfg.DataDir) {
+	s.filesMu.Unlock()
+	if s.cfg.Workspaces == nil && s.cfg.SweepWorkspaces == nil {
 		return swept
 	}
-	roots := managedRoots(filepath.Join(s.cfg.DataDir, "worktrees"))
-	if len(roots) == 0 {
-		return swept
+	path := filepath.Join(s.cfg.DataDir, "devices", "storage-sweep.json")
+	var state sweepState
+	if raw, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(raw, &state); err != nil {
+			state = sweepState{}
+		}
 	}
-	targets, err := s.sweepTargets(ctx, roots)
+	previous := state
+	folders, err := s.sessionFolders(ctx, &state)
 	if err != nil {
-		s.log.Warn("device storage sweep: list sessions", "err", err)
+		s.log.Warn("storage sweep: list sessions", "err", err)
 		return swept
 	}
-	// A folder written lately is in use, whatever its session says: a build
-	// running now, or someone building by hand in a quiet session's worktree.
-	recent := s.cfg.Now().Add(-staleBuildsAfter)
-	for _, worktree := range targets.trees {
-		for _, dir := range buildOutputDirs(ctx, worktree) {
-			if ctx.Err() != nil {
-				return swept
-			}
-			if !deletable(ctx, worktree, dir) || writtenSince(ctx, dir, recent) {
-				continue
-			}
-			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return slices.Contains(t.trees, worktree) }) {
-				continue
-			}
-			if freed, ok := s.removeDir(dir); ok {
-				swept.BuildOutputs += freed
-				swept.Removed = append(swept.Removed, dir)
-			}
+	slices.SortFunc(folders, func(a, b sessionFolder) int { return cmp.Compare(a.Path, b.Path) })
+	count := 0
+	for _, folder := range folders {
+		if ctx.Err() != nil {
+			break
+		}
+		if folder.Busy || folder.Path <= state.After {
+			continue
+		}
+		if info, err := os.Stat(folder.Path); err != nil || !info.IsDir() {
+			continue
+		}
+		if count == sweepBatchSize {
+			swept.more = true
+			break
+		}
+		count++
+		state.After = folder.Path
+		if err := s.deleteFolderFiles(ctx, folder, &state, &swept); err != nil {
+			s.log.Debug("storage sweep: skipped session", "session", folder.Session, "err", err)
 		}
 	}
-	if derived := s.derivedDataDir(); derived != "" {
-		entries, _ := os.ReadDir(derived)
-		for _, entry := range entries {
-			if ctx.Err() != nil {
-				return swept
-			}
-			dir := filepath.Join(derived, entry.Name())
-			if !derivedDataGone(ctx, dir, roots, targets.stale, targets.live) || writtenSince(ctx, dir, recent) {
-				continue
-			}
-			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return derivedDataGone(ctx, dir, roots, t.stale, t.live) }) {
-				continue
-			}
-			if freed, ok := s.removeDir(dir); ok {
-				swept.DerivedData += freed
-				swept.Removed = append(swept.Removed, dir)
-			}
+	if !swept.more {
+		state.After = ""
+	}
+	if state.After != previous.After || !maps.Equal(state.Undated, previous.Undated) {
+		if err := writeFileAtomic(path, state); err != nil {
+			s.log.Warn("storage sweep: save progress", "err", err)
+			swept.more = false
 		}
+	}
+	if !swept.more && Enabled(s.cfg.DataDir) && s.derivedDataDir() != "" {
+		s.sweepDerivedData(ctx, folders, &state, &swept)
 	}
 	if len(swept.Removed) > 0 {
-		s.log.Info("device storage sweep", "build_outputs_bytes", swept.BuildOutputs, "derived_data_bytes", swept.DerivedData, "folders", len(swept.Removed))
+		s.log.Info("storage sweep", "session_files_bytes", swept.SessionFiles, "derived_data_bytes", swept.DerivedData, "folders", len(swept.Removed))
 	}
 	return swept
 }
 
-// sweepTargets is what one look at the sessions allows the sweep to delete.
-type sweepTargets struct {
-	// trees are the worktrees of sessions untouched for staleBuildsAfter.
-	trees []string
-	// stale and live hold each worktree as written and as resolved, so a
-	// DerivedData folder recorded either way matches it.
-	stale, live []string
-}
-
-// sweepTargets sorts the sessions' worktrees into stale and live.
-func (s *Service) sweepTargets(ctx context.Context, roots []string) (sweepTargets, error) {
-	var targets sweepTargets
-	workspaces, err := s.cfg.Workspaces(ctx)
-	if err != nil {
-		return targets, err
+func (s *Service) sweepDerivedData(ctx context.Context, folders []sessionFolder, state *sweepState, swept *StorageSweep) {
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
+	roots := managedRoots(filepath.Join(s.cfg.DataDir, "worktrees"))
+	derived := s.derivedDataDir()
+	entries, _ := os.ReadDir(derived)
+	recent := s.cfg.Now().Add(-staleBuildsAfter)
+	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return
+		}
+		dir := filepath.Join(derived, entry.Name())
+		if !derivedDataGone(ctx, dir, roots, folders) || writtenSince(ctx, dir, recent) {
+			continue
+		}
+		current, err := s.sessionFolders(ctx, state)
+		if err != nil || !derivedDataGone(ctx, dir, roots, current) {
+			continue
+		}
+		if freed, ok := s.removeDir(dir); ok {
+			swept.DerivedData += freed
+			swept.Removed = append(swept.Removed, dir)
+		}
 	}
-	now := s.cfg.Now()
-	for _, ws := range workspaces {
-		if ws.Path == "" || !inside(roots, ws.Path) {
-			continue
-		}
-		if ws.Busy || ws.LastActive.IsZero() || now.Sub(ws.LastActive) < staleBuildsAfter {
-			targets.live = append(targets.live, identities(ws.Path)...)
-			continue
-		}
-		if info, err := os.Stat(ws.Path); err != nil || !info.IsDir() {
-			continue
-		}
-		targets.stale = append(targets.stale, identities(ws.Path)...)
-		targets.trees = append(targets.trees, filepath.Clean(ws.Path))
-	}
-	// Two sessions can share a worktree (an ended orchestrator and the one
-	// that replaced it): one still in use keeps its build outputs.
-	targets.trees = slices.DeleteFunc(targets.trees, func(tree string) bool {
-		ids := identities(tree)
-		return insideAny(targets.live, ids) || insideAny(ids, targets.live)
-	})
-	return targets, nil
-}
-
-// stillSweepable asks the sessions again right before a folder is deleted:
-// the sweep spends a while on git and plist reads, and a session that came
-// back to work in the meantime may be building into it. When the sessions
-// cannot be read, nothing is deleted.
-func (s *Service) stillSweepable(ctx context.Context, roots []string, allowed func(sweepTargets) bool) bool {
-	targets, err := s.sweepTargets(ctx, roots)
-	return err == nil && allowed(targets)
 }
 
 // derivedDataGone reports whether a DerivedData folder was built for a
 // workspace in a stale worktree, or in an AO worktree that no longer exists.
 // One in a session still in use stays even when its workspace file moved, and
 // a folder for any other workspace is the user's own and stays.
-func derivedDataGone(ctx context.Context, dir string, roots, stale, live []string) bool {
+func derivedDataGone(ctx context.Context, dir string, roots []string, folders []sessionFolder) bool {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return false
@@ -241,13 +233,16 @@ func derivedDataGone(ctx context.Context, dir string, roots, stale, live []strin
 		return false
 	}
 	ids := identities(workspace)
-	switch {
-	case insideAny(live, ids):
-		return false
-	case insideAny(stale, ids):
-		return true
+	stale := false
+	for _, folder := range folders {
+		if insideAny(folder.paths, ids) {
+			if folder.Busy {
+				return false
+			}
+			stale = true
+		}
 	}
-	return !worktreeExists(roots, workspace)
+	return stale || !worktreeExists(roots, workspace)
 }
 
 // worktreeExists reports whether the git worktree holding path is still

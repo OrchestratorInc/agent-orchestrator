@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -72,7 +74,8 @@ type folderSizes struct {
 // sessions can share one, as an ended orchestrator and its replacement do.
 type sessionFolder struct {
 	WorkspaceInfo
-	sessions []domain.SessionID
+	sessions   []domain.SessionID
+	nativeOnly bool
 	// paths are all its names, links to it included: a process may show any.
 	paths []string
 }
@@ -86,15 +89,99 @@ var runningCommands = func(ctx context.Context) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, psTimeout)
 	defer cancel()
-	out, err := process.CommandContext(ctx, "ps", "-axww", "-o", "args=").Output()
+	out, err := process.CommandContext(ctx, "ps", "-axww", "-o", "pid=,args=").Output()
 	return string(out), err
+}
+
+func sweepCommands(ctx context.Context) (string, error) {
+	commands, err := runningCommands(ctx)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, psTimeout)
+	defer cancel()
+	// macOS WorkingDir runs lsof. Collect all cwd records in one call per
+	// snapshot instead of spawning a subprocess for every PID.
+	var dirs map[string]string
+	if runtime.GOOS == "darwin" {
+		out, err := process.CommandContext(ctx, "lsof", "-nP", "-d", "cwd", "-Fpn").Output()
+		if err != nil {
+			return "", err
+		}
+		dirs = make(map[string]string)
+		var pid string
+		for line := range strings.SplitSeq(string(out), "\n") {
+			if id, ok := strings.CutPrefix(line, "p"); ok {
+				pid = id
+			} else if dir, ok := strings.CutPrefix(line, "n"); ok && filepath.IsAbs(dir) {
+				dirs[pid] = dir
+			}
+		}
+	}
+	var paths strings.Builder
+	paths.WriteString(commands)
+	for line := range strings.SplitSeq(commands, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		pid, _ := strconv.Atoi(fields[0])
+		cwd := dirs[fields[0]]
+		if runtime.GOOS == "linux" && pid > 0 {
+			// Exited processes and other users' processes may have no readable cwd.
+			cwd, _ = process.WorkingDir(ctx, pid)
+		}
+		if cwd != "" {
+			paths.WriteString("\n" + cwd)
+		}
+		for _, arg := range fields[1:] {
+			output := strings.Contains(arg, "node_modules/") || strings.Contains(arg, "Pods/") ||
+				strings.Contains(arg, "build/") || strings.Contains(arg, ".cxx/")
+			if !output || filepath.IsAbs(arg) {
+				continue
+			}
+			if cwd == "" {
+				if pid > 0 && processExited(pid) {
+					break
+				}
+				return "", errors.New("cannot resolve a relative package or build path")
+			}
+			paths.WriteString("\n" + filepath.Join(cwd, arg))
+		}
+	}
+	return paths.String(), nil
+}
+
+// A process may disappear between ps and the working directory lookup.
+// A permission error is not evidence that the process exited.
+func processExited(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = p.Release() }()
+	err = p.Signal(syscall.Signal(0))
+	return errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH)
+}
+
+func mentionsWorkspace(commands, path string) bool {
+	for {
+		_, rest, found := strings.Cut(commands, path)
+		if !found {
+			return false
+		}
+		if rest == "" || strings.IndexByte("/ \t\n\r'\"", rest[0]) >= 0 {
+			return true
+		}
+		commands = rest
+	}
 }
 
 // sessionFiles lists the session folders with something to delete, and whether
 // they are still being measured, which it starts when the sizes are missing or
 // old.
 func (s *Service) sessionFiles(ctx context.Context) (files []SessionFiles, measuring bool, err error) {
-	folders, err := s.sessionFolders(ctx)
+	folders, err := s.sessionFolders(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -118,17 +205,33 @@ func (s *Service) sessionFiles(ctx context.Context) (files []SessionFiles, measu
 
 // sessionFolders lists the sessions' folders inside AO's worktrees. One is busy
 // when any session in it, above it or below it is.
-func (s *Service) sessionFolders(ctx context.Context) ([]sessionFolder, error) {
-	if s.cfg.Workspaces == nil {
+func (s *Service) sessionFolders(ctx context.Context, state *sweepState) ([]sessionFolder, error) {
+	list := s.cfg.Workspaces
+	if state != nil && s.cfg.SweepWorkspaces != nil {
+		list = s.cfg.SweepWorkspaces
+	}
+	if list == nil {
 		return nil, nil
 	}
 	roots := managedRoots(filepath.Join(s.cfg.DataDir, "worktrees"))
-	workspaces, err := s.cfg.Workspaces(ctx)
+	var err error
+	var commands string
+	if state != nil {
+		commands, err = sweepCommands(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	workspaces, err := list(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var folders []sessionFolder
-	var busy []string
+	var busy, keepPackages []string
+	devicesOn := state != nil && Enabled(s.cfg.DataDir)
+	byPath := make(map[string]int)
+	undated := make(map[domain.SessionID]archiveObservation)
+	now := s.cfg.Now().UTC()
 	for _, ws := range workspaces {
 		if ws.Path == "" || !inside(roots, ws.Path) {
 			continue
@@ -139,11 +242,31 @@ func (s *Service) sessionFolders(ctx context.Context) ([]sessionFolder, error) {
 			// A link to a folder elsewhere, which is not Orchestrator's.
 			continue
 		}
-		if ws.Busy {
-			busy = append(busy, ws.Path)
+		if state != nil {
+			if ws.Ended && ws.EndedAt.IsZero() {
+				seen := state.Undated[ws.Session]
+				if seen.Generation != ws.Generation || seen.Since.IsZero() {
+					seen = archiveObservation{Generation: ws.Generation, Since: now}
+				}
+				undated[ws.Session] = seen
+				ws.EndedAt = seen.Since
+			}
+			if !ws.eligibleForPackages(now) {
+				if devicesOn && !ws.Ended && !ws.LastActive.IsZero() && now.Sub(ws.LastActive) >= staleBuildsAfter {
+					keepPackages = append(keepPackages, ids...)
+				} else {
+					ws.Busy = true
+				}
+			}
+			ws.Busy = ws.Busy || (s.cfg.Mutating != nil && s.cfg.Mutating(ws.Session)) ||
+				slices.ContainsFunc(ids, func(path string) bool { return mentionsWorkspace(commands, path) })
 		}
-		i := slices.IndexFunc(folders, func(f sessionFolder) bool { return f.Path == ws.Path })
-		if i < 0 {
+		if ws.Busy {
+			busy = append(busy, ids...)
+		}
+		i, found := byPath[ws.Path]
+		if !found {
+			byPath[ws.Path] = len(folders)
 			folders = append(folders, sessionFolder{WorkspaceInfo: ws, sessions: []domain.SessionID{ws.Session}, paths: ids})
 			continue
 		}
@@ -153,9 +276,32 @@ func (s *Service) sessionFolders(ctx context.Context) ([]sessionFolder, error) {
 			folders[i].WorkspaceInfo = ws
 		}
 	}
+	if state != nil {
+		state.Undated = undated
+	}
+	key := func(path string) string {
+		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+			path = strings.ToLower(path)
+		}
+		return path + string(filepath.Separator)
+	}
+	for i := range busy {
+		busy[i] = key(busy[i])
+	}
+	for i := range keepPackages {
+		keepPackages[i] = key(keepPackages[i])
+	}
+	overlaps := func(paths, protected []string) bool {
+		return slices.ContainsFunc(paths, func(path string) bool {
+			path = key(path)
+			return slices.ContainsFunc(protected, func(other string) bool {
+				return strings.HasPrefix(path, other) || strings.HasPrefix(other, path)
+			})
+		})
+	}
 	for i := range folders {
-		path := []string{folders[i].Path}
-		folders[i].Busy = insideAny(busy, path) || insideAny(path, busy)
+		folders[i].Busy = overlaps(folders[i].paths, busy)
+		folders[i].nativeOnly = overlaps(folders[i].paths, keepPackages)
 	}
 	return folders, nil
 }
@@ -303,15 +449,30 @@ func (s *Service) usedByProcess(commands string, folder sessionFolder, dirs []st
 // aside before deleting it, so none is left half deleted, and stops when one
 // cannot be moved.
 func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) error {
+	return s.deleteFolderFiles(ctx, sessionFolder{WorkspaceInfo: WorkspaceInfo{Session: id}}, nil, nil)
+}
+
+func (s *Service) deleteFolderFiles(ctx context.Context, target sessionFolder, state *sweepState, swept *StorageSweep) error {
 	s.filesMu.Lock()
 	defer s.filesMu.Unlock()
-	folder, err := s.freeFolder(ctx, id, nil)
-	if err != nil {
-		return err
+	folder := target
+	var err error
+	if state == nil {
+		folder, err = s.freeFolder(ctx, target, nil, nil)
+		if err != nil {
+			return err
+		}
 	}
-	dirs := slices.DeleteFunc(installedDirs(ctx, folder.Path), func(dir string) bool { return !deletable(ctx, folder.Path, dir) })
+	candidates := installedDirs
+	if folder.nativeOnly {
+		candidates = buildOutputDirs
+	}
+	dirs := slices.DeleteFunc(candidates(ctx, folder.Path), func(dir string) bool { return !deletable(ctx, folder.Path, dir) })
 	// An install or a build may write deep inside without its folder changing.
 	recent := s.cfg.Now().Add(-writingFor)
+	if state != nil {
+		recent = s.cfg.Now().Add(-staleBuildsAfter)
+	}
 	quiet := func(dir string) error {
 		if written := writtenSince(ctx, dir, recent); ctx.Err() != nil {
 			return ctx.Err()
@@ -328,12 +489,16 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	s.emptySweptDirs()
-	var moved []string
+	if state == nil {
+		s.emptySweptDirs()
+	}
+	type movedFolder struct{ dir, aside string }
+	var moved []movedFolder
 	for _, dir := range dirs {
-		if _, err = s.freeFolder(ctx, id, dirs); err != nil {
+		if _, err = s.freeFolder(ctx, folder, dirs, state); err != nil {
 			break
 		}
+		// Git state and deep files can change during process and session inspection.
 		if !deletable(ctx, folder.Path, dir) {
 			if err = ctx.Err(); err != nil {
 				break
@@ -343,16 +508,29 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 		if err = quiet(dir); err != nil {
 			break
 		}
+		if !removable(folder.Path, dir) || ctx.Err() != nil {
+			err = errFilesInUse
+			break
+		}
 		aside, moveErr := s.moveAside(dir)
 		if moveErr != nil {
 			err = apierr.Unavailable(codeStorageFailed, "Some packages or builds could not be deleted: "+moveErr.Error())
 			break
 		}
-		moved = append(moved, aside)
+		moved = append(moved, movedFolder{dir, aside})
 	}
-	for _, aside := range moved {
-		if stays := os.RemoveAll(aside); stays != nil && err == nil {
-			err = apierr.Unavailable(codeStorageFailed, "Some packages or builds could not be deleted: "+stays.Error())
+	for _, move := range moved {
+		var size int64
+		if swept != nil {
+			size, _ = diskusage.Dir(ctx, filepath.Join(move.aside, "x"))
+		}
+		if stays := os.RemoveAll(move.aside); stays != nil {
+			if err == nil {
+				err = apierr.Unavailable(codeStorageFailed, "Some packages or builds could not be deleted: "+stays.Error())
+			}
+		} else if swept != nil {
+			swept.SessionFiles += size
+			swept.Removed = append(swept.Removed, move.dir)
 		}
 	}
 	for _, dir := range s.sweptDirs() {
@@ -372,21 +550,27 @@ func (s *Service) deleteSessionFiles(ctx context.Context, id domain.SessionID) e
 
 // freeFolder is the session's folder, once nothing works in it or runs from
 // dirs. What cannot be told counts as in use.
-func (s *Service) freeFolder(ctx context.Context, id domain.SessionID, dirs []string) (sessionFolder, error) {
-	folders, err := s.sessionFolders(ctx)
-	if err != nil {
-		return sessionFolder{}, apierr.Unavailable(codeStorageFailed, "The sessions could not be read: "+err.Error())
-	}
-	i := slices.IndexFunc(folders, func(f sessionFolder) bool { return slices.Contains(f.sessions, id) })
-	if i < 0 {
-		return sessionFolder{}, apierr.NotFound(codeStorageNotFound, "This session has no folder to clean up.")
-	}
-	if folders[i].Busy {
-		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "An agent is working in this session.", nil)
-	}
+func (s *Service) freeFolder(ctx context.Context, target sessionFolder, dirs []string, state *sweepState) (sessionFolder, error) {
 	commands, err := runningCommands(ctx)
 	if err != nil {
 		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "Could not tell whether something is running from this session's packages.", nil)
+	}
+	folders, err := s.sessionFolders(ctx, state)
+	if err != nil {
+		return sessionFolder{}, apierr.Unavailable(codeStorageFailed, "The sessions could not be read: "+err.Error())
+	}
+	i := slices.IndexFunc(folders, func(f sessionFolder) bool { return slices.Contains(f.sessions, target.Session) })
+	if i < 0 {
+		return sessionFolder{}, apierr.NotFound(codeStorageNotFound, "This session has no folder to clean up.")
+	}
+	if target.Path != "" && folders[i].Path != target.Path {
+		return sessionFolder{}, errFilesInUse
+	}
+	if state != nil && (folders[i].Session != target.Session || folders[i].Ended != target.Ended || folders[i].Generation != target.Generation || folders[i].nativeOnly != target.nativeOnly) {
+		return sessionFolder{}, errFilesInUse
+	}
+	if folders[i].Busy {
+		return sessionFolder{}, apierr.Conflict(codeStorageInUse, "An agent is working in this session.", nil)
 	}
 	if s.usedByProcess(commands, folders[i], dirs) {
 		return sessionFolder{}, errFilesInUse

@@ -272,7 +272,7 @@ func (q *Queries) GetClientRequestSession(ctx context.Context, clientRequestID s
 
 const getSession = `-- name: GetSession :one
 SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    activity_state, activity_last_at, is_terminated, terminated_at, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
     created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
@@ -304,6 +304,7 @@ type GetSessionRow struct {
 	ActivityState                    domain.ActivityState
 	ActivityLastAt                   time.Time
 	IsTerminated                     bool
+	TerminatedAt                     sql.NullTime
 	Branch                           string
 	WorkspacePath                    string
 	RuntimeHandleID                  string
@@ -403,6 +404,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ActivityState,
 		&i.ActivityLastAt,
 		&i.IsTerminated,
+		&i.TerminatedAt,
 		&i.Branch,
 		&i.WorkspacePath,
 		&i.RuntimeHandleID,
@@ -493,7 +495,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 
 const getSessionByAutomationRunID = `-- name: GetSessionByAutomationRunID :one
 SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    activity_state, activity_last_at, is_terminated, terminated_at, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
     created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
@@ -525,6 +527,7 @@ type GetSessionByAutomationRunIDRow struct {
 	ActivityState                    domain.ActivityState
 	ActivityLastAt                   time.Time
 	IsTerminated                     bool
+	TerminatedAt                     sql.NullTime
 	Branch                           string
 	WorkspacePath                    string
 	RuntimeHandleID                  string
@@ -624,6 +627,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ActivityState,
 		&i.ActivityLastAt,
 		&i.IsTerminated,
+		&i.TerminatedAt,
 		&i.Branch,
 		&i.WorkspacePath,
 		&i.RuntimeHandleID,
@@ -930,7 +934,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 
 const listAllSessions = `-- name: ListAllSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    activity_state, activity_last_at, is_terminated, terminated_at, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
     created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
@@ -962,6 +966,7 @@ type ListAllSessionsRow struct {
 	ActivityState                    domain.ActivityState
 	ActivityLastAt                   time.Time
 	IsTerminated                     bool
+	TerminatedAt                     sql.NullTime
 	Branch                           string
 	WorkspacePath                    string
 	RuntimeHandleID                  string
@@ -1067,6 +1072,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.ActivityState,
 			&i.ActivityLastAt,
 			&i.IsTerminated,
+			&i.TerminatedAt,
 			&i.Branch,
 			&i.WorkspacePath,
 			&i.RuntimeHandleID,
@@ -1246,7 +1252,7 @@ func (q *Queries) ListHarnessSessionUsage(ctx context.Context, harnesses []domai
 
 const listLiveSessions = `-- name: ListLiveSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    activity_state, activity_last_at, is_terminated, terminated_at, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
     created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
@@ -1278,6 +1284,7 @@ type ListLiveSessionsRow struct {
 	ActivityState                    domain.ActivityState
 	ActivityLastAt                   time.Time
 	IsTerminated                     bool
+	TerminatedAt                     sql.NullTime
 	Branch                           string
 	WorkspacePath                    string
 	RuntimeHandleID                  string
@@ -1384,6 +1391,7 @@ func (q *Queries) ListLiveSessions(ctx context.Context) ([]ListLiveSessionsRow, 
 			&i.ActivityState,
 			&i.ActivityLastAt,
 			&i.IsTerminated,
+			&i.TerminatedAt,
 			&i.Branch,
 			&i.WorkspacePath,
 			&i.RuntimeHandleID,
@@ -1891,7 +1899,7 @@ func (q *Queries) ListRunningHarnesses(ctx context.Context) ([]domain.AgentHarne
 
 const listSessionsByProject = `-- name: ListSessionsByProject :many
 SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    activity_state, activity_last_at, is_terminated, terminated_at, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
     created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
     preview_revision, cleanup_generation, runtime_launch_id,
@@ -1923,6 +1931,7 @@ type ListSessionsByProjectRow struct {
 	ActivityState                    domain.ActivityState
 	ActivityLastAt                   time.Time
 	IsTerminated                     bool
+	TerminatedAt                     sql.NullTime
 	Branch                           string
 	WorkspacePath                    string
 	RuntimeHandleID                  string
@@ -2028,6 +2037,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ActivityState,
 			&i.ActivityLastAt,
 			&i.IsTerminated,
+			&i.TerminatedAt,
 			&i.Branch,
 			&i.WorkspacePath,
 			&i.RuntimeHandleID,

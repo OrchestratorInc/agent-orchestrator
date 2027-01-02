@@ -2303,6 +2303,32 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session
 	return page.Sessions, nil
 }
 
+// ListForStorageSweep includes hidden workspace owners without loading display details.
+func (s *Service) ListForStorageSweep(ctx context.Context) ([]domain.Session, error) {
+	records, err := s.store.ListAllSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []domain.SessionID
+	for _, rec := range records {
+		if rec.Metadata.WorkspacePath != "" {
+			ids = append(ids, rec.ID)
+		}
+	}
+	prs, err := s.store.ListPRFactsForSessions(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	overlay := s.activityOverlay(ctx, records)
+	out := make([]domain.Session, 0, len(ids))
+	for _, rec := range records {
+		if rec.Metadata.WorkspacePath != "" {
+			out = append(out, domain.Session{SessionRecord: withActivityOverlay(rec, overlay), PRs: prs[rec.ID]})
+		}
+	}
+	return out, nil
+}
+
 // ListPage lists the sessions matching filter, one page at a time when
 // filter.Limit is set, and reports the archive an active-only list left out.
 // The page is chosen from the stored rows before any read-model facts are

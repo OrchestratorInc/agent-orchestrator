@@ -1584,6 +1584,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		},
 		FirstSignalAt:          nullTimeToTime(row.FirstSignalAt),
 		IsTerminated:           row.IsTerminated,
+		TerminatedAt:           nullTimeToTime(row.TerminatedAt),
 		HibernatedAt:           nullTimeToTimePtr(row.HibernatedAt),
 		MovedTo:                sessionMoveFromJSON(row.MovedTo),
 		MoveConversationPlaced: row.MoveConversationPlaced != 0,

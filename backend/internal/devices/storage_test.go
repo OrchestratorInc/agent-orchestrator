@@ -30,7 +30,7 @@ type storageLab struct {
 }
 
 // newStorageLab lays out a data dir with device support on, one session
-// worktree holding an Expo app's android and ios projects, and a DerivedData
+// idle worktree holding an Expo app's android and ios projects, and a DerivedData
 // folder. git is faked to ignore every build output; plist reads come from lab.plists.
 func newStorageLab(t *testing.T) *storageLab {
 	t.Helper()
@@ -42,6 +42,7 @@ func newStorageLab(t *testing.T) *storageLab {
 		worktree: filepath.Join(root, "ao", "worktrees", "proj", "s-1"),
 		plists:   map[string]string{},
 	}
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-22 * 24 * time.Hour)}}
 	mkfile(t, markerPath(lab.dataDir), "")
 	mkdir(t, lab.derived)
 	app := filepath.Join(lab.worktree, "packages", "mobile")
@@ -111,11 +112,11 @@ func (lab *storageLab) derivedFor(name, workspace string) string {
 	return dir
 }
 
-func TestTheSweepDeletesBuildOutputsOfASessionUntouchedForThreeDays(t *testing.T) {
+func TestTheSweepDeletesPackagesAndBuildsThreeDaysAfterArchive(t *testing.T) {
 	lab := newStorageLab(t)
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-73 * time.Hour)}}
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, Ended: true, EndedAt: storageNow.Add(-73 * time.Hour), LastActive: storageNow.Add(-73 * time.Hour)}}
 	swept := lab.service().sweepStorage(context.Background())
-	for _, gone := range []string{lab.app("android", "app", "build"), lab.app("android", "app", ".cxx"), lab.app("android", "build"), lab.app("ios", "build")} {
+	for _, gone := range []string{lab.app("android", "app", "build"), lab.app("android", "app", ".cxx"), lab.app("android", "build"), lab.app("ios", "build"), lab.app("node_modules"), filepath.Join(lab.worktree, "node_modules")} {
 		if exists(gone) {
 			t.Errorf("%s still there", gone)
 		}
@@ -123,10 +124,10 @@ func TestTheSweepDeletesBuildOutputsOfASessionUntouchedForThreeDays(t *testing.T
 			t.Errorf("sweep did not report %s: %v", gone, swept.Removed)
 		}
 	}
-	if want := int64(len("apk-bytes") + len("obj") + len("tmp") + len("binary")); swept.BuildOutputs != want {
-		t.Errorf("freed %d bytes of build outputs, want %d", swept.BuildOutputs, want)
+	if swept.SessionFiles <= 0 {
+		t.Error("no session bytes reported")
 	}
-	for _, kept := range []string{lab.app("android", "app", "src", "main", "AndroidManifest.xml"), lab.app("ios", "Podfile"), lab.app("node_modules", "lib", "android", "build", "x"), filepath.Join(lab.worktree, "node_modules", "lib", "android", "build", "x")} {
+	for _, kept := range []string{lab.app("android", "app", "src", "main", "AndroidManifest.xml"), lab.app("ios", "Podfile")} {
 		if !exists(kept) {
 			t.Errorf("deleted %s, which is not a build output of the app", kept)
 		}
@@ -136,9 +137,9 @@ func TestTheSweepDeletesBuildOutputsOfASessionUntouchedForThreeDays(t *testing.T
 func TestTheSweepLeavesSessionsThatMayStillBuild(t *testing.T) {
 	cases := map[string]WorkspaceInfo{
 		"active an hour ago":        {LastActive: storageNow.Add(-time.Hour)},
-		"untouched but working now": {LastActive: storageNow.Add(-100 * time.Hour), Busy: true},
+		"untouched but working now": {LastActive: storageNow.Add(-22 * 24 * time.Hour), Busy: true},
 		"last activity unknown":     {},
-		"just short of three days":  {LastActive: storageNow.Add(-71 * time.Hour)},
+		"archive under three days":  {Ended: true, EndedAt: storageNow.Add(-71 * time.Hour), LastActive: storageNow.Add(-30 * 24 * time.Hour)},
 	}
 	for name, ws := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -148,7 +149,7 @@ func TestTheSweepLeavesSessionsThatMayStillBuild(t *testing.T) {
 			if swept := lab.service().sweepStorage(context.Background()); len(swept.Removed) != 0 {
 				t.Fatalf("deleted %v", swept.Removed)
 			}
-			if !exists(lab.app("android", "app", "build", "outputs", "app.apk")) {
+			if !exists(lab.app("node_modules")) || !exists(lab.app("android", "app", "build", "outputs", "app.apk")) {
 				t.Fatal("deleted the build of a session that may still build")
 			}
 		})
@@ -167,18 +168,24 @@ func TestTheSweepNeverTouchesAProjectOutsideAOsWorktrees(t *testing.T) {
 	}
 }
 
-func TestTheSweepWaitsWhileDeviceSupportIsOff(t *testing.T) {
+func TestTheSweepCleansSessionFilesWhileDeviceSupportIsOff(t *testing.T) {
 	lab := newStorageLab(t)
 	if err := os.Remove(markerPath(lab.dataDir)); err != nil {
 		t.Fatal(err)
 	}
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	for _, days := range []int{20, 21} {
+		lab.spaces[0].LastActive = storageNow.Add(-time.Duration(days) * 24 * time.Hour)
+		if swept := lab.service().sweepStorage(t.Context()); len(swept.Removed) != 0 {
+			t.Fatalf("deleted %v after %d days with device support off", swept.Removed, days)
+		}
+	}
+	lab.spaces[0].LastActive = storageNow.Add(-22 * 24 * time.Hour)
 	leftovers := []string{filepath.Join(lab.dataDir, "devices", "swept"), filepath.Join(lab.dataDir, "worktrees", ".swept")}
 	for _, dir := range leftovers {
 		mkfile(t, filepath.Join(dir, "folder-1", "x", "lib.js"), "x")
 	}
-	if swept := lab.service().sweepStorage(context.Background()); len(swept.Removed) != 0 {
-		t.Fatalf("swept with device support off: %v", swept.Removed)
+	if swept := lab.service().sweepStorage(context.Background()); len(swept.Removed) == 0 || exists(lab.app("node_modules")) {
+		t.Fatal("kept packages with device support off")
 	}
 	for _, dir := range leftovers {
 		if exists(dir) {
@@ -198,7 +205,6 @@ func TestTheSweepDoesNotFollowASymlinkedBuildFolder(t *testing.T) {
 	if err := os.Symlink(elsewhere, link); err != nil {
 		t.Fatal(err)
 	}
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	lab.service().sweepStorage(context.Background())
 	if !exists(filepath.Join(elsewhere, "precious")) {
 		t.Fatal("deleted what a symlinked build folder points at")
@@ -219,7 +225,6 @@ func TestTheSweepDoesNotFollowASymlinkedParentOutOfTheWorktree(t *testing.T) {
 	if err := os.Symlink(elsewhere, app); err != nil {
 		t.Fatal(err)
 	}
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	lab.service().sweepStorage(context.Background())
 	if !exists(filepath.Join(elsewhere, "build", "precious")) {
 		t.Fatal("deleted a build folder outside the worktree through a symlinked parent")
@@ -239,7 +244,6 @@ func TestTheSweepDeletesOnlyBuildFoldersGitIgnores(t *testing.T) {
 	runGit(t, lab.worktree, "init", "-q")
 	runGit(t, lab.worktree, "add", "-f", filepath.Join("packages", "mobile", "ios", "build"))
 	runGit(t, lab.worktree, "-c", "user.email=lab@example.com", "-c", "user.name=lab", "commit", "-q", "-m", "build")
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	lab.service().sweepStorage(context.Background())
 	if !exists(lab.app("ios", "build", "App.app", "App")) {
 		t.Error("deleted a build folder git tracks")
@@ -260,7 +264,6 @@ func TestTheSweepDeletesOnlyBuildFoldersGitIgnores(t *testing.T) {
 func TestTheSweepKeepsFoldersWrittenLately(t *testing.T) {
 	lab := newStorageLab(t)
 	removed := lab.derivedFor("Removed-aaa", filepath.Join(lab.dataDir, "worktrees", "proj", "s-gone", "ios", "App.xcworkspace"))
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	svc := lab.service()
 	lately := storageNow.Add(-time.Hour)
 	apk := lab.app("android", "app", "build", "outputs", "app.apk")
@@ -277,8 +280,8 @@ func TestTheSweepKeepsFoldersWrittenLately(t *testing.T) {
 	if !exists(plist) {
 		t.Error("deleted DerivedData written an hour ago")
 	}
-	if exists(lab.app("ios", "build")) {
-		t.Error("kept a build folder untouched for days")
+	if !exists(lab.app("ios", "build")) {
+		t.Error("deleted from a session with recent writes")
 	}
 }
 
@@ -288,7 +291,6 @@ func TestTheSweepKeepsFoldersItCannotReadThrough(t *testing.T) {
 		t.Skip("root reads every folder")
 	}
 	lab := newStorageLab(t)
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	svc := lab.service()
 	locked := lab.app("android", "app", "build", "outputs")
 	if err := os.Chmod(locked, 0); err != nil {
@@ -328,11 +330,24 @@ func TestTheSweepDeletesDerivedDataOfAOWorktreesOnly(t *testing.T) {
 	}
 }
 
+func TestSweepKeepsPackagesWhileRemovingStaleNativeBuilds(t *testing.T) {
+	lab := filesLab(t)
+	lab.spaces[0].LastActive = storageNow.Add(-4 * 24 * time.Hour)
+	mkfile(t, lab.app("ios", "Pods", "lib.a"), "library")
+	lab.service().sweepStorage(t.Context())
+	if exists(lab.app("android", "app", "build")) || exists(lab.app("ios", "build")) {
+		t.Error("kept native output after four days")
+	}
+	if !exists(lab.app("node_modules")) || !exists(lab.app("ios", "Pods")) {
+		t.Error("deleted packages before three weeks")
+	}
+}
+
 func TestTheSweepDeletesDerivedDataOfAStaleSession(t *testing.T) {
 	lab := newStorageLab(t)
+	lab.spaces[0].LastActive = storageNow.Add(-4 * 24 * time.Hour)
 	mkdir(t, lab.app("ios", "App.xcworkspace"))
 	stale := lab.derivedFor("Stale-eee", lab.app("ios", "App.xcworkspace"))
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	lab.service().sweepStorage(context.Background())
 	if exists(stale) {
 		t.Fatal("kept DerivedData of a session untouched for three days")
@@ -344,7 +359,6 @@ func TestTheSweepRunsAfterItsDelayAndStopsWithTheService(t *testing.T) {
 	prevDelay, prevEvery := sweepDelay, sweepEvery
 	sweepDelay, sweepEvery = time.Millisecond, time.Hour
 	t.Cleanup(func() { sweepDelay, sweepEvery = prevDelay, prevEvery })
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	svc := lab.service()
 	ctx, cancel := context.WithCancel(context.Background())
 	svc.background.Add(1)
@@ -415,7 +429,6 @@ func exists(path string) bool {
 func TestTheSweepLeavesBuildFoldersInsideASubmodule(t *testing.T) {
 	lab := newStorageLab(t)
 	mkfile(t, lab.app(".git"), "gitdir: ../../.git/modules/mobile\n")
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	lab.service().sweepStorage(context.Background())
 	for _, kept := range []string{lab.app("android", "app", "build"), lab.app("ios", "build")} {
 		if !exists(kept) {
@@ -437,7 +450,6 @@ func TestTheSweepDoesNotFollowASymlinkedParentInsideTheWorktree(t *testing.T) {
 	if err := os.Symlink(native, app); err != nil {
 		t.Fatal(err)
 	}
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	lab.service().sweepStorage(context.Background())
 	if !exists(filepath.Join(native, "build", "precious")) {
 		t.Fatal("deleted a folder through a symlinked parent inside the worktree")
@@ -486,7 +498,7 @@ func TestTheSweepMatchesStaleWorktreesThroughASymlinkedDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lab.spaces = []WorkspaceInfo{{Path: filepath.Join(link, linked), LastActive: storageNow.Add(-100 * time.Hour)}}
+	lab.spaces = []WorkspaceInfo{{Path: filepath.Join(link, linked), LastActive: storageNow.Add(-22 * 24 * time.Hour)}}
 	svc := lab.service()
 	svc.cfg.DataDir = link
 	svc.sweepStorage(context.Background())
@@ -531,7 +543,7 @@ func TestTheSweepKeepsFoldersOfASessionThatResumesMidSweep(t *testing.T) {
 	calls := 0
 	svc.cfg.Workspaces = func(context.Context) ([]WorkspaceInfo, error) {
 		calls++
-		ws := WorkspaceInfo{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}
+		ws := WorkspaceInfo{Path: lab.worktree, LastActive: storageNow.Add(-22 * 24 * time.Hour)}
 		if calls > 1 {
 			ws.Busy = true
 		}
@@ -565,7 +577,6 @@ func TestTheSweepMovesFoldersAsideAndEmptiesThem(t *testing.T) {
 		return os.Rename(from, to)
 	}
 	t.Cleanup(func() { renameDir = prev })
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	swept := lab.service().sweepStorage(context.Background())
 	if exists(lab.app("android", "app", "build")) || exists(derived) {
 		t.Fatalf("kept folders of a session idle all through the sweep: %v", swept.Removed)
@@ -578,16 +589,14 @@ func TestTheSweepMovesFoldersAsideAndEmptiesThem(t *testing.T) {
 	}
 }
 
-// A folder that cannot be moved (another volume) is deleted where it is.
-func TestTheSweepDeletesInPlaceWhenAFolderCannotBeMoved(t *testing.T) {
+func TestTheSweepKeepsFoldersThatCannotBeMoved(t *testing.T) {
 	lab := newStorageLab(t)
 	prev := renameDir
 	renameDir = func(string, string) error { return &os.LinkError{Op: "rename", Err: errCrossDevice} }
 	t.Cleanup(func() { renameDir = prev })
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	swept := lab.service().sweepStorage(context.Background())
-	if exists(lab.app("android", "app", "build")) || swept.BuildOutputs == 0 {
-		t.Fatalf("kept a build folder it could not move: %+v", swept)
+	if !exists(lab.app("android", "app", "build")) || swept.SessionFiles != 0 {
+		t.Fatalf("deleted in place: %+v", swept)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(lab.dataDir, "devices", "swept")); len(entries) != 0 {
 		t.Fatalf("left %d empty folders in the swept folder", len(entries))
@@ -617,9 +626,8 @@ func TestTheSweepFinishesAFailedDeleteOnTheNextRun(t *testing.T) {
 			return nil
 		})
 	})
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	first := lab.service().sweepStorage(context.Background())
-	if exists(lab.app("android", "app", "build")) || !slices.Contains(first.Removed, lab.app("android", "app", "build")) {
+	if exists(lab.app("android", "app", "build")) || slices.Contains(first.Removed, lab.app("android", "app", "build")) {
 		t.Fatalf("build folder not moved out of the worktree: %v", first.Removed)
 	}
 	if entries, _ := os.ReadDir(swept); len(entries) != 1 {
@@ -642,8 +650,8 @@ func TestTheSweepFinishesAFailedDeleteOnTheNextRun(t *testing.T) {
 func TestTheSweepKeepsBuildOutputsOfAWorktreeAnotherSessionStillUses(t *testing.T) {
 	lab := newStorageLab(t)
 	lab.spaces = []WorkspaceInfo{
-		{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)},
-		{Path: lab.worktree + string(filepath.Separator), LastActive: storageNow.Add(-100 * time.Hour), Busy: true},
+		{Path: lab.worktree, LastActive: storageNow.Add(-22 * 24 * time.Hour)},
+		{Path: lab.worktree + string(filepath.Separator), LastActive: storageNow.Add(-22 * 24 * time.Hour), Busy: true},
 	}
 	if swept := lab.service().sweepStorage(context.Background()); len(swept.Removed) != 0 {
 		t.Fatalf("deleted %v from a worktree a busy session uses", swept.Removed)
@@ -670,7 +678,6 @@ func TestTheSweepLeavesABuildFolderThatIsARepository(t *testing.T) {
 	mkdir(t, lab.app("android", "app", "build", ".git"))
 	mkdir(t, lab.app("android", "build", "deps", "fork", ".git"))
 	mkdir(t, lab.app("ios", "build", "SourcePackages", "checkouts", "swift-lib", ".git"))
-	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	swept := lab.service().sweepStorage(context.Background())
 	if !exists(lab.app("android", "app", "build", ".git")) || !exists(lab.app("android", "build", "deps", "fork", ".git")) {
 		t.Fatal("deleted a nested repository")

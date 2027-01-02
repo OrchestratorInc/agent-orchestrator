@@ -108,7 +108,9 @@ type Config struct {
 	MemoryPressure func() MemoryPressure
 	// Workspaces lists the sessions' worktrees for the daily storage sweep
 	// (storage.go). Nil skips the sweep.
-	Workspaces WorkspaceLister
+	Workspaces      WorkspaceLister
+	SweepWorkspaces WorkspaceLister
+	Mutating        func(domain.SessionID) bool
 	// Projects lists the projects that exist, so a removed one's saved app
 	// builds are deleted (builds.go). Nil keeps them until they go unused.
 	Projects func(ctx context.Context) ([]domain.ProjectID, error)

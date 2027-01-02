@@ -1789,7 +1789,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if usageHookQueue != nil {
 		usageHooks = usageHookQueue
 	}
-	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, store, log)
+	deviceSvc := newDeviceService(cfg.DataDir, sessionSvc, store, sessMgr.SessionMutationInProgress, log)
 	sessMgr.SetDevicesOffered(deviceSvc.Offered)
 	hostUpdates := hostupdate.Off(cfg.Telemetry.AppVersion)
 	var linkPreviews controllers.LinkPreviewService
