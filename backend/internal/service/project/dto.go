@@ -148,10 +148,11 @@ type SetReviewsInput struct {
 	PRURLs   []string               `json:"prUrls,omitempty" description:"The open pull requests the user agreed to. A running worker with any other open one keeps its own review settings."`
 }
 
-// SetInstructionsInput updates one or both per-project instruction fields
+// SetInstructionsInput updates any of the per-project instruction fields
 // without overwriting unrelated project configuration. Nil fields keep their
 // current stored values; an empty or whitespace-only string clears that field.
 type SetInstructionsInput struct {
 	AgentRules        *string `json:"agentRules,omitempty"`
 	OrchestratorRules *string `json:"orchestratorRules,omitempty"`
+	ReviewerRules     *string `json:"reviewerRules,omitempty"`
 }

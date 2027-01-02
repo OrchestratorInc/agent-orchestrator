@@ -2631,6 +2631,8 @@ func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
 		AgentRules:        "initial worker",
 		AgentRulesFile:    "docs/rules.md",
 		OrchestratorRules: "initial orch",
+		ReviewerRules:     "initial reviewer",
+		ReviewerRulesFile: "docs/review.md",
 		AutoReview:        true,
 	}
 	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
@@ -2655,6 +2657,17 @@ func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
 		t.Fatalf("clear orchestrator rules: %#v config %#v", got, got.Config)
 	}
 
+	for _, rules := range []string{strings.Repeat("a", domain.MaxProjectRulesBytes), ""} {
+		got, err = m.SetInstructions(ctx, "ao", project.SetInstructionsInput{ReviewerRules: ptr(rules)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.ReviewerRules = rules
+		if got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+			t.Fatalf("set %d bytes of reviewer rules: %#v config %#v", len(rules), got, got.Config)
+		}
+	}
+
 	for _, tc := range []struct {
 		id string
 		in project.SetInstructionsInput
@@ -2662,6 +2675,7 @@ func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
 		{"missing", project.SetInstructionsInput{AgentRules: ptr("x")}},
 		{"../bad", project.SetInstructionsInput{AgentRules: ptr("x")}},
 		{"ao", project.SetInstructionsInput{}},
+		{"ao", project.SetInstructionsInput{ReviewerRules: ptr(strings.Repeat("a", domain.MaxProjectRulesBytes+1))}},
 	} {
 		if _, err := m.SetInstructions(ctx, domain.ProjectID(tc.id), tc.in); err == nil {
 			t.Fatalf("accepted %#v", tc)

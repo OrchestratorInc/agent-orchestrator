@@ -614,9 +614,9 @@ func encodePRURLs(urls []string) (string, error) {
 	return string(encoded), nil
 }
 
-// SetProjectInstructions serializes a focused read-modify-write of worker
-// and/or orchestrator instructions so concurrent config updates are preserved.
-func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules *string) (domain.ProjectRecord, bool, error) {
+// SetProjectInstructions serializes a focused read-modify-write of worker,
+// orchestrator and/or reviewer instructions so concurrent config updates are preserved.
+func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules, reviewerRules *string) (domain.ProjectRecord, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var row domain.ProjectRecord
@@ -643,6 +643,9 @@ func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRule
 		}
 		if orchestratorRules != nil {
 			row.Config.OrchestratorRules = *orchestratorRules
+		}
+		if reviewerRules != nil {
+			row.Config.ReviewerRules = *reviewerRules
 		}
 		config, err := encodeConfigOver(stored.Config, row.Config)
 		if err != nil {

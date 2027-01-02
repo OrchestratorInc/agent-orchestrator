@@ -3193,7 +3193,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Atomically update a project's standing worker and/or orchestrator instructions */
+        /** Atomically update a project's standing worker, orchestrator and/or reviewer instructions */
         patch: operations["setProjectInstructions"];
         trace?: never;
     };
@@ -14944,6 +14944,7 @@ export interface components {
         SetProjectInstructionsInput: {
             agentRules?: null | string;
             orchestratorRules?: null | string;
+            reviewerRules?: null | string;
         };
         SetProjectPermissionsInput: {
             /** @enum {string} */

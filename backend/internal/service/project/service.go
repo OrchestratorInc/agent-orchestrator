@@ -1602,14 +1602,14 @@ func (m *Service) SetReviews(ctx context.Context, id domain.ProjectID, in SetRev
 	return m.projectFromRow(ctx, row), nil
 }
 
-// SetInstructions atomically updates a project's standing worker and/or
-// orchestrator instructions inside a single store write transaction.
+// SetInstructions atomically updates a project's standing worker, orchestrator
+// and/or reviewer instructions inside a single store write transaction.
 func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error) {
 	if err := validateProjectID(id); err != nil {
 		return Project{}, err
 	}
-	if in.AgentRules == nil && in.OrchestratorRules == nil {
-		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide agentRules and/or orchestratorRules", nil)
+	if in.AgentRules == nil && in.OrchestratorRules == nil && in.ReviewerRules == nil {
+		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide agentRules, orchestratorRules and/or reviewerRules", nil)
 	}
 	normalize := func(v *string) *string {
 		if v == nil {
@@ -1622,7 +1622,11 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 		s := *v
 		return &s
 	}
-	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
+	reviewerRules := normalize(in.ReviewerRules)
+	if reviewerRules != nil && len(*reviewerRules) > domain.MaxProjectRulesBytes {
+		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", fmt.Sprintf("reviewerRules exceeds %d bytes", domain.MaxProjectRulesBytes), nil)
+	}
+	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules), reviewerRules)
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
 	}

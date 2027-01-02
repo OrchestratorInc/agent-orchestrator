@@ -118,7 +118,7 @@ func TestIdentityRevisionCountsNameObjectiveAndRepoChangesOnly(t *testing.T) {
 		}, false},
 		{"instructions", func() error {
 			rules := "plan first"
-			_, _, err := s.SetProjectInstructions(ctx, "web", nil, &rules)
+			_, _, err := s.SetProjectInstructions(ctx, "web", nil, &rules, nil)
 			return err
 		}, false},
 		{"orchestrator agent", func() error {
