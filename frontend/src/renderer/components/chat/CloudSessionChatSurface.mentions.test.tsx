@@ -243,6 +243,15 @@ describe("sending mentions", () => {
 		await waitFor(() => expect(lastProps().composerBots).toEqual([{ id: "p-nova", name: "Nova", look: "violet" }]));
 	});
 
+	it("has the orchestrators ready before @ is first typed, so the menu opens with them", async () => {
+		recordCloudInboxSupport(BASE, "supported");
+		offering.features = ["mentions", "mentions.orchestrators"];
+		cloudMocks.listMentionCandidates.mockResolvedValue({ people: [], teams: [], orchestrators: [{ projectId: "p-nova", name: "Nova", look: "violet" }] });
+		renderSurface();
+		await waitFor(() => expect(lastProps().composerBots).toEqual([{ id: "p-nova", name: "Nova", look: "violet" }]));
+		expect(cloudMocks.listMentionCandidates).toHaveBeenCalledWith("org-1", session.id, { q: "", limit: 20 }, expect.anything());
+	});
+
 	it("never offers one chat's orchestrators in the next while its own load", async () => {
 		recordCloudInboxSupport(BASE, "supported");
 		offering.features = ["mentions", "mentions.orchestrators"];

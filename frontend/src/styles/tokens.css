@@ -196,6 +196,7 @@
 	   ═══════════════════════════════════════════════════════════════ */
 
 	--font-family-base: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif;
+	--font-family-document: "Geist Variable", "Geist", ui-sans-serif, system-ui, sans-serif; /* documents, on macOS too */
 	--font-family-mono:
 		"Geist Mono Variable", "Geist Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font",
 		"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "MesloLGS NF", ui-monospace, SFMono-Regular, Menlo, Monaco,
@@ -544,6 +545,7 @@
 	--font-size-reading: 16px; /* markdown document body */
 	--font-size-composer-input: 16px; /* chat composer textarea */
 	--tracking-settings-title: -0.015em;
+	--tracking-document-title: -0.02em;
 	--tracking-settings-section: 0.06em;
 	--radius-settings-panel: var(--radius-lg);
 	--radius-settings-row: 16px;

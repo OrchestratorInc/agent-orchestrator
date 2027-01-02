@@ -1,5 +1,5 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Database, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, SquareTerminal, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Database, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Slack, Smartphone, SquareTerminal, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -28,6 +28,7 @@ import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { PersonalSecretsSection } from "./PersonalSecretsSection";
 import { PersonalToolSignInsSection } from "./ToolSignInsSection";
 import { SettingsSection } from "./SettingsSection";
+import { SlackSettings } from "./SlackSection";
 import { StorageSection } from "./StorageSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
@@ -93,6 +94,8 @@ type CatalogContext = {
 	secrets?: boolean;
 	/** The control plane signs Cloud sessions in to command-line tools (offering feature toolSignIns). */
 	toolSignIns?: boolean;
+	/** The control plane can add orchestrators to Slack (offering feature slack). */
+	slack?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -174,6 +177,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		label: (t) => t("toolSignIn.title"),
 		visible: ({ cloudEnabled, toolSignIns }) => cloudEnabled && toolSignIns === true,
 		render: (_t, titleHidden) => <PersonalToolSignInsSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "slack",
+		icon: Slack,
+		label: (t) => t("settings.slack.title"),
+		visible: ({ cloudEnabled, slack }) => cloudEnabled && slack === true,
+		render: (_t, titleHidden) => <SlackSettings titleHidden={titleHidden} />,
 	},
 	{
 		id: "billing",

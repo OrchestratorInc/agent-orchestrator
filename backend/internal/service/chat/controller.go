@@ -1436,8 +1436,7 @@ func nativeHistoryMessageText(message domain.ConversationMessage) string {
 	}
 	internal := make([]ports.ChatContent, 0, len(content))
 	for _, block := range content {
-		if block.Type == "file_reference" || block.Type == "excerpt" || (message.Continuation && block.Internal && block.Type == "text") ||
-			(block.Internal && block.Type == "text" && strings.HasPrefix(block.Text, unansweredRequestNote)) {
+		if block.Type == "file_reference" || block.Type == "excerpt" || (block.Internal && block.Type == "text") {
 			internal = append(internal, block)
 		}
 	}
@@ -5505,6 +5504,7 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		if settledTurnState(event) == domain.TurnStateFailed && event.UsageLimitResetsAt.IsZero() && event.Err != nil && c.onUsageLimitResetMissing != nil {
 			if limit := domain.ParseConversationUsageLimit(event.Err.Error(), &now); limit != nil && limit.ResetsAt == nil {
 				providerTurnID := event.ProviderTurnID
+				c.bgWG.Go(func() { c.recordLiveUsageLimitReset(c.bgCtx, providerTurnID) })
 				c.bgWG.Go(func() {
 					c.onUsageLimitResetMissing(c.bgCtx, c.conversation.ID, providerTurnID)
 				})

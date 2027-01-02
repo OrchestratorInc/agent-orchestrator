@@ -113,6 +113,7 @@ import (
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/slacksend"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
@@ -932,6 +933,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// The mode-aware messenger, so a Chat original is told as a chat message.
 	sessionForkSvc := wireSessionFork(cfg.DataDir, store, sessionSvc, wiredSessMgr, chatSvc, chatDrivers, agentAccountSvc, lcStack.ArtifactVersions, lifecycleMessenger, log)
 	chatSvc.SetUsageLimitAccounts(agentAccountSvc)
+	chatSvc.SetAccountBinder(agentAccountSvc)
 	chatSvc.SetTelemetryObserver(&chatLimitTelemetry{
 		sink: telemetrySink, sessions: store, grouping: lcStack.LCM.DeliveryTelemetry(),
 		readiness: agentSvc, accounts: agentAccountSvc, log: log, now: time.Now,
@@ -1064,6 +1066,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	// commits and PRs. Wired before tracker intake starts, so a session its
 	// first poll spawns already sees the setting.
 	sessMgr.SetCommitAttributionEnabled(settingsSvc.CommitAttributionEnabled)
+	sessMgr.SetMoreArtifactsEnabled(settingsSvc.MoreArtifactsEnabled)
 	sessMgr.SetSkillSharingEnabled(settingsSvc.SkillSharingEnabled)
 	scriptsAvailable := func() bool {
 		status := browserBroker.Status()
@@ -1071,6 +1074,15 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	}
 	sessMgr.SetBrowserScripts(settingsSvc.BrowserScriptsEnabled, scriptsAvailable)
 	sessMgr.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
+	slack := slackOffer{path: filepath.Join(cfg.DataDir, "slack-offered"), controlPlaneURL: cfg.CloudControlPlaneURL, changed: func() {
+		go func() {
+			defer sentryobs.RecoverBackground()
+			if err := sessMgr.RefreshOrchestratorPromptsAfterStart(ctx); err != nil && ctx.Err() == nil {
+				log.Warn("refresh orchestrator prompts after AO Cloud changed its Slack offer", "err", err)
+			}
+		}()
+	}}
+	sessMgr.SetSlackOffered(slack.offered)
 	sessionSvc.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	lcStack.LCM.SetBackgroundCIEnabled(settingsSvc.BackgroundCIEnabled)
 	lcStack.LCM.SetPRRefresher(reviewRefresher.RequestReviewRefresh)
@@ -1171,6 +1183,18 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		return sessionSvc.Send(ctx, id, message, nil)
 	}, nil)
 	followUpSvc.SetSerialize(reportCoordinator.Exclusive)
+	slackSendClient := newSlackSendClient()
+	slackSendSvc := slacksend.New(slacksend.Deps{Session: store.GetSession, Mode: settingsSvc.OrchestratorMode, Record: chatSvc.RecordSlackSent, Needed: chatSvc.RecordSlackNeeded, Offered: slack.offered, Logger: log,
+		Post: func(ctx context.Context, projectID domain.ProjectID, message domain.SlackSent) (string, error) {
+			to, err := sendSlackMessage(ctx, slackSendClient, cfg.CloudControlPlaneURL, hostIdentity.HostID, mobilebridge.Path(cfg.DataDir), projectID, message)
+			var refused *apierr.Error
+			if errors.As(err, &refused) && refused.Code == "SLACK_UNAVAILABLE" {
+				if err := slack.note(false); err != nil {
+					log.Warn("remember that AO Cloud does not offer Slack", "err", err)
+				}
+			}
+			return to, err
+		}})
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	reportDeliveryDone, unsubscribeReportActivity := startReportCoordinator(ctx, cdcPipe.Broadcaster, reportCoordinator)
 	subagentSessions, ok := sessMgr.(subagentsvc.Sessions)
@@ -1814,6 +1838,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		Notifications:      notifier,
 		Reports:            reportSvc,
 		FollowUps:          followUpSvc,
+		SlackSends:         slackSendSvc,
 		NeedsYou:           needsYou,
 		Routines:           orchestratorevent.NewRoutineStatuses(store, nil, sessionmanager.MachineLocation(ctx)),
 		SessionFolders:     sessionfolder.New(store),
@@ -2004,7 +2029,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if !cfg.LocalOnly {
 		go func() {
 			defer sentryobs.RecoverBackground()
-			runRemoteHostAddressPublisher(ctx, bs, cfg.CloudControlPlaneURL, log)
+			runRemoteHostAddressPublisher(ctx, bs, slack, log)
 		}()
 	}
 

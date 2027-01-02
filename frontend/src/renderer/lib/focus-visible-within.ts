@@ -32,6 +32,10 @@ function clear(): void {
 	for (const element of marked) element.removeAttribute(FOCUS_VISIBLE_WITHIN);
 	marked = [];
 	focused = null;
+	stopWatching();
+}
+
+function stopWatching(): void {
 	if (watch !== undefined) {
 		clearTimeout(watch);
 		watch = undefined;
@@ -42,25 +46,33 @@ function clear(): void {
 	}
 }
 
+/** The document editor redraws what gets an attribute inside it, and would drop the focused control. */
+const markedFrom = (element: Element): Element => element.closest(".doc-editor") ?? element;
+
 /** Brings the attributes in line with where keyboard focus is now. */
 export function syncFocusVisibleWithin(doc: Document = document): void {
 	const next = keyboardFocused(doc);
+	const from = next && markedFrom(next);
 	// Same element under the same parent: nothing to change.
-	if (next && next === focused && next.parentElement === marked[0]) return;
-	clear();
-	if (!next) return;
+	if (next && next === focused && from?.parentElement === marked[0]) return;
+	stopWatching();
+	const wanted: Element[] = [];
+	for (let element = from?.parentElement; element && element !== doc.body && element !== doc.documentElement; element = element.parentElement) wanted.push(element);
+	// Ancestors both foci share keep their mark: re-marking the app shell restyles the whole window.
+	const kept = new Set(wanted);
+	for (const element of marked) if (!kept.has(element)) element.removeAttribute(FOCUS_VISIBLE_WITHIN);
+	const had = new Set(marked);
+	for (const element of wanted) if (!had.has(element)) element.setAttribute(FOCUS_VISIBLE_WITHIN, "");
+	marked = wanted;
 	focused = next;
-	const body = doc.body;
-	for (let element = next.parentElement; element && element !== body && element !== doc.documentElement; element = element.parentElement) {
-		element.setAttribute(FOCUS_VISIBLE_WITHIN, "");
-		marked.push(element);
-	}
+	if (!next || !from) return;
 	if (typeof MutationObserver !== "undefined") {
 		observer = new MutationObserver(() => {
-			if (!focused || !focused.isConnected || focused.parentElement !== marked[0]) syncFocusVisibleWithin(doc);
+			if (!focused || !focused.isConnected || markedFrom(focused).parentElement !== marked[0]) syncFocusVisibleWithin(doc);
 		});
 		for (const element of marked) observer.observe(element, { childList: true });
-		const rootParent = marked[marked.length - 1]?.parentElement ?? next.parentElement;
+		if (from !== next) observer.observe(from, { childList: true, subtree: true });
+		const rootParent = marked[marked.length - 1]?.parentElement ?? from.parentElement;
 		if (rootParent) observer.observe(rootParent, { childList: true });
 	}
 	watch = setTimeout(() => {

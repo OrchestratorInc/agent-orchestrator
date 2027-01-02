@@ -1,4 +1,5 @@
 import type { ConversationActivity as CloudActivity, ConversationMessage as CloudMessage, ConversationContentSummary as CloudContent } from "../../../../../packages/shared/cloud/conversation-types";
+import { isReactionId, REACTION_NOTE } from "../../../../../packages/shared/chat/reaction";
 import { cloudConversationSnapshot as projectCloudConversation, cloudContinueTurnId, eventPayload, queuedSteerTurnID, queuedSteerStale, steerKey, showsConversation} from "../../../../../packages/shared/cloud/conversation";
 export { sessionEndedBy, turnStoppedBy, cloudInputActivity, showsConversation } from "../../../../../packages/shared/cloud/conversation";
 import { CLOUD_CHAT_MESSAGE_BYTES, EXCERPT_PREAMBLE, formatSnapshotExcerpt, formatNumberedAnnotations } from "../../../shared/chat-excerpt";
@@ -1076,7 +1077,8 @@ export function cloudComposerMessage(
 	const message = numbered
 		? cloudMessageAttachments(displayText ?? text, displayText, [])
 		: cloudMessageAttachments(text, displayText, fileReferences);
-	const agentText = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	const quoted = numbered ? message.text + formatNumberedAnnotations(excerpts ?? [], fileReferences) : excerpts?.length ? message.text + cloudExcerptText(excerpts, snapshot) : message.text;
+	const agentText = excerpts?.some((excerpt) => isReactionId(excerpt.id)) ? `${quoted}\n\n${REACTION_NOTE}` : quoted;
 	return {
 		sentText: message.displayText === "" ? agentText.replace(/^\s+/, "") : agentText,
 		displayText: message.displayText,
@@ -3293,9 +3295,11 @@ export function CloudSessionChatSurface({
 		const timer = window.setTimeout(() => setSettledMentionQuery(mentionQuery), mentionQuery ? 150 : 0);
 		return () => window.clearTimeout(timer);
 	}, [mentionQuery]);
+	const orchestratorMentionsOn = mentionsOn && offering.features.includes(ORCHESTRATOR_MENTIONS_FEATURE);
+	// With orchestrators to offer, the bare list is read up front so the @ menu's Orchestrators row is there when it opens.
 	const mentionCandidates = useQuery<CloudCpMentionCandidates>({
 		queryKey: ["cloud-mention-candidates", baseUrl, cloud?.orgId ?? "", session.id, (settledMentionQuery ?? "").trim()],
-		enabled: mentionsOn && settledMentionQuery !== undefined,
+		enabled: mentionsOn && (settledMentionQuery !== undefined || orchestratorMentionsOn),
 		staleTime: 30_000,
 		retry: false,
 		// Another chat's list never stands in for this one's: it can offer this chat's own orchestrator.
@@ -3311,9 +3315,9 @@ export function CloudSessionChatSurface({
 	} : undefined, [activeOrg?.displayName, activeOrg?.id, cloud?.orgId, me, mentionCandidates.data, mentionsOn]);
 	// The organization's other Cloud orchestrators this person can write to; never this computer's or another machine's.
 	const composerBots = useMemo<ComposerBot[] | undefined>(() => {
-		const orchestrators = mentionsOn && offering.features.includes(ORCHESTRATOR_MENTIONS_FEATURE) ? mentionCandidates.data?.orchestrators : undefined;
+		const orchestrators = orchestratorMentionsOn ? mentionCandidates.data?.orchestrators : undefined;
 		return orchestrators?.length ? orchestrators.map(({ projectId, name, look }) => ({ id: projectId, name, look })) : undefined;
-	}, [mentionCandidates.data?.orchestrators, mentionsOn, offering.features]);
+	}, [mentionCandidates.data?.orchestrators, orchestratorMentionsOn]);
 	// A chip naming this person, or a team a mention reached them through, is tinted.
 	// Read from the cache: the shell's bell is the inbox's one fetching observer.
 	const inbox = useCachedQueryData<CloudCpNotificationListResponse>(cloudInboxQueryKey(baseUrl, userId), true);
@@ -3520,6 +3524,7 @@ export function CloudSessionChatSurface({
 			// wait for the read. A read that found only session and pull request
 			// updates is still pending while it reads back to a message (readingBack).
 			historyPending={historyPending}
+			historyUnknown={eventsQuery.data === undefined}
 			hasOlder={history?.hasOlder && !sinceMove && !arrival}
 			loadingOlder={history?.loadingOlder}
 			onLoadOlder={onLoadOlder}
