@@ -309,6 +309,42 @@ func TestLineageTurnQueriesAreBoundByConversation(t *testing.T) {
 	}
 }
 
+// Both run on every page load. Reading the conversation's whole history for them
+// took seconds on a long chat whose rows were not cached.
+func TestConversationPageLookupsDoNotReadTheWholeHistory(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s := sqlitetest.MustOpenAt(t, dir)
+	conversationID, _ := seedForkedConversation(t, s)
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, "ao.db"))+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	probe := &lineageProbe{db: db}
+	q := gen.New(probe)
+
+	if _, err := q.SelectOpenConversationQuestions(ctx, gen.SelectOpenConversationQuestionsParams{
+		ConversationID: conversationID, BeforeSequence: 1 << 40,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if plan := probe.plan(t); !strings.Contains(plan, "idx_conversation_activities_pending (conversation_id=? AND kind=? AND status=?)") {
+		t.Errorf("open questions are not read from the pending index:\n%s", plan)
+	}
+
+	first, err := q.SelectConversationNativeForkAvailableAfterSequence(ctx, conversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != 1 {
+		t.Errorf("first forkable prompt = %d, want 1", first)
+	}
+	if plan := probe.plan(t); !strings.Contains(plan, "SEARCH message USING INDEX idx_conversation_messages_order (conversation_id=? AND sequence>?)") {
+		t.Errorf("the first forkable prompt is not read in order from the fork floor:\n%s", plan)
+	}
+}
+
 // The repair pass lists the sources that still own an open (unattributed or
 // merely inferred) event. The partial index (usage_source_id, id) holds exactly
 // those events. Written as a join against usage_sources, the planner left that

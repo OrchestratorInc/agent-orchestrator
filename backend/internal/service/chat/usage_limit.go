@@ -372,6 +372,31 @@ func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.
 	return nil
 }
 
+// recordLiveUsageLimitReset asks the running agent, which answers sooner than the account read beside it.
+func (c *Controller) recordLiveUsageLimitReset(ctx context.Context, providerTurnID string) {
+	reporter, reports := c.conv.(ports.ChatUsageReporter)
+	store, stores := c.store.(interface {
+		usageLimitResetStore
+		TurnByProviderID(context.Context, string, string) (domain.ConversationTurn, error)
+	})
+	if !reports || !stores || providerTurnID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, rateLimitReadTimeout)
+	defer cancel()
+	limits, err := reporter.ReadRateLimits(ctx)
+	if err != nil || limits.CodexCapacity == nil || limits.CodexCapacity.AutoResumeResetsAt == nil {
+		return
+	}
+	turn, err := store.TurnByProviderID(ctx, c.conversation.ID, providerTurnID)
+	if err != nil || turn.UsageLimit == nil {
+		return
+	}
+	if _, err := store.SetTurnUsageLimitReset(ctx, turn.ConversationID, turn.ID, *limits.CodexCapacity.AutoResumeResetsAt); err != nil {
+		c.log.Debug("live usage-limit reset not recorded", "session", c.sessionID, "error", err)
+	}
+}
+
 func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, providerTurnID string) {
 	if providerTurnID == "" {
 		return

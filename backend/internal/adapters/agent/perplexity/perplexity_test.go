@@ -595,15 +595,19 @@ func TestLaunchEnvironmentKeepsUserSwitches(t *testing.T) {
 }
 
 func TestAuthStatus(t *testing.T) {
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
 	p, dir := fakePlugin(t, "")
 	status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background())
 	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" || identity.Usage != "This seat: 1.00 credit used of 5.00 credits · Organization pool: 0.00 credits used" {
 		t.Fatalf("signed in: %v %+v %v", status, identity, err)
 	}
+	if details := identity.UsageDetails; details == nil || details.Seat == nil || *details.Seat != (domain.AgentCreditAllowance{Used: 1, Total: 5}) || details.Pool == nil {
+		t.Fatalf("usage details = %+v", details)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "usage-fails"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" {
+	if status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background()); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" || identity.UsageDetails != nil {
 		t.Fatalf("a failed usage read changed the sign-in: %v %+v %v", status, identity, err)
 	}
 	if err := os.Rename(filepath.Join(dir, "usage-fails"), filepath.Join(dir, "usage-hangs")); err != nil {
@@ -611,8 +615,21 @@ func TestAuthStatus(t *testing.T) {
 	}
 	hangCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if status, identity, _, err := p.AuthStatusWithDiagnostics(hangCtx); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" {
+	if status, identity, _, err := p.AuthStatusWithDiagnostics(hangCtx); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != "" || identity.UsageDetails != nil {
 		t.Fatalf("a hung usage read changed the sign-in: %v %+v %v", status, identity, err)
+	}
+	for hung, want := range map[string]string{
+		"computer usage --json":            "This seat: 1.00 credit used of 5.00 credits · Organization pool: 0.00 credits used",
+		"computer usage --non-interactive": "",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "usage-hangs"), []byte(hung), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		hangCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if status, identity, _, err := p.AuthStatusWithDiagnostics(hangCtx); err != nil || status != ports.AgentAuthStatusAuthorized || identity.Usage != want || identity.UsageDetails != nil {
+			t.Fatalf("%s hung: %v %+v %v, want usage %q", hung, status, identity, err, want)
+		}
 	}
 	if err := os.Remove(filepath.Join(dir, "usage-hangs")); err != nil {
 		t.Fatal(err)
