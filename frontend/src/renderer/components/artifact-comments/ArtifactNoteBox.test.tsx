@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isMacPlatform } from "../../lib/platform";
@@ -107,6 +107,42 @@ describe("ArtifactNoteBox", () => {
 		await userEvent.type(textbox, "First{Shift>}{Enter}{/Shift}Second");
 		expect(onAdd).not.toHaveBeenCalled();
 		expect(textbox).toHaveValue("First\nSecond");
+	});
+
+	it.each([
+		{ isComposing: true, keyCode: 0 },
+		{ isComposing: false, keyCode: 229 },
+	])("leaves composition keys to the IME (%j)", async (composition) => {
+		const onSendInChat = vi.fn();
+		const { onAdd, onClose, textbox } = setup({ onSendInChat });
+		await waitFor(() => expect(textbox).toHaveFocus());
+		fireEvent.change(textbox, { target: { value: "Keep this draft" } });
+		expect(fireEvent.keyDown(textbox, { ...composition, key: "Escape" })).toBe(true);
+		expect(fireEvent.keyDown(textbox, { ...composition, key: "Enter" })).toBe(true);
+		expect(fireEvent.keyDown(textbox, { ...composition, key: "Enter", ...primary() })).toBe(true);
+		expect(onClose).not.toHaveBeenCalled();
+		expect(onAdd).not.toHaveBeenCalled();
+		expect(onSendInChat).not.toHaveBeenCalled();
+		expect(textbox).toHaveFocus();
+		expect(textbox).toHaveValue("Keep this draft");
+	});
+
+	it("ignores the Escape an input method hands on after composition ends", () => {
+		const { onClose, textbox } = setup();
+		const ended = createEvent.compositionEnd(textbox);
+		fireEvent(textbox, ended);
+		const escapeAt = (timeStamp: number) => {
+			const event = createEvent.keyDown(textbox, { key: "Escape", keyCode: 27 });
+			Object.defineProperty(event, "timeStamp", { value: timeStamp });
+			return fireEvent(textbox, event);
+		};
+
+		expect(escapeAt(ended.timeStamp - 1)).toBe(false);
+		expect(onClose).not.toHaveBeenCalled();
+		fireEvent.keyDown(textbox, { key: "Escape", repeat: true });
+		expect(onClose).not.toHaveBeenCalled();
+		escapeAt(ended.timeStamp + 1);
+		expect(onClose).toHaveBeenCalledOnce();
 	});
 
 	it("closes on Escape from its own buttons too, adding nothing", () => {
