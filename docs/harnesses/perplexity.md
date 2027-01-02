@@ -152,7 +152,11 @@ survives the switch.
 - A restored terminal session keeps the model it started with.
 - Perplexity reports credits, not tokens, so AO shows no token usage.
 - A command that changed folder more than once before it started is not found by
-  Kill. macOS uses `kern.procargs2` for the lookup, which was not tested live.
+  Kill.
+- On macOS, Kill reads that environment through `kern.procargs2`, which leaves it
+  out for macOS's own protected programs, such as `/bin/sleep`. A command whose
+  process group holds only such programs is not found and keeps running. This
+  follows from the lookup; a real session was not tested on a Mac.
 - On Windows, commands already running when a session is killed run to their end.
 - Set `PPLX_HOME` for the whole app, not for one project: the stop command runs
   in the daemon's environment.
