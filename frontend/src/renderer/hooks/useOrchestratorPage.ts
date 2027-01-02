@@ -1,5 +1,5 @@
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { orchestratorModeSnapshot } from "../lib/orchestrator-mode-snapshot";
 import { orchestratorPageOf } from "../lib/orchestrator-page";
 import { useSettings } from "./useSettings";
@@ -10,7 +10,9 @@ import { useRemoteHostWorkspacesQuery, useWorkspaceQuery } from "./useWorkspaceQ
  * one, replacing the history entry so Back does not return here. It covers what
  * the route's beforeLoad could not know yet: a Cloud project, a link opened at
  * launch, a switch to V2, or an orchestrator that just left its terminal.
- * True while it is leaving, so the session page is not drawn.
+ * True while it is leaving a session page not drawn yet, so it never is. One
+ * already drawn stays up until the navigation goes through: it holds the
+ * prompts about unsaved edits and drafts.
  */
 export function useOrchestratorPage({ projectId, sessionId, hostId }: { projectId?: string; sessionId?: string; hostId?: string }): boolean {
 	const navigate = useNavigate();
@@ -35,5 +37,8 @@ export function useOrchestratorPage({ projectId, sessionId, hostId }: { projectI
 		if (!orchestratorId || !ready) return;
 		void navigate({ to: "/orchestrators/$orchestratorId", params: { orchestratorId }, search: hostId ? { host: hostId } : {}, replace: true });
 	}, [hostId, navigate, orchestratorId, ready]);
-	return target !== undefined;
+	const page = sessionId ? `${hostId ?? ""}:${projectId ?? ""}:${sessionId}` : "";
+	const [drawnPage, setDrawnPage] = useState("");
+	if (!target && drawnPage !== page) setDrawnPage(page);
+	return target !== undefined && drawnPage !== page;
 }

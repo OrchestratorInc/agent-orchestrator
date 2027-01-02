@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryHistory, createRootRouteWithContext, createRoute, createRouter, isRedirect, Outlet, RouterProvider } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRouteWithContext, createRoute, createRouter, isRedirect, Outlet, RouterProvider, useBlocker } from "@tanstack/react-router";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,11 +80,18 @@ describe("orchestratorPageOf", () => {
 		expect(orchestratorPageOf({ ...place, scope: "cloud" }, list, "v2")).toBeUndefined();
 	});
 
-	it("keeps an orchestrator that was replaced readable, but not one that only ended", () => {
+	it("keeps an orchestrator that was replaced or ended readable: its V2 page may start another", () => {
 		const ended = session("ao-1", { isTerminated: true });
 		const next = session("ao-3", { createdAt: "2026-12-31T10:00:00Z" });
 		expect(orchestratorPageOf(place, [project([ended, next])], "v2")).toBeUndefined();
-		expect(orchestratorPageOf(place, [project([ended])], "v2")).toEqual(page);
+		expect(orchestratorPageOf(place, [project([ended])], "v2")).toBeUndefined();
+	});
+
+	it("sends a guest only to the live Chat orchestrator their V2 page shows", () => {
+		const guest = (sessions: WorkspaceSession[]) => [project(sessions, { kind: "cloud", shared: { wholeProject: true } as never, cloudOrchestratorMode: "v2" })];
+		const terminal = session("ao-3", { mode: "tui", createdAt: "2026-12-31T10:00:00Z" });
+		expect(orchestratorPageOf(place, guest([orch, terminal]), "v2")).toEqual(page);
+		expect(orchestratorPageOf({ ...place, sessionId: "ao-3" }, guest([orch, terminal]), "v2")).toBeUndefined();
 	});
 
 	it("keeps a terminal opened with Open terminal until it is a chat", () => {
@@ -124,6 +131,14 @@ describe("session routes", () => {
 
 describe("moving between pages", () => {
 	let queryClient: QueryClient;
+	/** Set when the session page holds unsaved edits: asks whether to leave. */
+	let edits: (() => Promise<boolean>) | undefined;
+
+	/** Like SessionView, the page itself holds the prompt about its unsaved edits. */
+	function SessionStandIn({ sessionId }: { sessionId: string }) {
+		useBlocker({ disabled: !edits, enableBeforeUnload: false, shouldBlockFn: async () => !(await edits?.()) });
+		return <p>session page {sessionId}</p>;
+	}
 
 	/** The app's two routes with the real guard and hook around stand-in pages. */
 	function start(initial: string) {
@@ -137,7 +152,7 @@ describe("moving between pages", () => {
 				beforeLoad: ({ params, location }) => redirectToOrchestratorPage(queryClient, params, location.state),
 				component: function SessionPage() {
 					const { projectId, sessionId } = routes[2].useParams() as { projectId: string; sessionId: string };
-					return useOrchestratorPage({ projectId, sessionId }) ? null : <p>session page {sessionId}</p>;
+					return useOrchestratorPage({ projectId, sessionId }) ? null : <SessionStandIn sessionId={sessionId} />;
 				},
 			}),
 		];
@@ -147,6 +162,7 @@ describe("moving between pages", () => {
 	}
 
 	beforeEach(() => {
+		edits = undefined;
 		queryClient = new QueryClient();
 		queryClient.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
 		queryClient.setQueryData(workspaceQueryKey, [project([orch, worker])]);
@@ -202,6 +218,30 @@ describe("moving between pages", () => {
 		await act(() => router.navigate({ to: "/projects/ao/sessions/ao-1", state: { orchestratorTerminal: true } } as never));
 		await screen.findByText("session page ao-1");
 		change({ local: [project([orch])] });
+		await screen.findByText("v2 page");
+	});
+
+	it("keeps a page with unsaved edits up until its own prompt lets it go", async () => {
+		live.settings = { orchestratorMode: "v1" };
+		queryClient.setQueryData(settingsQueryKey, { orchestratorMode: "v1" });
+		const answers: ((leave: boolean) => void)[] = [];
+		edits = () => new Promise((resolve) => answers.push(resolve));
+		const router = start("/projects/ao/sessions/ao-1");
+		await screen.findByText("session page ao-1");
+		const turnOn = () => {
+			queryClient.setQueryData(settingsQueryKey, { orchestratorMode: "v2" });
+			change({ settings: { orchestratorMode: "v2" } });
+		};
+		turnOn();
+		await waitFor(() => expect(answers).toHaveLength(1));
+		expect(screen.getByText("session page ao-1")).toBeInTheDocument();
+		await act(async () => answers[0](false));
+		expect(screen.getByText("session page ao-1")).toBeInTheDocument();
+		expect(router.state.location.pathname).toBe("/projects/ao/sessions/ao-1");
+		change({ settings: { orchestratorMode: "v1" } });
+		turnOn();
+		await waitFor(() => expect(answers).toHaveLength(2));
+		await act(async () => answers[1](true));
 		await screen.findByText("v2 page");
 	});
 

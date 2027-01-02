@@ -583,13 +583,6 @@ export function newestActiveOrchestrator(sessions: WorkspaceSession[]): Workspac
 	);
 }
 
-/** The orchestrator Orchestrator V2's page stands for: the live one, or with none live the last one. */
-export function currentOrchestrator(sessions: WorkspaceSession[]): WorkspaceSession | undefined {
-	return newestActiveOrchestrator(sessions) ?? sessions
-		.filter(isOrchestratorSession)
-		.reduce<WorkspaceSession | undefined>((newest, session) => (!newest || sessionNewer(session, newest) ? session : newest), undefined);
-}
-
 /** The terminal orchestrator that a Chat one took over from, kept so its conversation can still be opened. */
 export function earlierTerminalOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
 	if (!isOrchestratorSession(current) || current.mode !== "chat") return undefined;

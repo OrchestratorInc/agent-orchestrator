@@ -4,7 +4,7 @@ import { projectBotTarget, showsInV2 } from "../components/projectbots/ProjectBo
 import type { OrchestratorMode } from "../hooks/useOrchestratorMode";
 import { type Settings, settingsQueryKey } from "../hooks/useSettings";
 import { cachedRemoteWorkspaces, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
-import { CLOUD_PROJECT_KIND, currentOrchestrator, isOrchestratorSession, isProjectBotWorkspace, type WorkspaceSummary } from "../types/workspace";
+import { CLOUD_PROJECT_KIND, isProjectBotWorkspace, newestActiveOrchestrator, type WorkspaceSummary } from "../types/workspace";
 
 declare module "@tanstack/history" {
 	interface HistoryState {
@@ -24,8 +24,9 @@ export type SessionPlace = {
 
 /**
  * The V2 page a session route stands for, or undefined when the session keeps
- * its own page: a worker, a standalone session, V1, or an orchestrator the
- * project has since replaced, whose chat the V2 page does not show.
+ * its own page: a worker, a standalone session, V1, or an orchestrator that was
+ * replaced or has ended. The V2 page shows only the live one, and may start
+ * another in place of one that ended; a guest's shows only a live Chat one.
  *
  * It must only name a page that stays: the V2 route sends V1 projects back, and
  * leaves for Home when its project is not listed.
@@ -39,9 +40,9 @@ export function orchestratorPageOf(place: SessionPlace, workspaces: readonly Wor
 		: workspaces?.find((candidate) => candidate.kind !== CLOUD_PROJECT_KIND && holds(candidate));
 	if (!workspace || !isProjectBotWorkspace(workspace) || !showsInV2(workspace, mode)) return undefined;
 	if (scope && (scope === "cloud") !== (workspace.kind === CLOUD_PROJECT_KIND)) return undefined;
-	const session = workspace.sessions.find((candidate) => candidate.id === sessionId);
-	if (!session || !isOrchestratorSession(session) || currentOrchestrator(workspace.sessions)?.id !== sessionId) return undefined;
-	if (terminal && session.mode !== "chat") return undefined;
+	const shown = newestActiveOrchestrator(workspace.shared ? workspace.sessions.filter((session) => session.mode === "chat") : workspace.sessions);
+	if (shown?.id !== sessionId) return undefined;
+	if (terminal && shown.mode !== "chat") return undefined;
 	return projectBotTarget({ id: workspace.id, hostId });
 }
 
