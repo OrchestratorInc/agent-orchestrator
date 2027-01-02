@@ -143,18 +143,20 @@ func (s *Service) StartTick(ctx context.Context, at time.Time) (wait func() erro
 }
 
 func (s *Service) dispatchWhenFree(ctx context.Context, store schedulerStore, run domain.AutomationRun, now time.Time) error {
-	for waiting := true; waiting; {
+	holdsSlot := false
+	for !holdsSlot && ctx.Err() == nil {
 		select {
 		case s.launchSlots <- struct{}{}:
-			defer func() { <-s.launchSlots }()
-			waiting = false
+			holdsSlot = true
 		case <-ctx.Done():
-			waiting = false
 		case <-time.After(pausedClaimInterval):
 			if err := s.admitLaunch(ctx, run); errors.Is(err, errPausedBeforeLaunch) {
 				return releaseRefusedRun(ctx, store, run, err, now)
 			}
 		}
+	}
+	if holdsSlot {
+		defer func() { <-s.launchSlots }()
 	}
 	if err := ctx.Err(); err != nil {
 		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, "Scheduler stopped before launch", now)
