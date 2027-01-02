@@ -618,6 +618,7 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 						{wrapAction}
 						<RenderAction
 							label={t("chat.render.viewSource")}
+							disabled={pending}
 							aria-pressed={showSource}
 							className="aria-pressed:bg-muted"
 							onClick={() => setShowSource((current) => !current)}
@@ -626,7 +627,7 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 						</RenderAction>
 						<RenderAction
 							label={t("chat.render.save")}
-							disabled={saving}
+							disabled={pending || saving}
 							onClick={save}
 						>
 							<Download className="size-icon-sm" />
@@ -646,7 +647,9 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 							</RenderAction>
 						) : null}
 					</div>
-					{!expanded ? null : showSource ? (
+					{!expanded ? null : pending ? (
+						<Loader2 aria-hidden="true" className="mx-auto size-icon-lg motion-safe:animate-spin" />
+					) : showSource ? (
 						<RenderSource url={renderUrl(page)} fetcher={fetcher} />
 					) : (
 						<RenderDocument page={page} displayMode="fullscreen" wrapContent={wrapContent} onOpenImage={openImage} className="max-h-[calc(100svh-8rem)]" keepLoadedSrc={cloudRender !== undefined} />
