@@ -79,6 +79,8 @@ export function InlineMessageEditor({
 	// Retrying an unresolved delivery replays it under the same id, which the
 	// daemon answers whether or not the agent has started other work since.
 	const isBlocked = blocked && !pending;
+	const blockedRef = useRef(isBlocked);
+	blockedRef.current = isBlocked;
 	const unchanged = !pending && text.trimEnd() === draft.initialText.trimEnd();
 	const shown = pending ? pending.body : text;
 	const sendDisabled = sending || isBlocked || !shown.trim() || unchanged;
@@ -89,17 +91,18 @@ export function InlineMessageEditor({
 		if (!blocked) setError((current) => current === BLOCKED_COPY ? undefined : current);
 	}, [blocked]);
 
+	const explainBlocked = () => {
+		haptics.error();
+		setError(BLOCKED_COPY);
+	};
 	const press = () => {
-		if (isBlocked && !sendInert) {
-			haptics.error();
-			setError(BLOCKED_COPY);
-			return;
-		}
+		if (isBlocked && !sendInert) return explainBlocked();
 		if (!sendDisabled) settle(() => { void send(); });
 	};
 	const send = async () => {
+		if (blockedRef.current) return explainBlocked();
 		const text = draft.text;
-		if (sending || isBlocked || (!pending && (!text.trim() || text.trimEnd() === draft.initialText.trimEnd()))) return;
+		if (sending || (!pending && (!text.trim() || text.trimEnd() === draft.initialText.trimEnd()))) return;
 		// The outcome answers with its own haptic, so the press itself stays quiet.
 		setSending(true);
 		setError(undefined);
