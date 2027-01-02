@@ -113,6 +113,7 @@ import { useContentFloor } from "./contentFloor";
 import { FollowScrollView, glideStyles, useCardFollow, useFollowGlide } from "./followGlide";
 import { createSentRoomLift } from "./sentRoomLift";
 import type { CardGlide } from "./cardGlide";
+import { useMountedCallback } from "../useMountedCallback";
 import { useReducedMotion } from "../useReducedMotion";
 
 /** The jump back to the newest message fades in and out rather than popping. */
@@ -999,10 +1000,10 @@ function Timeline({
 	// Android scrolls for a taller composer a frame later, at times before the room it makes has landed: the list then stops short.
 	const growthFollow = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(growthFollow.current), []);
-	const followGrowth = useCallback(() => {
+	const followGrowth = useMountedCallback(() => {
 		clearTimeout(growthFollow.current);
 		growthFollow.current = setTimeout(() => latestFollowTail.current(), GROWTH_FOLLOW_MS);
-	}, []);
+	});
 	useAnimatedReaction(() => composerGrowth?.value, (growth, before) => {
 		if (Platform.OS === "android" && before != null && growth !== before) scheduleOnRN(followGrowth);
 	}, [composerGrowth, followGrowth]);

@@ -17,6 +17,7 @@ import Animated, {
 } from "react-native-reanimated";
 import type { CardGlide } from "./cardGlide";
 import type { SentRoomLift } from "./sentRoomLift";
+import { useMountedCallback } from "../useMountedCallback";
 import { contentEnd, GLIDE_WAIT_MS, glideStep, heldAtEnd, SHRINK_SETTLE_MS, withinEnd } from "./timelineScroll";
 
 type ChatScrollProps = ComponentProps<typeof KeyboardChatScrollView>;
@@ -38,6 +39,7 @@ export const FollowScrollView = forwardRef(function FollowScrollView(
 		else if (ref) (ref as { current: ScrollHost | null }).current = view;
 	}, [followRef, ref]);
 	const covered = useSyncExternalStore(lift.subscribe, lift.covered);
+	const notifyInsets = useMountedCallback(props.onContentInsetChange);
 	// keyboard-controller reads a new `offset` only on a keyboard event or as a freeze ends, so a change needs a brief freeze.
 	const resyncing = useSharedValue(false);
 	const freeze = useDerivedValue(() => resyncing.value || held.value || (cardMoving ? cardMoving.value : false), [cardMoving, held]);
@@ -57,7 +59,7 @@ export const FollowScrollView = forwardRef(function FollowScrollView(
 			resyncing.value = true;
 		})();
 	}, [covered, keyboardMoving, lift, resyncing]);
-	return <KeyboardChatScrollView {...props} ref={both} offset={offset + covered} freeze={freeze} />;
+	return <KeyboardChatScrollView {...props} ref={both} offset={offset + covered} freeze={freeze} onContentInsetChange={props.onContentInsetChange && notifyInsets} />;
 });
 
 const SCROLL_EVENTS = ["onScroll", "onScrollBeginDrag", "onScrollEndDrag", "onMomentumScrollBegin", "onMomentumScrollEnd"] as const;
@@ -112,6 +114,7 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 	const ticket = useSharedValue(0);
 	const parked = useSharedValue(true);
 	const asked = useRef(0);
+	const onPark = useMountedCallback(handOff);
 
 	const frames = useFrameCallback((frame) => {
 		"worklet";
@@ -120,7 +123,7 @@ export function useFollowGlide(keyboardMoving: SharedValue<boolean>, onKeyboardT
 			gliding.value = false;
 			if (parked.value) return;
 			parked.value = true;
-			runOnJS(handOff)(ticket.value, toKeyboard);
+			runOnJS(onPark)(ticket.value, toKeyboard);
 		};
 		if (!gliding.value || touching.value) return park(false);
 		// keyboard-controller moves the list with the keys; follow again once they stop.
