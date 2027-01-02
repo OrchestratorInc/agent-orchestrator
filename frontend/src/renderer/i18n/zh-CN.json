@@ -6339,6 +6339,7 @@
 	"chat.cloudEffortUnavailableNotice": "你在云端的 {{agent}} 账号无法对此会话的模型使用 {{effort}} 推理强度，因此使用该模型的默认推理强度。",
 	"chat.cloudReviewerEffortUnavailableNotice": "你在云端的 {{agent}} 账号无法对审查者的模型使用 {{effort}} 推理强度，因此审查使用该模型的默认推理强度。",
 	"chat.cloudReviewerModelUnavailableNotice": "{{model}} 对你在云端的 {{agent}} 账号不可用，因此此会话的审查使用默认模型。",
+	"chat.cloudRollbackNotice": "已回滚对话。文件未更改。",
 	"chat.cloudModelNotOnGooglePlanNotice": "{{model}} 不在你的 Google 套餐中，已改用 {{used}}。",
 	"settings.models.useConfiguredDefault": "使用项目或智能体默认值",
 	"createProject.placementQuestion": "智能体要在哪里处理这些代码？",

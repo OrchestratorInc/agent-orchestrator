@@ -6374,6 +6374,7 @@
 	"chat.cloudEffortUnavailableNotice": "Buluttaki {{agent}} hesabınızda bu oturumun modeli için {{effort}} eforu kullanılamıyor. Bu nedenle modelin varsayılan eforu kullanılıyor.",
 	"chat.cloudReviewerEffortUnavailableNotice": "Buluttaki {{agent}} hesabınızda inceleyicinin modeli için {{effort}} eforu kullanılamıyor. Bu nedenle incelemeler modelin varsayılan eforunu kullanıyor.",
 	"chat.cloudReviewerModelUnavailableNotice": "Buluttaki {{agent}} hesabınızda {{model}} kullanılamadığı için bu oturumdaki incelemeler varsayılan modeli kullanıyor.",
+	"chat.cloudRollbackNotice": "Konuşma geri alındı. Dosyalar değişmedi.",
 	"chat.cloudModelNotOnGooglePlanNotice": "{{model}} Google planınıza dahil değil. Bunun yerine {{used}} çalışıyor.",
 	"settings.models.useConfiguredDefault": "Proje veya aracı varsayılanını kullan",
 	"createProject.placementQuestion": "Aracılar bu kod üzerinde nerede çalışsın?",

@@ -6357,6 +6357,7 @@
 	"chat.cloudEffortUnavailableNotice": "推論量「{{effort}}」は、クラウドのあなたの {{agent}} アカウントではこのセッションのモデルに利用できないため、モデルの既定の推論量を使います。",
 	"chat.cloudReviewerEffortUnavailableNotice": "推論量「{{effort}}」は、クラウドのあなたの {{agent}} アカウントではレビュアーのモデルに利用できないため、レビューはモデルの既定の推論量を使います。",
 	"chat.cloudReviewerModelUnavailableNotice": "{{model}} はクラウドのあなたの {{agent}} アカウントでは利用できないため、このセッションのレビューは既定のモデルを使います。",
+	"chat.cloudRollbackNotice": "会話を巻き戻しました。ファイルは変更されていません。",
 	"chat.cloudModelNotOnGooglePlanNotice": "{{model}} はお使いの Google プランに含まれていません。代わりに {{used}} を使います。",
 	"settings.models.useConfiguredDefault": "プロジェクトまたはエージェントの既定を使用",
 	"createProject.placementQuestion": "エージェントはどこでこのコードを扱いますか？",

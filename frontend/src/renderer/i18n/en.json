@@ -6495,6 +6495,7 @@
 	"chat.cloudEffortUnavailableNotice": "{{effort}} effort isn't available for this session's model on your {{agent}} account in the cloud, so it uses the model's default effort.",
 	"chat.cloudReviewerEffortUnavailableNotice": "{{effort}} effort isn't available for the reviewer's model on your {{agent}} account in the cloud, so reviews use the model's default effort.",
 	"chat.cloudReviewerModelUnavailableNotice": "{{model}} isn't available to your {{agent}} account in the cloud, so reviews in this session use the default model.",
+	"chat.cloudRollbackNotice": "Rolled back the conversation. Files are unchanged.",
 	"chat.cloudModelNotOnGooglePlanNotice": "{{model}} isn't on your Google plan. Running {{used}} instead.",
 	"settings.models.useConfiguredDefault": "Use project or agent default",
 	"createProject.placementQuestion": "Where should agents work on this code?",

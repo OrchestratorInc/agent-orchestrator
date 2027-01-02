@@ -6554,6 +6554,7 @@
 	"chat.cloudEffortUnavailableNotice": "O esforço {{effort}} não está disponível para o modelo desta sessão na sua conta do {{agent}} na nuvem, então ela usa o esforço padrão do modelo.",
 	"chat.cloudReviewerEffortUnavailableNotice": "O esforço {{effort}} não está disponível para o modelo do revisor na sua conta do {{agent}} na nuvem, então as revisões usam o esforço padrão do modelo.",
 	"chat.cloudReviewerModelUnavailableNotice": "{{model}} não está disponível para sua conta do {{agent}} na nuvem, então as revisões desta sessão usam o modelo padrão.",
+	"chat.cloudRollbackNotice": "Conversa revertida. Os arquivos não foram alterados.",
 	"chat.cloudModelNotOnGooglePlanNotice": "{{model}} não está incluído no seu plano do Google. Usando {{used}} no lugar.",
 	"settings.models.useConfiguredDefault": "Usar o padrão do projeto ou do agente",
 	"createProject.placementQuestion": "Onde os agentes devem trabalhar neste código?",

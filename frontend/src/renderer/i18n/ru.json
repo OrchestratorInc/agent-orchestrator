@@ -6318,6 +6318,7 @@
 	"chat.cloudEffortUnavailableNotice": "Усилие «{{effort}}» недоступно для модели этой сессии в вашей учётной записи {{agent}} в облаке, поэтому используется усилие модели по умолчанию.",
 	"chat.cloudReviewerEffortUnavailableNotice": "Усилие «{{effort}}» недоступно для модели рецензента в вашей учётной записи {{agent}} в облаке, поэтому ревью используют усилие модели по умолчанию.",
 	"chat.cloudReviewerModelUnavailableNotice": "{{model}} недоступна для вашей учётной записи {{agent}} в облаке, поэтому ревью в этой сессии используют модель по умолчанию.",
+	"chat.cloudRollbackNotice": "Переписка откачена. Файлы не изменены.",
 	"chat.cloudModelNotOnGooglePlanNotice": "{{model}} не входит в ваш тариф Google. Вместо неё используется {{used}}.",
 	"settings.models.useConfiguredDefault": "Использовать модель проекта или агента по умолчанию",
 	"usage.title": "Использование",

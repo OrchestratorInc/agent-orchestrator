@@ -6357,6 +6357,7 @@
 	"chat.cloudEffortUnavailableNotice": "Der Aufwand {{effort}} ist für das Modell dieser Sitzung mit Ihrem {{agent}}-Konto in der Cloud nicht verfügbar, daher verwendet sie den Standardaufwand des Modells.",
 	"chat.cloudReviewerEffortUnavailableNotice": "Der Aufwand {{effort}} ist für das Modell des Reviewers mit Ihrem {{agent}}-Konto in der Cloud nicht verfügbar, daher verwenden Reviews den Standardaufwand des Modells.",
 	"chat.cloudReviewerModelUnavailableNotice": "{{model}} ist für Ihr {{agent}}-Konto in der Cloud nicht verfügbar, daher verwenden Reviews in dieser Sitzung das Standardmodell.",
+	"chat.cloudRollbackNotice": "Unterhaltung zurückgesetzt. Die Dateien sind unverändert.",
 	"chat.cloudModelNotOnGooglePlanNotice": "{{model}} ist nicht in Ihrem Google-Tarif enthalten. Stattdessen läuft {{used}}.",
 	"settings.models.useConfiguredDefault": "Projekt- oder Agent-Standard verwenden",
 	"createProject.placementQuestion": "Wo sollen Agents an diesem Code arbeiten?",

@@ -1310,6 +1310,21 @@ export function cloudConversationSnapshot(
 			if (activity) items.push(activity);
 			continue;
 		}
+		if (event.type === "session.notice") {
+			if (payload.code !== "chat_rollback_completed") continue;
+			items.push({
+				kind: "activity",
+				id: `cloud-rollback-${event.sequence}`,
+				sequence: event.sequence,
+				revision: 1,
+				activityKind: "system",
+				status: "completed",
+				summary: "Rolled back the conversation. Files are unchanged.",
+				detail: { event: "chat.rollback" },
+				createdAt: event.createdAt,
+			});
+			continue;
+		}
 		if (event.type === "chat.agent_switched") {
 			const activity = agentSwitchedActivity(event);
 			if (!activity) continue;

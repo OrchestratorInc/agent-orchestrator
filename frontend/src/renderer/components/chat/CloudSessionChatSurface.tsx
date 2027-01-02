@@ -1229,6 +1229,7 @@ export function toSnapshot(
 			else if (event?.type === "session.effort_unavailable" || event?.type === "session.reviewer_model_unavailable") shown = settingUnavailableActivity(event, session.provider);
 			else if (item.detail?.event === "provider_switch")
 				item.summary = appI18n.t("agentSwitch.switchedFromTo", { from: agentLabel(item.detail.sourceHarness ?? ""), to: agentLabel(item.detail.targetHarness ?? "") });
+			else if (item.detail?.event === "chat.rollback") item.summary = appI18n.t("chat.cloudRollbackNotice");
 			else if (item.detail?.event === "workspace.script.run" && item.detail.scriptRun) shown = { ...scriptRunActivity(item.detail.scriptRun, item.createdAt), sequence: item.sequence };
 			else if (item.detail?.event === "workspace.setup" && event) shown = projectSetupActivity(event);
 			else if (item.detail?.event === "render") {

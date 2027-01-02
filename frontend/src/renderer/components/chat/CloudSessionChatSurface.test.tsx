@@ -2724,6 +2724,30 @@ describe("CloudSessionChatSurface", () => {
 		]);
 	});
 
+	it("says a rollback finished once its turns are gone, watched live or loaded afterwards", () => {
+		const at = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent =>
+			({ sessionId: session.id, sequence, type, payload, createdAt: session.updatedAt });
+		const discarded = [
+			at(1, "chat.user_message", { text: "Rename it", turnId: "turn-1" }),
+			at(2, "chat.turn_started", { turnId: "turn-1", attempt: 1 }),
+			at(3, "chat.assistant_delta", { text: "Renamed", turnId: "turn-1" }),
+			at(4, "chat.turn_completed", { turnId: "turn-1", attempt: 1 }),
+			at(5, "chat.user_message", { text: "/rollback 1", turnId: "command" }),
+		];
+		const settled = [
+			at(6, "chat.turn_interrupted", { turnId: "turn-1", attempt: 0, reason: "deleted" }),
+			at(7, "chat.turn_interrupted", { turnId: "command", attempt: 0, reason: "deleted" }),
+			at(8, "session.notice", { code: "chat_rollback_completed", message: "Files are unchanged." }),
+			at(9, "session.notice", { code: "plan_limit_paused", message: "Paused." }),
+		];
+		const notice = { kind: "activity", activityKind: "system", status: "completed", summary: "Rolled back the conversation. Files are unchanged." };
+		for (const events of [[...discarded, ...settled], settled]) {
+			const { items } = toSnapshot({ ...session, provider: "agy" }, events);
+			expect(items).toEqual([expect.objectContaining(notice)]);
+			expect(items[0].turnId).toBeUndefined();
+		}
+	});
+
 	it("shows a project setup outcome as a system row outside any turn", () => {
 		const events: CloudCpClientEvent[] = [
 			{ sessionId: session.id, sequence: 1, type: "workspace.setup", payload: { status: "succeeded", exitCode: 0, durationMs: 12_400, output: "stack up" }, createdAt: "2026-10-01T00:00:00Z" },
