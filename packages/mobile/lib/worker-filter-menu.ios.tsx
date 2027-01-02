@@ -3,6 +3,8 @@ import { accessibilityIdentifier, accessibilityLabel, buttonStyle, contentShape,
 import { Stack } from "expo-router";
 import { startTransition, type ReactElement } from "react";
 import { Choice } from "./model-controls.ios";
+import { PROJECT_WORDS } from "./orchestrator/words";
+import { symbols } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { iconSize, touchTarget } from "./tokens";
 import { ALL_WORKER_PROJECTS, workerProjectLabel, workerProjectOptions } from "./worker-controls";
@@ -30,10 +32,10 @@ export function workerFilterMenu(options: WorkerFilterMenuOptions): ReactElement
 	);
 }
 
-function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId, onSelectProject, onSearch }: WorkerFilterMenuOptions) {
+function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId, onSelectProject, onSearch, words = PROJECT_WORDS }: WorkerFilterMenuOptions) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
-	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId);
+	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId, words);
 	const filtered = selectedProjectId !== ALL_WORKER_PROJECTS;
 	return (
 		<InlineHost style={{ width: touchTarget, height: touchTarget }} colorScheme={scheme}>
@@ -58,12 +60,12 @@ function WorkerFilterButton({ selectedEnvironmentId, projects, selectedProjectId
 			>
 				<Button label="Search" systemImage="magnifyingglass" onPress={onSearch} />
 				{/* The projects themselves, under a title saying what they filter. */}
-				{projects.length > 1 ? <Section title="Project">
-					{workerProjectOptions(projects, selectedEnvironmentId).map((project) => (
+				{projects.length > 1 ? <Section title={words.One}>
+					{workerProjectOptions(projects, selectedEnvironmentId, words).map((project) => (
 						<Choice
 							key={project.id}
 							label={project.label}
-							systemImage="folder"
+							systemImage={symbols[words.symbol].ios}
 							selected={project.id === selectedProjectId}
 							// Preparing a replacement board must not block the menu closing.
 							onChoose={() => startTransition(() => onSelectProject(project.id))}

@@ -35,12 +35,13 @@ vi.mock("expo-router/native-tabs", () => {
 	});
 	return { NativeTabs };
 });
-vi.mock("expo-router", () => ({ useRouter: () => fixtures.router, usePathname: () => fixtures.pathname }));
+vi.mock("expo-router", () => ({ useNavigation: () => ({ setOptions: () => {} }), useRouter: () => fixtures.router, usePathname: () => fixtures.pathname }));
 vi.mock("./store", () => ({
 	useApp: () => ({ allSessions: fixtures.sessions }),
 	useAppSelector: (selector: (s: { allSessions: typeof fixtures.sessions }) => unknown) => selector({ allSessions: fixtures.sessions }),
 }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme }));
+vi.mock("./orchestrator/useProjectWords", async () => { const { PROJECT_WORDS } = await import("./orchestrator/words"); return { useProjectWords: () => PROJECT_WORDS, useFleetProjectWords: () => PROJECT_WORDS }; });
 vi.mock("./orchestrator/useOrchestratorIntro", () => ({ useOrchestratorIntro: () => {} }));
 
 import BoardTabsLayout from "../app/(tabs)/_layout";

@@ -14,13 +14,13 @@ import {
 	Shapes,
 	size,
 	testID,
-	width,
 } from "@expo/ui/jetpack-compose/modifiers";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BOARD_BAR_BOTTOM, BOARD_BAR_HEIGHT, BOARD_BAR_MARGIN } from "./board-bar-layout";
-import { boardTabs, type BoardTabName } from "./board-tabs";
+import { boardTabs, boardTitle, type BoardTabName } from "./board-tabs";
 import type { BoardTabBarProps } from "./BoardTabBar.types";
+import { PROJECT_WORDS } from "./orchestrator/words";
 import { symbols } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { materialDrawable } from "./toolbarIcon.android";
@@ -48,11 +48,6 @@ const LABEL_GAP = 4;
 // would cut off at its edges.
 const SHADOW_ROOM = space.sm;
 
-const ICONS: Record<BoardTabName, Parameters<typeof materialDrawable>[0]> = {
-	"(workers)": symbols.workers.android,
-	"(projects)": symbols.projects.android,
-};
-
 /**
  * The board's bar on Android, laid out as iOS lays out its own: Workers and
  * Projects at the start, laid out as Material 3's navigation bar items (an
@@ -65,7 +60,7 @@ const ICONS: Record<BoardTabName, Parameters<typeof materialDrawable>[0]> = {
  * Each piece has a host of its own so the gap between them still scrolls the
  * list under it.
  */
-export function BoardTabBar({ selected, onSelect, waiting, onNewTask }: BoardTabBarProps) {
+export function BoardTabBar({ selected, onSelect, waiting, words = PROJECT_WORDS, onNewTask }: BoardTabBarProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const insets = useSafeAreaInsets();
@@ -94,9 +89,11 @@ export function BoardTabBar({ selected, onSelect, waiting, onNewTask }: BoardTab
 				>
 					{boardTabs.map((tab) => {
 						const active = tab.name === selected;
+						const title = boardTitle(tab.name, words);
+						const glyph = tab.name === "(projects)" ? symbols[words.symbol].android : symbols.workers.android;
 						const tint = active ? t.accent : t.textSecondary;
 						// The selected icon sits on the inverted pill, in the pill's own ink.
-						const icon = <Icon source={materialDrawable(ICONS[tab.name])} size={24} tint={active ? t.onAccent : t.textSecondary} />;
+						const icon = <Icon source={materialDrawable(glyph)} size={24} tint={active ? t.onAccent : t.textSecondary} />;
 						const badge = tab.name === "(workers)" && waiting > 0 ? (waiting > MAX_BADGE ? `${MAX_BADGE}+` : String(waiting)) : null;
 						return (
 							<Column
@@ -108,8 +105,7 @@ export function BoardTabBar({ selected, onSelect, waiting, onNewTask }: BoardTab
 									// exactly (36 + 4 + 16); the label's line grows with the
 									// font scale up to the chrome cap, so the tab grows with
 									// it rather than clipping the label's descenders.
-									width(ITEM_WIDTH),
-									defaultMinSize({ minHeight: ITEM_HEIGHT }),
+									defaultMinSize({ minWidth: ITEM_WIDTH, minHeight: ITEM_HEIGHT }),
 									// No clip: the badge stands past the tab's top edge.
 									selectable(active, () => onSelect(tab.name), "tab"),
 									// Takes the touch before `selectable` (Compose hands it to the
@@ -117,7 +113,7 @@ export function BoardTabBar({ selected, onSelect, waiting, onNewTask }: BoardTab
 									// still names the tab and its state for TalkBack, and its own
 									// click serves TalkBack's double-tap.
 									clickable(() => onSelect(tab.name), { indication: false }),
-									...(labelled ? [] : [semantics({ contentDescription: tab.title })]),
+									...(labelled ? [] : [semantics({ contentDescription: title })]),
 									testID(`board-tab-${tab.title.toLowerCase()}`),
 								]}
 							>
@@ -147,7 +143,7 @@ export function BoardTabBar({ selected, onSelect, waiting, onNewTask }: BoardTab
 										</BadgedBox>
 									) : icon}
 								</Box>
-								{labelled ? <Text color={tint} maxLines={1} style={{ fontFamily: font.medium, fontSize: 12, lineHeight: 16 }} modifiers={[padding(0, LABEL_GAP, 0, 0)]}>{tab.title}</Text> : null}
+								{labelled ? <Text color={tint} maxLines={1} style={{ fontFamily: font.medium, fontSize: 12, lineHeight: 16 }} modifiers={[padding(space.xs, LABEL_GAP, space.xs, 0)]}>{title}</Text> : null}
 							</Column>
 						);
 					})}

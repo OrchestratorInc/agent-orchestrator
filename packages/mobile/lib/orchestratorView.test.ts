@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DashboardSession, OrchestratorLink, ProjectInfo } from "./api";
 import {
-	ORCHESTRATOR_AGENT_REQUIRED,
 	orchestratorLaunchRefusal,
 	launchIntent,
 	orchestratorProjectSections,
@@ -560,7 +559,7 @@ describe("orchestratorLaunchRefusal", () => {
 
 	// The daemon said exactly what's missing; "check the logs" sent people the wrong way.
 	it("says to choose an orchestrator agent when the project has none", () => {
-		expect(orchestratorLaunchRefusal(answered(400, "AGENT_REQUIRED", "spawn: session: agent harness required: configure project orchestrator.agent or pass --harness"))).toBe(ORCHESTRATOR_AGENT_REQUIRED);
+		expect(orchestratorLaunchRefusal(answered(400, "AGENT_REQUIRED", "spawn: session: agent harness required: configure project orchestrator.agent or pass --harness"))).toEqual({ title: "No orchestrator agent", message: "Choose an Orchestrator agent in this project's settings in Orchestrator on your computer, then start it again." });
 	});
 
 	it("passes on the machine's own reason for any other refusal", () => {

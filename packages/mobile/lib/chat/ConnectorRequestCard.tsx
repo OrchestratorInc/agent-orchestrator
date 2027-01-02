@@ -5,6 +5,7 @@ import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/comm
 
 import { AppSymbol } from "../AppSymbol";
 import { withAlpha } from "../../../shared/theme/color";
+import { PROJECT_WORDS, type ProjectWords } from "../orchestrator/words";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
@@ -44,6 +45,7 @@ type CardProps = {
 	growth?: SharedValue<number>;
 	glide?: CardGlide;
 	onDismiss(): void;
+	words?: ProjectWords;
 };
 
 export function ConnectorRequestCard(props: CardProps) {
@@ -52,7 +54,7 @@ export function ConnectorRequestCard(props: CardProps) {
 	return <RequestCardBody {...props} view={props.model.view} />;
 }
 
-function RequestCardBody({ view, actions, growth, glide, onDismiss }: CardProps & { view: ConnectorRequestView }) {
+function RequestCardBody({ view, actions, growth, glide, onDismiss, words = PROJECT_WORDS }: CardProps & { view: ConnectorRequestView }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { scheme } = useThemeState();
@@ -62,8 +64,8 @@ function RequestCardBody({ view, actions, growth, glide, onDismiss }: CardProps 
 
 	const projectScope = scope ?? view.projectId ?? "";
 	const scopeActions: MenuAction[] = view.projectId ? [
-		{ id: view.projectId, title: "This project", state: projectScope === view.projectId ? "on" : "off" },
-		{ id: "", title: "All projects", state: projectScope === "" ? "on" : "off" },
+		{ id: view.projectId, title: `This ${words.one}`, state: projectScope === view.projectId ? "on" : "off" },
+		{ id: "", title: `All ${words.many}`, state: projectScope === "" ? "on" : "off" },
 	] : [];
 	const ready = connectorValuesReady(view, values);
 	const decline = <CardButton label="Decline" disabled={busy} sending={sending === "decline"} onPress={() => run("decline", actions.decline())} />;
@@ -102,8 +104,8 @@ function RequestCardBody({ view, actions, growth, glide, onDismiss }: CardProps 
 								onPressAction={(event: NativeActionEvent) => setScope(event.nativeEvent.event)}
 								testID="connector-scope-menu"
 							>
-								<View accessible accessibilityRole="button" accessibilityLabel={`Add for ${projectScope ? "this project" : "all projects"}`} style={styles.scope}>
-									<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.scopeText}>{projectScope ? "This project" : "All projects"}</Text>
+								<View accessible accessibilityRole="button" accessibilityLabel={`Add for ${projectScope ? `this ${words.one}` : `all ${words.many}`}`} style={styles.scope}>
+									<Text maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.scopeText}>{projectScope ? `This ${words.one}` : `All ${words.many}`}</Text>
 									<AppSymbol name="chevronDown" size={iconSize.xs} color={t.textSecondary} />
 								</View>
 							</MenuView>

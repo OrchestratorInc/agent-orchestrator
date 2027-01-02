@@ -143,7 +143,7 @@ vi.mock("../ThemeProvider", () => {
 });
 vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
 vi.mock("../orchestrator/v2Setting", () => ({ useOrchestratorV2: () => false }));
-vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ useOrchestratorPresentation: (_hostId: unknown, name: string) => fixtures.presentation ?? { kind: "project", name }, useShownOrchestratorModes: () => () => fixtures.orchestratorMode }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ useOrchestratorNames: () => (project: { name: string }) => project.name, useOrchestratorPresentation: (_hostId: unknown, name: string) => fixtures.presentation ?? { kind: "project", name }, useShownOrchestratorModes: () => () => fixtures.orchestratorMode }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),

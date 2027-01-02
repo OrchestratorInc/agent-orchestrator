@@ -38,6 +38,7 @@ import { orchestratorListSections, orchestratorRows, type OrchestratorListRow as
 import { OrchestratorListRow } from "../../../lib/orchestrator/OrchestratorListRow";
 import { useCloudReadMarks } from "../../../lib/orchestrator/unreadReplies";
 import { useLatestMessages } from "../../../lib/orchestrator/useLatestMessages";
+import { useFleetProjectWords, useProjectWords } from "../../../lib/orchestrator/useProjectWords";
 import { useCloudOrchestratorOffer } from "../../../lib/orchestrator/useOrchestratorPlaces";
 import { useOrchestratorV2 } from "../../../lib/orchestrator/v2Setting";
 
@@ -92,6 +93,8 @@ export default function ProjectsScreen() {
 	// On an Orchestrator V2 machine a new project is a new orchestrator.
 	const orchestratorsOn = useOrchestratorV2();
 	const modeOf = useOrchestratorModes();
+	const words = useFleetProjectWords();
+	const cloudWords = useProjectWords(CLOUD_HOST_ID);
 	const cloudOrchestrators = useCloudOrchestratorOffer();
 	const newOrchestrator = orchestratorsOn && (cloudOrchestrators || hostStates.some((host) => host.connection === "open" && modeOf(host.hostId) === "v2"));
 	const newProject = useCallback(() => router.push(newOrchestrator ? "/orchestrator/new" : "/cloud/new-project"), [newOrchestrator, router]);
@@ -111,7 +114,7 @@ export default function ProjectsScreen() {
 	// On iOS, New project sits at the end of the page's own title line, so
 	// the bar keeps the board's items as they are. Android's large title is the
 	// bar's own, on the row its actions sit on, so there it is the bar's "+".
-	const largeTitle = useInlineLargeTitle(boardTitle("(projects)"), {
+	const largeTitle = useInlineLargeTitle(boardTitle("(projects)", words), {
 		action: canCreateCloudProject || canCreateLocalProject ? <TitleActionButton icon="add" accessibilityLabel={newProjectLabel} onPress={newProject} testID="new-project-title" /> : undefined,
 		accessory: freshnessLine,
 	});
@@ -143,7 +146,7 @@ export default function ProjectsScreen() {
 			(cloud?.hostId === hostId ? cloud : hostStates.find((host) => host.hostId === hostId))?.sessions.find((session) => session.id === sessionId)?.displayName || undefined);
 		if (orchestrators.length === 0) return plain(rows);
 		return [
-			{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length },
+			...(projects.length > 0 ? [{ kind: "header", key: "header:orchestrators", label: "Orchestrators", count: orchestrators.length } as ListItem] : []),
 			...orchestrators.map((entry): ListItem => ({ kind: "orchestrator", key: `orchestrator:${hostedProjectKey(entry.row.project)}`, entry })),
 			...(projects.length > 0 ? [{ kind: "header", key: "header:projects", label: "Projects", count: projects.length } as ListItem, ...plain(projects)] : []),
 		];
@@ -217,7 +220,7 @@ export default function ProjectsScreen() {
 					{largeTitle.header}
 					{largeTitle.accessory}
 					<View style={styles.center}>
-						<LoadingState label="Loading projects" />
+						<LoadingState label={`Loading ${words.many}`} />
 					</View>
 				</TabPageScroll>
 			) : (
@@ -240,7 +243,7 @@ export default function ProjectsScreen() {
 						cloudFailed ? (
 							<EmptyState
 								icon="cloud"
-								title="Couldn't load cloud projects"
+								title={cloudWords.kind === "orchestrator" ? "Couldn't load Cloud orchestrators" : "Couldn't load cloud projects"}
 								message={cloudProjectsError ?? undefined}
 								action={<Button title="Retry" icon="refresh-cw" variant="secondary" loading={cloudRetry.retrying} onPress={cloudRetry.retry} />}
 							/>
@@ -253,9 +256,9 @@ export default function ProjectsScreen() {
 							/>
 						) : (
 							<EmptyState
-								icon="folder"
-								title="No projects"
-								message={[freeHourLead, canCreateLocalProject ? (canCreateCloudProject ? "Add a folder from your computer, clone a repository, or start a cloud project." : "Add a folder from your computer or clone a repository.") : canCreateCloudProject ? "Create a cloud project from a GitHub repository, or add one in Orchestrator on your computer." : "Add a project in Orchestrator to get started."].filter(Boolean).join(" ")}
+								icon={words.symbol}
+								title={`No ${words.many}`}
+								message={[freeHourLead, words.kind === "orchestrator" ? (canCreateLocalProject || canCreateCloudProject ? undefined : "Add one in Orchestrator on your computer.") : canCreateLocalProject ? (canCreateCloudProject ? "Add a folder from your computer, clone a repository, or start a cloud project." : "Add a folder from your computer or clone a repository.") : canCreateCloudProject ? "Create a cloud project from a GitHub repository, or add one in Orchestrator on your computer." : "Add a project in Orchestrator to get started."].filter(Boolean).join(" ")}
 								action={canCreateLocalProject || canCreateCloudProject ? <Button title={newProjectLabel} icon={canCreateLocalProject ? "plus" : "cloud"} onPress={newProject} /> : undefined}
 							/>
 						)

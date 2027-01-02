@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import type { DashboardSession } from "./api";
 import { machineAppearance } from "./machineAppearance";
+import { useOrchestratorNames } from "./orchestrator/useOrchestratorPresentation";
 import { usePressFeedback } from "./pressFeedback";
 import { ReviewActionButton } from "./review-action-button";
 import { canRestore } from "./sessionStatus";
@@ -36,7 +37,9 @@ export function PRWorkerRow({ worker, hostId, restorable, restoring, disabled, o
 	const feedback = usePressFeedback("row");
 	const { hostStates, allProjects, cloud } = useApp();
 	const [restoreWidth, setRestoreWidth] = useState<number>();
-	const projectName = allProjects.find((project) => project.hostId === hostId && project.id === worker.projectId)?.name;
+	const nameOf = useOrchestratorNames();
+	const project = allProjects.find((item) => item.hostId === hostId && item.id === worker.projectId);
+	const projectName = project && nameOf(project);
 	// Named only where there is another to tell it from, as on the board.
 	const hosts = [...hostStates, ...(cloud ? [cloud] : [])];
 	const host = hosts.length > 1 ? hosts.find((candidate) => candidate.hostId === hostId) : undefined;

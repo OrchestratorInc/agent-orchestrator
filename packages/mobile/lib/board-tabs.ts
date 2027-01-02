@@ -1,5 +1,6 @@
 import { boardZoneOf, workerUnread } from "./agentsView";
 import type { DashboardSession } from "./api";
+import { PROJECT_WORDS, type ProjectWords } from "./orchestrator/words";
 
 /**
  * The board's tabs, in tab-bar order.
@@ -21,8 +22,9 @@ export type BoardTabName = BoardTab["name"];
  * name. Undefined means the navigator has not picked one yet, so its first tab,
  * Workers, is the one on screen.
  */
-export function boardTitle(tab: string | undefined): string {
-	return (boardTabs.find(({ name }) => name === tab) ?? boardTabs[0]).title;
+export function boardTitle(tab: string | undefined, words: ProjectWords = PROJECT_WORDS): string {
+	const shown = boardTabs.find(({ name }) => name === tab) ?? boardTabs[0];
+	return shown.name === "(projects)" ? words.Many : shown.title;
 }
 
 /**

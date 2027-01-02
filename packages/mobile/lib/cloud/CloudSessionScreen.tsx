@@ -100,6 +100,7 @@ import { SettingUpPage } from "../orchestrator/SettingUpPage";
 import { latestShownMessage } from "../orchestrator/latestMessage";
 import { markCloudRepliesRead, readUntilOf } from "../orchestrator/unreadReplies";
 import { useMarkChatRead } from "../chat/useMarkChatRead";
+import { useProjectWords } from "../orchestrator/useProjectWords";
 import { useOrchestratorNames, useOrchestratorPresentation } from "../orchestrator/useOrchestratorPresentation";
 import { useOrchestratorV2 } from "../orchestrator/v2Setting";
 import { queuedMessageActions } from "./queuedMessages";
@@ -331,6 +332,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	const identity = useMemo(() => (session?.kind === "orchestrator" && sessionProject ? cloudOrchestratorIdentity(sessionProject) : undefined), [session?.kind, sessionProject]);
 	const presentation = useOrchestratorPresentation(CLOUD_HOST_ID, sessionProject?.displayName ?? "", identity);
 	const nameOf = useOrchestratorNames();
+	const showsOrchestrators = useProjectWords(CLOUD_HOST_ID).kind === "orchestrator";
 	const projectName = project ? nameOf({ hostId: CLOUD_HOST_ID, name: project.displayName, identity: cloudOrchestratorIdentity(project) }) : undefined;
 	const orchestratorFace = presentation.kind === "orchestrator" ? presentation : undefined;
 	const { scheme } = useThemeState();
@@ -825,7 +827,8 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		artifactCount: artifactsOffered ? artifactCount : undefined,
 		shared: isShared,
 		canShare,
-	}) : undefined, [artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, projectName, switchTo, switching, terminated, tui]);
+		showsOrchestrators,
+	}) : undefined, [showsOrchestrators, artifactCount, artifactsOffered, canShare, canSwitch, current, hasSession, isShared, pinned, prNumber, projectName, switchTo, switching, terminated, tui]);
 	const latestMenuGroups = useRef(menuGroups);
 	const menuGroupListeners = useRef(new Set<(groups: readonly ConversationMenuGroup[]) => void>());
 	useEffect(() => {

@@ -24,9 +24,10 @@ import { Choice, controlsRowTypeSize, ModelCapsuleLabel, useTriggerModifiers } f
 import { ModelWheelHost } from "./model-wheel";
 import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
 import { SpawnComposer } from "./spawn-composer";
+import { PROJECT_WORDS } from "./orchestrator/words";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
 import { useSpawnPickers } from "./spawnPickers";
-import type { IOSSymbol } from "./symbols";
+import { symbols, type IOSSymbol } from "./symbols";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { space, touchTarget } from "./tokens";
 import { InlineHost } from "./native-host";
@@ -44,6 +45,7 @@ export function SpawnComposerControls({
 	hostId,
 	onSelectHost,
 	projects,
+	words = PROJECT_WORDS,
 	projectId,
 	onSelectProject,
 	agents,
@@ -87,7 +89,8 @@ export function SpawnComposerControls({
 	const pickerSwitches = useMemo(() => [effortSlider, pickers.model.slider, pickers.permissions.slider], [effortSlider, pickers.model.slider, pickers.permissions.slider]);
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
-	const projectLabel = selectedProject?.label ?? "Choose project";
+	const projectLabel = selectedProject?.label ?? `Choose ${words.one}`;
+	const unchosen: SpawnComposerOption = { id: "", label: "", icon: words.kind === "orchestrator" ? "orchestrator" : "folder" };
 	const harnessLabel = agents.find((agent) => agent.id === harness)?.label ?? "Choose agent";
 	// The model the task runs: the one picked or pinned, else the catalog's own
 	// default by name, and the agent's name only when the catalog names none.
@@ -121,7 +124,7 @@ export function SpawnComposerControls({
 
 					<HStack>
 						<Menu
-							label={<SelectorLabel icon={<SelectorGlyph name={projectSystemImage(selectedProject)} />} title={projectLabel} />}
+							label={<SelectorLabel icon={<SelectorGlyph name={projectSystemImage(selectedProject ?? unchosen)} />} title={projectLabel} />}
 							modifiers={[buttonStyle("plain"), menuOrder("fixed"), tint(t.textSecondary), accessibilityIdentifier("spawn-project")]}
 						>
 							{projects.flatMap((project) => [
@@ -222,8 +225,8 @@ function hostSystemImage(host?: SpawnComposerOption): "cloud" | "laptopcomputer"
 	return host?.icon === "cloud" ? "cloud" : "laptopcomputer";
 }
 
-function projectSystemImage(project?: SpawnComposerOption): "plus.bubble" | "folder.badge.plus" | "folder" {
-	return project?.icon === "message-square-plus" ? "plus.bubble" : project?.icon === "folder-plus" ? "folder.badge.plus" : "folder";
+function projectSystemImage(project?: SpawnComposerOption): IOSSymbol {
+	return project?.icon === "message-square-plus" ? "plus.bubble" : project?.icon === "folder-plus" ? "folder.badge.plus" : project?.icon === "plus" ? "plus" : project?.icon === "orchestrator" ? symbols.orchestrators.ios : "folder";
 }
 
 const styles = StyleSheet.create({

@@ -122,7 +122,8 @@ import type { MessageSource } from "./messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./messageActions";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { isCloudHost } from "../cloud/mapping";
-import { useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
+import { ORCHESTRATOR_WORDS, PROJECT_WORDS } from "../orchestrator/words";
+import { useOrchestratorNames, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
 import { useOrchestratorV2 } from "../orchestrator/v2Setting";
@@ -198,7 +199,8 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		},
 		(a, b) => a?.id === b?.id && a?.unread === b?.unread && a?.replyAt === b?.replyAt,
 	);
-	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
+	const nameOf = useOrchestratorNames();
+	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects, (project) => nameOf({ ...project, hostId: currentHostId ?? undefined })));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
 	// With Orchestrator V2 on, a V2 orchestrator's chat reads as its messages, not its working turns.
 	const orchestratorOn = useOrchestratorV2();
@@ -754,7 +756,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	});
 	const connectorShowing = Boolean(connectors.model && !connectors.dismissed && !cardShowing);
 	const connectorModel = connectorShowing ? connectors.model : null;
-	const connector = useMemo(() => connectorModel ? { model: connectorModel, actions: connectors.actions, onDismiss: connectors.dismiss } : undefined, [connectorModel, connectors.actions, connectors.dismiss]);
+	const connector = useMemo(() => connectorModel ? { model: connectorModel, actions: connectors.actions, words: orchestratorV2 ? ORCHESTRATOR_WORDS : PROJECT_WORDS, onDismiss: connectors.dismiss } : undefined, [connectorModel, connectors.actions, connectors.dismiss, orchestratorV2]);
 	const dismissConnector = connectors.dismiss;
 	const hiddenConnector = connectors.dismissed ? connectors.model : null;
 	const connectorRestore = useMemo(() => hiddenConnector ? {

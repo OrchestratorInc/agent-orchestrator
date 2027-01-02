@@ -12,6 +12,7 @@ import { isCloudHost } from "./cloud/mapping";
 import { machineOrchestrators, useCloudOrchestrators } from "./orchestrator/backend";
 import { ENSURE_CHAT_GIVE_UP_MS, ENSURE_CHAT_POLL_MS, ensureChatStep } from "./orchestrator/ensureChat";
 import { alertOpenFailure } from "./orchestrator/openFailure";
+import { ORCHESTRATOR_WORDS, PROJECT_WORDS } from "./orchestrator/words";
 import { useShownOrchestratorModes } from "./orchestrator/useOrchestratorPresentation";
 
 function rowHostId(row: OrchestratorProjectRow, fallback?: string): string {
@@ -72,7 +73,7 @@ export function useOrchestratorLauncher() {
 			}
 			// The machine answered and said why (no orchestrator agent set, say):
 			// that, not advice about the connection.
-			const refusal = orchestratorLaunchRefusal(cause);
+			const refusal = orchestratorLaunchRefusal(cause, modeOf(hostId) === "v2" ? ORCHESTRATOR_WORDS : PROJECT_WORDS);
 			if (refusal) {
 				Alert.alert(refusal.title, refusal.message);
 				return;
@@ -94,7 +95,7 @@ export function useOrchestratorLauncher() {
 			launching.current.delete(key);
 			setBusy(key, false);
 		}
-	}, [currentHostId, configForHost, launchConductor, openSession, refreshHost, setBusy]);
+	}, [currentHostId, configForHost, launchConductor, modeOf, openSession, refreshHost, setBusy]);
 
 	// A V2 machine's orchestrator lives in Chat: the machine starts it, or
 	// switches a Terminal UI one over, and the phone asks again each second

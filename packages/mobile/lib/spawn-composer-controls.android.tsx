@@ -19,6 +19,7 @@ import { haptics } from "./haptics";
 import { ModelWheelHost } from "./model-wheel";
 import { PermissionPickerButton, PermissionPickerHost } from "./permission-picker";
 import { SpawnComposer } from "./spawn-composer";
+import { PROJECT_WORDS } from "./orchestrator/words";
 import type { SpawnComposerControlsProps, SpawnComposerOption } from "./spawn-composer-controls.types";
 import { useSpawnPickers } from "./spawnPickers";
 import type { Theme } from "./theme";
@@ -45,6 +46,7 @@ export function SpawnComposerControls({
 	hostId,
 	onSelectHost,
 	projects,
+	words = PROJECT_WORDS,
 	projectId,
 	onSelectProject,
 	agents,
@@ -95,7 +97,8 @@ export function SpawnComposerControls({
 	const toggle = (name: OpenMenu) => triggers.onTrigger(name, openMenu === name, () => setOpenMenu(name), close);
 	const selectedProject = projects.find((project) => project.id === projectId);
 	const hostLabel = hosts.find((host) => host.id === hostId)?.label ?? "Choose machine";
-	const projectLabel = selectedProject?.label ?? "Choose project";
+	const projectLabel = selectedProject?.label ?? `Choose ${words.one}`;
+	const unchosen: SpawnComposerOption = { id: "", label: "", icon: words.kind === "orchestrator" ? "orchestrator" : "folder" };
 	const harnessLabel = agents.find((agent) => agent.id === harness)?.label ?? "Choose agent";
 	// The model the task runs: the one picked or pinned, else the catalog's own
 	// default by name, and the agent's name only when the catalog names none.
@@ -129,8 +132,8 @@ export function SpawnComposerControls({
 					<SelectorMenu
 						{...menu("project")}
 						label={projectLabel}
-						accessibilityLabel={`Project, ${projectLabel}`}
-						leading={<ProjectGlyph project={selectedProject} />}
+						accessibilityLabel={`${words.One}, ${projectLabel}`}
+						leading={<ProjectGlyph project={selectedProject ?? unchosen} />}
 						options={projects.map((project) => ({ ...project, leading: <ProjectGlyph project={project} /> }))}
 						selectedId={projectId}
 						onSelect={choose(projectId, onSelectProject)}
@@ -265,7 +268,7 @@ function HostGlyph({ host }: { host?: SpawnComposerOption }) {
 
 function ProjectGlyph({ project }: { project?: SpawnComposerOption }) {
 	const t = useTheme();
-	const source = materialDrawable(project?.icon === "message-square-plus" ? "add_comment" : project?.icon === "folder-plus" ? "create_new_folder" : "folder");
+	const source = materialDrawable(project?.icon === "message-square-plus" ? "add_comment" : project?.icon === "folder-plus" ? "create_new_folder" : project?.icon === "plus" ? "add" : project?.icon === "orchestrator" ? "account_tree" : "folder");
 	return <Icon source={source} size={iconSize.lg} tint={t.textSecondary} />;
 }
 

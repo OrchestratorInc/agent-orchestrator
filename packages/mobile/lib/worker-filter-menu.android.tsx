@@ -3,6 +3,8 @@ import { testID } from "@expo/ui/jetpack-compose/modifiers";
 import { startTransition, useState, type ReactElement } from "react";
 import type { ImageSourcePropType } from "react-native";
 import { haptics } from "./haptics";
+import { PROJECT_WORDS } from "./orchestrator/words";
+import { symbols } from "./symbols";
 import { useTheme } from "./ThemeProvider";
 import { materialDrawable } from "./toolbarIcon.android";
 import { font, iconSize } from "./tokens";
@@ -33,11 +35,12 @@ function WorkerFilterMenu({
 	onSelectProject,
 	onSearch,
 	badgeColor,
+	words = PROJECT_WORDS,
 }: WorkerFilterMenuOptions) {
 	const t = useTheme();
 	const [open, setOpen] = useState(false);
 	const close = () => setOpen(false);
-	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId);
+	const projectLabel = workerProjectLabel(projects, selectedProjectId, selectedEnvironmentId, words);
 	const filtered = selectedProjectId !== ALL_WORKER_PROJECTS;
 	// Only a real change is worth a tick. Preparing a replacement board must not
 	// hold up the menu closing.
@@ -78,11 +81,11 @@ function WorkerFilterMenu({
 					selected={false}
 					onClick={() => { close(); onSearch(); }}
 				/>
-				{projects.length > 1 ? workerProjectOptions(projects, selectedEnvironmentId).map((project) => (
+				{projects.length > 1 ? workerProjectOptions(projects, selectedEnvironmentId, words).map((project) => (
 					<MenuRow
 						key={project.id}
 						label={project.label}
-						icon={materialDrawable("folder")}
+						icon={materialDrawable(symbols[words.symbol].android)}
 						selected={project.id === selectedProjectId}
 						onClick={() => choose(selectedProjectId, onSelectProject)(project.id)}
 					/>

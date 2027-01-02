@@ -18,6 +18,7 @@ import { fastPendingKey, rememberFastModel, usePendingFast } from "./learnedFast
 import { turnSettingsParts } from "./turnSettingsModel";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
 import { AppSymbol } from "../AppSymbol";
+import type { ProjectWords } from "../orchestrator/words";
 import { InlineBanner } from "../InlineBanner";
 import { ConnectionRetry } from "../ConnectionRetry";
 import { Spinner } from "../Spinner";
@@ -372,7 +373,7 @@ function Composer({
 	onDismissRequest(): void;
 	onRestoreRequest(): void;
 	// Data, not a render function: StableChatComposer forwards function props, so a new one never redraws.
-	connector?: { model: ConnectorCardModel; actions: ConnectorCardActions; onDismiss(): void };
+	connector?: { model: ConnectorCardModel; actions: ConnectorCardActions; words?: ProjectWords; onDismiss(): void };
 	connectorRestore?: { title: string; onRestore(): void };
 	/** A starting session's brief, which the timeline shows as sent. */
 	openingTurnId?: string;
@@ -505,6 +506,7 @@ function Composer({
 			key={connector.model.kind === "request" ? connector.model.view.id : `${connector.model.kind}:${connector.model.key}`}
 			model={connector.model}
 			actions={connector.actions}
+			words={connector.words}
 			growth={fieldGrowth}
 			glide={cardGlide}
 			onDismiss={connector.onDismiss}

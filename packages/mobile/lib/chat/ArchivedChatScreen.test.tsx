@@ -52,6 +52,7 @@ vi.mock("../store", () => ({
 	useAppSnapshot: () => () => fixtures.app,
 	useAppSelector: <T,>(selector: (state: typeof fixtures.app) => T) => selector(fixtures.app),
 }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ useOrchestratorNames: () => (project: { name: string }) => project.name }));
 vi.mock("../haptics", () => ({ haptics: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../divider", () => ({ rowDividerWidth: 1 }));

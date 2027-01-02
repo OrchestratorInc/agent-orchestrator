@@ -256,7 +256,7 @@ function BarTitle({ title, collapsed, atRest = true }: { title: string; collapse
 		? { opacity: 1, transform: [{ scale: withTiming(1 - collapsed.value * (1 - BAR_TITLE_SIZE / type.title1.fontSize), { duration: SCALE_MS }) }] }
 		: { opacity: withTiming(collapsed.value, { duration: SCALE_MS }), transform: [{ scale: BAR_TITLE_SIZE / type.title1.fontSize }] }));
 	return (
-		<Animated.Text accessibilityRole="header" numberOfLines={1} style={[styles.bar, { color: t.textPrimary }, scaled]}>
+		<Animated.Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} style={[styles.bar, { color: t.textPrimary }, scaled]}>
 			{title}
 		</Animated.Text>
 	);

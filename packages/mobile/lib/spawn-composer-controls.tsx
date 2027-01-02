@@ -3,6 +3,7 @@ import { StyleSheet, TextInput, View } from "react-native";
 import { AppSymbol } from "./AppSymbol";
 import { useTheme, useThemeState } from "./ThemeProvider";
 import { textSelectionColors } from "./textSelection";
+import { PROJECT_WORDS } from "./orchestrator/words";
 import type { SpawnComposerControlsProps } from "./spawn-composer-controls.types";
 import { radius, space, touchTarget } from "./tokens";
 import { InlineHost } from "./native-host";
@@ -12,6 +13,7 @@ export function SpawnComposerControls({
 	hostId,
 	onSelectHost,
 	projects,
+	words = PROJECT_WORDS,
 	projectId,
 	onSelectProject,
 	agents,
@@ -47,7 +49,7 @@ export function SpawnComposerControls({
 				</InlineHost>
 				<InlineHost style={styles.destinationHost} colorScheme={scheme}>
 					<Picker selectedValue={projectId ?? ""} onValueChange={onSelectProject} appearance="menu">
-						<Picker.Item label="Choose project" value="" />
+						<Picker.Item label={`Choose ${words.one}`} value="" />
 						{projects.map((project) => <Picker.Item key={project.id} label={project.label} value={project.id} />)}
 					</Picker>
 				</InlineHost>

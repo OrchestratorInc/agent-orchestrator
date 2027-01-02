@@ -10,6 +10,7 @@ export type { MaterialDrawableName, ToolbarIcon, ToolbarSymbol, ToolbarSymbolNam
 // drawable is required; every other module asks `materialDrawable`.
 const drawables: Record<MaterialDrawableName, ImageSourcePropType> = {
 	account_circle: require("../assets/icons/account_circle.xml"),
+	account_tree: require("../assets/icons/account_tree.xml"),
 	add: require("../assets/icons/add.xml"),
 	add_comment: require("../assets/icons/add_comment.xml"),
 	archive: require("../assets/icons/archive.xml"),

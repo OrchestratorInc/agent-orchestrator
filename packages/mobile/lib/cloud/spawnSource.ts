@@ -80,10 +80,10 @@ export const NEW_CLOUD_PROJECT = "__new_cloud_project__";
  * agent where the control plane offers them (the same entry a machine's menu
  * ends with), then a new cloud project.
  */
-export function cloudSpawnProjectOptions(projects: readonly SpawnComposerOption[], standaloneOffered: boolean): SpawnComposerOption[] {
+export function cloudSpawnProjectOptions(projects: readonly SpawnComposerOption[], standaloneOffered: boolean, makesOrchestrators = false): SpawnComposerOption[] {
 	return [
 		...projects,
 		...(standaloneOffered ? [{ id: STANDALONE_PROJECT, label: "Standalone agent", icon: "message-square-plus" as const, sectionBreakBefore: projects.length > 0 }] : []),
-		{ id: NEW_CLOUD_PROJECT, label: "New cloud project", icon: "folder-plus" as const, sectionBreakBefore: !standaloneOffered && projects.length > 0 },
+		{ id: NEW_CLOUD_PROJECT, ...(makesOrchestrators ? { label: "New orchestrator", icon: "plus" as const } : { label: "New cloud project", icon: "folder-plus" as const }), sectionBreakBefore: !standaloneOffered && projects.length > 0 },
 	];
 }

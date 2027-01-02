@@ -27,6 +27,7 @@ import { useChatPushTiming } from "./chatPushTiming";
 import { errorBanner } from "./conversationBanners";
 import { ConversationTitle } from "./ConversationTitle";
 import { conversationProjectLabel } from "./conversationHeaderModel";
+import { useOrchestratorNames } from "../orchestrator/useOrchestratorPresentation";
 import { useMobileConversation } from "./useConversation";
 
 export const RESTORE_FAILED_COPY = "Couldn't restore this session.";
@@ -54,7 +55,8 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	const connection = useAppSelector((state) => state.connection);
 	const unreachable = useAppSelector((state) => state.unreachable);
 	const linkHealth = useAppSelector((state) => state.linkHealth);
-	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
+	const nameOf = useOrchestratorNames();
+	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects, (project) => nameOf({ ...project, hostId: currentHostId ?? undefined })));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
 	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
 	const conversation = useMobileConversation(config, machine, session.id, {
