@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,10 @@ func (s *configSpawner) RequestAutomationKill(_ context.Context, id domain.Sessi
 }
 
 func (s *configSpawner) ResumeAutomationAgent(context.Context, domain.SessionID, string) error {
+	return nil
+}
+
+func (s *configSpawner) SetAutomationModel(context.Context, domain.SessionID, string, string, string, string) error {
 	return nil
 }
 
@@ -555,5 +560,55 @@ func TestRunNowStartsTheOccurrenceWaitingBehindAnExitedRunNow(t *testing.T) {
 	next, err := f.svc.RunNow(f.ctx, auto.ID)
 	if err != nil || next.ID == first.ID || !next.Manual || !next.ScheduledFor.Equal(auto.NextRunAt) {
 		t.Fatalf("RunNow = %+v, %v, want the waiting occurrence started on the first call", next, err)
+	}
+}
+
+type refusingSpawner struct {
+	configSpawner
+	mu       sync.Mutex
+	launched map[domain.AutomationID]bool
+}
+
+func (s *refusingSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.launched[cfg.AutomationID] = true
+	return domain.Session{}, 0, 0, apierr.Conflict("ORCHESTRATOR_ALREADY_ACTIVE", "already active", nil)
+}
+
+// Released runs keep their place at the front of the queue, so more of them
+// than there are launch slots must not hold back the runs behind them.
+func TestRetryingRunsDoNotHoldBackLaterRuns(t *testing.T) {
+	f := newRunNowFixture(t)
+	spawner := &refusingSpawner{launched: map[domain.AutomationID]bool{}}
+	f.svc.spawner = spawner
+	for range maxConcurrentLaunches + 1 {
+		f.createHourly(t, true)
+	}
+	*f.now = f.now.Add(time.Hour)
+	if err := f.svc.Tick(f.ctx, *f.now); err == nil {
+		t.Fatal("Tick: want the refused launches")
+	}
+	if len(spawner.launched) != maxConcurrentLaunches+1 {
+		t.Fatalf("launched %d automations, want all %d", len(spawner.launched), maxConcurrentLaunches+1)
+	}
+}
+
+// A spawn that reports its own timeout ends the scheduled run instead of
+// returning it to the queue, even before the outer launch budget runs out.
+func TestSpawnTimeoutFailsScheduledRun(t *testing.T) {
+	f := newRunNowFixture(t)
+	auto := f.createHourly(t, true)
+	f.spawner.err = apierr.Conflict("SPAWN_TIMEOUT", "timed out", nil)
+	*f.now = f.now.Add(time.Hour)
+	if err := f.svc.Tick(f.ctx, *f.now); err == nil {
+		t.Fatal("Tick: want the timeout")
+	}
+	page, err := f.store.ListAutomationRuns(f.ctx, domain.AutomationRunFilter{AutomationID: auto.ID, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Status != domain.AutomationRunFailed {
+		t.Fatalf("runs = %+v, want one failed run", page.Items)
 	}
 }

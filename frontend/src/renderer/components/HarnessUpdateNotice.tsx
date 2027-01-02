@@ -94,7 +94,7 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 	});
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const settingsOpen = useUiStore((state) => state.settingsModal !== null);
-	const archiveOnMergeNoticeOpen = useUiStore((state) => state.archiveOnMergeNoticeOpen);
+	const noticeOpen = useUiStore((state) => state.archiveOnMergeNoticeOpen || state.orchestratorV2Intro !== null);
 
 	// Refresh even on failure: a command can change the binary before
 	// failing verification. Never keep advertising an obsolete version.
@@ -194,9 +194,10 @@ export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }
 			&& !queryClient.getQueryData<InstallJob[]>(installJobsQueryKey)?.some((job) => AGENT_IDS.has(job.target) && isActiveInstallJob(job)), target.key);
 	});
 
-	// Settings and the one-time archive-on-merge notice are modals that block
-	// pointer and focus outside them; keep this notice hidden underneath.
-	if (settingsOpen || archiveOnMergeNoticeOpen || !readinessComplete || readiness.isError) return null;
+	// Settings, the one-time archive-on-merge notice and the Orchestrator V2
+	// pop-up are modals that block pointer and focus outside them; keep this
+	// notice hidden underneath.
+	if (settingsOpen || noticeOpen || !readinessComplete || readiness.isError) return null;
 	// Only advertise updates AO can run without a login or manual maintenance.
 	// Wait for these checks so ineligible harnesses never flash in the stack. A
 	// failed background refetch keeps the cached data, so an update in flight

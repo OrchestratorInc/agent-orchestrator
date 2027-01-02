@@ -10664,6 +10664,8 @@ export interface components {
             marketplaces: components["schemas"]["ControllersCodexMarketplaceDTO"][];
         };
         ControllersComposerDraftRequest: {
+            /** @description Names the reporting composer. Reports without it share one hold. */
+            composerId?: string;
             hasDraft: boolean;
         };
         ControllersConversationGoal: {

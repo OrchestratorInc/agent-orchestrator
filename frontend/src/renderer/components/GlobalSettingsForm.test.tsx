@@ -134,7 +134,7 @@ vi.mock("../lib/bridge", () => ({
 		triage: { launch: triageLaunch },
 		clipboard: { writeText },
 		daemon: { getStatus: getDaemonStatus },
-		remotes: { list: vi.fn(async () => []), setLend: vi.fn(), onLendChanged: () => () => undefined },
+		remotes: { list: vi.fn(async () => []), setLend: vi.fn(), onLendChanged: () => () => undefined, takePendingAddLink: vi.fn(async () => null), onAddLink: vi.fn(() => () => undefined) },
 		cliLink: {
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
@@ -400,6 +400,18 @@ describe("GlobalSettingsForm", () => {
 		renderForm("general");
 		expect(await screen.findByRole("switch", { name: "Developer mode" })).toHaveAttribute("aria-checked", "false");
 		expect(screen.getByTestId("default-cloud-sandbox-section")).toBeInTheDocument();
+	});
+
+	it("shows Orchestrator V2 right after Appearance without Developer mode, off by default", async () => {
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) =>
+			(path === "/api/v1/settings" ? { data: { orchestratorMode: "v1" } } : { data: undefined }) as never);
+		renderForm("general");
+		const toggle = await screen.findByRole("switch", { name: "Orchestrator V2" });
+		get.mockRestore();
+		expect(toggle).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Developer mode" })).not.toBeChecked();
+		const section = toggle.closest("section");
+		expect(section?.previousElementSibling).toContainElement(screen.getByRole("heading", { name: "Appearance" }));
 	});
 
 	it("reveals the Orchestrator attribution beta switch only in Developer mode", async () => {
@@ -1146,7 +1158,7 @@ describe("command palette settings entries", () => {
 		getUpdate.mockResolvedValue({ enabled: true, channel: "latest", nightlyAck: false, feature: { pr: 7, title: "Example" } });
 		featListBuilds.mockResolvedValue([{ pr: 7, title: "Example" }]);
 		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], cloudEnabled: false, localEnabled: true, localOnly: false, sessionRetentionDays: 30 } } as never;
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], cloudEnabled: false, localEnabled: true, localOnly: false, sessionRetentionDays: 30, orchestratorMode: "v1" } } as never;
 			if (path === "/api/v1/mobile/devices") return { data: { devices: [{ id: "phone", kind: "device", deviceName: "Phone", platform: "ios", live: true }] } } as never;
 			if (path === "/api/v1/mobile/status") {
 				return { data: {

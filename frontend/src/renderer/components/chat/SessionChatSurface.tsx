@@ -13,6 +13,7 @@ import { useImportedAgentBlock } from "../../lib/session-import";
 import { useQuietReveal } from "../../lib/quiet-reveal";
 import { useIndependentSideChats } from "./IndependentSideChats";
 import { sideMainSettings } from "./sideConversation";
+import { remoteSideChatBackend } from "./remoteSideChatBackend";
 import { useSideChatSurface } from "./sideChatSelection";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { type SideChatTabs, type SideChatsState, useSideChatsAvailable } from "../../lib/side-chats";
@@ -66,7 +67,7 @@ import { useRememberProjectPermissions } from "../../hooks/useRememberProjectPer
 import { useLatestCallback } from "../../hooks/useStable";
 import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
 import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSearchReveal } from "../../lib/session-search-reveal";
-import { sessionUiKey } from "../../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../../lib/hosts";
 import { useSidebarViewStore } from "../../stores/sidebar-view-store";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
@@ -97,7 +98,7 @@ import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../../lib/saved-remote-hosts";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
-import { ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
+import { ChatHostId, ReportChatSetUp, STALLED_SETUP_MS } from "./ChatTimelineItems";
 import { CONTINUE_STOPPED_TURN_PROMPT, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, continuableTurnId, type ChatFindRequest, type ChatWorkspaceProps } from "./ChatWorkspace";
 import { HiddenWorkerReportsContext } from "./WorkerUpdates";
 import { ChatGoalBar } from "./ChatGoalBar";
@@ -845,7 +846,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			sideChat: true,
 		},
 		configOptions: offeredConfigOptions,
-	} : undefined, [hostId, offeredConfigOptions, session.workspaceId, sideHarness]);
+		sendHeldReason: hostSilent ? t("remote.sendWhenConnected") : undefined,
+	} : undefined, [hostId, hostSilent, offeredConfigOptions, session.workspaceId, sideHarness, t]);
 	const sideChats = useIndependentSideChats(
 		session.id, models, skills, stageAttachments, Boolean(snapshot && can(snapshot, "images")), sideEnabled,
 		(annotation) => {
@@ -855,7 +857,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		undefined,
 		sideCreationEnabled,
 		updateAttachmentLeases,
-		undefined,
+		hostId && hostId !== LOCAL_HOST && !session.cloud ? remoteSideChatBackend(hostId) : undefined,
 		sideComposerOptions,
 		sideMainSettings(snapshot?.settings, providerOptions),
 		true,
@@ -1467,7 +1469,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				</div>
 			) : null}
 			{refreshError && !hostUnreachable && !hostMissedCheck ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{refreshError}</p> : null}
-			<ChatImageSourceProvider sessionId={session.id} artifacts={session.artifactFiles} artifactsLoaded>{sideChatPanel}</ChatImageSourceProvider>
+			<ChatImageSourceProvider sessionId={session.id} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(hostId)} hostId={hostId} artifacts={session.artifactFiles} artifactsLoaded><ChatHostId.Provider value={hostId}>{sideChatPanel}</ChatHostId.Provider></ChatImageSourceProvider>
 			{accountSwitch.dialog}
 			<ForkSessionContext.Provider value={session}>
 			<HiddenWorkerReportsContext.Provider value={hiddenWorkerReports}>

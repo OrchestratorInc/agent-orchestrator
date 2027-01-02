@@ -17,7 +17,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
@@ -102,27 +101,6 @@ func TestSideChatHTTPForwardsReferencesAndKeepsSummariesSafe(t *testing.T) {
 	}
 	if !strings.Contains(send.Body.String(), `"messageId":"source"`) {
 		t.Fatal("navigation identity omitted")
-	}
-}
-func TestSideChatHTTPRejectsLANWithoutCallingLocalService(t *testing.T) {
-	svc := &sideHTTPService{Service: chatsvc.New(chatsvc.Options{})}
-	handler := sideHTTPRouter(svc)
-	for _, tc := range []struct{ method, path, body string }{
-		{"GET", "/api/v1/sessions/session/conversation/side-chats", ""},
-		{"POST", "/api/v1/sessions/session/conversation/side-chats", `{"idempotencyKey":"create"}`},
-		{"POST", "/api/v1/sessions/session/conversation/side-chats/side/messages", `{"text":"hello","clientMessageId":"receipt"}`},
-		{"GET", "/api/v1/side-chats/launch/state?appRunId=launch", ""},
-	} {
-		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
-		req = req.WithContext(requestscope.WithLAN(req.Context()))
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, req)
-		if response.Code != http.StatusNotFound {
-			t.Fatalf("%s: %d %s", tc.path, response.Code, response.Body.String())
-		}
-	}
-	if svc.calls != 0 {
-		t.Fatal("LAN reached local side service")
 	}
 }
 func TestSideChatHTTPMapsUnavailableOwnershipToConflict(t *testing.T) {

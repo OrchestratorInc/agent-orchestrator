@@ -129,15 +129,38 @@ func TestComposerDraftClearCallsTheHookOnce(t *testing.T) {
 	h := newHarness(t)
 	var cleared []domain.SessionID
 	h.svc.SetDraftClearedHook(func(id domain.SessionID) { cleared = append(cleared, id) })
-	h.svc.SetComposerDraft(testSession, true)
-	h.svc.SetComposerDraft(testSession, true) // a repeat report only extends it
+	h.svc.SetComposerDraft(testSession, "", true)
+	h.svc.SetComposerDraft(testSession, "", true) // a repeat report only extends it
 	if !h.svc.HasComposerDraft(testSession) || len(cleared) != 0 {
 		t.Fatalf("draft = %v, cleared = %v", h.svc.HasComposerDraft(testSession), cleared)
 	}
-	h.svc.SetComposerDraft(testSession, false)
-	h.svc.SetComposerDraft(testSession, false) // nothing left to clear
+	h.svc.SetComposerDraft(testSession, "", false)
+	h.svc.SetComposerDraft(testSession, "", false) // nothing left to clear
 	if h.svc.HasComposerDraft(testSession) || len(cleared) != 1 || cleared[0] != testSession {
 		t.Fatalf("draft = %v, cleared = %v; want one clear", h.svc.HasComposerDraft(testSession), cleared)
+	}
+}
+
+func TestComposerDraftHoldsUntilEveryComposerClears(t *testing.T) {
+	h := newHarness(t)
+	cleared := 0
+	h.svc.SetDraftClearedHook(func(domain.SessionID) { cleared++ })
+	for _, composer := range []string{"desktop", "phone", ""} {
+		h.svc.SetComposerDraft(testSession, composer, true)
+	}
+	h.svc.SetComposerDraft(testSession, "phone", false)
+	h.svc.SetComposerDraft(testSession, "", false)
+	if !h.svc.HasComposerDraft(testSession) || cleared != 0 {
+		t.Fatalf("draft = %v, cleared = %d; the desktop's text must still hold", h.svc.HasComposerDraft(testSession), cleared)
+	}
+	h.svc.SetComposerDraft(testSession, "phone", true)
+	h.svc.ExpireComposerDraft(testSession, "desktop")
+	if !h.svc.HasComposerDraft(testSession) || cleared != 0 {
+		t.Fatalf("draft = %v, cleared = %d; the phone's text must outlive the desktop's expiry", h.svc.HasComposerDraft(testSession), cleared)
+	}
+	h.svc.SetComposerDraft(testSession, "phone", false)
+	if h.svc.HasComposerDraft(testSession) || cleared != 1 {
+		t.Fatalf("draft = %v, cleared = %d; want one clear", h.svc.HasComposerDraft(testSession), cleared)
 	}
 }
 

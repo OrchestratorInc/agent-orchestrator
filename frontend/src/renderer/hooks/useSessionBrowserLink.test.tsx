@@ -8,7 +8,8 @@ import { useSessionBrowserLink } from "./useSessionBrowserLink";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
 
-vi.mock("../lib/host-clients", () => ({
+vi.mock("../lib/host-clients", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/host-clients")>()),
 	clientForSessionHost: () => ({ GET: getMock, POST: postMock }),
 }));
 

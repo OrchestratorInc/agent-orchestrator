@@ -72,6 +72,21 @@ describe("a Cloud pull request's merge control", () => {
 		expect(screen.getAllByText(/check/i).length).toBeGreaterThan(0);
 	});
 
+	it("shows an unknown review on the compact card only when submitted reviews are unavailable", () => {
+		const pr: SessionPRSummary = {
+			...ready, review: { ...ready.review, decision: "none", reviews: [] },
+			mergeability: { ...ready.mergeability, state: "unknown" },
+			mergeAccess: { permission: "unknown", via: "none" },
+		};
+		const { unmount } = renderCard(pr);
+		expect(screen.queryByText("Unknown")).toBeNull();
+		unmount();
+		renderCard({ ...pr, unavailableSections: ["reviews"] });
+		expect(screen.getByTestId("pr-readiness")).toHaveTextContent(/Review\s*Unknown/);
+		expect(screen.getByText("Unknown")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Merge PR #7" })).toBeNull();
+	});
+
 	it("keeps today's Merge when the permission is unknown but AO can merge, or the control plane doesn't say", () => {
 		const { unmount } = renderCard({ ...ready, mergeAccess: { permission: "unknown", via: "ao" } });
 		expect(screen.getByRole("button", { name: "Merge PR #7" })).toBeTruthy();
