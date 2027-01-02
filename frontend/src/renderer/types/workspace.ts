@@ -795,10 +795,14 @@ export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identit
 
 export function isWorkerTarget(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): boolean {
 	if (!session || isOrchestratorSession(session) || session.workspaceId === STANDALONE_WORKSPACE_ID) return false;
-	const project = projects.find((candidate) => candidate.id === session.workspaceId && sameSource(session, candidate));
+	const project = sessionProject(session, projects);
 	if (isScratchpadWorkspace(project)) return false;
 	if (project && isProjectBotWorkspace(project)) return true;
 	return parentOrchestratorProject(session, projects) !== undefined;
+}
+
+export function sessionProject(session: WorkspaceSession, projects: readonly WorkspaceSummary[]): WorkspaceSummary | undefined {
+	return projects.find((candidate) => candidate.id === session.workspaceId && sameSource(session, candidate));
 }
 
 function sameSource(session: WorkspaceSession, project: WorkspaceSummary): boolean {

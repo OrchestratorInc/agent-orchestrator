@@ -2290,8 +2290,6 @@
 	"prLink.state.draft": "Draft",
 	"prLink.state.merged": "Merged",
 	"prLink.state.closed": "Closed",
-	"prLink.files_one": "{{count}} file",
-	"prLink.files_other": "{{count}} files",
 	"pr.unresolvedComments_one": "{{count}} unresolved comment from {{name}}",
 	"pr.unresolvedComments_other": "{{count}} unresolved comments from {{name}}",
 	"report.discord": "Discord",

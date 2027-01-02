@@ -2215,8 +2215,6 @@
 	"prLink.state.draft": "Taslak",
 	"prLink.state.merged": "Birleştirildi",
 	"prLink.state.closed": "Kapalı",
-	"prLink.files_one": "{{count}} dosya",
-	"prLink.files_other": "{{count}} dosya",
 	"pr.unresolvedComments_one": "{{name}} öğesinden {{count}} çözülmemiş yorum",
 	"pr.unresolvedComments_other": "{{name}} öğesinden {{count}} çözülmemiş yorum",
 	"report.discord": "Discord",

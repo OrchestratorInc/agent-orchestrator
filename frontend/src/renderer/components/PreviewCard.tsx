@@ -14,17 +14,18 @@ export function PreviewCardContent({ className, ...props }: ComponentProps<typeo
 }
 
 /** A picture, the title beside its icon, one muted line, then details. Text is trimmed to its ink, so 12px is 12px on every side. */
-export function PreviewCard({ picture, icon, title, meta, children, className, ...props }: Omit<ComponentProps<"div">, "title"> & {
+export function PreviewCard({ picture, icon, title, meta, roomy, children, className, ...props }: Omit<ComponentProps<"div">, "title"> & {
 	picture?: ReactNode;
 	icon?: ReactNode;
 	title: ReactNode;
 	meta?: ReactNode;
+	roomy?: boolean;
 }) {
 	return (
 		<div className={cn("min-w-0", className)} {...props}>
 			{picture}
-			<div className="flex min-w-0 flex-col gap-3.5 p-3">
-				<div className="flex min-w-0 flex-col gap-2.5">
+			<div className={cn("flex min-w-0 flex-col", roomy ? "gap-4 p-4" : "gap-3.5 p-3")}>
+				<div className={cn("flex min-w-0 flex-col", roomy ? "gap-3" : "gap-2.5")}>
 					<div className="flex min-w-0 items-start gap-1.5">
 						{icon ? <span className="-mt-px -mb-1 -ml-px flex size-icon-xs shrink-0 items-center justify-center text-muted-foreground *:size-full">{icon}</span> : null}
 						<p className="ink-trim ink-clamp-2 min-w-0 flex-1 text-sm leading-5 font-semibold break-words text-foreground">{title}</p>
