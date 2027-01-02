@@ -107,6 +107,20 @@ describe("SidebarUpdateRow", () => {
 });
 
 describe("SidebarUpdateRow retry", () => {
+  it("keeps refresh visible and retries Download after a failed refresh", async () => {
+    downloadMock.mockReset().mockResolvedValue(undefined);
+    checkMock.mockReset();
+    const staged = { version: "2.0.0", stagedAt: 1, escalated: false };
+    const view = renderRow({ state: "available", version: "3.0.0", staged });
+    view.rerender({ state: "downloading", staged });
+    expect(screen.getByTestId("sidebar-update-downloading")).toBeVisible();
+    view.rerender({ state: "error", errorInfo: { kind: "unreachable", phase: "download" }, staged });
+    expect(screen.getByTestId("sidebar-update-failed")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
+    expect(downloadMock).toHaveBeenCalledOnce();
+    expect(checkMock).not.toHaveBeenCalled();
+  });
+
 	it("checks again instead of opening the restart dialog after a failed macOS stage discards the build", async () => {
 		checkMock.mockReset().mockResolvedValue(undefined);
 		const onRequestInstall = vi.fn();
