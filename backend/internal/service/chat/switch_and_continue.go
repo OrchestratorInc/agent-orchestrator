@@ -469,6 +469,92 @@ func (s *Service) switchModelAndContinueSameAgent(
 	}, nil
 }
 
+// SetModel moves an open chat to model for its next turn, as the model picker
+// does. An effort the model does not offer, or an empty one, becomes the model's
+// default where the provider names one. A chat that already holds clientMessageID
+// is left alone: that turn was delivered, so a failure here must not send its
+// caller elsewhere. A failed change puts the chat's previous choices back.
+func (s *Service) SetModel(ctx context.Context, id domain.SessionID, model, effort, clientMessageID string) error {
+	record, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if delivered, err := s.HasChatMessage(ctx, id, clientMessageID); err != nil || delivered {
+		return err
+	}
+	controller, release, err := s.admitController(ctx, id, wakeForSettings)
+	if err != nil {
+		return err
+	}
+	defer release()
+	defer controller.settingsGate.unlock()
+
+	previous := controller.Settings()
+	if lister, ok := controller.conv.(ports.ChatModelLister); ok {
+		models, err := lister.ListModels(ctx)
+		if err != nil {
+			controller.log.Warn("change chat model without the provider's effort levels", "session", id, "error", err)
+		}
+		for _, offered := range models {
+			if offered.ID == model && !slices.Contains(offered.Efforts, effort) {
+				effort = offered.DefaultEffort
+			}
+		}
+	}
+	if previous.Model == model && effort != "" && previous.ReasoningEffort == effort {
+		return nil
+	}
+	// "default" is applied only where the provider offers it as a choice.
+	req := SwitchAndContinueRequest{Model: model, ReasoningEffort: cmp.Or(effort, "default"), PermissionMode: previous.ApprovalMode}
+	if model != previous.Model {
+		if _, err := s.validateSameAgentSwitch(ctx, record, controller, req); err != nil {
+			return err
+		}
+	}
+	next := previous
+	next.Model, next.ReasoningEffort = model, effort
+	// A turn must not start on the settings between the two provider writes.
+	controller.sendMu.Lock()
+	defer controller.sendMu.Unlock()
+	_, options, err := s.applySameAgentSwitchSettings(ctx, record, controller, req, next)
+	if err == nil {
+		err = s.keepOfferedEffort(ctx, controller, domain.SessionConversationOwner(id), options)
+	}
+	if err != nil {
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+		defer cancel()
+		back := SwitchAndContinueRequest{Model: previous.Model, ReasoningEffort: previous.ReasoningEffort, PermissionMode: previous.ApprovalMode}
+		_, _, restoreErr := s.applySameAgentSwitchSettings(restoreCtx, record, controller, back, previous)
+		return errors.Join(err, restoreErr)
+	}
+	return nil
+}
+
+// keepOfferedEffort replaces a saved effort the provider does not offer, or an
+// empty one, with the one it is using, so the chat reports what the next turn runs.
+func (s *Service) keepOfferedEffort(ctx context.Context, controller *Controller, owner domain.ConversationOwner, options []ports.ChatConfigOption) error {
+	settings := controller.Settings()
+	for _, option := range options {
+		if option.Category != "thought_level" && option.ID != "effort" || option.Type != ports.ChatConfigOptionSelect {
+			continue
+		}
+		if slices.ContainsFunc(option.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.Value == settings.ReasoningEffort }) {
+			return nil
+		}
+		current := option.Current.Select
+		if current == "default" {
+			current = ""
+		}
+		if settings.ReasoningEffort == current {
+			return nil
+		}
+		settings.ReasoningEffort = current
+		_, err := s.setTurnSettingsLocked(ctx, controller, owner, settings)
+		return err
+	}
+	return nil
+}
+
 func (s *Service) validateSameAgentSwitch(
 	ctx context.Context,
 	record domain.SessionRecord,
