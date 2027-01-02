@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { isSystemBrowserLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
+import { normalizeBulletGlyphs } from "../../lib/docx-bullets";
 import { sharePictures } from "../../lib/docx-pictures";
 import { loadChunk } from "../../lib/office-chunk";
 
@@ -80,6 +81,7 @@ export function DocxView({ bytes, onError, onShown, path }: {
 			const options = { renderAltChunks: false, useBase64URL: true };
 			const parsed = await parseAsync(bytes, options);
 			sharePictures(parsed);
+			normalizeBulletGlyphs(parsed);
 			drawn.append(...await renderDocument(parsed, options));
 			if (cancelled) return;
 			const style = frameDocument.createElement("style");
