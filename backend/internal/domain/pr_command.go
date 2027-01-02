@@ -6,8 +6,13 @@ import (
 	"strings"
 )
 
+const gitOptionValue = `(?:"[^"\r\n]*"|'[^'\r\n]*'|\\[^\r\n]|[^\s"'\\;&|])+`
+const gitGlobalOption = `(?:-[Cc][ \t]+|--(?:git-dir|work-tree|namespace|config-env)(?:=|[ \t]+)|--exec-path=)` + gitOptionValue +
+	`|-[pP]|--(?:paginate|no-pager|bare|no-replace-objects|no-optional-locks|no-lazy-fetch|no-advice|(?:literal|glob|noglob|icase)-pathspecs)`
+
 var (
-	prChangingCommand     = regexp.MustCompile(`\b(?:gh(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+pr\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest)|git\s+push)\b`)
+	prChangingCommand     = regexp.MustCompile(`\b(?:gh(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+pr\s+(?:merge|close|reopen|ready|review|create|new|edit)|glab(?:\.exe)?(?:\s+(?:-R|--repo)(?:=|\s+)\S+)?\s+mr\s+(?:merge|close|reopen|update|approve|create|new)|gh(?:\.exe)?\s+api\b[^\n;&|]*(?:/pulls/\d+/merge|\bmergePullRequest))\b`)
+	gitPushCommand        = regexp.MustCompile(`\bgit(?:[ \t]+(?:` + gitGlobalOption + `))*[ \t]+push(?:$|[\s;&|)'"><])`)
 	shellLineContinuation = regexp.MustCompile(`\\\r?\n`)
 )
 
@@ -18,7 +23,7 @@ func CommandMayChangePR(command string) bool {
 	if strings.Contains(command, "\\\n") || strings.Contains(command, "\\\r\n") {
 		command = shellLineContinuation.ReplaceAllString(command, " ")
 	}
-	return prChangingCommand.MatchString(command)
+	return prChangingCommand.MatchString(command) || gitPushCommand.MatchString(command)
 }
 
 // prCreatingCommand matches `gh pr create` or `glab mr create` (and their `new`

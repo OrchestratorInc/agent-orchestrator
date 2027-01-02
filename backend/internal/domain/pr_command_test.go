@@ -31,6 +31,16 @@ func TestCommandMayChangePR(t *testing.T) {
 		"git status":                          false,
 		"git fetch origin":                    false,
 		"":                                    false,
+
+		`git -C "/tmp/my worktree" push origin HEAD`:                       true,
+		"git -c push.autoSetupRemote=true push":                            true,
+		"git --no-pager push":                                              true,
+		`git status && git -C 'my repo' --no-pager -c core.pager=cat push`: true,
+		`git --git-dir="my repo/.git" --work-tree "my repo" push`:          true,
+		"git -C push status":                                               false,
+		"git -c push.default=simple log --grep push":                       false,
+		"git --no-pager stash push":                                        false,
+		"git --help push":                                                  false,
 	} {
 		if got := CommandMayChangePR(command); got != want {
 			t.Errorf("CommandMayChangePR(%q) = %v, want %v", command, got, want)
