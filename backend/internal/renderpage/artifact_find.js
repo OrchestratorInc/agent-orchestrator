@@ -1,7 +1,7 @@
 // Shared by the renderer and the sandbox bootstrap. The host supplies the
 // session find Unicode fold table; no document text crosses the frame boundary.
-export function createArtifactSearchEngine(exceptions) {
-  var owned;
+export function createArtifactSearchEngine(exceptions, options) {
+  var owned, pdfEquivalence = Boolean(options && options.pdfEquivalence);
   async function cooperate(iterator, signal) {
     var deadline = performance.now() + 8, step;
     do {
@@ -20,23 +20,32 @@ export function createArtifactSearchEngine(exceptions) {
       var ascii = source.toLowerCase().replace(/[\t-\r]/g, " ");
       if (!/ {2}/.test(ascii)) return { text: ascii, starts: [], ends: [], identity: true };
     }
-    var text = "", starts = [], ends = [], count = 0;
+    var text = "", starts = [], ends = [], atoms = [], count = 0;
     function narrow(c) {
       var code = c.charCodeAt(0);
       return (code >= 0xFF10 && code <= 0xFF19) || (code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A)
         ? String.fromCharCode(code - 0xFEE0) : c;
     }
     for (var item of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(source)) {
-      var value = Array.from(item.segment.normalize("NFD"), function (c) { var folded = narrow(c); return exceptions[folded] || folded.toLowerCase(); }).join("");
-      for (var c of value) {
-        var next = /[\p{White_Space}\uFEFF]/u.test(c) ? " " : c;
-        if (next === " " && text.endsWith(" ")) { ends[ends.length - 1] = item.index + item.segment.length; continue; }
-        text += next;
-        for (var i = 0; i < next.length; i++) { starts.push(item.index); ends.push(item.index + item.segment.length); }
+      for (var raw of item.segment.normalize("NFD")) {
+        var folded = narrow(raw);
+        var isHalf = pdfEquivalence && folded === "\u00BD";
+        var value = isHalf ? "1/2"
+          : pdfEquivalence && folded === "\u2044" ? "/"
+          : pdfEquivalence && folded === "\u2010" ? "-"
+          : exceptions[folded] || folded.toLowerCase();
+        var atomStart = text.length;
+        for (var c of value) {
+          var next = /[\p{White_Space}\uFEFF]/u.test(c) ? " " : c;
+          if (next === " " && text.endsWith(" ")) { ends[ends.length - 1] = item.index + item.segment.length; continue; }
+          text += next;
+          for (var i = 0; i < next.length; i++) { starts.push(item.index); ends.push(item.index + item.segment.length); }
+        }
+        if (isHalf) atoms.push([atomStart, text.length]);
       }
       if (++count % 128 === 0) yield;
     }
-    return { text: text, starts: starts, ends: ends };
+    return { text: text, starts: starts, ends: ends, atoms: atoms.length ? atoms : undefined };
   }
   function* occurrenceSteps(source, query) {
     var needle = (yield* fold(query)).text.trim(), found = [], count = 0;
@@ -47,6 +56,9 @@ export function createArtifactSearchEngine(exceptions) {
       if (start < 0) break;
       var end = start + needle.length;
       if (/^\p{M}/u.test(folded.text.slice(end))) { from = end; continue; }
+      if (folded.atoms && folded.atoms.some(function (atom) {
+        return (start > atom[0] && start < atom[1]) || (end > atom[0] && end < atom[1]);
+      })) { from = start + 1; continue; }
       found.push({ start: folded.identity ? start : folded.starts[start], end: folded.identity ? end : folded.ends[end - 1] });
       from = end;
       while (!folded.identity && from < folded.text.length && folded.starts[from] < folded.ends[end - 1]) from++;

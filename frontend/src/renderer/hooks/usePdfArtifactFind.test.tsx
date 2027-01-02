@@ -77,6 +77,43 @@ describe("PDF artifact find", () => {
 		fireEvent.change(input, { target: { value: "102" } });
 		await screen.findByText("No results");
 	});
+	it.each([
+		["use ½ cup", "1/2", "½"],
+		["use ½ cup", "1⁄2", "½"],
+		["use 1⁄2 cup", "½", "1⁄2"],
+		["use 1⁄2 cup", "1/2", "1⁄2"],
+		["use 1/2 cup", "½", "1/2"],
+		["use 1/2 cup", "1⁄2", "1/2"],
+		["a well‐known fact", "well-known", "well‐known"],
+		["a well-known fact", "well‐known", "well-known"],
+	])("matches equivalent PDF spelling in %s for %s", async (text, query, expected) => {
+		render(<ArtifactFindScope identity={`${text}-${query}`}><Pdf pdf={fakePdf([text])} texts={[text]} /></ArtifactFindScope>);
+		await search(query); await screen.findByText("1/1");
+		const start = text.indexOf(expected);
+		await waitFor(() => {
+			const range = (CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value;
+			expect(range?.toString()).toBe(expected);
+			expect(range?.startOffset).toBe(start);
+			expect(range?.endOffset).toBe(start + expected.length);
+		});
+	});
+	it.each(["1", "2", "/", "⁄"])("does not match a partial vulgar fraction for %s", async (query) => {
+		render(<ArtifactFindScope identity={`partial-half-${query}`}><Pdf pdf={fakePdf(["use ½ cup"])} texts={["use ½ cup"]} /></ArtifactFindScope>);
+		await search(query);
+		await screen.findByText("No results");
+	});
+	it("tracks fraction boundaries independently of enclosing graphemes", async () => {
+		render(<ArtifactFindScope identity="half-grapheme"><Pdf pdf={fakePdf(["\u0600½"])} texts={["\u0600½"]} /></ArtifactFindScope>);
+		const input = await search("1");
+		await screen.findByText("No results");
+		fireEvent.change(input, { target: { value: "2" } }); await screen.findByText("No results");
+		fireEvent.change(input, { target: { value: "/" } }); await screen.findByText("No results");
+		fireEvent.change(input, { target: { value: "1/2" } }); await screen.findByText("1/1");
+		cleanup();
+		render(<ArtifactFindScope identity="half-zwj"><Pdf pdf={fakePdf(["½\u200d"])} texts={["½\u200d"]} /></ArtifactFindScope>);
+		const zwjInput = await search("½"); await screen.findByText("1/1");
+		fireEvent.change(zwjInput, { target: { value: "1/2" } }); await screen.findByText("1/1");
+	});
 	it("distinguishes scanned documents from a text search with no matches", async () => {
 		render(<ArtifactFindScope identity="scan"><Pdf pdf={fakePdf(["", ""])} texts={["", ""]} /></ArtifactFindScope>);
 		await search("needle"); await screen.findByText(/no searchable text/);
