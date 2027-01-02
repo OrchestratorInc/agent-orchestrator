@@ -13,6 +13,7 @@ import { takenAccountColors } from "../AccountColorPicker";
 import { AccountBadge } from "../../AccountBadge";
 import { accountLetters, type AccountColor } from "../../../lib/account-identity";
 import { agentLabel } from "../../../lib/agent-options";
+import { SESSION_SIGN_IN_AGENT, SESSION_SIGN_IN_CREDENTIAL } from "../../../lib/cloud-agents";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { useNow } from "../../../hooks/useNow";
@@ -90,7 +91,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 			// Refresh and add, as the local Accounts card has them.
 			action={<div className="flex items-center gap-1">
 				<Tooltip><TooltipTrigger asChild><Button loading={busy === "refresh"} type="button" size="icon-sm" variant="ghost" aria-label={t("usage.refresh")} disabled={busy !== null} onClick={() => void run("refresh", showLimits ? actions.refreshLimits : actions.refresh)}><RefreshCw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("usage.refresh")}</TooltipContent></Tooltip>
-				{withdrawn ? null : <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} disabled={busy !== null || login !== null} onClick={() => { setError(""); setEditEndpoint(false); setLogin("new"); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>}
+				{withdrawn ? null : <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} disabled={busy !== null || login !== null || (agent === SESSION_SIGN_IN_AGENT && rows.length > 0)} onClick={() => { setError(""); setEditEndpoint(false); setLogin("new"); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>}
 			</div>}
 		>
 			{withdrawn ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.cloudAgents.withdrawn", { agent: agentLabel(agent) })}</p> : null}
@@ -124,7 +125,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 		/> : null}
 		{removing ? <ConfirmDialog open destructive
 			title={t("settings.agentAccounts.remove")}
-			description={t("settings.agentAccounts.cloudRemoveDescription", { email: cloudAgentAccountName(removing, t) })}
+			description={removing.credentialType === SESSION_SIGN_IN_CREDENTIAL ? t("cloudCredential.sessionSignInRemove", { agent: agentLabel(removing.agent) }) : t("settings.agentAccounts.cloudRemoveDescription", { email: cloudAgentAccountName(removing, t) })}
 			busyLabel={t("settings.agentAccounts.removing")}
 			confirmLabel={t("settings.agentAccounts.remove")}
 			busy={busy === `remove:${removing.id}`}
@@ -160,7 +161,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
 		// A name the user gave hides the login's email; keep it findable.
 		account.name && account.email ? account.email : null,
-		invalid ? t("settings.agentAccounts.signedOut") : hasCloudPlanLimits(account) ? null : t("settings.agentAccounts.noSubscription"),
+		invalid ? t("settings.agentAccounts.signedOut") : account.credentialType === SESSION_SIGN_IN_CREDENTIAL ? t("cloudCredential.sessionSignIn") : hasCloudPlanLimits(account) ? null : t("settings.agentAccounts.noSubscription"),
 	].filter(Boolean).join(" · ");
 	return <div className="px-3 py-2.5" data-agent-account={account.id}>
 		<div className="flex items-start justify-between gap-3">
@@ -173,7 +174,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
 				{/* A signed-out login, or a subscription login that can be redone in the browser; a working key has nothing to sign in again. */}
-				{onSignInAgain && (invalid || isCloudSubscriptionAccount(account)) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button> : null}
+				{onSignInAgain && ((invalid && account.credentialType !== SESSION_SIGN_IN_CREDENTIAL) || isCloudSubscriptionAccount(account)) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button> : null}
 				{account.isDefault
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: invalid ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}

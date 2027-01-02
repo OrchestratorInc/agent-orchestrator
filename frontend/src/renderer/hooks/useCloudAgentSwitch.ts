@@ -3,7 +3,7 @@ import { switchEffort, type PendingAgentSwitch } from "../components/chat/AgentS
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
 import { markAgentSwitched } from "../lib/agent-switch-coachmark";
-import { isCloudHarnessConnected } from "../lib/cloud-agents";
+import { isCloudHarnessConnected, SESSION_SIGN_IN_AGENT } from "../lib/cloud-agents";
 import type { WorkspaceSession } from "../types/workspace";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudMeUserId } from "./useCloudMeUserId";
@@ -66,7 +66,7 @@ export function useCloudAgentSwitch(session: WorkspaceSession | undefined) {
 	const agentSwitchHarnesses = offering.agentSwitchHarnesses ?? [];
 	const chatHarnesses = offering.chatHarnesses ?? [];
 	const agents = useMemo(() => {
-		if (!provider) return [];
+		if (!provider || provider === SESSION_SIGN_IN_AGENT) return [];
 		return agentSwitchHarnesses
 			.filter((id) => mode !== "chat" || chatHarnesses.includes(id))
 			.filter((id) => id === provider || isCloudHarnessConnected(connections, id))

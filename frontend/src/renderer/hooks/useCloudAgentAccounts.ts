@@ -11,6 +11,7 @@ import type { TFunction } from "i18next";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { appI18n } from "../i18n";
 import { agentLabel } from "../lib/agent-options";
+import { SESSION_SIGN_IN_CREDENTIAL } from "../lib/cloud-agents";
 import { CloudCpError, type CloudCpAgentAccount, type CloudCpAgentAccountLimits, type CloudCpClient, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
 import { cancelAccountLimitsRefresh, useAccountLimitsRefresh } from "./useAccountLimitsRefresh";
 import { useCloudCp } from "./useCloudCp";
@@ -88,6 +89,7 @@ export function cloudAgentAccountName(account: Pick<CloudCpAgentAccount, "agent"
 	if (account.name) return account.name;
 	if (account.email) return account.email;
 	const provider = agentLabel(account.agent);
+	if (account.credentialType === SESSION_SIGN_IN_CREDENTIAL) return provider;
 	return isCloudSubscriptionAccount(account)
 		? t("settings.agentAccounts.cloudLoginOf", { provider })
 		: t("cloudCredential.method.apiKey", { provider });

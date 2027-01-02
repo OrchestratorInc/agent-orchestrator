@@ -148,7 +148,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity";
             };
             cookie?: never;
         };
@@ -185,7 +185,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor, opencode, agy and Grok. Present only on a control plane whose CurrentAccount reports agentAccounts. */
+        /** @description The authenticated user's coding-agent accounts: every login or key they saved for Claude Code, Codex, Cursor, opencode, agy and Grok, and the opt-in to signing in to Perplexity in each session. Present only on a control plane whose CurrentAccount reports agentAccounts. */
         get: operations["listAgentAccounts"];
         put?: never;
         /** @description Validates, encrypts and saves another account for an agent. The first account of an agent becomes its default. 409 AGENT_ACCOUNT_DUPLICATE when the user already saved the same login. */
@@ -203,7 +203,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The model tokens each of the authenticated user's coding-agent accounts used in a time window, across the organizations its sessions ran in, in total and by model. The control plane counts the usage each model response reports as it forwards it, so an account appears once a session has used it, and an account removed since is still listed. Counting is by the hour: since is rounded down and until up to the hour. Cursor and Grok accounts never appear: their model traffic does not pass through the control plane. Present only on a control plane whose CurrentAccount reports agentAccounts. The window is validated, not clamped: since must be before until (after rounding), and a time that is not RFC 3339, or a window over 400 days, is refused with 400 invalid_request. Usage is kept for 400 days. */
+        /** @description The model tokens each of the authenticated user's coding-agent accounts used in a time window, across the organizations its sessions ran in, in total and by model. The control plane counts the usage each model response reports as it forwards it, so an account appears once a session has used it, and an account removed since is still listed. Counting is by the hour: since is rounded down and until up to the hour. Cursor, Grok and Perplexity accounts never appear: their model traffic does not pass through the control plane. Present only on a control plane whose CurrentAccount reports agentAccounts. The window is validated, not clamped: since must be before until (after rounding), and a time that is not RFC 3339, or a window over 400 days, is refused with 400 invalid_request. Usage is kept for 400 days. */
         get: operations["listAgentAccountTokenUsage"];
         put?: never;
         post?: never;
@@ -220,7 +220,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Every hourly row of the model tokens the authenticated user's coding-agent accounts used in a time window, per session, account, model API and model, oldest first, with each session's title, harness and project, so a client can chart, price and break down the usage by period and session. The window is read as listAgentAccountTokenUsage reads it: since is rounded down and until up to the hour, 30 days by default, at most 400, and an invalid window is refused with 400 invalid_request. Cursor and Grok sessions never appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts. */
+        /** @description Every hourly row of the model tokens the authenticated user's coding-agent accounts used in a time window, per session, account, model API and model, oldest first, with each session's title, harness and project, so a client can chart, price and break down the usage by period and session. The window is read as listAgentAccountTokenUsage reads it: since is rounded down and until up to the hour, 30 days by default, at most 400, and an invalid window is refused with 400 invalid_request. Cursor, Grok and Perplexity sessions never appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts. */
         get: operations["listTokenUsageHours"];
         put?: never;
         post?: never;
@@ -242,7 +242,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** @description Removes an account. 409 AGENT_ACCOUNT_IN_USE while a live session runs on it: move or end those sessions first. Removing an agent's default makes its most recently checked other account the default. */
+        /** @description Removes an account, also while live sessions run on it. Such a session then uses the agent's default account, or needs the agent signed in again when none is left. A running session_sign_in session carries on with the login in its sandbox, and needs the opt-in again once it restarts. Removing an agent's default makes its most recently checked other account the default. */
         delete: operations["removeAgentAccount"];
         options?: never;
         head?: never;
@@ -710,7 +710,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity";
             };
             cookie?: never;
         };
@@ -811,7 +811,7 @@ export interface paths {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: components["schemas"]["CloudAgentHarness"];
+                agent: components["schemas"]["StoredLoginAgentHarness"];
             };
             cookie?: never;
         };
@@ -947,7 +947,7 @@ export interface paths {
         head?: never;
         /** @description Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers normally replace the array. A null request body is rejected.
          *     X-AO-Client-Agents declares the agents a client supports. Omitting it declares only claude-code, codex, cursor and opencode. For a client that does not declare agy support, an empty reviewers array preserves an existing agy reviewer instead of removing it.
-         *     For the same client, if a stored worker or orchestrator uses agy and the patch sends that role as claude-code with its stored model unchanged, the server preserves the agy agent while applying the remaining agentConfig fields and other settings. Changing the model together with that fallback agent is rejected with HTTP 422 validation_error. Choices of agents other than claude-code, null worker or orchestrator roles, and a nonempty reviewers array apply as supplied. Projects without agy roles and clients that declare agy support follow the normal merge rules. */
+         *     If a stored worker or orchestrator uses an agent the client does not declare (agy or perplexity) and the patch sends that role as claude-code with its stored model unchanged, the server preserves the stored agent while applying the remaining agentConfig fields and other settings. Changing the model together with that fallback agent is rejected with HTTP 422 validation_error. Choices of agents other than claude-code, null worker or orchestrator roles, and a nonempty reviewers array apply as supplied. Projects whose roles use only agents the client declares follow the normal merge rules. */
         patch: operations["updateProjectSettings"];
         trace?: never;
     };
@@ -1434,7 +1434,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Switch the project's orchestrator between Orchestrator V1 and V2, for everyone in the project. Only the person who made the project (createdByUserId) may, or an organization owner or admin when that is not known (403 project_creator_required). Offered when the project has an orchestratorMode. A running orchestrator is told with its next message. Not offered for a standalone agent (404). */
+        /** @description Switch the project's orchestrator between Orchestrator V1 and V2, for everyone in the project. Only the person who made the project (createdByUserId) may, or an organization owner or admin when that is not known (403 project_creator_required). Offered when the project has an orchestratorMode. A running orchestrator is told with its next message. Not offered for a standalone agent (404). V2 runs in Chat, so a project whose orchestrator is Perplexity stays in V1 (422 chat_unsupported), and a V2 project cannot choose it (422 validation_error). */
         patch: operations["setOrchestratorMode"];
         trace?: never;
     };
@@ -2665,7 +2665,7 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** @description The model tokens the session's coding agent used, in total and by model, its reviews included. The control plane counts the usage each model response reports as it forwards it; metered is false for a coding agent whose model traffic does not pass through it (Cursor, Grok), whose usage is then not counted. Available to anyone who can see the session. An older control plane answers 404. */
+        /** @description The model tokens the session's coding agent used, in total and by model, its reviews included. The control plane counts the usage each model response reports as it forwards it; metered is false for a coding agent whose model traffic does not pass through it (Cursor, Grok, Perplexity), whose usage is then not counted. Available to anyone who can see the session. An older control plane answers 404. */
         get: operations["getSessionTokenUsage"];
         put?: never;
         post?: never;
@@ -7098,7 +7098,7 @@ export interface components {
              * @enum {string}
              */
             kind: "b2b" | "b2c" | "both" | "none";
-            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. Empty when none apply. */
+            /** @description The organization's product features (share lets it share sessions) and the deployment's own: attachments when the session attachment routes are on, queued-edit when a queued message can be edited (editQueuedMessage), queued-delete when a queued message can be deleted without stopping a started turn (deleteQueuedMessage), queued-steer when a queued message can be steered into the running turn (steerQueuedMessage), queued-steer-attachments when such a steer brings the message's files, turn-retry when a failed turn can be sent again (retryTurn), message-rerun when an answered message can be edited and run again on a new conversation branch and the branches switched (rerunEditedMessage, getChatBranches, activateChatBranch), chat-compact when the agent's context can be reclaimed (compactChat), automations when cloud automations can be scheduled (createAutomation), automations.call when they can also run when called (trigger call, callAutomation), service-keys when members make API keys (createServiceKey), session-sign-in when agentAccounts is true and an account may be session_sign_in, so Perplexity can be offered (without it, connecting Perplexity or starting a session on it is refused with 422 agent_not_offered), secrets when projects and people keep write-only secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns when a person can run a command the agent wrote on a session's computer (runSessionCommand), orchestrator-on-coder when a project whose sessions run on Coder may run its orchestrator on Coder too (ProjectOrchestratorSandboxProvider): the deployment offers coder and the Cloud VM, and the organization may run Coder as its own (customCoder), coder-request-headers when the organization's Coder connection takes request headers (PutOrgCoderConfigInput.headers), own-coder-needs-plan when only a paid plan is missing for the organization to connect its own Coder, or to start sessions on the one it has, session.branch, session.transcriptImport and session.artifactImport for sessions moving here from another machine, session.repositories when a session of several repositories can move both ways (CreateSessionInput.repositories, getSessionStart, and repositories=true on move/preview and move/export), session.moveCancel when a move to or off AO Cloud can be cancelled (deleteSession with moveId, and cancelSessionMove), session.nameFromPrompt when createSession takes nameFromPrompt and titles such a session from its prompt, turn-continue when a message can continue the turn a Stop interrupted (ChatMessageInput.continuation), and mentions when this control plane offers @mentions of people and teams and comment threads (asides) in shared sessions, with the Threads view and its read state, "Also send to agent", the personal inbox across organizations (the /me notification, notification event and notification preference operations) and the mentioned and aside_reply notifications, custom-model-endpoints when the organization's members may save and manage their own model endpoints (listCustomModelConnections and the other custom-model-connections operations), and custom-model-sessions when, in addition, sessions run on them: session creates, worker spawns and chat settings accept modelConnectionId, harness defaults (setCustomModelHarnessDefault) apply, and a session reports customModel. A control plane lists custom-model-sessions only with custom-model-endpoints; without custom-model-sessions a client sends no modelConnectionId and counts no harness as ready through a connection. Without mentions, those operations answer 501 not_implemented and a message's or steer's mentions are ignored (it goes to the agent as plain text and notifies nobody); a client shows none of the feature. mentions.orchestrators, sent only with mentions, when a message may also name Orchestrator V2 orchestrators of the organization (OrchestratorMentionToken, MentionCandidates.orchestrators); without it a client sends no such token. byo_compute when the organization may run sessions on its own compute accounts (the Compute operations, a session's computeConnectionId and a project's defaultComputeConnectionId): the deployment has bring-your-own compute on, the organization holds the byo-compute capability (or byo-compute:<type> for one provider) and usage credits are on for it. Without byo_compute the Compute operations answer 404 BYO_COMPUTE_DISABLED and a client shows none of it. credits when the control plane meters usage credits (the credit operations under Billing, BillingSummary.credits, 402 CREDITS_REQUIRED); without it those operations answer 404 CREDITS_DISABLED and a client shows no credits. pull-request-actions when the control plane reads a session's pull request details and writes comments, thread resolves, state changes and a chosen merge method as the person; without it a client reads no details, offers none of those writes and sends no merge method. session-fork when sessions can be forked (getSessionForkOptions, forkSession); without it a client offers no Fork. orchestrator.objectives when createOrchestrator takes objectiveTemplate and setOrchestratorIdentity takes objectiveRules, prWatch and morningBrief; without it a client sends none of them. orchestrator.objective-template when setOrchestratorIdentity also takes objectiveTemplate; without it a client sends none. orchestrator.follow-ups when listProjectFollowUps and cancelProjectFollowUp answer; without it a client lists no reminders or watches. orchestrator.needs-you when listNeedsYou answers; without it a client shows what the session list says. shared-composers when everyone who can write in a shared Chat session writes at the same time (SessionLiveState.collaboration, sessionPublishDraft, sessionReadDraft, sessionPublishSelection, sessionAskToWrite); without it those operations answer 404 and the composer lease applies. cloud-desktop when the control plane serves Cloud Desktop, each session's isolated virtual Linux desktop (its desktop routes are outside this contract); without it those routes answer 404 CLOUD_DESKTOP_DISABLED and a client shows no Desktop tab and doesn't poll the desktop. repository-requests when a session may ask for a repository outside its project (listProjectRepositoryRequests); without it no new requests are recorded and a client shows none and reads none. slack when people can connect a Slack workspace and give their own Orchestrator V2 orchestrators Slack bots (the Slack operations); without it a client shows none of it. Empty when none apply. */
             features: string[];
             /**
              * Format: int64
@@ -7461,7 +7461,7 @@ export interface components {
             /** @description Harnesses a session can start in, or switch to, Chat with. */
             chatHarnesses?: string[];
             /** @description Harnesses a running session can switch its coding agent to (startSessionInterfaceTransition with targetHarness). Absent from a control plane that cannot switch a session's agent. */
-            agentSwitchHarnesses?: components["schemas"]["CloudAgentHarness"][];
+            agentSwitchHarnesses?: components["schemas"]["StoredLoginAgentHarness"][];
             /** @description The control plane keeps several accounts per coding agent (listAgentAccounts) and moves a session between them (switchSessionAgentAccount). Absent or false otherwise. */
             agentAccounts?: boolean;
             /** @description The service key the request authenticated with; absent or null for a person. user is then the key's creator, and organizations lists only the key's organization. */
@@ -7551,7 +7551,7 @@ export interface components {
         CloudSessionTokenUsage: {
             /** Format: uuid */
             sessionId: string;
-            /** @description False when the session's coding agent sends its model traffic straight to its vendor (Cursor, Grok), so its usage is not counted. */
+            /** @description False when the session's coding agent sends its model traffic straight to its vendor (Cursor, Grok, Perplexity), so its usage is not counted. */
             metered: boolean;
             total: components["schemas"]["CloudTokenCounts"];
             byModel: components["schemas"]["CloudTokenUsageByModel"][];
@@ -7604,7 +7604,12 @@ export interface components {
          * @description grok is Grok Unified (v2). A control plane that runs it lists grok in CurrentAccount chatHarnesses; a client offers Grok only then.
          * @enum {string}
          */
-        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
+        CloudAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity";
+        /**
+         * @description The Cloud agents whose login AO Cloud stores. Perplexity is not one, so it cannot run a custom model connection, or be switched to or from.
+         * @enum {string}
+         */
+        StoredLoginAgentHarness: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
         ProjectAgentConfig: {
             model?: string;
             /**
@@ -7613,12 +7618,12 @@ export interface components {
              */
             mode?: "" | "plan" | "ask";
             /**
-             * @description Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
+             * @description Reasoning effort for Codex, Claude Code, agy, Grok or Perplexity. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
              * @enum {string}
              */
             effort?: "" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             /**
-             * @description Native approval policy. OpenCode does not accept accept-edits. Empty uses the session execution policy.
+             * @description Native approval policy. OpenCode does not accept accept-edits. Perplexity runs every command without asking, so it accepts only bypass-permissions or empty. Empty uses the session execution policy.
              * @enum {string}
              */
             permissions?: "" | "default" | "auto" | "accept-edits" | "bypass-permissions";
@@ -7633,7 +7638,7 @@ export interface components {
         };
         ProjectReviewer: {
             /**
-             * @description Grok does not run as a Cloud reviewer.
+             * @description Grok and Perplexity do not run as a Cloud reviewer.
              * @enum {string}
              */
             harness: "claude-code" | "codex" | "cursor" | "opencode" | "agy";
@@ -9989,9 +9994,9 @@ export interface components {
             /** Format: date-time */
             noticeAcknowledgedAt?: string;
             /** @description The agent the session ran before an agent switch. Set only on an agent switch. */
-            sourceHarness?: components["schemas"]["CloudAgentHarness"];
+            sourceHarness?: components["schemas"]["StoredLoginAgentHarness"];
             /** @description The agent an agent switch moves the session to. Set only on an agent switch; the session's harness becomes it once the switch commits, and goes back to sourceHarness if it fails. */
-            targetHarness?: components["schemas"]["CloudAgentHarness"];
+            targetHarness?: components["schemas"]["StoredLoginAgentHarness"];
             /** @description The model the session ran before an agent switch. */
             sourceModel?: string;
             /** @description The model the switched-to agent starts with. */
@@ -10040,7 +10045,7 @@ export interface components {
             targetMode: components["schemas"]["SessionInterfaceMode"];
             policy: components["schemas"]["SessionInterfaceTransitionPolicy"];
             /** @description Switches the session's coding agent to this harness (one of the current account's agentSwitchHarnesses), in the same sandbox and checkout. targetMode may then be the session's current mode. The new agent starts a new conversation with a handoff note of the conversation so far, even when the session ran it before. Messages sent while the switch runs reach the new agent. A control plane without agent switching refuses the field. Only the session's creator may switch its agent, since the new agent runs on their login for it. Anyone else, an org admin included, gets 403 forbidden, whatever logins the creator has. */
-            targetHarness?: components["schemas"]["CloudAgentHarness"];
+            targetHarness?: components["schemas"]["StoredLoginAgentHarness"];
             /** @description The model the terminal agent starts with, as the Chat ran it. Chat to terminal handoff only; validated as a Chat turn's model. With targetHarness, the model the new agent starts with (any target mode); its default model when omitted. */
             model?: string;
             /**
@@ -11006,7 +11011,7 @@ export interface components {
              */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             /**
-             * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one.
+             * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one. Perplexity never asks: its sessions start only in trusted mode with this empty or bypass-permissions, and are refused otherwise (422 unsupported_policy).
              * @enum {string}
              */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -11061,7 +11066,7 @@ export interface components {
              */
             reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
             /**
-             * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one.
+             * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one. Perplexity never asks: its sessions start only in trusted mode with this empty or bypass-permissions, and are refused otherwise (422 unsupported_policy).
              * @enum {string}
              */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
@@ -12477,8 +12482,8 @@ export interface components {
             payload: {
                 /** Format: uuid */
                 transitionId: string;
-                sourceHarness: components["schemas"]["CloudAgentHarness"];
-                targetHarness: components["schemas"]["CloudAgentHarness"];
+                sourceHarness: components["schemas"]["StoredLoginAgentHarness"];
+                targetHarness: components["schemas"]["StoredLoginAgentHarness"];
                 sourceModel?: string;
                 targetModel?: string;
                 targetReasoningEffort?: string;
@@ -12843,14 +12848,14 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "github" | "coder" | "nodeops";
+        ProviderName: "daytona" | "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity" | "github" | "coder" | "nodeops";
         ProviderPublicConfig: {
             /** Format: uri */
             apiUrl?: string;
             /** @enum {string} */
             target?: "us" | "eu";
             /** @enum {string} */
-            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            credentialType?: "oauth_token" | "api_key" | "access_token" | "auth_json" | "personal_access_token" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth" | "session_sign_in";
             /** Format: uri */
             baseUrl?: string;
             owner?: string;
@@ -12868,6 +12873,12 @@ export interface components {
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
+        };
+        PutUserAgentConnectionInput: components["schemas"]["PutAgentProviderConnectionInput"] | components["schemas"]["SessionSignInConnectionInput"];
+        /** @description Stores no login: the person opted in to signing in inside each session, in its terminal, where that session's sandbox keeps the login until the session is deleted. It is Perplexity's only type, and only Perplexity accepts it. */
+        SessionSignInConnectionInput: {
+            /** @enum {string} */
+            credentialType: "session_sign_in";
         };
         WorkerCredentialResponse: {
             /** @enum {string} */
@@ -12899,7 +12910,7 @@ export interface components {
             name: string;
             color?: components["schemas"]["CloudAgentAccountColor"];
             /** @enum {string} */
-            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
+            credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth" | "session_sign_in";
             /** @description New sessions of the agent run on it. */
             isDefault: boolean;
             /** @enum {string} */
@@ -12956,12 +12967,21 @@ export interface components {
             /** @description The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say. */
             durationMinutes?: number;
         };
-        AddAgentAccountInput: {
-            agent: components["schemas"]["CloudAgentHarness"];
+        AddAgentAccountInput: components["schemas"]["AddStoredLoginAccountInput"] | components["schemas"]["AddSessionSignInAccountInput"];
+        AddStoredLoginAccountInput: {
+            agent: components["schemas"]["StoredLoginAgentHarness"];
             name?: string;
             /** @enum {string} */
             credentialType: "oauth_token" | "api_key" | "access_token" | "auth_json" | "opencode_api_key" | "anthropic_api_key" | "openai_api_key" | "openrouter_api_key" | "google_oauth";
             secret: string;
+        };
+        /** @description The opt-in to signing in inside each session (SessionSignInConnectionInput). It stores no login. */
+        AddSessionSignInAccountInput: {
+            /** @enum {string} */
+            agent: "perplexity";
+            name?: string;
+            /** @enum {string} */
+            credentialType: "session_sign_in";
         };
         RenameAgentAccountInput: {
             name: string;
@@ -13058,7 +13078,7 @@ export interface components {
             /** @description Model IDs the user added by hand, and models a session ran that the endpoint does not list. */
             manualModels: components["schemas"]["CustomManualModel"][];
             /** @description The harnesses that can run this connection's models: opencode for either protocol, claude-code for anthropic, codex for openai unless capabilities.responses is false. Never cursor. */
-            harnesses: components["schemas"]["CloudAgentHarness"][];
+            harnesses: components["schemas"]["StoredLoginAgentHarness"][];
             capabilities: components["schemas"]["CustomModelCapabilities"];
             /** Format: date-time */
             createdAt: string;
@@ -13070,7 +13090,7 @@ export interface components {
             responses?: boolean | null;
         };
         CustomModelHarnessDefault: {
-            agent: components["schemas"]["CloudAgentHarness"];
+            agent: components["schemas"]["StoredLoginAgentHarness"];
             /** Format: uuid */
             connectionId: string;
         };
@@ -13722,13 +13742,13 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity";
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PutAgentProviderConnectionInput"];
+                "application/json": components["schemas"]["PutUserAgentConnectionInput"];
             };
         };
         responses: {
@@ -13751,7 +13771,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity";
             };
             cookie?: never;
         };
@@ -14743,7 +14763,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok";
+                agent: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity";
             };
             cookie?: never;
         };
@@ -15049,7 +15069,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: components["schemas"]["CloudAgentHarness"];
+                agent: components["schemas"]["StoredLoginAgentHarness"];
             };
             cookie?: never;
         };
@@ -15079,7 +15099,7 @@ export interface operations {
             header?: never;
             path: {
                 orgId: components["parameters"]["OrgId"];
-                agent: components["schemas"]["CloudAgentHarness"];
+                agent: components["schemas"]["StoredLoginAgentHarness"];
             };
             cookie?: never;
         };

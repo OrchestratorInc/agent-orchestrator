@@ -11,7 +11,7 @@ import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel } from "../../../lib/agent-options";
-import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, cloudAgentAvailable, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected, SESSION_SIGN_IN_AGENT, SESSION_SIGN_IN_CREDENTIAL } from "../../../lib/cloud-agents";
 import { cloudMeQueryKey } from "../../../lib/cloud-offering";
 import { Button } from "../../ui/button";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
@@ -69,12 +69,13 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const [selectedAgentId, setSelectedAgentId] = useState<CloudHarness | null>(null);
 	const [detailTab, setDetailTab] = useState<CloudDetailTab>("account");
 	const focusHandledRef = useRef(false);
+	const offered = (agentId: CloudHarness) => cloudAgentAvailable(agentId, { chatHarnesses, agentAccounts, features });
 	// An agent Cloud stopped offering stays listed while it has a saved login, so the login can still be removed.
 	const listed = CLOUD_AGENT_PROVIDERS.filter((agentId) =>
-		cloudAgentOffered(agentId, chatHarnesses) || connections?.some((connection) => connection.provider === agentId));
-	const withdrawn = (agentId: CloudHarness) => source !== undefined && !cloudAgentOffered(agentId, chatHarnesses);
+		offered(agentId) || connections?.some((connection) => connection.provider === agentId));
+	const withdrawn = (agentId: CloudHarness) => source !== undefined && !offered(agentId);
 	// Until Cloud says whether it offers the agent, and which account API it takes, its login stays as it is.
-	const unresolved = (agentId: CloudHarness) => source === undefined && !cloudAgentOffered(agentId, undefined);
+	const unresolved = (agentId: CloudHarness) => source === undefined && (agentId === SESSION_SIGN_IN_AGENT || !cloudAgentOffered(agentId, undefined));
 	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
 	// A browser login waiting in a harness's accounts list, which keeps its own login state.
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
@@ -122,6 +123,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const loginDescription = (agentId: CloudHarness) => {
 		const credentialType = connectedCredentialType(connections, agentId);
 		if (CLOUD_SUBSCRIPTION_CREDENTIALS.has(credentialType)) return t("settings.harness.signedInWithAccount");
+		if (credentialType === SESSION_SIGN_IN_CREDENTIAL) return t("cloudCredential.sessionSignIn");
 		if (credentialType === "api_key" || credentialType.endsWith("_api_key")) return t("settings.harness.usingApiKey");
 		return undefined;
 	};

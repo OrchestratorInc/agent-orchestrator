@@ -412,7 +412,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy, grok]
+          enum: [claude-code, codex, cursor, opencode, agy, grok, perplexity]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -421,7 +421,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/PutAgentProviderConnectionInput"
+              $ref: "#/components/schemas/PutUserAgentConnectionInput"
       responses:
         "200":
           description: The validated personal coding-agent credential was encrypted and stored.
@@ -499,7 +499,8 @@ paths:
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok. Present only
+        they saved for Claude Code, Codex, Cursor, opencode, agy and Grok, and the
+        opt-in to signing in to Perplexity in each session. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -553,7 +554,7 @@ paths:
         each model response reports as it forwards it, so an account appears
         once a session has used it, and an account removed since is still
         listed. Counting is by the hour: since is rounded down and until up
-        to the hour. Cursor and Grok accounts never appear: their model traffic
+        to the hour. Cursor, Grok and Perplexity accounts never appear: their model traffic
         does not pass through the control plane. Present only on a control
         plane whose CurrentAccount reports agentAccounts. The window is
         validated, not clamped: since must be before until (after rounding),
@@ -610,7 +611,7 @@ paths:
         usage by period and session. The window is read as
         listAgentAccountTokenUsage reads it: since is rounded down and until
         up to the hour, 30 days by default, at most 400, and an invalid
-        window is refused with 400 invalid_request. Cursor and Grok sessions never
+        window is refused with 400 invalid_request. Cursor, Grok and Perplexity sessions never
         appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts.
       parameters:
         - name: since
@@ -684,8 +685,11 @@ paths:
       operationId: removeAgentAccount
       tags: [Providers]
       description: >-
-        Removes an account. 409 AGENT_ACCOUNT_IN_USE while a live session
-        runs on it: move or end those sessions first. Removing an agent's
+        Removes an account, also while live sessions run on it. Such a
+        session then uses the agent's default account, or needs the agent
+        signed in again when none is left. A running session_sign_in session
+        carries on with the login in its sandbox, and needs the opt-in again
+        once it restarts. Removing an agent's
         default makes its most recently checked other account the default.
       responses:
         "204":
@@ -1612,7 +1616,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode, agy, grok]
+          enum: [claude-code, codex, cursor, opencode, agy, grok, perplexity]
     get:
       operationId: listUserAgentModels
       x-ao-key-level: read
@@ -1930,7 +1934,7 @@ paths:
         in: path
         required: true
         schema:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
     put:
       operationId: setCustomModelHarnessDefault
       tags: [Providers]
@@ -2191,14 +2195,15 @@ paths:
         does not declare agy support, an empty reviewers array preserves an
         existing agy reviewer instead of removing it.
 
-        For the same client, if a stored worker or orchestrator uses agy and
-        the patch sends that role as claude-code with its stored model unchanged,
-        the server preserves the agy agent while applying the remaining
+        If a stored worker or orchestrator uses an agent the client does not
+        declare (agy or perplexity) and the patch sends that role as
+        claude-code with its stored model unchanged, the server preserves the
+        stored agent while applying the remaining
         agentConfig fields and other settings. Changing the model together with
         that fallback agent is rejected with HTTP 422 validation_error. Choices of
         agents other than claude-code, null worker or orchestrator roles, and a
-        nonempty reviewers array apply as supplied. Projects without agy roles
-        and clients that declare agy support follow the normal merge rules.
+        nonempty reviewers array apply as supplied. Projects whose roles use only
+        agents the client declares follow the normal merge rules.
       requestBody:
         required: true
         content:
@@ -3074,7 +3079,10 @@ paths:
         (createdByUserId) may, or an organization owner or admin when that is
         not known (403 project_creator_required). Offered when the project has
         an orchestratorMode. A running orchestrator is told with its next
-        message. Not offered for a standalone agent (404).
+        message. Not offered for a standalone agent (404). V2 runs in Chat, so
+        a project whose orchestrator is Perplexity stays in V1 (422
+        chat_unsupported), and a V2 project cannot choose it (422
+        validation_error).
       requestBody:
         required: true
         content:
@@ -5661,7 +5669,7 @@ paths:
         The model tokens the session's coding agent used, in total and by
         model, its reviews included. The control plane counts the usage each
         model response reports as it forwards it; metered is false for a
-        coding agent whose model traffic does not pass through it (Cursor, Grok),
+        coding agent whose model traffic does not pass through it (Cursor, Grok, Perplexity),
         whose usage is then not counted. Available to anyone who can see the
         session. An older control plane answers 404.
       responses:
@@ -14392,10 +14400,14 @@ components:
             reclaimed (compactChat), automations when cloud automations can
             be scheduled (createAutomation), automations.call when they can
             also run when called (trigger call, callAutomation), service-keys when members make
-            API keys (createServiceKey), secrets when projects and people keep write-only
-            secrets for Cloud sessions (listProjectSecrets, listMySecrets), session.commandRuns
-            when a person can run a command the agent wrote on a session's
-            computer (runSessionCommand), orchestrator-on-coder when a project
+            API keys (createServiceKey), session-sign-in when agentAccounts is
+            true and an account may be session_sign_in, so Perplexity can be
+            offered (without it, connecting Perplexity or starting a session on
+            it is refused with 422 agent_not_offered), secrets when
+            projects and people keep write-only secrets for Cloud sessions
+            (listProjectSecrets, listMySecrets), session.commandRuns when a
+            person can run a command the agent wrote on a session's computer
+            (runSessionCommand), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and the Cloud VM, and the organization may run Coder as its own
@@ -15219,7 +15231,7 @@ components:
             (startSessionInterfaceTransition with targetHarness). Absent from
             a control plane that cannot switch a session's agent.
           items:
-            $ref: "#/components/schemas/CloudAgentHarness"
+            $ref: "#/components/schemas/StoredLoginAgentHarness"
         agentAccounts:
           type: boolean
           description: >-
@@ -15427,7 +15439,7 @@ components:
           type: boolean
           description: >-
             False when the session's coding agent sends its model traffic
-            straight to its vendor (Cursor, Grok), so its usage is not counted.
+            straight to its vendor (Cursor, Grok, Perplexity), so its usage is not counted.
         total:
           $ref: "#/components/schemas/CloudTokenCounts"
         byModel:
@@ -15544,6 +15556,10 @@ components:
       description: >-
         grok is Grok Unified (v2). A control plane that runs it lists grok in
         CurrentAccount chatHarnesses; a client offers Grok only then.
+      enum: [claude-code, codex, cursor, opencode, agy, grok, perplexity]
+    StoredLoginAgentHarness:
+      type: string
+      description: The Cloud agents whose login AO Cloud stores. Perplexity is not one, so it cannot run a custom model connection, or be switched to or from.
       enum: [claude-code, codex, cursor, opencode, agy, grok]
     ProjectAgentConfig:
       type: object
@@ -15559,11 +15575,11 @@ components:
         effort:
           type: string
           enum: ["", none, minimal, low, medium, high, xhigh, max, ultra]
-          description: Reasoning effort for Codex, Claude Code, agy or Grok. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
+          description: Reasoning effort for Codex, Claude Code, agy, Grok or Perplexity. Only Codex and agy accept ultra; only Grok accepts none and minimal. The model must offer the level.
         permissions:
           type: string
           enum: ["", default, auto, accept-edits, bypass-permissions]
-          description: Native approval policy. OpenCode does not accept accept-edits. Empty uses the session execution policy.
+          description: Native approval policy. OpenCode does not accept accept-edits. Perplexity runs every command without asking, so it accepts only bypass-permissions or empty. Empty uses the session execution policy.
     ProjectRoleConfig:
       type: object
       additionalProperties: false
@@ -15588,7 +15604,7 @@ components:
       properties:
         harness:
           type: string
-          description: Grok does not run as a Cloud reviewer.
+          description: Grok and Perplexity do not run as a Cloud reviewer.
           enum: [claude-code, codex, cursor, opencode, agy]
         agentConfig:
           $ref: "#/components/schemas/ProjectAgentConfig"
@@ -20712,10 +20728,10 @@ components:
           type: string
           format: date-time
         sourceHarness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
           description: The agent the session ran before an agent switch. Set only on an agent switch.
         targetHarness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
           description: >-
             The agent an agent switch moves the session to. Set only on an
             agent switch; the session's harness becomes it once the switch
@@ -20793,7 +20809,7 @@ components:
         policy:
           $ref: "#/components/schemas/SessionInterfaceTransitionPolicy"
         targetHarness:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
           description: >-
             Switches the session's coding agent to this harness (one of the
             current account's agentSwitchHarnesses), in the same sandbox and
@@ -23025,6 +23041,9 @@ components:
             Approval mode the opening prompt's turn runs with in a session that
             starts in chat. Optional; empty lets the worker derive it from the
             session's mode, as for any turn sent without one.
+            Perplexity never asks: its sessions start only in trusted mode with
+            this empty or bypass-permissions, and are refused otherwise (422
+            unsupported_policy).
         provider:
           type: string
           description: >-
@@ -23198,6 +23217,9 @@ components:
             Approval mode the opening prompt's turn runs with in a session that
             starts in chat. Optional; empty lets the worker derive it from the
             session's mode, as for any turn sent without one.
+            Perplexity never asks: its sessions start only in trusted mode with
+            this empty or bypass-permissions, and are refused otherwise (422
+            unsupported_policy).
         provider:
           type: string
           description: >-
@@ -26022,9 +26044,9 @@ components:
               type: string
               format: uuid
             sourceHarness:
-              $ref: "#/components/schemas/CloudAgentHarness"
+              $ref: "#/components/schemas/StoredLoginAgentHarness"
             targetHarness:
-              $ref: "#/components/schemas/CloudAgentHarness"
+              $ref: "#/components/schemas/StoredLoginAgentHarness"
             sourceModel:
               type: string
             targetModel:
@@ -26715,7 +26737,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, grok, perplexity, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false
@@ -26728,7 +26750,7 @@ components:
           enum: [us, eu]
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, session_sign_in]
         baseUrl:
           type: string
           format: uri
@@ -26762,6 +26784,23 @@ components:
           minLength: 1
           maxLength: 65536
           writeOnly: true
+    PutUserAgentConnectionInput:
+      oneOf:
+        - $ref: "#/components/schemas/PutAgentProviderConnectionInput"
+        - $ref: "#/components/schemas/SessionSignInConnectionInput"
+    SessionSignInConnectionInput:
+      type: object
+      additionalProperties: false
+      description: >-
+        Stores no login: the person opted in to signing in inside each
+        session, in its terminal, where that session's sandbox keeps the
+        login until the session is deleted. It is Perplexity's only type, and
+        only Perplexity accepts it.
+      required: [credentialType]
+      properties:
+        credentialType:
+          type: string
+          enum: [session_sign_in]
     WorkerCredentialResponse:
       type: object
       additionalProperties: false
@@ -26813,7 +26852,7 @@ components:
           $ref: "#/components/schemas/CloudAgentAccountColor"
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth, session_sign_in]
         isDefault:
           type: boolean
           description: New sessions of the agent run on it.
@@ -26901,12 +26940,16 @@ components:
           minimum: 0
           description: The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say.
     AddAgentAccountInput:
+      oneOf:
+        - $ref: "#/components/schemas/AddStoredLoginAccountInput"
+        - $ref: "#/components/schemas/AddSessionSignInAccountInput"
+    AddStoredLoginAccountInput:
       type: object
       additionalProperties: false
       required: [agent, credentialType, secret]
       properties:
         agent:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
         name:
           type: string
           maxLength: 80
@@ -26918,6 +26961,21 @@ components:
           minLength: 1
           maxLength: 65536
           writeOnly: true
+    AddSessionSignInAccountInput:
+      type: object
+      additionalProperties: false
+      description: The opt-in to signing in inside each session (SessionSignInConnectionInput). It stores no login.
+      required: [agent, credentialType]
+      properties:
+        agent:
+          type: string
+          enum: [perplexity]
+        name:
+          type: string
+          maxLength: 80
+        credentialType:
+          type: string
+          enum: [session_sign_in]
     RenameAgentAccountInput:
       type: object
       additionalProperties: false
@@ -27131,7 +27189,7 @@ components:
             either protocol, claude-code for anthropic, codex for openai unless
             capabilities.responses is false. Never cursor.
           items:
-            $ref: "#/components/schemas/CloudAgentHarness"
+            $ref: "#/components/schemas/StoredLoginAgentHarness"
         capabilities:
           $ref: "#/components/schemas/CustomModelCapabilities"
         createdAt:
@@ -27160,7 +27218,7 @@ components:
       required: [agent, connectionId]
       properties:
         agent:
-          $ref: "#/components/schemas/CloudAgentHarness"
+          $ref: "#/components/schemas/StoredLoginAgentHarness"
         connectionId:
           type: string
           format: uuid

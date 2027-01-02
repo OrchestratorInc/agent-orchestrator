@@ -10,6 +10,8 @@ import { ProductExternalLink } from "./ProductExternalLink";
 import { AgentModelField, ProjectAttributionCommitTrailerToggle, ProjectAttributionPRFooterToggle, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectReviewQuestionToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { AutosaveFieldsProvider, useAutosaveFields } from "./settings/AutosaveTextField";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
+import { agentLabel } from "../lib/agent-options";
+import { SESSION_SIGN_IN_AGENT } from "../lib/cloud-agents";
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 
@@ -414,6 +416,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 					const savedAgent = savedSelected || (role === "reviewer" ? defaultReviewer(savedValues) : "");
 					const savedInherits = role === "reviewer" && !savedSelected && savedAgent !== "" && savedAgent === savedValues.workerAgent;
 					const savedModel = savedAgent !== agent ? "" : savedInherits ? savedValues.workerModel : savedValues[fields.model];
+					const neverAsks = Boolean(capabilities.runtimeDefaults) && agent === SESSION_SIGN_IN_AGENT;
 					const updateConfig = (key: RoleFields["model"] | RoleFields["mode"] | RoleFields["effort"] | RoleFields["permissions"], value: string) => setDraft((current) => ({
 						...current,
 						...(role === "reviewer" && !current.reviewerHarness && agent
@@ -441,7 +444,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 							{capabilities.runtimeDefaults && agent === "cursor" && <SettingsOptionMenu aria-label={t(`settings.models.${role}Mode`)} value={draft[fields.mode]} triggerClassName="w-fit" options={[{ value: "", label: t("settings.cloudProject.agentMode") }, { value: "plan", label: t("settings.cloudProject.plan") }, { value: "ask", label: t("settings.cloudProject.ask") }]} onChange={(value) => updateConfig(fields.mode, value)} />}
 						</div></div></ProjectSettingsRow>)}
 						{/* Local reviewers run with a fixed approval mode chosen by each reviewer adapter, so a reviewer value would never apply. */}
-						{(role !== "reviewer" || capabilities.runtimeDefaults) && settingRow(`${role}-permissions`, [fields.permissions], <ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions] || (defaultPermissions?.(agent) ?? "")} runtimeDefaults={capabilities.runtimeDefaults} bypasses={role === "orchestrator" && capabilities.orchestratorBypasses} onChange={updatePermissions} /></div></ProjectSettingsRow>)}
+						{(role !== "reviewer" || capabilities.runtimeDefaults) && settingRow(`${role}-permissions`, [fields.permissions], <><ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions] || (defaultPermissions?.(agent) ?? "")} runtimeDefaults={capabilities.runtimeDefaults} bypasses={neverAsks || (role === "orchestrator" && capabilities.orchestratorBypasses)} describedBy={neverAsks ? `${role}-never-asks` : undefined} onChange={updatePermissions} /></div></ProjectSettingsRow>
+							{neverAsks && <p id={`${role}-never-asks`} className="px-(--settings-row-inset) pb-2 text-xs text-settings-muted">{t("settings.cloudProject.neverAsks", { agent: agentLabel(agent) })}</p>}</>)}
 						</>)}
 						{role === "worker" ? workerInstructions : null}
 					</ProjectSettingsSection>;
@@ -455,10 +459,10 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	</ProjectSettingsFormView>;
 }
 
-function ProjectRolePermissions({ role, agent, value, runtimeDefaults, bypasses, onChange }: { role: ProjectSettingsRole; agent: string; value: string; runtimeDefaults?: boolean; bypasses?: boolean; onChange: (value: string) => void }) {
+function ProjectRolePermissions({ role, agent, value, runtimeDefaults, bypasses, describedBy, onChange }: { role: ProjectSettingsRole; agent: string; value: string; runtimeDefaults?: boolean; bypasses?: boolean; describedBy?: string; onChange: (value: string) => void }) {
 	const { t } = useTranslation();
 	const label = t("settings.project.roleApproval", { role: t(`settings.models.${role}Role`) });
 	const values = runtimeDefaults ? ["", "default", "auto", ...(agent === "opencode" ? [] : ["accept-edits"]), "bypass-permissions"] : [...(agent === "codex" ? [] : ["default"]), "auto", "accept-edits", "bypass-permissions"];
 	const options = values.map((permission) => ({ value: permission, label: permission === "" ? t("settings.cloudProject.sessionPolicy") : permission === "default" ? t(agent === "claude-code" ? "settings.project.permissionUseClaude" : "settings.project.permissionUseAgent") : t(permission === "accept-edits" ? "settings.project.permissionAcceptEdits" : permission === "auto" ? "settings.project.permissionAuto" : "settings.project.permissionBypass") }));
-	return <SettingsOptionMenu aria-label={label} value={bypasses ? "bypass-permissions" : runtimeDefaults ? value : value === "default" && agent === "codex" ? "bypass-permissions" : value || "auto"} options={options} disabled={bypasses || (runtimeDefaults && !agent)} placeholder={t("settings.project.permissionNotReported")} triggerClassName="w-fit" onChange={onChange} />;
+	return <SettingsOptionMenu aria-label={label} aria-describedby={describedBy} value={bypasses ? "bypass-permissions" : runtimeDefaults ? value : value === "default" && agent === "codex" ? "bypass-permissions" : value || "auto"} options={options} disabled={bypasses || (runtimeDefaults && !agent)} placeholder={t("settings.project.permissionNotReported")} triggerClassName="w-fit" onChange={onChange} />;
 }

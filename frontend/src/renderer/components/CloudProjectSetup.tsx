@@ -10,11 +10,12 @@ import { useCloudGitHubAppRepositories } from "../hooks/useCloudGitHubAppReposit
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCoderTemplates } from "../hooks/useCoderTemplates";
+import { useShownOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
-import { cloudAgentInfos } from "../lib/cloud-agents";
+import { cloudAgentInfos, SESSION_SIGN_IN_AGENT } from "../lib/cloud-agents";
 import { CloudCpError, type CloudCpGitHubInstallation, type CloudCpProject } from "../lib/cloud-cp";
 import { describeCloudError } from "../lib/cloud-error-copy";
 import { CloudErrorDetails } from "./CloudErrorDetails";
@@ -82,21 +83,23 @@ export function CloudAgentSetupStep({
 	const { t } = useTranslation();
 	const connections = useProviderConnections();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const { chatHarnesses } = useCloudOffering();
-	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data, undefined, chatHarnesses), [connections.data, chatHarnesses]);
+	const { chatHarnesses, agentAccounts, features } = useCloudOffering();
+	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data, undefined, { chatHarnesses, agentAccounts, features }), [connections.data, chatHarnesses, agentAccounts, features]);
+	const chatOnly = useShownOrchestratorMode() === "v2";
+	const orchestratorAgents = useMemo(() => chatOnly ? cloudAgents.filter((agent) => agent.id !== SESSION_SIGN_IN_AGENT) : cloudAgents, [chatOnly, cloudAgents]);
 	const readyAgentId = cloudAgents.find((agent) => agent.authentication.state === "authorized")?.id ?? "";
+	const readyOrchestratorId = orchestratorAgents.find((agent) => agent.authentication.state === "authorized")?.id ?? "";
 	const [workerAgent, setWorkerAgent] = useState(readyAgentId);
-	const [orchestratorAgent, setOrchestratorAgent] = useState(readyAgentId);
+	const [orchestratorAgent, setOrchestratorAgent] = useState(readyOrchestratorId);
 
 	// A login made from Harness settings (opened by the nudge below) lands here
 	// once the connections list refetches — fill the still-empty selects with it
 	// rather than forcing the user to reopen this step.
 	useEffect(() => {
 		// Also replaces a choice Cloud has stopped offering while this step was open.
-		const offered = (current: string) => cloudAgents.some((agent) => agent.id === current) ? current : readyAgentId;
-		setWorkerAgent(offered);
-		setOrchestratorAgent(offered);
-	}, [cloudAgents, readyAgentId]);
+		setWorkerAgent((current) => cloudAgents.some((agent) => agent.id === current) ? current : readyAgentId);
+		setOrchestratorAgent((current) => orchestratorAgents.some((agent) => agent.id === current) ? current : readyOrchestratorId);
+	}, [cloudAgents, orchestratorAgents, readyAgentId, readyOrchestratorId]);
 
 	const anyAgentReady = cloudAgents.some((agent) => agent.authentication.state === "authorized");
 	const canCreate = !isCreating && workerAgent !== "" && orchestratorAgent !== "" && !templateMissing && !createBlocked;
@@ -125,7 +128,7 @@ export function CloudAgentSetupStep({
 					manageView="cloud"
 					label={t("createProject.orchestratorAgent", { defaultValue: "Orchestrator" })}
 					placeholder={t("createProject.chooseAgent", { defaultValue: "Choose an agent" })}
-					agents={cloudAgents}
+					agents={orchestratorAgents}
 					value={orchestratorAgent}
 					onChange={setOrchestratorAgent}
 				/>

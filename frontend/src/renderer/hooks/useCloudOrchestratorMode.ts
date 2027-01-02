@@ -9,6 +9,10 @@ import type { OrchestratorMode } from "./useOrchestratorMode";
 import { settingsQueryKey, type Settings } from "./useSettings";
 import { cloudProjectsQueryKey, useCloudProjectsQuery } from "./useWorkspaceQuery";
 
+function switchFailureText(error: unknown, fallback: string): string {
+	return error instanceof CloudCpError && error.code === "chat_unsupported" ? error.message : fallback;
+}
+
 /** Every mode change waits for the one before it, so the latest choice is the one that lands. */
 const MODE_SCOPE = { id: "cloud-orchestrator-mode" };
 
@@ -54,7 +58,7 @@ export function useSwitchMyCloudProjects(): (mode: OrchestratorMode) => void {
 			const refused = results.find((result) => result.status === "rejected");
 			if (refused) throw refused.reason;
 		},
-		onError: () => showGlobalToast(t("settings.orchestratorModeCloudFailed"), undefined, "error"),
+		onError: (error) => showGlobalToast(switchFailureText(error, t("settings.orchestratorModeCloudFailed")), undefined, "error"),
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
 	}).mutate;
 }
@@ -92,7 +96,7 @@ export function useSwitchOpenedCloudProjectToV2(): (orgId: string, projectId: st
 		onSuccess: (switched) => {
 			if (switched) showGlobalToast(t("projectBots.cloudSwitchedToV2"));
 		},
-		onError: () => showGlobalToast(t("projectBots.cloudSwitchToV2Failed"), undefined, "error"),
+		onError: (error) => showGlobalToast(switchFailureText(error, t("projectBots.cloudSwitchToV2Failed")), undefined, "error"),
 		onSettled: () => void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey }),
 	});
 	return (orgId, projectId) => mutateAsync({ orgId, projectId }).then(() => undefined, () => undefined);

@@ -14,7 +14,7 @@ import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { cloudProjectsQueryKey, useCloudProjectsQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { defaultReviewerHarness } from "../lib/reviewer-harnesses";
-import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope, offeredCloudAgentProviders } from "../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, connectedCredentialType, credentialModelScope, isCloudHarnessConnected, offeredCloudAgentProviders, SESSION_SIGN_IN_AGENT } from "../lib/cloud-agents";
 import { agentLabel } from "../lib/agent-options";
 import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
 import { CODER_PROVIDER, ORCHESTRATOR_ON_CODER_FEATURE, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
@@ -188,7 +188,7 @@ function CloudSettingsAdapter({ project, section, onSaveState, asOrchestrator }:
 		defaultReviewer={(draft) => defaultReviewerHarness(draft.workerAgent, true)}
 		autoReviewDescription={t("settings.cloudProject.autoReviewDescription")}
 		// The control plane takes only issues from the repository's owners, members and collaborators, and labelled ones agents opened.
-		intakeDescription={t("settings.cloudProject.intakeDescription")} renderAgent={(props) => <CloudAgentPicker {...props} />}
+		intakeDescription={t("settings.cloudProject.intakeDescription")} renderAgent={(props) => <CloudAgentPicker {...props} chatOnly={props.role === "orchestrator" && project.orchestratorMode === "v2"} />}
 		save={save} onSaveState={onSaveState} />;
 }
 
@@ -526,12 +526,16 @@ function CoderWorkspaceNamePrefixRow({ project }: { project: CloudCpProject }) {
 	</SettingsRow>;
 }
 
-function CloudAgentPicker({ role, draft, value, disabled, onChange }: ProjectAgentPickerProps) {
+function CloudAgentPicker({ role, draft, value, disabled, chatOnly, onChange }: ProjectAgentPickerProps & { chatOnly: boolean }) {
 	const { t } = useTranslation();
 	// Show the agent a reviewer actually runs with when none is chosen.
 	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
-	const { chatHarnesses } = useCloudOffering();
-	const offered = offeredCloudAgentProviders(chatHarnesses).filter((agent) => role !== "reviewer" || agent !== "grok");
+	const offering = useCloudOffering();
+	const connections = useProviderConnections();
+	const offersSessionSignIn = !chatOnly && isCloudHarnessConnected(connections.data, SESSION_SIGN_IN_AGENT);
+	const offered = offeredCloudAgentProviders(offering)
+		.filter((agent) => role !== "reviewer" || (agent !== "grok" && agent !== SESSION_SIGN_IN_AGENT))
+		.filter((agent) => agent !== SESSION_SIGN_IN_AGENT || offersSessionSignIn);
 	const agents = CLOUD_AGENT_PROVIDERS.filter((agent) => offered.includes(agent) || agent === shown).map((agent) => ({
 		value: agent, label: agentLabel(agent), icon: <AgentAvatar provider={agent} className="size-icon-md" decorative />, disabled: !offered.includes(agent),
 	}));

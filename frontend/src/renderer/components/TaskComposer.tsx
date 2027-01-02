@@ -48,7 +48,7 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudOrchestratorModel } from "../hooks/useCloudOrchestratorModel";
 import { useProviderConnections } from "../hooks/useProviderConnections";
-import { CLOUD_AGENT_PROVIDERS, cloudAgentInfos, cloudAgentOffered, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, SESSION_SIGN_IN_AGENT, cloudAgentAvailable, cloudAgentInfos, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
 import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createCloudChatAgentWithFiles, createCloudChatSessionWithFiles, createCloudSession } from "../lib/cloud-session-create";
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
 import { readBlobAsBase64, toWireAttachments } from "../lib/attachment-uploads";
@@ -825,7 +825,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 		const connection = usableHarnessConnection(customConnections, agentId);
 		return connection ? [[agentId, customConnectionCatalog(connection)] as const] : [];
 	})), [customConnections, endpointHarnesses]);
-	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data, endpointHarnesses, cloudOffering.chatHarnesses), [cloudConnectionsQuery.data, endpointHarnesses, cloudOffering.chatHarnesses]);
+	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data, endpointHarnesses, { chatHarnesses: cloudOffering.chatHarnesses, agentAccounts: cloudOffering.agentAccounts, features: cloudOffering.features }),
+		[cloudConnectionsQuery.data, endpointHarnesses, cloudOffering.chatHarnesses, cloudOffering.agentAccounts, cloudOffering.features]);
 	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data) ? buildRankedAgentOptions({
 		agents: agentCatalog.agents,
 		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
@@ -1384,7 +1385,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const incompatibleInheritedEffort = Boolean(inheritedEffortForAgent && freebuffEffortsKnown && !effortOptions.includes(inheritedEffortForAgent));
 	const inheritedEffort = incompatibleInheritedEffort ? "" : inheritedEffortForAgent;
 	const implicitEffort = inheritedEffort || effortModel?.defaultEffort || "";
-	const selectedAgentLabel = availableAgents?.find((item) => item.id === selectedAgent)?.label || selectedAgent;
+	const selectedAgentLabel = availableAgents?.find((item) => item.id === selectedAgent)?.label || agentLabel(selectedAgent);
 	useResetStaleProjectTuning({
 		projectId: isCloudProject || isStandalone ? undefined : projectQuery.data?.id,
 		hostId,
@@ -1403,10 +1404,11 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// normal approval behavior when it has no alternatives, never implicitly bypass.
 	// Keep the chosen policy intact so switching back restores it.
 	const usesNativePermissions = usesChatPermissions && chatPermissionModes?.length === 1 && chatPermissionModes[0] === "default";
-	const effectiveApproval = usesNativePermissions ? "default" : wantedApproval;
+	const neverAsks = isCloudProject && selectedAgent === SESSION_SIGN_IN_AGENT;
+	const effectiveApproval = neverAsks ? "bypass-permissions" : usesNativePermissions ? "default" : wantedApproval;
 	// Preserve omission so the daemon can apply project and harness defaults.
 	// Only a default-only catalog needs a correction in the launch payload.
-	const launchApproval = usesNativePermissions ? "default" : approvalMode;
+	const launchApproval = neverAsks ? undefined : usesNativePermissions ? "default" : approvalMode;
 	// With no provider default for the reported levels AO picks one, shows it as
 	// selected, and sends it, so the picker matches what the task runs with.
 	// Freebuff has no Chat mode, and its Terminal UI takes effort, so its Chat-to-TUI fallback keeps the picker.
@@ -1499,7 +1501,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// on its first turn. The project's own agent is chosen even when it is not
 	// ready, so this is checked here and not only in the picker. A saved custom
 	// model endpoint for the agent needs no login of its own.
-	const cloudAgentWithdrawn = isCloudProject && !cloudAgentOffered(selectedAgent, cloudOffering.chatHarnesses);
+	const cloudAgentWithdrawn = isCloudProject && !cloudAgentAvailable(selectedAgent, cloudOffering);
 	const cloudAgentWithdrawnText = cloudAgentWithdrawn && cloudOffering.loaded ? t("move.cloudAgentUnsupported", { agent: selectedAgentLabel }) : undefined;
 	const cloudAgentSignedOut = !cloudAgentWithdrawn && isCloudProject && cloudConnectionsQuery.isSuccess && selectedAgent !== "" &&
 		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection && !endpointConnection;
@@ -2227,7 +2229,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		chatModels,
 		catalogSource: isCloudProject ? undefined : modelCatalog?.source,
 		customEndpointCatalog: isCloudProject ? undefined : modelCatalog?.customEndpoint,
-		approvalModes: usesChatPermissions ? chatPermissionModes ?? [] : undefined,
+		approvalModes: neverAsks ? ["bypass-permissions" as const] : usesChatPermissions ? chatPermissionModes ?? [] : undefined,
 		turnSettings,
 		chooseTurnSettings,
 		// The agent's own compaction for a local task, where AO can set it; it starts with it.

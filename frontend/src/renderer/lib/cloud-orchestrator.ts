@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRendererCloudCpClient } from "../hooks/useCloudCp";
 import type { CloudCpAgentProvider, CloudCpProviderConnection } from "./cloud-cp";
-import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered } from "./cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, cloudAgentAvailable, cloudAgentOffering, SESSION_SIGN_IN_AGENT } from "./cloud-agents";
 import { selectActiveOrganization } from "./cloud-offering";
 import { settingsQueryKey, type Settings } from "../hooks/useSettings";
 import { seedCreatedFreestyleSession } from "../hooks/useWorkspaceQuery";
@@ -26,7 +26,7 @@ import { cloudDefaultInterfaceMode, createCloudSession } from "./cloud-session-c
 const ORCHESTRATOR_PREFERRED_HARNESSES: readonly string[] = ["codex"];
 const CLOUD_ORCHESTRATOR_HARNESS_PRIORITY: readonly CloudCpAgentProvider[] = [
 	...ORCHESTRATOR_PREFERRED_HARNESSES,
-	...CLOUD_AGENT_PROVIDERS.filter((provider) => !ORCHESTRATOR_PREFERRED_HARNESSES.includes(provider)),
+	...CLOUD_AGENT_PROVIDERS.filter((provider) => provider !== SESSION_SIGN_IN_AGENT && !ORCHESTRATOR_PREFERRED_HARNESSES.includes(provider)),
 ] as readonly CloudCpAgentProvider[];
 
 function connectedProviders(
@@ -83,7 +83,8 @@ export async function spawnCloudOrchestrator(queryClient: QueryClient, projectId
 	// was ignored, so a project set to Claude Code still launched Codex whenever
 	// a Codex credential happened to be connected.
 	const { providerConnections } = await client.listUserProviderConnections();
-	const connections = providerConnections.filter((connection) => cloudAgentOffered(connection.provider, me.chatHarnesses));
+	const offering = cloudAgentOffering(me, orgId);
+	const connections = providerConnections.filter((connection) => cloudAgentAvailable(connection.provider, offering));
 	// The project's configured orchestrator agent is an optional preference. Load
 	// it separately and tolerate a failure: it must not block a spawn that the
 	// connected-credential priority could still satisfy. A fetch error (or the

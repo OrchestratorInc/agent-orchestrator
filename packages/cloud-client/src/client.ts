@@ -83,6 +83,7 @@ import type {
   UpdateAutomationInput,
   DataRetention,
   DataRetentionChange,
+  CloudAgentHarness,
   PutAgentProviderConnectionInput,
   PutDataRetentionInput,
   PutDefaultInterfaceInput,
@@ -165,6 +166,7 @@ interface JSONRequestOptions extends RequestOptions {
   body?: unknown;
   idempotencyKey?: string;
   ifMatch?: string;
+  clientAgents?: readonly CloudAgentHarness[];
   cache?: RequestCache;
 }
 
@@ -274,9 +276,10 @@ export class CloudClient {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}`), options);
   }
 
-  updateProjectSettings(orgId: string, projectId: string, input: ProjectSettingsInput, options: RequestOptions = {}): Promise<{ project: Project }> {
+  /** clientAgents are the agents the caller can show. Without them the server keeps a role agent the caller may not know. */
+  updateProjectSettings(orgId: string, projectId: string, input: ProjectSettingsInput, options: RequestOptions & { clientAgents?: readonly CloudAgentHarness[] } = {}): Promise<{ project: Project }> {
     return this.request(this.orgPath(orgId, `/projects/${encodeURIComponent(projectId)}/settings`), {
-      method: "PATCH", body: input, signal: options.signal,
+      method: "PATCH", body: input, signal: options.signal, clientAgents: options.clientAgents,
     });
   }
 
@@ -1547,7 +1550,7 @@ export class CloudClient {
 
   listUserAgentModels(
     orgId: string,
-    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok",
+    provider: "claude-code" | "codex" | "cursor" | "opencode" | "agy" | "grok" | "perplexity",
     options: RequestOptions = {},
   ): Promise<ChatModelsResponse> {
     return this.request(
@@ -1727,6 +1730,7 @@ export class CloudClient {
       );
     }
     if (options.ifMatch !== undefined) headers.set("If-Match", options.ifMatch);
+    if (options.clientAgents !== undefined) headers.set("X-AO-Client-Agents", options.clientAgents.join(","));
 
     const response = await this.authorizedFetch(path, {
       method: options.method ?? "GET",

@@ -10,7 +10,7 @@ import { useSettings } from "../../hooks/useSettings";
 import { AGENT_OPTIONS, agentLabel } from "../../lib/agent-options";
 import { composerAgentChoices, listedAgentId, unknownAgentReadiness, type ComposerAgentChoice } from "../../lib/agent-select-options";
 import { chatSwitchTargets } from "../../lib/agent-switch-targets";
-import { cloudAgentInfos } from "../../lib/cloud-agents";
+import { cloudAgentInfos, SESSION_SIGN_IN_AGENT } from "../../lib/cloud-agents";
 import { queryClient } from "../../lib/query-client";
 import { selectCloudOrchestratorHarness } from "../../lib/cloud-orchestrator";
 import { useUiStore } from "../../stores/ui-store";
@@ -46,7 +46,7 @@ export function useOrchestratorAgentChoices({ cloud, hostId }: { cloud: boolean;
 	const choices = useMemo((): ComposerAgentChoice[] => {
 		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup"), cannotStart: t("agentSwitch.cannotStart") };
 		if (cloud) {
-			const agents = cloudAgentInfos(connections.data, undefined, cloudChat).filter((agent) => !cloudChat.length || cloudChat.includes(agent.id));
+			const agents = cloudAgentInfos(connections.data, undefined, { chatHarnesses: cloudChat }).filter((agent) => agent.id !== SESSION_SIGN_IN_AGENT && (!cloudChat.length || cloudChat.includes(agent.id)));
 			const ready = composerAgentChoices({ agents, cloud: true, chatAgents: [], fallbackAgents: [], reasons });
 			const toConnect = agents.filter((agent) => !ready.some((choice) => choice.id === agent.id)).map((agent) => ({ id: agent.id, label: agent.label, unavailable: t("agentSwitch.notConnected") }));
 			return [...ready, ...toConnect];
