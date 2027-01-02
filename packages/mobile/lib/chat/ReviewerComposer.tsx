@@ -1,4 +1,3 @@
-import * as DocumentPicker from "expo-document-picker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, TextInput, View, type TextInputInstance } from "react-native";
 import Animated from "react-native-reanimated";
@@ -24,11 +23,10 @@ import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./co
 import type { ChatImage, ChatResource } from "./types";
 import { pickWithPreviews } from "./pickedPhotos";
 import { deliveryUncertain } from "./pendingSend";
-import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
-import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments } from "./composerAttachments";
+import { attachComposerImages } from "./composerImages";
+import { attachUploadFiles, MACHINE_FILE_MAX_BYTES } from "./pickedDocuments";
 import { useImagePaste } from "./useImagePaste";
-
-const MAX_FILE_BYTES = 500_000;
 
 /** Reviewer-only composer: send/attachments/interrupt, deliberately no session actions. */
 export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnabled = true, onSend, onAcknowledgeSend, completedRetry, resolvingSend, onInterrupt, restingInset, dockRiseOverride }: {
@@ -106,20 +104,7 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		setError("");
 		dismissAttachmentNotice();
 		try {
-			const result = await DocumentPicker.getDocumentAsync({ multiple: true, copyToCacheDirectory: true, type: ["text/*", "application/json", "application/xml", "application/yaml"] });
-			if (result.canceled || !currentScope()) return;
-			const existing = readComposerAttachments(key).items.length;
-			const added: Attachment[] = [];
-			for (const asset of result.assets) {
-				if (existing + added.length >= MAX_ATTACHMENTS) throw new Error(`You can attach up to ${MAX_ATTACHMENTS} items.`);
-				if ((asset.size || 0) > MAX_FILE_BYTES) throw new Error(`${asset.name} is larger than 500 KB.`);
-				const body = await fetch(asset.uri).then((response) => response.text());
-				const bytes = new TextEncoder().encode(body).byteLength;
-				if (bytes > MAX_FILE_BYTES) throw new Error(`${asset.name} is larger than 500 KB.`);
-				added.push({ id: `${asset.uri}-${Date.now()}`, kind: "resource", name: asset.name, bytes, resource: { uri: `mobile-attachment://${encodeURIComponent(asset.name)}`, name: asset.name, mimeType: asset.mimeType || "text/plain", text: body } });
-			}
-			if (!currentScope()) return;
-			updateComposerAttachments(key, (current) => ({ items: [...current.items, ...added], notice: current.notice }));
+			await attachUploadFiles(key, MACHINE_FILE_MAX_BYTES, true);
 		} catch (cause) {
 			const notice = cause instanceof Error ? cause.message : "Could not attach this file.";
 			if (!currentScope()) return;

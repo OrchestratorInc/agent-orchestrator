@@ -267,3 +267,18 @@ it("keeps a long paste as text until the draft is read back, then attaches the n
 	await act(async () => { field().props.onChangeText(long); });
 	expect(field().props.value).toBe("");
 });
+
+it.each([
+	["an agent that embeds files", { capabilities: ["images", "embedded_context"] }, {}, true],
+	["an agent that takes only images", { capabilities: ["images"] }, {}, true],
+	["an agent that takes neither", { capabilities: [] }, {}, true],
+	["a Cloud chat that takes uploads", { capabilities: ["images"] }, { cloud: true, fileUploads: { maxBytes: 1024 * 1024 } }, true],
+	["a Cloud chat that takes none", { capabilities: ["images"] }, { cloud: true, attachmentsUnavailable: true }, false],
+])("offers files, and takes a long paste as one: %s", async (name, view, extra, offered) => {
+	const base = props("completed");
+	const long = "line of the log\n".repeat(400);
+	await act(async () => { renderer = create(<ChatComposer {...base} {...extra} sessionId={name} machine="host.files" snapshot={{ ...base.snapshot, ...view }} />); });
+	expect(renderer.root.findByType("ChatAttachmentMenu" as never).props.canAttachFile).toBe(offered);
+	await act(async () => { field().props.onChangeText(long); });
+	expect(field().props.value).toBe(offered ? "" : long);
+});

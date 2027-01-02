@@ -15,6 +15,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	aoconfig "github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -2101,6 +2102,11 @@ func (s *Service) SendForOwner(ctx context.Context, owner domain.ConversationOwn
 	controller, err := s.ControllerForOwner(owner)
 	if err != nil {
 		return domain.ConversationTurn{}, err
+	}
+	if owner.Kind == domain.ConversationOwnerReview && msg.Origin == domain.MessageOriginHuman && s.dataDir != "" && controller.workspacePath != "" {
+		if err := attachmentstore.New(s.dataDir).ProjectReferenced(ctx, controller.sessionID, controller.workspacePath, msg.Text); err != nil {
+			return domain.ConversationTurn{}, errors.Errorf("copy attached files for the reviewer: %w", err)
+		}
 	}
 	// A crash-safe retry may arrive after its source message changed. Once this
 	// client id is already durable, the controller's existing idempotency path is

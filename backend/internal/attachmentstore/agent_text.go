@@ -98,7 +98,44 @@ func (s *Store) RestoreOverflow(ctx context.Context, id domain.SessionID, worksp
 	return nil
 }
 
-// ignoreWorkspaceAttachments keeps overflow files out of git in a worktree
+var attachmentRef = regexp.MustCompile(`\.ao/attachments/((?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*)`)
+
+// ProjectReferenced copies the session files text names into another checkout.
+func (s *Store) ProjectReferenced(ctx context.Context, id domain.SessionID, checkout, text string) error {
+	matches := attachmentRef.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(checkout)
+	if err != nil {
+		return errors.Errorf("open checkout: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	for _, match := range matches {
+		name := match[1]
+		if _, err := root.Lstat(path.Join(WorkspaceDir, name)); err == nil {
+			continue
+		}
+		file, _, err := s.Open(ctx, id, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return errors.Errorf("open canonical %s: %w", name, err)
+		}
+		err = ignoreWorkspaceAttachments(ctx, checkout)
+		if err == nil {
+			err = writeReaderAtomicUnder(ctx, checkout, filepath.FromSlash(WorkspaceDir), name, file, false)
+		}
+		_ = file.Close()
+		if err != nil && !errors.Is(err, ErrExists) {
+			return errors.Errorf("copy %s to checkout: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// ignoreWorkspaceAttachments keeps attachments out of git in a worktree
 // whose attachment directory has no exclude rule yet.
 func ignoreWorkspaceAttachments(ctx context.Context, workspacePath string) error {
 	err := writeReaderAtomicUnder(ctx, workspacePath, filepath.FromSlash(WorkspaceDir), ".gitignore", strings.NewReader("*\n"), false)

@@ -14,6 +14,7 @@ import type {
 	ConversationItem,
 	TurnSettings,
 } from "./types";
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { parseSseFrame, readSseFrameData, readSseFrameHead, takeSseFrames, type ConversationEvent } from "./sse";
 import type { ChatRowsReady, ConversationRowsFrame } from "./chatRows";
 import { mergeConversationPages, type ConversationPage } from "./snapshot";
@@ -513,10 +514,33 @@ export async function exitSessionAgent(cfg: ServerConfig, sessionId: string): Pr
 	}
 }
 
+/** Streams a file on the phone to the daemon, for `stageConversationAttachments` to name by its id. */
+export async function uploadAttachmentFile(cfg: ServerConfig, uri: string): Promise<string> {
+	const { File } = await import("expo-file-system");
+	const send = async (url: RequestInfo | URL, init?: RequestInit) => {
+		const sent = await new File(uri).upload(String(url), {
+			headers: init?.headers as Record<string, string>,
+			sessionType: "foreground",
+			signal: init?.signal ?? undefined,
+		});
+		return new Response(sent.body, { status: sent.status, headers: sent.headers });
+	};
+	try {
+		const res = await apiRequest(cfg, `${API}/attachment-uploads`, {
+			method: "POST",
+			headers: { "Content-Type": "application/octet-stream" },
+		}, ATTACHMENT_REQUEST_TIMEOUT_MS, { priority: "upload", fetch: send as typeof fetch });
+		return ((await res.json()) as { uploadId: string }).uploadId;
+	} catch (cause) {
+		if (cause instanceof ApiError && cause.status === 404) throw new AoError("ATTACHMENT_UPLOAD_UNSUPPORTED", "Update Orchestrator on this computer to send files to it.");
+		throw cause;
+	}
+}
+
 export async function stageConversationAttachments(
 	cfg: ServerConfig,
 	sessionId: string,
-	attachments: ChatImage[],
+	attachments: (ChatImage | { mimeType: string; uploadId: string })[],
 ): Promise<string[]> {
 	const res = await apiRequest(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/attachments`, {
 		method: "POST",

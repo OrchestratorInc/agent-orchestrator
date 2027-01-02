@@ -9,8 +9,7 @@ import { expect, it } from "vitest";
 const ALLOWED = new Map([
 	["lib/request.ts", "the request layer itself"],
 	["lib/sentry.ts", "Sentry's own transport, gated by the telemetry switch"],
-	["lib/chat/ChatComposer.tsx", "reads a picked file from the phone (file://), not the network"],
-	["lib/chat/ReviewerComposer.tsx", "reads a picked file from the phone (file://), not the network"],
+	["lib/chat/pickedDocuments.ts", "reads a picked file from the phone (file://), not the network"],
 ]);
 
 const root = join(__dirname, "..");

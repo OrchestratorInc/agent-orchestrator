@@ -22,6 +22,8 @@ vi.mock("expo-crypto", async () => { const { createHash } = await import("node:c
 vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
+const upload = vi.hoisted(() => vi.fn());
+vi.mock("expo-file-system", () => ({ File: class { constructor(readonly uri: string) {} upload(url: string, options: object) { return upload(this.uri, url, options); } } }));
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
@@ -894,4 +896,61 @@ it("continues a stopped turn under one id until the chat no longer offers it, an
 	await act(async () => { back(config); });
 	expect(posts("/messages")).toHaveLength(sent);
 	expect(refused).toBeInstanceOf(Error);
+});
+
+const note = { uri: "mobile-attachment://notes.txt", name: "notes.txt", mimeType: "text/plain", text: "hello" };
+const pdf = { uri: "file:///cache/plan.pdf", name: "plan.pdf", mimeType: "application/pdf" };
+const clip = { uri: "file:///cache/clip.mp4", name: "clip.mp4", mimeType: "video/mp4" };
+
+/** An agent with these capabilities, on a machine that answers uploads with `status`. */
+async function mountForFiles(capabilities: string[], status = 201) {
+	const answer = request.getMockImplementation()!;
+	upload.mockImplementation(async (uri: string) => ({ status, headers: {}, body: JSON.stringify({ uploadId: `up:${uri}` }) }));
+	request.mockImplementation(async (cfg, path: string, init?: RequestInit, _timeout?: number, options?: { fetch?: typeof fetch }) => {
+		if (options?.fetch) {
+			const res = await options.fetch(`http://qa-host${path}`, init);
+			if (!res.ok) throw new ApiError(res.status, "404 Not Found");
+			return res;
+		}
+		return init?.method === "POST" ? answer(cfg, path, init) : { json: async () => ({ controller: "ready", capabilities, messages: [] }) };
+	});
+	await act(async () => { renderer = create(<Harness />); });
+	request.mockClear();
+}
+const body = (suffix: string) => JSON.parse(String(posts(suffix)[0][2].body));
+
+it("gives an agent that can't embed files their paths, streaming the ones only on the phone", async () => {
+	await mountForFiles(["images"]);
+	await act(async () => { await conversation.send("Read these", images, [note, pdf, clip]); });
+	expect(upload.mock.calls.map(([uri, url]) => [uri, url])).toEqual([pdf, clip].map(({ uri }) => [uri, "http://qa-host/api/v1/attachment-uploads"]));
+	expect(body("/attachments")).toEqual({ attachments: [
+		...images,
+		{ mimeType: "text/plain", data: "aGVsbG8=" },
+		{ mimeType: "application/pdf", uploadId: `up:${pdf.uri}` },
+		{ mimeType: "video/mp4", uploadId: `up:${clip.uri}` },
+	] });
+	expect(body("/messages").text).toContain("- .ao/attachments/new.png");
+	expect(body("/messages").resources).toBeUndefined();
+});
+
+it("keeps embedding text for an agent that takes it, and gives it other files by path", async () => {
+	await mountForFiles(["images", "embedded_context"]);
+	await act(async () => { await conversation.send("Read these", undefined, [note, pdf]); });
+	expect(body("/attachments")).toEqual({ attachments: [{ mimeType: "application/pdf", uploadId: `up:${pdf.uri}` }] });
+	expect(body("/messages").text).toContain("- .ao/attachments/new.png");
+	expect(body("/messages").resources).toEqual([note]);
+});
+
+it("sends a file by path when the message also switches the agent, which may not embed it", async () => {
+	await mountForFiles(["images", "embedded_context"]);
+	await act(async () => { await conversation.send("Read this", undefined, [note], undefined, { targetHarness: "codex" }); });
+	expect(body("/attachments")).toEqual({ attachments: [{ mimeType: "text/plain", data: "aGVsbG8=" }] });
+	expect(JSON.stringify(body("/provider-switch"))).not.toContain("mobile-attachment");
+});
+
+it("says to update a computer without the upload route, and sends nothing", async () => {
+	await mountForFiles(["images"], 404);
+	await act(async () => { await expect(conversation.send("Read this", undefined, [pdf])).rejects.toThrow("Update Orchestrator on this computer to send files to it."); });
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(false);
 });
