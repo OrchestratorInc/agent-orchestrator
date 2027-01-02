@@ -231,6 +231,9 @@ func (m *Manager) QueuedNudgeStale(ctx context.Context, id domain.SessionID, cli
 		if mergeabilityClearsConflict(pr.Mergeability, pr.ProviderMergeable, pr.ProviderMergeStateStatus) {
 			return true, "the PR no longer has merge conflicts", nil
 		}
+		if !pr.AutoInjectConflicts && m.usesBackgroundCI(ctx, clientMessageID) {
+			return true, "automatic merge-conflict fixing was turned off for the PR", nil
+		}
 	case "review":
 		if pr.Review != domain.ReviewChangesRequest {
 			return true, "changes are no longer requested on the PR", nil

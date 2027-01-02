@@ -782,10 +782,11 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, err := store.CreateSession(ctx, domain.SessionRecord{
-		ProjectID:    "p",
-		Kind:         domain.KindWorker,
-		Activity:     domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
-		AutoInjectCI: true,
+		ProjectID:           "p",
+		Kind:                domain.KindWorker,
+		Activity:            domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
+		AutoInjectCI:        true,
+		AutoInjectConflicts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -838,7 +839,7 @@ func TestWiring_FreebuffLifecycleNudgeUsesOneNativePaste(t *testing.T) {
 	}
 	rec, err := store.CreateSession(ctx, domain.SessionRecord{
 		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, Mode: domain.SessionModeTUI,
-		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}, AutoInjectCI: true,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}, AutoInjectCI: true, AutoInjectConflicts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -913,9 +914,8 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 		ProjectID: "p",
 		Kind:      domain.KindWorker,
 		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
-		// Spawned sessions start with automatic CI fixing on; that switch also
-		// gates the merge-conflict nudge.
-		AutoInjectCI: true,
+		// Spawned sessions start with automatic merge-conflict fixing on.
+		AutoInjectConflicts: true,
 	})
 	if err != nil {
 		t.Fatal(err)

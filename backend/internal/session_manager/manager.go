@@ -8597,12 +8597,13 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 			Permissions: applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
 			RoleAgent:   roleOverride(cfg.Kind, projectConfig).Harness,
 		},
-		RequestedOutput:    cfg.RequestedOutput,
-		OutputType:         domain.SessionOutputNone,
-		TerminateOnPRMerge: resolveTerminateOnPRMerge(cfg, projectConfig, defaultPolicy),
-		AutoReviewEnabled:  projectConfig.AutoReview,
-		AutoInjectReview:   boolOrTrue(projectConfig.AutoInjectReview),
-		AutoInjectCI:       boolOrTrue(projectConfig.AutoInjectCI),
+		RequestedOutput:     cfg.RequestedOutput,
+		OutputType:          domain.SessionOutputNone,
+		TerminateOnPRMerge:  resolveTerminateOnPRMerge(cfg, projectConfig, defaultPolicy),
+		AutoReviewEnabled:   projectConfig.AutoReview,
+		AutoInjectReview:    boolOrTrue(projectConfig.AutoInjectReview),
+		AutoInjectCI:        boolOrTrue(projectConfig.AutoInjectCI),
+		AutoInjectConflicts: boolOrTrue(cmp.Or(projectConfig.AutoInjectConflicts, projectConfig.AutoInjectCI)),
 	}
 }
 

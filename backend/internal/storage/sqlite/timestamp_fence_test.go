@@ -147,7 +147,8 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// name or folder_id changes, none of which repair writes; a folder of standalone sessions has a NULL project_id.
 	// conversation_activities_settled_session_cdc fires only on status changes, and
 	// conversation_turns_rolled_back_interaction_session_cdc only when rolled_back_at stops being NULL; repair does neither.
-	const reviewed = "8de4d3e730533566a6377a072652721cb8011a93c8c49c36848335b927bfb379"
+	// sessions_cdc_update and pr_cdc_update also watch auto_inject_conflicts, which repair never writes.
+	const reviewed = "9b7ac9f0205aefccc43c6b701926f707640c28140ad580350a5869a9d9c349b3"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

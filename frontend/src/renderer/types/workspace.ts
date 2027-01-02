@@ -266,6 +266,8 @@ export type WorkspaceSession = {
 	autoInjectReview?: boolean;
 	/** Whether CI failures are automatically injected into the worker. */
 	autoInjectCI?: boolean;
+	/** Whether merge conflicts are automatically injected into the worker. Absent where they follow autoInjectCI: an older daemon, and Cloud. */
+	autoInjectConflicts?: boolean;
 	/** The Orchestrator Cloud session this session moved to; it is archived here and continues there. */
 	movedTo?: { orgId: string; sessionId: string; at?: string };
 	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */
@@ -795,10 +797,14 @@ export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identit
 
 export function isWorkerTarget(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): boolean {
 	if (!session || isOrchestratorSession(session) || session.workspaceId === STANDALONE_WORKSPACE_ID) return false;
-	const project = projects.find((candidate) => candidate.id === session.workspaceId && sameSource(session, candidate));
+	const project = sessionProject(session, projects);
 	if (isScratchpadWorkspace(project)) return false;
 	if (project && isProjectBotWorkspace(project)) return true;
 	return parentOrchestratorProject(session, projects) !== undefined;
+}
+
+export function sessionProject(session: WorkspaceSession, projects: readonly WorkspaceSummary[]): WorkspaceSummary | undefined {
+	return projects.find((candidate) => candidate.id === session.workspaceId && sameSource(session, candidate));
 }
 
 function sameSource(session: WorkspaceSession, project: WorkspaceSummary): boolean {
