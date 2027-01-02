@@ -31,10 +31,11 @@ const PLAIN_TEXT = { selectable: false };
  * One bubble in an orchestrator's chat: a press and hold opens its menu, a
  * swipe to the right replies to it, and its reaction hangs from its corner.
  */
-export function MessageBubble({ target, copyText, own = false, swipes = true, size, bubble, children, testID }: {
+export function MessageBubble({ target, copyText, wholeText, own = false, swipes = true, size, bubble, children, testID }: {
 	/** The message it stands for; without one it can only be copied. */
 	target?: MessageTarget;
 	copyText: string;
+	wholeText?: string;
 	/** The person's own, on the right. */
 	own?: boolean;
 	/** Off for a bubble that scrolls sideways itself. */
@@ -69,10 +70,10 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 		});
 	}, [finder, messageId, revision, start]);
 
-	const latest = useRef({ target, copyText, own, bubble, children, actions, openMenu, reaction });
-	latest.current = { target, copyText, own, bubble, children, actions, openMenu, reaction };
+	const latest = useRef({ target, copyText, wholeText, own, bubble, children, actions, openMenu, reaction });
+	latest.current = { target, copyText, wholeText, own, bubble, children, actions, openMenu, reaction };
 	const open = useCallback(() => {
-		const { target, copyText, own, bubble, children, reaction } = latest.current;
+		const { target, copyText, wholeText, own, bubble, children, reaction } = latest.current;
 		const measure = (then: (frame: { x: number; y: number; width: number; height: number } | undefined) => void) => {
 			if (!box.current) return then(undefined);
 			box.current.measureInWindow((left, top, width, height) => then(width && height ? { x: left, y: top, width, height } : undefined));
@@ -82,7 +83,7 @@ export function MessageBubble({ target, copyText, own = false, swipes = true, si
 			haptics.press();
 			// Left open, iOS hides it under the menu and brings it back without the conversation following.
 			Keyboard.dismiss();
-			latest.current.openMenu({ frame, measure, target, copyText, own, reaction, setLifted, content: <BubbleTextContext.Provider value={PLAIN_TEXT}><View style={[bubble, { width: frame.width }]}>{children}</View></BubbleTextContext.Provider> });
+			latest.current.openMenu({ frame, measure, target, copyText, wholeText, own, reaction, setLifted, content: <BubbleTextContext.Provider value={PLAIN_TEXT}><View style={[bubble, { width: frame.width }]}>{children}</View></BubbleTextContext.Provider> });
 		});
 	}, []);
 	const reply = useCallback(() => {

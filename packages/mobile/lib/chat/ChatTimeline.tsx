@@ -56,7 +56,7 @@ import { type Join, type Joins, joinsBetween, joinsWithin } from "./bubbleRuns";
 import { NewMessagesLine } from "./NewMessagesLine";
 import { firstNewReplyId, type ReadingVisit } from "./newMessages";
 import { ReplyBubble, ReplyBubbles } from "./ReplyBubbles";
-import { accountFailure, fromSlackLabel, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, slackSentIn, startedWorkerOf } from "./orchestratorChat";
+import { accountFailure, fromSlackLabel, isBareOrchestratorTurn, orchestratorEraMarker, orchestratorEraSeams, orchestratorEras, orchestratorMessageOf, orchestratorMessageText, orchestratorV2Items, orchestratorWorkingWords, saidInOrchestratorChat, slackSentIn, startedWorkerOf } from "./orchestratorChat";
 import { StartedWorkers } from "./StartedWorkers";
 import { SettledQuestion } from "./SettledQuestion";
 import { RenderFrame } from "./RenderFrame";
@@ -1696,7 +1696,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 		const roomStyle = roomStyleFor(true);
 		const last = items[items.length - 1];
 		const told = bubbles && !joinBelow ? orchestratorMessageOf(last) : undefined;
-		return <View style={roomStyle}>{renderRows(items)}{told ? <BubbleActions at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
+		return <View style={roomStyle}>{renderRows(items)}{told ? <BubbleActions text={orchestratorMessageText(told)} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn, group.replyStart);
 	if (bubbles) {
@@ -2038,12 +2038,15 @@ function TurnAgainRow({ turnId }: { turnId: string }) {
 	return useTurnAgain(turnId) ? <View style={styles.turnActions}><TurnAgainButton turnId={turnId} /></View> : null;
 }
 
-/** The same row in an orchestrator's chat, where a press and hold on the bubble copies it. */
-function BubbleActions({ turnId, at }: { turnId?: string; at: string }) {
+/** The same row in an orchestrator's chat, where a press and hold on the bubble copies it. Without its face, `text` is drawn plain and has no such menu. */
+function BubbleActions({ turnId, text, at }: { turnId?: string; text?: string; at: string }) {
 	const styles = useThemedStyles(makeStyles);
+	const { face } = useOrchestratorChat();
+	const copyText = face ? undefined : text;
 	const time = formatReplyTime(at);
 	return (
-		<View style={[styles.turnActions, styles.bubbleActions]}>
+		<View style={[styles.turnActions, !copyText && styles.bubbleActions]}>
+			{copyText ? <CopyResponseButton text={copyText} /> : null}
 			{turnId ? <TurnAgainButton turnId={turnId} /> : null}
 			{time ? <Text style={styles.turnTime} maxFontSizeMultiplier={fontScaleCap.chrome} accessibilityLabel={`Written ${time}`}>{time}</Text> : null}
 		</View>
