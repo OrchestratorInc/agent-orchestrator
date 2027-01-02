@@ -31,17 +31,23 @@ export function CloudHarnessContent({ focusAgentId, search, onDetailChange }: { 
 	const { t } = useTranslation();
 	const { org } = useCloudOrg();
 	const connections = useProviderConnections();
+	const { baseUrl, userId } = useCloudCp();
+	const identity = JSON.stringify([baseUrl, userId, org?.id]);
+	const [pendingIdentity, setPendingIdentity] = useState<string | null>(null);
 	if (!org?.id) return <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.cloudAgents.signIn")}</p>;
-	if (connections.error) return <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p>;
-	if (connections.isPending) return null;
+	const error = connections.error ? <p className="px-3 py-6 text-sm text-error" role="alert">{String(connections.error)}</p> : null;
+	// Provider reset temporarily removes the result. Keep the initiating form
+	// mounted through confirmation without retaining another user's rows.
+	if (!connections.data && pendingIdentity !== identity) return error;
 	return <>
-		{/* Mounted once connections are known, so the layout measures its width on mount. */}
-		<CloudHarnessPages connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
+		{error}
+		<CloudHarnessPages key={identity} onPendingChange={(pending) => setPendingIdentity(pending ? identity : null)} connections={connections.data} focusAgentId={focusAgentId} onDetailChange={onDetailChange} orgId={org.id} search={search} />
 		{hasSavedGitHubToken(connections.data) ? <div className="mt-3 shrink-0 border-t border-border px-3 pt-3"><SavedGitHubTokenRow /></div> : null}
 	</>;
 }
 
-function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, search }: {
+function CloudHarnessPages({ connections, focusAgentId, onDetailChange, onPendingChange, orgId, search }: {
+	onPendingChange: (pending: boolean) => void;
 	connections: CloudCpProviderConnection[] | undefined;
 	focusAgentId?: string;
 	onDetailChange?: (open: boolean) => void;
@@ -135,13 +141,16 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 		</HarnessDetailGroup> : null}
 		{/* With accounts the list logs in: it opens on adding one while there is none. */}
 		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst withdrawn={withdrawn(agentId)} endpoint={takesEndpoint(agentId)}
-			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />
+			onLoginPendingChange={(pending) => {
+				onPendingChange(pending);
+				setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current);
+			}} />
 			: unresolved(agentId) ? <UnresolvedLogin connected={selectedConnected} failed={offeringFailed} />
 			: withdrawn(agentId) ? <WithdrawnLogin key={agentId} agentId={agentId} connected={selectedConnected} />
 			// As on the local Account card, the login takes the status row's place while it is open.
 			: <HarnessDetailGroup title={t("settings.harness.account")}>
 				{loginAgent === agentId ? null : takesEndpoint(agentId) ? <CloudEndpointSavedRow agentId={agentId} orgId={orgId} disabled={false} onEdit={() => { setEditEndpoint(true); setLoginAgent(agentId); }} /> : null}
-				{loginAgent === agentId ? <CloudHarnessLoginPanel key={agentId} agent={agentId} endpoint={takesEndpoint(agentId) ? { initiallyOpen: editEndpoint } : undefined} onClose={() => { setEditEndpoint(false); setLoginAgent(null); }} /> : <HarnessDetailRow
+				{loginAgent === agentId ? <CloudHarnessLoginPanel key={agentId} agent={agentId} onPendingChange={onPendingChange} endpoint={takesEndpoint(agentId) ? { initiallyOpen: editEndpoint } : undefined} onClose={() => { setEditEndpoint(false); setLoginAgent(null); }} /> : <HarnessDetailRow
 					label={selectedConnected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.loggedIn")}</span>
 						: selectedOnEndpoint ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.cloudEndpointReady")}</span>
 						: t("settings.harness.cloudNotConnected")}

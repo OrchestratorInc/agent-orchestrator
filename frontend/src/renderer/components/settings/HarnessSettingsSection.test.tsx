@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../../lib/api-client";
@@ -7,7 +7,8 @@ import { aoBridge } from "../../lib/bridge";
 import { connectHost, disconnectHost } from "../../lib/host-clients";
 import { isAgentLoginPending, resetAgentLoginLifecycle } from "../../lib/agent-login-lifecycle";
 import { appI18n } from "../../i18n";
-import { agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } from "../../hooks/useAgentReadinessQuery";
+import { cacheAgentReadiness, agentReadinessQueryKey, useAgentReadinessQuery, type AgentReadiness } from "../../hooks/useAgentReadinessQuery";
+import { agentAccountsQueryKey, agentAccountsQueryKeyFor, useAgentAccountActions } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
 import { agentReadiness } from "../../test/agent-readiness-fixtures";
 import { useUiStore } from "../../stores/ui-store";
@@ -31,7 +32,8 @@ vi.mock("../../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => ({ org: cloudMocks.org, isLoading: false, error: null, ready: cloudMocks.org !== undefined }),
 }));
 
-vi.mock("../../hooks/useProviderConnections", () => ({
+vi.mock("../../hooks/useProviderConnections", async (importOriginal) => ({
+	...await importOriginal<typeof import("../../hooks/useProviderConnections")>(),
 	useProviderConnections: () => ({ data: cloudMocks.connections, isSuccess: true }),
 }));
 
@@ -279,22 +281,32 @@ describe("HarnessSettingsSection", () => {
 		expect(await within(page).findByText("Login status unavailable")).toBeInTheDocument();
 	});
 
-	it("opens login inside the Account tab without a modal or terminal", async () => {
+	it.each([false, true])("opens login inside the Account tab without a modal or terminal (shortcut: %s)", async (shortcut) => {
 		const readiness = readyCatalog();
 		readiness.agents.find((agent) => agent.id === "codex")!.authentication.state = "unauthorized";
 		mockInstalledOperations("npm", readiness);
 		const get = vi.mocked(apiClient.GET).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
-		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => path === "/api/v1/agents/auth-plans"
-			? { data: { plans: [{ agentId: "codex", action: "login", available: true, launchMode: "terminal", methods: [{ id: "browser", label: "ChatGPT in browser", secret: false }, { id: "api_key", label: "OpenAI API key", secret: true }] }] } } as never
-			: get(path, options));
-		renderSection();
-		await userEvent.click(await findListRow("codex"));
+		const jobs = Promise.withResolvers<void>();
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/install-jobs" && shortcut) await jobs.promise;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "codex", action: "login", available: true, launchMode: "terminal", methods: [{ id: "browser", label: "ChatGPT in browser", secret: false }, { id: "api_key", label: "OpenAI API key", secret: true }] }] } } as never;
+			return get(path, options);
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection focusAgentId={shortcut ? "codex" : undefined} startLogin={shortcut} />
+		</TooltipProvider></QueryClientProvider>);
+		if (!shortcut) await userEvent.click(await findListRow("codex"));
+		if (shortcut) {
+			await findListRow("codex");
+			await act(async () => jobs.resolve());
+		}
 		const page = await findAgentRow("codex");
-		await userEvent.click(within(page).getByRole("button", { name: "Login" }));
+		if (!shortcut) await userEvent.click(within(page).getByRole("button", { name: "Login" }));
 		expect(await within(page).findByRole("region", { name: "Sign in to Codex" })).toBeVisible();
 		expect(screen.getByRole("tabpanel", { name: "Account" })).toContainElement(screen.getByRole("region", { name: "Sign in to Codex" }));
 		expect(screen.queryByRole("dialog")).toBeNull();
-		expect(screen.getByRole("button", { name: "ChatGPT in browser" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "ChatGPT in browser" })).toHaveFocus();
 		expect(screen.queryByTestId("inline-terminal-body")).toBeNull();
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", expect.anything());
 		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -598,6 +610,7 @@ describe("HarnessSettingsSection", () => {
 
 	it.each([
 		["memory", "success"], ["memory", "failure"], ["database", "success"], ["database", "failure"],
+		["memory", "cancelled"], ["memory", "superseded"],
 	])("renders %s cached models before background refresh completes (%s)", async (source, outcome) => {
 		mockInstalledOperations("npm");
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -625,10 +638,16 @@ describe("HarnessSettingsSection", () => {
 		});
 		expect(within(page).queryByText("Loading models…")).toBeNull();
 		await act(async () => {
-			if (outcome === "success") resolveRefresh({ data: { agentId: "codex", models: [{ id: "fresh", label: "Fresh model" }] } });
+			if (outcome === "cancelled") await queryClient.cancelQueries({ queryKey: ["agent-model-revalidation"] });
+			if (outcome === "superseded") queryClient.setQueryData(key, { agentId: "codex", models: [{ id: "new", label: "New login model" }] });
+			if (outcome === "success" || outcome === "cancelled") resolveRefresh({ data: { agentId: "codex", models: [{ id: "fresh", label: "Fresh model" }] } });
 			else rejectRefresh(new Error("Refresh unavailable"));
 		});
-		expect(await within(page).findByText(outcome === "success" ? "Fresh model" : "Cached model")).toBeInTheDocument();
+		if (outcome === "failure") expect(await within(page).findByRole("alert")).toHaveTextContent("Refresh unavailable");
+		else expect(within(page).queryByRole("alert")).toBeNull();
+		const expected = outcome === "success" ? "Fresh model" : outcome === "superseded" ? "New login model" : "Cached model";
+		expect(await within(page).findByText(expected)).toBeInTheDocument();
+		if (outcome === "cancelled" || outcome === "superseded") expect(queryClient.getQueryData(key)).not.toHaveProperty("refreshError");
 		backToList();
 		await findAgentRow("codex");
 		await waitFor(() => expect(refreshCalls()).toHaveLength(2));
@@ -648,10 +667,12 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const page = await findAgentRow("codex");
 		await userEvent.click(within(page).getByRole("tab", { name: "Models" }));
-		expect((await within(page).findAllByText("GPT Cached")).length).toBeGreaterThan(0);
+		const list = await within(page).findByRole("list", { name: "Available models" });
+		expect(within(list).getByText("GPT Cached")).toBeInTheDocument();
 		refreshed = true;
 		expect(within(page).queryByText("Loading models…")).toBeNull();
-		expect(await within(page).findByText("GPT Fresh", undefined, { timeout: 6_000 })).toBeInTheDocument();
+		expect(await within(list).findByText("GPT Fresh", undefined, { timeout: 6_000 })).toBeInTheDocument();
+		expect(within(list).queryByText("GPT Cached")).toBeNull();
 	}, 15_000);
 
 	it("pages Claude models in New Task order without folding", async () => {
@@ -1295,6 +1316,223 @@ describe("HarnessSettingsSection", () => {
 		await userEvent.click(within(row).getByRole("button", { name: "Sign in again" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/auth", { params: { path: { agent: "codex" } } });
 		expect(await screen.findByRole("button", { name: "Complete login terminal" })).toBeInTheDocument();
+	});
+
+	it("refreshes Grok limits without delaying verified browser sign-in", async () => {
+		const initial = { agents: [agentReadiness("grok", "Grok", { authentication: "unauthorized" })] };
+		const method = { id: "browser", label: "Grok account in browser", secret: false };
+		const limits = Promise.withResolvers<void>();
+		const device = { provider: "grok", device: true, loggedIn: true, signedIn: true };
+		vi.mocked(apiClient.GET).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/readiness") return { data: initial } as never;
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "grok", action: "login", available: true, launchMode: "terminal", methods: [method] }] } } as never;
+			if (path === "/api/v1/agents/accounts") {
+				await limits.promise;
+				return { data: { accounts: [device] } } as never;
+			}
+			return { data: undefined } as never;
+		});
+		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
+			if (path === "/api/v1/agents/{agent}/auth/operations") return { data: { id: "", method: method.id, status: "succeeded" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") return { data: { agent: { id: "grok", authStatus: "authorized" } } } as never;
+			if (path === "/api/v1/agents/readiness/ensure") return { data: { agents: [agentReadiness("grok", "Grok")] } } as never;
+			return { data: undefined } as never;
+		});
+		const { client } = renderSection("grok");
+		await userEvent.click(await screen.findByRole("button", { name: "Login" }));
+		const panel = await screen.findByRole("region", { name: "Sign in to Grok" });
+		await userEvent.click(within(panel).getByRole("button", { name: method.label }));
+		await waitFor(() => expect(panel).not.toBeInTheDocument());
+		expect(apiClient.GET).toHaveBeenCalledWith("/api/v1/agents/accounts", expect.objectContaining({ params: { query: { refresh: true } } }));
+		await act(async () => limits.resolve());
+		expect(client.getQueryData(agentAccountsQueryKey)).toEqual([device]);
+	});
+
+	async function beginCliLogin(savedDefault = false, missingDevice = false, hostId?: string) {
+		accountMocks.enabled = true;
+		const initial = catalogWithInstalled("codex");
+		const agent = initial.agents.find((item) => item.id === "codex")!;
+		agent.authentication.state = savedDefault ? "authorized" : "unauthorized";
+		agent.effectiveReadiness = savedDefault ? "ready" : "not_ready";
+		if (savedDefault) Object.assign(agent.authentication, { diagnostics: [{ code: "saved_default_account", method: "provider_validation" }] });
+		const display = Promise.withResolvers<void>();
+		const probe = Promise.withResolvers<void>();
+		const accounts = Promise.withResolvers<void>();
+		const reads: string[] = [];
+		const method = hostId ? { id: "device_code", label: "Device code" } : { id: "browser", label: "ChatGPT in browser" };
+		const device = { id: "device", provider: "codex", device: true, signedIn: false, loggedIn: false, default: !savedDefault };
+		const fresh = { ...device, loggedIn: true, signedIn: true };
+		const manual = { ...device };
+		mockInstalledOperations("npm", initial);
+		const get = vi.mocked(apiClient.GET).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [{ agentId: "codex", action: "login", available: true, launchMode: "terminal", methods: [{ ...method, secret: false }] }] } } as never;
+			if (path === "/api/v1/agents/accounts") {
+				const refresh = Boolean((options as { params: { query: { refresh?: boolean } } }).params.query.refresh);
+				if (refresh) {
+					reads.push("accounts");
+					await accounts.promise;
+				}
+				return { data: { accounts: refresh && missingDevice ? [] : [{ ...(refresh ? fresh : device) }] } } as never;
+			}
+			return get(path, options);
+		});
+		const post = vi.mocked(apiClient.POST).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
+		vi.mocked(apiClient.POST).mockImplementation(async (path, options) => {
+			if (path === "/api/v1/agents/{agent}/auth/operations") return { data: { id: "", method: method.id, status: "succeeded" } } as never;
+			if (path === "/api/v1/agents/{agent}/probe") {
+				reads.push("probe");
+				await probe.promise;
+				return { data: { agent: { id: "codex", authStatus: savedDefault ? "unauthorized" : "authorized" }, installed: true, supported: true } } as never;
+			}
+			if (path === "/api/v1/agents/readiness/ensure" && reads.length) {
+				reads.push("display");
+				await display.promise;
+				return { data: { agents: [agentReadiness("codex", "Codex")] } } as never;
+			}
+			return post(path, options);
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryDefaults(agentAccountsQueryKeyFor(hostId), { staleTime: 10_000 });
+		if (hostId) {
+			hostMocks.connected = [hostId];
+			hostMocks.remoteGET.mockImplementation((path: never, options: never) => apiClient.GET(path, options));
+			hostMocks.remotePOST.mockImplementation((path: never, options: never) => apiClient.POST(path, options));
+		}
+		const { unmount } = render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection hostId={hostId} focusAgentId="codex" />
+		</TooltipProvider></QueryClientProvider>);
+		await userEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+		await userEvent.click(await screen.findByRole("button", { name: method.label }));
+		await waitFor(() => expect([...reads].sort()).toEqual(["accounts", "probe"]));
+		const panel = () => screen.queryByRole("region", { name: "Sign in to Codex" });
+		return { client, panel, display, probe, accounts, fresh, manual, device, unmount };
+	}
+
+	it.each([
+		{ first: "accounts", savedDefault: false },
+		{ first: "probe", savedDefault: false },
+		{ first: "probe", savedDefault: true },
+	])("checks the CLI row and probe concurrently ($first first, saved default $savedDefault)", async ({ first, savedDefault }) => {
+		const { client, panel, display, probe, accounts } = await beginCliLogin(savedDefault);
+		await act(async () => (first === "probe" ? probe : accounts).resolve());
+		expect(panel()).toBeVisible();
+		expect(screen.getByText("Signed out")).toBeVisible();
+		expect(screen.queryByText("Connected")).toBeNull();
+		await act(async () => (first === "probe" ? accounts : probe).resolve());
+		await waitFor(() => expect(panel()).toBeNull());
+		expect(screen.queryByText("Signed out")).toBeNull();
+		await act(async () => display.resolve());
+		await waitFor(() => expect(client.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.find((item) => item.id === "codex")?.authentication.state).toBe("authorized"));
+	});
+
+	it.each(["none", "same agent", "another agent"])("updates a waiting selector after Settings closes with a concurrent write to %s", async (write) => {
+		const superseded = write === "same agent";
+		const { client, panel, display, probe, accounts, unmount } = await beginCliLogin();
+		render(<QueryClientProvider client={client}><ReadinessSelector agentId="codex" /></QueryClientProvider>);
+		await act(async () => { probe.resolve(); accounts.resolve(); });
+		await waitFor(() => expect(panel()).toBeNull());
+		unmount();
+		if (superseded) {
+			cacheAgentReadiness(client, { agents: [agentReadiness("codex", "Codex", { authentication: "unauthorized" })] });
+		} else if (write === "another agent") {
+			cacheAgentReadiness(client, { agents: [agentReadiness("gemini", "Gemini")] });
+		}
+		await act(async () => display.resolve());
+		await waitFor(() => expect(screen.getByTestId("originating-selector")).toHaveTextContent(superseded ? "not_ready" : /^ready$/));
+		const row = client.getQueryData<AgentReadiness>(agentReadinessQueryKey)?.agents.find((item) => item.id === "codex");
+		expect(row?.authentication.state).toBe(superseded ? "unauthorized" : "authorized");
+	});
+
+	it.each([undefined, "remote-1"])("confirms the device row while the saved default's probe is delayed on %s", async (hostId) => {
+		try {
+			const { client, panel, display, probe, accounts, fresh } = await beginCliLogin(true, false, hostId);
+			await act(async () => accounts.resolve());
+			await waitFor(() => expect(panel()).toBeNull());
+			expect(screen.queryByText("Signed out")).toBeNull();
+			expect(client.getQueryData(agentAccountsQueryKeyFor(hostId))).toEqual([fresh]);
+			if (hostId) expect(client.getQueryData(agentAccountsQueryKey)).toBeUndefined();
+			await act(async () => { probe.resolve(); display.resolve(); });
+		} finally {
+			hostMocks.connected = [];
+			hostMocks.remoteGET.mockReset();
+			hostMocks.remotePOST.mockReset();
+		}
+	});
+
+	it("does not confirm a missing device from the probe alone on a later retry", async () => {
+		const { panel, display, probe, accounts } = await beginCliLogin(false, true);
+		vi.useFakeTimers();
+		try {
+			await act(async () => { accounts.resolve(); probe.resolve(); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(4500); });
+			expect(panel()).toBeVisible();
+			expect(screen.queryByText("Connected")).toBeNull();
+		} finally {
+			vi.useRealTimers();
+			await act(async () => display.resolve());
+		}
+	});
+
+	it("accepts matching device evidence without overwriting newer manual limits", async () => {
+		const { client, panel, display, probe, accounts, fresh } = await beginCliLogin();
+		const refreshed = { ...fresh, limits: { fetchedAt: "2026-10-10T00:00:00Z", windows: [] } };
+		vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: { accounts: [refreshed] } } as never);
+		const actions = renderHook(() => useAgentAccountActions(), {
+			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+		});
+		await act(async () => { await actions.result.current.refresh(); });
+		await act(async () => { accounts.resolve(); probe.resolve(); display.resolve(); });
+		expect(panel()).toBeNull();
+		expect(client.getQueryData(agentAccountsQueryKey)).toEqual([refreshed]);
+	});
+
+	it.each(["signed out", "manual refresh", "account change"])("rechecks CLI sign-in after a conflicting %s", async (reason) => {
+		const { client, panel, display, probe, accounts, fresh, manual } = await beginCliLogin();
+		if (reason === "signed out") Object.assign(fresh, manual);
+		else {
+			if (reason === "account change") Object.assign(manual, { name: "Updated" });
+			vi.mocked(apiClient.GET).mockResolvedValueOnce({ data: { accounts: [manual] } } as never);
+			const actions = renderHook(() => useAgentAccountActions(), {
+				wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+			});
+			await act(async () => { await actions.result.current.refresh(); });
+			expect(client.getQueryData(agentAccountsQueryKey)).toEqual([manual]);
+		}
+		vi.useFakeTimers();
+		try {
+			await act(async () => { accounts.resolve(); probe.resolve(); });
+			expect(client.getQueryData(agentAccountsQueryKey)).toEqual([manual]);
+			expect(panel()).toBeVisible();
+			expect(screen.queryByText("Connected")).toBeNull();
+			Object.assign(fresh, manual, { signedIn: true, loggedIn: true });
+			await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+		} finally {
+			vi.useRealTimers();
+		}
+		await waitFor(() => expect(panel()).toBeNull());
+		expect(client.getQueryData(agentAccountsQueryKey)).toEqual([fresh]);
+		await act(async () => display.resolve());
+	});
+
+	it.each(["accounts", "probe"])("discards late %s in Cloud and reads the device again on return", async (late) => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.org = { id: "org-1" };
+		const { client, display, probe, accounts, device } = await beginCliLogin();
+		await act(async () => (late === "accounts" ? probe : accounts).resolve());
+		backToList();
+		await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Cloud" }));
+		await act(async () => { accounts.resolve(); probe.resolve(); display.resolve(); });
+		expect(client.getQueryData(agentAccountsQueryKey)).toMatchObject([{ id: "device", loggedIn: false }]);
+		expect(screen.queryByText("Connected")).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+		Object.assign(device, { loggedIn: true, signedIn: true, name: "Current device" });
+		backToList();
+		await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "This computer" }));
+		expect(await screen.findByText("Current device")).toBeVisible();
+		expect(screen.queryByText("Signed out")).toBeNull();
 	});
 
 	// The CLI login does not depend on the accounts list: when it fails, the
@@ -2384,7 +2622,7 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(within(row).queryByTestId("inline-terminal-body")).not.toBeInTheDocument());
 	});
 
-	function mockClaudeLogin({ probeStatus = "authorized" }: { probeStatus?: string } = {}) {
+	function mockClaudeLogin({ probeStatus = "authorized", beforePlans }: { probeStatus?: string; beforePlans?: () => Promise<void> } = {}) {
 		const authorized = catalogWithInstalled("claude-code");
 		authorized.agents[0].authentication.state = "authorized";
 		const calls = { auth: 0, probe: 0 };
@@ -2392,9 +2630,12 @@ describe("HarnessSettingsSection", () => {
 			if (path === "/api/v1/agents/readiness") return { data: catalog } as never;
 			if (path === "/api/v1/agents/installers") return { data: plans } as never;
 			if (path === "/api/v1/agents/install-jobs") return { data: { jobs: [] } } as never;
-			if (path === "/api/v1/agents/auth-plans") return { data: { plans: [
-				{ agentId: "claude-code", action: "login", launchMode: "terminal", available: true },
-			] } } as never;
+			if (path === "/api/v1/agents/auth-plans") {
+				await beforePlans?.();
+				return { data: { plans: [
+					{ agentId: "claude-code", action: "login", launchMode: "terminal", available: true },
+				] } } as never;
+			}
 			return { data: undefined } as never;
 		});
 		vi.mocked(apiClient.POST).mockImplementation(async (path) => {
@@ -2417,22 +2658,123 @@ describe("HarnessSettingsSection", () => {
 		return calls;
 	}
 
-	// The task composer's "Log in" shortcut opens this page asking it to start
-	// the login, so the user lands in the same flow the row's button runs.
-	it("starts the focused harness login once when opened from a login shortcut", async () => {
-		const calls = mockClaudeLogin();
-		Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(
-			<QueryClientProvider client={client}>
-				<TooltipProvider>
-					<HarnessSettingsSection focusAgentId="claude-code" startLogin />
-				</TooltipProvider>
-			</QueryClientProvider>,
-		);
-		const row = await findAgentRow("claude-code");
-		await within(row).findByTestId("inline-terminal-body");
+	it.each(["configured", "conflict", "recovery"])("keeps the terminal result consistent with the fresh CLI row (%s)", async (outcome) => {
+		accountMocks.enabled = true;
+		const calls = mockClaudeLogin({ probeStatus: outcome === "configured" ? "configured" : "authorized" });
+		const device = { provider: "claude", id: "device", default: true, device: true, loggedIn: false, signedIn: false };
+		const get = vi.mocked(apiClient.GET).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
+		vi.mocked(apiClient.GET).mockImplementation(async (path, params) => {
+			if (path !== "/api/v1/agents/accounts") return get(path, params);
+			if (calls.probe && outcome === "recovery" && !device.loggedIn) throw new Error("Offline");
+			return { data: { accounts: [{ ...device }] } } as never;
+		});
+		const post = vi.mocked(apiClient.POST).getMockImplementation()! as (path: string, options: unknown) => Promise<never>;
+		vi.mocked(apiClient.POST).mockImplementation(async (path, params) => {
+			if (path === "/api/v1/agents/readiness/ensure" && outcome === "recovery" && !device.loggedIn) return { data: catalog } as never;
+			return post(path, params);
+		});
+		const { client } = renderSection("claude-code");
+		await userEvent.click(await screen.findByRole("button", { name: "Sign in again" }));
+		await screen.findByTestId("inline-terminal-body");
+		const signedIn = () => Object.assign(device, { loggedIn: true, signedIn: true });
+		if (outcome === "configured") signedIn();
+		vi.useFakeTimers();
+		try {
+			await act(async () => { terminalStateCallback.value?.("exited"); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+		} finally {
+			vi.useRealTimers();
+		}
+		if (outcome !== "configured") {
+			expect(calls.probe).toBe(4);
+			expect(screen.getByRole("button", { name: "Login" })).toBeVisible();
+			expect(apiClient.DELETE).not.toHaveBeenCalled();
+			if (outcome === "conflict") return;
+			signedIn();
+			act(() => cacheAgentReadiness(client, { agents: [agentReadiness("claude-code", "Claude Code")] }));
+		}
+		await waitFor(() => expect(client.getQueryData(agentAccountsQueryKey)).toEqual([device]));
+		await waitFor(() => expect(apiClient.DELETE).toHaveBeenCalledTimes(1));
 		expect(calls.auth).toBe(1);
+	});
+
+	it("does not start local login while Cloud is unavailable to a cloud shortcut", async () => {
+		const calls = mockClaudeLogin();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection focusAgentId="claude-code" startLogin initialView="cloud" />
+		</TooltipProvider></QueryClientProvider>);
+		expect(await screen.findByRole("button", { name: "Login" })).toBeEnabled();
+		expect(calls.auth).toBe(0);
+	});
+
+	it.each([true, false])("retries failed sign-in discovery in place (shortcut %s)", async (startLogin) => {
+		const calls = mockClaudeLogin({ beforePlans: vi.fn().mockRejectedValueOnce(new Error("Offline")) });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection focusAgentId="claude-code" startLogin={startLogin} />
+		</TooltipProvider></QueryClientProvider>);
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("Login status unavailable");
+		await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+		if (startLogin) expect(await screen.findByTestId("inline-terminal-body")).toBeVisible();
+		else expect(await screen.findByRole("button", { name: "Login" })).toBeEnabled();
+		expect(calls.auth).toBe(startLogin ? 1 : 0);
+	});
+
+	it("drops a pending shortcut when discovery is retried from another harness", async () => {
+		const calls = mockClaudeLogin({ beforePlans: vi.fn().mockRejectedValueOnce(new Error("Offline")) });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection focusAgentId="claude-code" startLogin />
+		</TooltipProvider></QueryClientProvider>);
+		await screen.findByRole("alert");
+		await screen.findByRole("button", { name: "All harnesses" });
+		await findAgentRow("codex");
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+		expect(calls.auth).toBe(0);
+	});
+
+	it.each([
+		{ initialView: "cloud", ready: false, starts: 0 },
+		{ initialView: "local", ready: false, starts: 0 },
+		{ initialView: "local", ready: true, starts: 1 },
+	] as const)("consumes a $initialView login shortcut once in its original view (plans ready: $ready)", async ({ initialView, ready, starts }) => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.org = { id: "org-1" };
+		const plans = Promise.withResolvers<void>();
+		const calls = mockClaudeLogin({ beforePlans: () => plans.promise });
+		if (ready) plans.resolve();
+		const user = userEvent.setup();
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><TooltipProvider>
+			<HarnessSettingsSection focusAgentId="claude-code" startLogin initialView={initialView} />
+		</TooltipProvider></QueryClientProvider>);
+		const switchTo = async (label: string) => {
+			await user.click(await screen.findByRole("button", { name: "Runs on" }));
+			await user.click(screen.getByRole("menuitem", { name: label }));
+		};
+		if (initialView === "local") {
+			if (ready) {
+				await screen.findByTestId("inline-terminal-body");
+				expect(calls.auth).toBe(1);
+				backToList();
+			} else {
+				await screen.findByText("Goose");
+			}
+			await switchTo("Cloud");
+		}
+		await screen.findByRole("button", { name: "All harnesses" });
+		expect(screen.queryByTestId("inline-terminal-body")).toBeNull();
+		backToList();
+		await switchTo("This computer");
+		if (!ready) {
+			await screen.findByText("Goose");
+			await act(async () => plans.resolve());
+		}
+		expect(await screen.findByRole("button", { name: "Login" })).toBeEnabled();
+		expect(calls.auth).toBe(starts);
 	});
 
 	// A login fixed here must clear a stale model-discovery error in an open
@@ -2734,10 +3076,12 @@ describe("HarnessSettingsSection", () => {
 	const mockCommandCodeOverride = ({
 		agents,
 		withdrawFailed = false,
+		readinessFailed = false,
 		account = { sourceKind: "environment", source: "COMMAND_CODE_API_KEY", method: "api_key" },
 	}: {
 		agents: string[];
 		withdrawFailed?: boolean;
+		readinessFailed?: boolean;
 		account?: AgentReadiness["agents"][number]["authentication"]["account"];
 	}) => {
 		const initial = { agents: [agentReadiness("command-code", "Command Code", { authentication: "configured" })] };
@@ -2769,7 +3113,10 @@ describe("HarnessSettingsSection", () => {
 			if (path === "/api/v1/agents/{agent}/probe") {
 				return { data: { agent: { id: "command-code", authStatus: keyCleared ? "authorized" : "configured" }, installed: true } } as never;
 			}
-			if (path === "/api/v1/agents/readiness/ensure") return { data: keyCleared ? authorized : initial } as never;
+			if (path === "/api/v1/agents/readiness/ensure") {
+				if (readinessFailed) throw new Error("Readiness unavailable");
+				return { data: keyCleared ? authorized : initial } as never;
+			}
 			return { data: undefined } as never;
 		});
 		return vi.spyOn(apiClient, "DELETE").mockImplementation(async (path) => {
@@ -2797,6 +3144,15 @@ describe("HarnessSettingsSection", () => {
 		await waitFor(() => expect(within(within(row).getByTestId("harness-auth-terminal")).getByText("Login status unavailable")).toBeInTheDocument(), { timeout: 8_000 });
 		expect(within(row).queryByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" })).not.toBeInTheDocument();
 		expect(del).not.toHaveBeenCalledWith("/api/v1/agents/provider-keys/{name}", expect.anything());
+	}, 15_000);
+
+	it("does not offer to clear a cached override when terminal readiness fails", async () => {
+		mockCommandCodeOverride({ agents: ["command-code"], readinessFailed: true });
+		const row = await completeCommandCodeTerminalLogin();
+
+		const terminal = within(row).getByTestId("harness-auth-terminal");
+		expect(await within(terminal).findByText("Login status unavailable", {}, { timeout: 8_000 })).toBeInTheDocument();
+		expect(within(row).queryByRole("button", { name: "Clear COMMAND_CODE_API_KEY and recheck" })).not.toBeInTheDocument();
 	}, 15_000);
 
 	it("does not offer to clear an exclusive saved key when the probe lacks environment evidence", async () => {

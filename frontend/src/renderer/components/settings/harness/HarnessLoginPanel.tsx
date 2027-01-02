@@ -82,7 +82,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const panelRef = useRef<HTMLElement>(null);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
 	const availableMethods = remote && agentId === "codex" ? methods.filter((item) => item.id !== "browser") : methods;
-	const [methodId, setMethodId] = useState(endpoint?.initiallyOpen ? "" : availableMethods[0]?.id ?? "browser");
+	const [selectedMethodId, setMethodId] = useState(endpoint?.initiallyOpen ? "" : availableMethods[0]?.id ?? "browser");
 	// The base URL row is not one of the harness's methods, so it opens on its
 	// own; opening it or a method closes the other.
 	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
@@ -104,14 +104,19 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// The harness's own provider catalog, for its provider_key method.
 	const [catalog, setCatalog] = useState<CatalogProvider[]>();
 	const [catalogError, setCatalogError] = useState("");
+	const [catalogAttempt, setCatalogAttempt] = useState(0);
 	const [catalogProvider, setCatalogProvider] = useState("");
 	const [loginCode, setLoginCode] = useState("");
 	const [operation, setOperation] = useState<AgentLoginSnapshot>();
-	const [busy, setBusy] = useState(false);
+	const [task, setTask] = useState<"starting" | "responding" | "closing" | "removing">();
+	const busy = task !== undefined;
+	const starting = task === "starting";
 	const [verifying, setVerifying] = useState(false);
 	const [connected, setConnected] = useState(false);
 	const [configured, setConfigured] = useState(false);
-	const [error, setError] = useState("");
+	const [actionError, setError] = useState("");
+	const [pollError, setPollError] = useState("");
+	const error = actionError || pollError;
 	const [copied, setCopied] = useState(false);
 	// Removing a saved key takes a second click, which disarms itself after
 	// a few seconds; removed says how it went once the key is gone.
@@ -120,6 +125,10 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const operationRef = useRef<AgentLoginSnapshot | undefined>(undefined);
 	const mounted = useRef(true);
 	const pending = useRef(false);
+	const setPending = (next?: typeof task) => {
+		pending.current = next !== undefined;
+		if (mounted.current) setTask(next);
+	};
 	const openedOperation = useRef<string | undefined>(undefined);
 	const secretRowRef = useRef<HTMLDivElement>(null);
 	// Set once the user answers a native menu; until then an unrecognized
@@ -128,8 +137,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const [stalled, setStalled] = useState(false);
 	const verifyRef = useRef(onVerify);
 	verifyRef.current = onVerify;
-	const method = availableMethods.find((item) => item.id === methodId) ?? (methodId ? availableMethods[0] : undefined);
-	const selectedMethodId = method?.id ?? methodId;
+	const method = availableMethods.find((item) => item.id === selectedMethodId);
 	const providerKeyFor = (id?: string) => {
 		// An account's key is its own, never one AO saved for the harness.
 		if (account) return undefined;
@@ -153,6 +161,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	const running = operation?.status === "running";
 	const locked = busy || running || verifying;
 	const updateOperation = (next: AgentLoginSnapshot | undefined) => {
+		setPollError("");
+		if (next?.status !== "running" || !next.acceptsCode) setLoginCode("");
 		operationRef.current = next;
 		setOperation(next);
 	};
@@ -170,17 +180,33 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		};
 	}, [agentId, hostId]);
 
+	useEffect(() => {
+		const panel = panelRef.current;
+		if (!panel || busy || verifying || connected || !operation?.status) return;
+		if (document.activeElement !== document.body && !panel.contains(document.activeElement)) return;
+		if (running) {
+			panel.querySelector<HTMLElement>("input, [role=group] button, [data-login-cancel]")?.focus({ preventScroll: true });
+		} else {
+			const choices = Array.from(panel.querySelectorAll<HTMLButtonElement>("[data-login-method]"));
+			(choices.find((button) => button.parentElement?.dataset.methodId === operation?.method) ?? choices[0])?.focus();
+		}
+	}, [operation?.id, operation?.status, operation?.method, running, verifying, connected, busy]);
+
 	const offersCatalog = availableMethods.some((item) => item.id === CATALOG_METHOD);
 	useEffect(() => {
 		if (!offersCatalog) return;
 		let active = true;
+		setCatalog(undefined);
+		setCatalogError("");
 		void fetchCatalogProviders(agentId, hostId).then((providers) => {
-			if (active) setCatalog(providers);
+			if (!active) return;
+			if (providers.length) setCatalog(providers);
+			else setCatalogError(t("settings.harness.loginUi.catalogUnavailable"));
 		}).catch((err) => {
 			if (active) setCatalogError(err instanceof Error ? err.message : t("settings.harness.loginUi.catalogUnavailable"));
 		});
 		return () => { active = false; };
-	}, [agentId, hostId, offersCatalog, t]);
+	}, [agentId, hostId, offersCatalog, catalogAttempt, t]);
 
 	// Bring the inline credential field into view and focus it without the
 	// browser's instant focus jump.
@@ -192,35 +218,40 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		row.scrollIntoView?.({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
 	}, [selectedMethodId, method?.secret]);
 
+	const expireMissingOperation = (err: unknown, current: AgentLoginSnapshot) => {
+		const status = err instanceof Error && "status" in err ? err.status : undefined;
+		const code = apiErrorCode(err) ?? (err instanceof Error ? apiErrorCode(err.cause) : undefined);
+		if (code !== "AGENT_AUTH_OPERATION_NOT_FOUND" && status !== 404 && status !== 410) return false;
+		updateOperation({ ...current, status: "timed_out", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
+		setError("");
+		return true;
+	};
+
 	useEffect(() => {
-		if (!operation || operation.status !== "running" || verifying) return;
+		if (!operation || operation.status !== "running" || verifying || busy) return;
 		let active = true;
 		let timer: ReturnType<typeof setTimeout>;
 		const poll = async () => {
 			try {
 				const next = await getAgentUILogin(agentId, operation.id, hostId);
-				if (!active) return;
-				operationRef.current = next;
-				setOperation(next);
-				setError("");
-				if (next.status !== "running") return;
-			} catch (err) {
-				if (!active) return;
-				if (apiErrorCode(err) === "AGENT_AUTH_OPERATION_NOT_FOUND" || (err instanceof Error && "status" in err && ((err as Error & { status?: number }).status === 404 || (err as Error & { status?: number }).status === 410))) {
-					updateOperation({ ...operation, status: "timed_out", loginUrl: undefined, deviceCode: undefined, acceptsCode: false });
+				if (!active || pending.current) return;
+				updateOperation(next);
+				if (next.status !== "running") {
 					setError("");
 					return;
 				}
-				setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
+			} catch (err) {
+				if (!active || pending.current || expireMissingOperation(err, operation)) return;
+				setPollError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
 			}
 			if (active) timer = setTimeout(poll, 1_000);
 		};
 		timer = setTimeout(poll, 500);
 		return () => { active = false; clearTimeout(timer); };
-	}, [agentId, hostId, operation?.id, operation?.status, t, verifying]);
+	}, [agentId, hostId, operation?.id, operation?.status, t, verifying, busy]);
 
 	useEffect(() => {
-		if (operation?.status !== "succeeded") return;
+		if (starting || operation?.status !== "succeeded") return;
 		let active = true;
 		setVerifying(true);
 		void verifyRef.current(operation.method).then(async (verified) => {
@@ -237,7 +268,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			if (active) setError(t("settings.harness.loginUi.unverified"));
 		}).finally(() => { if (active) setVerifying(false); });
 		return () => { active = false; };
-	}, [operation?.id, operation?.status, t]);
+	}, [operation?.id, operation?.status, starting, t]);
 
 	// The CLI opens the browser itself for local browser logins. Device-code
 	// and remote logins cannot reach this machine's browser, and a login the
@@ -260,10 +291,11 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		const targetKey = providerKeyFor(target?.id);
 		const targetCatalog = target?.id === CATALOG_METHOD;
 		if (pending.current || locked || !target || keyStateUnknown(target.id) || (target.secret && !secret.trim() && !targetKey?.configured) || (targetNeedsModel && !model.trim()) || (targetCatalog && !catalogProvider)) return;
-		pending.current = true;
-		setBusy(true);
+		setPending("starting");
+		updateOperation(undefined);
 		setError("");
 		setCopied(false);
+		nativeAnswered.current = false;
 		const credential = target.secret ? secret.trim() : "";
 		setSecret("");
 		setLoginCode("");
@@ -324,28 +356,29 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
 			}
 		} finally {
-			pending.current = false;
-			if (mounted.current) setBusy(false);
+			setPending();
 		}
 	};
 
-	const submitCode = async () => {
-		const current = operationRef.current;
-		if (pending.current || !current?.acceptsCode || current.status !== "running" || !loginCode.trim()) return;
-		pending.current = true;
-		setBusy(true);
+	const runOperationAction = async (current: AgentLoginSnapshot, action: () => Promise<AgentLoginSnapshot>) => {
+		if (pending.current || verifying || current.status !== "running" || current !== operationRef.current) return;
+		setPending("responding");
 		setError("");
-		const code = loginCode.trim();
 		setLoginCode("");
 		try {
-			const next = await submitAgentUILoginCode(agentId, current.id, code, hostId);
+			const next = await action();
 			if (mounted.current) updateOperation(next);
 		} catch (err) {
-			if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
+			if (mounted.current && !expireMissingOperation(err, current)) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
 		} finally {
-			pending.current = false;
-			if (mounted.current) setBusy(false);
+			setPending();
 		}
+	};
+
+	const submitCode = () => {
+		const code = loginCode.trim();
+		if (!operation?.acceptsCode || !code) return;
+		return runOperationAction(operation, () => submitAgentUILoginCode(agentId, operation.id, code, hostId));
 	};
 
 	// Cancels the operation before closing, so nothing is left for the unmount
@@ -353,8 +386,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// whether the panel closed; a failed cancel keeps it open with the error.
 	const exit = async (terminal = false, signedIn = false) => {
 		if (pending.current) return false;
-		pending.current = true;
-		setBusy(true);
+		setPending("closing");
 		setSecret("");
 		setLoginCode("");
 		try {
@@ -368,8 +400,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
 			return false;
 		} finally {
-			pending.current = false;
-			if (mounted.current) setBusy(false);
+			setPending();
 		}
 	};
 	const leave = async (terminal = false) => {
@@ -390,7 +421,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	useEffect(() => {
 		// Wait until the start that produced this screen has settled; leave()
 		// ignores calls while it is still pending.
-		if (busy || operation?.status !== "running" || operation.nativePrompt !== "terminal_required" || nativeAnswered.current) return;
+		if (busy || operation?.status !== "running" || operation.nativePrompt !== "terminal_required" || nativeAnswered.current || !onTerminal) return;
+		nativeAnswered.current = true;
 		void leave(true);
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [operation?.id, operation?.status, operation?.nativePrompt, busy]);
@@ -445,8 +477,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			setConfirmRemove(true);
 			return;
 		}
-		pending.current = true;
-		setBusy(true);
+		setPending("removing");
 		setError("");
 		try {
 			const result = await removeProviderKey(removableKey.name, hostId);
@@ -460,11 +491,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		} catch (err) {
 			if (mounted.current) setError(err instanceof Error ? err.message : t("settings.apiKeys.removeFailed"));
 		} finally {
-			pending.current = false;
-			if (mounted.current) {
-				setConfirmRemove(false);
-				setBusy(false);
-			}
+			setPending();
+			if (mounted.current) setConfirmRemove(false);
 		}
 	};
 	// A key typed for one catalog provider never goes to another: choosing a
@@ -501,14 +529,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	};
 	// A numbered choice carries the label the user saw, so the daemon can refuse
 	// it when the menu on screen changed between render and click.
-	const menuAction = async (action: MenuAction, option?: string) => {
-		if (!operation || busy || !running) return;
-		nativeAnswered.current = true;
-		setBusy(true);
-		setError("");
-		try { updateOperation(await (option ? actOnAgentUILogin(agentId, operation.id, action, hostId, option) : actOnAgentUILogin(agentId, operation.id, action, hostId))); }
-		catch (err) { setError(err instanceof Error ? err.message : t("settings.harness.authFailed")); }
-		finally { setBusy(false); }
+	const menuAction = (action: MenuAction, option?: string) => {
+		if (!operation) return;
+		return runOperationAction(operation, () => {
+			nativeAnswered.current = true;
+			return option ? actOnAgentUILogin(agentId, operation.id, action, hostId, option) : actOnAgentUILogin(agentId, operation.id, action, hostId);
+		});
 	};
 	const checkNativeSignIn = async () => {
 		if (!operation || !running || operation.method !== "native" || verifying || busy) return;
@@ -588,7 +614,11 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// While a key form is open its errors show inside it, next to the field.
 	const errorInForm = Boolean(method?.secret) && !connected && !running && !verifying;
 
-	return <section ref={panelRef} aria-labelledby={titleId} className="@container min-w-0 space-y-3 px-3 py-3" data-settings-inline-edit="">
+	return <section ref={panelRef} aria-labelledby={titleId} className="@container min-w-0 space-y-3 px-3 py-3" data-settings-inline-edit="" onKeyDown={(event) => {
+		if (event.key !== "Escape" || event.nativeEvent.isComposing || event.repeat || !event.currentTarget.contains(event.target as Node)) return;
+		event.stopPropagation();
+		void leave();
+	}}>
 		{/* While the method list shows, the Account heading and group captions already say what this is. */}
 		<div className={offersMethods && !connected && !running && !verifying && !remote ? "sr-only" : "space-y-1"}>
 			<h4 id={titleId} className="text-sm leading-5 font-medium text-settings-label">{t("settings.harness.loginUi.title", { agent: agentLabel(agentId) })}</h4>
@@ -610,7 +640,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					const selected = selectedMethodId === item.id;
 					const open = item.secret && selected;
 					// Save sits beside the last field: the key, or the model when one follows it.
-					const saveButton = <Button loading={busy && !confirmRemove} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={busy || keyStateUnknown(item.id) || (!secret.trim() && !savedKey) || (needsModel && !model.trim()) || (item.id === CATALOG_METHOD && !catalogProvider)}>
+					const saveButton = <Button loading={starting} loadingLabel={t("settings.agentAccounts.saving")} type="submit" disabled={busy || keyStateUnknown(item.id) || (!secret.trim() && !savedKey) || (needsModel && !model.trim()) || (item.id === CATALOG_METHOD && !catalogProvider)}>
 						{t("settings.harness.loginUi.save")}
 					</Button>;
 					// One line per method. A sign-in's hint only restates its label, so it is
@@ -618,13 +648,16 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					const trailing = item.id === CATALOG_METHOD ? (catalog ? t("settings.harness.loginUi.catalogCount", { total: catalog.length }) : "")
 						: item.id.startsWith("env_") && !account ? savedKeySummary(t, providerKeyFor(item.id)) ?? t("settings.apiKeys.notSet")
 						: "";
-					return <div key={item.id}><LoginMethodRow icon={MethodIcon} label={label} open={item.secret ? selected : undefined} trailing={trailing} hint={methodHint(item, key)} secondary={secondaryMethod(item.id)} busy={busy && selected} endIcon={item.id === "native" ? ChevronRight : undefined} onClick={() => choose(item)} />
-					{open && <div ref={secretRowRef} className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => closeLoginMethodOnEscape(event, () => choose(item))}>
+					return <div key={item.id} data-method-id={item.id}><LoginMethodRow icon={MethodIcon} label={label} open={item.secret ? selected : undefined} trailing={trailing} hint={methodHint(item, key)} secondary={secondaryMethod(item.id)} busy={busy && selected} endIcon={item.id === "native" ? ChevronRight : undefined} onClick={() => choose(item)} />
+					{open && <div ref={secretRowRef} className={LOGIN_METHOD_FORM_CLASS} onKeyDown={(event) => { if (!event.repeat && !event.nativeEvent.isComposing) closeLoginMethodOnEscape(event, () => choose(item)); }}>
 						{item.id === CATALOG_METHOD && <>
 							<span id={titleId + "-provider"} className={fieldLabelClass}>{t("settings.harness.loginUi.catalogProvider")}</span>
 							{catalog
 								? <SettingsOptionMenu aria-label={t("settings.harness.loginUi.catalogProvider")} value={catalogProvider} options={catalog.map((provider) => ({ value: provider.id, label: provider.name }))} onChange={chooseCatalogProvider} placeholder={t("settings.harness.loginUi.catalogChoose")} searchable searchPlaceholder={t("settings.harness.loginUi.catalogSearch")} disabled={locked} triggerClassName={fieldTriggerClass} menuAlign="start" menuClassName="w-(--radix-dropdown-menu-trigger-width) max-h-72" />
-								: catalogError ? <p role="alert" className="text-xs leading-4 text-error">{catalogError}</p>
+								: catalogError ? <div role="alert" className="flex flex-wrap items-center gap-x-2 text-xs leading-4 text-error">
+									<span>{catalogError}</span>
+									<Button type="button" size="sm" variant="ghost" onClick={() => setCatalogAttempt((attempt) => attempt + 1)}>{t("settings.harness.retry")}</Button>
+								</div>
 								: <CatalogProviderPickerSkeleton label={t("settings.harness.loginUi.catalogLoading", { agent: agentLabel(agentId) })} />}
 						</>}
 						{account?.named && <>
@@ -667,7 +700,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 							: <p role="status" className="col-start-2 flex items-center gap-2 text-xs leading-4 text-settings-muted"><LoaderCircle className="size-icon-sm animate-spin" aria-hidden="true" />{t("settings.apiKeys.loading")}</p>)}
 						{selectedKey?.deviceAvailable ? <DeviceEnvToggle className="col-start-2" checked={device} disabled={locked} onChange={setDevice} /> : null}
 						{removableKey ? <div className="col-start-2 flex justify-end">
-							<Button loading={busy && confirmRemove} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void removeSavedKey()}>
+							<Button loading={task === "removing"} loadingLabel={t("settings.agentAccounts.removing")} type="button" size="sm" variant="destructive-ghost" disabled={locked} onClick={() => void removeSavedKey()}>
 								{t(confirmRemove ? "settings.apiKeys.confirmRemove" : "settings.apiKeys.remove")}
 							</Button>
 						</div> : null}
@@ -728,7 +761,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				<Input type="password" value={loginCode} disabled={busy} autoComplete="off" spellCheck={false} maxLength={4096} onChange={(event) => setLoginCode(event.target.value)} />
 			</label>
 			<p className="text-xs leading-4 text-settings-muted">{t("settings.harness.loginUi.codeHint")}</p>
-			<Button loading={busy} loadingLabel={t("settings.harness.health.checking")} type="submit" size="sm" disabled={!loginCode.trim()}>{t("settings.harness.loginUi.submitCode")}</Button>
+			<Button loading={task === "responding"} loadingLabel={t("settings.harness.health.checking")} type="submit" size="sm" disabled={!loginCode.trim()}>{t("settings.harness.loginUi.submitCode")}</Button>
 		</form>}
 		{status && !running && !verifying && !connected && <p role="status" className="text-control leading-5 text-settings-muted">{status}</p>}
 		{error && !errorInForm && <p role="alert" className="text-control leading-5 text-error">{error}</p>}
@@ -741,7 +774,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				{operation?.loginUrl && running && (agentId !== "claude-code" || operation.acceptsCode) && !(remote && agentId === "codex" && operation.method === "browser") && <Button size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
 				{running && operation?.method === "native" && agentId !== "perplexity" && operation.nativePrompt !== "terminal_required" && <Button loading={verifying} loadingLabel={t("settings.harness.health.checking")} variant="outline" size="sm" disabled={busy} onClick={() => void checkNativeSignIn()}><Check aria-hidden="true" />{t("settings.harness.loginUi.nativeCheck")}</Button>}
 				{needsTerminal && onTerminal && <Button size="sm" disabled={busy} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
-				<Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave()}>{t(connected ? "common.close" : "settings.harness.loginUi.cancel")}</Button>
+				<Button data-login-cancel="" loading={task === "closing"} loadingLabel={t("settings.harness.working")} variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave()}>{t(connected ? "common.close" : "settings.harness.loginUi.cancel")}</Button>
 			</div>
 		</div>
 	</section>;
