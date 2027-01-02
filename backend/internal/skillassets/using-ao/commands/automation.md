@@ -55,6 +55,8 @@ printf %s "$SECRET" | ao automation create --project my-app --name "Issue triage
 
 `create` and `update` refuse an `--effort` the harness can never take, with the same `UNSUPPORTED_EFFORT` error as `ao spawn`. The model, and levels that depend on the model or on the project's default harness, are checked when a run starts.
 
+Copilot takes an effort only in Terminal UI. A Copilot worker automation with one starts each run in a new Terminal session, even with `--continue-session`; without one, Copilot keeps its own default. An orchestrator automation runs in Chat, so `create` and `update` refuse a Copilot effort on it, also when Copilot is only the project's orchestrator default.
+
 With `--continue-session`, a run sends its prompt as a new message to the previous run's session when that session still exists, has not ended, runs in Chat, and is on the automation's agent. A stopped agent is resumed first. Otherwise the run starts a new session, which later runs continue. A run in a kept session completes when its turn does, and the session stays open for the next run.
 
 `{{body.*}}`, `{{headers.*}}`, and `{{query.*}}` in a called automation's prompt fill in values from the call, wrapped in tags with a note asking the agent to treat them as data. The note is not a security boundary; use a signing secret and filters to limit who can start a run. The hook answers 202 when it queues a run and 200 when a filter or the dedupe key drops the call. Each queued call launches once the previous one has launched; disabling the automation drops calls that have not started.

@@ -52,6 +52,43 @@ func TestSpawnOrchestratorFillsMissingProjectRoleAgents(t *testing.T) {
 	}
 }
 
+// The scheduler names no mode for a run on the project's worker agent, so the
+// spawn that resolves Copilot also starts it where it takes an effort.
+func TestAutomationRunStartsTerminalWhenProjectAgentIsCopilotWithEffort(t *testing.T) {
+	run := domain.AutomationRunID("run-1")
+	for _, tc := range []struct {
+		name        string
+		agent       domain.AgentHarness
+		role        domain.AgentHarness
+		run         *domain.AutomationRunID
+		want        domain.SessionMode
+		wantHarness domain.AgentHarness
+	}{
+		{name: "Copilot automation", agent: domain.HarnessCopilot, run: &run, want: domain.SessionModeTUI, wantHarness: domain.HarnessCopilot},
+		{name: "Codex automation", agent: domain.HarnessCodex, run: &run, wantHarness: domain.HarnessCodex},
+		{name: "Copilot outside an automation", agent: domain.HarnessCopilot, wantHarness: domain.HarnessCopilot},
+		{name: "Copilot automation on the saved worker agent", role: domain.HarnessCopilot, run: &run, want: domain.SessionModeTUI, wantHarness: domain.HarnessCopilot},
+		{name: "Codex automation on the saved worker agent", role: domain.HarnessCodex, run: &run},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &roleFillingStore{fakeStore: newFakeStore()}
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: tc.role}}}
+			fc := &fakeCommander{}
+			svc := &Service{manager: fc, store: st}
+			svc.SetPreferredProjectAgent(pickAgent(tc.agent))
+			if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{
+				ProjectID: "mer", Kind: domain.KindWorker, AutomationRunID: tc.run,
+				AgentConfig: ports.AgentConfig{Effort: "high"}, EffortOverride: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if fc.spawnedCfg.Harness != tc.wantHarness || fc.spawnedCfg.RequestedMode != tc.want {
+				t.Fatalf("spawned %q in %q, want %q in %q", fc.spawnedCfg.Harness, fc.spawnedCfg.RequestedMode, tc.wantHarness, tc.want)
+			}
+		})
+	}
+}
+
 func TestOrchestratorStartFillsMissingWorkerWithoutChangingOrchestrator(t *testing.T) {
 	st := &roleFillingStore{fakeStore: newFakeStore()}
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: domain.ProjectConfig{
