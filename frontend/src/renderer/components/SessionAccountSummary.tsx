@@ -98,19 +98,21 @@ export function useNextAgentAccount(session: WorkspaceSession, nextHarness: stri
 }
 
 function useNextAccountPick(sessionId: string, harness: string | undefined, save: (sessionId: string, harness: string, accountId: string) => Promise<void>) {
-	const saving = useRef<Promise<void>>(undefined);
+	const saving = useRef(new Map<string, Promise<void>>());
 	const { mutate, reset, variables, isPending, error } = useMutation({
 		retry: false,
 		mutationFn: (pick: { sessionId: string; harness: string; accountId: string }) => {
-			const request = save(pick.sessionId, pick.harness, pick.accountId);
-			saving.current = request;
+			const key = hashKey([pick.sessionId, pick.harness]);
+			const request = save(pick.sessionId, pick.harness, pick.accountId).finally(() => {
+				if (saving.current.get(key) === request) saving.current.delete(key);
+			});
+			saving.current.set(key, request);
 			return request;
 		},
-		onSettled: () => { saving.current = undefined; },
 	});
 	const mine = Boolean(harness) && variables?.sessionId === sessionId && variables.harness === harness;
 	const onPick = useCallback((accountId: string) => { if (harness) mutate({ sessionId, harness, accountId }); }, [harness, mutate, sessionId]);
-	const saved = useCallback(() => saving.current ?? Promise.resolve(), []);
+	const saved = useCallback(() => saving.current.get(hashKey([sessionId, harness])) ?? Promise.resolve(), [harness, sessionId]);
 	return { savingId: mine && isPending ? variables?.accountId : undefined, onPick, saved, error: mine && error ? error.message : "", clearError: reset };
 }
 
