@@ -225,6 +225,65 @@ func TestCreateOwnedProjectWithAndWithoutRepos(t *testing.T) {
 	}
 }
 
+func useGitConfig(t *testing.T, config string) {
+	t.Helper()
+	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", path)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func TestWorkspaceCommitsWorkWithoutAGitIdentity(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, config, want string
+	}{
+		// useConfigOnly stops git guessing an identity from the machine's hostname.
+		{"no identity", "[user]\n\tuseConfigOnly = true\n", "Agent Orchestrator <ao@example.com>"},
+		{"the user's identity", "[user]\n\tname = Demo User\n\temail = demo@example.com\n", "Demo User <demo@example.com>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRepoFixture(t)
+			site := f.repo(t, "site")
+			parent := gitRepoWithCommitNoOrigin(t, filepath.Join(f.src, "web"))
+			gitRepoWithCommit(t, filepath.Join(parent, "api"))
+			useGitConfig(t, tc.config)
+			wantLatest := func(root, subject string) {
+				t.Helper()
+				got := strings.TrimSpace(gitIn(t, root, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s"))
+				if want := tc.want + "|" + tc.want + "|" + subject; got != want {
+					t.Fatalf("latest commit = %q, want %q", got, want)
+				}
+			}
+
+			owned, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs bot"), Repos: []project.AddRepoInput{}})
+			if err != nil {
+				t.Errorf("create project root: %v", err)
+			} else {
+				wantLatest(owned.Path, "chore: initialize AO workspace root")
+				if _, err := f.mgr.AddRepo(ctx, owned.ID, project.AddRepoInput{Path: site}); err != nil {
+					t.Errorf("add repo: %v", err)
+				} else {
+					wantLatest(owned.Path, "chore: configure Orchestrator workspace ignores")
+				}
+			}
+			if _, err := f.mgr.Add(ctx, project.AddInput{Path: parent, ProjectID: ptr("web"), AsWorkspace: true}); err != nil {
+				t.Errorf("adopt existing parent: %v", err)
+			} else {
+				wantLatest(parent, "chore: configure Orchestrator workspace ignores")
+			}
+		})
+	}
+}
+
 func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)

@@ -716,7 +716,7 @@ func (m *Service) commitRootIgnores(ctx context.Context, root string, add, remov
 	if _, err := gitOutput(ctx, root, "add", ".gitignore"); err != nil {
 		return apierr.Invalid("WORKSPACE_PARENT_GITIGNORE_FAILED", "Failed to stage workspace parent .gitignore", map[string]any{"error": err.Error()})
 	}
-	if _, err := gitOutput(ctx, root, "commit", "-m", workspaceIgnoresCommitMessage, "--", ".gitignore"); err != nil {
+	if _, err := gitOutput(ctx, root, commitArgs(ctx, root, gitOutput, "-m", workspaceIgnoresCommitMessage, "--", ".gitignore")...); err != nil {
 		return apierr.Invalid("WORKSPACE_PARENT_COMMIT_FAILED", "Failed to commit workspace parent .gitignore", map[string]any{"error": err.Error()})
 	}
 	return nil

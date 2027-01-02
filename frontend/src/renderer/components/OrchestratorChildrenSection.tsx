@@ -49,6 +49,7 @@ import type { PullRequestFacts, WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Pressable } from "./ui/pressable";
@@ -446,6 +447,7 @@ export function WorkerPrChip({ pr, showRepository, compact = false }: { pr: Pull
 	const fullLabel = ci ? `${label}, ${t(`inspector.workersCi.${ci}`)}` : label;
 	return (
 		<Tooltip>
+			<PullRequestContextMenu url={pr.url}>
 			<TooltipTrigger asChild>
 				<a
 					aria-label={fullLabel}
@@ -466,6 +468,7 @@ export function WorkerPrChip({ pr, showRepository, compact = false }: { pr: Pull
 					<CiMark ci={ci} />
 				</a>
 			</TooltipTrigger>
+			</PullRequestContextMenu>
 			<TooltipContent>{fullLabel}</TooltipContent>
 		</Tooltip>
 	);
