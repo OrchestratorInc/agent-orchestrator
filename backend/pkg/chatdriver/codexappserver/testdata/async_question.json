@@ -1,0 +1,16 @@
+{
+  "method": "item/completed",
+  "params": {
+    "item": {
+      "type": "agentMessage",
+      "id": "q1",
+      "text": "Context. Start review?",
+      "questions": [
+        {
+          "title": "Start review?",
+          "options": ["Start review", "CI only"]
+        }
+      ]
+    }
+  }
+}

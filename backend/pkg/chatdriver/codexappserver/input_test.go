@@ -632,16 +632,23 @@ func TestUserInputOtherPreservesOptionAndNote(t *testing.T) {
 
 func TestAsyncQuestionRetriesUntilAnswerQueued(t *testing.T) {
 	c := &conversation{host: &HostOptions{}, events: make(chan ports.ChatEvent, 2)}
-	question := notification{
-		Method: codexproto.MethodItemCompleted,
-		Params: json.RawMessage(`{"item":{"type":"agentMessage","id":"q1","text":"Context. Start review?","questions":[{"title":"Start review?","options":["Start review","CI only"]}]}}`),
+	fixture, err := os.ReadFile("testdata/async_question.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var question notification
+	if err := json.Unmarshal(fixture, &question); err != nil {
+		t.Fatal(err)
+	}
+	if question.Method != codexproto.MethodItemCompleted {
+		t.Fatalf("fixture method = %q", question.Method)
 	}
 	event, ok := c.parkAsyncQuestion(question, "")
 	desktop := &conversation{events: make(chan ports.ChatEvent, 2)}
 	if original, accepted := desktop.parkAsyncQuestion(question, ""); !accepted || original.Text != "" {
 		t.Fatalf("desktop question text changed: %+v", original)
 	}
-	if !ok || event.Text != "Context. Start review?" || !reflect.DeepEqual(event.Input.Schema["required"], []string{"question_0"}) {
+	if !ok || event.RequestID != "q1" || event.ProviderTurnID != "" || event.Text != "Context. Start review?" || !reflect.DeepEqual(event.Input.Schema["required"], []string{"question_0"}) {
 		t.Fatalf("expected a required choice: %+v", event.Input)
 	}
 	answer := func() *ports.ChatInputAnswerMessage {

@@ -62,15 +62,16 @@ vi.mock("../../hooks/useAgentAccounts", async (importOriginal) => ({
 
 const renameSessionMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const virtualizerOptionsSpy = vi.hoisted(() => ({
-	current: undefined as ((options: { getItemKey?: (index: number) => unknown }) => void) | undefined,
+	current: undefined as ((options: unknown, instance: unknown) => void) | undefined,
 }));
 vi.mock("@tanstack/react-virtual", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@tanstack/react-virtual")>();
 	return {
 		...actual,
 		useVirtualizer: ((options: Parameters<typeof actual.useVirtualizer>[0]) => {
-			virtualizerOptionsSpy.current?.(options);
-			return actual.useVirtualizer(options);
+			const instance = actual.useVirtualizer(options);
+			virtualizerOptionsSpy.current?.(options, instance);
+			return instance;
 		}) as typeof actual.useVirtualizer,
 	};
 });
@@ -7293,6 +7294,31 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Reader at virtualization boundary")).toBeInTheDocument();
 		expect(log.scrollTop).toBe(8034);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+	});
+
+	it("collapses an empty async-question row in a plain virtualized chat", () => {
+		stubVirtualTimelineGeometry(() => 0);
+		let options: unknown;
+		let instance: unknown;
+		virtualizerOptionsSpy.current = (value, virtualizer) => { options = value; instance = virtualizer; };
+		try {
+			const snapshot = chatFixtureLongHistory(11);
+			const question: ConversationActivity = {
+				kind: "activity", id: "q1", sequence: snapshot.latestSequence + 1, revision: 0,
+				activityKind: "user_input", status: "pending", requestId: "q1", summary: "Start review?", createdAt: "2026-12-30T00:00:00Z",
+				detail: { inputMode: "form", message: "Start review?", schema: { type: "object", properties: { question_0: { type: "string", oneOf: [{ const: "Start review", title: "Start review" }, { const: "CI only", title: "CI only" }] } } } },
+			};
+			snapshot.items.push(question);
+			snapshot.latestSequence = question.sequence;
+			render(<ChatWorkspace snapshot={snapshot} />);
+			const measureElement = (options as { measureElement: (element: HTMLElement, entry: ResizeObserverEntry | undefined, instance: { measurementsCache: Array<{ size: number }>; scrollElement: HTMLElement | null }) => number }).measureElement;
+			const row = document.createElement("div");
+			row.dataset.index = "11";
+			row.append(document.createElement("div"));
+			expect(measureElement(row, undefined, instance as Parameters<typeof measureElement>[2])).toBe(-18);
+		} finally {
+			virtualizerOptionsSpy.current = undefined;
+		}
 	});
 
 	// The log has no scroll anchoring of its own: rows added above a short history kept
