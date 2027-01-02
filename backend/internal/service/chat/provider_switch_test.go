@@ -3053,6 +3053,397 @@ func TestProviderSwitchRefusesAnUnknownAgentOrSessionAndTheRemovedSandbox(t *tes
 	}
 }
 
+func TestModelSwitchAfterUsageLimitLetsAnAgentSendAgain(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "carry on"); err != nil {
+		t.Fatal(err)
+	}
+	sent := h.conv.sentMessages()
+	if len(sent) != 2 || sent[1].Text != "carry on" || sent[1].Settings.Model != "another-model" {
+		t.Fatalf("provider received %+v, want the follow-up on the new model", sent)
+	}
+}
+
+func TestModelSwitchPreservesScheduledRetryAfterUsageLimit(t *testing.T) {
+	for _, order := range []string{"schedule first", "switch first"} {
+		t.Run(order, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := t.Context()
+			limited := failUsageLimitedTurn(t, h, timedUsageLimit)
+			schedule := func() {
+				if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if order == "schedule first" {
+				schedule()
+			}
+			if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+				TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if order == "switch first" {
+				schedule()
+			}
+			if _, err := h.svc.RelayChatTurn(ctx, testSession, "follow-up"); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(time.Minute)
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "finish this task"}) {
+				t.Fatalf("provider received %q, want the scheduled retry before the follow-up", got)
+			}
+			h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-2", TurnState: domain.TurnStateCompleted})
+			if got := awaitSentTexts(h.conv, 3); !slices.Equal(got, []string{"finish this task", "finish this task", "follow-up"}) {
+				t.Fatalf("provider received %q, want the follow-up once the retry finishes", got)
+			}
+		})
+	}
+}
+
+type retryBeforeClaimStore struct {
+	*store.Store
+	beforeClaim func()
+}
+
+func (s *retryBeforeClaimStore) ClaimQueuedBatch(ctx context.Context, id string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error) {
+	s.beforeClaim()
+	return s.Store.ClaimQueuedBatch(ctx, id, dispatch, limit, now)
+}
+
+func TestModelSwitchCannotPromiseARetryAfterDrainPassedTheHold(t *testing.T) {
+	wrapped := &retryBeforeClaimStore{}
+	h := newHarnessWithConversationAndStore(t, nil, func(st *store.Store) chatsvc.Store {
+		wrapped.Store = st
+		return wrapped
+	})
+	ctx := t.Context()
+	source := failUsageLimitedTurnBehindQueue(t, h, "waiting")
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The queue was open at the last check, but the newer turn hasn't started yet.
+	var scheduleErr error
+	wrapped.beforeClaim = func() {
+		scheduleErr = h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true)
+		// Changing back to the original selection cannot redirect this send.
+		if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: source.Model}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(scheduleErr, chatsvc.ErrTurnRunning) || len(h.conv.sentTexts()) != 2 {
+		t.Fatalf("scheduling returned %v during delivery of %q", scheduleErr, h.conv.sentTexts())
+	}
+	if got := h.conv.sentMessages()[1].Settings.Model; got != "another-model" {
+		t.Fatalf("drain sent to %q after checking another-model", got)
+	}
+}
+
+func TestCancellingRetryAfterModelSwitchLetsAnAgentSendAgain(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	limited := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{true, false} {
+		if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, enabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "carry on"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "carry on"}) {
+		t.Fatalf("provider received %q, want the follow-up on the new model", got)
+	}
+}
+
+func TestCancellingRetryAfterModelSwitchDeliversTheWaitingMessage(t *testing.T) {
+	t.Run("idle", func(t *testing.T) { checkCancelledRetryDelivery(t, false) })
+	t.Run("handoff aborted", func(t *testing.T) { checkCancelledRetryDelivery(t, true) })
+}
+
+func checkCancelledRetryDelivery(t *testing.T, abort bool) {
+	t.Helper()
+	h := newHarness(t)
+	ctx := t.Context()
+	limited := failUsageLimitedTurn(t, h, timedUsageLimit)
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "carry on"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); len(got) != 1 {
+		t.Fatalf("message bypassed the scheduled retry: %q", got)
+	}
+	if abort {
+		if err := h.ctrl.BeginIdleProviderSwitchHandoff(ctx, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if abort {
+		// Force the drain to encounter the handoff before the source reopens.
+		if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.conv.sentTexts()) != 1 {
+			t.Fatal("sent a message during the handoff")
+		}
+		h.ctrl.AbortHandoff()
+	}
+	if got := awaitSentTexts(h.conv, 2); !slices.Equal(got, []string{"finish this task", "carry on"}) {
+		t.Fatalf("provider received %q, want the waiting message without another send", got)
+	}
+}
+
+func TestCancelledRetryDrainsOnTheRestoredControllerAfterSwitchFailure(t *testing.T) {
+	h, _, driver := newEditHarness(t, false)
+	ctx := t.Context()
+	limited := failUsageLimitedTurnBehindQueue(t, h, "waiting")
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessCodex, Model: "next-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	original := h.ctrl.ProviderConversationID()
+	driver.startErr = errProviderSwitchTarget
+	driver.beforeStart = func(ports.ChatStartConfig) {
+		// The source is already closed, but the replacement is not installed yet.
+		if err := h.svc.SetTurnAutoResume(ctx, testSession, limited.ID, false); err != nil {
+			t.Errorf("cancel retry: %v", err)
+		}
+	}
+	err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "fail-switch",
+	})
+	if !errors.Is(err, errProviderSwitchTarget) {
+		t.Fatalf("switch = %v, want target startup failure", err)
+	}
+	driver.mu.Lock()
+	resumed := driver.resumed[original]
+	driver.mu.Unlock()
+	if resumed == nil {
+		t.Fatal("source controller was not restored")
+	}
+	if got := awaitSentTexts(resumed, 1); !slices.Equal(got, []string{"waiting"}) {
+		t.Fatalf("restored provider received %q, want just the waiting message", got)
+	}
+}
+
+type aliasModelConversation struct{ *fakeConversation }
+
+func (c aliasModelConversation) EffectiveModelID(model string) string {
+	if model == "claude-opus-5-5" {
+		return "opus"
+	}
+	return model
+}
+
+func TestModelSwitchKeepsTheHoldForAnotherNameOfTheSameModel(t *testing.T) {
+	provider := newFakeConversation()
+	h := newHarnessWithConversation(t, aliasModelConversation{provider})
+	h.conv = provider
+	ctx := t.Context()
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "opus"}); err != nil {
+		t.Fatal(err)
+	}
+	failUsageLimitedTurn(t, h, timedUsageLimit)
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "claude-opus-5-5"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "same model"); err != nil {
+		t.Fatal(err)
+	}
+	assertTurnStaysQueued(t, h, "same model")
+}
+
+func TestModelSwitchBackStillWaitsForTheOriginalLimit(t *testing.T) {
+	t.Run("replacement completes", func(t *testing.T) { checkSwitchBackAfterSuccess(t, false) })
+	t.Run("replacement retry completes", func(t *testing.T) { checkSwitchBackAfterSuccess(t, true) })
+}
+
+func checkSwitchBackAfterSuccess(t *testing.T, retryEvent bool) {
+	t.Helper()
+	h := newHarness(t)
+	ctx := t.Context()
+	pick := func(model string) {
+		t.Helper()
+		if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+			TargetHarness: domain.HarnessClaudeCode, Model: model,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pick("original")
+	failUsageLimitedTurn(t, h, timedUsageLimit)
+	pick("replacement")
+	var turnID, providerID string
+	if retryEvent {
+		event := failUsageLimitedEvent(t, h, "check CI", timedUsageLimit)
+		retry, err := h.svc.RetryTurn(ctx, testSession, event.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turnID, providerID = retry.ID, retry.ProviderTurnID
+	} else {
+		var err error
+		turnID, err = h.svc.RelayChatTurn(ctx, testSession, "carry on")
+		if err != nil {
+			t.Fatal(err)
+		}
+		providerID = "provider-turn-2"
+	}
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: providerID, TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		turn, ok := turnByID(s, turnID)
+		return ok && turn.State == domain.TurnStateCompleted
+	})
+	pick("original")
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "before reset"); err != nil {
+		t.Fatal(err)
+	}
+	assertTurnStaysQueued(t, h, "before reset")
+}
+
+func TestModelSwitchPreservesRetryOfReplacementEvent(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	failUsageLimitedTurn(t, h, timedUsageLimit)
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{Model: "replacement"}); err != nil {
+		t.Fatal(err)
+	}
+	event := failUsageLimitedEvent(t, h, "check CI", timedUsageLimit)
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, event.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RelayChatTurn(ctx, testSession, "waiting"); err != nil {
+		t.Fatal(err)
+	}
+	assertTurnStaysQueued(t, h, "waiting")
+	if err := h.svc.SetTurnAutoResume(ctx, testSession, event.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if sent := awaitSentTexts(h.conv, 3); !slices.Equal(sent, []string{"finish this task", "check CI", "waiting"}) {
+		t.Fatalf("after cancelling the retry, got %q", sent)
+	}
+}
+
+func TestModelSwitchKeepsUndeliveredMessagesThroughControllerRecovery(t *testing.T) {
+	for _, scenario := range []string{"waiting before switch", "while running", "while running then stalled"} {
+		t.Run(scenario, func(t *testing.T) {
+			checkModelSwitchRecovery(t, scenario)
+		})
+	}
+}
+
+func checkModelSwitchRecovery(t *testing.T, scenario string) {
+	t.Helper()
+	h := newHarness(t)
+	ctx := t.Context()
+	source := failUsageLimitedTurnBehindQueue(t, h, "waiting")
+	if scenario == "waiting before switch" {
+		if _, err := h.svc.RelayChatTurn(ctx, testSession, "second"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A same-branch restart settles abandoned turns before the next drain.
+	if err := h.st.SettleOrphanedTurns(ctx, testSession, source.ConversationID, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.conv.sentTexts(); !slices.Equal(got, []string{"finish this task", "waiting"}) {
+		t.Fatalf("after recovery the provider received %q, want the waiting message once", got)
+	}
+
+	state := domain.TurnStateCompleted
+	if scenario != "waiting before switch" {
+		h.advance(time.Second)
+		if _, err := h.svc.RelayChatTurn(ctx, testSession, "second"); err != nil {
+			t.Fatal(err)
+		}
+		if scenario == "while running then stalled" {
+			state = domain.TurnStateFailed
+		}
+	}
+
+	// Simulate provider loss between settlement of the first message and
+	// the next drain, without letting the live event loop claim the second.
+	first, err := h.st.TurnByProviderID(ctx, source.ConversationID, "provider-turn-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SettleTurnByID(ctx, first.ID, state, "", h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.ReleaseConversationQueueAfterTurn(ctx, source.ConversationID, first.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.SettleOrphanedTurns(ctx, testSession, source.ConversationID, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := h.st.NextQueuedTurn(ctx, source.ConversationID); err != nil || next.Text != "second" {
+		t.Fatalf("after the second restart, queued %q, %v", next.Text, err)
+	}
+}
+
+func TestStopCanStillCancelMessagesWaitingAfterAModelSwitch(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	limited := failUsageLimitedTurnBehindQueue(t, h, "waiting")
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+		TargetHarness: domain.HarnessClaudeCode, Model: "another-model",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := h.st.NextQueuedTurn(ctx, limited.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.InterruptTurn(ctx, testSession, next.TurnID); err != nil {
+		t.Fatal(err)
+	}
+	if turn, err := h.st.TurnByID(ctx, next.TurnID); err != nil || turn.State != domain.TurnStateCancelled {
+		t.Fatalf("queued turn after Stop = %s, %v", turn.State, err)
+	}
+}
+
 func TestSwitchToTheRunningAgentAppliesNewSettingsInPlace(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()

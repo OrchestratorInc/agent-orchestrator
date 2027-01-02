@@ -741,9 +741,16 @@ type ChatModelLister interface {
 // lists base models with the reasoning level in a separate option, so a model
 // id that folds the level in (gemini-3.8-flash-low) runs as its base model plus
 // that level. ModelVariantBase reports the offered base model such an id runs
-// as. Optional: without it, a model id runs only as itself.
+// as. A driver without a live catalog can report a possible base, in which
+// case a cold handoff checks both IDs. Optional: without it, an id runs as itself.
 type ChatModelVariantResolver interface {
 	ModelVariantBase(model string) (base string, ok bool)
+}
+
+// ChatModelIDResolver maps a saved model to its live provider choice for
+// comparison. An empty result means the choice cannot be established.
+type ChatModelIDResolver interface {
+	EffectiveModelID(model string) string
 }
 
 // ChatModelSwitchValidator is implemented by drivers that check whether the

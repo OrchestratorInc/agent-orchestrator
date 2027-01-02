@@ -317,7 +317,9 @@ type Controller struct {
 
 	// sendMu serializes command dispatch so only one operation mutates the
 	// provider conversation at a time.
-	sendMu sync.Mutex
+	sendMu           sync.Mutex
+	retryConsentMu   sync.Mutex
+	autoResumeSource string
 	// A current-context copy fences dispatch, but Stop cancels it before waiting.
 	forkCancel context.CancelFunc
 	forkDone   chan struct{}
@@ -418,6 +420,8 @@ type Controller struct {
 	// this controller's end must not settle them as work it left behind. Edits and
 	// branch activation never set it: they refuse a chat with queued messages.
 	keepQueuedThroughHandoff bool
+	// A cancelled retry can free waiting messages during an idle switch.
+	drainAfterAbort bool
 	// pauseDrainForSwitch stops event-pump drainLocked from releasing queued
 	// messages while SwitchAndContinue interrupts, applies new settings, and
 	// dispatches its continuation turn ahead of the queue.
@@ -2032,6 +2036,7 @@ func (c *Controller) sendLocked(
 
 	now := c.now()
 	turnID := c.newID()
+	settings := c.turnSettings()
 	queuedAhead := false
 	if queueWhenBusy && !c.busy() {
 		if _, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
@@ -2040,7 +2045,7 @@ func (c *Controller) sendLocked(
 			return domain.ConversationTurn{}, err
 		}
 		if !queuedAhead && !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
-			if queuedAhead, err = c.queueHeld(ctx); err != nil {
+			if queuedAhead, err = c.queueHeldForModel(ctx, settings.Model); err != nil {
 				return domain.ConversationTurn{}, err
 			}
 		}
@@ -2148,6 +2153,7 @@ func (c *Controller) sendLocked(
 	} else {
 		providerMessage = c.fitAgentMessage(ctx, msg)
 	}
+	providerMessage.Settings = settings
 	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers, append([]string{msg.ClientMessageID}, followerClientIDs...))
 	dispatched = err == nil
 	return turn, err
@@ -2333,6 +2339,7 @@ func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, armVers
 		return domain.ConversationTurn{}, ErrTurnNotRetryable
 	}
 	turn, err := c.dispatch(ctx, newTurnID, ports.ChatUserMessage{
+		Settings:        c.turnSettings(),
 		Text:            prompt.Text,
 		Continuation:    prompt.Continuation,
 		Content:         content,
@@ -2585,12 +2592,9 @@ func (c *Controller) dispatch(
 	followers []string,
 	clientIDs []string,
 ) (domain.ConversationTurn, error) {
-	// Every dispatch carries the conversation's choices, including one AO makes on
-	// the user's behalf: a queued message draining, or a relay from `ao send`. A
-	// setting that only applied when the user pressed send would silently stop
-	// applying exactly when they were not watching.
+	// Keep the model and effort that passed the queue check. A settings
+	// change during intake applies to the next dispatch.
 	c.closeAskQuestions(ctx, msg)
-	msg.Settings = c.turnSettings()
 	preModel, preEffort := msg.Settings.Model, msg.Settings.Effort
 	msg = excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, msg))
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
@@ -2658,18 +2662,9 @@ func (c *Controller) dispatch(
 	if c.approvalRev == 0 {
 		c.approvalRev = 1
 	}
-	if c.settings != (domain.ConversationSettings{}) {
-		msg.Settings = ports.ChatTurnSettings{
-			Model:            c.settings.Model,
-			Effort:           c.settings.ReasoningEffort,
-			Approval:         c.settings.ApprovalMode,
-			Fast:             c.settings.FastMode,
-			Plan:             c.settings.PlanMode,
-			ApprovalRevision: c.approvalRev,
-		}
-	} else {
-		msg.Settings.ApprovalRevision = c.approvalRev
-	}
+	// Approval changes take effect immediately, even during intake.
+	msg.Settings.Approval = c.settings.ApprovalMode
+	msg.Settings.ApprovalRevision = c.approvalRev
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
 	ref, err := c.conv.SendTurn(ctx, msg)
@@ -2950,6 +2945,11 @@ func (c *Controller) drainOne(ctx context.Context) error {
 
 func (c *Controller) triggerDrain() {
 	c.mu.Lock()
+	if c.handoff == controllerHandoffIdleBranch && c.keepQueuedThroughHandoff {
+		c.drainAfterAbort = true
+		c.mu.Unlock()
+		return
+	}
 	if c.bgClosed || c.state == ports.ChatControllerStopped {
 		c.mu.Unlock()
 		return
@@ -3018,6 +3018,9 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		c.deferredDrainForSwitch = true
 	}
 	handoff := c.handoff
+	if handoff == controllerHandoffIdleBranch && c.keepQueuedThroughHandoff && allowDispatch {
+		c.drainAfterAbort = true
+	}
 	c.queuedSwitchAsked = false
 	c.mu.Unlock()
 
@@ -3044,7 +3047,8 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 	if !allowDispatch || c.waitingForResume(ctx) {
 		return nil
 	}
-	if held, err := c.queueHeld(ctx); err != nil || held {
+	settings := c.turnSettings()
+	if held, err := c.queueHeldForModel(ctx, settings.Model); err != nil || held {
 		return err
 	}
 	// The provider cannot take a prompt while a rollback is unsettled. Queued work
@@ -3139,6 +3143,7 @@ func (c *Controller) drainLockedWithOptions(ctx context.Context, allowDispatch b
 		}
 	}
 	followers := queuedBatchIDs(batch[1:])
+	msg.Settings = settings
 	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers, queuedClientIDs(batch)); err != nil {
 		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
@@ -3512,6 +3517,15 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 		return errQueuedSwitchMoved
 	}
 	if err == nil {
+		// A retry can reserve the queue between the drain asking for this
+		// switch and the handoff taking the dispatch lock.
+		if forQueuedTurn != "" {
+			if held, err := c.queueHeldForModel(ctx, c.settings.Model); err != nil {
+				return err
+			} else if held {
+				return errQueuedSwitchMoved
+			}
+		}
 		// Read the hold itself, not just that messages wait: queued rows with
 		// nothing holding them are about to dispatch. A failed latest turn holds
 		// them too, with or without the stored usage-limit hold.
@@ -3672,7 +3686,9 @@ func (c *Controller) AbortHandoff() {
 	kept, _ := c.moveKeepsQueue(context.Background())
 	c.mu.Lock()
 	resumeDispatch := c.handoff == controllerHandoffInterfaceDrain ||
-		c.handoff == controllerHandoffInterfaceInterrupt
+		c.handoff == controllerHandoffInterfaceInterrupt ||
+		(c.drainAfterAbort && c.state == ports.ChatControllerReady)
+	c.drainAfterAbort = false
 	branchHandoffDone := c.branchHandoffDone
 	c.branchHandoffDone = nil
 	c.handoff = controllerHandoffNone

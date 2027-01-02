@@ -1008,6 +1008,40 @@ func (c *conversation) ModelVariantBase(model string) (string, bool) {
 	return base, true
 }
 
+// EffectiveModelID compares saved choices using the same catalog as
+// applyTurnSettings. A full ID can name a listed alias (Claude Code), or
+// an optional pick the provider would silently skip.
+func (c *conversation) EffectiveModelID(model string) string {
+	c.mu.Lock()
+	optionsFor := c.optionsFor
+	legacy := c.legacyModel && !c.modelConfigOption
+	c.mu.Unlock()
+	option := SessionOption{ID: "model", Value: model}
+	if optionsFor != nil {
+		for _, opt := range optionsFor(ports.ChatTurnSettings{Model: model}) {
+			if opt.ID == "model" && opt.Value != "" {
+				option = opt
+				break
+			}
+		}
+	}
+	if legacy {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, opt := range c.configOptions {
+			if opt.ID == "model" {
+				value, _ := resolveModelChoice(c.harness, opt.Choices, option.Value)
+				return value
+			}
+		}
+		return ""
+	}
+	if offered, known := c.configOptionOffers("model", option.Value); known && !offered {
+		return c.configOptionValueNamed("model", option.Name)
+	}
+	return option.Value
+}
+
 // markRestored names value current for option id and remembers the snapshot's
 // value, so a provider that rejects the restored value gets it back.
 func (c *conversation) markRestored(id, value string) {

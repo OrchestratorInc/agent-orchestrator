@@ -3282,7 +3282,12 @@ WHERE conversations.id = ?1
       SELECT 1 FROM conversation_turns AS held, conversation_turns AS settled
       WHERE held.id = conversations.queue_held_turn_id
         AND settled.id = ?2
-        AND held.requested_at > settled.requested_at
+        AND (held.requested_at > settled.requested_at
+             -- Success on a different model says nothing about the original
+             -- limit. Keep the hold for switching back and for unclaimed
+             -- messages during recovery. Retrying the source still releases it.
+             OR (settled.retry_of_turn_id IS NOT held.id AND settled.model <> ''
+                 AND held.provider_turn_id <> '' AND settled.model <> held.model))
   )
 `
 

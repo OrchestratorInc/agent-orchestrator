@@ -33,6 +33,7 @@ const usageLimitAutoResumeWorkers = 4
 
 type usageLimitStore interface {
 	BeginAutoResumeProbe(context.Context, string, int64) (func(), error)
+	CancelTurnAutoResume(context.Context, string, string) (bool, error)
 	SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error
 	UpdateArmedTurn(context.Context, string, string, domain.ConversationUsageLimit) (bool, error)
 	AutoResumeTurns(context.Context) ([]domain.ConversationTurn, error)
@@ -41,6 +42,7 @@ type usageLimitStore interface {
 }
 
 type queueHoldStore interface {
+	ConversationQueueHold(context.Context, string, time.Time) (domain.ConversationTurn, bool, error)
 	ConversationQueueHeld(context.Context, string, time.Time) (bool, error)
 	ReleaseConversationQueue(context.Context, string) error
 	ReleaseConversationQueueHeldBy(ctx context.Context, conversationID, turnID string) error
@@ -54,6 +56,44 @@ func (c *Controller) queueHeld(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	return store.ConversationQueueHeld(ctx, c.conversation.ID, c.now())
+}
+
+// A different model can take new work while the original hold still
+// protects waiting messages during a restart and gives a scheduled retry priority.
+func (c *Controller) queueHeldForModel(ctx context.Context, model string) (bool, error) {
+	store, ok := c.store.(queueHoldStore)
+	if !ok {
+		return false, nil
+	}
+	turn, held, err := store.ConversationQueueHold(ctx, c.conversation.ID, c.now())
+	return held && blocksModel(turn, model, c.conv), err
+}
+
+func blocksModel(held domain.ConversationTurn, model string, provider any) bool {
+	// A pending account resume or a refusal before provider acceptance has no dispatch model.
+	if held.UsageLimit == nil || held.UsageLimit.AutoResume || held.ProviderTurnID == "" || model == "" || model == held.Model {
+		return true
+	}
+	// Resolve both names. The limited turn can itself have used a full ID
+	// that the provider lists only by alias. Preserve the saved picker value.
+	ids, canResolve := provider.(ports.ChatModelIDResolver)
+	effective := func(id string) string {
+		if resolver, ok := provider.(ports.ChatModelVariantResolver); ok {
+			if base, split := resolver.ModelVariantBase(id); split {
+				id = base
+			}
+		}
+		if canResolve && id != "" {
+			return ids.EffectiveModelID(id)
+		}
+		return id
+	}
+	next, original := effective(model), effective(held.Model)
+	// Without a catalog either literal may itself be the other model's base.
+	if !canResolve && (next == held.Model || original == model) {
+		return true
+	}
+	return next == "" || next == original || (original == "" && held.Model != "")
 }
 
 type failedTurnQueueHoldStore interface {
@@ -121,11 +161,24 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 		return domain.ErrNoConversationTurn
 	}
 	if !enabled {
-		err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, nil, false, "")
+		cancelled, err := store.CancelTurnAutoResume(ctx, conversation.ID, turnID)
 		if err == nil {
 			s.autoResumeMu.Lock()
 			delete(s.autoResumeRetry, turnID)
 			s.autoResumeMu.Unlock()
+			// Nothing is running to drain these messages on completion.
+			if cancelled {
+				if _, err := s.store.NextQueuedTurn(ctx, conversation.ID); errors.Is(err, domain.ErrNoQueuedTurn) {
+					return nil
+				}
+				// Keep the registry stable until the wake is on the source
+				// or its replacement. A failed switch can restore either one.
+				s.mu.RLock()
+				if c := s.controllers[id]; c != nil && c.conversation.ID == conversation.ID {
+					c.triggerDrain()
+				}
+				s.mu.RUnlock()
+			}
 		}
 		return err
 	}
@@ -134,6 +187,25 @@ func (s *Service) SetTurnAutoResume(ctx context.Context, id domain.SessionID, tu
 	}
 	if err := validateUsageLimitSource(ctx, s.store, store, source, id); err != nil {
 		return err
+	}
+	// Keep the controller stable and serialize consent with both direct sends
+	// and queue drains. Never wait for provider I/O to finish to arm a retry.
+	gate := s.controllerGate(domain.SessionConversationOwner(id))
+	if !gate.tryLock() {
+		return ErrControllerHandoff
+	}
+	defer gate.unlock()
+	if c, err := s.Controller(id); err == nil {
+		if c.sendMu.TryLock() {
+			defer c.sendMu.Unlock()
+		} else {
+			// A retry of this source rechecks the consent version in its insert transaction.
+			c.retryConsentMu.Lock()
+			defer c.retryConsentMu.Unlock()
+			if c.autoResumeSource != turnID {
+				return ErrTurnRunning
+			}
+		}
 	}
 	err = store.SetTurnAutoResume(ctx, conversation.ID, turnID, source.UsageLimit.ResetsAt, true, "")
 	if err == nil {
@@ -499,6 +571,14 @@ func (c *Controller) retryUsageLimitTurn(ctx context.Context, turnID string, arm
 	if source.UsageLimit.ArmVersion != armVersion || source.UsageLimit.RequiresVerification || source.UsageLimit.ResetsAt.After(c.now()) {
 		return domain.ConversationTurn{}, domain.ErrConversationAutoResumeNotDue
 	}
+	c.retryConsentMu.Lock()
+	c.autoResumeSource = turnID
+	c.retryConsentMu.Unlock()
+	defer func() {
+		c.retryConsentMu.Lock()
+		c.autoResumeSource = ""
+		c.retryConsentMu.Unlock()
+	}()
 	return c.retryTurnLocked(ctx, turnID, &armVersion, LimitResolvedAutoResumed)
 }
 

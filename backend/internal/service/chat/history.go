@@ -1141,6 +1141,14 @@ func (s *Service) restoreClosedSourceController(
 	if err := s.installBranchController(recoveryCtx, id, source, replacement, branch.ID); err != nil {
 		return errors.Errorf("install source after failed native edit: %w", err)
 	}
+	// A retry cancelled while the source was stopped could not wake it.
+	// Now that the new controller is published, later wakes go there directly.
+	source.mu.Lock()
+	drain := source.drainAfterAbort
+	source.mu.Unlock()
+	if drain {
+		replacement.triggerDrain()
+	}
 	return nil
 }
 

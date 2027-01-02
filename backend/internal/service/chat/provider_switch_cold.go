@@ -185,6 +185,18 @@ func (s *Service) coldSwitchProvider(
 		if err != nil {
 			return err
 		}
+		if holds, ok := s.store.(queueHoldStore); ok && request.QueuedTurnID != "" {
+			turn, held, err := holds.ConversationQueueHold(ctx, conversation.ID, s.now())
+			if err != nil {
+				return err
+			}
+			// Without a live catalog consider both the literal ID and
+			// the possible base of a saved composite model.
+			driver, err := s.drivers.Driver(record.Harness)
+			if held && (err != nil || blocksModel(turn, conversation.Settings.Model, driver)) {
+				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: "the queued switch is waiting for a usage limit"}
+			}
+		}
 		if conversation.ReplacedApprovalMode != nil {
 			held, err := s.heldByV2(ctx, record, record.Harness)
 			if err != nil {

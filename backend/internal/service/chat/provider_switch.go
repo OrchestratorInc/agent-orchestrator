@@ -515,12 +515,13 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 	if request.Model == "" && request.Effort == "" && request.PermissionMode == "" {
 		return false, nil
 	}
-	controller, release, err := s.workingController(ctx, id)
+	controller, release, err := s.admitController(ctx, id, wakeForSettings)
 	if err != nil {
 		return false, err
 	}
 	defer release()
-	unchanged, err := s.commitPicks(ctx, controller, id, request)
+	unchanged, err := s.commitPicksLocked(ctx, controller, id, request)
+	controller.settingsGate.unlock()
 	if err != nil {
 		return false, err
 	}
@@ -544,12 +545,8 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 	return true, nil
 }
 
-// commitPicks holds the settings from read to write, so request changes only what it names.
-func (s *Service) commitPicks(ctx context.Context, controller *Controller, id domain.SessionID, request domain.ProviderSwitchRequest) (unchanged bool, err error) {
-	if err := controller.settingsGate.lock(ctx); err != nil {
-		return false, err
-	}
-	defer controller.settingsGate.unlock()
+// commitPicksLocked changes only the named settings while the caller holds settingsGate.
+func (s *Service) commitPicksLocked(ctx context.Context, controller *Controller, id domain.SessionID, request domain.ProviderSwitchRequest) (unchanged bool, err error) {
 	picked, err := pickedSettings(ctx, controller, request)
 	if err != nil || picked == controller.Settings() {
 		return err == nil, err

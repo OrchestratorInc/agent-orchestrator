@@ -66,6 +66,12 @@ func TestModelVariantBaseNamesTheOfferedBaseOfASplitModel(t *testing.T) {
 			return "", SessionOption{}, false
 		},
 	}
+	// A cold handoff only has the driver, so it must also consider a
+	// potential split before the live model list can confirm the literal ID.
+	driver := New(Config{SplitModelVariant: conv.splitModelVariant}, nil)
+	if base, ok := driver.ModelVariantBase("gemini-3.8-flash-xhigh"); !ok || base != "gemini-3.8-flash" {
+		t.Fatalf("cold variant base = %q, %v", base, ok)
+	}
 	for _, tc := range []struct {
 		model, base string
 		ok          bool

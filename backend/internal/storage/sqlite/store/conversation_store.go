@@ -2218,7 +2218,7 @@ func heldQueueForSettlement(ctx context.Context, q *gen.Queries, session domain.
 	if conversationID == "" {
 		return "", nil
 	}
-	held, err := conversationQueueHeld(ctx, q, conversationID, now)
+	_, held, err := conversationQueueHold(ctx, q, conversationID, now)
 	if err == nil && !held {
 		held, err = queueWaitsForAccountMove(ctx, q, session, conversationID, true)
 	}
@@ -3194,25 +3194,46 @@ func (s *Store) ReleaseQueuedComposerSwitch(ctx context.Context, conversationID,
 // ConversationQueueHeld reports whether the conversation's queue waits for a usage
 // limit that has not reset, or for the resume its account move was asked for.
 func (s *Store) ConversationQueueHeld(ctx context.Context, conversationID string, now time.Time) (bool, error) {
-	return conversationQueueHeld(ctx, s.conversationReader(ctx), conversationID, now)
+	_, held, err := s.ConversationQueueHold(ctx, conversationID, now)
+	return held, err
 }
 
-func conversationQueueHeld(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (bool, error) {
-	if resuming, err := q.ConversationAwaitsMoveResume(ctx, conversationID); err != nil {
-		return false, errors.Errorf("read pending resume of %s: %w", conversationID, err)
-	} else if resuming {
-		return true, nil
+// ConversationQueueHold reports a pending account resume as held without a model-specific turn.
+func (s *Store) ConversationQueueHold(ctx context.Context, conversationID string, now time.Time) (domain.ConversationTurn, bool, error) {
+	return conversationQueueHold(ctx, s.conversationReader(ctx), conversationID, now)
+}
+
+func queueHoldSource(ctx context.Context, q *gen.Queries, conversationID string) (gen.ConversationTurn, error) {
+	held, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
+	if err != nil || held.UsageLimitAutoResume != 0 {
+		return held, err
 	}
-	row, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
+	// A replacement model's event can reserve a retry without owning the original hold.
+	latest, err := q.SelectLatestAutoResumeConversationTurn(ctx, conversationID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && latest.UsageLimitAutoResume == 0) {
+		return held, nil
+	}
+	return latest, err
+}
+
+func conversationQueueHold(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (domain.ConversationTurn, bool, error) {
+	if resuming, err := q.ConversationAwaitsMoveResume(ctx, conversationID); err != nil {
+		return domain.ConversationTurn{}, false, errors.Errorf("read pending resume of %s: %w", conversationID, err)
+	} else if resuming {
+		return domain.ConversationTurn{}, true, nil
+	}
+	row, err := queueHoldSource(ctx, q, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return domain.ConversationTurn{}, false, nil
 	}
 	if err != nil {
-		return false, errors.Errorf("read queue hold of %s: %w", conversationID, err)
+		return domain.ConversationTurn{}, false, errors.Errorf("read queue hold of %s: %w", conversationID, err)
 	}
-	limit := turnToDomain(row).UsageLimit
-	reset := limit != nil && !limit.AutoResume && limit.ResetsAt != nil && !limit.ResetsAt.After(now)
-	return !reset, nil
+	held := turnToDomain(row)
+	if limit := held.UsageLimit; limit != nil && !limit.AutoResume && limit.ResetsAt != nil && !limit.ResetsAt.After(now) {
+		return domain.ConversationTurn{}, false, nil
+	}
+	return held, true, nil
 }
 
 // ReleaseConversationQueue lets the conversation's queued turns dispatch again.
@@ -3225,7 +3246,7 @@ func (s *Store) ReleaseConversationQueue(ctx context.Context, conversationID str
 	return nil
 }
 
-// ReleaseConversationQueueAfterTurn releases the conversation's queue when a provider turn completes, unless a newer turn holds it.
+// ReleaseConversationQueueAfterTurn releases the conversation's queue when a provider turn completes, unless a newer turn or another model holds it.
 func (s *Store) ReleaseConversationQueueAfterTurn(ctx context.Context, conversationID, providerTurnID string) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
@@ -4743,6 +4764,23 @@ func (s *Store) TurnByID(ctx context.Context, turnID string) (domain.Conversatio
 	return turnToDomain(row), nil
 }
 
+// CancelTurnAutoResume reports whether this write cancelled the retry holding
+// the queue. An earlier read can miss consent granted just before cancellation.
+func (s *Store) CancelTurnAutoResume(ctx context.Context, conversationID, turnID string) (bool, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return false, err
+	}
+	defer s.writeMu.Unlock()
+	held, err := queueHoldSource(ctx, s.qw, conversationID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, errors.Errorf("read held retry: %w", err)
+	}
+	if err := s.setTurnAutoResumeLocked(ctx, conversationID, turnID, nil, false, ""); err != nil {
+		return false, err
+	}
+	return held.ID == turnID && held.UsageLimitAutoResume != 0, nil
+}
+
 // SetTurnAutoResume keeps user consent on the failed source, separate from the
 // new attempt. The retry transaction consumes it before provider dispatch.
 func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID string, resetsAt *time.Time, enabled bool, resumeError string) error {
@@ -4750,14 +4788,24 @@ func (s *Store) SetTurnAutoResume(ctx context.Context, conversationID, turnID st
 		return err
 	}
 	defer s.writeMu.Unlock()
-	turn, err := s.qw.SelectConversationTurnByID(ctx, turnID)
+	return s.setTurnAutoResumeLocked(ctx, conversationID, turnID, resetsAt, enabled, resumeError)
+}
+
+func (s *Store) setTurnAutoResumeLocked(ctx context.Context, conversationID, turnID string, resetsAt *time.Time, enabled bool, resumeError string) error {
+	var turn gen.ConversationTurn
+	var err error
+	if enabled {
+		turn, err = s.qw.SelectLatestAutoResumeConversationTurn(ctx, conversationID)
+	} else {
+		turn, err = s.qw.SelectConversationTurnByID(ctx, turnID)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.ErrNoConversationTurn
 	}
 	if err != nil {
 		return errors.Errorf("read turn auto-resume consent: %w", err)
 	}
-	if turn.ConversationID != conversationID {
+	if turn.ConversationID != conversationID || turn.ID != turnID || (enabled && turn.State != domain.TurnStateFailed) {
 		return domain.ErrNoConversationTurn
 	}
 	// A manual retry or cancellation may have consumed the scanned intent.

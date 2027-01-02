@@ -6,7 +6,26 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/agyacp"
 )
+
+func TestColdQueueHoldChecksLiteralAndVariantModelNames(t *testing.T) {
+	driver := agyacp.New(nil, nil)
+	const literal = "gpt-oss-120b-medium"
+	for _, tc := range []struct {
+		held, selected string
+		block          bool
+	}{
+		{literal, literal + "-low", true},
+		{literal + "-low", literal, true},
+		{literal, "gemini-3.8-flash-low", false},
+	} {
+		turn := domain.ConversationTurn{ProviderTurnID: "accepted", Model: tc.held, UsageLimit: &domain.ConversationUsageLimit{}}
+		if got := blocksModel(turn, tc.selected, driver); got != tc.block {
+			t.Errorf("held %q, selected %q: blocked = %v, want %v", tc.held, tc.selected, got, tc.block)
+		}
+	}
+}
 
 // blockingAutoResumeStore holds AutoResumeTurns until release closes, so a
 // test can arm a turn while a scan reads. Only the usage-limit methods are
@@ -24,6 +43,10 @@ func (s *blockingAutoResumeStore) AutoResumeTurns(context.Context) ([]domain.Con
 	}
 	<-s.release
 	return nil, nil
+}
+
+func (s *blockingAutoResumeStore) CancelTurnAutoResume(context.Context, string, string) (bool, error) {
+	return false, nil
 }
 
 func (s *blockingAutoResumeStore) SetTurnAutoResume(context.Context, string, string, *time.Time, bool, string) error {

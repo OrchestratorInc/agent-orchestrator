@@ -428,6 +428,16 @@ func New(cfg Config, log *slog.Logger) *Driver {
 	return driver
 }
 
+// ModelVariantBase reports the possible base of a saved variant when no live
+// model catalog is available. The ID itself may also be a valid model.
+func (d *Driver) ModelVariantBase(model string) (string, bool) {
+	if d.cfg.SplitModelVariant == nil || model == "" {
+		return "", false
+	}
+	base, _, ok := d.cfg.SplitModelVariant(model)
+	return base, ok
+}
+
 // DiscoverConfigOptions opens a short-lived ACP session and returns the
 // provider-owned configuration catalog advertised by session/new. It sends no
 // prompt and closes the process immediately after the handshake.
