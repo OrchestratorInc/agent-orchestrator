@@ -501,6 +501,17 @@ func (s *Store) FinishReviewRunPublication(ctx context.Context, id string, state
 	return nil
 }
 
+// RecoverInterruptedReviewPublications marks posts a prior daemon process left unfinished as uncertain.
+func (s *Store) RecoverInterruptedReviewPublications(ctx context.Context) (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.RecoverInterruptedReviewPublications(ctx)
+	if err != nil {
+		return 0, errors.Errorf("recover interrupted review publications: %w", err)
+	}
+	return n, nil
+}
+
 func reviewRunStatusesJSON(statuses []domain.ReviewRunStatus) (string, error) {
 	if len(statuses) == 0 {
 		return "", errors.Errorf("review run transition needs at least one from-state")

@@ -130,6 +130,10 @@ UPDATE review_run SET
     github_review_id = COALESCE(NULLIF(CAST(sqlc.arg(github_review_id) AS TEXT), ''), github_review_id)
 WHERE id = sqlc.arg(id) AND publish_state = 'publishing';
 
+-- name: RecoverInterruptedReviewPublications :execrows
+UPDATE review_run SET publish_state = 'uncertain', publish_error = 'Orchestrator stopped before it recorded the result of the post'
+WHERE publish_state = 'publishing';
+
 -- name: TransitionReviewRunsBySession :many
 -- Bulk form of TransitionReviewRun over one worker's runs, optionally scoped to
 -- one reviewer harness. It returns the ids it moved.

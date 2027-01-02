@@ -1427,3 +1427,53 @@ func TestReviewRunPublicationIsClaimedOnce(t *testing.T) {
 		t.Fatalf("run = %+v, want published 555 with the resubmitted (empty) findings", run)
 	}
 }
+
+func TestInterruptedReviewPublicationsBecomeUncertain(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	rec, err := s.CreateSession(ctx, sampleRecord("mer"))
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := s.UpsertReview(ctx, domain.Review{ID: "rev-1", SessionID: rec.ID, ProjectID: rec.ProjectID, Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("upsert review: %v", err)
+	}
+	states := []domain.ReviewPublishState{domain.ReviewPublishNone, domain.ReviewPublishPending, domain.ReviewPublishPublishing, domain.ReviewPublishPublished, domain.ReviewPublishFailed}
+	for _, state := range states {
+		id := "run-" + string(state)
+		if err := s.InsertReviewRun(ctx, domain.ReviewRun{ID: id, ReviewID: "rev-1", SessionID: rec.ID, Harness: domain.ReviewerCodex, PRURL: "https://example/pr/1", TargetSHA: id, Status: domain.ReviewRunRunning, CreatedAt: now}); err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+		body := "Fix median."
+		if ok, err := s.TransitionReviewRun(ctx, id, []domain.ReviewRunStatus{domain.ReviewRunRunning}, domain.ReviewRunCompleted, domain.ReviewRunPatch{
+			Verdict: domain.VerdictChangesRequested, Body: &body, PublishState: state, EndedAt: &now,
+		}); err != nil || !ok {
+			t.Fatalf("complete %s: ok=%v err=%v", id, ok, err)
+		}
+	}
+
+	if n, err := s.RecoverInterruptedReviewPublications(ctx); err != nil || n != 1 {
+		t.Fatalf("recovered = %d err=%v, want only the publishing run", n, err)
+	}
+	for _, state := range states {
+		run, ok, err := s.GetReviewRun(ctx, "run-"+string(state))
+		if err != nil || !ok {
+			t.Fatalf("get %q: ok=%v err=%v", state, ok, err)
+		}
+		want := state
+		if state == domain.ReviewPublishPublishing {
+			want = domain.ReviewPublishUncertain
+		}
+		if run.PublishState != want || (run.PublishError != "") != (want == domain.ReviewPublishUncertain) {
+			t.Fatalf("run left %q is now %q with error %q, want %q", state, run.PublishState, run.PublishError, want)
+		}
+	}
+	if ok, err := s.ClaimReviewRunPublication(ctx, "run-publishing"); err != nil || ok {
+		t.Fatalf("claimed an interrupted post again: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.ResubmitReviewRunAfterFailedPublish(ctx, "run-publishing", "again", nil); err != nil || ok {
+		t.Fatalf("reopened an interrupted post: ok=%v err=%v", ok, err)
+	}
+}

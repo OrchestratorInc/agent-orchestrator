@@ -1429,6 +1429,19 @@ func (q *Queries) RecordReviewRunNoticeFailure(ctx context.Context, arg RecordRe
 	return result.RowsAffected()
 }
 
+const recoverInterruptedReviewPublications = `-- name: RecoverInterruptedReviewPublications :execrows
+UPDATE review_run SET publish_state = 'uncertain', publish_error = 'Orchestrator stopped before it recorded the result of the post'
+WHERE publish_state = 'publishing'
+`
+
+func (q *Queries) RecoverInterruptedReviewPublications(ctx context.Context) (int64, error) {
+	result, err := q.db.ExecContext(ctx, recoverInterruptedReviewPublications)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const restoreReviewLaunchState = `-- name: RestoreReviewLaunchState :execrows
 UPDATE review SET pr_url = ?, interface_mode = ?, reviewer_handle_id = ?, agent_session_id = ?,
     reviewer_activity_state = ?, reviewer_launch_id = ?, provider_conversation_id = ?,
