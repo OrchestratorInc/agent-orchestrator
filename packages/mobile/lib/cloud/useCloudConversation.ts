@@ -491,7 +491,10 @@ export function useCloudConversation(input: {
 			setMissing(false);
 		} catch (cause) {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
-			if (isCloudSessionMissing(cause)) setMissing(true);
+			if (isCloudSessionMissing(cause)) {
+				sessionApplied.current = ticket;
+				setMissing(true);
+			}
 			setError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);

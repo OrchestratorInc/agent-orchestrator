@@ -1910,6 +1910,20 @@ describe("a session Cloud can't find", () => {
 		}
 	});
 
+	it("is not undone by an older read that answers late", async () => {
+		const client = cloud();
+		const getSession = client.getSession as ReturnType<typeof vi.fn>;
+		await open(client);
+		await settle();
+		let answerOlder!: (value: unknown) => void;
+		getSession.mockImplementationOnce(() => new Promise((resolve) => { answerOlder = resolve; })).mockRejectedValueOnce(gone());
+		let older!: Promise<void>;
+		await act(async () => { older = chat.refresh(); await chat.refresh(); });
+		expect(chat.missing).toBe(true);
+		await act(async () => { answerOlder({ session: SESSION }); await older; });
+		expect(chat.missing).toBe(true);
+	});
+
 	it("stays missing through an outage and opens once Cloud finds it again", async () => {
 		const client = cloud();
 		(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValueOnce(gone()).mockRejectedValueOnce(new CloudError("offline", { status: 0 }));
