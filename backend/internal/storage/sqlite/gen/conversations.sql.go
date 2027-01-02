@@ -1025,6 +1025,8 @@ SET state = 'failed',
     error_message = 'queued delivery outcome is uncertain after controller reconnect',
     completed_at = ?
 WHERE conversation_id = ?
+  -- Keep IN identical to the partial index predicate. Equality alone cannot use it.
+  AND state IN ('queued', 'running')
   AND state = 'queued'
   AND promotion_started_at IS NOT NULL
 `
@@ -4056,7 +4058,7 @@ func (q *Queries) SelectConversationActivityByProviderItem(ctx context.Context, 
 
 const selectConversationActivityByRequest = `-- name: SelectConversationActivityByRequest :one
 SELECT id, conversation_id, turn_id, sequence, revision, kind, status, summary, detail_json, request_id, provider_item_id, created_at, updated_at, command_output, command_output_truncated, streamed_text, streamed_text_truncated, branch_id FROM conversation_activities
-WHERE conversation_id = ? AND request_id = ?
+WHERE conversation_id = ? AND request_id <> '' AND request_id = ?
 LIMIT 1
 `
 
@@ -4074,6 +4076,7 @@ type SelectConversationActivityByRequestParams struct {
 // must not reopen a question the user answered (resolved) or one
 // settleOrphanedWork already failed with its turn - revived, it would sit
 // pending on a failed turn, where the dock never shows it.
+// Keep request_id <> ” explicit so SQLite can use the partial unique index.
 func (q *Queries) SelectConversationActivityByRequest(ctx context.Context, arg SelectConversationActivityByRequestParams) (ConversationActivity, error) {
 	row := q.db.QueryRowContext(ctx, selectConversationActivityByRequest, arg.ConversationID, arg.RequestID)
 	var i ConversationActivity
@@ -6221,11 +6224,13 @@ SELECT conversation_turns.id,
        conversation_messages.sender_host_project_id,
        conversation_messages.authored_by_user,
        conversation_turns.provider_switch_json
-FROM conversation_turns
-JOIN conversation_messages
+FROM conversation_turns INDEXED BY idx_conversation_turns_active_state
+CROSS JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
     AND conversation_messages.role = 'user'
 WHERE conversation_turns.conversation_id = ?
+  -- Keep IN identical to the partial index predicate. Equality alone cannot use it.
+  AND conversation_turns.state IN ('queued', 'running')
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid
@@ -6254,6 +6259,7 @@ type SelectNextQueuedConversationTurnRow struct {
 // what was never sent.
 // NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
 // offset, so a multi-byte character here silently corrupts later queries.
+// Start with the queue even when SQLite estimates few messages.
 func (q *Queries) SelectNextQueuedConversationTurn(ctx context.Context, conversationID string) (SelectNextQueuedConversationTurnRow, error) {
 	row := q.db.QueryRowContext(ctx, selectNextQueuedConversationTurn, conversationID)
 	var i SelectNextQueuedConversationTurnRow
@@ -6522,11 +6528,13 @@ SELECT conversation_turns.id,
        conversation_messages.sender_host_project_id,
        conversation_turns.provider_switch_json,
        conversation_messages.authored_by_user
-FROM conversation_turns
-JOIN conversation_messages
+FROM conversation_turns INDEXED BY idx_conversation_turns_active_state
+CROSS JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
     AND conversation_messages.role = 'user'
 WHERE conversation_turns.conversation_id = ?
+  -- Keep IN identical to the partial index predicate. Equality alone cannot use it.
+  AND conversation_turns.state IN ('queued', 'running')
   AND conversation_turns.state = 'queued'
   AND conversation_turns.promotion_started_at IS NULL
 ORDER BY conversation_turns.requested_at, conversation_turns.rowid
@@ -6548,6 +6556,7 @@ type SelectQueuedConversationBatchRow struct {
 	AuthoredByUser      int64
 }
 
+// Start with the queue even when SQLite estimates few messages.
 func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversationID string) ([]SelectQueuedConversationBatchRow, error) {
 	rows, err := q.db.QueryContext(ctx, selectQueuedConversationBatch, conversationID)
 	if err != nil {
@@ -7542,7 +7551,7 @@ func (q *Queries) SettleConversationActivity(ctx context.Context, arg SettleConv
 const settleConversationActivityByRequest = `-- name: SettleConversationActivityByRequest :exec
 UPDATE conversation_activities
 SET status = ?, summary = ?, detail_json = ?, revision = revision + 1, updated_at = ?
-WHERE conversation_id = ? AND request_id = ? AND status IN ('pending', 'running')
+WHERE conversation_id = ? AND request_id <> '' AND request_id = ? AND status IN ('pending', 'running')
 `
 
 type SettleConversationActivityByRequestParams struct {
@@ -7554,6 +7563,7 @@ type SettleConversationActivityByRequestParams struct {
 	RequestID      string
 }
 
+// Keep request_id <> ” explicit so SQLite can use the partial unique index.
 func (q *Queries) SettleConversationActivityByRequest(ctx context.Context, arg SettleConversationActivityByRequestParams) error {
 	_, err := q.db.ExecContext(ctx, settleConversationActivityByRequest,
 		arg.Status,

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -41,6 +42,7 @@ type lineageProbe struct {
 }
 
 func (p *lineageProbe) ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error) {
+	p.query, p.args = q, args
 	return p.db.ExecContext(ctx, q, args...)
 }
 
@@ -111,6 +113,40 @@ func (p *lineageProbe) rows(t *testing.T, query string) [][]string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// Keep the active and request indexes sparse relative to the transcript.
+// The two queued turns and the one running turn follow 1,000 settled turns.
+func reconnectPlanFixture(t *testing.T) (*lineageProbe, string) {
+	t.Helper()
+	dir := t.TempDir()
+	_, _, id := conversationFixtureIn(t, sqlitetest.MustOpenAt(t, dir))
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	const rows = `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 1003)
+`
+	for _, stmt := range []string{
+		`INSERT INTO conversation_turns (id,conversation_id,branch_id,handled_by_session_id,state,requested_at,completed_at)
+SELECT 'turn-'||i,id,active_branch_id,current_session_id,
+       CASE WHEN i<=1000 THEN 'completed' WHEN i=1001 THEN 'running' ELSE 'queued' END,
+       ?2, CASE WHEN i<=1000 THEN ?2 END FROM conversations,n WHERE id=?1`,
+		`INSERT INTO conversation_messages (id,conversation_id,branch_id,turn_id,sequence,role,origin,created_at,updated_at)
+SELECT 'msg-'||i,id,active_branch_id,'turn-'||i,2*i,'user','human',?2,?2 FROM conversations,n WHERE id=?1`,
+		`INSERT INTO conversation_activities (id,conversation_id,branch_id,turn_id,sequence,kind,status,request_id,created_at,updated_at)
+SELECT 'act-'||i,id,active_branch_id,'turn-'||i,2*i+1,
+       CASE WHEN i=1001 THEN 'user_input' ELSE 'command' END,
+       CASE WHEN i=1001 THEN 'pending' WHEN i=1000 THEN 'running' ELSE 'completed' END,
+       CASE WHEN i=1001 THEN 'request' ELSE '' END,?2,?2 FROM conversations,n WHERE id=?1 AND i<=1001`,
+	} {
+		if _, err := db.ExecContext(t.Context(), rows+stmt, id, histClock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &lineageProbe{db: db}, id
 }
 
 // seedForkedConversation builds root -> child -> nested branches with enough
@@ -195,6 +231,44 @@ func seedForkedConversation(t *testing.T, s *sqlite.Store) (conversationID strin
 		visibleTurns = append(visibleTurns, fmt.Sprintf("turn-n%02d", i))
 	}
 	return conversation.ID, visibleTurns
+}
+
+func TestReconnectLookupsUsePartialIndexes(t *testing.T) {
+	ctx := t.Context()
+	probe, id := reconnectPlanFixture(t)
+	q := gen.New(probe)
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			if _, err := probe.db.ExecContext(ctx, "ANALYZE"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(err error, index string) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan := probe.plan(t); !strings.Contains(plan, index) {
+				t.Errorf("expected %s (analyzed=%v):\n%s", index, analyzed, plan)
+			}
+		}
+		const active = "idx_conversation_turns_active_state (state=? AND conversation_id=?)"
+		check(q.FailReservedQueuedConversationTurns(ctx, gen.FailReservedQueuedConversationTurnsParams{ConversationID: id, CompletedAt: sql.NullTime{Time: histClock, Valid: true}}), active)
+		_, err := q.SelectNextQueuedConversationTurn(ctx, id)
+		check(err, active)
+		batch, err := q.SelectQueuedConversationBatch(ctx, id)
+		check(err, active)
+		if len(batch) != 2 {
+			t.Fatalf("queued batch: got %d turns, want 2", len(batch))
+		}
+		if _, err := q.SelectConversationActivityByRequest(ctx, gen.SelectConversationActivityByRequestParams{ConversationID: id}); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("empty request ID: got %v, want no rows", err)
+		}
+		const request = "idx_conversation_activities_request (conversation_id=? AND request_id=?)"
+		_, err = q.SelectConversationActivityByRequest(ctx, gen.SelectConversationActivityByRequestParams{ConversationID: id, RequestID: "request"})
+		check(err, request)
+		check(q.SettleConversationActivityByRequest(ctx, gen.SettleConversationActivityByRequestParams{ConversationID: id, RequestID: "request", Status: "pending", UpdatedAt: histClock}), request)
+	}
 }
 
 func TestLineageTurnQueriesAreBoundByConversation(t *testing.T) {
