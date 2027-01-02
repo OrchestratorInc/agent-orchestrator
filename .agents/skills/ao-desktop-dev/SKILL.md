@@ -125,6 +125,8 @@ If several AO windows exist, identify the newest Electron main process belonging
 osascript -e 'tell application "System Events" to set frontmost of first process whose unix id is <verified-pid> to true'
 ```
 
+Take pictures and recordings at a device pixel ratio of 2. On a display with a ratio of 1, such as Xvfb, start the app with Chromium's `--force-device-scale-factor=2` and use a screen twice as wide and high, or text comes out blurry.
+
 Do not claim real data from appearance alone. Verify the selected data directory and successful API responses. Do not claim visual success from compilation alone; interact with the requested flow in Electron or ask the user for a screenshot when screen capture is unavailable.
 
 ## Reload changes correctly

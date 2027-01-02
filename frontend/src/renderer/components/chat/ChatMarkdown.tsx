@@ -118,7 +118,7 @@ import { commandToRun } from "./replyBubbleParts";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
 import { githubLinkLabel, LINK_CHIP_CLASS, LinkSiteChipContent, LinkSiteIcon, linkSiteLabel } from "./LinkSiteChip";
 import { BubbleReplies } from "./BubbleReplies";
-import { LinkedSession } from "./LinkedSession";
+import { LinkedSession, LinkedSessionUrl } from "./LinkedSession";
 import { PlaceChipContent } from "./PlaceChip";
 import { AOMascot } from "../AOMascot";
 import { ChipLabel, COMPOSER_CHIP_LINK_CLASS, ComposerChipFace, ComposerChipSourcesContext, composerChipClass, LinkedSessionChipFace } from "./ComposerChip";
@@ -1068,6 +1068,9 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 			href={href}
 			noHoverPreview={hostLocal || !linkPreviews}
 			inAppOnly={hostLocal}
+			webAddress={canReadSessions && route && isSessionLink(route)
+				? (item) => <LinkedSessionUrl href={route} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind}>{item}</LinkedSessionUrl>
+				: undefined}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
 			filePath={ownArtifact ?? (filePath && href ? workspaceFileOpenTarget(href, filePath) : filePath)}

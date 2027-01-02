@@ -565,8 +565,8 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
 			"Claiming updates PR ownership metadata only; it does not check out the PR branch. Verify the workspace branch and HEAD before editing.\n\n" +
 			"With --review, the session claims someone else's PR to review it, not to work on it. It implies --no-takeover, so it never takes the PR from a session working on it. Before the claim, Orchestrator turns off the session's " +
 			"automatic fixing of CI failures, merge conflicts and review comments, and its native auto-review, so none of the PR's feedback reaches the agent. " +
-			"These are the session's \"Automatically fix\" switches, so they cover every PR it owns; use one session per review. " +
-			"To take the PR over later, claim it again with --review=false, which turns CI and review-comment fixing back on. " +
+			"These are the session's \"Auto fix PR\" switches, so they cover every PR it owns; use one session per review. " +
+			"To take the PR over later, claim it again with --review=false, which turns that fixing back on. " +
 			"Review comments posted while fixing was off are not sent, so read them on the PR.",
 		Example: `  # From inside a worker session
   ao session claim-pr 88
@@ -599,7 +599,7 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the PR")
-	cmd.Flags().BoolVar(&review, "review", false, "Claim to review someone else's PR: turn off automatic CI and review-comment fixing and native auto-review first, and refuse if another active session owns it (implies --no-takeover). --review=false turns fixing back on to take it over")
+	cmd.Flags().BoolVar(&review, "review", false, "Claim to review someone else's PR: turn off automatic CI, merge-conflict and review-comment fixing and native auto-review first, and refuse if another active session owns it (implies --no-takeover). --review=false turns fixing back on to take it over")
 	ctx.bindJSON(cmd, &opts.json)
 	return cmd
 }
@@ -612,12 +612,17 @@ type sessionAutoInjectReviewRequest struct {
 	AutoInjectReview bool `json:"autoInjectReview"`
 }
 
+type sessionAutoFixRequest struct {
+	AutoInjectConflicts bool `json:"autoInjectConflicts"`
+}
+
 type sessionAutoReviewRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
 // setSessionSwitches sets the session's CI and review-comment switches and its
-// native auto-review. A nil value leaves that switch unchanged.
+// native auto-review. A nil value leaves that switch unchanged. The CI route
+// sets merge conflicts too, on daemons with and without a switch for them.
 func (c *commandContext) setSessionSwitches(ctx context.Context, id string, ci, reviews, autoReview *bool) error {
 	base := "sessions/" + url.PathEscape(id)
 	if ci != nil {
@@ -639,8 +644,8 @@ func (c *commandContext) setSessionSwitches(ctx context.Context, id string, ci, 
 }
 
 // setSessionReview sets the switches a review claim controls. review turns
-// the session's automatic CI and review-comment fixing and its native
-// auto-review off; !review turns CI and review-comment fixing back on to take
+// the session's automatic CI, merge-conflict and review-comment fixing and its
+// native auto-review off; !review turns that fixing back on to take
 // the PR over and leaves native auto-review as it is.
 func (c *commandContext) setSessionReview(ctx context.Context, id string, review bool) error {
 	fix := !review
@@ -656,6 +661,8 @@ type sessionSwitchesResponse struct {
 		AutoInjectCI      bool `json:"autoInjectCI"`
 		AutoInjectReview  bool `json:"autoInjectReview"`
 		AutoReviewEnabled bool `json:"autoReviewEnabled"`
+		// AutoInjectConflicts is nil from a daemon without that switch.
+		AutoInjectConflicts *bool `json:"autoInjectConflicts"`
 	} `json:"session"`
 }
 
@@ -729,6 +736,11 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 			}
 			if restoreErr := c.setSessionSwitches(ctx, id, &prev.AutoInjectCI, &prev.AutoInjectReview, autoReview); restoreErr != nil {
 				return fmt.Errorf("%w; restoring the session's automatic fixing switches also failed: %w", err, restoreErr)
+			}
+			if conflicts := prev.AutoInjectConflicts; conflicts != nil && *conflicts != prev.AutoInjectCI {
+				if restoreErr := c.patchJSON(ctx, "sessions/"+url.PathEscape(id)+"/auto-fix", sessionAutoFixRequest{AutoInjectConflicts: *conflicts}, nil); restoreErr != nil {
+					return fmt.Errorf("%w; restoring automatic merge-conflict fixing also failed: %w", err, restoreErr)
+				}
 			}
 			return err
 		}
