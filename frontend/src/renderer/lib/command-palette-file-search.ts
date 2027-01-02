@@ -86,8 +86,7 @@ export function commandPaletteExactFileSearchQueryOptions(
 					params: { path: { sessionId: target.sessionId }, query: { query, limit: 100, ...(cursor ? { cursor } : {}) } },
 					signal,
 				});
-				if (error) throw apiErrorException(error, errorMessage);
-				if (!data) throw new Error(errorMessage);
+				if (error || !data) throw apiErrorException(error, errorMessage);
 				const page = normalizeSearchResponse(data);
 				truncated ||= page.truncated;
 				for (const item of page.results) {
