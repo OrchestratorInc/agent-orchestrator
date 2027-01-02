@@ -58,6 +58,11 @@ export function isNetErrorMessage(message: string | undefined): boolean {
 	return /^net::/i.test(message ?? "");
 }
 
+/** Unanchored: electron-updater's GitHub provider wraps the request error in its own message. */
+export function isOfflineErrorMessage(message: string | undefined): boolean {
+	return /\bnet::ERR_INTERNET_DISCONNECTED\b/i.test(message ?? "");
+}
+
 /**
  * Buckets an updater error into a safe category.
  *

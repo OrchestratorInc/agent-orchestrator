@@ -82,6 +82,9 @@ export interface UpdateStatus {
 	// checks are not getting through, so the UI can offer a retry instead of
 	// rendering nothing at all.
 	checksFailing?: boolean;
+	// The latest check failed because this computer is offline. Excludes
+	// staleCheckNudge and checksFailing: a restart would not help (#12850).
+	offline?: boolean;
 	checkError?: string;
 	// What `message` (on an error status) and `checkError` say, when the main
 	// process rewrote an updater failure. The renderer shows that sentence in the
