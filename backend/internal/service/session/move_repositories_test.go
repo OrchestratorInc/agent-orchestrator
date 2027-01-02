@@ -472,11 +472,21 @@ func TestCompletingAMoveTakesOnlyWhatOriginHas(t *testing.T) {
 		t.Fatalf("the refused export moved the session to %v, archived %v, or changed its folder", rec.MovedTo, c.fc.killed)
 	}
 
+	done := MoveCompleteInput{Destination: domain.SessionMove{MoveID: "m-1", OrgID: "o", SessionID: "cloud-1"}}
+	moveGit(t, api, "remote", "set-url", "origin", filepath.Join(origins, "gone.git"))
+	_, err = c.svc.CompleteMove(context.Background(), "ws-1", done)
+	if got := moveRefusal(t, err); got.Code != "MOVE_NOT_SETTLED" || got.Kind != apierr.KindUnavailable || !strings.Contains(got.Message, "GitHub") || strings.Contains(got.Message, "gone.git") {
+		t.Fatalf("completing without origin = %v", err)
+	}
+	if c.st.sessions["ws-1"].MovedTo == nil || len(c.fc.killed) != 0 || moveState(t, api) != before {
+		t.Fatal("lost the move, archived it or changed the folder without checking origin")
+	}
+	moveGit(t, api, "remote", "set-url", "origin", filepath.Join(origins, "api.git"))
+
 	lock := moveGit(t, api, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")
 	if err := os.WriteFile(lock, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	done := MoveCompleteInput{Destination: domain.SessionMove{MoveID: "m-1", OrgID: "o", SessionID: "cloud-1"}}
 	_, err = c.svc.CompleteMove(context.Background(), "ws-1", done)
 	if got := moveRefusal(t, err); got.Code != "MOVE_FOLDER_BUSY" || got.Kind != apierr.KindUnavailable || !strings.Contains(got.Message, lock) || len(c.fc.killed) != 0 {
 		t.Fatalf("completing in a locked folder = %v, archived %v", err, c.fc.killed)

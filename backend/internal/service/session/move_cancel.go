@@ -23,15 +23,17 @@ var (
 	errSessionMoving = apierr.Conflict("SESSION_MOVING", "Another move of this session is in progress, so its agent stays stopped.", nil)
 	// The next try can work, so these are no final refusals.
 	errMoveSessionLeft  = apierr.Unavailable("MOVE_SESSION_LEFT", "The session this move started to make on this computer could not be removed yet, so the move is not cancelled. Try again in a moment.")
-	errMoveNotSettled   = apierr.Unavailable("MOVE_NOT_SETTLED", "The session runs in Orchestrator Cloud, but its folder here could not be put in order yet. Try again in a moment.")
+	errMoveNotSettled   = apierr.Unavailable("MOVE_NOT_SETTLED", "Orchestrator could not finish updating the local folder for the session that moved to Cloud.")
 	errMoveAgentRunning = apierr.Unavailable("MOVE_AGENT_RUNNING", "The agent this move started on this computer could not be stopped yet, so the move is not cancelled. Try again in a moment.")
 )
 
-// moveFolderBusy says what someone has to end in the folder before the archive
-// can go on, or is nil when a later try can work by itself.
-func moveFolderBusy(worktree string, err error) error {
+func moveSettlementError(worktree string, err error) error {
 	var locked *sessionmove.IndexLockedError
 	switch {
+	case errors.Is(err, sessionmove.ErrRemoteUnreachable), errors.Is(err, sessionmove.ErrRemoteStalled):
+		return apierr.Unavailable("MOVE_NOT_SETTLED", "Orchestrator could not reach GitHub to verify the pushed commit for "+worktree+". Check your connection.")
+	case errors.Is(err, sessionmove.ErrRemoteAuth):
+		return apierr.Unavailable("MOVE_NOT_SETTLED", "Orchestrator could not verify the pushed commit on GitHub. Check your Git credentials for "+worktree+".")
 	case errors.Is(err, sessionmove.ErrOperationInProgress):
 		return apierr.Unavailable("MOVE_FOLDER_BUSY", "The session runs in Orchestrator Cloud, but a merge or rebase is unfinished in its folder here, "+worktree+". Finish or abort it so that the session can be archived here.")
 	case errors.As(err, &locked):
