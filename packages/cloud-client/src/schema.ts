@@ -11732,6 +11732,8 @@ export interface components {
             chatSettings: components["schemas"]["SessionChatSettings"];
             /** @description Whether the person reading this stream owns the session and may change chatSettings (sessionSetChatSettings). */
             canConfigure: boolean;
+            /** @description Opaque version of the session subagent list, including nested and ended subagents. Refresh listSubagents when it changes. Present even for an empty list on servers supporting live updates. */
+            subagentsVersion?: string;
             /** @description Changes whenever a merge request in the session's project is asked for or decided, so a client re-reads them at once. Absent while the project has none. */
             mergeRequestsVersion?: string;
             /** @description Changes whenever a repository request in the session's project is made or decided (listProjectRepositoryRequests), so a client re-reads them at once. It is project-wide, like mergeRequestsVersion, so a request made by another of the project's sessions changes it too. Absent while the project has none. */

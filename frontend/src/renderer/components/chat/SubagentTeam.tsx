@@ -481,7 +481,7 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 
 /** The line of a child that has its own conversation, read from there. */
 function SessionLineText({ agent }: { agent: Subagent }) {
-	const { snapshot } = useContext(SubagentSourceContext).useConversation(launchedSession(agent.launch), useContext(ChatHostId));
+	const { snapshot } = useContext(SubagentSourceContext).useConversation(launchedSession(agent.launch), useContext(ChatHostId), "preview");
 	const steps = useMemo(
 		() => (snapshot ? sessionChildTranscript(agent, snapshot.items, true).steps.filter((step) => !step.detail?.sentToChild) : []),
 		[agent, snapshot],

@@ -2279,6 +2279,7 @@ export interface CloudCpSessionLive {
 	chatSettings: CloudCpSessionChatSettings;
 	/** Whether the person reading the stream owns the session and may change chatSettings. */
 	canConfigure: boolean;
+	subagentsVersion?: string;
 	/** Changes whenever a merge request in the project is asked for or decided. */
 	mergeRequestsVersion?: string;
 	repositoryRequestsVersion?: string;
