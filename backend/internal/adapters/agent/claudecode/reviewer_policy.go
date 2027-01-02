@@ -3,6 +3,7 @@ package claudecode
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -105,6 +106,117 @@ const reviewerSubmitCommand = `(?:` + ports.ReviewPostCommandPattern +
 
 var reviewerSubmitPipe = regexp.MustCompile(`^printf '%s' ` + reviewerSubmitJSONLiteral + ` \| ` + reviewerSubmitCommand + `$`)
 var reviewerSubmitHeredoc = regexp.MustCompile(`^` + reviewerSubmitCommand + ` <<'` + ports.ReviewSubmitHeredocDelimiter + `'\n(?P<body>(?s:.*\n)?)` + ports.ReviewSubmitHeredocDelimiter + `\n?$`)
+
+// Unquoted only: the shell strips quotes, which would hide a flag such as '--output=x'.
+const reviewerReadWord = `[A-Za-z0-9_@%+=:,./~^-]+`
+
+const reviewerReadJQ = `'[^'\n]*'`
+
+// RTK's PreToolUse hook rewrites read commands to `rtk <command>` before the permission check.
+var reviewerRTKReadCommand = regexp.MustCompile(`^rtk (?:` +
+	`(?:git (?:diff|show|log|status)|gh pr (?:view|diff|checks))(?: ` + reviewerReadWord + `)*` +
+	`|gh api repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./=%:@~+,-]+(?: (?:--paginate|--slurp|(?:--jq|-q) ` + reviewerReadJQ + `))*` +
+	`)$`)
+
+// These write a file, run a helper, read outside the checkout, or never return.
+var reviewerReadBannedFlags = []string{"--output", "--ext-diff", "--textconv", "--no-index", "--watch", "--web"}
+
+// gh runs --jq with the process environment, so env and $ENV print its secrets.
+// `.env` is a response field, but `..env` and `1.env` are not.
+var reviewerJQEnvironment = regexp.MustCompile(`(?i)(?:^|[^.\w]|[.\d]\.)env\b`)
+
+var reviewerJQString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+var reviewerJQLiteral = regexp.MustCompile(reviewerReadJQ)
+
+var reviewerPathOutside = regexp.MustCompile(`^(?:/|~|[A-Za-z]:)`)
+
+// ReviewerReadCommandAllowed reports whether command is an RTK-rewritten read-only git or gh command.
+func ReviewerReadCommandAllowed(command string) bool {
+	command = strings.TrimSpace(command)
+	if !reviewerRTKReadCommand.MatchString(command) {
+		return false
+	}
+	words := strings.Fields(command)
+	if words[1] == "gh" && words[2] == "api" {
+		return !escapesDirectory(words[3]) && !strings.Contains(strings.ToLower(words[3]), "%2e") &&
+			!slices.ContainsFunc(reviewerJQLiteral.FindAllString(command, -1), jqReadsEnvironment)
+	}
+	for i, word := range words[3:] {
+		if words[1] == "gh" {
+			filter, ok := strings.CutPrefix(word, "--jq")
+			if !ok {
+				_, filter, ok = cutShortOptionValue(word, "Rqt")
+				ok = ok && strings.HasPrefix(filter, "q")
+				filter = strings.TrimPrefix(filter, "q")
+			}
+			if ok && filter == "" && i+4 < len(words) {
+				filter = words[i+4]
+			}
+			if ok && jqReadsEnvironment(filter) {
+				return false
+			}
+		}
+		if !strings.HasPrefix(word, "-") {
+			// git diff compares files outside the checkout even without --no-index.
+			if words[1] == "git" && (reviewerPathOutside.MatchString(word) || escapesDirectory(word)) {
+				return false
+			}
+			continue
+		}
+		if !strings.HasPrefix(word, "--") {
+			// git -O reads an order file from any path.
+			valued, banned := "SG", "O"
+			if words[1] == "gh" {
+				valued, banned = "Rqt", "w"
+			}
+			flags, _, _ := cutShortOptionValue(word, valued)
+			if strings.HasPrefix(word, "-o") || strings.Contains(flags, banned) {
+				return false
+			}
+			continue
+		}
+		name, _, _ := strings.Cut(word, "=")
+		if strings.HasPrefix(name, "--output") {
+			return false
+		}
+		for _, banned := range reviewerReadBannedFlags {
+			// git accepts any unambiguous abbreviation of a flag.
+			if len(name) >= 3 && strings.HasPrefix(banned, name) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// cutShortOptionValue splits a word such as `-pSFOO` before the first option in valued, which takes the rest as its value.
+func cutShortOptionValue(word, valued string) (flags, rest string, found bool) {
+	if !strings.HasPrefix(word, "-") || strings.HasPrefix(word, "--") {
+		return word, "", false
+	}
+	if i := strings.IndexAny(word, valued); i >= 0 {
+		return word[:i], word[i:], true
+	}
+	return word, "", false
+}
+
+func jqReadsEnvironment(filter string) bool {
+	// An interpolated string runs code, so only filters without one have their strings ignored.
+	if !strings.Contains(filter, `\(`) {
+		filter = reviewerJQString.ReplaceAllString(filter, `""`)
+	}
+	return reviewerJQEnvironment.MatchString(filter)
+}
+
+func escapesDirectory(path string) bool {
+	return slices.Contains(strings.Split(path, "/"), "..")
+}
+
+// ReviewerCommandAllowed admits the exact submit shapes and RTK-rewritten read commands.
+func ReviewerCommandAllowed(command, workerSessionID string) bool {
+	return ReviewerReadCommandAllowed(command) || ReviewerSubmitCommandAllowed(command, workerSessionID)
+}
 
 // ReviewerSubmitCommandAllowed validates the whole shell command for both a
 // reviewer pane and Chat. A missing worker id indicates a broken launch.
