@@ -12,6 +12,8 @@ export type ConnectedHostView = {
 	missedCheck?: true;
 };
 
+const PROBE_PORT = 1;
+
 type StartProxy = (entry: RemoteEntry, onHeard: () => void) => Promise<ActiveProxy>;
 
 /** One loopback proxy per connected host. */
@@ -112,6 +114,13 @@ export class RemoteRegistry {
 	loopbackReach(hostId: string): Promise<boolean> {
 		const connected = [...this.live.values()].find(({ view }) => view.hostId === hostId);
 		return connected ? connected.proxy.loopbackReach() : Promise.resolve(false);
+	}
+
+	isViewOnly(hostId: string): Promise<boolean> {
+		return this.openLoopbackTunnel(hostId, PROBE_PORT).then((tunnel) => {
+			tunnel.destroy();
+			return false;
+		}, (error: unknown) => error instanceof AoError && error.code === "VIEW_ONLY");
 	}
 
 	disconnect(url: string): Promise<void> {

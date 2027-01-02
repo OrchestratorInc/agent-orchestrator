@@ -1065,6 +1065,7 @@
 	"browser.continueElsewhere.reason.verification": "{{host}} sigue pidiendo comprobar que eres humano aquí.",
 	"browser.continueElsewhere.reason.blocked": "{{host}} está bloqueando este navegador.",
 	"browser.continueElsewhere.reason.signin": "Google no te deja iniciar sesión desde este navegador.",
+	"browser.hostViewOnly": "Este host da a tus dispositivos acceso de solo lectura, así que sus páginas de localhost no se pueden abrir aquí. Para abrirlas, ve a {{settings}} > {{page}} > {{setting}} en ese equipo y elige {{access}}, o ejecuta {{command}} allí.",
 	"browser.screenshotCopied": "Captura copiada al portapapeles",
 	"browser.screenshotFailed": "No se pudo tomar la captura",
 	"browser.downloads.title": "Descargas",

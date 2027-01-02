@@ -1044,6 +1044,7 @@
 	"browser.continueElsewhere.reason.verification": "{{host}} keeps asking to check you're human here.",
 	"browser.continueElsewhere.reason.blocked": "{{host}} is blocking this browser.",
 	"browser.continueElsewhere.reason.signin": "Google won't sign you in from this browser.",
+	"browser.hostViewOnly": "This host gives your devices view only access, so its localhost pages can't open here. To open them, go to {{settings}} > {{page}} > {{setting}} on that computer and choose {{access}}, or run {{command}} there.",
 	"browser.screenshotCopied": "Screenshot copied to clipboard",
 	"browser.screenshotFailed": "Could not take screenshot",
 	"browser.downloads.title": "Downloads",

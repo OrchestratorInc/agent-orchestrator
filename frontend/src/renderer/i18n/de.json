@@ -1041,6 +1041,7 @@
 	"browser.continueElsewhere.reason.verification": "{{host}} will hier immer wieder prüfen, ob du ein Mensch bist.",
 	"browser.continueElsewhere.reason.blocked": "{{host}} blockiert diesen Browser.",
 	"browser.continueElsewhere.reason.signin": "Google lässt dich in diesem Browser nicht anmelden.",
+	"browser.hostViewOnly": "Dieser Host gibt deinen Geräten nur Lesezugriff, daher lassen sich seine localhost-Seiten hier nicht öffnen. Um sie zu öffnen, wähle auf jenem Computer unter {{settings}} > {{page}} > {{setting}} die Option {{access}} oder führe dort {{command}} aus.",
 	"browser.screenshotCopied": "Screenshot in die Zwischenablage kopiert",
 	"browser.screenshotFailed": "Screenshot konnte nicht aufgenommen werden",
 	"browser.downloads.title": "Downloads",

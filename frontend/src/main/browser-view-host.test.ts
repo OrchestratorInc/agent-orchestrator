@@ -1250,6 +1250,7 @@ function setupTabHost(
 		agentIdleReleaseMs?: number;
 		openInUserBrowser?: (url: string) => Promise<{ name: string; chrome: boolean }>;
 		routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
+		isHostViewOnly?: (hostId: string) => Promise<boolean>;
 		openSessionLink?: (url: string) => void;
 		/** Flip `destroyed` to model the BaseWindow closing under the host. */
 		window?: { destroyed: boolean; focused?: boolean };
@@ -1529,6 +1530,7 @@ function setupTabHost(
 		isProjectBrowserTemporary: overrides?.isProjectBrowserTemporary,
 		openInUserBrowser: overrides?.openInUserBrowser,
 		routeBrowserPartition: overrides?.routeBrowserPartition,
+		isHostViewOnly: overrides?.isHostViewOnly,
 		openSessionLink: overrides?.openSessionLink,
 		// Real hosts show a never-shown agent tab for 300 ms before parking it.
 		agentIdleReleaseMs: overrides?.agentIdleReleaseMs,
@@ -7660,6 +7662,59 @@ describe("browser:setBounds", () => {
 		expect(webContents.reload).toHaveBeenCalled();
 		expect(view.setBounds).toHaveBeenLastCalledWith({ x: 100, y: 20, width: 320, height: 240 });
 		expect(view.setVisible).toHaveBeenLastCalledWith(false);
+	});
+
+	it("keeps the load error after loading stops, until another page opens", async () => {
+		const { emit, invoke, sent, setCurrentURL, view, webContentsListeners } = setupHost();
+		await invoke("browser:ensure", "sess-1");
+		setCurrentURL("http://localhost:4173/");
+		const place = (revision: number) => emit("browser:setBounds", 1, {
+			viewId: "1:sess-1",
+			revision,
+			rect: { x: 100, y: 20, width: 320, height: 240 },
+			visible: true,
+		});
+		place(1);
+		const navState = () => sent.filter((entry) => entry.channel === "browser:navState").at(-1)?.payload;
+
+		webContentsListeners.get("did-fail-load")?.(
+			{} as never,
+			-102 as never,
+			"ERR_CONNECTION_REFUSED" as never,
+			"http://localhost:4173/" as never,
+			true as never,
+		);
+		webContentsListeners.get("did-stop-loading")?.();
+		expect(navState()).toMatchObject({ error: "ERR_CONNECTION_REFUSED" });
+		place(2);
+		expect(view.setVisible).toHaveBeenLastCalledWith(false);
+
+		webContentsListeners.get("did-navigate")?.({} as never, "http://localhost:4173/" as never);
+		expect(navState()).not.toHaveProperty("error");
+		expect(view.setVisible).toHaveBeenLastCalledWith(true);
+	});
+
+	it.each([
+		["http://localhost:3000/", true, true],
+		["http://localhost:3000/", false, undefined],
+		["https://nope.example/", true, undefined],
+	])("says when a view only host refused %s (view only: %s)", async (url, viewOnly, hostViewOnly) => {
+		const isHostViewOnly = vi.fn(async () => viewOnly);
+		const { invoke, sent, views } = setupTabHost(undefined, false, undefined, undefined, undefined, { isHostViewOnly });
+		await invoke("browser:ensure", "remote:h_box:s1");
+
+		views[0]!.listeners.get("did-fail-load")?.(
+			{} as never,
+			-120 as never,
+			"ERR_SOCKS_CONNECTION_FAILED" as never,
+			url as never,
+			true as never,
+		);
+		views[0]!.listeners.get("did-stop-loading")?.();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		const state = sent.filter((entry) => entry.channel === "browser:navState").at(-1)?.payload as BrowserNavState;
+		expect([state.error, state.hostViewOnly]).toEqual(["ERR_SOCKS_CONNECTION_FAILED", hostViewOnly]);
 	});
 
 	it("does not hide the page when a subresource fails to load", async () => {

@@ -1041,6 +1041,7 @@
 	"browser.continueElsewhere.reason.verification": "{{host}} がここで人間かどうかの確認を繰り返しています。",
 	"browser.continueElsewhere.reason.blocked": "{{host}} がこのブラウザをブロックしています。",
 	"browser.continueElsewhere.reason.signin": "Google はこのブラウザからのログインを許可していません。",
+	"browser.hostViewOnly": "このホストはデバイスに閲覧のみを許可しているため、ホストの localhost ページをここで開けません。開くには、そのコンピューターの {{settings}} > {{page}} > {{setting}} で「{{access}}」を選択するか、そのコンピューターで {{command}} を実行してください。",
 	"browser.screenshotCopied": "スクリーンショットをクリップボードにコピーしました",
 	"browser.screenshotFailed": "スクリーンショットを撮れませんでした",
 	"browser.downloads.title": "ダウンロード",

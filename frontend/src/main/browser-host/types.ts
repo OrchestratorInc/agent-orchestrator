@@ -51,6 +51,8 @@ export type BrowserNavState = {
   canGoForward: boolean;
   isLoading: boolean;
   error?: string;
+  /** The load failed because the session's host only gives view only access. */
+  hostViewOnly?: true;
   /** The page's site refuses this browser (see browser-site-block.ts). */
   siteBlock?: BrowserSiteBlock;
 };
@@ -400,6 +402,7 @@ export type BrowserViewHostOptions = {
   // Configures a browser partition's session before its first page exists.
   prepareBrowserPartition?: (partition: string) => void;
   routeBrowserPartition?: (partition: string, hostId: string) => Promise<void>;
+  isHostViewOnly?: (hostId: string) => Promise<boolean>;
   // Electron 44 removed clipboard.writeImage; main.ts adapts the async
   // ClipboardItem API to this narrow image-only writer.
   clipboard?: { writeImage(image: Electron.NativeImage): void | Promise<void> };
@@ -558,6 +561,8 @@ export type BrowserEntry = {
   // Main-frame navigation started inside the page (clicking a link, script
   // location change, reload) before the document commits or finishes loading.
   navigatingUrl?: string;
+  /** Why the page on screen is not there; kept until another document commits. */
+  loadFailure?: Pick<BrowserNavState, "error" | "hostViewOnly">;
   /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };

@@ -22,6 +22,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import path from "node:path";
 import type { Duplex } from "node:stream";
+import { json } from "node:stream/consumers";
 import { WebSocket, createWebSocketStream } from "ws";
 import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
 import { isUnreachableFetchError } from "./network-unreachable";
@@ -581,10 +582,21 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			await new Promise<void>((resolve, reject) => {
 				socket.once("open", () => resolve());
 				socket.once("unexpected-response", (request, response) => {
-					response.resume();
-					request.destroy();
 					const message = `localhost tunnel to port ${loopbackPort} answered ${response.statusCode}`;
-					reject(new AoError(response.headers["x-ao-loopback-refused"] === "1" ? "LOOPBACK_PORT_REFUSED" : "LOOPBACK_TUNNEL_UNAVAILABLE", message));
+					const refuse = (code: string) => {
+						request.destroy();
+						reject(new AoError(code, message));
+					};
+					const portRefused = response.headers["x-ao-loopback-refused"] === "1";
+					if (portRefused || response.statusCode !== 403) {
+						response.resume();
+						refuse(portRefused ? "LOOPBACK_PORT_REFUSED" : "LOOPBACK_TUNNEL_UNAVAILABLE");
+						return;
+					}
+					void json(response).catch(() => null).then((body) => {
+						const viewOnly = (body as { code?: unknown } | null)?.code === "VIEW_ONLY";
+						refuse(viewOnly ? "VIEW_ONLY" : "LOOPBACK_TUNNEL_UNAVAILABLE");
+					});
 				});
 				socket.once("error", reject);
 			});

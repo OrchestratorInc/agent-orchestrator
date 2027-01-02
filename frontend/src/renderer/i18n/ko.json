@@ -1041,6 +1041,7 @@
 	"browser.continueElsewhere.reason.verification": "{{host}}에서 사람인지 확인을 계속 요청합니다.",
 	"browser.continueElsewhere.reason.blocked": "{{host}}에서 이 브라우저를 차단하고 있습니다.",
 	"browser.continueElsewhere.reason.signin": "Google에서 이 브라우저로는 로그인할 수 없습니다.",
+	"browser.hostViewOnly": "이 호스트는 내 기기에 보기 전용 액세스만 허용하므로 호스트의 localhost 페이지를 여기에서 열 수 없습니다. 열려면 해당 컴퓨터의 {{settings}} > {{page}} > {{setting}}에서 {{access}}를 선택하거나 해당 컴퓨터에서 {{command}} 명령을 실행하세요.",
 	"browser.screenshotCopied": "스크린샷을 클립보드에 복사했습니다",
 	"browser.screenshotFailed": "스크린샷을 찍을 수 없습니다",
 	"browser.downloads.title": "다운로드",

@@ -1049,6 +1049,7 @@
 	"browser.continueElsewhere.reason.verification": "{{host}} снова и снова просит подтвердить, что вы человек.",
 	"browser.continueElsewhere.reason.blocked": "{{host}} блокирует этот браузер.",
 	"browser.continueElsewhere.reason.signin": "Google не разрешает вход из этого браузера.",
+	"browser.hostViewOnly": "Этот хост даёт вашим устройствам доступ только для просмотра, поэтому его страницы localhost нельзя открыть здесь. Чтобы открыть их, на том компьютере перейдите в {{settings}} > {{page}} > {{setting}} и выберите «{{access}}» или выполните там команду {{command}}.",
 	"browser.screenshotCopied": "Снимок экрана скопирован в буфер обмена",
 	"browser.screenshotFailed": "Не удалось сделать снимок экрана",
 	"browser.downloads.title": "Загрузки",

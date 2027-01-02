@@ -969,6 +969,7 @@
 	"browser.continueElsewhere.reason.verification": "{{host}} burada insan olduğunuzu doğrulamanızı sürekli istiyor.",
 	"browser.continueElsewhere.reason.blocked": "{{host}} bu tarayıcıyı engelliyor.",
 	"browser.continueElsewhere.reason.signin": "Google bu tarayıcıdan oturum açmanıza izin vermiyor.",
+	"browser.hostViewOnly": "Bu makine cihazlarına yalnızca görüntüleme erişimi veriyor, bu yüzden localhost sayfaları burada açılamaz. Açmak için o bilgisayarda {{settings}} > {{page}} > {{setting}} bölümüne gidip {{access}} seçeneğini belirle veya orada {{command}} komutunu çalıştır.",
 	"browser.screenshotCopied": "Ekran görüntüsü panoya kopyalandı",
 	"browser.screenshotFailed": "Ekran görüntüsü alınamadı",
 	"browser.downloads.title": "İndirilenler",

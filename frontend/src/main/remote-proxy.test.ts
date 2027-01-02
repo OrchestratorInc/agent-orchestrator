@@ -462,6 +462,18 @@ describe("startRemoteProxy", () => {
 		expect(tunnels).toEqual(["/api/v1/loopback-tunnel?port=3001"]);
 	});
 
+	it("tells a view only host's refusal apart from other tunnel failures", async () => {
+		let answer: { status: number; body: string; headers?: Record<string, string> } = { status: 403, body: JSON.stringify({ code: "VIEW_ONLY" }) };
+		const { port } = await startUpstream(() => answer);
+		proxy = await startRemoteProxy({ label: "workbox", url: `http://127.0.0.1:${port}`, password: "pw" });
+		await expect(proxy.openLoopbackTunnel(3000)).rejects.toMatchObject({ code: "VIEW_ONLY" });
+		answer = { status: 403, body: "forbidden" };
+		await expect(proxy.openLoopbackTunnel(3000)).rejects.toMatchObject({ code: "LOOPBACK_TUNNEL_UNAVAILABLE" });
+		answer = { status: 403, body: "nothing listens", headers: { "x-ao-loopback-refused": "1" } };
+		await expect(proxy.openLoopbackTunnel(3000)).rejects.toMatchObject({ code: "LOOPBACK_PORT_REFUSED" });
+		expect(await proxy.loopbackReach()).toBe(true);
+	});
+
 	it("sends an unmanaged preview to its own address on a host with the tunnel", async () => {
 		let tunnel: { status: number; headers?: Record<string, string> } = { status: 502, headers: { "x-ao-loopback-refused": "1" } };
 		const { port } = await startUpstream((req) => req.url?.startsWith("/api/v1/loopback-tunnel")

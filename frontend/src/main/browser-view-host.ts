@@ -52,7 +52,7 @@ import type {
 import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport } from "../shared/remote-tab";
 import { BrowserScreencast } from "./browser-screencast";
-import { type BrowserSiteBlock, classifySiteResponse } from "../shared/browser-site-block";
+import { type BrowserSiteBlock, classifySiteResponse, isLoopbackHost } from "../shared/browser-site-block";
 import type {
   BrowserLiveSink,
   BrowserLiveState,
@@ -120,6 +120,7 @@ import {
   clampBoundsToWindow,
   emptyNavState,
   externalText,
+  hostOf,
   isAgentBrowserCommandFailure,
   isAllowedBrowserURL,
   isBlankBrowserEntry,
@@ -1169,6 +1170,7 @@ export function createBrowserViewHost(
       },
       () => resetFindState(entry, session.activeTabId === entry.tabId),
       () => hideEmptyPage(session, entry),
+      async (url) => Boolean(session.hostId && isLoopbackHost(hostOf(url)) && (await options.isHostViewOnly?.(session.hostId))),
     );
     wireFaviconEvents(view.webContents, entry, () => {
       if (isCurrentEntry()) pushTabsState(options, session);
@@ -3214,7 +3216,8 @@ export function createBrowserViewHost(
     }
     const drawn = session.bounds.width > 0 && session.bounds.height > 0;
     reconcileTabZoom(session, entry);
-    applyBrowserViewBounds(entry.view, session.bounds, drawn);
+    if (entry.loadFailure) hideEmptyPage(session, entry);
+    applyBrowserViewBounds(entry.view, session.bounds, entry.loadFailure ? undefined : drawn);
     if (drawn) {
       // In the panel it draws anyway, and reports its real focus; the live
       // stream may run its own screencast on this tab.

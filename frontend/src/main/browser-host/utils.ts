@@ -661,6 +661,7 @@ export function readNavState(entry: BrowserEntry): BrowserNavState {
   return {
     viewId: entry.state.viewId,
     ...page,
+    ...entry.loadFailure,
     // about:blank is the cleared/blank state — surface it as an empty url so
     // the panel renders its "enter a URL" empty state and the address bar is
     // blank rather than showing "about:blank".
