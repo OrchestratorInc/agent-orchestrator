@@ -538,6 +538,54 @@ func TestSessionSwitchToOwnAgentWithoutPicksDoesNotRestore(t *testing.T) {
 	}
 }
 
+func TestSessionSwitchSelfIsOnlyTheCallingSession(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	t.Setenv(caller.ShellTerminalEnv, "")
+	t.Setenv("AO_SESSION_ID", "")
+	if _, _, err := executeCLI(t, deps, "session", "switch", "self", "--model", "opus"); err == nil || !strings.Contains(err.Error(), "self is the session running the command") {
+		t.Fatalf("self outside a session = %v", err)
+	}
+	t.Setenv("AO_SESSION_ID", "demo-7")
+	if _, _, err := executeCLI(t, deps, "session", "switch", "self", "--model", "opus", "--effort", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(calls.switched, []string{"demo-7"}) || calls.switches[0]["model"] != "opus" || calls.switches[0]["effort"] != "high" || calls.switches[0]["targetHarness"] != "claude-code" {
+		t.Fatalf("switched %v with %v", calls.switched, calls.switches)
+	}
+}
+
+func TestSessionSwitchSelfIsNotToldToForce(t *testing.T) {
+	t.Setenv(caller.ShellTerminalEnv, "")
+	t.Setenv("AO_SESSION_ID", "demo-7")
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	for _, code := range []string{"PROVIDER_SWITCH_busy", "PROVIDER_SWITCH_pending_interaction"} {
+		cfg := setConfigEnv(t)
+		srv, _ := switchCommandServer(t, http.StatusConflict, code)
+		writeRunFileFor(t, cfg, srv)
+		if _, _, err := executeCLI(t, deps, "session", "switch", "self", "--model", "opus"); err == nil || strings.Contains(err.Error(), "rerun with --force") || !strings.Contains(err.Error(), "ask the user") {
+			t.Fatalf("%s, self = %v", code, err)
+		}
+		if _, _, err := executeCLI(t, deps, "session", "switch", "demo-8", "--model", "opus"); err == nil || !strings.Contains(err.Error(), "rerun with --force") {
+			t.Fatalf("%s, other = %v", code, err)
+		}
+	}
+	cfg := setConfigEnv(t)
+	srv, calls := switchCommandServer(t, 0, "")
+	calls.switchBody = `{"status":"ok","settingsUpdated":true,"warnings":["the next turn uses the new ones (--force stops it now)"]}`
+	writeRunFileFor(t, cfg, srv)
+	for id, hint := range map[string]bool{"self": false, "demo-8": true} {
+		for _, format := range [][]string{nil, {"--json"}} {
+			out, errOut, err := executeCLI(t, deps, append([]string{"session", "switch", id, "--model", "opus"}, format...)...)
+			if got := out + errOut; err != nil || !strings.Contains(got, "the next turn uses the new ones") || strings.Contains(got, "--force") != hint {
+				t.Fatalf("%s %v warning = %q, %v", id, format, got, err)
+			}
+		}
+	}
+}
+
 func TestSessionSwitchResume(t *testing.T) {
 	run := func(t *testing.T, status int, code string, setup func(*switchCommandCalls), args ...string) (*switchCommandCalls, string, error) {
 		t.Helper()

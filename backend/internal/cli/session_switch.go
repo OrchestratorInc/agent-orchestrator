@@ -131,7 +131,7 @@ const switchFromLimit = 4
 func newSessionSwitchCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionSwitchOptions
 	cmd := &cobra.Command{
-		Use:   "switch <id> [agent]",
+		Use:   "switch <id>|self [agent]",
 		Short: "Switch a session to another agent, model, effort or permission mode",
 		Long: `Switch a session's agent, model, effort or permission mode in place. The
 session keeps its worktree, branch and conversation. Works for Chat and Terminal
@@ -167,10 +167,15 @@ orchestrators included, except the agent session running the command and those
 it may not switch. It runs four at a time and exits 1 if any of them was not
 switched or did not get the message.
 
+Inside a session, self is that session. Its agent is working while it runs the
+command: a Chat agent takes the new settings from its next turn, and a Terminal
+UI agent is refused, since the switch would end its turn without a reply.
+
 --message is sent to the agent once the switch completes, as ao send would.
 Run ao agent ls for the agents you can switch to.`,
 		Example: `  ao session switch ao-12 codex
   ao session switch ao-12 --model opus --effort high
+  ao session switch self --model opus
   ao session switch ao-12 codex --model gpt-6.1-sol --effort low --permission accept-edits
   ao session switch ao-12 codex --resume
   ao session switch ao-12 --model sonnet --resume
@@ -181,7 +186,7 @@ Run ao agent ls for the agents you can switch to.`,
 				low, high = 0, 1
 			}
 			if len(args) < low || len(args) > high {
-				return usageError{errors.New("usage: ao session switch <id> [agent], or ao session switch --from <agent> [agent]")}
+				return usageError{errors.New("usage: ao session switch <id>|self [agent], or ao session switch --from <agent> [agent]")}
 			}
 			return nil
 		},
@@ -212,6 +217,11 @@ Run ao agent ls for the agents you can switch to.`,
 				id, err := normalizeSessionID(args[0])
 				if err != nil {
 					return err
+				}
+				if id == "self" {
+					if id = callerSession(); id == "" {
+						return usageError{errors.New("usage: self is the session running the command; outside one, name a session id from ao session ls")}
+					}
 				}
 				var res sessionResponse
 				if err := ctx.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id), &res); err != nil {
@@ -395,6 +405,11 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 	var responseErr apiResponseError
 	hasResponseErr := errors.As(err, &responseErr)
 	picks := opts.picks()
+	if id == callerSession() {
+		for i, warning := range result.Warnings {
+			result.Warnings[i] = strings.TrimSuffix(warning, " (--force stops it now)")
+		}
+	}
 	switched.sessionSwitchResponse = result.sessionSwitchResponse
 	switch {
 	case err == nil && (result.Status != "ok" || result.SwitchPending):
@@ -438,6 +453,9 @@ func (c *commandContext) switchSession(ctx context.Context, out, errOut io.Write
 			return switched, err
 		}
 	case hasResponseErr && !opts.force && (responseErr.ErrorBody.Code == "PROVIDER_SWITCH_busy" || responseErr.ErrorBody.Code == "PROVIDER_SWITCH_pending_interaction"):
+		if id == callerSession() {
+			return switched, fmt.Errorf("%w; it is the session running this command, and --force would end its turn without a reply: ask the user to switch it once it is idle", err)
+		}
 		if opts.resume {
 			return switched, fmt.Errorf("%w; wait for it to go idle, then rerun", err)
 		}
