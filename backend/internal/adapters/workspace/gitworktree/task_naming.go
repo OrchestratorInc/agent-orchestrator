@@ -3,6 +3,7 @@ package gitworktree
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,11 @@ func (w *Workspace) RenameTaskBranch(ctx context.Context, info ports.WorkspacePr
 	if err := w.validateBranch(ctx, repos[0].RepoPath, branch); err != nil {
 		return info, err
 	}
+	unlock, err := lockRepos(ctx, repos)
+	if err != nil {
+		return info, err
+	}
+	defer unlock()
 	refsByRepo := make([][]string, len(repos))
 	for i, repo := range repos {
 		out, err := w.run(ctx, w.binary, "-C", repo.RepoPath, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
@@ -82,12 +88,47 @@ func (w *Workspace) RevertTaskBranch(ctx context.Context, renamed, original port
 	if err != nil || len(to) != len(from) {
 		return renamed, errors.Join(err, errors.New("gitworktree: task repositories changed during naming"))
 	}
+	unlock, err := lockRepos(ctx, from)
+	if err != nil {
+		return renamed, err
+	}
+	defer unlock()
 	moves := make([]branchMove, len(from))
 	for i, repo := range from {
 		moves[i] = branchMove{repo.Path, repo.Branch, to[i].Branch}
 	}
 	n, err := w.moveBranches(ctx, moves)
 	return withTaskBranches(renamed, moves[:n]), err
+}
+
+// lockRepos holds the lock of every repository a rename touches. Projects can
+// share a repository, and two simultaneous `git branch -m` to one name can both
+// succeed. Sorted, so two renames over the same repositories cannot deadlock.
+func lockRepos(ctx context.Context, repos []ports.WorkspaceRepoInfo) (func(), error) {
+	keys := make([]string, 0, len(repos))
+	for _, repo := range repos {
+		key, err := physicalAbs(repo.RepoPath)
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	var held []func()
+	release := func() {
+		for _, unlock := range held {
+			unlock()
+		}
+	}
+	for _, key := range slices.Compact(keys) {
+		unlock, err := repoLock(ctx, key)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, unlock)
+	}
+	return release, nil
 }
 
 func (w *Workspace) taskRepos(info ports.WorkspaceProjectInfo) ([]ports.WorkspaceRepoInfo, error) {

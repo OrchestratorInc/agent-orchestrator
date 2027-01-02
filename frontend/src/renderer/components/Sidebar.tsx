@@ -4625,7 +4625,7 @@ function CreateProjectButton({
 			key={orchestratorMode}
 			droppedPath={folderDropRequest}
 			onDroppedPathHandled={consumeFolderDropRequest}
-			existingProjectPaths={existingProjectPaths}
+			existingProjectPaths={orchestratorMode === "v2" ? undefined : existingProjectPaths}
 			remoteHosts={remoteHosts}
 			hostId={hostId}
 			hostLabel={host?.label ?? hostId}
@@ -4647,7 +4647,7 @@ function CreateProjectButton({
 			}}
 			onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID, hostId)}
 			onInitializeProject={(path) => hostId ? onInitializeRemoteProject(hostId, path) : onInitializeProject(path)}
-			onOpenExistingProject={onOpenExistingProject}
+			onOpenExistingProject={orchestratorMode === "v2" ? undefined : onOpenExistingProject}
 			openSignal={orchestratorMode === "v2" ? undefined : createProjectNonce}
 			// The two requests share one nonce sequence, so the newer one wins.
 			sourceSignal={(cloneSignal?.nonce ?? 0) > (cloudSourceSignal?.nonce ?? 0) ? cloneSignal : cloudSourceSignal}

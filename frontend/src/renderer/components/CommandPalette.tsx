@@ -1828,8 +1828,9 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 						})
 					}
 					onInitializeProject={initializeProjectRepository}
-					onOpenExistingProject={openExistingProject}
-					existingProjectPaths={workspaces.map((workspace) => workspace.path)}
+					// In V2 a folder already in use becomes another orchestrator.
+					onOpenExistingProject={orchestrators ? undefined : openExistingProject}
+					existingProjectPaths={orchestrators ? undefined : workspaces.map((workspace) => workspace.path)}
 					existingProjectNames={workspaces.map((workspace) => workspace.name)}
 				/>
 			) : null}

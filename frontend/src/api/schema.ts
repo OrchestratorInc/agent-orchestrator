@@ -8669,6 +8669,7 @@ export interface components {
             clonePreparationId?: string;
             config?: components["schemas"]["ProjectConfig"];
             name?: null | string;
+            newOrchestrator?: boolean;
             path: string;
             projectId?: null | string;
             repos?: components["schemas"]["AddProjectRepoInput"][];

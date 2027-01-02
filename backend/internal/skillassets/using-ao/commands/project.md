@@ -30,6 +30,8 @@ Register a local git repo as a project so sessions can be spawned in it. The pat
 
 A repository with no remote needs `--default-branch`: Orchestrator does not take a default from the checked-out branch. Without it the command still registers the project and prints a warning, and sessions fail to start until `ao project set-config <id> --default-branch <branch>` sets one.
 
+In Orchestrator V2, adding a folder that is already in use makes a new, independent orchestrator with the same repos, named after the folder with a number (`shop 2`). Each run makes another one, so check `ao project ls` first if you want the existing one. The repos need an `origin` remote and a commit. In V1 the command fails with `PATH_ALREADY_REGISTERED`.
+
 **Syntax:**
 ```
 ao project add [flags]

@@ -119,6 +119,9 @@ const cloudMocks = vi.hoisted(() => ({
 	syncGitHubInstallation: vi.fn(),
 	listGitHubRepositories: vi.fn(),
 	createGitHubProject: vi.fn(),
+	createOrchestrator: vi.fn(),
+	addProjectRepository: vi.fn(),
+	deleteProject: vi.fn(),
 	createGitHubRepository: vi.fn(),
 	createStandaloneProject: vi.fn(),
 	getCoderTemplateParameters: vi.fn(),
@@ -136,6 +139,7 @@ vi.mock("../hooks/useCloudOffering", () => ({
 			defaultProvider,
 			hasCoder: providers.includes("coder"),
 			offersProviderChoice: providers.length > 1,
+			features: ["orchestrators"],
 			ready: true,
 			loaded: true,
 			isLoading: false,
@@ -184,6 +188,9 @@ vi.mock("../hooks/useCloudCp", () => ({
 			syncGitHubInstallation: cloudMocks.syncGitHubInstallation,
 			listGitHubRepositories: cloudMocks.listGitHubRepositories,
 			createGitHubProject: cloudMocks.createGitHubProject,
+			createOrchestrator: cloudMocks.createOrchestrator,
+			addProjectRepository: cloudMocks.addProjectRepository,
+			deleteProject: cloudMocks.deleteProject,
 			createGitHubRepository: cloudMocks.createGitHubRepository,
 			createStandaloneProject: cloudMocks.createStandaloneProject,
 			getCoderTemplateParameters: cloudMocks.getCoderTemplateParameters,
@@ -225,12 +232,12 @@ vi.mock("../hooks/useAgentReadinessQuery", async (importOriginal) => ({
 	useProjectAgentDefaults: () => async () => PROJECT_AGENTS,
 }));
 
-const settingsMocks = vi.hoisted(() => ({ trackerIntakeEnabled: true, isLoading: false }));
+const settingsMocks = vi.hoisted(() => ({ trackerIntakeEnabled: true, isLoading: false, orchestratorMode: "v1" }));
 // Intake is on by default so the sheet opens and these tests keep exercising
 // the sheet path; the no-intake tests below turn it off to see the skipped dialog.
 vi.mock("../hooks/useSettings", () => ({
 	useSettings: () => ({
-		settings: settingsMocks.isLoading ? undefined : { trackerIntakeEnabled: settingsMocks.trackerIntakeEnabled },
+		settings: settingsMocks.isLoading ? undefined : { trackerIntakeEnabled: settingsMocks.trackerIntakeEnabled, orchestratorMode: settingsMocks.orchestratorMode },
 		isLoading: settingsMocks.isLoading,
 		error: undefined,
 	}),
@@ -489,6 +496,8 @@ beforeEach(() => {
 	cloudMocks.listGitHubInstallations.mockReset().mockResolvedValue({ installations: [] });
 	cloudMocks.syncGitHubInstallation.mockReset().mockResolvedValue({ installation: {} });
 	cloudMocks.listGitHubRepositories.mockReset().mockResolvedValue({ items: [], page: { hasMore: false } });
+	settingsMocks.orchestratorMode = "v1";
+	cloudMocks.createOrchestrator.mockReset();
 	cloudMocks.createGitHubProject.mockReset().mockResolvedValue({ project: { id: "cp-app" } });
 	cloudMocks.createGitHubRepository.mockReset();
 	bridgeMocks.pushFolderToRepository.mockReset();
@@ -2636,6 +2645,81 @@ describe("CreateProjectFlow project import validation", () => {
 		});
 		expect(screen.queryByText(/already exists/i)).not.toBeInTheDocument();
 		expect(screen.queryByText(/conflicts with an existing record/i)).not.toBeInTheDocument();
+	});
+
+	it("makes the person's own orchestrator on a used repository in Orchestrator V2", async () => {
+		cloudMocks.cloudEnabled = true;
+		cloudMocks.sessionStatus = "authenticated";
+		cloudMocks.listGitHubInstallations.mockResolvedValue({
+			installations: [
+				{
+					id: "inst-1",
+					githubInstallationId: "100",
+					accountLogin: "acme",
+					accountType: "Organization",
+					status: "active",
+					repositorySelection: "all",
+					syncStatus: "ready",
+					createdAt: "",
+					updatedAt: "",
+				},
+			],
+		});
+		cloudMocks.listGitHubRepositories.mockResolvedValue({
+			items: [
+				{
+					githubRepositoryId: "555",
+					name: "r".repeat(70),
+					fullName: "acme/private-repo",
+					htmlUrl: "https://github.com/acme/private-repo",
+					defaultBranch: "main",
+					visibility: "private",
+					isPrivate: true,
+					isArchived: false,
+					access: "write",
+					grantedAt: "",
+				},
+			],
+			page: { hasMore: false },
+		});
+		// The control plane rejects a second project for a repository that already
+		// has one, with the typed `project_repository_exists` conflict.
+		cloudMocks.createGitHubProject.mockRejectedValue(
+			new CloudCpError("a project already exists for this repository in this organization", {
+				status: 409,
+				code: "project_repository_exists",
+			}),
+		);
+		settingsMocks.orchestratorMode = "v2";
+		cloudMocks.createOrchestrator
+			.mockRejectedValueOnce(new TypeError("Failed to fetch"))
+			.mockRejectedValueOnce(new CloudCpError("taken", { status: 409, code: "orchestrator_name_taken" }))
+			.mockResolvedValueOnce({ project: { id: "cp-own", config: {} } });
+		cloudMocks.addProjectRepository.mockResolvedValue({ project: { id: "cp-own", config: {} }, repositories: [] });
+		const user = userEvent.setup();
+		const openProject = vi.fn();
+		render(
+			<ShellProvider value={{ openProject } as unknown as ShellContextValue}>
+				<CreateProjectFlow embedded mode="choose" {...noop} />
+			</ShellProvider>,
+			{ wrapper: CloudTestProviders },
+		);
+
+		await user.click(screen.getByRole("button", { name: "Cloud" }));
+		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
+		await user.click(await screen.findByRole("option", { name: /acme\/private-repo/ }));
+		await user.click(await screen.findByRole("button", { name: "Create" }));
+		await screen.findByText("Failed to fetch");
+		await user.click(screen.getByRole("button", { name: "Create" }));
+
+		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-own"));
+		expect(cloudMocks.createOrchestrator.mock.calls.map(([, body]) => body.name)).toEqual(["r".repeat(64), "r".repeat(64), `${"r".repeat(62)} 2`]);
+		const [lost, resent, numbered] = cloudMocks.createOrchestrator.mock.calls;
+		expect(resent).toEqual(lost);
+		expect(numbered?.[2].idempotencyKey).not.toBe(lost?.[2].idempotencyKey);
+		expect(cloudMocks.createOrchestrator.mock.lastCall?.[1].config).not.toHaveProperty("repos");
+		expect(cloudMocks.addProjectRepository).toHaveBeenCalledWith("org-1", "cp-own", "555");
+		expect(openProject).toHaveBeenCalledOnce();
 	});
 
 	it("says where the existing cloud project is when the conflicting project cannot be found", async () => {

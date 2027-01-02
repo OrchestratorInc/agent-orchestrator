@@ -284,6 +284,93 @@ func TestWorkspaceCommitsWorkWithoutAGitIdentity(t *testing.T) {
 	}
 }
 
+func TestAddUsedFolderMakesIndependentOrchestratorInV2Only(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	mode := domain.OrchestratorModeV1
+	f.mgr = project.NewWithDeps(project.Deps{Store: f.store, DataDir: f.dataDir, OrchestratorMode: func(context.Context) (domain.OrchestratorMode, error) { return mode, nil }})
+	shop := f.repo(t, "shop")
+	gitIn(t, shop, "branch", "develop")
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: shop}); err != nil {
+		t.Fatal(err)
+	}
+	again := project.AddInput{Path: shop, NewOrchestrator: true}
+	_, err := f.mgr.Add(ctx, again)
+	wantCode(t, err, "PATH_ALREADY_REGISTERED")
+
+	mode = domain.OrchestratorModeV2
+	_, err = f.mgr.Add(ctx, project.AddInput{Path: shop})
+	wantCode(t, err, "PATH_ALREADY_REGISTERED")
+	_, err = f.mgr.Add(ctx, project.AddInput{Path: shop, NewOrchestrator: true, ClonePreparationID: "same-add-again"})
+	wantCode(t, err, "PATH_ALREADY_REGISTERED")
+	_, err = f.mgr.Add(ctx, project.AddInput{Path: shop, NewOrchestrator: true, Name: ptr("Shop")})
+	wantCode(t, err, "ORCHESTRATOR_NAME_TAKEN")
+
+	alias := filepath.Join(t.TempDir(), "shop")
+	if err := os.Symlink(shop, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	routines := []domain.OrchestratorRoutine{{ID: "rt_brief", Name: "Brief", Schedule: "0 9 * * *", Instruction: "Summarize"}}
+	for _, want := range []struct {
+		in         project.AddInput
+		id         domain.ProjectID
+		name, base string
+	}{
+		{again, "shop-2", "shop 2", ""},
+		{project.AddInput{Path: alias, NewOrchestrator: true, Config: &domain.ProjectConfig{DefaultBranch: "develop"}}, "shop-3", "shop 3", "develop"},
+		{project.AddInput{Path: shop, NewOrchestrator: true, Config: &domain.ProjectConfig{DefaultBranch: domain.DefaultBranchAuto, Routines: routines}}, "shop-4", "shop 4", ""},
+	} {
+		got, err := f.mgr.Add(ctx, want.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != want.id || got.Name != want.name || !got.RootManaged || len(got.WorkspaceRepos) != 1 || got.WorkspaceRepos[0].Name != "shop" {
+			t.Fatalf("new orchestrator = %+v, want %+v with the one repo", got, want)
+		}
+		repos, err := f.store.ListWorkspaceRepos(ctx, string(got.ID))
+		if err != nil || repos[0].DefaultBranch != want.base {
+			t.Fatalf("repos = %+v, %v; want base %s", repos, err, want.base)
+		}
+	}
+	_, err = f.mgr.Add(ctx, project.AddInput{Path: shop, NewOrchestrator: true, Config: &domain.ProjectConfig{Routines: routines}})
+	wantCode(t, err, "INVALID_PROJECT_CONFIG")
+
+	// A workspace root and its child can have one folder name.
+	suite := f.repo(t, "suite")
+	child := gitRepoWithCommit(t, filepath.Join(suite, "suite"))
+	gitIn(t, child, "remote", "set-url", "origin", "https://example.com/child.git")
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: suite, AsWorkspace: true}); err != nil {
+		t.Fatal(err)
+	}
+	both, err := f.mgr.Add(ctx, project.AddInput{Path: suite, NewOrchestrator: true})
+	if err != nil || len(both.WorkspaceRepos) != 2 {
+		t.Fatalf("shared workspace = %+v, %v; want both repos", both.WorkspaceRepos, err)
+	}
+
+	for name, want := range map[string]string{"separate": "", "linked": "WORKSPACE_CHILD_IS_WORKTREE"} {
+		folder := filepath.Join(f.src, name)
+		if name == "linked" {
+			gitIn(t, shop, "worktree", "add", "-b", "linked", folder)
+		} else {
+			f.repo(t, name)
+			gitIn(t, folder, "init", "--separate-git-dir="+filepath.Join(t.TempDir(), "git"))
+		}
+		if _, err := f.mgr.Add(ctx, project.AddInput{Path: folder}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.mgr.Add(ctx, project.AddInput{Path: folder, NewOrchestrator: true})
+		if want != "" {
+			wantCode(t, err, want)
+		} else if err != nil {
+			t.Fatalf("%s git dir: %v", name, err)
+		}
+	}
+
+	if first, err := f.mgr.Get(ctx, "shop"); err != nil || first.Project.Path != shop || first.Project.RootManaged {
+		t.Fatalf("the first orchestrator changed: %+v, %v", first.Project, err)
+	}
+}
+
 func TestOrchestratorIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)

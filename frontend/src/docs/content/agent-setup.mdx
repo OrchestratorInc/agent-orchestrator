@@ -177,7 +177,7 @@ Pick an agent that is installed with an `authStatus` of `authorized` or `configu
 ao project add --path /absolute/path/to/repo --worker-agent <agent-id> --orchestrator-agent <agent-id>
 ```
 
-The command prints the project ID. A path that is already registered fails with `PATH_ALREADY_REGISTERED`: use the existing project from `ao project ls`. A repository with no `origin` remote has no default branch Orchestrator can find, so pass `--default-branch <branch>` to `ao project add`, or set it afterwards, or sessions can't start:
+The command prints the project ID. If the path is already registered, use the existing project from `ao project ls`. Adding it again fails with `PATH_ALREADY_REGISTERED`, or in Orchestrator V2 makes another, independent orchestrator on the same repository. A repository with no `origin` remote has no default branch Orchestrator can find, so pass `--default-branch <branch>` to `ao project add`, or set it afterwards, or sessions can't start:
 
 ```bash
 ao project set-config <project-id> --default-branch main

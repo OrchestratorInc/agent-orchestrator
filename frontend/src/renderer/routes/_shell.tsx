@@ -131,6 +131,8 @@ import { useHeldSession } from "../hooks/useHeldSession";
 import { useSwitchHistoryRead } from "../hooks/useSwitchHistoryRead";
 import { useLinkThisComputerOnSignIn } from "../hooks/useLinkThisComputerOnSignIn";
 import { useSyncPersonalSkillsToCloud } from "../hooks/useSyncPersonalSkillsToCloud";
+import { isOrchestratorV2 } from "../hooks/useOrchestratorMode";
+import { addFolder } from "../lib/add-folder";
 import { useOrchestratorModeHostSync } from "../hooks/useOrchestratorModeHostSync";
 import { useShareSkillsWithHosts } from "../hooks/useShareSkillsWithHosts";
 import { remoteWorkspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -1090,14 +1092,12 @@ function ShellLayout() {
 				reportFailure("DAEMON_NOT_READY");
 				throw new AoError("DAEMON_NOT_READY", status.message || "Daemon is not ready.");
 			}
-			const { data, error } = await apiClient.POST("/api/v1/projects", {
-				body: {
-					path: input.path,
-					asWorkspace: input.asWorkspace || undefined,
-					clonePreparationId: input.clonePreparationId,
-					config: createProjectConfig(input, readProjectDefaults()),
-				},
-			}).catch((requestError: unknown) => {
+			const { data, error } = await addFolder(apiClient, {
+				path: input.path,
+				asWorkspace: input.asWorkspace || undefined,
+				clonePreparationId: input.clonePreparationId,
+				config: createProjectConfig(input, readProjectDefaults()),
+			}, isOrchestratorV2(queryClient)).catch((requestError: unknown) => {
 				reportFailure("REQUEST_FAILED");
 				throw requestError;
 			});
@@ -1241,12 +1241,12 @@ function ShellLayout() {
 		const host = remoteHosts.find((candidate) => candidate.hostId === hostId);
 		if (host?.status !== "connected") throw new Error(`Connect to ${host?.label ?? hostId} before adding a project.`);
 		const client = clientForHost(hostId);
-		const { data, error } = await client.POST("/api/v1/projects", { body: {
+		const { data, error } = await addFolder(client, {
 			path: input.path,
 			asWorkspace: input.asWorkspace || undefined,
 			clonePreparationId: input.clonePreparationId,
 			config: createProjectConfig(input, remoteProjectDefaults(readProjectDefaults())),
-		} });
+		}, isOrchestratorV2(queryClient));
 		let projectId = error ? undefined : data?.project.id;
 		if (input.clonePreparationId && apiErrorCode(error) === "PATH_ALREADY_REGISTERED") {
 			const existingProjectId = apiErrorDetails(error)?.existingProjectId;

@@ -34,7 +34,7 @@ import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../li
 import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
 import { folderScope as folderScopeOf, foldersOf, useListedFolders, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
-import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, workerSessions, CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, ownScratchpadWorkspaces, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
+import { newestActiveOrchestrator, openPRs, type WorkspaceSession, type WorkspaceSummary, sessionLastMessageTimestamp, workerSessions, CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, ownScratchpadWorkspaces, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { getSessionRowIndicator, getSessionRowMarker, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { useCopyToClipboard } from "./SessionContextMenuItems";
 import { warmSessionArtifactPreviews } from "../lib/artifact-preview";
@@ -626,19 +626,6 @@ export const SidebarV2 = memo(function SidebarV2({
 		() => artifactCount(withKeptArtifacts(groupArtifactsByProject(cloudArtifacts ? workspaces : workspaces.filter((workspace) => workspace.kind !== "cloud")), kept, workspaces, "")),
 		[cloudArtifacts, workspaces, kept],
 	);
-	const existingProjectPaths = useMemo(
-		() => workspaces
-			.filter((workspace) => workspace.kind !== STANDALONE_PROJECT_KIND)
-			.map((workspace) => workspace.path)
-			.filter((path): path is string => Boolean(path)),
-		[workspaces],
-	);
-	const openExistingProject = useLatestCallback((path: string) => {
-		const workspace = workspaces.find(
-			(candidate) => candidate.kind !== STANDALONE_PROJECT_KIND && candidate.path === path,
-		);
-		if (workspace) selection.goProject(workspace.id);
-	});
 	useLayoutEffect(() => {
 		// Offcanvas: the panel slides off-screen on collapse — no need to hide content.
 		// Reveal immediately on expand so there's no fade-in delay.
@@ -1324,14 +1311,12 @@ export const SidebarV2 = memo(function SidebarV2({
 						className="sidebar-sections-container grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
 						<SidebarProjectFlow
-							existingProjectPaths={existingProjectPaths}
 							remoteHosts={remoteHosts}
 							onCreateRemoteProject={onCreateRemoteProject}
 							onInitializeRemoteProject={onInitializeRemoteProject}
 							onCloneProject={onCloneProject}
 							onCreateProject={onCreateProject}
 							onInitializeProject={onInitializeProject}
-							onOpenExistingProject={openExistingProject}
 						/>
 						{loading && !workspaceError ? <SidebarListsSkeleton /> : (
 						<SidebarSectionsSplit
@@ -5020,18 +5005,13 @@ function SidebarSearchButton({ onOpen }: { onOpen: () => void }) {
 }
 
 function SidebarProjectFlow({
-	existingProjectPaths,
 	remoteHosts,
 	onCreateRemoteProject,
 	onInitializeRemoteProject,
 	onCloneProject,
 	onCreateProject,
 	onInitializeProject,
-	onOpenExistingProject,
-}: Pick<SidebarProps, "onCloneProject" | "onCreateProject" | "onInitializeProject" | "onCreateRemoteProject" | "onInitializeRemoteProject" | "remoteHosts"> & {
-	existingProjectPaths: readonly string[];
-	onOpenExistingProject: (path: string) => void | Promise<void>;
-}) {
+}: Pick<SidebarProps, "onCloneProject" | "onCreateProject" | "onInitializeProject" | "onCreateRemoteProject" | "onInitializeRemoteProject" | "remoteHosts">) {
 	useNewOrchestratorEntry(true);
 	// Try Cloud (an in-app nudge) opens the same flow on its Cloud step.
 	const createCloudProjectNonce = useUiStore((state) => state.createCloudProjectNonce);
@@ -5046,7 +5026,6 @@ function SidebarProjectFlow({
 		<CreateProjectFlow
 			droppedPath={folderDropRequest}
 			onDroppedPathHandled={consumeFolderDropRequest}
-			existingProjectPaths={existingProjectPaths}
 			remoteHosts={remoteHosts}
 			hostId={hostId}
 			hostLabel={host?.label ?? hostId}
@@ -5068,7 +5047,6 @@ function SidebarProjectFlow({
 			}}
 			onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID, hostId)}
 			onInitializeProject={(path) => hostId ? onInitializeRemoteProject(hostId, path) : onInitializeProject(path)}
-			onOpenExistingProject={onOpenExistingProject}
 			sourceSignal={cloudSourceSignal}
 		/>
 	);

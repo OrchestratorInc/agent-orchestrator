@@ -42,34 +42,43 @@ var (
 	ErrUnsafePath = ports.ErrWorkspaceUnsafePath
 )
 
-// teardownLocks serializes the repo-touching git worktree teardown sequences
-// (destroy, ForceDestroy, forceDestroyPath) per repository. Each writes shared
+// teardownLocks serializes the repo-touching git sequences (worktree add and
+// teardown, task branch renames, shared config writes) per repository. Each writes shared
 // `.git/worktrees/*` metadata, and project removal now tears down all of a
 // project's sessions concurrently, so interleaved prune/remove/list commands
 // against one repo would race. Different repositories are independent and stay
 // unlocked, so unrelated projects still tear down in parallel.
 var (
 	teardownMu    sync.Mutex
-	teardownLocks = map[string]*sync.Mutex{}
+	teardownLocks = map[string]chan struct{}{}
 )
 
 // repoTeardownLock canonicalizes repo and returns the release for the
 // per-repository teardown lock a single git worktree teardown sequence must
 // hold while it mutates the repo.
 func repoTeardownLock(repo string) (func(), error) {
+	return repoLock(context.Background(), repo)
+}
+
+// repoLock is repoTeardownLock for a caller that stops waiting when ctx ends.
+func repoLock(ctx context.Context, repo string) (func(), error) {
 	key, err := physicalAbs(repo)
 	if err != nil {
 		return nil, err
 	}
 	teardownMu.Lock()
-	m := teardownLocks[key]
-	if m == nil {
-		m = &sync.Mutex{}
-		teardownLocks[key] = m
+	held := teardownLocks[key]
+	if held == nil {
+		held = make(chan struct{}, 1)
+		teardownLocks[key] = held
 	}
 	teardownMu.Unlock()
-	m.Lock()
-	return m.Unlock, nil
+	select {
+	case held <- struct{}{}:
+		return func() { <-held }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // ErrPreservedConflict is an adapter-local alias of ports.ErrPreservedConflict.
@@ -2663,6 +2672,12 @@ func (w *Workspace) enableWorktreeConfig(ctx context.Context, repo string) error
 		}
 		return errors.Errorf("gitworktree: inspect repository metadata: %w", err)
 	}
+	// Git fails at once when another command holds the shared config file.
+	unlock, err := repoLock(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	args := []string{"-C", repo, "config", "extensions.worktreeConfig", "true"}
 	cmd := aoprocess.CommandContext(ctx, w.binary, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {

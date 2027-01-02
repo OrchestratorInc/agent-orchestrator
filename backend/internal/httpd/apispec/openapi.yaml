@@ -26687,6 +26687,8 @@ components:
           type:
           - "null"
           - string
+        newOrchestrator:
+          type: boolean
         path:
           type: string
         projectId:

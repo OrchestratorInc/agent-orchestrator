@@ -392,8 +392,15 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		name = string(runes[:maxDisplayNameLen])
 	}
 
-	if err := m.refuseRegisteredPath(ctx, path, id, activeProjects); err != nil {
+	existing, registered, err := m.registeredProject(ctx, path, activeProjects)
+	if err != nil {
 		return Project{}, err
+	}
+	if registered {
+		if m.sharesFolder(ctx, in, existing) {
+			return m.addSharedFolder(ctx, in, path, name, existing, activeProjects)
+		}
+		return Project{}, m.pathRegisteredError(ctx, existing, id)
 	}
 
 	if in.ClonePreparationID != "" {
@@ -1146,6 +1153,21 @@ func (m *Service) refuseRegisteredPath(ctx context.Context, path string, id doma
 	if err != nil || !registered {
 		return err
 	}
+	return m.pathRegisteredError(ctx, existing, id)
+}
+
+// sharesFolder reports whether an add of a folder existing already uses makes
+// a new orchestrator. A clone preparation never does: that is the same add
+// sent again after its answer was lost.
+func (m *Service) sharesFolder(ctx context.Context, in AddInput, existing domain.ProjectRecord) bool {
+	if !in.NewOrchestrator || in.ClonePreparationID != "" || existing.RootManaged || existing.Kind.WithDefault() == domain.ProjectKindScratch || m.mode == nil {
+		return false
+	}
+	mode, err := m.mode(ctx)
+	return err == nil && mode == domain.OrchestratorModeV2
+}
+
+func (m *Service) pathRegisteredError(ctx context.Context, existing domain.ProjectRecord, id domain.ProjectID) error {
 	return apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
 		"existingProjectId":  existing.ID,
 		"suggestedProjectId": string(m.suggestID(ctx, id)),

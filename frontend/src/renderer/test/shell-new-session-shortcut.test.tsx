@@ -311,7 +311,7 @@ vi.mock("../lib/cloud-session", () => ({
 		};
 	},
 }));
-vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: "", cloudEnabled: shellMocks.state.cloudEnabled, orchestratorMode: shellMocks.state.orchestratorMode } }), useSettingsPolling: () => undefined }));
+vi.mock("../hooks/useSettings", () => ({ settingsQueryKey: ["settings"], useSettings: () => ({ settings: { cloudControlPlaneUrl: "", cloudEnabled: shellMocks.state.cloudEnabled, orchestratorMode: shellMocks.state.orchestratorMode } }), useSettingsPolling: () => undefined }));
 vi.mock("../hooks/useSyncNotificationsRevamp", () => ({ useSyncNotificationsRevamp: () => undefined }));
 vi.mock("../hooks/useSyncPersonalSkillsToCloud", () => ({ useSyncPersonalSkillsToCloud: () => undefined }));
 
@@ -927,6 +927,34 @@ describe("shell workspace startup", () => {
 			params: { projectId: "proj-1" },
 		});
 		expect(screen.getByTestId("global-toast")).toHaveTextContent("Project already added");
+	});
+
+	describe("adding a used folder in Orchestrator V2", () => {
+		const conflict = { error: { code: "PATH_ALREADY_REGISTERED", message: "Already registered", details: { existingProjectId: "proj-1" } } };
+		const input = { path: "/one", workerAgent: "codex", orchestratorAgent: "codex" };
+		beforeEach(() => {
+			shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
+			shellMocks.queryClient.getQueryData.mockImplementation((key: readonly unknown[]) => key[0] === "settings" ? { orchestratorMode: "v2" } : workspaces);
+			vi.mocked(apiClient.POST).mockReset();
+		});
+
+		it("makes and opens a new orchestrator", async () => {
+			vi.mocked(apiClient.POST)
+				.mockResolvedValueOnce(conflict)
+				.mockResolvedValueOnce({ data: { project: { id: "one-2", name: "one 2", path: "/data/projects/one-2" } } })
+				.mockResolvedValue({ data: {} });
+			await renderShell();
+			await shellMocks.state.shellValue?.createProject?.(input);
+			expect(vi.mocked(apiClient.POST).mock.calls[1]).toEqual(["/api/v1/projects", { body: expect.objectContaining({ path: "/one", newOrchestrator: true }) }]);
+			expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "one-2" } });
+		});
+
+		it("keeps the refusal of a daemon that does not know the field", async () => {
+			vi.mocked(apiClient.POST).mockResolvedValueOnce(conflict).mockResolvedValueOnce({ error: { code: "INVALID_JSON", message: "Invalid JSON body" } });
+			await renderShell();
+			await shellMocks.state.shellValue?.createProject?.(input);
+			expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+		});
 	});
 
 	it("finishes clone provisioning after registration committed but its response was lost", async () => {

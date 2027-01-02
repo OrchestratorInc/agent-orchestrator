@@ -238,9 +238,10 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 	};
 });
 
+const settingsState = vi.hoisted((): { orchestratorMode?: string } => ({}));
 vi.mock("../hooks/useSettings", () => ({
 	settingsQueryKey: ["settings"],
-	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
+	useSettings: () => ({ settings: { trackerIntakeEnabled: true, ...settingsState }, isLoading: false, error: undefined }),
 }));
 
 vi.mock("../lib/api-client", () => ({
@@ -2463,6 +2464,22 @@ describe("Sidebar", () => {
 			title: "Project already added",
 			body: "Opened the registered project for this folder.",
 		});
+	});
+
+	it("sets up another orchestrator for a used folder in Orchestrator V2", async () => {
+		const user = userEvent.setup();
+		const onCreateProject = vi.fn().mockResolvedValue(undefined) as CreateProjectHandler;
+		settingsState.orchestratorMode = "v2";
+		try {
+			renderSidebar({ onCreateProject });
+			act(() => useUiStore.getState().requestCreateProjectFromPath("/repo/project-one"));
+			await user.click(await screen.findByRole("button", { name: "On this computer" }));
+			await user.click(await screen.findByRole("button", { name: /^Open a local folder$/i }));
+			await user.click(await screen.findByRole("button", { name: "Create and start" }));
+			await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith(expect.objectContaining({ path: "/repo/project-one" })));
+		} finally {
+			delete settingsState.orchestratorMode;
+		}
 	});
 
 	it("clones a Git URL into the selected folder before starting agents", async () => {
