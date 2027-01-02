@@ -353,7 +353,7 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 			secret = keys[name]
 		}
 	}
-	needsModel := (agentID == "qwen" || agentID == "openhands" || agentID == "continue" && method != "env_CONTINUE_API_KEY") && strings.HasPrefix(method, "env_")
+	needsModel := (agentID == "qwen" || agentID == "goose" || agentID == "openhands" || agentID == "continue" && method != "env_CONTINUE_API_KEY") && strings.HasPrefix(method, "env_")
 	if model != "" && !needsModel {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_MODEL_INVALID", "This login method does not accept a model.", nil)
 	}
@@ -1727,6 +1727,17 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 		}
 		if agentID == "qwen" {
 			undo, err := saveQwenProviderUndoable(ctx, name, model)
+			if err != nil {
+				return true, err
+			}
+			if err := store(name, secret, opts.Device, agentID); err != nil {
+				undo()
+				return true, err
+			}
+			return true, nil
+		}
+		if agentID == "goose" {
+			undo, err := saveGooseProviderUndoable(ctx, name, model)
 			if err != nil {
 				return true, err
 			}

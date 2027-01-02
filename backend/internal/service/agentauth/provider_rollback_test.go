@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -124,5 +125,36 @@ func TestQwenSettingsRollBackWhenTheKeySaveFails(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(settings); string(got) != string(before) {
 		t.Fatalf("settings.json = %q, want the earlier settings", got)
+	}
+}
+
+// A Goose save whose key step fails must leave Goose's earlier config.yaml.
+func TestGooseConfigRollsBackWhenTheKeySaveFails(t *testing.T) {
+	stubDeviceEnvironment(t)
+	publishProviderKey = func(context.Context, string, string, string) error { return providerkeys.ErrUserValue }
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Cleanup(func() { _ = providerkeys.RestoreInherited("OPENAI_API_KEY") })
+	root := t.TempDir()
+	t.Setenv("GOOSE_PATH_ROOT", root)
+	path := filepath.Join(root, "config", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before := []byte("# mine\nGOOSE_PROVIDER: anthropic\nGOOSE_MODEL: claude-old\n")
+	if err := os.WriteFile(path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWithAgentResolver(foundExecutable("goose"), nil, nil, t.TempDir())
+	if _, err := svc.StartLoginWithOptions(t.Context(), "goose", "env_OPENAI_API_KEY", "new-key", LoginOptions{Model: "gpt-new", Device: new(true)}); err == nil {
+		t.Fatal("reported success although sharing the key failed")
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(before) {
+		t.Fatalf("config.yaml = %q, want the earlier settings", got)
+	}
+	if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o640) {
+		t.Fatalf("config.yaml permissions changed: %v", err)
 	}
 }
