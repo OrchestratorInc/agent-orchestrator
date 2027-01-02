@@ -685,6 +685,19 @@ describe("merge readiness rows", () => {
 		expect(prCardPresentation(pr).readinessRows?.[1]?.href).toBeUndefined();
 	});
 
+	it("does not present partial results as passing checks or an empty review history", () => {
+		const pr = summary({
+			unavailableSections: ["reviews", "checks"],
+			ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [{ name: "build", status: "passed" }] },
+			review: { decision: "none", hasUnresolvedHumanComments: false, unresolvedBy: [] },
+			mergeability: { state: "unknown", reasons: [], prUrl: "", conflictFiles: [] },
+		});
+		const card = prCardPresentation(pr);
+		expect(card.readinessRows?.find((row) => row.key === "ci")?.checks).toBeUndefined();
+		expect(card.readinessRows?.find((row) => row.key === "review")?.fact?.value).toBe("Unknown");
+		expect(card.primary.label).toBe("Checks unavailable");
+	});
+
 	it("keeps listed checks on the checks row when CI is unknown (#9597)", () => {
 		const ciRow = (pr: SessionPRSummary) => prCardPresentation(pr).readinessRows?.find((row) => row.key === "ci");
 		// An older daemon reports an all-skipped head as unknown while listing its check.
