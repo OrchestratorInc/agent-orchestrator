@@ -753,13 +753,32 @@ async function replay(current, detached) {
 	const answer = { type: "assistant", uuid: "answer", message: { content: [{ type: "text", text: "done" }] } };
 	const older = [{ ...prompt, uuid: "older" }, { ...answer, uuid: "older-answer" }];
 
-	it("replays the latest turn on the shared host and every message elsewhere", async () => {
+	function patchedReplay(readFull, transcript) {
 		const path = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(path, source);
 		patchClaudeHistoryReplay(path);
+		return new Function("readHistoryAcrossCompactions", "findTranscript", "isReplayHiddenMetaMessage", "stripLocalCommandMetadata", "sessionId",
+			`${readFileSync(path, "utf8").replace(/^import .*$/gm, "")}\nreturn replay;`)(readFull, async () => transcript, () => false, content => content, "s");
+	}
+
+	it("recovers the turn across a compaction without loading the entire large transcript", async () => {
+		const transcript = join(temporaryDirectory(), "session.jsonl");
+		const result = { ...toolResult, message: { content: [{ type: "tool_result", content: "" }] } };
+		const turn = [prompt, result, summary, notice, answer];
+		const tail = () => [...turn.map(entry => JSON.stringify(entry)), '{"type":'].join("\n");
+		result.message.content[0].content = "x".repeat(4 * 1024 * 1024 - Buffer.byteLength(tail()));
+		writeFileSync(transcript, JSON.stringify(older[1]) + "\n" + tail());
+		const replay = patchedReplay(async (_id, _current, _logger, _dir, options) => {
+			if (!options?.records) throw new Error("unbounded history load");
+			return options.records;
+		}, transcript);
+
+		expect(await replay.call({ aoTransport: {} }, [summary, notice, answer])).toEqual(turn);
+	});
+
+	it("replays the latest turn on the shared host and every message elsewhere", async () => {
 		const readFull = vi.fn();
-		const replay = new Function("readHistoryAcrossCompactions", "isReplayHiddenMetaMessage", "stripLocalCommandMetadata", "sessionId",
-			`${readFileSync(path, "utf8").replace(/^import .*$/m, "")}\nreturn replay;`)(readFull, () => false, content => content, "s");
+		const replay = patchedReplay(readFull);
 		const shared = { aoTransport: {} };
 
 		const promptKept = [summary, prompt, toolResult, answer];

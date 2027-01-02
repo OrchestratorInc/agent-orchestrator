@@ -50,6 +50,44 @@ function aoFromLatestPrompt(history) {
 	return history.slice(Math.max(history.findLastIndex(aoStartsTurn), 0));
 }
 
+async function aoRecentTurn(sessionId, current) {
+	const path = await findTranscript(sessionId);
+	if (!path) return;
+	const { open } = process.getBuiltinModule("node:fs/promises");
+	const file = await open(path, "r");
+	try {
+		const { size } = await file.stat();
+		for (const mib of [1, 4, 16, 64]) {
+			const limit = mib * 1024 * 1024;
+			if (limit >= size) break;
+			// Include the preceding byte so a prompt starting exactly at the limit survives the first-line skip.
+			const tail = Buffer.alloc(limit + 1);
+			const { bytesRead } = await file.read(tail, 0, tail.length, size - tail.length);
+			if (bytesRead !== tail.length) break;
+			const records = [];
+			for (const line of tail.toString("utf8").split("\n").slice(1)) {
+				if (!line) continue;
+				try {
+					const record = JSON.parse(line);
+					if (typeof record?.type === "string") records.push(record);
+				} catch {
+					continue;
+				}
+			}
+			const history = await readHistoryAcrossCompactions(sessionId, current, undefined, undefined, { records });
+			if (history.some(aoStartsTurn)) return aoFromLatestPrompt(history);
+		}
+	} finally {
+		await file.close();
+	}
+}
+
+async function aoSharedReplay(sessionId, current, logger) {
+	if (current.some(aoStartsTurn) || !current[0]?.isCompactSummary) return current;
+	const turn = await aoRecentTurn(sessionId, current).catch(error => logger?.error("Could not read the latest Claude turn", error));
+	return turn ?? aoFromLatestPrompt(await readHistoryAcrossCompactions(sessionId, current, logger));
+}
+
 export function patchClaudeHistoryReplay(adapterPath) {
 	const source = readFileSync(adapterPath, "utf8");
 	const read = "await readHistoryAcrossCompactions(sessionId, current, this.logger)";
@@ -58,8 +96,9 @@ export function patchClaudeHistoryReplay(adapterPath) {
 	if ([replay, ...filters].some(marker => source.split(marker).length !== 2)) {
 		throw new Error("claude-agent-acp no longer matches Orchestrator's history replay patch");
 	}
-	const limited = source.replace(replay, `: !this.aoTransport ? ${read} : current.some(aoStartsTurn) ? current : aoFromLatestPrompt(${read});`);
-	writeFileSync(adapterPath, `${[aoStartsTurn, aoFromLatestPrompt].map(String).join("\n")}\n${limited}`);
+	const limited = source.replace(replay, `: !this.aoTransport ? ${read} : await aoSharedReplay(sessionId, current, this.logger);`);
+	const helpers = [aoStartsTurn, aoFromLatestPrompt, aoRecentTurn, aoSharedReplay].map(String).join("\n");
+	writeFileSync(adapterPath, `import { findTranscript } from "../resumed-session.js";\n${helpers}\n${limited}`);
 }
 
 export function createWorkDirectory(outputRoot) {
