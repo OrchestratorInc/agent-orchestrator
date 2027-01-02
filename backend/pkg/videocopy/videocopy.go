@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,7 +85,8 @@ func (t Tools) Make(ctx context.Context, src, dst string) (bool, error) {
 	}
 	partial := strings.TrimSuffix(dst, ".mp4") + ".partial.mp4"
 	defer func() { _ = os.Remove(partial) }()
-	args := append(append([]string{"-hide_banner", "-nostdin", "-y"}, input(src)...), plan.output()...)
+	args := slices.Concat([]string{"-hide_banner", "-nostdin", "-y", "-filter_threads", threads(), "-threads", threads()},
+		input(src), plan.output(), []string{"-threads", threads()})
 	if _, err = t.run(ctx, t.ffmpeg, append(args, partial)...); err != nil && ctx.Err() == nil {
 		_, err = t.run(ctx, t.ffmpeg, append(args, partial)...)
 	}
@@ -99,6 +101,12 @@ func (t Tools) Make(ctx context.Context, src, dst string) (bool, error) {
 		return false, nil
 	}
 	return true, os.Rename(partial, dst)
+}
+
+// threads keeps ffmpeg to about half the cores: it decodes, scales and encodes
+// at once, and together those use up to twice the threads each of them gets.
+func threads() string {
+	return strconv.Itoa(max(1, runtime.GOMAXPROCS(0)/4))
 }
 
 // input is how a video is read: only from disk, as MP4 or Matroska, with common decoders.
