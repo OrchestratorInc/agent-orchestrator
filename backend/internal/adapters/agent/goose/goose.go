@@ -2,10 +2,10 @@
 // interactive sessions, resuming hook-tracked sessions, installing
 // workspace-local lifecycle hooks, and reading hook-derived session info.
 //
-// Goose (binary "goose") is launched as `goose run -t "" --interactive`, and
-// AO injects prompted tasks after startup. Its non-interactive
-// `goose run -t "<text>"` mode exits after the prompt completes, which is not a
-// usable lifecycle for AO worker terminals. Goose has a native
+// Goose (binary "goose") is launched as `goose session`, and AO injects
+// prompted tasks after startup. `goose run -t "<text>"` exits after the prompt
+// completes, and with --interactive it sends the text, even empty, to the model
+// first. Goose has a native
 // Claude-Code-style lifecycle hook system (released 2026-05): a plugin directory
 // under <workspace>/.agents/plugins/<name>/hooks/hooks.json is auto-discovered
 // at startup and its commands run on SessionStart / UserPromptSubmit / Stop /
@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -111,7 +112,7 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 			{
 				Key:         "model",
 				Type:        ports.ConfigFieldString,
-				Description: "Model override passed to `goose run --model`.",
+				Description: "Model override passed to `goose session --model`.",
 			},
 		},
 	}, nil
@@ -119,36 +120,58 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 
 // GetLaunchCommand builds the argv to start a new interactive Goose session:
 //
-//	[env GOOSE_MODE=<mode>] goose run [--system <text>] -t "" --interactive
+//	[env GOOSE_MODE=<mode>] goose session [--system <text>] [--model <model>]
+//
+// `goose session` gained --model in 1.46 and --system in 1.49. A Goose not
+// known to have a needed flag keeps `goose run ... -t "" --interactive`.
 //
 // Prompted tasks are delivered after startup by the session manager rather than
 // via `-t <prompt>`, because that mode exits when the prompt completes. A
 // non-default permission mode is rendered as an `env GOOSE_MODE=<mode>` prefix
 // because Goose reads its approval mode from the environment, not from a flag.
-// System instructions, when present, are passed via `--system`. Goose requires
-// one of --instructions, --text, or --recipe, so AO supplies empty text plus
-// --interactive to land in an input-ready terminal without inventing an initial
-// task.
+// System instructions, when present, are passed via `--system`.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
 	binary, err := p.gooseBinary(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary, "run")
-
 	systemPrompt, err := systemPromptText(cfg)
 	if err != nil {
 		return nil, err
 	}
+	var flags []string
 	if systemPrompt != "" {
-		cmd = append(cmd, "--system", systemPrompt)
+		flags = append(flags, "--system", systemPrompt)
 	}
-	appendModelFlag(&cmd, cfg.Config)
+	appendModelFlag(&flags, cfg.Config)
 
-	cmd = append(cmd, "-t", "", "--interactive")
+	cmd = append(gooseModeEnvPrefix(cfg.Permissions), binary)
+	if gooseSessionLacksFlag(ctx, binary, flags) {
+		return append(append(append(cmd, "run"), flags...), "-t", "", "--interactive"), nil
+	}
+	return append(append(cmd, "session"), flags...), nil
+}
 
-	return cmd, nil
+// gooseSessionLacksFlag reports whether binary's `session --help` fails to
+// confirm the options in flags, a list of name and value pairs.
+func gooseSessionLacksFlag(ctx context.Context, binary string, flags []string) bool {
+	if len(flags) == 0 {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	help, err := gooseIdentityCommand(probeCtx, binary, "session", "--help")
+	if err != nil {
+		return true
+	}
+	listed := strings.Fields(string(help))
+	for i := 0; i < len(flags); i += 2 {
+		if !slices.Contains(listed, flags[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // GetPromptDeliveryStrategy reports that AO should inject prompted Goose tasks
@@ -159,6 +182,24 @@ func (p *Plugin) GetPromptDeliveryStrategy(ctx context.Context, _ ports.LaunchCo
 		return "", err
 	}
 	return ports.PromptDeliveryAfterStart, nil
+}
+
+// PromptReadinessHints waits for Goose's composer: until it opens, the Enter
+// after a typed task becomes a new line and the task is never sent. A first run
+// asks about usage data before that, and a typed task would answer the question;
+// Goose draws it with ◆, or * without a UTF-8 locale, only until it is answered.
+func (p *Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (ports.PromptReadinessHints, error) {
+	if err := ctx.Err(); err != nil {
+		return ports.PromptReadinessHints{}, err
+	}
+	return ports.PromptReadinessHints{
+		Patterns:         []string{"Enter to send"},
+		PollInterval:     200 * time.Millisecond,
+		Timeout:          20 * time.Second,
+		Lines:            80,
+		RenderedScreen:   true,
+		BlockingPatterns: []string{"◆ Share anonymous usage data", "* Share anonymous usage data"},
+	}, nil
 }
 
 // GetRestoreCommand resumes the exact saved conversation in Goose's

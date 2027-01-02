@@ -36,6 +36,7 @@ func TestManifestIDIsGoose(t *testing.T) {
 }
 
 func TestGetLaunchCommandBuildsArgv(t *testing.T) {
+	stubGooseSessionHelp(t, gooseSessionHelp, nil)
 	plugin := &Plugin{resolvedBinary: "goose"}
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
@@ -49,9 +50,8 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 
 	want := []string{
 		"env", "GOOSE_MODE=auto",
-		"goose", "run",
+		"goose", "session",
 		"--system", "be terse",
-		"-t", "", "--interactive",
 	}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
@@ -61,7 +61,51 @@ func TestGetLaunchCommandBuildsArgv(t *testing.T) {
 	}
 }
 
+func stubGooseSessionHelp(t *testing.T, help string, err error) {
+	t.Helper()
+	previous := gooseIdentityCommand
+	t.Cleanup(func() { gooseIdentityCommand = previous })
+	gooseIdentityCommand = func(context.Context, string, ...string) ([]byte, error) { return []byte(help), err }
+}
+
+const gooseSessionHelp = "      --model <MODEL>\n      --system <TEXT>\n"
+
+func TestGetLaunchCommandKeepsRunForOlderGoose(t *testing.T) {
+	run := []string{"goose", "run", "--system", "be terse", "--model", "m", "-t", "", "--interactive"}
+	for _, tt := range []struct {
+		help string
+		err  error
+		want []string
+	}{
+		{"      --model <MODEL>\n", nil, run},
+		{"", context.DeadlineExceeded, run},
+		{gooseSessionHelp, nil, []string{"goose", "session", "--system", "be terse", "--model", "m"}},
+	} {
+		stubGooseSessionHelp(t, tt.help, tt.err)
+		cmd, err := (&Plugin{resolvedBinary: "goose"}).GetLaunchCommand(context.Background(), ports.LaunchConfig{SystemPrompt: "be terse", Config: ports.AgentConfig{Model: "m"}})
+		if err != nil || !reflect.DeepEqual(cmd, tt.want) {
+			t.Fatalf("command = %#v, %v\nwant %#v", cmd, err, tt.want)
+		}
+	}
+}
+
+func TestFirstTaskWaitsForGooseComposer(t *testing.T) {
+	var provider ports.AgentPromptReadinessProvider = &Plugin{}
+	hints, err := provider.PromptReadinessHints(context.Background(), ports.LaunchConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const composer = "> Enter to send · Ctrl+J newline"
+	if hints.Timeout <= 0 || len(hints.Patterns) != 1 || !strings.Contains(composer, hints.Patterns[0]) {
+		t.Fatalf("hints = %+v do not wait for %q", hints, composer)
+	}
+	if !hints.RenderedScreen || !reflect.DeepEqual(hints.BlockingPatterns, []string{"◆ Share anonymous usage data", "* Share anonymous usage data"}) {
+		t.Fatalf("hints = %+v would type the task into Goose's open usage-data question", hints)
+	}
+}
+
 func TestGetLaunchCommandPrefersInlineSystemPrompt(t *testing.T) {
+	stubGooseSessionHelp(t, gooseSessionHelp, nil)
 	dir := t.TempDir()
 	file := filepath.Join(dir, "prompt.md")
 	if err := os.WriteFile(file, []byte("  from file  \n"), 0o600); err != nil {
@@ -78,13 +122,14 @@ func TestGetLaunchCommandPrefersInlineSystemPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"goose", "run", "--system", "inline wins", "-t", "", "--interactive"}
+	want := []string{"goose", "session", "--system", "inline wins"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
 	}
 }
 
 func TestGetLaunchCommandAlwaysLaunchesInteractive(t *testing.T) {
+	stubGooseSessionHelp(t, gooseSessionHelp, nil)
 	plugin := &Plugin{resolvedBinary: "goose"}
 
 	cmd, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{
@@ -94,7 +139,7 @@ func TestGetLaunchCommandAlwaysLaunchesInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"goose", "run", "--system", "coordinate this project", "-t", "", "--interactive"}
+	want := []string{"goose", "session", "--system", "coordinate this project"}
 	if !reflect.DeepEqual(cmd, want) {
 		t.Fatalf("unexpected command\nwant: %#v\n got: %#v", want, cmd)
 	}
@@ -176,7 +221,7 @@ func TestGetConfigSpecReportsModelField(t *testing.T) {
 		{
 			Key:         "model",
 			Type:        ports.ConfigFieldString,
-			Description: "Model override passed to `goose run --model`.",
+			Description: "Model override passed to `goose session --model`.",
 		},
 	}
 	if !reflect.DeepEqual(spec.Fields, want) {
