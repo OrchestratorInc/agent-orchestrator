@@ -43,6 +43,8 @@ func TestRecipeArgv(t *testing.T) {
 			[]string{"--output", "json", "--thread", "th", "--permission-mode", "deny", "--prompt", "-"}},
 		{domain.HarnessTau, Turn{Prompt: "hi", Cwd: "/w", NativeID: "s"},
 			[]string{"--print", "--mode", "json", "--cwd", "/w", "--session", "s", "--no-approve"}},
+		{domain.HarnessTau, Turn{Prompt: "hi", Cwd: "/w", NativeID: "s", Model: "openrouter/vendor/model"},
+			[]string{"--print", "--mode", "json", "--cwd", "/w", "--session", "s", "--no-approve", "--provider", "openrouter", "--model", "vendor/model"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "light"},
 			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--device", "here", "--no-project", "--cwd", "/w", "--model", "light", "-"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "light", NativeID: "p1", NativeModel: "light"},

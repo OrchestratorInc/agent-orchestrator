@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/perplexity"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/tau"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -420,7 +421,11 @@ var tauRecipe = Recipe{
 		} else {
 			args = append(args, "--no-approve")
 		}
-		args = appendModel(args, t.Model)
+		modelArgs, err := tau.ModelArgs(t.Model)
+		if err != nil {
+			return Invocation{}, err
+		}
+		args = append(args, modelArgs...)
 		return Invocation{Args: args, NativeID: id, Stdin: t.Prompt}, nil
 	},
 }
