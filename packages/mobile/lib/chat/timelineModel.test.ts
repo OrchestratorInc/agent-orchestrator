@@ -20,6 +20,39 @@ function snapshot(): ConversationSnapshot {
 	};
 }
 
+describe("sameTurnRowProps", () => {
+	it("skips a rebuilt turn while another streams, but shows corrections even at the same revision", () => {
+		const rows = (first: string, second: string) => {
+			const value = snapshot();
+			value.turns[1].state = "running";
+			for (const item of value.items) {
+				if (item.kind === "message" && item.role === "assistant") item.text = item.id === "a1" ? first : second;
+			}
+			return groupConversationByTurn(value).map((group) => ({ group }));
+		};
+		const [settled, live] = rows("Answer", "Check");
+		const [rebuilt, updated] = rows("Answer", "Checking");
+		expect(timelineModel.sameTurnRowProps(settled, rebuilt)).toBe(true);
+		expect(timelineModel.sameTurnRowProps(live, updated)).toBe(false);
+		expect(timelineModel.sameTurnRowProps(settled, rows("Corrected", "Checking")[0])).toBe(false);
+	});
+
+	it("updates turn boundaries, progress and controls even when the messages stay the same", () => {
+		const [group] = groupConversationByTurn(snapshot());
+		const row = { group, sessionId: "s", editableTurns: new Set(["t1"]), onDecide: async () => {} };
+		const sameGroup = (change: Partial<typeof group>) => timelineModel.sameTurnRowProps(row, { ...row, group: { ...group, ...change } });
+		expect(sameGroup({ items: group.items.map((item) => ({ ...item, revision: item.revision + 1 })) })).toBe(false);
+		expect(sameGroup({ replyStart: 3 })).toBe(false);
+		expect(sameGroup({ endsTurn: false })).toBe(false);
+		expect(sameGroup({ continuesTurn: true })).toBe(false);
+		expect(sameGroup({ turn: { ...group.turn!, state: "running" } })).toBe(false);
+		expect(sameGroup({ plan: { steps: [{ text: "Verify", status: "pending" }] } })).toBe(false);
+		expect(timelineModel.sameTurnRowProps(row, { ...row, sessionId: "other" })).toBe(false);
+		expect(timelineModel.sameTurnRowProps(row, { ...row, editableTurns: new Set() })).toBe(false);
+		expect(timelineModel.sameTurnRowProps(row, { ...row, onDecide: async () => {} })).toBe(false);
+	});
+});
+
 describe("mobile Chat timeline model", () => {
 	it("does not offer rollback on a hibernated provider", () => {
 		const value = snapshot();

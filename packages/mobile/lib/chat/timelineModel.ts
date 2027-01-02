@@ -1,3 +1,4 @@
+import { sameJson } from "../keepUnchanged";
 import { reactionOf } from "./messageReactions";
 import { botReplyOf, replacedBotNotices } from "./botMentions";
 import type {
@@ -40,6 +41,15 @@ export type ConversationGroup = {
 	 */
 	sourceTurn?: ConversationTurn;
 };
+
+export function sameTurnRowProps<P extends { group: ConversationGroup }>(before: P, after: P): boolean {
+	if (after.group.turn?.state === "running" && before.group.turn !== after.group.turn) return false;
+	const keys = Object.keys(before) as (keyof P)[];
+	return keys.length === Object.keys(after).length && keys.every((key) =>
+		Object.prototype.hasOwnProperty.call(after, key) &&
+		(key === "group" ? sameJson(before.group, after.group) : Object.is(before[key], after[key])),
+	);
+}
 
 export type ActivityNode = {
 	activity: ConversationActivity;
@@ -406,11 +416,7 @@ function splitAtSteers(group: ConversationGroup, cutAt?: string): ConversationGr
 	});
 }
 
-/**
- * The derived turn views, per source turn object. A part's view is the same
- * object for as long as its turn record is, so useStableGroups keeps the part
- * and its memoized render while another turn streams.
- */
+/** The derived turn views, per source turn object. */
 const segmentTurns = new WeakMap<ConversationTurn, Map<string, ConversationTurn>>();
 
 function segmentTurn(turn: ConversationTurn, last: boolean, startedAt: string | undefined, endedAt: string | undefined): ConversationTurn {

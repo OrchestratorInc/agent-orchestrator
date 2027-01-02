@@ -180,6 +180,7 @@ import {
 	newestLiveGroupIndex,
 	nextPageSeams,
 	sameEditableTurns,
+	sameTurnRowProps,
 	countActivityNodes,
 	partitionTurnItems,
 	settledTurnItems,
@@ -223,32 +224,6 @@ type TimelineRow =
 	| { kind: "activities"; key: string; items: ConversationActivity[] }
 	// One PR's review comments and failing CI that came in back to back: one line.
 	| { kind: "pullRequestFeedback"; key: string; items: ConversationItem[] };
-
-/**
- * The groups, with each one that has not changed since the last render kept as
- * the same object: same key, same turn (and the daemon's turn it presents) and plan, and the same item objects
- * (which the conversation keeps by identity while unchanged; see
- * reuseUnchangedRows). A memoized turn then skips its render.
- */
-function useStableGroups(groups: ConversationGroup[]): ConversationGroup[] {
-	const previous = useRef<Map<string, ConversationGroup>>(null);
-	const { stable, byKey } = useMemo(() => {
-		const byKey = new Map<string, ConversationGroup>();
-		const stable = groups.map((group) => {
-			const old = previous.current?.get(group.key);
-			const kept = old && old.turn === group.turn && old.sourceTurn === group.sourceTurn && old.plan === group.plan && old.turnId === group.turnId && old.anchor === group.anchor && old.replyStart === group.replyStart &&
-				old.continuesTurn === group.continuesTurn && old.endsTurn === group.endsTurn &&
-				old.items.length === group.items.length && old.items.every((item, index) => item === group.items[index])
-				? old
-				: group;
-			byKey.set(group.key, kept);
-			return kept;
-		});
-		return { stable, byKey };
-	}, [groups]);
-	useLayoutEffect(() => { previous.current = byKey; }, [byKey]);
-	return stable;
-}
 
 /** The item ids older pages joined above (see nextPageSeams), for this list's life. */
 function usePageSeams(items: readonly ConversationItem[], snapshot: ConversationSnapshot): ReadonlySet<string> {
@@ -728,7 +703,7 @@ function Timeline({
 	useEffect(() => {
 		if (!listShown) follow.native.release();
 	}, [follow, listShown]);
-	const groups = useStableGroups(plan.groups);
+	const groups = plan.groups;
 	const nextGroupStart = groups[1]?.items[0]?.sequence;
 	const measureFold = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
 		const page = olderLanding.current;
@@ -1558,11 +1533,6 @@ function Timeline({
 	);
 }
 
-/**
- * One turn's rows. Memoized, with its groups kept by identity (see
- * useStableGroups) and its handlers stable, so a streamed word re-renders the
- * turn it lands in and leaves every other turn on screen alone.
- */
 const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFoldLayout, sessionId, conversationId, canRollBack, approvalPending, inputPending, onDecide, onResolveInput, onRollback, onFork, editableTurns, onEditMessage, editDraft, onCancelEdit, onSubmitEdit, onEditFocus, answeredBelow, workedOpen, onToggleWorked, bubbles, joinAbove, joinBelow, firstNewId, awaitsTurn: awaiting, answersNext, waitsOnAgents, startup, room, roomItem, roomSend, onRoomPlaced, onRoomBlank }: {
 	group: ConversationGroup;
 	onFoldLayout?(event: LayoutChangeEvent): void;
@@ -1751,7 +1721,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 		{showsLive ? <LiveStatusRow turn={group.turn} step={live.step} stepStartedAt={live.stepStartedAt} blocked={blocked} writing={writing} /> : null}
 		{renderRows(partition.notices)}{renderRows(partition.final)}{actions}{summary}{roomEnd(roomStyle)}
 	</View>;
-});
+}, sameTurnRowProps);
 
 /** Marks where a turn's rows end inside the `height` it holds open, to tell how much is still blank. */
 function RoomEnd({ height, onBlank }: { height: number; onBlank(blank: number): void }) {
