@@ -613,8 +613,8 @@ describe("a shared session's owner-set settings", () => {
 			expect(client.sendMessage).toHaveBeenCalledWith("org", "s1", { text: stage });
 		}
 		await act(async () => { await chat.chooseSettings({ model }); });
-		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
-		expect(chat.settings).toMatchObject({ model, approvalMode: "auto" });
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "accept-edits" }); });
+		expect(chat.settings).toMatchObject({ model, approvalMode: "accept-edits" });
 		expect(rows().find((row) => row.id === "model")?.value).toBe("Gemini 4 Hydrogen");
 		await expect(chat.chooseSettings({ model: "gemini-4-neon-low" })).rejects.toThrow(reason);
 		await act(async () => { await chat.chooseSettings({ model: models[1].id }); });
@@ -854,6 +854,64 @@ describe("a shared session's owner-set settings", () => {
 		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "auto" }); });
 		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, approvalMode: "bypass-permissions" }); });
 		expect(chat.settings.approvalMode).toBe("bypass-permissions");
+	});
+
+	const inForce = () => turnSettingsRows(chat.snapshot as ConversationSnapshot, [], []).find((row) => row.id === "approvals")?.choices.find((choice) => choice.selected)?.value;
+	it.each([
+		["trusted", undefined, "bypass-permissions"],
+		["standard", undefined, "accept-edits"],
+		["trusted", "default", "default"],
+		["read-only", undefined, undefined],
+		["", undefined, undefined],
+	])("shows the mode an unpicked %s session with the project's %s runs in, and never saves or sends it", async (mode, currentApprovalMode, shown) => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: Record<string, unknown>) => ({}));
+		const client = Object.assign(withSettings(), { sendMessage, getSession: vi.fn(async () => ({ session: { ...SESSION, mode, currentApprovalMode } })) }) as unknown as ReturnType<typeof withSettings>;
+		await open(client);
+		await settle();
+		expect(inForce()).toBe(currentApprovalMode);
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		expect(inForce()).toBe(shown);
+		streams.onLive?.(undefined);
+		await settle();
+		expect(inForce()).toBe(shown);
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: {} })));
+		await settle();
+		await act(async () => { await chat.chooseSettings({ ...chat.snapshot!.settings, model: "sonnet" }); });
+		await settle();
+		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
+		await act(async () => { await chat.send("hi"); });
+		expect(sendMessage.mock.lastCall?.[2]).not.toHaveProperty("approvalMode");
+	});
+
+	it("names no mode to a guest until the owner picks one: the share may allow less", async () => {
+		function Guest({ client }: { client: CloudClient }) {
+			chat = useCloudConversation({ client, orgId: "org", sessionId: "s1", initial: SESSION, active: true, guest: true });
+			return null;
+		}
+		act(() => { renderer = create(<Guest client={cloud()} />); });
+		await settle();
+		act(() => streams.onLive?.(live({ canConfigure: false, chatSettings: {} })));
+		await settle();
+		expect(inForce()).toBeUndefined();
+		act(() => streams.onLive?.(live({ canConfigure: false, chatSettings: { approvalMode: "accept-edits" } })));
+		await settle();
+		expect(inForce()).toBe("accept-edits");
+	});
+
+	it.each([undefined, "default"])("names no mode to someone who can't change it once the owner's pick is out of reach, project's %s", async (currentApprovalMode) => {
+		const client = Object.assign(withSettings(), { getSession: vi.fn(async () => ({ session: { ...SESSION, mode: "trusted", currentApprovalMode, createdByUserId: "owner" } })) }) as unknown as ReturnType<typeof withSettings>;
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { approvalMode: "accept-edits" } })));
+		await settle();
+		expect(inForce()).toBe("accept-edits");
+		act(() => streams.onLive?.(undefined));
+		await settle();
+		expect(inForce()).toBeUndefined();
+		act(() => streams.onLive?.(live({ chatSettings: {} })));
+		await settle();
+		expect(inForce()).toBe(currentApprovalMode ?? "bypass-permissions");
 	});
 
 	// Live state that arrived before the phone read its stored choice marked the

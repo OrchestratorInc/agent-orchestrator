@@ -221,6 +221,7 @@ export function ChatTurnSettingsControl({ snapshot, models, options, disabled, o
 						<PermissionPickerButton
 							slider={permissions.slider}
 							choices={permissions.choices}
+							unknown={snapshot.approvalUnknown}
 							disabled={off}
 							onPress={() => { close(); effort?.slider.setOpen(false); modelWheel?.slider.setOpen(false); }}
 							testID="chat-approval"

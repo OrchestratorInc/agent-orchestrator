@@ -10,6 +10,7 @@ import type { BotMention } from "../chat/botMentions";
 import type { ChatExcerpt, ConversationSnapshot, InputResponse } from "../chat/types";
 import { keepUnchanged, useKeepUnchanged } from "../keepUnchanged";
 import { isCloudAgent } from "./agents";
+import { cloudDefaultApproval } from "./approval";
 import { useShownCloudChat } from "./chatBranches";
 import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
@@ -276,6 +277,8 @@ export function useCloudConversation(input: {
 	/** The reader's control-plane user id (GET /me), until the live stream says it. */
 	viewerUserId?: string;
 	managesOrg?: boolean;
+	/** Shared from another organization: the share may allow less than the session does. */
+	guest?: boolean;
 	/** The organization has a plan: a wake the used free hour refused is asked again. */
 	entitled?: boolean;
 }): CloudConversation {
@@ -754,19 +757,32 @@ export function useCloudConversation(input: {
 
 	const { shown, error: branchesError } = useShownCloudChat({ client, orgId, sessionId, chatKey, events, active });
 	const hiddenTurnIds = shown?.hiddenTurnIds;
+	const chatModel = settings.model ?? (session ? cloudSessionModel(session) : undefined);
+	const approvalRead = useRef<string | undefined>(undefined);
+	if (live && settingsLocked) approvalRead.current = undefined;
+	else if (live && approvalKnown && settingsRead === settingsOwner) approvalRead.current = settingsOwner;
+	const approvalReadable = settingsLocked ? Boolean(live) : Boolean(session?.currentApprovalMode) || approvalRead.current === settingsOwner;
+	// Until the live settings are read, another device or the owner may have picked a mode this phone has not seen.
+	const defaultApproval = session && !input.guest && approvalReadable
+		? cloudDefaultApproval(session.harness, session.mode, session.currentApprovalMode, models.find((item) => chatModel ? item.id === chatModel : item.default)?.approvalModes)
+		: undefined;
+	const shownApproval = settings.approvalMode ?? defaultApproval;
 	const project = useMemo(() => {
 		if (!session || !eventsLoaded || !hiddenTurnIds) return null;
-		const model = settings.model ?? cloudSessionModel(session);
-		const locked = session.harness === "agy" && models.some((item) => item.id === model && item.unavailableReason);
+		const locked = session.harness === "agy" && models.some((item) => item.id === chatModel && item.unavailableReason);
 		return cloudConversationProjector(session, {
-			settings: { ...(locked ? {} : { model, reasoningEffort: settings.reasoningEffort, fastMode: settings.fastMode }), approvalMode: settings.approvalMode ?? session.currentApprovalMode },
+			settings: { ...(locked ? {} : { model: chatModel, reasoningEffort: settings.reasoningEffort, fastMode: settings.fastMode }), approvalMode: shownApproval },
 			partial: Boolean(history?.hasOlder),
 			viewerUserId,
 			hiddenTurnIds,
 			now: steerClock,
 		});
-	}, [eventsLoaded, hiddenTurnIds, history?.hasOlder, models, session, settings, steerClock, viewerUserId]);
-	const conversation = useMemo(() => project && shown ? project(shown.events) : null, [project, shown]);
+	}, [chatModel, eventsLoaded, hiddenTurnIds, history?.hasOlder, models, session, settings, shownApproval, steerClock, viewerUserId]);
+	const conversation = useMemo(() => {
+		if (!project || !shown) return null;
+		const snapshot = project(shown.events);
+		return shownApproval ? snapshot : { ...snapshot, approvalUnknown: true };
+	}, [project, shown, shownApproval]);
 
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
@@ -1037,8 +1053,8 @@ export function useCloudConversation(input: {
 		const unavailable = next.model !== currentModel && models.find((model) => model.id === next.model)?.unavailableReason;
 		if (unavailable) throw new Error(unavailable);
 		const merged = { ...ownSettings, ...next };
-		// The composer hands back the approval mode it shows; the session's is not a pick.
-		if (!ownSettings.approvalMode && merged.approvalMode === session?.currentApprovalMode) merged.approvalMode = undefined;
+		// The composer hands back the approval mode it shows; the default is not a pick.
+		if (!ownSettings.approvalMode && merged.approvalMode === defaultApproval) merged.approvalMode = undefined;
 		if (next.model !== undefined && next.model !== ownSettings.model && !models.find((model) => model.id === next.model)?.supportsFast) merged.fastMode = undefined;
 		choices.current++;
 		const picked = merged.approvalMode !== undefined && merged.approvalMode !== ownSettings.approvalMode;
@@ -1058,7 +1074,7 @@ export function useCloudConversation(input: {
 			key: `${orgId}/${sessionId}`, settings: merged,
 			approvalOnly: approvalOnly && (current?.key !== `${orgId}/${sessionId}` || current.approvalOnly),
 		}));
-	}, [canConfigure, cloudApproval, harnessNow, kept, lockedSettings, models, orgId, ownSettings, sentApproval, session, sessionId, settingsOwner]);
+	}, [canConfigure, cloudApproval, defaultApproval, harnessNow, kept, lockedSettings, models, orgId, ownSettings, sentApproval, session, sessionId, settingsOwner]);
 
 	const liveRef = useRef({ live, settings: cloudSettings });
 	liveRef.current = { live, settings: cloudSettings };

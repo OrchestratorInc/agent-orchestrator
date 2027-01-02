@@ -1,3 +1,6 @@
+import { approvalChoiceCopy } from "./chat/approvalCopy";
+import { cloudDefaultApproval } from "./cloud/approval";
+
 /**
  * The approval mode a new worker starts in: how much it may do before asking.
  * The daemon's values, with the desktop's labels for them so both apps name a
@@ -66,4 +69,13 @@ export function resolveApprovalMode({ harness, chosen, projectMode }: { harness:
 	if (chosen && allowed.has(chosen)) return chosen;
 	if (isApprovalMode(projectMode) && allowed.has(projectMode)) return projectMode;
 	return FALLBACK_APPROVAL_MODE;
+}
+
+/** What New task shows for Orchestrator Cloud, which starts every task trusted. No mode while the project's own is not known. */
+export function cloudSpawnApproval({ harness, chosen, project, projectKnown }: { harness: string; chosen?: ApprovalMode; project?: { agent?: string; permissions?: string }; projectKnown: boolean }): { mode?: ApprovalMode; options: ApprovalOption[] } {
+	const offered = approvalOptions(harness).map((option) => option.id);
+	const mode = chosen && offered.includes(chosen) ? chosen
+		: projectKnown ? cloudDefaultApproval(harness, "trusted", project?.agent === harness ? project.permissions : undefined) : undefined;
+	const modes = !mode || offered.includes(mode) ? offered : [mode, ...offered];
+	return { mode, options: modes.map((id) => ({ id, label: approvalChoiceCopy(harness, id).label, shortLabel: approvalShortLabel(id) })) };
 }

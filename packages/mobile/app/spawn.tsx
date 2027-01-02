@@ -59,7 +59,7 @@ import type { Theme } from "../lib/theme";
 import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
 import { Button } from "../lib/ui";
 import { iconSize, radius, space, type } from "../lib/tokens";
-import { approvalOptions, isApprovalMode, resolveApprovalMode, type ApprovalMode } from "../lib/spawnApproval";
+import { approvalOptions, cloudSpawnApproval, isApprovalMode, resolveApprovalMode, type ApprovalMode } from "../lib/spawnApproval";
 import { modelSheetRoute } from "../lib/sheetResult";
 import { agentAccountOptions, useAgentAccounts } from "../lib/agentAccounts";
 import { AccountUsageAvatar } from "../lib/AccountUsageAvatar";
@@ -580,7 +580,6 @@ function SpawnPage() {
 	// (modelOverride). Not "Automatic", which reads as an approval mode.
 	const displayedModelLabel = displayedModel ? spawnModelLabel(harness, currentModels, displayedModel) : "Default model";
 	const projectApproval = projectDetail?.config?.worker?.agentConfig?.permissions ?? projectDetail?.config?.agentConfig?.permissions;
-	const approvalMode = resolveApprovalMode({ harness, chosen: approvalChoice, projectMode: projectApproval });
 	const modelSelection = modelTouched ? model : "__auto__";
 	// The model the default row names ("Opus 5.5 · Default"), which the task
 	// sends when nothing is picked (modelOverride): from this agent's own loaded
@@ -597,6 +596,9 @@ function SpawnPage() {
 	// applies whatever the project pins. A paired machine's catalog is the
 	// machine's, so its default never reflects the pin.
 	const projectPinKnown = !projectId || projectId === STANDALONE_PROJECT || (projectDetailLoadedFor === projectId && projectDetail?.id === projectId);
+	const { mode: approvalMode, options: approvalModes } = cloudSelected
+		? cloudSpawnApproval({ harness, chosen: approvalChoice, project: { agent: projectDetail?.config?.worker?.agent, permissions: projectApproval }, projectKnown: projectPinKnown })
+		: { mode: resolveApprovalMode({ harness, chosen: approvalChoice, projectMode: projectApproval }), options: approvalOptions(harness) };
 	// On a paired machine Start waits for them: sent before, an unpinned
 	// project's task would carry no model and run the agent's own default.
 	const projectDetailsPending = !cloudSelected && Boolean(projectId) && projectId !== STANDALONE_PROJECT && projectDetailLoadedFor !== projectId;
@@ -1402,8 +1404,8 @@ function SpawnPage() {
 					onSelectAgentModel={edited(selectAgentModel)}
 					usesDefaultModel={!displayedModel}
 					onBrowseModels={browseModels}
-					approvalModes={approvalOptions(harness)}
-					approvalMode={approvalMode}
+					approvalModes={approvalModes}
+					approvalMode={approvalMode ?? ""}
 					onSelectApprovalMode={edited((next: string) => setApprovalChoice(next as ApprovalMode))}
 					effortChoices={effortChoices}
 					onSelectEffort={edited(selectEffort)}

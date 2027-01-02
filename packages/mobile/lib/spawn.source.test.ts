@@ -272,7 +272,7 @@ describe("spawn approval mode", () => {
 	// its own; only a mode picked on the sheet is sent as an override.
 	it("sends only an approval mode the user picked", () => {
 		expect(spawn).toContain("approvalMode: approvalChoice === approvalMode ? approvalChoice : undefined,");
-		expect(spawn).toContain("const approvalMode = resolveApprovalMode({ harness, chosen: approvalChoice, projectMode: projectApproval });");
+		expect(spawn).toContain("mode: resolveApprovalMode({ harness, chosen: approvalChoice, projectMode: projectApproval })");
 	});
 });
 
