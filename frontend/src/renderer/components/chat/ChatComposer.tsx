@@ -3865,6 +3865,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const handleEnterKey = useCallback(
 		(event: globalThis.KeyboardEvent, snapshot?: ComposerEditorSnapshot): boolean => {
+			if (event.repeat) return true;
 			const liveSnapshot = snapshot ?? editor.current?.getSnapshot();
 			if (liveSnapshot) textRef.current = liveSnapshot.text;
 			const liveTrigger = liveSnapshot?.trigger;
@@ -3883,7 +3884,7 @@ export const ChatComposer = memo(function ChatComposer({
 			// Notes in the chip and a plain Enter: they are sent, as with an empty box and no queue.
 			const sendsContext = contextOnly && !event.metaKey && !event.ctrlKey;
 			if (enterSends && canSteerNext && !sendsContext && !textRef.current.trim() && !fileAttachments.hasPendingReads()) {
-				if ((event.metaKey || event.ctrlKey) && !event.repeat) {
+				if (event.metaKey || event.ctrlKey) {
 					setSteerNextRequest((request) => request + 1);
 				}
 				return true;
