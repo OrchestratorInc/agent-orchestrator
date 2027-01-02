@@ -5,6 +5,7 @@ import type { MDXComponents } from "mdx/types";
 import type { CodeBlockProps } from "fumadocs-ui/components/codeblock";
 import { ArrowRight, Bot, ChevronDown, CircleAlert, Download, Info, Play, SquareTerminal, TriangleAlert } from "./icons";
 import { LocalizedCodeBlock } from "./code-block";
+import { ScrollableTable } from "./scrollable-table";
 import { Diagram, DiagramColumn, DiagramNode } from "./diagram";
 import { Annotated, Mark } from "./annotated";
 import { STATUS_LABEL, type PlatformStatus } from "@/lib/platform-status";
@@ -270,6 +271,7 @@ export function PlatformSupport({
 export function getMDXComponents(components?: MDXComponents) {
   return {
     ...defaultMdxComponents,
+    table: ScrollableTable,
     pre: (props) => <LocalizedCodeBlock {...(props as CodeBlockProps)} />,
     h2: (props) => <Heading level={2} {...props} />,
     h3: (props) => <Heading level={3} {...props} />,
