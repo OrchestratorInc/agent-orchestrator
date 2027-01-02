@@ -175,7 +175,11 @@ function unwrapInterpreter(words: Word[]): string | null {
 				commandWords.push(payload[j]);
 			}
 			if (!commandWords.length) return null;
-			return commandWords.length === 1 ? commandWords[0].text : commandWords.map((next) => next.raw).join(" ");
+			if (commandWords.length > 1) return commandWords.map((next) => next.raw).join(" ");
+			const [only] = commandWords;
+			// cmd does not split at ";", so "C:\Tools; Utilities\watch.exe" keeps its quotes and stays one word.
+			const cmdKeepsWhole = interpreter === INTERPRETERS.cmd && only.quoted && only.text.includes(";") && !/[&|<>]/.test(only.text);
+			return cmdKeepsWhole ? only.raw : only.text;
 		}
 		if (interpreter.takesValue?.test(word)) i++;
 	}

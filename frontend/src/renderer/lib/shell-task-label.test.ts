@@ -85,6 +85,10 @@ describe("shellTaskLabel", () => {
 		["npm run start:prod > /tmp/prod.log", "npm run start:prod"],
 		// A "-c" after the script is the script's own option.
 		["bash ./watch.sh -c config.yml > /tmp/watch.log", "bash ./watch.sh -c config.yml"],
+		// cmd does not split at ";": a quoted path holding one stays whole.
+		['cmd /c "C:\\Tools; Utilities\\watch.exe"', '"C:\\Tools; Utilities\\watch.exe"'],
+		['cmd /c "C:\\Tools; Utilities\\watch.exe" > build.log', '"C:\\Tools; Utilities\\watch.exe"'],
+		['cmd /c "C:\\Tools; Utilities\\watch.exe" >"build.log"', '"C:\\Tools; Utilities\\watch.exe"'],
 		["pwsh ./build.ps1 -c Release > build.log", "pwsh ./build.ps1 -c Release"],
 	])("keeps the words of %s that name the program", (command, text) => {
 		expect(shellTaskLabel(command)).toEqual({ kind: "command", text });
