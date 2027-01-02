@@ -4373,18 +4373,23 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(screen.queryByRole("menuitem", { name: "Late endpoint A model" })).not.toBeInTheDocument();
 	});
 
-	it("asks again when the agent's Cloud connection changes", async () => {
+	it("refreshes an overdue Codex release list after an account switch and starts with the new account's model", async () => {
 		const queryClient = cloudFixture("codex");
+		const next = { id: "codex-b", provider: "codex", label: "default", validationState: "valid", updatedAt: "2026-10-24T01:00:00Z", config: {} };
+		queryClient.setQueryData(["cloud-agent-models", h.cloudBaseUrl, h.cloudUserId, "org-1", "codex", next.id, next.updatedAt],
+			releaseCatalog([{ id: "gpt-6-luna", displayName: "GPT-6-Luna", default: true }]), { updatedAt: Date.now() - 20_000 });
 		h.cloudListUserAgentModels
-			.mockResolvedValueOnce(releaseCatalog([{ id: "account-a", displayName: "Account A", default: true }]))
-			.mockResolvedValueOnce({ source: "worker", models: [{ id: "account-b", displayName: "Account B", default: true }] });
+			.mockResolvedValueOnce(accountCatalog([{ id: "account-a", displayName: "Account A", default: true }]))
+			.mockResolvedValueOnce(accountCatalog([{ id: "account-b", displayName: "Account B", default: true }]));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await chooseCloudModel("Account A");
-		act(() => queryClient.setQueryData(connectionsKey(), [
-			{ id: "codex-b", provider: "codex", label: "default", validationState: "valid", updatedAt: "2026-10-24T01:00:00Z", config: {} },
-		]));
+		act(() => queryClient.setQueryData(connectionsKey(), [next]));
+		await waitFor(() => expect(h.cloudListUserAgentModels).toHaveBeenCalledTimes(2));
 		await chooseCloudModel("Account B");
-		expect(h.cloudListUserAgentModels).toHaveBeenCalledTimes(2);
+		fireEvent.change(task(), { target: { value: "Start after switching" } });
+		fireEvent.click(startTask());
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalled());
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "codex", model: "account-b" });
 	});
 
 	it("drops a choice made for the previous credential after a resave", async () => {

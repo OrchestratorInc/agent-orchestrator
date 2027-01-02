@@ -3253,6 +3253,27 @@ describe("CloudSessionChatSurface", () => {
 		expect(composer.efforts.find((choice) => choice.value === composer.effort)?.label).toBe("High");
 	});
 
+	it("does not reuse the previous Codex account's catalog while a new sandbox starts", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const connection = { provider: "codex", label: "default", validationState: "valid", updatedAt: session.updatedAt };
+		const show = (id: string) => render(
+			<QueryClientProvider client={client}>
+				<CloudSessionChatSurface session={{ ...session, id, provider: "codex", runtimeConnected: false, cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listUserAgentModels
+			.mockResolvedValueOnce({ source: "worker", models: [{ id: "model-a", displayName: "Model A", default: true }] })
+			.mockResolvedValue({ source: "worker", models: [{ id: "model-b", displayName: "Model B", default: true }] });
+		client.setQueryData(["cloud-provider-connections", cloudSetup.baseUrl, "user-1"], [{ ...connection, id: "a" }]);
+		const first = show("session-a");
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].models).toMatchObject([{ id: "model-a" }]));
+		first.unmount();
+		client.setQueryData(["cloud-provider-connections", cloudSetup.baseUrl, "user-1"], [{ ...connection, id: "b" }]);
+		show("session-b");
+		await waitFor(() => expect(cloudMocks.chatProps.mock.lastCall?.[0].models).toMatchObject([{ id: "model-b" }]));
+	});
+
 	it("shows the agent's catalog while the worker cannot list its models yet", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });

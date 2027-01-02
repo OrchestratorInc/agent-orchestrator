@@ -92,7 +92,7 @@ export function cloudModelCatalogQueryOptions(scope: {
 		],
 		queryFn: ({ signal }): Promise<CloudModelCatalog> =>
 			scope.client.listUserAgentModels(scope.orgId, scope.agent as CloudCpAgentProvider, { signal }),
-		staleTime: 30_000,
+		staleTime: (query) => query.state.data?.source === "release" ? UNVERIFIED_CATALOG_REFRESH_MS : 30_000,
 		// A release list is read again on focus however fresh, which starts its
 		// reads again at the shortest wait.
 		refetchOnWindowFocus: (query) => query.state.data?.source === "release" ? "always" : true,
