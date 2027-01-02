@@ -100,3 +100,22 @@ it("keeps the picker gate active after removing the last tile until the native d
 	expect(tray.loading).toBe(false);
 	act(() => renderer.unmount());
 });
+
+it("leaves the attach menu on under an open camera or photos panel, until something is picked", () => {
+	let state!: ReturnType<typeof usePendingFiles>;
+	function Tray() {
+		state = usePendingFiles();
+		return null;
+	}
+	let renderer!: ReturnType<typeof create>;
+	act(() => { renderer = create(<Tray />); });
+	let batch!: ReturnType<typeof state.begin>;
+	act(() => { batch = state.begin(true); });
+	expect(state.active.current).toBe(batch);
+	expect(state.loading).toBe(false);
+	act(() => { batch.files([{ name: "a", mimeType: "image/png", bytes: 1, readData: async () => "AA==" }]); });
+	expect(state.loading).toBe(true);
+	act(() => batch.end());
+	expect(state.loading).toBe(false);
+	act(() => renderer.unmount());
+});

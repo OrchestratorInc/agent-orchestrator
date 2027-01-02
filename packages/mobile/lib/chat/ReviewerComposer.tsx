@@ -12,7 +12,9 @@ import { iconSize, stateOpacity, touchTarget } from "../tokens";
 import { DictationField } from "../voice/DictationField";
 import { MicKey } from "../voice/MicKey";
 import { useVoiceInput } from "../voice/useVoiceInput";
-import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { pickAttachmentPhotos } from "./pickPhotos";
+import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass } from "./composer-glass";
 import { useComposerDockRise } from "./composerDock";
@@ -22,10 +24,9 @@ import { COMPOSER_MAX_CHARS } from "./longPaste";
 import { useSettledField } from "./useSettledField";
 import { COMPOSER_FIELD_HEIGHT, COMPOSER_RADIUS, composerStyleRules } from "./composerStyles";
 import type { ChatImage, ChatResource } from "./types";
-import { pickWithPreviews } from "./pickedPhotos";
 import { deliveryUncertain } from "./pendingSend";
 import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
-import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { attachComposerImages, attachPickedMedia, MAX_ATTACHMENTS } from "./composerImages";
 import { useImagePaste } from "./useImagePaste";
 
 const MAX_FILE_BYTES = 500_000;
@@ -82,17 +83,22 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		setError("");
 		if (attachComposerImages(attachmentKey, assets, overflow)) haptics.tap();
 	});
-	const addPhoto = async () => {
+	const addPhoto = async (source: "library" | "camera") => {
 		// Captured now: the pick can outlive this composer (see ChatComposer).
 		const key = attachmentKey;
 		const currentScope = attachmentScope(key);
 		setError("");
 		dismissAttachmentNotice();
 		try {
-			const { picked, previewed } = await pickWithPreviews({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }, (assets) => {
-				if (currentScope()) attachComposerImages(key, assets);
-			});
-			if (!picked.canceled && !previewed && currentScope()) attachComposerImages(key, picked.assets);
+			const attach = (assets: Parameters<typeof attachPickedMedia>[1]) => {
+				if (currentScope()) attachPickedMedia(key, assets);
+			};
+			if (source === "camera") {
+				attach(await takeAttachmentPhoto({ base64: true }) ?? []);
+				return;
+			}
+			const { picked, previewed } = await pickAttachmentPhotos({ base64: true, selectionLimit: 4 }, attach);
+			if (picked && !previewed) attach(picked);
 		} catch (cause) {
 			const notice = cause instanceof Error ? cause.message : "Could not attach this photo.";
 			if (!currentScope()) return;
@@ -165,11 +171,10 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 		) : composerError ? <InlineBanner inComposer tone="danger" icon="error" title={composerError} /> : null}
 		<View style={[styles.composer, stopped && inactive]}>
 			<ComposerGlass radius={COMPOSER_RADIUS} />
-			<ComposerMenuAnchor>
 			{/* What goes with the reply, inside the pill over the field, as in ChatComposer. */}
 			<ComposerAttachmentTray items={trayItems} onRemove={(id) => removeComposerAttachment(attachmentKey, id)} />
 			<View style={styles.composerRow}>
-				<ChatAttachmentMenu disabled={stopped || submitting || !attachmentsEnabled} canAttachFile onChoosePhoto={() => void addPhoto()} onChooseFile={() => void addFile()} />
+				<ChatAttachmentMenu disabled={stopped || submitting || !attachmentsEnabled} canAttachFile onTakePhoto={() => void addPhoto("camera")} onChoosePhoto={() => void addPhoto("library")} onChooseFile={() => void addFile()} />
 				{/* While the mic is open the dictation takes the field's place, as in ChatComposer. */}
 				{listening ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={dictation} /> : null}
 				{/* Return on a hardware keyboard sends; Cmd/Ctrl have no steer to pick here.
@@ -201,7 +206,6 @@ export function ReviewerComposer({ attachmentKey, busy, stopped, attachmentsEnab
 				    view's own fill, so a reused stop view left the send arrow blank. */}
 				{busy ? <Pressable key="stop" accessibilityRole="button" accessibilityLabel="Stop reviewer" android_ripple={stopFeedback.android_ripple} onPress={() => { haptics.tap(); void onInterrupt().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not stop the reviewer.")); }} style={({ pressed }) => [styles.stop, pressed && stopFeedback.pressed]}><AppSymbol name="stop" size={iconSize.xs} color={t.textPrimary} /></Pressable> : <Pressable key="send" accessibilityRole="button" accessibilityLabel="Send reply" accessibilityState={{ disabled: sendDisabled, busy: submitting }} disabled={sendDisabled} android_ripple={sendFeedback.android_ripple} onPress={() => send()} style={({ pressed }) => [styles.send, pressed && sendFeedback.pressed, sendDisabled && inactive]}>{submitting ? <ActivityIndicator size="small" color={t.onAccent} /> : <AppSymbol name="send" size={iconSize.md} color={t.onAccent} />}</Pressable>}
 			</View>
-			</ComposerMenuAnchor>
 		</View>
 	</Animated.View>;
 }

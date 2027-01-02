@@ -1,8 +1,8 @@
 diff --git a/node_modules/react-native-keyboard-controller/android/src/main/java/com/reactnativekeyboardcontroller/views/overlay/OverKeyboardViewGroup.kt b/node_modules/react-native-keyboard-controller/android/src/main/java/com/reactnativekeyboardcontroller/views/overlay/OverKeyboardViewGroup.kt
-index 6ba79e2..1be624d 100644
+index 6ba79e2..b8e011e 100644
 --- a/node_modules/react-native-keyboard-controller/android/src/main/java/com/reactnativekeyboardcontroller/views/overlay/OverKeyboardViewGroup.kt
 +++ b/node_modules/react-native-keyboard-controller/android/src/main/java/com/reactnativekeyboardcontroller/views/overlay/OverKeyboardViewGroup.kt
-@@ -2,10 +2,20 @@ package com.reactnativekeyboardcontroller.views.overlay
+@@ -2,10 +2,26 @@ package com.reactnativekeyboardcontroller.views.overlay
  
  import android.annotation.SuppressLint
  import android.content.Context
@@ -17,13 +17,19 @@ index 6ba79e2..1be624d 100644
 +import android.view.ViewTreeObserver
  import android.view.WindowManager
 +import android.widget.FrameLayout
++import androidx.lifecycle.findViewTreeLifecycleOwner
++import androidx.lifecycle.findViewTreeViewModelStoreOwner
++import androidx.lifecycle.setViewTreeLifecycleOwner
++import androidx.lifecycle.setViewTreeViewModelStoreOwner
++import androidx.savedstate.findViewTreeSavedStateRegistryOwner
++import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 +import com.facebook.react.bridge.Arguments
 +import com.facebook.react.uimanager.util.ReactFindViewUtil
 +import com.reactnativekeyboardcontroller.extensions.emitEvent
  import android.view.accessibility.AccessibilityEvent
  import com.facebook.react.bridge.UiThreadUtil
  import com.facebook.react.bridge.WritableMap
-@@ -31,6 +41,11 @@ class OverKeyboardHostView(
+@@ -31,6 +47,11 @@ class OverKeyboardHostView(
    private var windowManager: WindowManager = reactContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
    private var hostView: OverKeyboardRootViewGroup = OverKeyboardRootViewGroup(reactContext)
  
@@ -35,7 +41,7 @@ index 6ba79e2..1be624d 100644
    var stateWrapper: StateWrapper?
      get() = hostView.stateWrapper
      set(stateWrapper) {
-@@ -102,17 +117,21 @@ class OverKeyboardHostView(
+@@ -102,17 +123,32 @@ class OverKeyboardHostView(
          WindowManager.LayoutParams.MATCH_PARENT,
          // This type ensures it floats over other application windows but under system windows
          WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
@@ -49,9 +55,20 @@ index 6ba79e2..1be624d 100644
          PixelFormat.TRANSLUCENT,
        )
 +    layoutParams.gravity = Gravity.TOP or Gravity.START
++
++    adoptViewTreeOwners()
++    windowManager.addView(windowRoot, layoutParams)
++  }
  
 -    windowManager.addView(hostView, layoutParams)
-+    windowManager.addView(windowRoot, layoutParams)
++  // A window of its own has none of the activity's view-tree owners, and a
++  // Jetpack Compose view in it (an @expo/ui menu) throws "ViewTreeLifecycleOwner
++  // not found" as it attaches: it borrows the activity window's.
++  private fun adoptViewTreeOwners() {
++    val decor = reactContext.currentActivity?.window?.decorView ?: return
++    decor.findViewTreeLifecycleOwner()?.let { windowRoot.setViewTreeLifecycleOwner(it) }
++    decor.findViewTreeViewModelStoreOwner()?.let { windowRoot.setViewTreeViewModelStoreOwner(it) }
++    decor.findViewTreeSavedStateRegistryOwner()?.let { windowRoot.setViewTreeSavedStateRegistryOwner(it) }
    }
  
    fun hide() {
@@ -62,7 +79,7 @@ index 6ba79e2..1be624d 100644
      }
    }
  }
-@@ -247,3 +266,145 @@ class OverKeyboardRootViewGroup(
+@@ -247,3 +283,145 @@ class OverKeyboardRootViewGroup(
      stateWrapper?.updateState(newStateData)
    }
  }

@@ -47,7 +47,9 @@ import { shownReferences, withoutReference, withReferenceLinks, type ComposerRef
 import { ComposerReferenceChips } from "./ComposerReferenceChips";
 import { mentionMenu, rankMentions, type MentionLevel } from "./mentionMenu";
 import { ComposerSuggestionPanel } from "./ComposerSuggestionPanel";
-import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { pickAttachmentPhotos } from "./pickPhotos";
+import { takeAttachmentPhoto } from "./takePhoto";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
@@ -87,10 +89,9 @@ import { type MessageSource, sourceOfExcerpt } from "./messageFinder";
 import { ReplyPreview } from "./ReplyPreview";
 import { decodeResponseDraft, encodeResponseDraft, responseReplyText, responseExcerpts, isChatExcerpt, type ResponseQuote, type ResponseQuoteRequest } from "./responseQuotes";
 import { attachUploadFiles } from "./pickedDocuments";
-import { pickWithPreviews } from "./pickedPhotos";
 import { afterDraftWrites, deliveryUncertain } from "./pendingSend";
 import { attachmentScope, composerTrayItems, forgetComposerAttachments, forgetRetriedAttachments, readComposerAttachments, restorePastedText, removeComposerAttachment, updateComposerAttachments, useComposerAttachments, type ComposerAttachment as Attachment } from "./composerAttachments";
-import { attachComposerImages, MAX_ATTACHMENTS } from "./composerImages";
+import { attachComposerImages, attachPickedMedia, MAX_ATTACHMENTS } from "./composerImages";
 import { COMPOSER_MAX_CHARS, longPasteIn, pastedTextAttachment } from "./longPaste";
 import { useComposerDraftSignal } from "./useComposerDraftSignal";
 import { useImagePaste } from "./useImagePaste";
@@ -877,7 +878,7 @@ function Composer({
 		latestText.current = next;
 		setText(next);
 	};
-	const addImage = async () => {
+	const addImage = async (source: "library" | "camera") => {
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
 		const key = attachmentKey;
@@ -885,12 +886,17 @@ function Composer({
 		setLocalError(undefined);
 		dismissAttachmentNotice();
 		try {
-			const { picked, previewed } = await pickWithPreviews({ mediaTypes: ["images"], base64: true, quality: 0.82, allowsMultipleSelection: true, selectionLimit: 4 }, (assets) => {
-				if (currentScope()) attachComposerImages(key, assets);
-			});
-			if (!picked.canceled && !previewed && currentScope()) attachComposerImages(key, picked.assets);
+			const attach = (assets: Parameters<typeof attachPickedMedia>[1]) => {
+				if (currentScope()) attachPickedMedia(key, assets, fileUploads?.maxBytes);
+			};
+			if (source === "camera") {
+				attach(await takeAttachmentPhoto({ base64: true }) ?? []);
+				return;
+			}
+			const { picked, previewed } = await pickAttachmentPhotos({ base64: true, selectionLimit: 4 }, attach);
+			if (picked && !previewed) attach(picked);
 		} catch (cause) {
-			const notice = userFacingError(cause, "Couldn't open your photo library.");
+			const notice = userFacingError(cause, source === "camera" ? "Couldn't open the camera." : "Couldn't open your photo library.");
 			if (!currentScope()) return;
 			updateComposerAttachments(key, (current) => ({ items: current.items, notice }));
 		}
@@ -1217,7 +1223,7 @@ function Composer({
 			});
 		}}
 	/> : null;
-	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
+	const attachMenu = <ChatAttachmentMenu disabled={locked || attachOff} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onTakePhoto={() => void addImage("camera")} onChoosePhoto={() => void addImage("library")} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
 	// microphone can be turned back on.
 	const canDictate = voice.state !== "unavailable";
@@ -1520,7 +1526,6 @@ function Composer({
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
 				{(starting || machineReconnecting || switchingAccount) && !stopped ? <ComposerStartingShimmer /> : null}
-				<ComposerMenuAnchor>
 				{quotes.length ? <ScrollView style={styles.quotes} keyboardShouldPersistTaps="handled">
 					{quotes.map((quote) => { const reply = isReplyId(quote.source?.id); const source = sourceOfExcerpt(quote.source); return <View key={quote.id} style={[styles.quote, reply && styles.replyRow]}>
 						{reply
@@ -1611,7 +1616,6 @@ function Composer({
 				</View>
 				{/* The session's PR list floats over the pill, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
-				</ComposerMenuAnchor>
 			</View>}
 			{editor.overlay({ text, sendBlocked, canSendEmpty: (quotes.length > 0 && !onlyReplies) || attachments.length > 0 })}
 			{/* The effort slider and the permission picker open over the

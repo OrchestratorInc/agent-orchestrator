@@ -1,6 +1,7 @@
 import { sniffImageMimeType } from "../imageMime";
 import { discardPreview, localPreview } from "./localPreview";
 import { readComposerAttachments, updateComposerAttachments, type ComposerAttachment } from "./composerAttachments";
+import { isPickedVideo, MAX_VIDEO_BYTES, videoTooLarge, type PickedVideo } from "./pickedVideo";
 import type { ChatImage } from "./types";
 
 export const MAX_ATTACHMENTS = 8;
@@ -75,17 +76,57 @@ export function attachComposerImages(key: string, assets: readonly ComposerImage
 		const accepted = acceptImageAssets(current.items, assets);
 		added = accepted.added.length;
 		const skipped = overflow ? OVERFLOW_NOTICES[overflow] : undefined;
-		const notice = skipped && !accepted.error?.includes(skipped) ? [accepted.error, skipped].filter(Boolean).join(" ") : accepted.error;
-		return { items: [...current.items, ...accepted.added], notice };
+		return { items: [...current.items, ...accepted.added], notice: joinNotices(accepted.error, skipped) };
 	});
 	return added > 0;
+}
+
+function acceptVideos(count: number, videos: readonly PickedVideo[], maxBytes: number, now = Date.now()): { added: ComposerAttachment[]; error?: string } {
+	const errors = new Set<string>();
+	const added: ComposerAttachment[] = [];
+	for (const video of videos) {
+		if (video.bytes > maxBytes) { errors.add(videoTooLarge(maxBytes)); continue; }
+		if (count + added.length >= MAX_ATTACHMENTS) { errors.add(`You can attach up to ${MAX_ATTACHMENTS} items.`); break; }
+		added.push({
+			id: `${video.uri}-${now}`,
+			kind: "resource",
+			name: video.fileName,
+			bytes: video.bytes,
+			resource: { uri: video.uri, name: video.fileName, mimeType: video.mimeType },
+			video: { poster: video.poster, seconds: video.seconds },
+		});
+	}
+	return { added, error: errors.size ? [...errors].join(" ") : undefined };
+}
+
+/**
+ * Adds what was picked in Photos to a session's stored attachments: photos
+ * through the same gate as a paste, and videos as files, up to `uploadLimit`
+ * each where the session takes less than MAX_VIDEO_BYTES.
+ */
+export function attachPickedMedia(key: string, assets: readonly (ComposerImageAsset | PickedVideo)[], uploadLimit = MAX_VIDEO_BYTES): void {
+	if (assets.some((asset) => "prepare" in asset && asset.prepare)) {
+		prepareComposerImages(key, assets, undefined, uploadLimit);
+		return;
+	}
+	attachComposerImages(key, assets.filter((asset): asset is ComposerImageAsset => !isPickedVideo(asset)));
+	const videos = assets.filter(isPickedVideo);
+	if (!videos.length) return;
+	updateComposerAttachments(key, (current) => {
+		const accepted = acceptVideos(current.items.length, videos, Math.min(uploadLimit, MAX_VIDEO_BYTES));
+		return { items: [...current.items, ...accepted.added], notice: joinNotices(current.notice, accepted.error) };
+	});
+}
+
+function joinNotices(first: string | undefined, second: string | undefined): string | undefined {
+	return second && !first?.includes(second) ? [first, second].filter(Boolean).join(" ") : first;
 }
 
 let sequence = 0;
 
 // Reserve order immediately. Only the matching live slot may be promoted
 // after native preparation, even if the same draft key has been reused.
-export function prepareComposerImages(key: string, assets: readonly ComposerImageAsset[], overflow?: PasteOverflow): boolean {
+export function prepareComposerImages(key: string, assets: readonly ComposerImageAsset[], overflow?: PasteOverflow, uploadLimit = MAX_VIDEO_BYTES): boolean {
 	const current = readComposerAttachments(key);
 	const slots: ComposerAttachment[] = [];
 	function reserve(asset: ComposerImageAsset): ComposerAttachment {
@@ -125,11 +166,12 @@ export function prepareComposerImages(key: string, assets: readonly ComposerImag
 			updateComposerAttachments(key, (state) => {
 				const at = state.items.indexOf(slots[index]);
 				if (at < 0) return state;
-				const accepted = acceptImageAssets(state.items.filter((item) => item !== slots[index] && item.kind !== "preparing"), [asset]);
+				const others = state.items.filter((item) => item !== slots[index] && item.kind !== "preparing");
+				const accepted = isPickedVideo(asset) ? acceptVideos(others.length, [asset], Math.min(uploadLimit, MAX_VIDEO_BYTES)) : acceptImageAssets(others, [asset]);
 				const { added } = accepted;
 				const error = asset.overflow ? OVERFLOW_NOTICES[asset.overflow] : accepted.error;
 				const items = [...state.items];
-				if (added.length) items[at] = { ...added[0], id: slot.id, previewUri: localPreview(asset.uri, asset.mimeType) };
+				if (added.length) items[at] = { ...added[0], id: slot.id, ...(isPickedVideo(asset) ? {} : { previewUri: localPreview(asset.uri, asset.mimeType) }) };
 				else {
 					items.splice(at, 1);
 					// Only a rejected live slot frees capacity for another candidate.

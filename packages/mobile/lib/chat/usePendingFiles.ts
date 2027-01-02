@@ -12,8 +12,9 @@ export function usePendingFiles(scope?: string | null) {
 		setItems([]);
 		return () => { active.current?.end(true); };
 	}, [scope]);
-	const begin = useCallback(() => {
-		setLoading(true);
+	// Loading turns the attach menu off, which must stay up until something is picked from it.
+	const begin = useCallback((untilPicked = false) => {
+		if (!untilPicked) setLoading(true);
 		const cancel = new Map<string, () => void>();
 		let queuedPaste: (() => void) | undefined;
 		const removed = new Set<string>();
@@ -26,6 +27,7 @@ export function usePendingFiles(scope?: string | null) {
 			current,
 			preview(assets: ComposerImageAsset[]) {
 				if (!current()) return;
+				setLoading(true);
 				assets.forEach((asset) => {
 					const slot: ComposerTrayItem = { key: trayFileKey(asset), name: asset.fileName || "Image", previewUri: localPreview(asset.uri, asset.mimeType, true), pending: true };
 					slots.push(slot);
@@ -39,6 +41,7 @@ export function usePendingFiles(scope?: string | null) {
 				publish();
 			},
 			files(files: PickedSpawnAttachment[], maxFileBytes?: number, existing?: readonly SpawnAttachment[]) {
+				if (current()) setLoading(true);
 				const next = pendingSpawnItems(files, maxFileBytes, existing);
 				next.forEach((item, index) => {
 					const slot = slots[index];

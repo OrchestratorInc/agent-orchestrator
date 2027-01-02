@@ -245,6 +245,7 @@ async function readDraft(now: number, context: SpawnDraftContext): Promise<Spawn
 			bytes: saved.bytes,
 			data: await file.base64(),
 			...(saved.image ? { previewUri: file.uri } : {}),
+			...(saved.video ? { video: saved.video } : {}),
 		});
 	}
 	return { prompt: stored.prompt, attachments, owner, ...(stored.request ? { request: stored.request } : {}), ...(stored.selections ? { selections: stored.selections } : {}) };
@@ -281,7 +282,7 @@ export async function saveSpawnDraft(draft: SpawnDraft, now = Date.now()): Promi
 			partial.writeSync(attachment.data, { encoding: "base64" });
 			partial.rename(name);
 		}
-		return { name: attachment.name, mimeType: attachment.mimeType, bytes: attachment.bytes, file: name, image: Boolean(attachment.previewUri) };
+		return { name: attachment.name, mimeType: attachment.mimeType, bytes: attachment.bytes, file: name, image: Boolean(attachment.previewUri), ...(attachment.video ? { video: attachment.video } : {}) };
 	});
 	const stored: StoredDraft = {
 		v: 1,

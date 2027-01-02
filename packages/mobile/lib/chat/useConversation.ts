@@ -30,6 +30,7 @@ import {
 	setConversationTitle,
 	setConversationTurnAutoResume,
 	stageConversationAttachments,
+	uploadAttachmentFile,
 	steerConversation,
 	steerOrSendConversation,
 	interruptConversation,
@@ -1162,6 +1163,10 @@ export function useMobileConversation(
 			});
 			let message = text;
 			let nativeAttachments = attachments;
+			// A video is only on the phone: it is uploaded and named by its path, as a photo is.
+			const localFiles = resources?.filter((resource) => resource.text === undefined) ?? [];
+			const embedded = resources?.filter((resource) => resource.text !== undefined);
+			const staging = Boolean(attachments?.length || localFiles.length);
 			let saved: PendingSendRecord;
 			try {
 				const attachmentsKey = await attachmentFingerprint(attachments, resources);
@@ -1176,10 +1181,15 @@ export function useMobileConversation(
 					return delivered;
 				}
 				stillHere();
-				if (attachments?.length) {
+				if (staging) {
 					if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
 					if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
-					const paths = await stageConversationAttachments(cfg, sessionId, attachments);
+					const uploads: { mimeType: string; uploadId: string }[] = [];
+					for (const file of localFiles) {
+						uploads.push({ mimeType: file.mimeType ?? "application/octet-stream", uploadId: await uploadAttachmentFile(cfg, file.uri) });
+						stillHere();
+					}
+					const paths = await stageConversationAttachments(cfg, sessionId, [...(attachments ?? []), ...uploads]);
 					message = withAttachmentReferences(message, paths);
 					if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
 					stillHere();
@@ -1188,7 +1198,7 @@ export function useMobileConversation(
 					...(retryId ? { id: retryId, replacesAttachment: true } : { id }),
 					...(pastedIds?.length ? { pastedIds } : {}),
 					...pendingDraft(text, typed, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
-					...(attachments?.length && !resources?.length ? { attachmentsStaged: true } : {}),
+					...(staging && !embedded?.length ? { attachmentsStaged: true } : {}),
 					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
 					...(botMentions ? { botMentions } : {}),
@@ -1207,7 +1217,7 @@ export function useMobileConversation(
 			}
 			await deliver({
 				...saved, text: attachments?.length || resources?.length ? message : saved.text,
-				state: "sending", attachments: nativeAttachments, resources,
+				state: "sending", attachments: nativeAttachments, resources: embedded?.length ? embedded : undefined,
 				restored: saved.id !== id && !saved.replacesAttachment,
 			}, cfg);
 			return saved.id;

@@ -3,12 +3,12 @@ import { useIsFocused, useLocalSearchParams, useNavigation, useRouter } from "ex
 import { usePreventRemove } from "expo-router/react-navigation";
 import { leaveThroughHold } from "../lib/navigationHold";
 import { pickDocuments } from "../lib/chat/pickedDocuments";
-import * as ImagePicker from "expo-image-picker";
 import { File } from "expo-file-system";
 import { attachmentsKey, clearStartedSpawnDraft, createSpawnDraftSaver, loadSpawnDraft, requestMatches, saveBeforeStart, startRefused, type SpawnDraft, type SpawnDraftRequest, type SpawnDraftSelections } from "../lib/spawnDraft";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { agentErrorCopy } from "../lib/agentError";
 import { AppSymbol } from "../lib/AppSymbol";
 import { defaultAgent, offeredAgentId, rankAgents } from "../lib/agentPicker";
@@ -22,13 +22,14 @@ import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
 import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, modelOverride, modelVariantAtEffort, resolveSpawnAgent, resolveSpawnModel, spawnKeepsFast, spawnModelLabel, spawnModelSourceChanged, variantEffortModel, wholeMenuModels } from "../lib/spawnModel";
 import { usePendingFiles } from "../lib/chat/usePendingFiles";
-import { pickWithPreviews } from "../lib/chat/pickedPhotos";
 import { trayFileKey, appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
 import { offerPushAfterTask } from "../lib/pushAfterTask";
 import { InlineBanner } from "../lib/InlineBanner";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
+import { pickAttachmentPhotos } from "../lib/chat/pickPhotos";
+import { takeAttachmentPhoto } from "../lib/chat/takePhoto";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
 import { SpawnSuggestionHost, type SpawnSuggestionOverlay } from "../lib/spawn-composer";
@@ -279,7 +280,7 @@ function SpawnPage() {
 	// Keyed by place and name: picked files carry no id of their own, and the
 	// same file can be picked twice.
 	const pendingFiles = usePendingFiles(draftAccountId);
-	const trayItems = useMemo(() => [...attachments.map((item) => ({ key: trayFileKey(item), name: item.name, previewUri: spawnAttachmentPreview(item) })), ...pendingFiles.items], [attachments, pendingFiles.items]);
+	const trayItems = useMemo(() => [...attachments.map((item) => ({ key: trayFileKey(item), name: item.name, previewUri: spawnAttachmentPreview(item), ...(item.video ? { video: { seconds: item.video.seconds } } : {}) })), ...pendingFiles.items], [attachments, pendingFiles.items]);
 	const [savedModel, setModel] = useState("");
 	// An effort picked here; until then the model runs at its own default.
 	const [effort, setEffort] = useState<string>();
@@ -1037,7 +1038,7 @@ function SpawnPage() {
 		}));
 	};
 	/** Adds picks to the task; resolves to how many were added. `notice` says what a paste left out. */
-	const addAttachments = async (pick: (preview: (assets: ComposerImageAsset[]) => void, keep: (source: object) => boolean) => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string | (() => string | undefined), { anywhere = false, queued = false }: { anywhere?: boolean; queued?: boolean } = {}): Promise<number> => {
+	const addAttachments = async (pick: (preview: (assets: ComposerImageAsset[]) => void, keep: (source: object) => boolean) => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string | (() => string | undefined), { anywhere = false, queued = false, fromMenu = false }: { anywhere?: boolean; queued?: boolean; fromMenu?: boolean } = {}): Promise<number> => {
 		if (pendingFiles.active.current) return 0;
 		// The attach button is off where these files can't go; a paste lands nowhere.
 		// Shared files are attached anyway: the tray shows them, and the notice
@@ -1056,7 +1057,7 @@ function SpawnPage() {
 		// The account the pick was made under: another signed in while it loaded
 		// emptied the composer, and the files are not the next account's.
 		const pickedFor = draftAccountRef.current;
-		const batch = pendingFiles.begin();
+		const batch = pendingFiles.begin(fromMenu);
 		try {
 			const picked = await pick(batch.preview, batch.keep);
 			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
@@ -1104,22 +1105,20 @@ function SpawnPage() {
 				readData: () => file.base64(),
 			};
 		});
-	}, "Couldn't read that file.");
+	}, "Couldn't read that file.", undefined, { fromMenu: true });
 	const pickPhotos = () => addAttachments(async (preview) => {
 		const remaining = MAX_SPAWN_ATTACHMENTS - attachmentsRef.current.length;
-		if (remaining <= 0) throw new Error(`You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
+		if (remaining <= 0) throw new AoError("SPAWN_ATTACHMENTS_TOO_MANY", `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
 		// "compatible" asks iOS for a JPEG rather than the library's HEIC
 		// original, which most agents can't open.
-		const { picked: result } = await pickWithPreviews({
-			mediaTypes: ["images"],
-			quality: 0.82,
-			allowsMultipleSelection: true,
-			selectionLimit: remaining,
-			preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
-		}, preview);
-		if (result.canceled) return null;
-		return result.assets.map((asset, index) => photoPickerAttachment(asset, index, asset.uri ? new File(asset.uri) : null));
-	}, "Couldn't open your photo library.");
+		const { picked } = await pickAttachmentPhotos({ base64: false, selectionLimit: remaining, compatible: true }, preview);
+		return picked?.map((asset, index) => photoPickerAttachment(asset, index, asset.uri ? new File(asset.uri) : null)) ?? null;
+	}, "Couldn't open your photo library.", undefined, { fromMenu: true });
+	const takePhoto = () => addAttachments(async () => {
+		if (attachmentsRef.current.length >= MAX_SPAWN_ATTACHMENTS) throw new AoError("SPAWN_ATTACHMENTS_TOO_MANY", `You can attach up to ${MAX_SPAWN_ATTACHMENTS} files.`);
+		const assets = await takeAttachmentPhoto({ base64: false });
+		return assets?.map((asset, index) => photoPickerAttachment(asset, attachmentsRef.current.length + index, new File(asset.uri))) ?? null;
+	}, "Couldn't open the camera.", undefined, { fromMenu: true });
 
 	// Pasting is a way to attach too, so it goes through the same gate as the
 	// menu. Native stops a paste at 8 images or 25 MB and says which.
@@ -1412,6 +1411,7 @@ function SpawnPage() {
 					accounts={pickerAccounts}
 					focused={pageFocused}
 					ultracode={ultracodeToggle}
+					onTakePhoto={edited(() => { void takePhoto(); })}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
 					onChooseFile={edited(() => { void pickFiles(); })}
 					onPasteImages={busy || !takesFiles ? null : edited(pasteImages)}

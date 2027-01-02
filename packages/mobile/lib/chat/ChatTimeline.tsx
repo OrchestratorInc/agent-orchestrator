@@ -93,7 +93,7 @@ import {
 } from "./elicitationModel";
 import { previewFilePath } from "../api";
 import { ImageViewer } from "../ImageViewer";
-import { attachmentName, attachmentTileSize, editableMessageText, isImageAttachment, isSameAttachmentLoad, stagedAttachmentParts, type AttachmentImageSource } from "./messageAttachments";
+import { attachmentName, attachmentTileSize, editableMessageText, isImageAttachment, isVideoAttachment, isSameAttachmentLoad, stagedAttachmentParts, type AttachmentImageSource } from "./messageAttachments";
 import { isDrawnImageFile, MessageFileGoneError, MessageFileSourceContext } from "./messageFiles";
 import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEditor";
 import { useFlagValue, type Flag } from "./flag";
@@ -2100,7 +2100,7 @@ function StagedAttachments({ sessionId, paths, spaced }: { sessionId: string; pa
 			const source = config && isImageAttachment(path)
 				? { uri: `${httpBase(config)}${previewFilePath(sessionId, path)}`, headers: authHeaders(config) }
 				: undefined;
-			return <StagedAttachment key={path} name={attachmentName(path)} source={source} tileSize={tileSize} />;
+			return <StagedAttachment key={path} name={isVideoAttachment(path) ? "Video" : attachmentName(path)} video={isVideoAttachment(path)} source={source} tileSize={tileSize} />;
 		})}
 	</View>;
 }
@@ -2157,7 +2157,7 @@ function MessageFileView({ file, tileSize }: { file: MessageFile; tileSize: numb
 	return <StagedAttachment name={file.name} source={{ uri, headers: {} }} tileSize={tileSize} />;
 }
 
-function StagedAttachment({ name, source, tileSize }: { name: string; source?: AttachmentImageSource; tileSize: number }) {
+function StagedAttachment({ name, video = isVideoAttachment(name), source, tileSize }: { name: string; video?: boolean; source?: AttachmentImageSource; tileSize: number }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	// The image covers the tile, so the ripple has to draw over it.
@@ -2169,7 +2169,7 @@ function StagedAttachment({ name, source, tileSize }: { name: string; source?: A
 	const [retryLoad, setRetryLoad] = useState<AttachmentImageSource>();
 	const [viewerOpen, setViewerOpen] = useState(false);
 	if (!source) {
-		return <View style={styles.attachmentChip}><Feather name="file-text" size={iconSize.xs} color={t.textTertiary} /><Text numberOfLines={1} style={styles.attachmentName}>{name}</Text></View>;
+		return <View style={styles.attachmentChip}><Feather name={video ? "video" : "file-text"} size={iconSize.xs} color={t.textTertiary} /><Text numberOfLines={1} style={styles.attachmentName}>{name}</Text></View>;
 	}
 	if (!isSameAttachmentLoad(failedLoad, source)) {
 		const retrying = isSameAttachmentLoad(retryLoad, source);

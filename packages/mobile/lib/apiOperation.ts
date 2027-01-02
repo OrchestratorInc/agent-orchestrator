@@ -9,7 +9,7 @@
 const ROUTE_WORDS = new Set([
 	"api", "v1",
 	"account-token", "accounts", "agents", "approvals", "approve", "artifact-files", "artifact-snapshots", "artifact-versions", "artifacts",
-	"attachments", "auto-inject-ci", "auto-inject-review", "auto-resume", "auto-review", "blob", "branches",
+	"attachment-uploads", "attachments", "auto-inject-ci", "auto-inject-review", "auto-resume", "auto-review", "blob", "branches",
 	"browser", "button", "cancel", "chat", "chat-view", "check", "cleanup", "clone", "close", "codex", "comments",
 	"compact", "composer-draft", "config-options", "connect", "connectors", "conversation", "decline", "delegate", "dequeue", "details",
 	"device", "devices", "diffs", "dirs", "edit", "endpoints", "ensure-chat", "exit-agent", "file", "files", "finish",

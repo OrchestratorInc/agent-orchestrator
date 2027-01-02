@@ -1,5 +1,7 @@
+import type { ComposerTrayItem } from "./chat/ComposerAttachmentTray";
 import { localPreview } from "./chat/localPreview";
 import type { ComposerImageAsset } from "./chat/composerImages";
+import { isPickedVideo, type PickedVideo } from "./chat/pickedVideo";
 import { attachmentSizeLabel } from "./cloud/attachments";
 import { sniffImageMimeType } from "./imageMime";
 
@@ -10,6 +12,7 @@ export type SpawnAttachment = {
 	bytes: number;
 	/** The picked local file, kept for images so the sheet can show a thumbnail. */
 	previewUri?: string;
+	video?: ComposerTrayItem["video"] & { poster: string | null };
 };
 
 export type PickedSpawnAttachment = Omit<SpawnAttachment, "data" | "bytes"> & {
@@ -73,6 +76,7 @@ export function pendingSpawnItems(files: readonly PickedSpawnAttachment[], maxFi
 		const next = appendSpawnAttachments(admitted, [{ name: file.name, mimeType: file.mimeType, bytes: file.bytes, data: "" }], maxFileBytes);
 		if (next.error) return { ...tile, previewUri: undefined };
 		admitted = next.attachments;
+		if (file.video) return { ...tile, previewUri: file.video.poster ?? undefined, video: { seconds: file.video.seconds } };
 		const previewUri = file.previewUri && /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(file.previewUri)
 			? file.previewUri : localPreview(file.previewUri, file.mimeType);
 		return { ...tile, previewUri };
@@ -100,7 +104,7 @@ export async function readSpawnAttachments(
 			errors.set(item, `Could not determine the size of ${item.name}.`);
 			continue;
 		}
-		const candidate: SpawnAttachment = { name: item.name, mimeType: item.mimeType, bytes: item.bytes, data: "", ...(item.previewUri ? { previewUri: item.previewUri } : {}) };
+		const candidate: SpawnAttachment = { name: item.name, mimeType: item.mimeType, bytes: item.bytes, data: "", ...(item.previewUri ? { previewUri: item.previewUri } : {}), ...(item.video ? { video: item.video } : {}) };
 		const next = appendSpawnAttachments(selected(), [candidate], maxFileBytes);
 		if (next.error) {
 			errors.set(item, next.error);
@@ -141,7 +145,7 @@ export type PickedPhotoFile = { size: number; base64(): Promise<string> };
  * The type is corrected from the bytes in `readSpawnAttachments`.
  */
 export function photoPickerAttachment(
-	asset: { uri: string; fileName?: string | null; mimeType?: string; fileSize?: number | null },
+	asset: { uri: string; fileName?: string | null; mimeType?: string; fileSize?: number | null } | PickedVideo,
 	index: number,
 	file: PickedPhotoFile | null,
 ): PickedSpawnAttachment {
@@ -150,8 +154,9 @@ export function photoPickerAttachment(
 		name: asset.fileName || `photo-${index + 1}.${mimeType.split("/")[1] || "jpg"}`,
 		mimeType,
 		// An empty native result keeps its position, but has no file to open.
-		bytes: file?.size ?? asset.fileSize ?? 0,
+		bytes: file?.size ?? (isPickedVideo(asset) ? asset.bytes : asset.fileSize) ?? 0,
 		previewUri: asset.uri || undefined,
+		...(isPickedVideo(asset) ? { video: { poster: asset.poster, seconds: asset.seconds } } : {}),
 		readData: async () => {
 			if (!file) throw new Error("Could not read the selected photo.");
 			return file.base64();
@@ -212,7 +217,8 @@ export function joinAttachmentErrors(...parts: readonly (string | undefined)[]):
 	return message || undefined;
 }
 
-/** Images the sheet can draw: a thumbnail in the row, full screen on tap. */
+/** What the sheet can draw: a photo, or a video's first frame. */
 export function spawnAttachmentPreview(item: SpawnAttachment): string | undefined {
+	if (item.video) return item.video.poster ?? undefined;
 	return item.previewUri && item.mimeType.trim().toLowerCase().startsWith("image/") ? item.previewUri : undefined;
 }
