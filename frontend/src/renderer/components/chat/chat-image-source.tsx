@@ -36,6 +36,7 @@ export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = 
 	const baseUrl = remoteHost ? assetBaseUrl : assetBaseUrl ?? localBaseUrl;
 	const loaded = artifactsLoaded ?? artifacts !== undefined;
 	const userId = useCloudSession().session?.user.id;
+	// oxlint-disable-next-line react-hooks/exhaustive-deps -- Discard all measurements when the chat, host or account changes.
 	const renderHeights = useMemo(() => new Map<string, number>(), [sessionId, hostId, baseUrl, cloud?.orgId, userId]);
 	const value = useMemo(() => ({ renderHeights, sessionId, version, baseUrl, remoteHost, hostId, artifacts, artifactsLoaded: loaded, cloud }), [renderHeights, sessionId, version, baseUrl, remoteHost, hostId, artifacts, loaded, cloud]);
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
