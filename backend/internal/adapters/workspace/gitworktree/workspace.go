@@ -2924,6 +2924,13 @@ func runCommand(ctx context.Context, binary string, args ...string) ([]byte, err
 		cmd.Env = untranslatedGitEnv(cmd.Env)
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=Never")
+	if path, ok := worktreeAddPath(args); ok {
+		out, err := runWorktreeAdd(ctx, cmd, path)
+		if err != nil {
+			return out, commandError{args: append([]string{binary}, args...), output: string(out), err: err}
+		}
+		return out, nil
+	}
 	subcommand := gitSubcommand(args)
 	usesNetwork := subcommand == "fetch" || subcommand == "ls-remote"
 	if usesNetwork {
