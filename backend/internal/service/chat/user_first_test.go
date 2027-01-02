@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -596,9 +597,12 @@ func TestAQuestionThatOpensAsTheTurnIsBeingStoppedIsLeftOpen(t *testing.T) {
 
 	r.send(t, questionText, domain.MessageOriginHuman)
 	await(t, asked)
-	r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+	undone := r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return !slices.ContainsFunc(s.Turns, func(turn domain.ConversationTurn) bool { return turn.RetryOfTurnID != "" })
 	})
+	if slices.ContainsFunc(undone.Turns, func(turn domain.ConversationTurn) bool { return turn.StopKeepsQueue }) {
+		t.Fatal("a turn that was not stopped is still recorded as stopped by AO")
+	}
 	if got := r.interrupts(); len(got) != 0 {
 		t.Fatalf("interrupted %v, want the question left open", got)
 	}
@@ -609,6 +613,36 @@ func TestAQuestionThatOpensAsTheTurnIsBeingStoppedIsLeftOpen(t *testing.T) {
 	})
 	if sent := r.awaitSent(t, 2); sent[1] != questionText || len(r.interrupts()) != 1 {
 		t.Fatalf("provider got %q with interrupts %v, want the user's message once the question is answered", sent, r.interrupts())
+	}
+}
+
+func TestAnotherStopByAODoesNotCancelTheMessageItsFirstStopMakesRoomFor(t *testing.T) {
+	r := newUserFirstRig(t, false)
+	r.hold(t, 100*time.Millisecond)
+	var again atomic.Bool
+	ended := make(chan struct{})
+	r.provider.onWithdraw = func() {
+		if again.Swap(true) {
+			return
+		}
+		if err := r.svc.InterruptPreservingQueue(context.Background(), testSession); err != nil {
+			t.Error(err)
+		}
+		r.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return turnStateByText(t, s)[wakeText] == domain.TurnStateInterrupted
+		})
+		close(ended)
+	}
+
+	r.send(t, questionText, domain.MessageOriginHuman)
+	await(t, ended)
+	if sent := r.awaitSent(t, 2); sent[1] != questionText {
+		t.Fatalf("provider got %q, want the user's message next", sent)
+	}
+	r.started(t, 2)
+	r.end(t, 2, domain.TurnStateCompleted)
+	if sent := r.awaitSent(t, 3); !strings.Contains(sent[2], wakeText) || !strings.Contains(sent[2], reportText) {
+		t.Fatalf("last turn = %q, want the stopped wake and the report", sent[2])
 	}
 }
 

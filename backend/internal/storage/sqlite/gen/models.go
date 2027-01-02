@@ -527,6 +527,7 @@ type ConversationTurn struct {
 	ProviderSwitchJson             string
 	Model                          string
 	ReasoningEffort                string
+	StopKeepsQueue                 int64
 	UsageLimitArmVersion           int64
 	UsageLimitRequiresVerification int64
 	QuickRepliesJson               string

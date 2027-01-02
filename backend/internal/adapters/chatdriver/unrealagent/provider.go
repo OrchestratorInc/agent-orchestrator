@@ -173,6 +173,7 @@ func resultFrame(requestID string, err error) frame {
 	result := frame{Version: protocolVersion, Type: "result", RequestID: requestID}
 	if err != nil {
 		result.Error = err.Error()
+		result.Refused = errors.Is(err, ports.ErrChatInterruptRefused)
 	}
 	return result
 }
@@ -255,7 +256,7 @@ func (runtime *providerRuntime) interrupt(requested string) error {
 		return nil
 	}
 	if requested = strings.TrimSpace(requested); requested != "" && requested != active {
-		return errors.Errorf("unreal agent active turn is %q, not %q", active, requested)
+		return errors.Errorf("%w: unreal agent active turn is %q, not %q", ports.ErrChatInterruptRefused, active, requested)
 	}
 	payload, err := jsonv2.Marshal(inbox.ControlMessage{Mode: inbox.StopHard, Reason: "Interrupted by user"})
 	if err != nil {

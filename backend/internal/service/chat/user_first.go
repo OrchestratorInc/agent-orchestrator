@@ -238,11 +238,6 @@ func (c *Controller) undoStopLocked(ctx context.Context, lead domain.TurnStart) 
 		c.log.Error("chat: undo the stop for the user's message", "session", c.sessionID, "turn", lead.TurnID, "error", err)
 		return false
 	}
-	if undone {
-		c.mu.Lock()
-		c.daemonStoppedTurn = ""
-		c.mu.Unlock()
-	}
 	return undone
 }
 
