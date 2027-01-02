@@ -1,7 +1,8 @@
 import { Archive, ChartBar, Code2, Database, File, FileCode2, FileText, Image, Music, Presentation, Table2, Video, type AppIcon } from "@/components/app-icons";
 import type { TFunction } from "i18next";
 import type { ArtifactKind } from "../types/workspace";
-import { artifactExtensionWord, artifactFileType, type ArtifactFileType } from "../../../../packages/shared/artifacts/artifact-names";
+import { artifactFileType } from "../lib/artifacts";
+import { artifactExtensionWord, type ArtifactFileType } from "../../../../packages/shared/artifacts/artifact-names";
 
 // Not a globe for pages: that marks a published artifact beside its time.
 const ICONS: Record<ArtifactFileType, AppIcon> = {

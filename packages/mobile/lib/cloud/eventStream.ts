@@ -9,7 +9,7 @@ import type { CloudClientEvent, CloudSessionLive } from "./types";
 // in as they are written instead of a second at a time. The chat-events poll
 // stays as the safety net for a stream a carrier proxy cuts or never opens.
 
-/** How long the stream gathers events before the chat redraws: one frame's worth. */
+/** Minimum spacing between batches while the stream is busy. */
 export const STREAM_FLUSH_MS = 32;
 const RECONNECT_MIN_MS = 1_000;
 const RECONNECT_MAX_MS = 15_000;
@@ -118,10 +118,12 @@ export function followCloudSessionEvents(options: CloudEventStreamOptions): () =
 		let opened = false;
 		let pending: CloudClientEvent[] = [];
 		let flush: ReturnType<typeof setTimeout> | undefined;
+		let nextDelivery = 0;
 		const deliver = () => {
 			flush = undefined;
 			const events = pending;
 			pending = [];
+			nextDelivery = performance.now() + STREAM_FLUSH_MS;
 			if (events.length && !stopped) options.onEvents(events);
 		};
 		try {
@@ -153,7 +155,7 @@ export function followCloudSessionEvents(options: CloudEventStreamOptions): () =
 						received = true;
 						pending.push(event);
 					}
-					if (pending.length) flush ??= setTimeout(deliver, STREAM_FLUSH_MS);
+					if (pending.length) flush ??= setTimeout(deliver, Math.max(0, nextDelivery - performance.now()));
 				}
 			} finally {
 				try { await reader.cancel(); } catch { /* aborting the request may close it first */ }

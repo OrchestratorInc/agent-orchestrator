@@ -45,15 +45,7 @@ describe("ElicitationHistory", () => {
 		expect(text?.textContent).toContain("Pick one:\nA) keep\nB) delete");
 	});
 
-	it("retains the full prompt, selected option labels, and verbatim feedback", () => {
-		render(<ElicitationHistory activity={question()} />);
-		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
-		expect(screen.getByText("fix/login, fix/settings")).toBeVisible();
-		expect(screen.getByText("Keep fix/settings until I check it.\nShow me the names first.", { normalizer: (value) => value })).toBeVisible();
-		expect(screen.queryByRole("button")).not.toBeInTheDocument();
-	});
-
-	it("shows only the question and the picked answer once answered", () => {
+	it("shows the question and the picked option without the form's title, hints or Recommended tag", () => {
 		render(<ElicitationHistory activity={question({
 			detail: { inputMode: "form", message: "What should the new agent work on?", schema: { properties: {
 				question_0: { type: "string", title: "Agent task", oneOf: [
@@ -177,12 +169,14 @@ describe("ElicitationHistory", () => {
 		expect(container.querySelector(".cursor-chat-human-message")).toBeNull();
 	});
 
-	it("keeps every pick and a written answer on the card", () => {
+	it.each([false, true])("keeps the prompt, every pick and a written answer on the card (bubbles: %s)", (bubbles) => {
 		const { container } = render(
-			<BubbleReplies.Provider value>
+			<BubbleReplies.Provider value={bubbles}>
 				<ElicitationHistory activity={question()} />
 			</BubbleReplies.Provider>,
 		);
+		expect(container.querySelectorAll("[data-testid=bot-question-answered]")).toHaveLength(1);
+		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
 		expect([...container.querySelectorAll("[data-history-answer]")].map((row) => row.querySelector(".flex-1")?.textContent)).toEqual([
 			"fix/login", "fix/settings", "Keep fix/settings until I check it.\nShow me the names first.",
 		]);

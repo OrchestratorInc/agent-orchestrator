@@ -221,6 +221,7 @@ export interface ReplSandbox {
 	emitPageEvent(targetId: string, event: PageEventName, payload?: unknown): void;
 	run(code: string, options?: ReplRunOptions): Promise<ReplRunResult>;
 	reset(options?: { signal?: AbortSignal }): Promise<void>;
+	releaseEmulation?(): Promise<void>;
 	dispose(): Promise<void>;
 }
 

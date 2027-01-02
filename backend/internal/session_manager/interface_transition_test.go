@@ -603,6 +603,7 @@ type transitionChat struct {
 	startErr         error
 	preflightStarted chan struct{}
 	preflightRelease chan struct{}
+	onPrepare        func()
 	relayMessages    []string
 	relayIDs         []string
 	supportsChat     bool
@@ -848,6 +849,9 @@ func (c *transitionChat) RecordInterfaceTransitionBoundary(ctx context.Context, 
 func (c *transitionChat) PrepareChatHandoff(_ context.Context, _ domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {
 	c.preparedPolicy = policy
 	*c.log = append(*c.log, "prepare:chat:"+string(policy))
+	if c.onPrepare != nil {
+		c.onPrepare()
+	}
 	return nil
 }
 func (c *transitionChat) AbortChatHandoff(domain.SessionID) {
@@ -2701,6 +2705,89 @@ func TestInterfaceTransitionChatToTUIInterruptsThenStopsBeforeStarting(t *testin
 	}
 	if got := fmt.Sprint(*log); got != "[prepare:chat:interrupt stop:chat start:tui]" {
 		t.Fatalf("controller order = %s", got)
+	}
+}
+
+type recordingNativeTerminator struct {
+	transitionAgent
+	log *[]string
+	err error
+}
+
+func (a *recordingNativeTerminator) TerminateNativeSession(_ context.Context, session ports.SessionRef) error {
+	*a.log = append(*a.log, "terminate:"+session.Metadata[ports.MetadataKeyAgentSessionID])
+	return a.err
+}
+
+func TestInterfaceTransitionInterruptSwitchStopsTheNativeSession(t *testing.T) {
+	manager, store, runtime, _, log := newTransitionManager(t, domain.SessionModeTUI)
+	useFastInterfaceTransitionTimings(manager)
+	manager.agents = singleAgent{agent: &recordingNativeTerminator{log: log}}
+	runtime.aliveByHandle = map[string]bool{"runtime-1": true}
+	rec := store.sessions["session-1"]
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}
+	store.sessions["session-1"] = rec
+
+	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat,
+		domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionCompleted {
+		t.Fatalf("transition = %+v, want completed", settled)
+	}
+	got := fmt.Sprint(*log)
+	stopped, started := strings.Index(got, "terminate:native-1"), strings.Index(got, "start:chat")
+	if stopped < 0 || started < 0 || stopped > started {
+		t.Fatalf("controller order = %s, want the native session stopped before Chat starts", got)
+	}
+}
+
+func TestInterfaceTransitionInterruptSwitchFailsClosedWhenTheNativeSessionWillNotStop(t *testing.T) {
+	manager, store, runtime, _, log := newTransitionManager(t, domain.SessionModeTUI)
+	useFastInterfaceTransitionTimings(manager)
+	manager.agents = singleAgent{agent: &recordingNativeTerminator{log: log, err: errors.New("stop refused")}}
+	runtime.aliveByHandle = map[string]bool{"runtime-1": true}
+	rec := store.sessions["session-1"]
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}
+	store.sessions["session-1"] = rec
+
+	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat,
+		domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionFailed {
+		t.Fatalf("transition = %+v, want failed", settled)
+	}
+	if got := fmt.Sprint(*log); strings.Contains(got, "start:chat") {
+		t.Fatalf("controller order = %s, Chat must not start after the native session failed to stop", got)
+	}
+	if got := store.sessions["session-1"].Mode; got != domain.SessionModeTUI {
+		t.Fatalf("mode = %s, want the Terminal session retained", got)
+	}
+}
+
+func TestInterfaceTransitionChatToTUIRefreshesNativeIdentityAfterDrain(t *testing.T) {
+	manager, store, runtime, chat, _ := newTransitionManager(t, domain.SessionModeChat)
+	chat.onPrepare = func() {
+		rec := store.sessions["session-1"]
+		rec.Metadata.ProviderConversationID = "native-after-drain"
+		store.sessions[rec.ID] = rec
+	}
+	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeTUI,
+		domain.SessionInterfaceTransitionInterrupt, domain.SessionInterfaceTransitionHistoryStrict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settled := awaitTransition(t, store, transition.ID)
+	if settled.Phase != domain.SessionInterfaceTransitionCompleted || settled.NativeConversationID != "native-after-drain" {
+		t.Fatalf("transition = %+v, want drained provider identity", settled)
+	}
+	if got := fmt.Sprint(runtime.lastCfg.Argv); !strings.Contains(got, "native-after-drain") {
+		t.Fatalf("target terminal argv = %s, want refreshed native id", got)
 	}
 }
 

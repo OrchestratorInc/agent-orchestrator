@@ -475,10 +475,7 @@ func perplexityDeviceNote(t Turn) string {
 	if !perplexityNoteDue(t, t.Device) {
 		return ""
 	}
-	return "[Agent Orchestrator] This computer is connected to Perplexity as " + t.Device + ". " +
-		"If this session runs in Cloud, or on a device that is still connected, stay there and ignore this note. " +
-		"If its device is no longer connected, switch to " + t.Device + " with the folder " + t.Cwd + " before running anything. " +
-		"If that switch is not allowed, tell the user that `perplexity device edit --switch-mode automatic` allows it.\n\n"
+	return perplexity.DeviceNote(t.Device, t.Cwd)
 }
 
 // restatePerplexityError matches the text because this failure has no documented code of its own.

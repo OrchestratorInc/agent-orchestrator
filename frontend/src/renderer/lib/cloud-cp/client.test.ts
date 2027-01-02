@@ -26,8 +26,9 @@ describe("Cloud control-plane interface transitions", () => {
 		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
 		await client.sendSessionMessage("org", "session", { text: "retry me" }, { idempotencyKey: "stable-message-id" });
 		await client.sendSessionMessage("org", "session", { text: "a comment" }, { quotesOthers: true });
-		expect(fetchImpl.mock.calls.map(([url]) => String(url).split("/session")[2])).toEqual(["/messages", "/messages?quotesOthers=true"]);
-		fetchImpl.mock.calls.splice(1, 1);
+		await client.sendSessionMessage("org", "session", { text: "a mention" }, { keepQuestionsOpen: true });
+		expect(fetchImpl.mock.calls.map(([url]) => String(url).split("/session")[2])).toEqual(["/messages", "/messages?quotesOthers=true", "/messages?keepQuestionsOpen=true"]);
+		fetchImpl.mock.calls.splice(1, 2);
 		await client.steerTurn("org", "session", "turn", { text: "change course" }, { idempotencyKey: "stable-steer-id" });
 		expect((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers).toBeInstanceOf(Headers);
 		expect(((fetchImpl.mock.calls[0]?.[1] as RequestInit).headers as Headers).get("Idempotency-Key")).toBe("stable-message-id");
@@ -186,19 +187,6 @@ describe("cloud control-plane harness versions", () => {
 		await client.listOrgHarnessVersions("org/a", { refresh: true });
 		expect(fetchImpl.mock.calls[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org%2Fa/harness-versions");
 		expect(fetchImpl.mock.calls[1][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org%2Fa/harness-versions?refresh=true");
-	});
-
-	it("updates a harness to the version the caller saw, and resets it to the AO-tested one", async () => {
-		const fetchImpl = vi.fn().mockImplementation(async () => ok({ agentId: "codex" }));
-		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
-		await client.installOrgHarnessVersion("org-1", "codex", "0.167.0");
-		const [url, init] = fetchImpl.mock.calls[0];
-		expect(url).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/harness-versions/codex/install");
-		expect(init).toMatchObject({ method: "POST" });
-		expect(JSON.parse(String(init.body))).toEqual({ method: "ao-cloud", operation: "update", expectedVersion: "0.167.0" });
-		await client.resetOrgHarnessVersion("org-1", "codex");
-		expect(fetchImpl.mock.calls[1][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org-1/harness-versions/codex");
-		expect(fetchImpl.mock.calls[1][1]).toMatchObject({ method: "DELETE" });
 	});
 });
 
@@ -552,6 +540,19 @@ describe("cloud control-plane session lifecycle", () => {
 		);
 	});
 
+	it("opts into partial PR details only for readers that request them", async () => {
+		const legacy = { description: "Updated menus", threads: [], checks: [] };
+		const partial = { ...legacy, unavailableSections: ["threads", "reviews"] };
+		const fetchImpl = vi.fn().mockResolvedValueOnce(Response.json(legacy)).mockResolvedValueOnce(Response.json(partial));
+		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test", getToken: async () => "token", fetchImpl });
+		const prUrl = "https://github.com/acme/demo/pull/7";
+		const endpoint = `https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/pull-requests/7/details?prUrl=${encodeURIComponent(prUrl)}`;
+		await expect(client.getPullRequestDetails("org", "session", 7, prUrl)).resolves.toEqual(legacy);
+		await expect(client.getPullRequestDetails("org", "session", 7, prUrl, { allowPartial: true })).resolves.toEqual(partial);
+		expect(fetchImpl).toHaveBeenNthCalledWith(1, endpoint, expect.objectContaining({ method: "GET" }));
+		expect(fetchImpl).toHaveBeenNthCalledWith(2, `${endpoint}&allowPartial=true`, expect.objectContaining({ method: "GET" }));
+	});
+
 	it("merges a cloud pull request with its URL and reviewed head", async () => {
 		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: "merge_accepted" }), {
 			status: 202,
@@ -674,30 +675,15 @@ describe("cloud control-plane session lifecycle", () => {
 		});
 	});
 
-	it("patches automatic CI feedback for one cloud session", async () => {
-		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ session: { id: "session/1", autoInjectCI: false } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+	it("patches terminate-on-merge for one cloud session", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ session: { id: "session/1", terminateOnPrMerge: false } }), { status: 200, headers: { "Content-Type": "application/json" } }));
 		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test/", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
 
-		await client.setSessionAutoInjectCI("org/1", "session/1", false);
+		await client.setSessionMergePolicy("org/1", "session/1", false);
 
 		expect(fetchMock).toHaveBeenCalledWith(
-			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/auto-inject-ci",
-			expect.objectContaining({ method: "PATCH", body: JSON.stringify({ autoInjectCI: false }) }),
-		);
-	});
-
-	it.each([
-		["review feedback", "setSessionAutoInjectReview", "auto-inject-review", "autoInjectReview"],
-		["terminate-on-merge", "setSessionMergePolicy", "merge-policy", "terminateOnPrMerge"],
-	] as const)("patches %s for one cloud session", async (_label, method, path, field) => {
-		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ session: { id: "session/1", [field]: false } }), { status: 200, headers: { "Content-Type": "application/json" } }));
-		const client = createCloudCpClient({ baseUrl: "https://cloud.example.test/", getToken: async () => "token", fetchImpl: fetchMock as typeof fetch });
-
-		await client[method]("org/1", "session/1", false);
-
-		expect(fetchMock).toHaveBeenCalledWith(
-			`https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/${path}`,
-			expect.objectContaining({ method: "PATCH", body: JSON.stringify({ [field]: false }) }),
+			"https://cloud.example.test/api/cloud/v1/orgs/org%2F1/sessions/session%2F1/merge-policy",
+			expect.objectContaining({ method: "PATCH", body: JSON.stringify({ terminateOnPrMerge: false }) }),
 		);
 	});
 });

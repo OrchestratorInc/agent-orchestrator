@@ -1,3 +1,4 @@
+import { useArtifactName } from "../hooks/useMoreArtifacts";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -584,6 +585,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	/** Whether the artifact list has the file published: the label until the button's own check answers, and when it cannot. */
 	published?: boolean;
 }) {
+	const nameOf = useArtifactName();
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	// Checked again when the panel changes the link and when it closes.
@@ -635,7 +637,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<span className="inline-flex" tabIndex={0}>
-						<Button aria-label={`${label}: ${name}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
+						<Button aria-label={`${label}: ${nameOf(name)}`} className={className} disabled size={iconOnly ? "icon-sm" : "sm"} type="button" variant="quiet">
 							{icon}
 							{iconOnly ? null : label}
 						</Button>
@@ -647,7 +649,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	}
 	const button = (
 		<Button
-			aria-label={`${label}: ${name}`}
+			aria-label={`${label}: ${nameOf(name)}`}
 			// Muted like the header's other actions, bright while hovered, and pressed while open.
 			className={cn(outdated && "relative", className)}
 			size={iconOnly ? "icon-sm" : "sm"}

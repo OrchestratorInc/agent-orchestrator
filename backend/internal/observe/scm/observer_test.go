@@ -1041,6 +1041,28 @@ func TestPoll_DisablesAutomaticDiscoveryWithoutHumanIdentity(t *testing.T) {
 
 // A session whose branch is the prefix of two open PRs (its root plus a stacked
 // child on branch "feat/child") picks up both PRs in a single poll.
+func TestPoll_DiscoversPRWhenAStartWithoutWorktreeAskedForItsBranch(t *testing.T) {
+	store := testStoreWithSession()
+	waiting := store.sessions[0]
+	waiting.ID = "failed-start"
+	waiting.ProvisionState = domain.SessionProvisionFailed
+	store.sessions = append(store.sessions, waiting)
+	provider := &fakeProvider{
+		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "v2"}},
+		openPRs: map[string][]ports.SCMPRObservation{prKey(testRepo, 0): {
+			{URL: "https://github.com/o/r/pull/1", Number: 1, SourceBranch: "feat", HeadRepo: "o/r", TargetBranch: "main", HeadSHA: "sha1"},
+		}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(1, 0).UTC())
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 1 || len(provider.fetchBatches[0]) != 1 || provider.fetchBatches[0][0].Number != 1 {
+		t.Fatalf("fetched = %#v, want PR 1 matched to the session that has the branch", provider.fetchBatches)
+	}
+}
+
 func TestPoll_DiscoversStackedChildByBranchPrefix(t *testing.T) {
 	store := testStoreWithSession()
 	childObs := testObs(2)

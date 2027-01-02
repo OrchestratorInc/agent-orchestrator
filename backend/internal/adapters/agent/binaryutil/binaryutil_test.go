@@ -397,7 +397,7 @@ func TestUnixNodeManagerBinCandidatesPreferNVMDefaultAlias(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("VOLTA_HOME", filepath.Join(home, ".volta"))
 	t.Setenv("FNM_DIR", filepath.Join(home, ".local", "share", "fnm"))
-	for _, version := range []string{"v22.23.1", "v20.11.1"} {
+	for _, version := range []string{"v22.23.1", "v20.9.0", "v20.11.1", "v2.0.0"} {
 		bin := filepath.Join(home, ".nvm", "versions", "node", version, "bin", "widget")
 		if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 			t.Fatal(err)
@@ -410,17 +410,24 @@ func TestUnixNodeManagerBinCandidatesPreferNVMDefaultAlias(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(alias), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(alias, []byte("v20.11.1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := UnixNodeManagerBinCandidates(context.Background(), home, "widget")
-	if err != nil {
-		t.Fatalf("UnixNodeManagerBinCandidates: %v", err)
-	}
-	want := filepath.Join(home, ".nvm", "versions", "node", "v20.11.1", "bin", "widget")
-	if len(got) == 0 || got[0] != want {
-		t.Fatalf("first candidate = %#v, want %q first", got, want)
+	for _, tc := range []struct{ alias, want string }{
+		{"v20.11.1", "v20.11.1"},
+		{"20", "v20.11.1"},
+		{"v20.9", "v20.9.0"},
+		{"2", "v2.0.0"},
+		{"18", "v22.23.1"},
+	} {
+		if err := os.WriteFile(alias, []byte(tc.alias+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := UnixNodeManagerBinCandidates(context.Background(), home, "widget")
+		if err != nil {
+			t.Fatalf("UnixNodeManagerBinCandidates: %v", err)
+		}
+		want := filepath.Join(home, ".nvm", "versions", "node", tc.want, "bin", "widget")
+		if len(got) == 0 || got[0] != want {
+			t.Fatalf("alias %q: first candidate = %#v, want %q first", tc.alias, got, want)
+		}
 	}
 }
 

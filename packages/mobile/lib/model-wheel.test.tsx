@@ -36,7 +36,7 @@ vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedSty
 vi.mock("./model-list", () => ({ ModelList: "ModelList", LIST_ROW: 46, LIST_ROWS: 6 }));
 
 import type { AgentAccount } from "./agentAccounts";
-import type { WheelAgent } from "./chat/useChatModelWheel";
+import { useChatModelWheel, type WheelAgent } from "./chat/useChatModelWheel";
 import { wheelAccounts, type WheelAccounts } from "./model-wheel-accounts";
 import { ModelWheelHost, SEARCH_PAGE_GONE_MS } from "./model-wheel";
 import { createEffortSliderSwitch } from "./useEffortSlider";
@@ -97,6 +97,35 @@ function render(over: { chosenAgent?: string; chosenModel?: string; agentsLocked
 }
 
 describe("model wheel", () => {
+	it("keeps a tap on Default when the other agent names its default as the wheel closes", () => {
+		const onPick = vi.fn();
+		let slider: ReturnType<typeof createEffortSliderSwitch>;
+		function Chat({ ready }: { ready: boolean }) {
+			const wheel = useChatModelWheel({
+				snapshot: {
+					conversationId: "c", sessionId: "s", harness: "claude-code", mode: "chat", controller: { state: "ready" },
+					latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, items: [], turns: [], settings: {}, capabilities: [],
+				},
+				models: [{ id: "opus", displayName: "Opus", default: true }],
+				options: [], onSettings: async () => {}, onOption: async () => [],
+				otherAgents: {
+					agents: [{ id: "codex", label: "Codex" }], onPick,
+					models: ready ? { codex: { models: [{ id: "gpt", label: "GPT" }], older: [], total: 1, defaultLabel: "GPT" } } : {},
+				},
+			});
+			slider = wheel.slider;
+			return <ModelWheelHost {...wheel} />;
+		}
+		act(() => { renderer = create(<Chat ready={false} />); });
+		act(() => slider.setOpen(true));
+		act(() => renderer!.root.findByProps({ testID: "model-wheel-agent-codex" }).props.onPress());
+		act(() => {
+			renderer!.root.findByProps({ testID: "model-wheel-models" }).props.onPick(0);
+			renderer!.update(<Chat ready />);
+		});
+		expect(onPick).toHaveBeenCalledExactlyOnceWith({ harness: "codex", model: undefined, modelLabel: "GPT" });
+	});
+
 	it("chooses the model tapped, once, and puts the list away", () => {
 		const { slider, choose, pick } = render();
 		pick(2);

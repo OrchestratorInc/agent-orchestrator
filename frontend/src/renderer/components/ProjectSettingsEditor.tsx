@@ -8,8 +8,10 @@ import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSectio
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { AgentModelField, ProjectAttributionCommitTrailerToggle, ProjectAttributionPRFooterToggle, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectReviewQuestionToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AutosaveFieldsProvider, useAutosaveFields } from "./settings/AutosaveTextField";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
+import { cn } from "../lib/utils";
 
 export type ProjectSettingsDraft = {
 	displayName: string;
@@ -114,7 +116,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, look, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, instructions, workerInstructions, look, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -148,8 +150,12 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	orchestratorExtra?: ReactNode;
 	/** Orchestrator V2: the orchestrator's repositories, shown on General under its name. */
 	repositories?: ReactNode;
-	/** Orchestrator V2: its objective and how it works toward it, shown on General under its name. */
+	/** Orchestrator V2: its objective, shown on General under its name. */
 	objective?: ReactNode;
+	/** Orchestrator V2: the user's own instructions to it, under the objective. */
+	instructions?: ReactNode;
+	/** Orchestrator V2: the instructions every worker gets, last in the Worker card. */
+	workerInstructions?: ReactNode;
 	/** Orchestrator V2: the bot at the top of General, given its name field. */
 	look?: (nameField: ReactNode) => ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
@@ -204,8 +210,9 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		setIdentitySave(identitySaves.current > 0 ? "saving" : phase);
 	}, []);
 	const [validity, setValidity] = useState({ worker: true, orchestrator: true, reviewer: true });
+	const textFields = useAutosaveFields();
 	const mutation = useMutation({
-		mutationFn: (values: ProjectSettingsDraft) => save(values, JSON.parse(saved.current) as ProjectSettingsDraft),
+		mutationFn: (values: ProjectSettingsDraft) => textFields.context.run(() => save(values, JSON.parse(saved.current) as ProjectSettingsDraft)),
 		onMutate: () => ({ version: orchestratorRefreshVersion.current, reviews: upstreamReviews.current }),
 		onSuccess: (result, values, started) => {
 			const newerRefresh = refreshOrchestratorDefaults && started !== undefined && started.version !== orchestratorRefreshVersion.current;
@@ -295,9 +302,22 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		const timeout = window.setTimeout(() => setShowSaving(true), 200);
 		return () => window.clearTimeout(timeout);
 	}, [mutation.isPending]);
+	const { dirty: textDirty, blocked: textBlocked, saving: textSaving, failed: textFailed, saved: textSaved } = textFields;
 	useEffect(() => {
-		onSaveState?.({ phase: error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : identitySave === "saving" ? "saving" : didSave ? "saved" : identitySave, dirty: dirty && !intakeIncomplete, requestPending: mutation.isPending || identitySave === "saving", error, replacementError });
-	}, [dirty, didSave, error, identitySave, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving]);
+		const ownPhase = error ? "failed" : mutation.isPending ? showSaving ? "saving" : "pending" : dirty && !intakeIncomplete ? "pending" : identitySave === "saving" ? "saving" : didSave ? "saved" : identitySave;
+		const ownBusy = ownPhase === "failed" || ownPhase === "pending" || ownPhase === "saving";
+		const textPhase = textSaving ? "saving" : textFailed ? "failed" : textSaved && !textDirty ? "saved" : undefined;
+		const fromText = !ownBusy && textPhase !== undefined && !(ownPhase === "saved" && textPhase === "saved");
+		onSaveState?.({
+			phase: fromText ? textPhase : ownPhase,
+			dirty: (dirty && !intakeIncomplete) || textDirty,
+			requestPending: mutation.isPending || identitySave === "saving" || textSaving,
+			error,
+			replacementError,
+			blocked: textBlocked,
+			shownInline: fromText,
+		});
+	}, [dirty, didSave, error, identitySave, intakeIncomplete, mutation.isPending, onSaveState, replacementError, showSaving, textBlocked, textDirty, textFailed, textSaved, textSaving]);
 	useEffect(() => () => onSaveState?.({ phase: "idle" }), [onSaveState]);
 	useEffect(() => {
 		if (identitySave !== "saved") return;
@@ -309,11 +329,15 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		const timeout = window.setTimeout(() => setDidSave(false), 1800);
 		return () => window.clearTimeout(timeout);
 	}, [didSave]);
+	const submitAll = () => {
+		const hadText = textFields.flush();
+		if (!hadText || dirty) submit();
+	};
 	const patch = (values: Partial<ProjectSettingsDraft>) => setDraft((current) => ({ ...current, ...values }));
 	const warning = reviewerWarning?.(draft.reviewerHarness);
 	const nameLabel = t(capabilities.orchestrator ? "settings.orchestrator.name" : "settings.project.name");
 	const nameRow = settingRow("displayName", ["displayName"], <ProjectSettingsInputRow id="projectName" label={nameLabel} editLabel={t("settings.field.edit", { label: nameLabel })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />);
-	const intakeSection = capabilities.intake && <ProjectSettingsSection title={t("settings.project.issues")} grouped>{settingRow("intake", ["intakeEnabled", "intakeRepo", "intakeAssignee", "intakeLabel"], <IntakeFields variant="settings" description={intakeDescription} form={intake} onChange={(values) => patch({ intakeEnabled: values.enabled ?? draft.intakeEnabled, intakeRepo: values.repo ?? draft.intakeRepo, intakeAssignee: values.assignee ?? draft.intakeAssignee, intakeLabel: values.label ?? draft.intakeLabel })} repoPreview={{ value: draft.intakeRepo.trim() || deriveRepoPath(repository ?? ""), host: deriveRepoHost(repository ?? "") }} />)}{draft.intakeEnabled && intakeWarning ? <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{intakeWarning}</p> : null}</ProjectSettingsSection>;
+	const intakeSection = capabilities.intake && <ProjectSettingsSection large={capabilities.orchestrator} title={t("settings.project.issues")} grouped>{settingRow("intake", ["intakeEnabled", "intakeRepo", "intakeAssignee", "intakeLabel"], <IntakeFields variant="settings" description={intakeDescription} form={intake} onChange={(values) => patch({ intakeEnabled: values.enabled ?? draft.intakeEnabled, intakeRepo: values.repo ?? draft.intakeRepo, intakeAssignee: values.assignee ?? draft.intakeAssignee, intakeLabel: values.label ?? draft.intakeLabel })} repoPreview={{ value: draft.intakeRepo.trim() || deriveRepoPath(repository ?? ""), host: deriveRepoHost(repository ?? "") }} />)}{draft.intakeEnabled && intakeWarning ? <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{intakeWarning}</p> : null}</ProjectSettingsSection>;
 	const pullRequests = <>
 		<ProjectSettingsSection title={t(section === "pullRequests" && capabilities.attribution ? "settings.project.reviews" : "settings.project.pullRequests")} titleHidden={section === "pullRequests" && !capabilities.attribution} grouped>
 			{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
@@ -326,23 +350,32 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			{settingRow("attributionPRFooter", ["attributionPRFooter"], <ProjectAttributionPRFooterToggle checked={draft.attributionPRFooter ?? true} onCheckedChange={(attributionPRFooter) => patch({ attributionPRFooter })} />)}
 		</ProjectSettingsSection>}
 	</>;
-	return <ProjectSettingsFormView id="project-settings-form" className={`project-settings-form${capabilities.runtimeDefaults ? " cloud-project-settings-form" : ""}`} onSubmit={submit}>
-		<fieldset disabled={disabled || mutation.isPending} className="flex min-w-0 flex-col gap-(--size-settings-section-gap)">
-			{section === "general" && capabilities.orchestrator ? <OrchestratorIdentitySaveContext.Provider value={reportIdentitySave}>
-				{look
+	const busy = disabled || mutation.isPending;
+	const pageClass = "flex min-w-0 flex-col gap-(--size-settings-section-gap)";
+	// A text field keeps what is typed while the page saves, so only the controls around it are disabled.
+	const hasTextField = (section === "general" && Boolean(objective || instructions)) || (section === "agents" && Boolean(workerInstructions));
+	const controls = (content: ReactNode, className?: string) => hasTextField ? <fieldset disabled={busy} className={cn("min-w-0", className)}>{content}</fieldset> : content;
+	const page = (content: ReactNode) => hasTextField ? <div className={pageClass}>{content}</div> : <fieldset disabled={busy} className={pageClass}>{content}</fieldset>;
+	return <ProjectSettingsFormView id="project-settings-form" className={`project-settings-form${capabilities.runtimeDefaults ? " cloud-project-settings-form" : ""}`} onSubmit={submitAll}>
+		<AutosaveFieldsProvider value={textFields.context}>
+		{page(section === "general" && capabilities.orchestrator ? <OrchestratorIdentitySaveContext.Provider value={reportIdentitySave}>
+				{controls(look
 					? <ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden>
 						{look(settingRow("displayName", ["displayName"], <OrchestratorNameField id="projectName" label={nameLabel} value={draft.displayName} describedBy={inlineError && draft.displayName !== savedValues.displayName ? "setting-displayName-feedback" : undefined} invalid={nameInvalid} onChange={(displayName) => patch({ displayName })} />))}
 					</ProjectSettingsSection>
 					: <ProjectSettingsSection title={t("settings.orchestrator.details")} titleHidden grouped>
 						{nameRow}
-					</ProjectSettingsSection>}
+					</ProjectSettingsSection>)}
 				{objective}
+				{instructions}
+				{controls(<>
 				{repositories}
 				{intakeSection}
-				<ProjectSettingsSection title={t("settings.orchestrator.chat")} grouped>
+				<ProjectSettingsSection large title={t("settings.orchestrator.chat")} grouped>
 					{settingRow("summary", ["digestEnabled"], <OrchestratorSummaryToggle checked={draft.digestEnabled ?? false} onCheckedChange={(digestEnabled) => patch({ digestEnabled })} />)}
 				</ProjectSettingsSection>
 				{orchestratorExtra}
+				</>, pageClass)}
 			</OrchestratorIdentitySaveContext.Provider> : section === "pullRequests" ? <>
 				{capabilities.workflow ? pullRequests : <p className="px-(--settings-row-inset) text-sm text-settings-muted">{t("settings.orchestrator.pullRequestsNoRepo")}</p>}
 			</> : section === "general" ? <>
@@ -396,6 +429,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						[fields.permissions]: value,
 					}));
 					return <ProjectSettingsSection key={role} title={t(`settings.models.${role}Role`)} grouped>
+						{controls(<>
 						{/* A warning wraps onto its own line under the whole row, starting at the label. Top-aligned, so it grows the row downward and moves nothing; the control-height label box keeps "Agent" level with the pickers. */}
 						{settingRow(`${role}-agent`, [fields.agent, fields.model, fields.mode, fields.effort], <ProjectSettingsRow label={t("settings.project.agent")} className="flex-wrap items-start justify-end gap-x-2 gap-y-1.5 [&>:first-child]:mr-auto [&>:first-child]:min-h-control-md [&>:last-child]:contents"><div className="contents"><div className="min-w-0">{renderAgent({ disabled: capabilities.lockedAgents, role, draft, value: selectedAgent, invalid: inlineError !== undefined && failed?.field === "agents" && !selectedAgent, onChange: (value) => setDraft((current) => ({ ...current, [fields.agent]: value, ...(value !== current[fields.agent] ? { [fields.model]: "", [fields.mode]: "", [fields.effort]: "", ...(role === "reviewer" || capabilities.runtimeDefaults ? { [fields.permissions]: "" } : {}) } : {}) })) })}</div>
 						<div className="contents"><AgentModelField pinCatalogDefaults warningClassName="order-last basis-full px-0" role={role} agentId={agent} projectId={modelScope(agent)} hostId={modelHostId} cloudOrgId={cloudOrgId} model={inheritsWorker ? draft.workerModel : draft[fields.model]} savedModel={savedModel} mode={draft[fields.mode]} effort={inheritsWorker ? draft.workerEffort : draft[fields.effort]}
@@ -408,12 +442,14 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						</div></div></ProjectSettingsRow>)}
 						{/* Local reviewers run with a fixed approval mode chosen by each reviewer adapter, so a reviewer value would never apply. */}
 						{(role !== "reviewer" || capabilities.runtimeDefaults) && settingRow(`${role}-permissions`, [fields.permissions], <ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions] || (defaultPermissions?.(agent) ?? "")} runtimeDefaults={capabilities.runtimeDefaults} bypasses={role === "orchestrator" && capabilities.orchestratorBypasses} onChange={updatePermissions} /></div></ProjectSettingsRow>)}
+						</>)}
+						{role === "worker" ? workerInstructions : null}
 					</ProjectSettingsSection>;
 				})}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}
 				{warning && <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{warning}</p>}
-			</>}
-		</fieldset>
+			</>)}
+		</AutosaveFieldsProvider>
 		{error && !onSaveState && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p>}
 		{!onSaveState && <div className="flex justify-end"><Button type="submit" loading={mutation.isPending} loadingLabel={t("settings.project.saving")} disabled={!dirty}>{t("files.saveFile")}</Button></div>}
 	</ProjectSettingsFormView>;

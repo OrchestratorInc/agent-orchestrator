@@ -1009,6 +1009,37 @@ func TestPromoteQueuedTurnWithNothingRunningSendsItAsTheNextTurn(t *testing.T) {
 	})
 }
 
+// AO Cloud keeps the reply to a Slack message edited in the app out of its channel.
+func TestPromoteQueuedTurnTellsWhetherItWasEdited(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	for _, edited := range []bool{false, true} {
+		queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+			Text: "news?", ClientMessageID: fmt.Sprintf("slack-message:bot:C1:1:%t", edited), Origin: domain.MessageOriginHuman,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if edited {
+			if err := h.svc.EditQueuedTurn(ctx, testSession, queued.ID, chatsvc.QueuedMessageEdit{Text: "changed"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		promoted, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(snapshot.Activities, func(a domain.ConversationActivity) bool { return a.ID == promoted.ActivityID })
+		if i < 0 || strings.Contains(string(snapshot.Activities[i].Detail), `"edited":true`) != edited {
+			t.Fatalf("edited %t, activities = %+v", edited, snapshot.Activities)
+		}
+	}
+}
+
 // Starting the queue sends its earliest message, so a later one cannot jump it.
 func TestPromoteQueuedTurnWithNothingRunningRefusesALaterMessage(t *testing.T) {
 	h, provider := steerHarness(t)
@@ -1828,6 +1859,40 @@ func TestPromoteQueuedTurnFallsBackToStagedFile(t *testing.T) {
 	}
 	if len(detail.Content) != 1 || !detail.Content[0].StagedImage || !detail.Captured || len(detail.ProviderContent) != 0 || detail.ProviderText != text {
 		t.Fatalf("preview and recorded input: %+v", detail)
+	}
+}
+
+func TestSlackIsMarkedForTheAgentAndShownInTheChat(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := context.Background()
+	for range 2 {
+		if err := h.svc.RecordSlackSent(ctx, testSession, domain.SlackSent{ID: "m1", To: "#dev", Text: "It works"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.svc.RecordSlackNeeded(ctx, testSession); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := h.svc.Snapshot(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown []string
+	for _, a := range snapshot.Activities {
+		if strings.Contains(string(a.Detail), `"slack_`) {
+			shown = append(shown, a.Summary+" "+string(a.Detail))
+		}
+	}
+	if !slices.Equal(shown, []string{`Sent to #dev {"event":"slack_sent","slackSent":{"to":"#dev","text":"It works"}}`, `Not in Slack yet {"event":"slack_needed"}`}) {
+		t.Fatalf("the chat shows %q", shown)
+	}
+
+	for id, want := range map[string]string{
+		"slack-message:b1:D1:1.0:1.0": "a Slack direct message", "slack-message:b1:C1:1.0:2.0": "a Slack channel", "typed": "",
+	} {
+		if note := domain.SlackMessageNote(id); (want == "") != (note == "") || !strings.Contains(note, want) {
+			t.Errorf("%s: note = %q, want %q", id, note, want)
+		}
 	}
 }
 

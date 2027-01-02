@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { forgetOnCloudAccountChange } from "./accountCaches";
-import { MAX_PARTICIPANT_SESSIONS } from "./shared";
+import { participantBatches } from "./shared";
 import type { CloudClient } from "./client";
 import type { CloudSessionParticipant } from "./types";
 
@@ -23,6 +23,11 @@ export function peopleViewer(): string | undefined {
 	return viewer;
 }
 const listeners = new Map<string, Set<Listener>>();
+const pending = new Map<string, AbortController>();
+
+export function needsLivePeople(sessionId: string): boolean {
+	return people.has(sessionId) || listeners.has(sessionId);
+}
 
 const sameParticipants = (left: readonly CloudSessionParticipant[] | undefined, right: readonly CloudSessionParticipant[] | undefined) =>
 	left === right || (left !== undefined && right !== undefined && left.length === right.length &&
@@ -48,6 +53,8 @@ export function setSessionPeople(read: readonly string[], next: ReadonlyMap<stri
 }
 
 export function clearSessionPeople(): void {
+	for (const controller of new Set(pending.values())) controller.abort();
+	pending.clear();
 	viewer = undefined;
 	const ids = [...people.keys()];
 	people = new Map();
@@ -73,17 +80,21 @@ export function useSessionPeople(sessionId: string | undefined): readonly CloudS
 }
 
 /** Reads who is in these sessions, a request per organization and hundred sessions; a failed batch keeps what it had. */
-export async function readSessionPeople(client: Pick<CloudClient, "listSessionParticipants">, byOrg: ReadonlyMap<string, readonly string[]>): Promise<void> {
+export async function readSessionPeople(client: Pick<CloudClient, "listSessionParticipants">, byOrg: ReadonlyMap<string, readonly string[]>, options?: { skipPending?: boolean }): Promise<void> {
 	await Promise.all([...byOrg].flatMap(([orgId, ids]) => {
-		const sorted = [...new Set(ids)].sort();
-		const batches: string[][] = [];
-		for (let start = 0; start < sorted.length; start += MAX_PARTICIPANT_SESSIONS) batches.push(sorted.slice(start, start + MAX_PARTICIPANT_SESSIONS));
-		return batches.map(async (batch) => {
+		const unique = [...new Set(ids)];
+		const wanted = options?.skipPending ? unique.filter((id) => !pending.has(id)) : unique;
+		return participantBatches(wanted.sort()).map(async (batch) => {
+			const controller = new AbortController();
+			for (const id of batch) pending.set(id, controller);
 			try {
-				const { sessions } = await client.listSessionParticipants(orgId, batch);
-				setSessionPeople(batch, new Map(sessions.map((entry) => [entry.sessionId, entry.participants])));
+				const { sessions } = await client.listSessionParticipants(orgId, batch, controller.signal);
+				const current = batch.filter((id) => pending.get(id) === controller);
+				if (current.length) setSessionPeople(current, new Map(sessions.map((entry) => [entry.sessionId, entry.participants])));
 			} catch {
 				// Circles are a convenience: a failed read keeps the last ones.
+			} finally {
+				for (const id of batch) if (pending.get(id) === controller) pending.delete(id);
 			}
 		});
 	}));

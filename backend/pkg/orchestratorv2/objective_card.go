@@ -19,7 +19,7 @@ const (
 func ObjectiveQuestion(objective string, prWatch bool) askuser.Question {
 	promise := "I'll check on it every morning."
 	if prWatch {
-		promise = "I'll check on it every morning and watch the pull requests that matter for it."
+		promise = "I'll check on it every morning and watch the pull requests I open for it."
 	}
 	return askuser.Question{
 		Header:         "Objective",

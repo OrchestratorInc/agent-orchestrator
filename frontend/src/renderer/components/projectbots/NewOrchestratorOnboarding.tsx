@@ -8,6 +8,7 @@ import { ORCHESTRATOR_OBJECTIVE_MAX_LENGTH, useAddNewOrchestratorRepos, useCreat
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { apiErrorMessage } from "../../lib/api-client";
 import { BOT_CHARACTERS, BOT_CHARACTER_LABEL_KEYS, type BotCharacter, type BotColor, DEFAULT_BOT_CHARACTER, botLookToken, parseBotLook } from "../../lib/bot-palette";
+import { freeOrchestratorName, shuffledOrchestratorNames } from "../../../../../packages/shared/orchestrator/names";
 import { writeBotSetup } from "../../lib/bot-setup";
 import { cn } from "../../lib/utils";
 import { sessionUiKey } from "../../lib/hosts";
@@ -31,15 +32,6 @@ const DEFAULT_COLOR_ORDER: readonly BotColor[] = ["blue", "green", "violet", "am
 export function nextOrchestratorColor(used: readonly string[]): BotColor {
 	const colors = new Set(used.map((token) => parseBotLook(token).color));
 	return DEFAULT_COLOR_ORDER.find((color) => !colors.has(color)) ?? DEFAULT_COLOR_ORDER[used.length % DEFAULT_COLOR_ORDER.length];
-}
-
-/** "Orchestrator N" for the first N, from the count up, that no project or bot is named. */
-export function nextOrchestratorName(taken: readonly string[], label: (n: number) => string): string {
-	const names = new Set(taken.map((name) => name.trim().toLowerCase()));
-	for (let n = taken.length + 1; ; n++) {
-		const name = label(n);
-		if (!names.has(name.toLowerCase())) return name;
-	}
 }
 
 /** `base`, or `base 2`, `base 3`… once a project or bot has that name. */
@@ -247,8 +239,9 @@ export function NewOrchestratorOnboarding() {
 	const objectiveTooLong = new TextEncoder().encode(objectiveText).length > ORCHESTRATOR_OBJECTIVE_MAX_LENGTH;
 
 	const taken = projects.flatMap((project) => [project.name, project.identity?.name ?? ""]).filter(Boolean);
-	// Until the name is edited it follows the objective: a ready one names it, from scratch it is "Orchestrator N".
-	const suggestedName = objective ? uniqueOrchestratorName(t(objective.title), taken) : nextOrchestratorName(taken, (n) => t("projectBots.create.defaultName", { n }));
+	// Until the name is edited it follows the objective: a ready one names it, from scratch it gets a free name from the list, the same one while this is open.
+	const [nameOrder] = useState(() => shuffledOrchestratorNames());
+	const suggestedName = objective ? uniqueOrchestratorName(t(objective.title), taken) : freeOrchestratorName(nameOrder, taken);
 	const [name, setName] = useState<string>();
 	// An orchestrator made by an earlier Continue whose repos then failed to join: Continue only adds them again.
 	const [made, setMade] = useState<{ id: string; cloud: boolean; name: string }>();

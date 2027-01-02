@@ -145,6 +145,7 @@ export type BrowserIpcContext = {
     event: IpcMainEvent,
     annotationSession: BrowserAnnotationSession,
   ) => void;
+  repointAnnotation: (event: IpcMainEvent) => void;
   discardAnnotationFromPage: (event: IpcMainEvent) => void;
 };
 
@@ -191,6 +192,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     forwardAnnotationAction,
     forwardAnnotationCancel,
     updateAnnotationState,
+    repointAnnotation,
     discardAnnotationFromPage,
   } = ctx;
 
@@ -654,5 +656,6 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     (event, annotationSession: BrowserAnnotationSession) =>
       updateAnnotationState(event, annotationSession),
   );
+  on("browser:annotation:scrolled", (event) => repointAnnotation(event));
   on("browser:annotation:discard", (event) => discardAnnotationFromPage(event));
 }

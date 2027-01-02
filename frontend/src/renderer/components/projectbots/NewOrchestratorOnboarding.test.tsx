@@ -125,7 +125,8 @@ vi.mock("../RemoteDirectoryPicker", () => ({
 }));
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
-import { NewOrchestratorDialog, NewOrchestratorOnboarding, nextOrchestratorName, uniqueOrchestratorName, useNewOrchestratorEntry } from "./NewOrchestratorOnboarding";
+import { NewOrchestratorDialog, NewOrchestratorOnboarding, uniqueOrchestratorName, useNewOrchestratorEntry } from "./NewOrchestratorOnboarding";
+import { ORCHESTRATOR_NAMES, freeOrchestratorName, shuffledOrchestratorNames } from "../../../../../packages/shared/orchestrator/names";
 
 const QA_TEXT = "Test every PR I open end to end, record the run, and report what passed or failed.";
 const renderOnboarding = () => render(<TooltipProvider><NewOrchestratorOnboarding /></TooltipProvider>);
@@ -165,7 +166,7 @@ describe("NewOrchestratorOnboarding", () => {
 		state.settings = {};
 		state.permissionModes = undefined;
 		publishSavedRemoteHosts([]);
-		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Orchestrator 2", color: "blue" } }];
+		state.workspaces = [{ id: "web", name: "web-app", path: "/src/web", sessions: [], identity: { name: "Disco Cello", color: "blue" } }];
 		create.mockResolvedValue("orchestrator-3");
 		createCloud.mockResolvedValue("cloud-orchestrator");
 	});
@@ -220,16 +221,20 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, ["/src/my-app"]);
 	});
 
-	it("starts from scratch, takes an objective written on the next step, and names it Orchestrator N", async () => {
+	it("starts from scratch, takes an objective written on the next step, and suggests a free name from the list, held through Back", async () => {
 		renderOnboarding();
 		expect(screen.getByText("Start from scratch", { selector: "[data-onboarding-preview] h3" })).toBeInTheDocument();
 		await userEvent.dblClick(screen.getByRole("radio", { name: /Start from scratch/ }));
-		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Orchestrator 3");
+		const suggested = screen.getByRole<HTMLInputElement>("textbox", { name: "Name" }).value;
+		expect(ORCHESTRATOR_NAMES.slice(1)).toContain(suggested);
+		await userEvent.click(screen.getByRole("button", { name: "Back" }));
+		await next();
+		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(suggested);
 		expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("");
 		await userEvent.type(screen.getByRole("textbox", { name: "Objective" }), "Ship the docs site");
 		await next();
 		await addLater();
-		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "Ship the docs site" });
+		expect(create).toHaveBeenCalledWith({ name: suggested, color: "green", objective: "Ship the docs site" });
 		expect(addRepos).toHaveBeenCalledWith("orchestrator-3", false, []);
 		expect(readBotSetup("orchestrator-3")).toEqual({ page: true, repos: { later: true }, done: true, starting: true });
 	});
@@ -260,7 +265,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await next();
 		await next();
 		await addLater();
-		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "" });
+		expect(create).toHaveBeenCalledWith({ name: expect.any(String), color: "green", objective: "" });
 	});
 
 	it("keeps an edited name, and the picked repos, through Back", async () => {
@@ -580,7 +585,7 @@ describe("NewOrchestratorOnboarding", () => {
 		await userEvent.click(within(picker()).getByRole("button", { name: "Low effort" }));
 		expect(picker()).toHaveAttribute("data-agent", "claude-code");
 		await next();
-		expect(create).toHaveBeenCalledWith({ name: "Orchestrator 3", color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
+		expect(create).toHaveBeenCalledWith({ name: expect.any(String), color: "green", objective: "", agent: { harness: "claude-code", model: "claude-code-model", mode: "", effort: "low" } });
 	});
 
 	it("holds Continue until it knows the agent, then makes it on the Settings default that arrived", async () => {
@@ -715,9 +720,18 @@ describe("NewOrchestratorOnboarding", () => {
 		expect(create).not.toHaveBeenCalled();
 	});
 
-	it("names it after the first free number, or the objective with the first free number after it", () => {
-		expect(nextOrchestratorName(["web-app", "Orchestrator 2"], (n) => `Orchestrator ${n}`)).toBe("Orchestrator 3");
-		expect(nextOrchestratorName(["Orchestrator 3", "a"], (n) => `Orchestrator ${n}`)).toBe("Orchestrator 4");
+	it("names one from scratch with a free name, then numbers them once all are taken", () => {
+		expect([...shuffledOrchestratorNames()].sort()).toEqual([...ORCHESTRATOR_NAMES].sort());
+		expect(shuffledOrchestratorNames(() => 0)[0]).not.toBe(ORCHESTRATOR_NAMES[0]);
+		const taken: string[] = ["disco cello ", "web-app"];
+		while (taken.length < 26) taken.push(freeOrchestratorName(ORCHESTRATOR_NAMES, taken));
+		expect(new Set(taken.map((name) => name.trim().toLowerCase())).size).toBe(26);
+		expect(taken[2]).toBe("Velvet Viola");
+		expect(taken[13]).toBe("Disco Cello 2");
+		expect(taken[25]).toBe("Disco Cello 3");
+	});
+
+	it("numbers a template's name once it is taken", () => {
 		expect(uniqueOrchestratorName("QA Engineer", ["web-app"])).toBe("QA Engineer");
 		expect(uniqueOrchestratorName("QA Engineer", ["qa engineer", "QA Engineer 2"])).toBe("QA Engineer 3");
 	});

@@ -1,11 +1,11 @@
 import { cloudConversationReplayCases } from "../../../shared/cloud/conversation.fixtures";
-import { orchestratorMessageOf, orchestratorV2Items } from "../chat/orchestratorChat";
+import { fromSlackLabel, isBareOrchestratorTurn, isFromSlack, orchestratorMessageOf, orchestratorV2Items, slackSentIn } from "../chat/orchestratorChat";
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { turnSettingsRows, turnSettingTopic } from "../chat/turnSettingsModel";
 import { retryableTurnIds } from "../chat/turnRetry";
 import { groupConversationByTurn, nextPageSeams, type PageSeams, queuedConversationMessages, readableConversationItems } from "../chat/timelineModel";
-import { appendCloudEvents, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
+import { appendCloudEvents, cloudConversationProjector, cloudConversationSnapshot, cloudSessionModel, cloudTurnDiff, promptAuthorName, runningCloudTurnId } from "./conversation";
 import { queuedMessageActions } from "./queuedMessages";
 import { waitsOnReader } from "../chat/liveStep";
 import { questionInChat } from "../chat/orchestratorQuestion";
@@ -23,6 +23,75 @@ const event = (type: string, payload: Record<string, unknown>): CloudClientEvent
 });
 
 describe("cloud conversation projection", () => {
+	it("extends a single streaming reply without mutating its previous frame or replaying completed turns", () => {
+		sequence = 0;
+		const held = session();
+		const project = cloudConversationProjector(held, { now: 0 });
+		const reply = { turnId: "current", itemId: "message", text: "A" };
+		const events = [
+			event("chat.user_message", { turnId: "first", text: "Hi" }),
+			event("chat.turn_started", { turnId: "first" }),
+			event("chat.turn_completed", { turnId: "first" }),
+			event("chat.user_message", { turnId: "current", text: "Go" }),
+			event("chat.turn_started", { turnId: "current" }),
+			event("chat.assistant_delta", reply),
+		];
+		const before = project(events);
+		const next = [...events, event("chat.assistant_delta", { ...reply, text: " " }), event("chat.assistant_delta", { ...reply, text: "B" })];
+		const after = project(next);
+		expect(after).toStrictEqual(cloudConversationSnapshot(held, next, { now: 0 }));
+		expect(before.items.at(-1)).toMatchObject({ text: "A", revision: 1 });
+		expect(after.items.at(-1)).toMatchObject({ text: "A B", revision: 3 });
+		expect(after.items[0]).toBe(before.items[0]);
+		expect(after.turns[0]).toBe(before.turns[0]);
+	});
+
+	it("recomputes partial history positions while keeping unchanged rows during a reply", () => {
+		sequence = 0;
+		const held = session();
+		const options = { now: 0, partial: true };
+		const project = cloudConversationProjector(held, options);
+		const events = [
+			event("chat.assistant_delta", { turnId: "older", text: "end of an earlier reply" }),
+			event("chat.turn_completed", { turnId: "older" }),
+			event("chat.user_message", { turnId: "current", text: "Go" }),
+			event("chat.turn_started", { turnId: "current" }),
+			event("chat.assistant_delta", { turnId: "current", text: "A" }),
+		];
+		const before = project(events);
+		const next = [...events, event("chat.assistant_delta", { turnId: "current", text: "B" })];
+		const after = project(next);
+		expect(after).toStrictEqual(cloudConversationSnapshot(held, next, options));
+		expect(after.turns[0].anchorSequence).not.toBe(before.turns[0].anchorSequence);
+		expect(after.items[0]).toBe(before.items[0]);
+		expect(after.turns[1]).toBe(before.turns[1]);
+	});
+
+	it("keeps retries, interleaved items, a corrected prefix and a page starting mid-turn equal to full replay", () => {
+		const held = session({ harness: "codex" });
+		const reply = { turnId: "t", itemId: "same", text: "reply" };
+		const delta = (changes = {}) => event("chat.assistant_delta", { ...reply, ...changes });
+		for (const options of [{ now: 0 }, { now: 0, partial: true }, { now: 0, hiddenTurnIds: new Set(["t"]) }]) {
+			const project = cloudConversationProjector(held, options);
+			const events = options.partial ? [] : [event("chat.user_message", { turnId: "t", text: "Go" }), event("chat.turn_started", { turnId: "t" })];
+			const first = delta();
+			events.push(first);
+			const check = () => expect(project([...events])).toStrictEqual(cloudConversationSnapshot(held, events, options));
+			check();
+			events[events.length - 1] = { ...first, payload: { ...reply, text: "corrected" } };
+			for (const part of [
+				delta({ text: " more" }),
+				delta({ text: "Reading additional input from stdin..." }),
+				delta({ itemId: "other" }), delta(),
+				delta({ attempt: 2 }), delta({ attempt: 2 }),
+				event("chat.turn_completed", { turnId: "t" }),
+			]) {
+				events.push(part);
+				check();
+			}
+		}
+	});
+
 	it("keeps the original text when file-reference blocks have no phone renderer", () => {
 		for (const displayText of ["", "Read this"]) {
 			sequence = 0;
@@ -579,6 +648,28 @@ describe("where an orchestrator's question card sits when nothing waits for its 
 		expect(before.groups).toEqual([["card pending"]]);
 		expect(after.groups).toEqual([["card resolved", "Trains run hourly."], ["Tea", "Tea it is."]]);
 		expect(after.keys[0]).toBe(before.keys[0]);
+	});
+
+	it("marks what came from Slack and shows what was sent there, also in a turn that woke it", () => {
+		const sent = (id: string, to: string) => ({ activity: { id, kind: "system", summary: "Sent", detail: { event: "slack_sent", slackSent: { to, text: "It works" } } } });
+		const snapshot = cloudConversationSnapshot(session(), [
+			event("chat.user_message", { turnId: "t1", text: "is it out?", slackNote: "[Sent to you in Slack]", slackPlace: "me", clientMessageId: "slack-message:b:D1:1" }),
+			event("chat.user_message", { turnId: "t2", text: "and now?", slackPlace: "#dev", clientMessageId: "slack-message:b:C1:2" }),
+			event("chat.turn_steered", { turnId: "t1", queuedTurnId: "t2", text: "and now?", clientMessageId: "key" }),
+			event("chat.activity", { turnId: "t1", ...sent("s1", "#dev") }),
+			event("chat.user_message", { turnId: "wake", origin: "automation", text: "Daily report is due" }),
+			event("chat.activity", { turnId: "wake", ...sent("s2", "me") }),
+			event("chat.activity", { turnId: "wake", activity: { id: "n1", kind: "system", summary: "Not in Slack yet", detail: { event: "slack_needed" } } }),
+			event("chat.turn_completed", { turnId: "wake" }),
+		]);
+		const shown = orchestratorV2Items(snapshot.items, snapshot.turns, true);
+		const wake = shown.filter((item) => item.turnId === "wake");
+		expect(wake.map((item) => item.kind === "activity" && item.detail?.event)).toEqual(["slack_sent", "slack_needed"]);
+		expect(isBareOrchestratorTurn(wake)).toBe(true);
+		expect(shown.filter(isFromSlack).map((item) => item.kind === "message" ? item.text : item.detail?.text)).toEqual(expect.arrayContaining(["is it out?", "and now?"]));
+		const from = shown.flatMap((item) => fromSlackLabel(item) ?? []);
+		expect(from).toEqual(expect.arrayContaining(["From a Slack direct message · answers go there too", "From #dev in Slack · answers go there too"]));
+		expect(shown.flatMap((item) => slackSentIn(item) ?? [])).toEqual([{ to: "#dev", text: "It works" }, { to: "me", text: "It works" }]);
 	});
 
 	it("leaves what a wake wrote after ask_user gave up waiting to the daemon's tell, even once it is answered", () => {

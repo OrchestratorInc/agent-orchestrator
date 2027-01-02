@@ -20,7 +20,7 @@ func TestSessionMCPServersAddConnectorsAfterTheAOServer(t *testing.T) {
 		LookPath: func(string) (string, error) { return "/bin/true", nil },
 	})
 	env := map[string]string{EnvSessionID: "mer-1"}
-	if got := m.sessionMCPServers(context.Background(), domain.HarnessClaudeCode, "p1", "/work", env); len(got) != 1 || got[0].Name != "ao" {
+	if got := m.sessionMCPServers(context.Background(), domain.HarnessClaudeCode, domain.KindWorker, "p1", "/work", env); len(got) != 1 || got[0].Name != "ao" {
 		t.Fatalf("without connectors = %+v", got)
 	}
 	var asked SessionConnectorsInput
@@ -31,7 +31,7 @@ func TestSessionMCPServersAddConnectorsAfterTheAOServer(t *testing.T) {
 			{Name: "paper", Type: "stdio", URL: "http://127.0.0.1:1/mcp/s/mer-1/connectors/paper/launch", Headers: map[string]string{"Authorization": "Bearer t"}},
 		}
 	})
-	got := m.sessionMCPServers(context.Background(), domain.HarnessClaudeCode, "p1", "/work", env)
+	got := m.sessionMCPServers(context.Background(), domain.HarnessClaudeCode, domain.KindWorker, "p1", "/work", env)
 	if len(got) != 3 || got[0].Name != "ao" || got[1].Name != "linear" || got[2].Name != "paper" {
 		t.Fatalf("with connectors = %+v", got)
 	}
@@ -46,10 +46,10 @@ func TestSessionMCPServersAddConnectorsAfterTheAOServer(t *testing.T) {
 	if asked.SessionID != "mer-1" || asked.ProjectID != "p1" || asked.Harness != domain.HarnessClaudeCode || asked.Workspace != "/work" {
 		t.Fatalf("asked = %+v", asked)
 	}
-	if got := m.sessionMCPServers(context.Background(), domain.HarnessUnreal, "p1", "/work", env); got != nil {
+	if got := m.sessionMCPServers(context.Background(), domain.HarnessUnreal, domain.KindWorker, "p1", "/work", env); got != nil {
 		t.Fatalf("unreal agent got tool servers: %+v", got)
 	}
-	if got := m.sessionMCPServers(context.Background(), domain.HarnessCodex, "p1", "/work", nil); len(got) != 1 {
+	if got := m.sessionMCPServers(context.Background(), domain.HarnessCodex, domain.KindWorker, "p1", "/work", nil); len(got) != 1 {
 		t.Fatalf("a session with no ID got connectors: %+v", got)
 	}
 }

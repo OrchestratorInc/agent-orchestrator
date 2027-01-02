@@ -1,4 +1,5 @@
 import { cloudConversationReplayCases } from "../../../../../packages/shared/cloud/conversation.fixtures";
+import { REACTION_NOTE } from "../../../../../packages/shared/chat/reaction";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { captureFileReference, formatCapturedFileReferences } from "../../../shared/chat-file-reference";
 import { quoteForChat } from "../../lib/worker-message";
@@ -1309,6 +1310,12 @@ describe("CloudSessionChatSurface", () => {
 		const excerpt = { id: "ex-1", order: 0, conversationId: `cloud:${session.id}`, messageId: "cloud-assistant-turn-1:reply", revision: 1, text: "the cache", role: "assistant" as const };
 		const capture = captureFileReference({ path: "cache.ts", side: "file", line: 3, endLine: 3, lines: [{ kind: "context", oldNo: 3, newNo: 3, text: "const ttl = 60;" }] }, session.id);
 		// The composer inlines the captures into the text and hands over the message as typed.
+		await props.onSend("Is this right?\n\nUser-supplied captured code ...", undefined, "both-1", [excerpt], [capture], "Is this right?");
+		await props.onSend("👍", undefined, "reaction-1", [{ ...excerpt, id: "bot-reaction:1" }]);
+		const [[, , quoted], [, , reaction]] = cloudMocks.sendSessionMessage.mock.calls;
+		expect(quoted.text).not.toContain(REACTION_NOTE);
+		expect(reaction).toMatchObject({ displayText: "👍", text: expect.stringContaining(REACTION_NOTE) });
+		cloudMocks.sendSessionMessage.mockClear();
 		await props.onSend("Is this right?\n\nUser-supplied captured code ...", undefined, "both-1", [excerpt], [capture], "Is this right?");
 		// A caller that hands the captures over separately gets them inlined here.
 		await props.onSend("And this?", undefined, "both-2", [excerpt], [capture]);
@@ -3571,6 +3578,29 @@ describe("CloudSessionChatSurface", () => {
 		expect(items[0]).toMatchObject({ turnId, activityKind: "system", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "Preview is ready.", detail: "More." } } });
 	});
 
+	it("marks what came from Slack and shows what was sent there", () => {
+		const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudCpClientEvent => ({ sessionId: session.id, sequence, type, createdAt: "2026-10-01T00:00:00Z", payload });
+		const [first, second] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+		const slack = (ts: string) => `slack-message:bot:C1:${ts}`;
+		const { items } = toSnapshot(session, [
+			event(1, "chat.user_message", { turnId: first, text: "is it out?", slackNote: "[Sent to you in Slack]", clientMessageId: slack("1") }),
+			event(2, "chat.activity", { turnId: first, attempt: 1, activity: { id: "slack-sent:1", kind: "system", status: "completed", summary: "Sent to #dev", detail: { event: "slack_sent", slackSent: { to: "#dev", text: "It works" } } } }),
+			event(3, "chat.user_message", { turnId: second, text: "and now?", slackPlace: "#dev", clientMessageId: slack("2") }),
+			event(4, "chat.turn_steered", { turnId: first, queuedTurnId: second, text: "and now?", clientMessageId: "steer-key" }),
+			event(5, "chat.activity", { activity: { id: "slack-sent:2", kind: "system", status: "completed", summary: "Sent", detail: { event: "slack_sent", slackSent: { to: "me", text: "Report" } } } }),
+			event(6, "chat.input_requested", { turnId: first, requestId: "r1", mode: "form", message: "Which?", schema: { type: "object", properties: { a: { type: "string" } } } }),
+			event(7, "chat.input_resolved", { turnId: first, requestId: "r1", action: "accept", content: { a: "b" }, slackPlace: "#dev" }),
+			event(8, "chat.activity", { turnId: first, activity: { id: "slack-needed", kind: "system", status: "completed", summary: "Not in Slack yet", detail: { event: "slack_needed" } } }),
+			event(9, "chat.activity", { turnId: first, activity: { id: "slack-needed", kind: "system", status: "completed", summary: "Not in Slack yet", detail: { event: "slack_needed" } } }),
+		]);
+		expect(items.find((item) => item.kind === "message")).toMatchObject({ text: "is it out?", clientMessageId: slack("1") });
+		expect(items.flatMap((item) => (item.kind === "activity" && item.detail?.event === "slack_sent" ? [item.detail.slackSent] : []))).toEqual([{ to: "#dev", text: "It works" }, { to: "me", text: "Report" }]);
+		// Asked twice in one turn, it is offered once.
+		expect(items.filter((item) => item.kind === "activity" && item.detail?.event === "slack_needed")).toHaveLength(1);
+		expect(items.find((item) => item.kind === "activity" && item.detail?.event === "steer")).toMatchObject({ detail: { text: "and now?", clientMessageId: slack("2"), slackPlace: "#dev" } });
+		expect(items.find((item) => item.kind === "activity" && item.inputResponse)).toMatchObject({ inputResponse: { action: "accept", content: { a: "b" }, slackPlace: "#dev" } });
+	});
+
 	it("gives the chat both halves of a tell that was cut inside a link, to put back together", () => {
 		const cut = { kind: "tell", text: "Nothing merged: [before and…", detail: "after](ao://sessions/demo/demo-13/artifacts/pr-12322-before-after.png)." };
 		const [item] = toSnapshot(session, [{
@@ -5462,6 +5492,36 @@ describe("CloudSessionChatSurface", () => {
 			expect(runningTurn()).toBeUndefined();
 			expect(props().commandError).toBeUndefined();
 			expect(cloudMocks.listChatEvents.mock.calls.length).toBeGreaterThan(reads);
+		});
+
+		it("lets a Stop be pressed again when the turn keeps running after it, and drops a repeat before that", async () => {
+			await mount();
+			cloudMocks.cancelTurn.mockReset().mockResolvedValue({});
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			try {
+				await act(async () => { props().onInterrupt(); });
+				expect(props().stoppingTurn).toBe(true);
+				await act(async () => { props().onInterrupt(); });
+				expect(cloudMocks.cancelTurn).toHaveBeenCalledOnce();
+				act(() => { vi.advanceTimersByTime(10_000); });
+				expect(props().stoppingTurn).toBe(false);
+				await act(async () => { props().onInterrupt(); });
+				expect(cloudMocks.cancelTurn).toHaveBeenCalledTimes(2);
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("drops a failed Stop's error once its turn is no longer running", async () => {
+			await mount();
+			cloudMocks.cancelTurn.mockReset().mockRejectedValue(new CloudCpError("Could not stop.", { status: 500, code: "INTERNAL", requestId: "req-1" }));
+			cloudMocks.steerTurn.mockReset().mockRejectedValue(turnFinished());
+			act(() => props().onInterrupt());
+			await waitFor(() => expect(props().commandError).toBeTruthy());
+			expect(props().stoppingTurn).toBe(false);
+			await act(async () => { await props().onSteer("also update the docs", undefined, "steer-1"); });
+			await waitFor(() => expect(runningTurn()).toBeUndefined());
+			expect(props().commandError).toBeUndefined();
 		});
 
 		it("hands a steer answered TURN_FINISHED back to be sent as a new message, and the turn reads ended", async () => {

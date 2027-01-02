@@ -4,6 +4,6 @@
 	"private": true,
 	"description": "Pinned private browser engine installed by release builds and the real-engine CI job",
 	"dependencies": {
-		"@orchestratorinc/browser-engine": "0.5.15"
+		"@orchestratorinc/browser-engine": "0.5.16"
 	}
 }

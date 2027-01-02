@@ -219,6 +219,29 @@ describe("orchestratorV2Items", () => {
 		const told = tell("t1", "PR #12 is green again.");
 		expect(ids(orchestratorV2Items([failing, reply, told], [turn("t1")]))).toEqual(ids([failing, reply, told]));
 	});
+	it.each([
+		["local", { type: "excerpt", excerpt: { reference: { id: "bot-reaction:1" } } }],
+		["Cloud", { type: "excerpt", annotationId: "bot-reaction:1" }],
+	])("keeps a wake hidden when only a %s reaction joined it, and nothing of a silent reply to one", (_name, block) => {
+		const wake = [message("user", "daemon", "Why you woke", "t1"), message("assistant", "provider", "Private.", "t1")];
+		const reaction = activity("system", { event: "steer", text: "👍", content: [block] } as ConversationActivity["detail"], "t1");
+		const before = [...wake, reaction];
+		const silent = message("assistant", "provider", "[silent]", "t1");
+		expect(orchestratorV2Items([...before, silent], [turn("t1")])).toEqual([]);
+		const change = message("assistant", "provider", "What would you change?", "t1");
+		const step = activity("command", {}, "t1");
+		const end = message("assistant", "provider", "[silent] Nothing else.", "t1");
+		expect(ids(orchestratorV2Items([...before, change, step, end], [turn("t1")]))).toEqual(ids([change]));
+		expect(ids(orchestratorV2Items([...before, change, tell("t1", "What would you change?")], [turn("t1")]))).toEqual(ids([change]));
+		const late = activity("system", { ...reaction.detail, sentAt: "2026-12-20T00:00:00.500Z" } as ConversationActivity["detail"], "t1");
+		const early = wake.map((item) => ({ ...item, createdAt: "2026-12-20T00:00:00Z" }));
+		expect(ids(orchestratorV2Items([...early, { ...change, createdAt: "2026-12-20T00:00:00.700Z" }, late], [turn("t1")]))).toEqual(ids([change]));
+		const typed = activity("system", { event: "steer", text: "Status?" }, "t1");
+		const status = message("assistant", "provider", "All green.", "t1");
+		expect(ids(orchestratorV2Items([...before, change, typed, status], [turn("t1")]))).toEqual(ids([reaction, change, typed, status]));
+		const sent = message("user", "human", "👍", "t1");
+		expect(ids(orchestratorV2Items([sent, silent], [turn("t1")]))).toEqual(ids([sent]));
+	});
 	it("shows a wake the user's message joined only from that message on, unless nothing followed it", () => {
 		const wake = message("user", "daemon", "Why you woke", "t1");
 		const before = message("assistant", "provider", "Checking the workers.", "t1");

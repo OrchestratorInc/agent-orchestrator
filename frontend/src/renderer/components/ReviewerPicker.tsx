@@ -94,7 +94,7 @@ export function ReviewerPicker({
 
 	const choices = useMemo(() => {
 		const reviewers = agents?.filter((agent) => KNOWN_REVIEWER_HARNESS_IDS.has(agent.id));
-		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup") };
+		const reasons = { notInstalled: t("agentSwitch.notInstalled"), notSignedIn: t("agentSwitch.notSignedIn"), needsSetup: t("agentSelector.needsSetup"), cannotStart: t("agentSwitch.cannotStart") };
 		if (isSelectable && reviewers) {
 			return reviewers.map((agent) => ({ id: agent.id, label: agent.label, unavailable: isSelectable(agent) ? undefined : reasons.notSignedIn }));
 		}

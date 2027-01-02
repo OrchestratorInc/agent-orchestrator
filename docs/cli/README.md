@@ -411,7 +411,7 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | Command | What it does |
 | --- | --- |
 | `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |
-| `ao logout` | Forget the sign-in. A machine on your account stays there. |
+| `ao logout` | Forget the sign-in and unlink this machine, so your account's other devices and Cloud agents can no longer open it. It stays listed as offline, and devices paired with a code or link stay paired. The link is left alone while the app on the machine is signed in to the same account, or when another account holds it. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
 | `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
@@ -605,7 +605,7 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `ao start`                    | Open the desktop application, downloading a release if necessary; the app supervises its daemon.                                                                        |
 | `ao stop`                     | Gracefully stop the daemon via loopback `POST /shutdown` after verifying daemon identity.                                         |
-| `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. |
+| `ao serve` / `--json`         | Reuse the daemon serving this data dir, or start the hidden `ao daemon` detached (headless, no `AO_OWNER`) and wait for `/readyz`; `--foreground` runs or watches it in process. `--local-only` limits Orchestrator's own traffic to your AI providers, your Git host and your devices over Tailscale, saved for the data dir until `--local-only=false`. |
 | `ao service install/status/uninstall` | Keep `ao serve --foreground` running as a launchd user agent (macOS), a systemd user unit (Linux) or a Task Scheduler task that starts at logon (Windows); never needs sudo or administrator rights. |
 | `ao update` | Local only, no daemon route: run `scripts/install.sh` (`scripts/install.ps1` on Windows) again to move a CLI-only install under `~/.ao/host` to the newest release (the newest nightly on a nightly). With a self-hosted service installed, run `scripts/setup-self-hosted.sh --upgrade` instead, which takes the remote updater's lock and restarts the service. Fails for an `ao` the desktop app ships, which updates with the app. |
 | `ao setup` / `--json` | One-command setup: the `ao serve` start path, `POST /api/v1/agents/readiness/ensure` + `POST /api/v1/agents/{id}/probe` (fix from `GET /api/v1/agents/auth-plans`), `GET /api/v1/system/github-auth`, `POST /api/v1/projects` (or reuse; `PUT /api/v1/projects/{id}/config` for a no-remote default branch), and `ao task start` with `--start`. Exit 0 ready, 10 needs a person, 1 failed, 2 usage, 3 task waiting on the user, 4 task submitted but the wait ended first (queued or interrupted; do not resend). `--check`/`--dry-run` write nothing. |
@@ -809,14 +809,15 @@ remains supported for backward compatibility and cross-session coordination.
 To review someone else's PR, claim it as a review:
 `ao session claim-pr <pr-ref> --no-takeover --review`, or
 `ao spawn --claim-pr <pr-ref> --no-takeover --review`. Before the claim, the CLI
-turns off the session's automatic CI and review-comment fixing
-(`PATCH /api/v1/sessions/{id}/auto-inject-ci` and `.../auto-inject-review`) and
+turns off the session's automatic CI, merge-conflict and review-comment fixing
+(`PATCH /api/v1/sessions/{id}/auto-inject-ci`, which covers merge conflicts too,
+and `.../auto-inject-review`) and
 its native auto-review (`PUT /api/v1/sessions/{id}/auto-review`), so the session
 gets none of the PR's CI failures, merge conflicts, or review comments. These
 switches cover every PR the session owns; if the claim is refused, the CLI puts
 them back. `--review` implies `--no-takeover`, so it never takes the PR from a
 session that is working on it. To take the PR over, run `ao session claim-pr <pr-ref> --review=false`,
-which turns CI and review-comment fixing back on.
+which turns CI, merge-conflict and review-comment fixing back on.
 
 Both `ao session claim-pr` and `ao spawn --claim-pr` claim ownership metadata
 only. The claim step does not check out a branch or change HEAD, so
@@ -950,7 +951,9 @@ queue. The head check and provider enforcement still apply.
 PR actions are available through `ao pr merge` and
 `ao pr resolve-comments`. Review actions are available through `ao review ls`,
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
-`stop`), and `ao review submit`.
+`stop`), and `ao review submit`. `ao review ls --unsubmitted` adds the full last
+message of each Chat review that ended without submitting; it is not a review
+result.
 
 ## Configuration
 

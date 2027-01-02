@@ -1454,6 +1454,18 @@ describe("Sessions and orchestrators", () => {
 		expect(screen.getByTestId("rail-devices-menu").closest("[data-sidebar-rail-footer]")).not.toBeNull();
 	});
 
+	it("drops the toolbar row on the Settings page", async () => {
+		const user = userEvent.setup();
+		renderSidebar({ workspaces: [project], withSettingsProvider: true });
+		expect(document.querySelector('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')).not.toBeNull();
+
+		await user.click(document.querySelector<HTMLElement>('[data-sidebar-footer-expanded] [data-telemetry-id="sidebar.settings"]')!);
+		await screen.findByRole("button", { name: "Back" });
+		expect(document.querySelector("[data-sidebar-nav-strip]")).toBeNull();
+		expect(document.querySelector('[data-telemetry-id="sidebar.search"]')).toBeNull();
+		expect(document.querySelector("[data-sidebar-settings-nav]")).not.toBeNull();
+	});
+
 	it("opens the Pull requests page from the toolbar and marks it while it is open", async () => {
 		const user = userEvent.setup();
 		renderSidebar({ workspaces: [project] });

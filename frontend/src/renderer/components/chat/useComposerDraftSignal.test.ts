@@ -2,8 +2,11 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPOSER_DRAFT_REPEAT_MS, COMPOSER_DRAFT_REPORT_TIMEOUT_MS, useComposerDraftSignal } from "./useComposerDraftSignal";
 
-const { put } = vi.hoisted(() => ({ put: vi.fn() }));
-vi.mock("../../lib/api-client", () => ({ apiClient: { PUT: put } }));
+const { put, clientFor } = vi.hoisted(() => {
+	const put = vi.fn();
+	return { put, clientFor: vi.fn((_hostId?: string) => ({ PUT: put })) };
+});
+vi.mock("../../lib/host-clients", () => ({ clientForSessionHost: clientFor }));
 
 const reports = () => put.mock.calls.map(([, init]) => (init as { body: { hasDraft: boolean } }).body.hasDraft);
 
@@ -48,6 +51,18 @@ describe("useComposerDraftSignal", () => {
 		renderHook(() => useComposerDraftSignal(undefined, true));
 		await settle();
 		expect(put).not.toHaveBeenCalled();
+	});
+
+	it("reports to the computer that owns the session, under one id per composer", async () => {
+		const first = renderHook(() => useComposerDraftSignal("s1", true, "host-a"));
+		renderHook(() => useComposerDraftSignal("s1", true, "host-a"));
+		first.unmount();
+		await settle();
+		expect(clientFor.mock.calls.slice(-3)).toEqual([["host-a"], ["host-a"], ["host-a"]]);
+		const ids = put.mock.calls.map(([, init]) => (init as { body: { composerId: string } }).body.composerId);
+		expect(ids[0]).toBeTruthy();
+		expect(ids[1]).not.toBe(ids[0]);
+		expect(ids[2]).toBe(ids[0]); // the clear names the composer that went away
 	});
 
 	it("sends a session's reports in order, one after the other", async () => {

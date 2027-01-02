@@ -389,6 +389,12 @@ function createCommentMode(notify, zoomOf) {
         place.element = typeof mark.where === "string" ? redrawn(place, elementByPath(mark.path, mark.where)) : mark.signature ? elementBySignature(mark.path.split(">").pop().split(":")[0], mark.signature) : null;
       }
       var live = range || (place.element && place.element.isConnected ? place.element : null);
+      // On a slide of a deck that is not showing: it has no pin, and its thread asks for the slide once.
+      var slide = live && (range ? range.startContainer.parentElement : live).closest("[data-ao-slide-hidden]");
+      if (slide) {
+        if (scrollPending && mark.id === revealId) slide.dispatchEvent(new Event("ao-slide-wanted", { bubbles: true }));
+        return null;
+      }
       if (mark.path && live) place.alike = alikeOf(live);
       var rect = live && live.getBoundingClientRect();
       if (rect && (rect.width || rect.height)) {

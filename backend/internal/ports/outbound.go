@@ -513,6 +513,9 @@ type WorkspaceDefaultBranch struct {
 	// Fetched reports that resolving the target already fetched BaseRef from
 	// the remote, so the caller's own refresh would fetch it a second time.
 	Fetched bool
+	// Requested marks a branch the caller named, not a default: a fetch that
+	// gets no answer about it reports ErrWorkspaceBranchNotFetched.
+	Requested bool
 }
 
 // WorkspaceObserver is an optional read-only capability implemented by
@@ -571,7 +574,8 @@ var (
 	ErrWorkspaceBranchCheckedOutElsewhere = errors.New("workspace: branch is already checked out in another worktree")
 	ErrWorkspaceBranchAlreadyExists       = errors.New("workspace: branch name already exists")
 	// ErrWorkspaceBranchNotFetched reports the requested branch exists nowhere
-	// reachable (no local head, no remote-tracking branch, no tag).
+	// reachable (no local head, no remote-tracking branch, no tag), or has no
+	// local or remote-tracking branch and its remote could not be asked.
 	ErrWorkspaceBranchNotFetched = errors.New("workspace: branch is not fetched")
 	// ErrWorkspaceDefaultBranchUnresolved reports that automatic branch
 	// selection found no authoritative repository default. Callers should ask

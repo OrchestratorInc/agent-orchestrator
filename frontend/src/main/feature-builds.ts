@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { app } from "electron";
+import { localOnly } from "./local-only";
 import type { UpdateSettings } from "./update-settings";
 
 const GITHUB_API = "https://api.github.com";
@@ -202,6 +203,7 @@ async function collectFeatureBuilds(signal?: AbortSignal): Promise<FeatureBuild[
  * for the filter/group semantics.
  */
 export async function listFeatureBuilds(): Promise<FeatureBuild[]> {
+	if (localOnly) return [];
 	try {
 		return await collectFeatureBuilds();
 	} catch (err) {

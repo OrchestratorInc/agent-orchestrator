@@ -474,6 +474,7 @@ func unmarshalProjectConfig(s sql.NullString) domain.ProjectConfig {
 	if err := json.Unmarshal([]byte(s.String), &cfg); err != nil {
 		return domain.ProjectConfig{}
 	}
+	cfg.UseCurrentObjectiveText()
 	return cfg
 }
 
@@ -487,6 +488,7 @@ func unmarshalProjectConfigStrict(s sql.NullString) (domain.ProjectConfig, error
 	if err := json.Unmarshal([]byte(s.String), &cfg); err != nil {
 		return domain.ProjectConfig{}, errors.Errorf("decode stored project config: %w", err)
 	}
+	cfg.UseCurrentObjectiveText()
 	return cfg, nil
 }
 

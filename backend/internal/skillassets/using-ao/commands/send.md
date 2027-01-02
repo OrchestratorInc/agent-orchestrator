@@ -95,7 +95,8 @@ left out. Without `--json` the reply is not printed; read it with
 Send to a session that is idle. If it is in the middle of a turn, a plain
 message would be queued behind that turn and the wait would end with the wrong
 turn, so `--wait` refuses with exit 1 and sends nothing: run
-`ao session wait <id>` first, or add `--steer`.
+`ao session wait <id>` first, or add `--steer`. On Orchestrator Cloud, when the
+message joins a running turn, `reply` holds everything the agent wrote in it.
 
 Exit 2 means nothing was sent. If the wait itself fails after delivery, the
 error starts with "the message was sent": do not send it again; check the
@@ -117,6 +118,19 @@ machine's ID, not its name: two machines can share a name.
 To reach that machine's orchestrator, read its session from
 `ao orchestrator ls --host <machine ID>`; `ao session ls` leaves orchestrators
 out without `--all`. The `session_send` tool reaches only this machine.
+
+With `--host cloud`, a message to an orchestrator in the middle of a turn joins
+that turn. Any other session keeps a plain message queued until the turn ends:
+add `--steer` to put it in the running turn. If that turn cannot take it, the
+message stays queued and `ao send` says so; with `--wait` it then exits 1
+without waiting. If the connection drops during a send, the error gives a
+`--client-message-id`; the same command with it and `--steer` cannot deliver
+the message twice. With `--attach`, repeat the same files and
+`--client-message-id` without `--steer`. `--recover-only` is not available
+there. A question or permission request that a Cloud session put to its user
+stays open after a message; read or answer it with
+`ao session answer <id> --host cloud`. If the running turn waits for that
+answer, the message may be read only when the turn ends.
 
 ## Steering and recovery
 

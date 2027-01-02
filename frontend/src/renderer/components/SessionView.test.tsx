@@ -1,5 +1,5 @@
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
-import { StrictMode, useEffect, useState, type ReactNode } from "react";
+import { StrictMode, useContext, useEffect, useState, type ReactNode } from "react";
 import type { ChatFileReference, FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { noPRDetails } from "../lib/pr-display";
 import { queryShown } from "../lib/dom-selectors";
@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { EarlyTypingSessionContext } from "./chat/ChatComposer";
 import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs, tabChatTab } from "../lib/pr-tabs";
 import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -445,11 +446,13 @@ vi.mock("./chat/SessionChatSurface", async () => {
 		onRevealSubagents?: () => void;
 	}) => {
 		chatSurfaceRenders.push(session.id);
+		const earlyTyping = useContext(EarlyTypingSessionContext);
 		annotationOpen.current=onOpenFileAnnotation;
 		chatSurfaceTransitionRenders.push(Boolean(controllerTransitioning || agentResuming));
 		return (
 		<div
 			data-testid="chat-surface"
+			data-early-typing={`${session.id}:${earlyTyping}`}
 			data-transitioning={controllerTransitioning || agentResuming ? "true" : "false"}
 			data-new-work-disabled={newWorkDisabled ? "true" : "false"}
 		>
@@ -1006,6 +1009,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		data: workspaceQueryState.data,
 		isLoading: workspaceQueryState.isLoading,
 	}),
+	useWorkspaceScope: () => ({ data: undefined }),
 	useWorkspaceSession: (sessionId: string, hostId?: string, localLookupEnabled?: boolean) => {
 		workspaceSessionLookup(sessionId, hostId, localLookupEnabled);
 		return ({
@@ -1324,6 +1328,24 @@ describe("SessionView", () => {
 		} finally {
 			resetPRTabs();
 			worker.prs = [];
+		}
+	});
+
+	it("gives early typing to the chat opened in a tab while it covers the session's own", () => {
+		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
+		const { mode } = worker;
+		worker.mode = "chat";
+		tabChatsState.chats = [{ ...worker, id: "tab-1", kind: undefined, title: "Codex", provider: "codex" }];
+		const takers = () => screen.getAllByTestId("chat-surface").map((surface) => surface.dataset.earlyTyping);
+		try {
+			render(<SessionView sessionId="sess-1" />);
+			expect(takers()).toContain("sess-1:sess-1");
+			act(() => activatePRTab("sess-1", tabChatTab("tab-1")));
+			expect(takers()).toEqual(["sess-1:null", "tab-1:sess-1"]);
+		} finally {
+			worker.mode = mode;
+			tabChatsState.chats = [];
+			resetPRTabs();
 		}
 	});
 

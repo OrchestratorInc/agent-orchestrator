@@ -121,11 +121,11 @@ import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchest
 import type { MessageSource } from "./messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./messageActions";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
-import { useExperiment } from "../experiments/store";
 import { isCloudHost } from "../cloud/mapping";
-import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
+import { useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
 import { useWorkerOwners } from "../orchestrator/useWorkerOwners";
 import { botBubbleHex } from "../../../shared/orchestrator/bot-look";
+import { useOrchestratorV2 } from "../orchestrator/v2Setting";
 import { DeliveryNotice } from "./DeliveryNotice";
 import { failedSendBanner } from "./pendingSend";
 import { ULTRACODE_HARNESS, withUltracode } from "./ultracode";
@@ -200,11 +200,11 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	);
 	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
 	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
-	// With the Orchestrator V2 experiment on, a V2 orchestrator's chat reads as its messages, not its working turns.
-	const orchestratorOn = useExperiment(ORCHESTRATOR_V2_EXPERIMENT);
+	// With Orchestrator V2 on, a V2 orchestrator's chat reads as its messages, not its working turns.
+	const orchestratorOn = useOrchestratorV2();
 	const orchestratorV2 = useShownOrchestratorModes()(currentHostId) === "v2";
 	const orchestratorLink = "projectName" in session ? session : undefined;
-	// Its own name and face, with the Orchestrator V2 experiment on.
+	// Its own name and face, with Orchestrator V2 on.
 	const presentation = useOrchestratorPresentation(currentHostId, orchestratorLink?.projectName ?? "", orchestratorLink?.identity);
 	const orchestratorFace = orchestratorLink && presentation.kind === "orchestrator" ? presentation : undefined;
 	// An orchestrator made on V2 owns its folder, named after it: its machine says more under its name.
@@ -674,7 +674,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// Re-read git's totals when a turn reports edits, not on a timer.
 	const lastTurn = conversation.snapshot?.turns.at(-1);
 	const changeSignal = `${changedPathCount(conversation.snapshot?.turns)}:${lastTurn?.id ?? ""}:${lastTurn?.state ?? ""}:${lastTurn?.diff?.files.length ?? 0}`;
-	const changeSummary = useChangeSummary(config, machine, session.id, changeSignal);
+	const changeSummary = useChangeSummary(config, machine, conversation.snapshot ? session.id : "", changeSignal);
 	// Desktop derives one name from the session (useWorkspaceQuery: displayName ??
 	// issueId ?? id) and its chat header prefers it over the conversation's own
 	// title (ChatWorkspace: sessionTitle || session.title || snapshot.title). This
@@ -705,7 +705,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// The ⋯ menu's "Pull requests" asks the composer for the list by bumping this.
 	const [pullRequestListRequest, setPullRequestListRequest] = useState(0);
 	// Session fork: offered when the daemon supports it.
-	const forkOptions = useForkOptions(config, session.id, conversation.snapshot?.turns.length ?? 0, conversation.snapshot?.turns.at(-1)?.state);
+	const forkOptions = useForkOptions(chatFocused && foreground && conversation.snapshot ? config : null, session.id, conversation.snapshot?.turns.length ?? 0, conversation.snapshot?.turns.at(-1)?.state);
 	const forkTurn = useCallback(async (turnId: string) => {
 		if (!config) return;
 		const fork = await forkSession(config, session.id, turnId, clientMessageId());

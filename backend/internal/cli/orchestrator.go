@@ -6,14 +6,12 @@ import (
 	"net/url"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
@@ -83,19 +81,18 @@ type setObjectiveRulesRequest struct {
 	ObjectiveRules *string `json:"objectiveRules,omitempty"`
 	MorningBrief   *bool   `json:"morningBrief,omitempty"`
 	PRWatch        *bool   `json:"prWatch,omitempty"`
-	PRWatchLimit   *int    `json:"prWatchLimit,omitempty"`
 }
 
 func newOrchestratorObjectiveRulesCommand(ctx *commandContext) *cobra.Command {
 	var asJSON bool
-	var rules, prWatch, prWatchLimit, morningBrief string
+	var rules, prWatch, morningBrief string
 	cmd := &cobra.Command{
-		Use:   "set-objective-rules <id> [--rules <text>] [--pr-watch on|off] [--pr-watch-limit <n>|all] [--morning-brief on|off]",
+		Use:   "set-objective-rules <id> [--rules <text>] [--pr-watch on|off] [--morning-brief on|off]",
 		Short: "Replace the rules an orchestrator follows for its objective",
 		Long: "Replace the rules an orchestrator follows for its objective. Pass the whole text; an empty one clears\n" +
 			"them, and the orchestrator then writes its own. The user's own rules (--orchestrator-rules) are separate\n" +
-			"and win over these. --pr-watch on attaches the PR watch tool; only an objective that needs it should have it.\n" +
-			"--pr-watch-limit sets how many PRs it may watch at once (default 5); raise it only when the user asks, all is the most.",
+			"and win over these. --pr-watch on attaches the PR watch tool, for PRs the user asks it to follow; PRs its workers\n" +
+			"open are followed without it.",
 		Args: configIDArg("orchestrator"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
@@ -110,13 +107,6 @@ func newOrchestratorObjectiveRulesCommand(ctx *commandContext) *cobra.Command {
 				on := prWatch == "on"
 				req.PRWatch = &on
 			}
-			if cmd.Flags().Changed("pr-watch-limit") {
-				limit, err := parsePRWatchLimit(prWatchLimit)
-				if err != nil {
-					return usageError{err}
-				}
-				req.PRWatchLimit = &limit
-			}
 			if cmd.Flags().Changed("morning-brief") {
 				if morningBrief != "on" && morningBrief != "off" {
 					return usageError{errors.New("usage: --morning-brief must be on or off")}
@@ -124,8 +114,8 @@ func newOrchestratorObjectiveRulesCommand(ctx *commandContext) *cobra.Command {
 				on := morningBrief == "on"
 				req.MorningBrief = &on
 			}
-			if req == (setObjectiveRulesRequest{}) {
-				return usageError{errors.New("usage: set --rules, --pr-watch, --pr-watch-limit or --morning-brief; an empty --rules clears the rules")}
+			if req == (setObjectiveRulesRequest{}) && !cmd.Flags().Changed("pr-watch-limit") {
+				return usageError{errors.New("usage: set --rules, --pr-watch or --morning-brief; an empty --rules clears the rules")}
 			}
 			var res projectResult
 			if err := ctx.patchJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/identity", req, &res); err != nil {
@@ -141,7 +131,9 @@ func newOrchestratorObjectiveRulesCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&rules, "rules", "", "The whole new rules text; an empty string clears them")
 	cmd.Flags().StringVar(&morningBrief, "morning-brief", "", "on adds a daily 9 am brief, off removes the objective brief")
 	cmd.Flags().StringVar(&prWatch, "pr-watch", "", "on attaches the PR watch tool, off removes it")
-	cmd.Flags().StringVar(&prWatchLimit, "pr-watch-limit", "", fmt.Sprintf("How many PRs it may watch at once, 1 to %d, or all for %d", domain.MaxWatchedPRs, domain.MaxWatchedPRs))
+	// Orchestrators started with an earlier prompt still pass it.
+	cmd.Flags().String("pr-watch-limit", "", "Ignored: any number of PRs can be watched")
+	_ = cmd.Flags().MarkHidden("pr-watch-limit")
 	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
@@ -289,17 +281,4 @@ func orchestratorLineParts(sess sessionDTO) []string {
 		parts = append(parts, "terminated")
 	}
 	return parts
-}
-
-// parsePRWatchLimit reads --pr-watch-limit: a number of PRs, or all for the most this computer allows.
-func parsePRWatchLimit(v string) (int, error) {
-	v = strings.TrimSpace(v)
-	if strings.EqualFold(v, "all") {
-		return domain.MaxWatchedPRs, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 || n > domain.MaxWatchedPRs {
-		return 0, errors.Errorf("usage: --pr-watch-limit must be a number from 1 to %d, or all", domain.MaxWatchedPRs)
-	}
-	return n, nil
 }

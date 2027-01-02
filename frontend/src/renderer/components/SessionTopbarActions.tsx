@@ -6,7 +6,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { OpenTargetId } from "../../shared/editor-handoff";
 import { useSettings } from "../hooks/useSettings";
 import { useSavedTerminal } from "../hooks/useSavedTerminal";
-import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
+import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
+import { sessionOrchestrator, useSessionOrchestratorAction } from "../hooks/useSessionOrchestrator";
 import { useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import { useUiStore } from "../stores/ui-store";
@@ -57,6 +58,8 @@ type SessionTopbarActionsProps = {
 	 *  switch still rendering in the background never pairs the old view with
 	 *  the new route's actions. Defaults to the route. */
 	route?: SessionTopbarRoute;
+	/** The view's own read of that session, for one the workspace list leaves out. */
+	viewedSession?: WorkspaceSession;
 };
 
 export function SessionTopbarActions({
@@ -64,6 +67,7 @@ export function SessionTopbarActions({
 	compactActions = false,
 	startingOrchestrator = false,
 	route,
+	viewedSession,
 }: SessionTopbarActionsProps = {}) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -72,7 +76,7 @@ export function SessionTopbarActions({
 	const params = route ?? routeParams;
 	const hostId = params.hostId;
 	const currentSessionId = startingOrchestrator ? undefined : params.sessionId;
-	const workspaceQuery = useWorkspaceScope(params.projectId, params.sessionId, hostId);
+	const workspaceQuery = useWorkspaceScope(params.projectId ?? viewedSession?.workspaceId, params.sessionId, hostId, viewedSession);
 	const workspaceScope = workspaceQuery.data;
 	const session = startingOrchestrator ? undefined : workspaceScope?.session;
 	const isOrchestrator = startingOrchestrator || (session ? isOrchestratorSession(session) : false);
@@ -83,6 +87,10 @@ export function SessionTopbarActions({
 	const { settings } = useSettings(undefined, false);
 	const orchestrator = workspaceScope?.orchestrator;
 	const inV2 = settings?.orchestratorMode === "v2";
+	const mode = useOrchestratorMode();
+	const named = startingOrchestrator ? undefined : sessionOrchestrator(workspaceScope, mode, viewedSession);
+	const knownSession = session ?? (project ? viewedSession : undefined);
+	const isKnownWorker = knownSession !== undefined && !isOrchestratorSession(knownSession);
 	const terminalOrchestratorId = inV2 ? undefined : workspaceScope?.terminalOrchestratorId;
 	const chatOrchestratorId = inV2 ? undefined : workspaceScope?.chatOrchestratorId;
 	const opensTerminal = settings && currentSessionId && routeParams.sessionId === currentSessionId && terminalOrchestratorId && window.localStorage.getItem(newerChatKey(currentSessionId)) === null ? terminalOrchestratorId : undefined;
@@ -94,30 +102,29 @@ export function SessionTopbarActions({
 	}, [hostId, navigate, opensTerminal, projectId, replacedByV2]);
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
-	const projectActions = useProjectOrchestratorAction({
-		projectId: supportsProjectActions ? projectId : undefined,
-		project: supportsProjectActions ? project : undefined,
-		orchestrator: supportsProjectActions ? orchestrator : undefined,
-		source: "topbar",
+	const { busy, isSpawning, isProjectRestarting, isProvisioning, openNewTask, open: openOrchestrator } = useSessionOrchestratorAction({
+		...(named
+			? { projectId: named.project.id, project: named.project, orchestrator: named.orchestrator }
+			: supportsProjectActions ? { projectId, project, orchestrator } : {}),
+		inV2: named?.inV2 ?? false,
 		sessionId: currentSessionId,
 		hostId,
 	});
-	const { isSpawning, isProjectRestarting, isProvisioning, openNewTask, openOrchestrator } = projectActions;
 	const orchestratorReply = useOrchestratorReplyState({
 		projectId: supportsProjectActions ? projectId : undefined,
 		hostId,
 		orchestrator: supportsProjectActions ? orchestrator : undefined,
 		viewing: isOrchestrator,
 	});
-	// ⌘⇧O / Ctrl+Shift+G does what the Orchestrator button does for the
-	// project in scope: open, resume, or spawn. The board registers the same
+	// ⌘⇧O / Ctrl+Shift+G does what the orchestrator crumb does, or without one
+	// the Orchestrator button for the project in scope: open, resume, or spawn. The board registers the same
 	// shortcut, but a session page and the board are never mounted together,
 	// so it fires once. No-op without a project (root board).
 	useSessionShortcut("open-orchestrator", () => {
-		if (!supportsProjectActions || startingOrchestrator) return;
+		if (!named && (!supportsProjectActions || startingOrchestrator)) return;
 		openOrchestrator();
 	});
-	useSessionMenuAvailable("open-orchestrator", !isOrchestrator && supportsProjectActions && !isSpawning && !isProjectRestarting && !isProvisioning);
+	useSessionMenuAvailable("open-orchestrator", !isOrchestrator && (Boolean(named) || supportsProjectActions) && !busy);
 	const orchestratorTooltip = isProjectRestarting ? t("shell.restarting") : isSpawning
 		? t("shell.spawning") : orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
 	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && orchestrator ? "open-orchestrator" : undefined;
@@ -143,8 +150,8 @@ export function SessionTopbarActions({
 			{/* While the org runs on the free hour, the minutes it has left. */}
 			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
-			{/* A worker's way back to its orchestrator leads the row. */}
-			{!isOrchestrator && supportsProjectActions && settings?.orchestratorMode !== "v2" ? (
+			{/* Starts an orchestrator for a worker that has none; the crumb before its tab opens one it has. */}
+			{!isOrchestrator && supportsProjectActions && !named && isKnownWorker ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<span className="inline-flex" style={noDragStyle}>
@@ -152,10 +159,10 @@ export function SessionTopbarActions({
 								data-telemetry-id="topbar.open_orchestrator"
 								aria-label={orchestratorReplyLabel(t("shell.openOrchestrator"), orchestratorReply, t)}
 								data-priority="secondary"
-								disabled={isSpawning || isProjectRestarting || isProvisioning}
+								disabled={busy}
 								onClick={() => {
 									captureTopbarAction("open_orchestrator", view);
-									void openOrchestrator();
+									openOrchestrator();
 								}}
 								variant="quiet"
 							>

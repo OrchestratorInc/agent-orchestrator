@@ -374,7 +374,7 @@ export function CenterPane({
 		() =>
 			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), () => {
 				// Working in the right sidebar, the shortcut closes its tab instead.
-				if (tabShortcutsTargetInspector()) return;
+				if (isSettingsPageOpen() || tabShortcutsTargetInspector()) return;
 				if (closeFocusedSplitPane) closeFocusedSplitPane();
 				else if (activeWorkspaceTab?.onClose) activeWorkspaceTab.onClose();
 				else if (target.kind === "shell") onCloseShellTerminal?.(target.handleId);
@@ -507,7 +507,7 @@ export function CenterPane({
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(!isFullscreen && isMac);
 	const terminalTopbar = (
 		<SessionTabsTopbar
-			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
+			leading={<SessionOwnerCrumb session={session} />}
 			fullscreen={isFullscreen}
 			actions={topbarActions}
 			clearanceClassName={cn(!isFullscreen && isMac && "session-topbar-titlebar-clearance-mac")}

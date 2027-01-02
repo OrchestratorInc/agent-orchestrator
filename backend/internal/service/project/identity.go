@@ -22,13 +22,14 @@ type SetIdentityInput struct {
 	// ObjectiveTemplate, sent with an objective, names the ready objective it is: the orchestrator takes that template's
 	// rules, PR watch and routines. An unknown template is ignored.
 	ObjectiveTemplate *string `json:"objectiveTemplate,omitempty"`
-	// ObjectiveRules replaces the rules the orchestrator follows for its objective. Changing the objective clears them.
+	// ObjectiveRules replaces the rules the orchestrator follows for its objective. Changing the objective keeps them until
+	// they are replaced; saving the same text again keeps them for the new objective.
 	ObjectiveRules *string `json:"objectiveRules,omitempty"`
 	// MorningBrief changes only the objective-managed daily brief.
 	MorningBrief *bool `json:"morningBrief,omitempty"`
 	PRWatch      *bool `json:"prWatch,omitempty"`
-	// PRWatchLimit is how many different PRs the orchestrator may watch at once, 1 to 50. Raise it only on the user's ask.
-	PRWatchLimit *int  `json:"prWatchLimit,omitempty"`
+	// PRWatchLimit is accepted from older clients and ignored.
+	PRWatchLimit *int  `json:"prWatchLimit,omitempty" deprecated:"true" description:"Deprecated and ignored. Any number of PRs can be watched."`
 	SetUp        *bool `json:"setUp,omitempty"`
 }
 
@@ -45,10 +46,12 @@ type IdentityView struct {
 	// ObjectiveTemplate is the ready objective it was made from, empty for one the user wrote.
 	ObjectiveTemplate string `json:"objectiveTemplate,omitempty"`
 	ObjectiveRules    string `json:"objectiveRules,omitempty"`
+	// ObjectiveRulesStale is true while the rules are still the ones of the objective before this one.
+	ObjectiveRulesStale bool `json:"objectiveRulesStale,omitempty"`
 	// PRWatch is true when the orchestrator has the PR watch tool.
 	PRWatch bool `json:"prWatch,omitempty"`
-	// PRWatchLimit is how many different PRs it may watch at once.
-	PRWatchLimit int  `json:"prWatchLimit,omitempty"`
+	// PRWatchLimit is never set; older clients read it as no limit given.
+	PRWatchLimit int  `json:"prWatchLimit,omitempty" deprecated:"true" description:"Deprecated and never set. Any number of PRs can be watched."`
 	SetUp        bool `json:"setUp"`
 	// NameSet is true when the user chose the name; false when it is the
 	// project's name.
@@ -69,49 +72,23 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 	if err != nil {
 		return Project{}, err
 	}
-	identity := domain.OrchestratorIdentity{}
-	if row.Config.Identity != nil {
-		identity = *row.Config.Identity
+	edit := domain.OrchestratorIdentityEdit{
+		Name: in.Name, Color: in.Color, Objective: in.Objective, ObjectiveTemplate: in.ObjectiveTemplate,
+		ObjectiveRules: in.ObjectiveRules, PRWatch: in.PRWatch, MorningBrief: in.MorningBrief, SetUp: in.SetUp,
 	}
-	if in.Name != nil {
-		identity.Name = strings.TrimSpace(*in.Name)
-	}
-	if in.Color != nil {
-		identity.Color = strings.TrimSpace(*in.Color)
-	}
-	if in.Objective != nil {
-		identity.SetObjective(strings.TrimSpace(*in.Objective))
-		if in.ObjectiveTemplate != nil {
-			identity.SetObjectiveTemplate(strings.TrimSpace(*in.ObjectiveTemplate))
-		}
-	}
-	if in.ObjectiveRules != nil {
-		identity.ObjectiveRules = strings.TrimSpace(*in.ObjectiveRules)
-		if identity.ObjectiveRules != "" && identity.Objective == "" {
+	firstSetUp := in.SetUp != nil && *in.SetUp && (row.Config.Identity == nil || !row.Config.Identity.SetUp)
+	wanted := row.Config
+	wanted.EditIdentity(edit, m.clock())
+	identity := *wanted.Identity
+	if identity.Objective == "" {
+		switch {
+		case in.ObjectiveRules != nil && identity.ObjectiveRules != "":
 			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "Objective rules need an objective first", nil)
-		}
-	}
-	if in.PRWatch != nil {
-		if *in.PRWatch && identity.Objective == "" {
+		case in.PRWatch != nil && *in.PRWatch:
 			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "PR watch needs an objective first", nil)
+		case in.MorningBrief != nil && *in.MorningBrief:
+			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A morning brief needs an objective first", nil)
 		}
-		identity.PRWatch = *in.PRWatch
-	}
-	if in.PRWatchLimit != nil {
-		if *in.PRWatchLimit < 1 || *in.PRWatchLimit > domain.MaxWatchedPRs {
-			return Project{}, apierr.Invalid("INVALID_PR_WATCH_LIMIT", fmt.Sprintf("The PR watch limit must be between 1 and %d", domain.MaxWatchedPRs), nil)
-		}
-		if identity.Objective == "" {
-			return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A PR watch limit needs an objective first", nil)
-		}
-		identity.PRWatchLimit = *in.PRWatchLimit
-	}
-	if in.MorningBrief != nil && *in.MorningBrief && identity.Objective == "" {
-		return Project{}, apierr.Invalid("OBJECTIVE_REQUIRED", "A morning brief needs an objective first", nil)
-	}
-	firstSetUp := in.SetUp != nil && *in.SetUp && !identity.SetUp
-	if in.SetUp != nil {
-		identity.SetUp = *in.SetUp
 	}
 	if err := identity.Validate(); err != nil {
 		return Project{}, apierr.Invalid("INVALID_ORCHESTRATOR_IDENTITY", err.Error(), nil)
@@ -125,19 +102,33 @@ func (m *Service) SetIdentity(ctx context.Context, id domain.ProjectID, in SetId
 			return Project{}, err
 		}
 	}
-	if _, err := m.store.SetProjectIdentity(ctx, row.ID, identity, in.MorningBrief); err != nil {
+	if _, err := m.store.SetProjectIdentity(ctx, row.ID, edit); err != nil {
 		return Project{}, configWriteError(err, "ORCHESTRATOR_IDENTITY_UPDATE_FAILED", "Failed to update the orchestrator")
 	}
 	m.ensureOrchestratorID(ctx, row.ID)
-	row.Config.Identity = &identity
+	if row, err = m.activeProject(ctx, id); err != nil {
+		return Project{}, err
+	}
 	// The name, objective and its rules are in orchestrator.yaml and the prompt, so the orchestrator restarts with them once idle.
-	if in.Name != nil || in.Objective != nil || in.ObjectiveRules != nil || in.PRWatch != nil || in.PRWatchLimit != nil || in.MorningBrief != nil {
+	if in.Name != nil || in.Objective != nil || in.ObjectiveRules != nil || in.PRWatch != nil || in.MorningBrief != nil {
 		m.refreshProjectFiles(ctx, row)
 	}
 	if firstSetUp && m.greeter != nil {
 		m.greeter.GreetSetUpOrchestrator(ctx, id)
 	}
+	m.tellObjective(row)
 	return m.projectWithRepos(ctx, row)
+}
+
+// OnObjectiveChange calls fn after each change of objective an orchestrator still has to be told of.
+func (m *Service) OnObjectiveChange(fn func()) {
+	m.objectiveChanged.Store(&fn)
+}
+
+func (m *Service) tellObjective(row domain.ProjectRecord) {
+	if fn := m.objectiveChanged.Load(); fn != nil && row.Config.Identity.PendingObjectiveReview() != nil {
+		(*fn)()
+	}
 }
 
 // ensureOrchestratorID gives the project its permanent orchestrator id on its
@@ -216,9 +207,7 @@ func identities(rows []domain.ProjectRecord) map[string]IdentityView {
 		view := IdentityView{OrchestratorID: row.OrchestratorID, Name: names[row.ID], Color: cmp.Or(row.DefaultColor, unsaved[row.ID])}
 		if stored := row.Config.Identity; stored != nil {
 			view.Objective, view.ObjectiveTemplate, view.ObjectiveRules, view.PRWatch, view.SetUp = stored.Objective, stored.ObjectiveTemplate, stored.ObjectiveRules, stored.PRWatch, stored.SetUp
-			if stored.PRWatch {
-				view.PRWatchLimit = stored.PRWatchMax()
-			}
+			view.ObjectiveRulesStale = stored.ObjectiveRulesFor != ""
 			if stored.Color != "" {
 				view.Color = stored.Color
 			}

@@ -145,7 +145,7 @@ var specs = map[string]Spec{
 		// Claude Code's gateway check lists models the same way.
 		ModelsPath:    "/v1/models",
 		ModelsHeaders: map[string]string{"anthropic-version": "2023-06-01"},
-		// Claude Code's model aliases, as its chat driver lists them.
+		// Claude Code's model aliases, except sonnet[1m], which saved endpoints use.
 		ReservedModelIDs: []string{"default", "sonnet", "opus", "haiku", "fable", "opus[1m]"},
 	},
 	"codex": {

@@ -133,6 +133,41 @@ func TestHeldFeedbackGoesWhenTheAgentChangesState(t *testing.T) {
 	}
 }
 
+func TestHeldTerminalFeedbackSkipsPRsClosedSince(t *testing.T) {
+	m, st, msg := newManager()
+	rec := working("mer-1")
+	rec.Activity.State = domain.ActivityWaitingInput
+	st.sessions["mer-1"] = rec
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "closed"}, {URL: "merged"}, {URL: "open"}}
+	for _, url := range []string{"closed", "merged", "open"} {
+		o := ports.PRObservation{Fetched: true, URL: url, CI: domain.CIFailing,
+			Checks: []ports.PRCheckObservation{{Name: "build-" + url, CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
+		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := msg.sent(); len(got) != 0 {
+		t.Fatalf("an agent waiting on the user got %q", got)
+	}
+	watch := pendingNudge{key: "sub:closed:w1", sig: "w1", msg: "your watched PR closed"}
+	st.prs["mer-1"][0].Closed, st.prs["mer-1"][1].Merged = true, true
+	m.batch.mu.Lock()
+	m.batch.sessions["mer-1"].prs[0].nudges = append(m.batch.sessions["mer-1"].prs[0].nudges, watch)
+	m.batch.mu.Unlock()
+	rec.Activity.State = domain.ActivityActive
+	st.sessions["mer-1"] = rec
+	if err := m.flushFeedback(ctx, "mer-1"); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(msg.sent(), "\n")
+	if strings.Contains(got, "build-closed") || strings.Contains(got, "build-merged") {
+		t.Fatalf("asked to fix a PR that is no longer open:\n%s", got)
+	}
+	if !strings.Contains(got, "build-open") || !strings.Contains(got, watch.msg) {
+		t.Fatalf("the open PR's failure and the watch must still go:\n%s", got)
+	}
+}
+
 type fakeChatQueue struct {
 	mu       sync.Mutex
 	draft    bool

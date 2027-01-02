@@ -483,6 +483,12 @@ type PreviewSession struct {
 	PreviewRevision int64
 }
 
+// AutoFixSwitches names a session's automatic fixing switches to change. Nil
+// leaves a switch as it is.
+type AutoFixSwitches struct {
+	CI, Review, Conflicts *bool
+}
+
 // SessionRecord is the persistence shape. It intentionally stores only durable
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
@@ -567,10 +573,11 @@ type SessionRecord struct {
 	StaleBinary *SessionStaleBinary `json:"staleBinary,omitempty"`
 	// TerminateOnPRMerge is a user-controlled lifecycle policy. When enabled,
 	// completing the session's PR set through a merge tears down the session.
-	TerminateOnPRMerge bool              `json:"terminateOnPrMerge"`
-	AutoInjectReview   bool              `json:"autoInjectReview"`
-	AutoInjectCI       bool              `json:"autoInjectCI"`
-	OutputType         SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
+	TerminateOnPRMerge  bool              `json:"terminateOnPrMerge"`
+	AutoInjectReview    bool              `json:"autoInjectReview"`
+	AutoInjectCI        bool              `json:"autoInjectCI"`
+	AutoInjectConflicts bool              `json:"autoInjectConflicts"`
+	OutputType          SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
 	// RequestedOutput is the deliverable requested at spawn. It is fixed after
 	// insertion so restore and agent switching rebuild the same worker prompt.
 	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
@@ -781,6 +788,13 @@ func (s SessionProvisionState) IsProvisioning() bool {
 
 // IsStandalone reports whether the session has no registered project owner.
 func (s SessionRecord) IsStandalone() bool { return s.ProjectID == "" }
+
+// HoldsBranch reports whether Metadata.Branch is the session's own checkout. A
+// chat start without a worktree only records the branch it was asked for.
+func (s SessionRecord) HoldsBranch() bool {
+	return s.Metadata.Branch != "" &&
+		(s.Metadata.WorkspacePath != "" || s.ProvisionState.WithDefault() == SessionProvisionReady)
+}
 
 // BorrowsWorkspace reports a subagent that works in its parent's folder. Its
 // own WorkspacePath stays empty, so no cleanup can reach that folder.

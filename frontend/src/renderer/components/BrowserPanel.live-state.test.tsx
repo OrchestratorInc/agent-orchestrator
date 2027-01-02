@@ -303,7 +303,7 @@ describe("BrowserPanelView with the live browser hook", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Cancel annotation" })).toHaveAttribute("aria-pressed", "true"));
 
 		rerender(<Harness onTogglePopOut={() => undefined} sessionId="sess-1" unrelated={1} />);
-		emitAnnotation({ viewId: "v:sess-1", count: 2, screenshotCount: 0, hasDraft: false });
+		emitAnnotation({ viewId: "v:sess-1", enabled: true, count: 2, screenshotCount: 0, hasDraft: false });
 		expect(await screen.findByText("2 annotations")).toBeInTheDocument();
 	});
 });

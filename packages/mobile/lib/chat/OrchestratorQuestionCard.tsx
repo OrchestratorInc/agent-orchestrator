@@ -14,6 +14,7 @@ import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { fontScaleCap, iconSize, radius, space, stateOpacity, touchTarget, type } from "../tokens";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { RevealFocusedField } from "./fieldReveal";
+import { answeredInSlackLabel } from "./orchestratorChat";
 import { useOrchestratorChat } from "./orchestratorChatContext";
 import {
 	answersTo, anyAnswered, askedAndAnswered, cardQuestions, forgetQuestionDraft, givenAnswers, isBlank, keepQuestionDraft, plainOption, questionDraft, questionEnding, withAnswer, withWritten,
@@ -121,7 +122,9 @@ export function OrchestratorQuestionRecord({ activity, harness }: { activity: Co
 	const { tint } = useOrchestratorChat();
 	const questions = useMemo(() => cardQuestions(activity, harness, "show"), [activity, harness]);
 	const answers = givenAnswers(activity);
-	if (questions) return <AnsweredQuestions questions={questions} answers={answers} ending={questionEnding(activity)} />;
+	const slackLabel = answeredInSlackLabel(activity);
+	const answeredFrom = slackLabel ? <Text style={[styles.answeredFrom, styles.muted]}>{slackLabel}</Text> : null;
+	if (questions) return <View><AnsweredQuestions questions={questions} answers={answers} ending={questionEnding(activity)} />{answeredFrom}</View>;
 	const said = askedAndAnswered(activity, harness);
 	const labelled = Object.keys(activity.detail?.schema?.properties ?? {}).length > 1;
 	return (
@@ -133,6 +136,7 @@ export function OrchestratorQuestionRecord({ activity, harness }: { activity: Co
 						: index === said.length - 1 ? <ReplyBubble><Text style={[styles.label, styles.muted]}>{questionEnding(activity)}</Text></ReplyBubble> : null}
 				</Fragment>
 			))}
+			{answeredFrom}
 		</View>
 	);
 }
@@ -330,6 +334,7 @@ const makeStyles = (t: Theme) => {
 		actionPrimary: { backgroundColor: t.accent },
 		actionText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, fontWeight: "600" },
 		dim: { opacity: stateOpacity.disabled },
+		answeredFrom: { fontFamily: "DMSans_400Regular", fontSize: type.footnote.fontSize, paddingHorizontal: space.xs, paddingTop: space.xxs },
 		said: { gap: space.sm },
 		reply: { alignSelf: "flex-end", maxWidth: "88%", borderRadius: radius.xl, borderCurve: "continuous", paddingHorizontal: space.lg, paddingVertical: space.md, backgroundColor: t.bgElevatedHover },
 		onTint: { color: "#ffffff" },

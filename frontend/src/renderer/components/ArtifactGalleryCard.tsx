@@ -31,14 +31,17 @@ export type ArtifactCardSelection = {
 	onToggle: () => void;
 };
 
-export function ArtifactGalleryCard({ row, context, onPreview, actions, previewLive = true, panelVisible = true, selection, className, openedAt, sharedPreview = false }: {
+export function ArtifactGalleryCard({ row, context, details, onPreview, actions, previewLive = true, panelVisible = true, selection, className, openedAt, sharedPreview = false }: {
 	row: ArtifactRow;
 	className?: string;
 	/** When someone else's link was last opened here, shown instead of its last change (Recently opened). */
 	openedAt?: string;
 	/** Draws someone else's link live from its file host (Recently opened) instead of its icon. */
 	sharedPreview?: boolean;
+	/** The card's line: the context without the usual "On this machine" and "Yours"; empty when nothing is left. */
 	context: string;
+	/** The full context, for the card's title. */
+	details: string;
 	onPreview: () => void;
 	actions: ReactNode;
 	previewLive?: boolean;
@@ -72,25 +75,25 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 		<li className={cn("group relative min-w-0 rounded-md bg-card ring-1 ring-foreground/10", selection?.selected && "ring-2 ring-primary", className)}>
 			<span
 				ref={!row.shared && panelVisible && seenKey !== previewKey ? observePreview : undefined}
-				className="pointer-events-none absolute inset-x-0 top-0 z-[1] block aspect-[16/9] overflow-hidden rounded-t-md border-b border-border"
+				className="pointer-events-none absolute inset-x-0 top-0 z-[1] block aspect-16/10 overflow-hidden rounded-t-md border-b border-border"
 			>
 				{row.shared && sharedPreview
 					? <SharedArtifactThumbnail previewLive={previewLive} row={row} />
 					: row.shared
 					// Someone else's link has no copy here to draw a preview from.
 					? <span className="flex size-full items-center justify-center bg-[var(--solid-muted,var(--muted))] text-muted-foreground"><File aria-hidden="true" className="size-icon-display" /></span>
-					: seenKey === previewKey && <ArtifactSnapshotThumbnail key={previewKey} panelVisible={panelVisible} row={row} previewLive={previewLive} />}
+					: seenKey === previewKey && <ArtifactSnapshotThumbnail key={previewKey} panelVisible={panelVisible} row={row} previewLive={previewLive} size="16:10" />}
 			</span>
 			<Pressable
 				aria-disabled={Boolean(selection?.disabledReason) || undefined}
 				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "hover:bg-transparent")}
 				data-telemetry-id={selection ? undefined : "artifacts.open"}
 				onClick={selection ? toggle : onPreview}
-				title={selection?.disabledReason ?? `${row.sessionTitle} · ${row.path}`}
+				title={selection?.disabledReason ?? [details, row.sessionTitle, row.path].filter(Boolean).join(" · ")}
 				{...(selection ? { tabIndex: -1, "aria-hidden": true } : artifactDragProps(row))}
 			>
-				<span className="relative block aspect-[16/9] border-b border-border bg-[var(--solid-muted,var(--muted))]" />
-				<span className="block space-y-1 px-3 py-2.5">
+				<span className="relative block aspect-16/10 border-b border-border bg-[var(--solid-muted,var(--muted))]" />
+				<span className="block space-y-0.5 px-2.5 py-2">
 					<span className="flex min-w-0 items-center gap-1.5 text-control font-medium leading-5 text-foreground">
 						<span className="truncate">{artifactTitle(row.name)}</span>
 					</span>
@@ -110,13 +113,13 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					aria-describedby={descriptionId}
 					aria-label={selection.label}
 					checked={selection.selected}
-					className="absolute left-3 top-3 z-[2] size-5 rounded-sm border-foreground/40 bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] shadow-sm transition-none duration-0 hover:border-foreground/70 data-[state=checked]:border-primary [&_svg]:size-icon-sm"
+					className="absolute left-2.5 top-2.5 z-[2] size-5 rounded-sm border-foreground/40 bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] shadow-sm transition-none duration-0 hover:border-foreground/70 data-[state=checked]:border-primary [&_svg]:size-icon-sm"
 					disabled={Boolean(selection.disabledReason)}
 					onCheckedChange={toggle}
 					title={selection.disabledReason}
 				/>
 			) : null}
-			<div className="absolute right-2 top-2 z-[2] flex items-center gap-1">{actions}</div>
+			<div className="absolute right-1.5 top-1.5 z-[2] flex items-center gap-1">{actions}</div>
 		</li>
 	);
 }

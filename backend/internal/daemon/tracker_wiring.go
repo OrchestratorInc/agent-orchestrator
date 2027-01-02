@@ -58,7 +58,7 @@ func (s *ghTokenSource) Token(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := aoprocess.CommandContext(cmdCtx, path, "auth", "token").Output()
+	out, err := aoprocess.OutputTree(cmdCtx, path, "auth", "token")
 	if err != nil {
 		return "", err
 	}

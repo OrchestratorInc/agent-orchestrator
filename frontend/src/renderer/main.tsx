@@ -15,6 +15,7 @@ import { createAppRouter } from "./router";
 import { TelemetryBoundary } from "./components/TelemetryBoundary";
 import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
 import { useSettingsPolling } from "./hooks/useSettings";
+import { useMoreArtifactsFollowsDeveloperMode } from "./hooks/useMoreArtifacts";
 import { CloudNotificationRuntime } from "./components/CloudNotificationRuntime";
 import { CloudDefaultInterfaceSync } from "./components/CloudDefaultInterfaceSync";
 import { TelemetryIdentityRuntime } from "./components/TelemetryIdentityRuntime";
@@ -140,6 +141,7 @@ declare module "@tanstack/react-router" {
 /** Outside the shell, so settings are read as soon as the daemon's address is known. */
 function SettingsPolling() {
 	useSettingsPolling();
+	useMoreArtifactsFollowsDeveloperMode();
 	return null;
 }
 

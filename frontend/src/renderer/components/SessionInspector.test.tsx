@@ -16,7 +16,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { ActivityTimeline, PRSummaryCard, resetPRFocus, SessionInspector } from "./SessionInspector";
 import { subscribeChatComposerText } from "../lib/chat-context-bus";
+import { clearChatFlash } from "../lib/chat-flash";
 import { sessionUiKey } from "../lib/hosts";
+import { sessionTabView } from "../lib/session-panel";
+import {
+  resetClosedTabsForTest,
+  resetNativeViewCacheForTest,
+  useBrowserView,
+} from "../hooks/useBrowserView";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
@@ -58,6 +65,7 @@ const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock,
       installSessionReviewerHarness: vi.fn(),
       listChatEvents: vi.fn(),
       listSessionPullRequests: vi.fn(),
+      getPullRequestDetails: vi.fn(),
       listUserAgentModels: vi.fn(),
       listUserProviderConnections: vi.fn(),
       mergePullRequest: vi.fn(),
@@ -381,6 +389,7 @@ beforeEach(() => {
   cloudCpMock.inspectSessionReviewerHarnesses.mockReset();
   cloudCpMock.installSessionReviewerHarness.mockReset();
   cloudCpMock.listSessionPullRequests.mockReset();
+  cloudCpMock.getPullRequestDetails.mockReset();
   cloudCpMock.mergePullRequest.mockReset();
   cloudCpMock.sendSessionMessage.mockReset();
   cloudCpMock.sendSessionReviewToWorker.mockReset();
@@ -2119,6 +2128,83 @@ describe("SessionInspector PR section", () => {
     expect(pane.getByRole("tab", { name: /^Comments/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  describe("a link to a comment", () => {
+    const issueComment = (id: number, body = "Later note.") => ({ id: `IC_${id}`, author: "grace", isBot: false, body, createdAt: "2026-06-15T09:40:00Z", url: `https://github.com/acme/repo/pull/7#issuecomment-${id}` });
+    const reply = { id: "PRRC_4", author: "ada", isBot: false, body: Array.from({ length: 9 }, (_, line) => `Line ${line}`).join("\n"), createdAt: "2026-06-14T11:00:00Z", url: "https://github.com/acme/repo/pull/7#discussion_r4" };
+    const linkedPR = (): SessionPRSummary => {
+      const summary = conversationPR();
+      return { ...summary, htmlUrl: "https://github.com/acme/repo/pull/7", threads: summary.threads!.map((thread) => thread.resolved ? { ...thread, comments: [...thread.comments, reply] } : thread) };
+    };
+    const flashed = () => document.querySelector("[data-chat-flash]");
+    const renderLink = (summary: SessionPRSummary, first: string) => {
+      let current = summary;
+      let client!: QueryClient;
+      let ask!: (comment: string) => void;
+      const respond = commonGetsResponder();
+      getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr" ? { data: { prs: [current], linkedPrs: [] } } : respond(path));
+      const tabSession = session([pr(7, "open", { url: summary.url })]);
+      function Linked() {
+        const [request, setRequest] = useState({ section: "comments" as const, key: 1, comment: first });
+        ask = (comment) => setRequest({ ...request, key: request.key + 1, comment });
+        return <PRTabPane request={request} session={tabSession} url={summary.url} variant="sidebar" />;
+      }
+      renderWithQuery(<Linked />, undefined, (seeded) => { client = seeded; seedPRSummaries(seeded, [summary]); });
+      return {
+        ask: (comment: string) => act(() => ask(comment)),
+        update: (next: SessionPRSummary) => act(() => { current = next; seedPRSummaries(client, [next]); }),
+      };
+    };
+
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+      vi.stubGlobal("ResizeObserver", class {
+        constructor(private callback: () => void) {}
+        observe() { queueMicrotask(() => act(() => this.callback())); }
+        unobserve() {}
+        disconnect() { this.callback = () => {}; }
+      });
+    });
+    afterEach(() => {
+      clearChatFlash();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it("opens the resolved thread and long reply it is in, once per click", async () => {
+      const summary = linkedPR();
+      const { ask, update } = renderLink(summary, "discussion_r4");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "discussion_r4"));
+      expect(screen.getByRole("button", { name: "Resolved · 1" })).toHaveAttribute("aria-expanded", "true");
+      expect(within(flashed() as HTMLElement).getByRole("button", { name: "Show less" })).toBeInTheDocument();
+
+      clearChatFlash();
+      await update({ ...summary, conversation: [...summary.conversation!, issueComment(3)] });
+      await screen.findByText("Later note.");
+      expect(flashed()).toBeNull();
+
+      await ask("issuecomment-3");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3"));
+      clearChatFlash();
+      await ask("issuecomment-3");
+      await waitFor(() => expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3"));
+    });
+
+    it.each([false, true])("offers GitHub for a comment it lacks, and jumps when it arrives unless the reader moved on (%s)", async (moved) => {
+      const summary = linkedPR();
+      const { update } = renderLink(summary, "issuecomment-3");
+      const notice = await screen.findByTestId("pr-comment-missing");
+      expect(within(notice).getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", "https://github.com/acme/repo/pull/7#issuecomment-3");
+      expect(flashed()).toBeNull();
+      if (moved) fireEvent.wheel(screen.getByTestId("pr-tab-scroll"));
+      await update({ ...summary, conversation: [...summary.conversation!, issueComment(3)] });
+      await screen.findByText("Later note.");
+      expect(screen.queryByTestId("pr-comment-missing")).not.toBeInTheDocument();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      if (moved) expect(flashed()).toBeNull();
+      else expect(flashed()).toHaveAttribute("data-pr-comment", "issuecomment-3");
+    });
+  });
+
   describe("focus on an explicit open", () => {
     function Opening({ tabSession, url, variant }: { tabSession: WorkspaceSession; url: string; variant?: "sidebar" }) {
       const [key, setKey] = useState<number | undefined>(undefined);
@@ -2683,7 +2769,8 @@ describe("SessionInspector PR section", () => {
     expect(screen.queryByRole("button", { name: "Open worker" })).not.toBeInTheDocument();
 
     rerender(inspector([], false));
-    await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
+    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it("adds a comment to the session's chat as a quote to build on", async () => {
@@ -2871,6 +2958,7 @@ describe("SessionInspector PR section", () => {
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
 
     expect(screen.getByText("Session controls")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
 
     const policyRow = (name: string) =>
       screen
@@ -2995,8 +3083,11 @@ describe("SessionInspector PR section", () => {
     expect(screen.getByRole("button", { name: "Stop turn" })).toBeEnabled();
   });
 
+  const openAutoFix = () => userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
+
   it("persists the CI injection policy", async () => {
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix CI failures",
@@ -3022,6 +3113,7 @@ describe("SessionInspector PR section", () => {
       response: { status: 500 },
     });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix CI failures",
@@ -3032,6 +3124,47 @@ describe("SessionInspector PR section", () => {
       await screen.findByText("CI policy unavailable"),
     ).toBeInTheDocument();
     expect(toggle).toBeChecked();
+  });
+
+  it("turns every automatic fix off in one request and puts them back when it fails", async () => {
+    patchMock.mockResolvedValueOnce({ error: new Error("Could not save"), response: { status: 500 } });
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { autoInjectConflicts: true })} />);
+    await openAutoFix();
+    await userEvent.click(screen.getByRole("switch", { name: "Auto fix PR" }));
+
+    expect(await screen.findByText("Could not save")).toBeInTheDocument();
+    expect(patchMock).toHaveBeenCalledTimes(1);
+    expect(patchMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/auto-fix", {
+      params: { path: { sessionId: "sess-1" } },
+      body: { autoInjectCI: false, autoInjectReview: false, autoInjectConflicts: false },
+    });
+    for (const name of ["Auto fix PR", "Automatically fix CI failures", "Automatically fix review comments", "Automatically fix merge conflicts"]) {
+      expect(screen.getByRole("switch", { name })).toBeChecked();
+    }
+  });
+
+  it("saves only the switches that were clicked when two change quickly", async () => {
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")], { autoInjectConflicts: true })} />);
+    await openAutoFix();
+    fireEvent.click(screen.getByRole("switch", { name: "Automatically fix merge conflicts" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Automatically fix review comments" }));
+
+    await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(2));
+    expect(patchMock.mock.calls.map(([, options]) => options.body)).toEqual([{ autoInjectConflicts: false }, { autoInjectReview: false }]);
+    expect(screen.getByRole("switch", { name: "Automatically fix CI failures" })).toBeChecked();
+  });
+
+  it("shows no merge conflict switch on a daemon without one, and restores CI when its second request fails", async () => {
+    patchMock
+      .mockResolvedValueOnce({ data: {}, response: { status: 200 } })
+      .mockResolvedValueOnce({ error: new Error("Could not save"), response: { status: 500 } });
+    renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+    await openAutoFix();
+    expect(screen.queryByRole("switch", { name: "Automatically fix merge conflicts" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("switch", { name: "Auto fix PR" }));
+
+    expect(await screen.findByText("Could not save")).toBeInTheDocument();
+    expect(patchMock.mock.calls.map(([, options]) => options.body)).toEqual([{ autoInjectCI: false }, { autoInjectReview: false }, { autoInjectCI: true }]);
   });
 
   it("shows failing checks without an injection notice", () => {
@@ -4365,13 +4498,13 @@ describe("SessionInspector tabs", () => {
     mockCommonGets([], "", []);
     const onViewChange = vi.fn();
     const inspector = (subagentsView?: ReactNode) => (
-      <SessionInspector session={session([])} sideChatView={<div />} subagentsView={subagentsView} view="subagents" onViewChange={onViewChange} />
+      <SessionInspector session={session([], { mode: "chat" })} sideChatView={<div />} subagentsView={subagentsView} view="subagents" onViewChange={onViewChange} />
     );
     const { rerender, queryClient } = renderWithQuery(inspector());
 
-    // Back on the session, the chat has not listed its subagents yet: Summary shows
-    // through the gap, but the reader's choice is not overwritten.
-    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
+    // Back on the session, the chat has not listed its subagents yet: the tab stays, loading.
+    expect(screen.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("status", { name: "Loading…" })).toBeInTheDocument();
     expect(onViewChange).not.toHaveBeenCalled();
 
     rerender(
@@ -4968,6 +5101,21 @@ describe("SessionInspector summary reviews", () => {
     }],
   });
 
+  it("keeps requested reviewers without calling unavailable provider comments empty", async () => {
+    serveProviderPR(prSummary(3, "open", {
+      detailsObservedAt: "2026-06-15T12:00:00Z", requestedReviewers: [{ login: "sam" }],
+      unavailableSections: ["threads", "reviews", "commits", "conversation"],
+    }));
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    const block = await screen.findByTestId("review-pr-block");
+    expect(await within(block).findByRole("button", { name: "Reviewers" })).toBeVisible();
+    expect(block).not.toHaveTextContent("No comments yet");
+    expect(block).toHaveTextContent("Some PR details are unavailable");
+  });
+
   it("shows an empty Comments list for a PR nobody has reviewed", async () => {
     serveProviderPR(prSummary(3, "open", { detailsObservedAt: "2026-06-15T12:00:00Z" }), [reviewState(3, "needs_review", "abc123")]);
 
@@ -5536,6 +5684,7 @@ describe("SessionInspector summary reviews", () => {
 
   it("persists the automatic review injection toggle", async () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await userEvent.click(screen.getByRole("button", { name: /^Auto fix PR/ }));
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix review comments",
@@ -7660,7 +7809,7 @@ describe("SessionInspector summary reviews", () => {
     );
     expect(screen.queryByRole("tab", { name: "Reviews" })).not.toBeInTheDocument();
     expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
-    await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 });
 
@@ -7699,6 +7848,47 @@ describe("SessionInspector Cloud Desktop flag", () => {
 });
 
 describe("SessionInspector Cloud reviews", () => {
+  it("distinguishes a pending Cloud review block from failed details and retries only on request", async () => {
+    const listed = prSummary(7, "open");
+    cloudCpMock.listSessionPullRequests.mockResolvedValue({
+      sessionId: "sess-1",
+      pullRequests: [listedCloudPR({ ...listed, url: listed.htmlUrl!, repository: listed.repo })],
+    });
+    const pending = Promise.withResolvers<never>();
+    const complete = {
+      detailsObservedAt: "2026-06-15T12:01:00Z", checks: [], threads: [], conversation: [], commits: [], requestedReviewers: [], labels: [],
+    };
+    cloudCpMock.getPullRequestDetails.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({
+      ...complete, unavailableSections: ["threads"], requestedReviewers: [{ login: "sam" }],
+    }).mockResolvedValueOnce({ ...complete, detailsObservedAt: "2026-06-15T12:02:00Z" });
+    renderWithQuery(
+      <SessionInspector session={session([], { cloud: { orgId: "org-1" } })} />,
+      undefined,
+      (client) => client.setQueryData(["cloud-me", "https://cloud.example.test", undefined], {
+        user: { id: "reader" },
+        organizations: [{ id: "org-1", offering: { features: ["pull-request-actions"] } }],
+      }),
+    );
+    await openPanel("reviews");
+    const block = within(await screen.findByTestId("review-pr-block"));
+    expect(await block.findByText(/Loading reviews/)).toBeInTheDocument();
+    expect(block.queryByText(/Couldn't load/)).not.toBeInTheDocument();
+    pending.reject(new Error("unavailable"));
+    expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledWith("org-1", "sess-1", 7, listed.htmlUrl, expect.objectContaining({ allowPartial: true }));
+    expect(await block.findByText(/Couldn't load this PR's details/)).toBeInTheDocument();
+    expect(block.queryByText(/No comments yet/)).not.toBeInTheDocument();
+    expect(block.getByText("Open on GitHub")).toBeInTheDocument();
+    expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledTimes(1);
+    await userEvent.click(block.getByRole("button", { name: "Retry" }));
+    expect(await block.findByRole("button", { name: "Reviewers" })).toBeVisible();
+    expect(block.queryByText(/No comments yet/)).not.toBeInTheDocument();
+    expect(block.getByRole("alert")).toHaveTextContent("Some PR details are unavailable (Review threads).");
+    expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledTimes(2);
+    await userEvent.click(block.getByRole("button", { name: "Retry" }));
+    expect(await block.findByText(/No comments yet/)).toBeInTheDocument();
+    expect(block.queryByRole("alert")).not.toBeInTheDocument();
+    expect(cloudCpMock.getPullRequestDetails).toHaveBeenCalledTimes(3);
+  });
   beforeEach(() => {
     cloudCpMockState.enabled = true;
     cloudCpMock.listChatEvents.mockReset();
@@ -9689,7 +9879,9 @@ describe("SessionInspector modular sidebar", () => {
     useUiStore.setState({ inspectorSessions: {} });
     show();
     act(() => useUiStore.getState().setInspectorOpen(key, true));
-    expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("files");
+    expect(await screen.findByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("summary");
+    expect(openTabs()).not.toContain("files");
   });
 
   it("names an orchestrator's Summary after its bot, in the tab and the + menu, with the bot's details on top", async () => {
@@ -9870,15 +10062,15 @@ describe("SessionInspector modular sidebar", () => {
   it("keeps the + menu open when an unavailable view falls back to Summary", async () => {
     useUiStore.setState({ developerMode: true });
     const onViewChange = vi.fn();
-    const inspector = (view: "sideChat" | "summary", withSideChat: boolean) => (
+    const inspector = (withSideChat: boolean) => (
       <SessionInspector
         onViewChange={onViewChange}
         session={session([], { outputType: "pr" })}
         sideChatView={withSideChat ? <div>side chat</div> : undefined}
-        view={view}
+        view="sideChat"
       />
     );
-    const { queryClient, rerender } = renderWithQuery(inspector("sideChat", true));
+    const { queryClient, rerender } = renderWithQuery(inspector(true));
     const wrap = (node: ReactNode) => (
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>{node}</TooltipProvider>
@@ -9889,9 +10081,9 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
 
     // Side chat stops being available: the inspector falls back to Summary on its own.
-    rerender(wrap(inspector("sideChat", false)));
-    expect(onViewChange).toHaveBeenLastCalledWith("summary");
-    rerender(wrap(inspector("summary", false)));
+    rerender(wrap(inspector(false)));
+    expect(screen.getByRole("tab", { name: "Summary", hidden: true })).toHaveAttribute("aria-selected", "true");
+    expect(onViewChange).not.toHaveBeenCalled();
     expect(screen.getByTestId("inspector-tab-menu")).toBeInTheDocument();
   });
 
@@ -10134,8 +10326,9 @@ describe("SessionInspector modular sidebar", () => {
     const onViewChange = vi.fn();
     renderWithQuery(<SessionInspector onViewChange={onViewChange} session={target} view="pr" />);
     expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
-    // With no PR listed yet, the view waits for the PR list before falling back.
-    await waitFor(() => expect(onViewChange).toHaveBeenLastCalledWith("summary"));
+    // With no PR listed yet, the view waits for the PR list before showing its neighbour.
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true"));
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it("shows a Cloud session's PR in the sidebar's PR tab, read from its control plane", async () => {
@@ -10207,7 +10400,7 @@ describe("SessionInspector modular sidebar", () => {
       openLink: vi.fn(async () => undefined),
       reorderTabs,
       closedTabs: [],
-      reopenClosedTab: vi.fn(async () => undefined),
+      reopenClosedTab: vi.fn(async () => true),
       devtoolsState: { viewId: "view-1", open: false, activeTabId: "", placement: "undocked" },
       profileState: { viewId: "view-1", profileId: null, temporary: true },
       openDevTools: vi.fn(async () => undefined),
@@ -10235,6 +10428,7 @@ describe("SessionInspector modular sidebar", () => {
       const [activity, setActivityState] = useState<BrowserViewProp["agentBrowserActivity"]>(null);
       setActivity = setActivityState;
       const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
+      const visible = useUiStore((state) => state.inspectorSessions[key]?.isOpen === true);
       const [browserTabs, setBrowserTabs] = useState(initialTabs);
       const [activeId, setActiveId] = useState("t1");
       selectTab.mockImplementation(async (tabId: string) => {
@@ -10261,7 +10455,7 @@ describe("SessionInspector modular sidebar", () => {
         <SessionInspector
           browserAnnotationQueue={annotationQueue}
           browserView={{ ...makeBrowserView(browserTabs, activeId), agentBrowserActivity: activity }}
-          isInspectorVisible
+          isInspectorVisible={visible}
           onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
           session={session([], { outputType: "pr" })}
           view={view}
@@ -10288,6 +10482,14 @@ describe("SessionInspector modular sidebar", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Sign in - Google" }));
     expect(selectTab).toHaveBeenCalledWith("t2");
     expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
+    act(() => useUiStore.getState().setInspectorOpen(key, false));
+    act(() => useUiStore.getState().setInspectorOpen(key, true));
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+    expect(screen.getByRole("tab", { name: "Sign in - Google" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
     await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
@@ -10338,5 +10540,311 @@ describe("SessionInspector modular sidebar", () => {
       "Log in - Calendly",
     ]);
     expect(screen.getByRole("tab", { name: "Log in - Calendly" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps browser:__pending__ out of ui-store and never jumps to a trailing session tab on new-tab open, failure, or reopen", async () => {
+    vi.stubGlobal("IntersectionObserver", class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const githubTab = {
+      id: "t1",
+      title: "Draft PR #10342",
+      url: "https://github.com/OrchestratorInc/agent-orchestrator/pull/10342",
+      active: true,
+    };
+    let tabsListener: ((state: { viewId: string; activeTabId: string; tabs: Array<{ id: string; title: string; url: string; active: boolean }>; change?: { kind: "closed"; tabId: string; tab: { id: string; title: string; url: string } } }) => void) | undefined;
+    let currentTabs = [githubTab];
+    let resolveOpenTab!: () => void;
+    let openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+    let failNextOpen = false;
+    let reuseTabIdNextOpen: string | undefined;
+    let nextTabNumber = 2;
+
+    const openTabIpc = vi.fn(async ({ viewId, url }: { viewId: string; url?: string }) => {
+      await openTabGate;
+      if (failNextOpen) {
+        failNextOpen = false;
+        throw new Error("tab cap reached");
+      }
+      if (reuseTabIdNextOpen) {
+        const reusedId = reuseTabIdNextOpen;
+        reuseTabIdNextOpen = undefined;
+        currentTabs = currentTabs.map((tab) => ({ ...tab, active: tab.id === reusedId }));
+        const state = { viewId, activeTabId: reusedId, tabs: currentTabs };
+        tabsListener?.(state);
+        return state;
+      }
+      const id = `t${nextTabNumber++}`;
+      currentTabs = [
+        ...currentTabs.map((tab) => ({ ...tab, active: false })),
+        { id, title: url ? "Reopened" : "New", url: url ?? "", active: true },
+      ];
+      const state = { viewId, activeTabId: id, tabs: currentTabs };
+      tabsListener?.(state);
+      return state;
+    });
+
+    const prevAo = window.ao;
+    (window as unknown as { ao: unknown }).ao = {
+      browser: {
+        ensure: vi.fn(async (sid: string) => ({
+          viewId: `v:${sid}`,
+          instanceId: 1,
+          url: currentTabs[0]?.url ?? "",
+          title: currentTabs[0]?.title ?? "",
+          canGoBack: false,
+          canGoForward: false,
+          isLoading: false,
+        })),
+        getTabs: vi.fn(async (viewId: string) => ({
+          viewId,
+          activeTabId: currentTabs.find((tab) => tab.active)?.id ?? "",
+          tabs: currentTabs,
+        })),
+        getProfile: vi.fn(async (viewId: string) => ({ viewId, profileId: null, temporary: true })),
+        getFindState: vi.fn(async (viewId: string) => ({ viewId, tabId: "t1", query: "", activeMatchOrdinal: 0, matches: 0, finalUpdate: true })),
+        openTab: openTabIpc,
+        selectTab: vi.fn(async ({ viewId, tabId }: { viewId: string; tabId: string }) => {
+          currentTabs = currentTabs.map((tab) => ({ ...tab, active: tab.id === tabId }));
+          return { viewId, activeTabId: tabId, tabs: currentTabs };
+        }),
+        closeTab: vi.fn(async ({ viewId, tabId }: { viewId: string; tabId: string }) => {
+          currentTabs = currentTabs.filter((tab) => tab.id !== tabId);
+          return { viewId, activeTabId: currentTabs[0]?.id ?? "", tabs: currentTabs };
+        }),
+        muteTab: vi.fn(async ({ viewId }: { viewId: string }) => ({ viewId, activeTabId: currentTabs[0]?.id ?? "", tabs: currentTabs })),
+        setBounds: vi.fn(),
+        destroy: vi.fn(),
+        notifyPanelUsed: vi.fn(),
+        notifyPanelBlur: vi.fn(),
+        setNewTabsInCloud: vi.fn(),
+        setOverlayOpen: vi.fn(),
+        getDownloads: vi.fn(async () => []),
+        getRuntimeState: vi.fn(async () => ({ connected: true, connecting: false, rejected: false })),
+        onNavState: () => () => {},
+        onTabsState: (fn: NonNullable<typeof tabsListener>) => {
+          tabsListener = fn;
+          return () => { tabsListener = undefined; };
+        },
+        onFindState: () => () => {},
+        onFindOpen: () => () => {},
+        onDevToolsState: () => () => {},
+        onProfileState: () => () => {},
+        onBoundsApplied: () => () => {},
+        onAnnotationSubmit: () => () => {},
+        onAnnotationCancel: () => () => {},
+        onAnnotationState: () => () => {},
+        onAgentActivity: () => () => {},
+        onFocusLocation: () => () => {},
+        onNewTab: () => () => {},
+        onReopenClosedTab: () => () => {},
+        onPageFocus: () => () => {},
+        onProfileSwitchConfirm: () => () => {},
+        onProfileSwitchFailed: () => () => {},
+        onDownloadsChange: () => () => {},
+        onRuntimeState: () => () => {},
+      },
+    };
+
+    const assertNoPendingInStore = (storeKey: string) => {
+      const state = useUiStore.getState().inspectorSessions[storeKey];
+      expect(state?.view).not.toBe("browser:__pending__");
+      expect(state?.fallbackView).not.toBe("browser:__pending__");
+      expect(state?.openTabs ?? []).not.toContain("browser:__pending__");
+    };
+
+    try {
+      const home = session([], {
+        id: "orch-home",
+        kind: "orchestrator",
+        title: "agent-orchestrator",
+        artifactFiles: [artifact({ path: "notes.md", name: "notes.md", kind: "markdown", registered: true })],
+      });
+      const worker = session([], { id: "worker-166", title: "Draft PR #10342", mode: "chat" });
+      const key = sessionUiKey(home.id);
+      const workerTab = sessionTabView(worker.id);
+      useUiStore.getState().setInspectorOpen(key, true);
+      useUiStore.getState().openInspectorTab(key, "browser:t1");
+      useUiStore.getState().openInspectorTab(key, workerTab);
+
+      function Harness() {
+        const view = useUiStore((state) => state.inspectorSessions[key]?.view ?? "summary");
+        const browserView = useBrowserView({ sessionId: key, active: true, poppedOut: false });
+        return (
+          <SessionInspector
+            orchestrator
+            summaryTab={{ label: "agent-orchestrator", icon: <span />, lead: <div /> }}
+            filesView={<div data-testid="mock-files-view">Files body</div>}
+            session={home}
+            sessionTabs={{
+              sessions: [worker],
+              pending: false,
+              render: (tabSession) => <div data-testid={`worker-chat-${tabSession.id}`}>{tabSession.title}</div>,
+              onOpenPage: vi.fn(),
+            }}
+            browserView={browserView}
+            isInspectorVisible
+            view={view}
+            onViewChange={(next) => useUiStore.getState().setInspectorView(key, next)}
+          />
+        );
+      }
+
+      renderWithQuery(<Harness />);
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Draft PR #10342", selected: false })).toBeInTheDocument());
+
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t1");
+      expect(openTabIpc).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+      assertNoPendingInStore(key);
+
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t2");
+      assertNoPendingInStore(key);
+
+      useUiStore.getState().reorderInspectorTabs(key, ["browser:t1", "browser:t2", workerTab]);
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      failNextOpen = true;
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      assertNoPendingInStore(key);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t2");
+      expect(screen.queryByRole("tab", { name: "New tab" })).not.toBeInTheDocument();
+      assertNoPendingInStore(key);
+
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      reuseTabIdNextOpen = "t1";
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+      assertNoPendingInStore(key);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t1");
+      expect(screen.queryByRole("tab", { name: "New tab" })).not.toBeInTheDocument();
+      assertNoPendingInStore(key);
+
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+      expect(screen.getByTestId("mock-files-view")).toBeInTheDocument();
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-artifacts"));
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("artifacts");
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(screen.getByTestId("worker-chat-worker-166")).toBeInTheDocument();
+
+      act(() => {
+        tabsListener?.({
+          viewId: `v:${key}`,
+          activeTabId: "t2",
+          tabs: currentTabs,
+          change: { kind: "closed", tabId: "c1", tab: { id: "c1", title: "Closed Page", url: "https://example.com/closed" } },
+        });
+      });
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.hover(screen.getByTestId("inspector-launcher-item-browser"));
+      const closedItem = await screen.findByText("Closed Page");
+      await userEvent.click(closedItem);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t3");
+      assertNoPendingInStore(key);
+
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      act(() => {
+        tabsListener?.({
+          viewId: `v:${key}`,
+          activeTabId: "t3",
+          tabs: currentTabs,
+          change: { kind: "closed", tabId: "c2", tab: { id: "c2", title: "Reused Page", url: "https://example.com/reused" } },
+        });
+      });
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      reuseTabIdNextOpen = "t3";
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.hover(screen.getByTestId("inspector-launcher-item-browser"));
+      await userEvent.click(await screen.findByText("Reused Page"));
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      currentTabs = [
+        ...currentTabs.map((tab) => ({ ...tab, active: false })),
+        { id: "t_unrelated", title: "Background Agent Tab", url: "https://example.com/bg", active: true },
+      ];
+      act(() => {
+        tabsListener?.({ viewId: `v:${key}`, activeTabId: "t_unrelated", tabs: currentTabs });
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      assertNoPendingInStore(key);
+
+      currentTabs = [];
+      act(() => {
+        tabsListener?.({ viewId: `v:${key}`, activeTabId: "", tabs: [] });
+      });
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      openTabGate = new Promise<void>((resolve) => { resolveOpenTab = resolve; });
+      await userEvent.click(screen.getByTestId("inspector-add-tab"));
+      await userEvent.click(screen.getByTestId("inspector-launcher-item-browser"));
+      expect(screen.getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true");
+      assertNoPendingInStore(key);
+      await act(async () => {
+        resolveOpenTab();
+        await openTabGate;
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t4");
+      assertNoPendingInStore(key);
+
+      await userEvent.click(screen.getByTestId(`inspector-tab-${workerTab}`).querySelector('[role="tab"]')!);
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe(workerTab);
+      currentTabs = [
+        ...currentTabs.map((tab) => ({ ...tab, active: false })),
+        { id: "t5", title: "Agent Preview", url: "http://127.0.0.1:4173", active: true },
+      ];
+      act(() => {
+        tabsListener?.({ viewId: `v:${key}`, activeTabId: "t5", tabs: currentTabs });
+        useUiStore.getState().setInspectorView(key, "browser");
+      });
+      expect(useUiStore.getState().inspectorSessions[key]?.view).toBe("browser:t5");
+      assertNoPendingInStore(key);
+    } finally {
+      resetClosedTabsForTest();
+      resetNativeViewCacheForTest();
+      (window as unknown as { ao: unknown }).ao = prevAo;
+    }
   });
 });

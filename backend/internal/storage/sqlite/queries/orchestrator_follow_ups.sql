@@ -81,24 +81,43 @@ SET attempts = attempts + 1
 WHERE id = sqlc.arg(id);
 
 -- name: ListOpenOrchestratorPRWatches :many
--- The watches to look at: not matched yet, in orchestrators that are not archived and still have PR Watch. A needs_user
--- watch does not need PR Watch: Orchestrator sets it on workers' PRs, and it outlives the worker.
+-- The watches to look at: not matched yet, in orchestrators that are not archived.
 SELECT f.* FROM orchestrator_follow_ups AS f
 JOIN projects AS p ON p.id = f.project_id
 WHERE f.status = 'open' AND f.target_kind = 'pr' AND f.due_at IS NULL AND p.archived_at IS NULL
-  AND (f.match_event = 'needs_user' OR json_extract(NULLIF(p.config, ''), '$.identity.prWatch') = 1)
 ORDER BY f.created_at, f.id;
 
--- name: ListAllOpenOrchestratorPRWatches :many
--- Every open PR watch, matched or not and in any project, for the PR watch limits.
+-- name: ListOpenOrchestratorPRWatchesByProject :many
+-- A project's open PR watches, matched or not, to refuse a second one for the same event.
 SELECT * FROM orchestrator_follow_ups
-WHERE status = 'open' AND target_kind = 'pr'
+WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr'
 ORDER BY created_at, id;
 
+-- name: RearmOrchestratorPRWatch :execrows
+UPDATE orchestrator_follow_ups
+SET due_at = NULL, outcome = '', attempts = attempts + 1
+WHERE id = sqlc.arg(id) AND status = 'open' AND target_kind = 'pr';
+
 -- name: CancelOpenOrchestratorPRWatchesByProject :execrows
+-- The watches an orchestrator set for itself. Those the user asked for stay, and so do the ones on its workers' PRs.
 UPDATE orchestrator_follow_ups
 SET status = 'canceled', closed_at = sqlc.arg(closed_at)
-WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr';
+WHERE project_id = sqlc.arg(project_id) AND status = 'open' AND target_kind = 'pr' AND requested_by = 'orchestrator'
+  AND NOT (match_event = 'needs_user' AND COALESCE(json_extract(NULLIF(pr_seen, ''), '$.needs.worked'), 0));
+
+-- name: ReopenOrchestratorPRWatchesCanceledAt :execrows
+-- The watches CancelOpenOrchestratorPRWatchesByProject canceled at one time, unless the PR is watched for that event again.
+-- One that had matched is still due, so its news is told.
+UPDATE orchestrator_follow_ups
+SET status = 'open', closed_at = NULL
+WHERE orchestrator_follow_ups.project_id = sqlc.arg(project_id) AND orchestrator_follow_ups.status = 'canceled' AND orchestrator_follow_ups.target_kind = 'pr' AND orchestrator_follow_ups.requested_by = 'orchestrator'
+  AND orchestrator_follow_ups.closed_at = sqlc.arg(canceled_at)
+  AND NOT EXISTS (
+      SELECT 1 FROM orchestrator_follow_ups AS o
+      WHERE o.project_id = orchestrator_follow_ups.project_id AND o.status = 'open' AND o.target_kind = 'pr'
+        AND o.match_event = orchestrator_follow_ups.match_event AND lower(o.related_ref) = lower(orchestrator_follow_ups.related_ref)
+        AND (o.match_event <> 'needs_user' OR o.requested_by = 'orchestrator')
+  );
 
 -- name: SetOrchestratorPRWatchSeen :exec
 UPDATE orchestrator_follow_ups
@@ -123,7 +142,7 @@ WHERE kind = 'event_watch' AND fired_report_id IN (sqlc.slice(report_ids));
 -- name: ListWorkerTrackedPRs :many
 -- PRs live workers track, as the SCM observer discovers them. Merged and closed ones count only while a watch waits on them.
 SELECT sqlc.embed(pr), s.id AS worker_id, s.project_id, s.activity_state,
-    CAST(s.auto_inject_ci OR s.auto_inject_review AS BOOLEAN) AS handled
+    CAST(s.auto_inject_ci OR s.auto_inject_review OR s.auto_inject_conflicts AS BOOLEAN) AS handled
 FROM pr
 JOIN sessions AS s ON s.id = pr.session_id
 LEFT JOIN projects AS p ON p.id = s.project_id
@@ -157,7 +176,7 @@ SELECT pr.url, p.id AS project_id, CAST((
     WHERE o.project_id = s.project_id AND o.kind = 'orchestrator' AND o.is_terminated = 0
     ORDER BY o.created_at DESC LIMIT 1
 ) AS TEXT) AS orchestrator_id,
-    CAST(s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review) AS BOOLEAN) AS fixing,
+    CAST(s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review OR s.auto_inject_conflicts) AS BOOLEAN) AS fixing,
     CAST(COALESCE((SELECT f.status FROM orchestrator_follow_ups AS f
       WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
         AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)
@@ -172,7 +191,7 @@ JOIN projects AS p ON p.id = s.project_id
 WHERE s.kind = 'worker' AND s.branch != '' AND p.archived_at IS NULL
   AND pr.pr_state NOT IN ('merged', 'closed')
   AND s.started_by_user = 0 AND s.requested_output != 'routine'
-  AND ((s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review)) OR (
+  AND ((s.is_terminated = 0 AND (s.auto_inject_ci OR s.auto_inject_review OR s.auto_inject_conflicts)) OR (
       SELECT f.status = 'fired' FROM orchestrator_follow_ups AS f
       WHERE f.project_id = s.project_id AND f.match_event = 'needs_user'
         AND 'https://github.com/' || replace(lower(f.related_ref), '#', '/pull/') = lower(pr.url)

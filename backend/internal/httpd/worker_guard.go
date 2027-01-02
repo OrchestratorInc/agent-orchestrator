@@ -30,6 +30,7 @@ var orchestratorOnlyRoutes = map[string]string{
 	"POST /api/v1/sessions/{sessionId}/fork":                           "forking a session",
 	"POST /api/v1/sessions/{sessionId}/follow-ups":                     "ao follow-up",
 	"POST /api/v1/sessions/{sessionId}/follow-ups/{followUpId}/cancel": "ao follow-up cancel",
+	"POST /api/v1/sessions/{sessionId}/slack-messages":                 "ao slack send",
 	"POST /api/v1/projects/{id}/routines/{routineId}/pause":            "ao orchestrator routine pause",
 	"POST /api/v1/projects/{id}/follow-ups/{followUpId}/cancel":        "canceling a follow-up",
 	"POST /api/v1/projects/{id}/orchestrator/ensure-chat":              "starting the orchestrator chat",
@@ -82,6 +83,7 @@ var switchRoutes = map[string]bool{
 	"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue": true,
 	"POST /api/v1/sessions/{sessionId}/conversation/usage-limit/resume":  true,
 	"PUT /api/v1/agents/accounts/sessions/{sessionId}":                   true,
+	"PUT /api/v1/agents/accounts/sessions/{sessionId}/next":              true,
 }
 
 // workerGuard refuses orchestrator-only commands from an orchestrator's worker in Orchestrator V2:

@@ -19,6 +19,7 @@ import type {
 } from "../../shared/browser-profiles";
 import type { KeybindingOverrides } from "../../shared/shortcuts";
 import type { RemoteTabReport } from "../../shared/remote-tab";
+import type { ElementPicker } from "./element-picker";
 import type { AgentBrowserDebugger, BrowserAutomationRuntime } from "./engine-contract";
 import type { CredentialFiller } from "../browser-vault-fill";
 import type { BrowserProfileStore } from "../browser-profile-store";
@@ -71,6 +72,8 @@ export type BrowserTabState = {
   // shows ("" until its viewer first reports).
   remote?: { tabId: string };
   preview?: boolean;
+  // BrowserEntry.blankPopup: about:blank here is a page, not an empty tab.
+  blankPopup?: boolean;
 };
 
 export type BrowserTabsState = {
@@ -492,12 +495,16 @@ export type BrowserEntry = {
   sessionId: string;
   tabId: string;
   view: BrowserViewLike;
+  picker?: ElementPicker;
   // What the agent drives this tab through (watchPersonInput).
   agentDebugger?: AgentBrowserDebugger;
   // This tab's driver (tabDriver), picked on each call: a tab is bound to an
   // agent page after it is made.
   driver: () => TabDriver;
   ready: Promise<void>;
+  // A page opened this tab blank and may write into it: about:blank is its page
+  // here, not AO's empty tab. Until the tab goes to an address.
+  blankPopup?: boolean;
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;

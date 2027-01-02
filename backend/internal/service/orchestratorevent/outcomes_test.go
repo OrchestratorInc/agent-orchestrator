@@ -453,6 +453,35 @@ func TestWakeEndingTellsTheUserTheFinalReply(t *testing.T) {
 	}
 }
 
+func TestMisspelledTagNeverReachesTheUserNorHidesText(t *testing.T) {
+	for reply, want := range map[string]string{
+		"[silit]":                          "",
+		"[silit] placeholder":              "",
+		"**[Silnt]** Still running.":       "",
+		"[quiet]":                          "",
+		"[slient] CI is red.":              "CI is red.",
+		"[nwo] CI is red.":                 "CI is red.",
+		"[askk] Merge it?":                 "Merge it?",
+		"[digst] B is green.":              "B is green.",
+		"[silence] is what the alarm did.": "is what the alarm did.",
+		"[staging] The deploy failed.":     "[staging] The deploy failed.",
+		"[silit](https://x.dev) is live.":  "[silit](https://x.dev) is live.",
+	} {
+		r := newOutcomeRig(t)
+		r.setDigest(false)
+		r.report(r.session(domain.KindWorker), domain.ReportBlocked, "Which region?")
+		r.afterGather()
+		r.endWakeTurn(reply)
+		got := ""
+		if len(r.shown) > 0 {
+			got = r.shown[0].Text
+		}
+		if got != want || len(r.shown) > 1 {
+			t.Errorf("%q showed %+v, want %q", reply, r.shown, want)
+		}
+	}
+}
+
 func TestDigestMarkedReplyGoesToTheDigestOnlyWhenItIsOn(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		r := newOutcomeRig(t)
@@ -633,6 +662,9 @@ func TestTellGuardrails(t *testing.T) {
 		r.endWith("B is blocked. I recommend Postgres. Details: the schema needs JSON columns and we already run it.")
 		if len(r.notes) != 1 || r.notes[0].Text != "B is blocked. I recommend Postgres." || !strings.Contains(r.notes[0].Detail, "JSON columns") {
 			t.Fatalf("notes = %+v", r.notes)
+		}
+		if want := "B is blocked. I recommend Postgres. Details: the schema needs JSON columns and we already run it."; r.notes[0].Full != want {
+			t.Fatalf("full = %q, want %q", r.notes[0].Full, want)
 		}
 	})
 }

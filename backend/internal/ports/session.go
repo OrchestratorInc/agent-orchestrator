@@ -35,6 +35,9 @@ type SpawnConfig struct {
 	// failure, as for any other manual start, and telemetry reports it as
 	// created by the user rather than the schedule.
 	ManualStart bool
+	// Admit is asked once nothing is left to wait for before the session starts.
+	// Its error refuses the spawn and is returned as it is. Nil admits.
+	Admit func(context.Context) error
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
 	ClientRequestHash string

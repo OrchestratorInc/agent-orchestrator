@@ -1,3 +1,4 @@
+import { useArtifactName } from "../../hooks/useMoreArtifacts";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { useTranslation } from "react-i18next";
@@ -287,6 +288,7 @@ export function remarkCarriedArtifactComments(carried: CarriedArtifactComments):
 
 /** An artifact's waiting notes as one chat annotation card, its popover paging through them. */
 function ArtifactNotesCard({ entry, onOpen }: { entry: SessionArtifactNotes; onOpen?: (entry: SessionArtifactNotes, noteId: string) => void }) {
+	const nameOf = useArtifactName();
 	const placeLabel = useCommentPlaceLabel();
 	const { key, artifact, notes } = entry;
 	const items = useMemo(() => notes.map((note, index): ChatAnnotationSummaryItem => {
@@ -295,12 +297,12 @@ function ArtifactNotesCard({ entry, onOpen }: { entry: SessionArtifactNotes; onO
 			id: note.id,
 			order: index,
 			// A point or box of an image has no words for its place: the file names it.
-			text: quote ?? placeLabel(note.place) ?? artifact.name,
+			text: quote ?? placeLabel(note.place) ?? nameOf(artifact.name),
 			plain: quote === undefined,
 			comment: note.feedback || undefined,
-			source: artifact.name,
+			source: nameOf(artifact.name),
 		};
-	}), [artifact.name, notes, placeLabel]);
+	}), [artifact.name, nameOf, notes, placeLabel]);
 	const remove = useArtifactCommentsStore((state) => state.remove);
 	const clear = useArtifactCommentsStore((state) => state.clear);
 	return (

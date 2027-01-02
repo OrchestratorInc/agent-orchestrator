@@ -183,7 +183,7 @@ metadata and asset inventories without relaxing the legacy prohibition.
 
 The v2 MacUpdater subclass uses the dependency's declared protected extension
 and exclusively owned handles. Range failures, including 416, settle before
-MacUpdater starts one full fallback. Stock 6.8.9's unsafe differential worker
+MacUpdater starts one full fallback. The dependency's stock differential worker
 is never invoked. Current AO remains on the stock full-only path.
 
 See [the v2 protocol and acceptance contract](mac-differential-v2.md) for exact

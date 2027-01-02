@@ -1,13 +1,14 @@
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { claimArtifactFind, registerArtifactFindRoot } from "../../lib/artifact-find-focus";
 import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
+import * as sessionSwitch from "../../hooks/useSessionSwitchSnap";
 import * as dictationUpgrade from "./DictationUpgradeDialog";
 import { dictationClient } from "../../lib/dictation-client";
 import type { DictationEvent } from "../../../shared/dictation";
 import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler, createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import { useUiStore } from "../../stores/ui-store";
 import {
 	ChatComposer,
 	clearFailedInactiveDraftWritesForTest,
+	EarlyTypingSessionContext,
 	pendingDraftFlushCountForTest,
 	type ChatComposerHandle,
 } from "./ChatComposer";
@@ -544,6 +546,54 @@ describe("send keys", () => {
 			undefined,
 			excerpts.map(upgradeExcerpt),
 		));
+	});
+
+	it("adds what was typed while its session was opening to the saved draft", () => {
+		writeChatComposerText("session-1", "draft ");
+		vi.spyOn(sessionSwitch, "takeEarlyTyping").mockImplementationOnce((sessionId) => (sessionId === "session-1" ? "hel" : ""));
+		const { field } = renderComposer({ autoFocusKey: "session-1", draftSessionId: "session-1" });
+		expect(document.activeElement).toBe(field);
+		expect(composerWireText(field)).toBe("draft hel");
+	});
+
+	it("keeps what was typed while its session was opening when an approval stands in the editor's place", () => {
+		vi.spyOn(sessionSwitch, "takeEarlyTyping").mockImplementationOnce(() => "hel");
+		const composer = (approval?: ReactNode) => <ChatComposer onSend={vi.fn()} autoFocusKey="approval-session" draftSessionId="approval-session" approval={approval} />;
+		const { rerender, unmount } = render(composer(<button>Approve</button>));
+		rerender(composer());
+		expect(composerWireText(screen.getByLabelText("Message the agent"))).toBe("hel");
+		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+		unmount();
+		expect(readChatSessionDraft("approval-session").composer.text).toBe("hel");
+	});
+
+	it("gives early typing to the chat on top, and to one that stayed mounted when its switch ends", () => {
+		let end = () => {};
+		vi.spyOn(sessionSwitch, "onSessionSwitchDone").mockImplementation((listener) => { end = listener; return () => {}; });
+		const take = vi.spyOn(sessionSwitch, "takeEarlyTyping").mockReturnValue(undefined);
+		for (const id of ["early-parent", "early-child"]) writeChatComposerText(id, "draft ");
+		const composer = (id: string, session: string | null) => (
+			<EarlyTypingSessionContext.Provider value={session}><ChatComposer onSend={vi.fn()} autoFocusKey={id} draftSessionId={id} /></EarlyTypingSessionContext.Provider>
+		);
+		render(<>{composer("early-parent", null)}{composer("early-child", "early-parent")}</>);
+		const [parent, child] = screen.getAllByLabelText("Message the agent");
+		child.blur();
+		end();
+		expect(document.activeElement).not.toBe(child);
+
+		take.mockImplementation((id) => (id === "early-parent" ? "hel" : undefined));
+		act(() => end());
+		expect(document.activeElement).toBe(child);
+		expect([composerWireText(parent), composerWireText(child)]).toEqual(["draft ", "draft hel"]);
+
+		const other = document.body.appendChild(document.createElement("input"));
+		other.focus();
+		act(() => end());
+		expect(document.activeElement).toBe(other);
+		expect(child.contains(window.getSelection()!.anchorNode)).toBe(false);
+		expect(composerWireText(child)).toBe("draft helhel");
+		other.remove();
+		vi.restoreAllMocks();
 	});
 
 	it("focuses the message field when the chat composer opens", () => {

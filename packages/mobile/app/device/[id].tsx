@@ -31,7 +31,7 @@ import { useForeground } from "../../lib/useForeground";
 import { useReleaseGuard, type ReleaseGuard } from "../../lib/useReleaseGuard";
 import { useWakeOnShow } from "../../lib/useWakeOnShow";
 import { UpdateMascot } from "../../lib/UpdateMascot";
-import MASCOT from "../../assets/mascot.png";
+import MASCOT from "../../assets/mascot-tight-on-dark.png";
 
 // Screenshots stand in for the desktop's live stream: React Native's Image
 // cannot render MJPEG, and a still every few hundred milliseconds is enough to
@@ -584,7 +584,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 				{loading ? (
 					<View accessible={!streamTrouble} accessibilityLabel={lease.starting ? `Starting ${device.name}` : `Connecting to ${device.name}`} pointerEvents="box-none" style={styles.screenCover}>
 						<View pointerEvents="none">
-							<UpdateMascot finale={false} shadowColor="rgba(255,255,255,0.08)" size={SCREEN_MASCOT} />
+							<UpdateMascot finale={false} onDark shadowColor="rgba(255,255,255,0.08)" size={SCREEN_MASCOT} />
 						</View>
 						{streamTrouble ? (
 							// Only the info mark takes touches here: the stream keeps retrying.

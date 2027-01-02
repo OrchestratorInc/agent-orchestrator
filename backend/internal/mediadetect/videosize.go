@@ -3,6 +3,7 @@ package mediadetect
 import (
 	"encoding/binary"
 	"io"
+	"math"
 )
 
 // maxVideoSide bounds a believable frame side; anything larger is a corrupt header.
@@ -37,6 +38,30 @@ func VideoSize(r io.ReaderAt, size int64) (width, height int, ok bool) {
 		start = box.end
 	}
 	return 0, 0, false
+}
+
+// VideoSeconds reads an MP4 or QuickTime file's length from its movie header
+// (moov/mvhd); 0 when the file does not say.
+func VideoSeconds(r io.ReaderAt, size int64) float64 {
+	visits := 0
+	moov, moovEnd, _ := findBox(r, 0, size, "moov", &visits)
+	mvhd, mvhdEnd, ok := findBox(r, moov, moovEnd, "mvhd", &visits)
+	var body [32]byte
+	if !ok || mvhdEnd-mvhd < int64(len(body)) {
+		return 0
+	}
+	if _, err := r.ReadAt(body[:], mvhd); err != nil {
+		return 0
+	}
+	// Version/flags (4), then the created and modified times: 4 bytes each, or 8 in version 1.
+	timescale, duration, unset := binary.BigEndian.Uint32(body[12:]), uint64(binary.BigEndian.Uint32(body[16:])), uint64(math.MaxUint32)
+	if body[0] == 1 {
+		timescale, duration, unset = binary.BigEndian.Uint32(body[20:]), binary.BigEndian.Uint64(body[24:]), math.MaxUint64
+	}
+	if timescale == 0 || duration == unset {
+		return 0
+	}
+	return float64(duration) / float64(timescale)
 }
 
 type boxHeader struct {

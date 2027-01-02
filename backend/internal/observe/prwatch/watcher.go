@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -19,10 +20,14 @@ import (
 )
 
 const (
-	// Interval is how often one watched PR is looked at.
+	// Interval is how often one watched PR is looked at while few are watched; lookEvery spaces more of them out.
 	Interval = 5 * time.Minute
+	// intervalPerPR keeps any number of watched PRs within budgetShare.
+	intervalPerPR = 3 * time.Second
 	// threadRecheck is how often review threads are read when the PR itself did not change: resolving one does not change it.
 	threadRecheck = time.Hour
+	// threadRecheckLooks spaces those reads out with the looks.
+	threadRecheckLooks = 4
 	// Backoff is how long watching stops after GitHub refused, or when little of the hourly allowance is left.
 	Backoff = 15 * time.Minute
 	// retryAfterError is how long watching stops after any other failed request.
@@ -141,7 +146,13 @@ func (w *Watcher) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-// Baseline snapshots change-sensitive fields before a watch is accepted. For an addressed watch it also reads the first
+// lookEvery is how often each of n watched PRs is looked at: less often the more there are, so there is no limit on them.
+func lookEvery(n int) time.Duration {
+	return max(Interval, time.Duration(n)*intervalPerPR)
+}
+
+// Baseline snapshots change-sensitive fields before a watch is accepted, also past watching's own share of the allowance:
+// without it a change before the first look would be missed. For an addressed watch it also reads the first
 // page of review threads, so comments the user just left count even if the author answers them before the first look.
 func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event domain.FollowUpEvent) (string, error) {
 	now := w.d.Now().UTC()
@@ -155,7 +166,7 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event dom
 			return string(data), err
 		}
 	}
-	if !w.allowed(ctx, now, 1) {
+	if !w.open(ctx, now) {
 		return "", errors.New("PR watching is temporarily paused")
 	}
 	ctx, cancel := context.WithTimeout(ctx, passTimeout)
@@ -173,27 +184,39 @@ func (w *Watcher) Baseline(ctx context.Context, ref domain.PRWatchRef, event dom
 		return "", errors.New("GitHub did not return the PR head")
 	}
 	base := seen{Looked: true, Head: pr.HeadSHA, ReviewRequest: pr.ReviewRequestID}
-	if event == domain.PRWatchAddressed && w.allowed(ctx, now, 1) {
-		// Without this read the watch still works: it waits until a poll sees an unanswered thread.
-		if threads, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, ""); err != nil {
-			w.pause(err, now)
-		} else {
-			w.count(cost, now)
-			base.SawOpen = threads[ref.Key()].Open() > 0
+	if event == domain.PRWatchAddressed {
+		if !w.open(ctx, now) {
+			return "", errors.New("PR watching is temporarily paused")
 		}
+		threads, cost, err := w.d.Provider.FetchWatchedThreads(ctx, []domain.PRWatchRef{ref}, "")
+		if err != nil {
+			w.pause(err, now)
+			return "", err
+		}
+		w.count(cost, now)
+		base.SawOpen = threads[ref.Key()].Open() > 0
 	}
 	data, err := json.Marshal(base)
 	return string(data), err
 }
 
+// open reports whether watching may ask GitHub at all now.
+func (w *Watcher) open(ctx context.Context, now time.Time) bool {
+	w.budgetMu.Lock()
+	paused := now.Before(w.pausedUntil)
+	w.budgetMu.Unlock()
+	return ctx.Err() == nil && !paused && (w.d.Enabled == nil || w.d.Enabled(ctx)) && (w.d.WorkersLimited == nil || !w.d.WorkersLimited())
+}
+
+// allowed reports whether cost more requests stay within watching's share of the allowance.
 func (w *Watcher) allowed(ctx context.Context, now time.Time, cost int) bool {
 	w.budgetMu.Lock()
 	if now.Sub(w.spentSince) >= time.Hour {
 		w.spent, w.spentSince = 0, now
 	}
-	inBudget := !now.Before(w.pausedUntil) && (w.limit == 0 || w.spent+cost <= w.limit/budgetShare)
+	inBudget := w.limit == 0 || w.spent+cost <= w.limit/budgetShare
 	w.budgetMu.Unlock()
-	return ctx.Err() == nil && inBudget && (w.d.Enabled == nil || w.d.Enabled(ctx)) && (w.d.WorkersLimited == nil || !w.d.WorkersLimited())
+	return inBudget && w.open(ctx, now)
 }
 
 // Pass judges every watch on a PR a worker tracks, then asks GitHub about the other PRs whose turn it is, at most one
@@ -264,7 +287,7 @@ func (w *Watcher) passPolled(ctx context.Context, open []domain.OrchestratorFoll
 	if !w.allowed(ctx, now, 1) {
 		return nil
 	}
-	batch := w.nextBatch(open, now)
+	batch, every := w.nextBatch(open, now)
 	if len(batch) == 0 {
 		return nil
 	}
@@ -287,7 +310,7 @@ func (w *Watcher) passPolled(ctx context.Context, open []domain.OrchestratorFoll
 		w.lookedAt[ref.Key()] = now
 	}
 
-	threads, err := w.threads(ctx, batch, prs, now)
+	threads, err := w.threads(ctx, batch, prs, max(threadRecheck, threadRecheckLooks*every), now)
 	errs := []error{readErr, err}
 	matched := false
 	for _, t := range batch {
@@ -312,10 +335,11 @@ func (w *Watcher) passPolled(ctx context.Context, open []domain.OrchestratorFoll
 	return errors.Join(errs...)
 }
 
-// nextBatch is the PRs not looked at for Interval, longest ago first. A PR several orchestrators watch is read once.
-func (w *Watcher) nextBatch(open []domain.OrchestratorFollowUp, now time.Time) []*target {
+// nextBatch is the PRs whose turn it is, longest ago first, and how often each gets one. A PR several orchestrators watch
+// is read once.
+func (w *Watcher) nextBatch(open []domain.OrchestratorFollowUp, now time.Time) ([]*target, time.Duration) {
 	byKey := map[string]*target{}
-	var due []*target
+	var all []*target
 	for _, f := range open {
 		ref, ok := domain.ParsePRWatchRef(f.RelatedRef)
 		if !ok {
@@ -325,28 +349,31 @@ func (w *Watcher) nextBatch(open []domain.OrchestratorFollowUp, now time.Time) [
 		if t == nil {
 			t = &target{ref: ref}
 			byKey[ref.Key()] = t
-			if at, looked := w.lookedAt[ref.Key()]; !looked || now.Sub(at) >= Interval {
-				due = append(due, t)
-			}
+			all = append(all, t)
 		}
 		t.watches = append(t.watches, newWatch(f))
 	}
+	every := lookEvery(len(all))
+	due := slices.DeleteFunc(all, func(t *target) bool {
+		at, looked := w.lookedAt[t.ref.Key()]
+		return looked && now.Sub(at) < every
+	})
 	for key := range w.lookedAt {
 		if byKey[key] == nil {
 			delete(w.lookedAt, key)
 		}
 	}
 	sort.SliceStable(due, func(i, j int) bool { return w.lookedAt[due[i].ref.Key()].Before(w.lookedAt[due[j].ref.Key()]) })
-	return due[:min(len(due), ports.MaxWatchedPRBatch)]
+	return due[:min(len(due), ports.MaxWatchedPRBatch)], every
 }
 
 // needsThreads reports whether a watch needs the PR's review threads now: when they may have changed since they were
 // read, and for a needs_user watch also while only open comments could keep it from firing or a problem runs its time.
-func needsThreads(f watch, pr ports.WatchedPR, now time.Time) bool {
+func needsThreads(f watch, pr ports.WatchedPR, recheck time.Duration, now time.Time) bool {
 	if f.MatchEvent != domain.PRWatchAddressed && f.MatchEvent != domain.PRWatchNeedsUser {
 		return false
 	}
-	if f.seen.ThreadsFor != pr.UpdatedAt || now.Sub(f.seen.ThreadsAt) >= threadRecheck {
+	if f.seen.ThreadsFor != pr.UpdatedAt || now.Sub(f.seen.ThreadsAt) >= recheck {
 		return true
 	}
 	if f.MatchEvent == domain.PRWatchAddressed {
@@ -361,7 +388,7 @@ func needsThreads(f watch, pr ports.WatchedPR, now time.Time) bool {
 
 // threads reads the review threads the watches of batch need now, or none when the allowance is better kept for
 // workers; a PR left out is tried again on its next look.
-func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.WatchedPRs, now time.Time) (ports.WatchedPRThreads, error) {
+func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.WatchedPRs, recheck time.Duration, now time.Time) (ports.WatchedPRThreads, error) {
 	var refs []domain.PRWatchRef
 	for _, t := range batch {
 		pr := prs[t.ref.Key()]
@@ -369,7 +396,7 @@ func (w *Watcher) threads(ctx context.Context, batch []*target, prs ports.Watche
 			continue
 		}
 		for _, f := range t.watches {
-			if needsThreads(f, pr, now) {
+			if needsThreads(f, pr, recheck, now) {
 				refs = append(refs, t.ref)
 				break
 			}

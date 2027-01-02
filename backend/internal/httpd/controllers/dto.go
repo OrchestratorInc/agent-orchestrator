@@ -128,6 +128,17 @@ type CreateFollowUpRequest struct {
 	RequestedBy    string `json:"requestedBy,omitempty" enum:"user,orchestrator" description:"Whose idea it is: user when the user asked for this reminder or watch, orchestrator for the orchestrator's own check, which the user is not shown. Shown when omitted."`
 }
 
+// SendSlackMessageRequest is a message the user asked their orchestrator to send in Slack.
+type SendSlackMessageRequest struct {
+	To   string `json:"to" minLength:"1" description:"A channel the orchestrator's Slack bot is in, by name or ID, or me for the user's own direct messages."`
+	Text string `json:"text" minLength:"1" description:"The message."`
+}
+
+// SendSlackMessageResponse says where the message went.
+type SendSlackMessageResponse struct {
+	To string `json:"to" description:"The channel as #name, or me for the user's own direct messages."`
+}
+
 // FollowUpResponse is one orchestrator follow-up.
 type FollowUpResponse struct {
 	ID              string     `json:"id"`
@@ -179,6 +190,11 @@ type ListNeedsYouResponse struct {
 // ListFollowUpsQuery chooses whether closed follow-ups are listed.
 type ListFollowUpsQuery struct {
 	All bool `query:"all,omitempty" description:"Include fired and canceled follow-ups."`
+}
+
+// ListReviewsQuery is the query of GET /api/v1/sessions/{sessionId}/reviews.
+type ListReviewsQuery struct {
+	UnsubmittedMessages bool `query:"unsubmittedMessages,omitempty" description:"Include what reviewers last wrote in Chat passes that ended without a submit."`
 }
 
 // FollowUpIDParam is the {followUpId} path parameter.
@@ -1606,10 +1622,25 @@ type SetSessionAutoInjectReviewResponse struct {
 	Session          SessionView      `json:"session"`
 }
 
-// SetSessionAutoInjectCIRequest updates automatic CI delivery for a session
+// SetSessionAutoInjectCIRequest updates automatic CI and merge-conflict delivery for a session
 // and every PR currently owned by it.
 type SetSessionAutoInjectCIRequest struct {
 	AutoInjectCI bool `json:"autoInjectCI"`
+}
+
+// SetSessionAutoFixRequest is the body of PATCH /api/v1/sessions/{sessionId}/auto-fix.
+// Only the switches it names change, and they are saved together.
+type SetSessionAutoFixRequest struct {
+	AutoInjectCI        *bool `json:"autoInjectCI,omitempty" nullable:"false"`
+	AutoInjectReview    *bool `json:"autoInjectReview,omitempty" nullable:"false"`
+	AutoInjectConflicts *bool `json:"autoInjectConflicts,omitempty" nullable:"false"`
+}
+
+// SetSessionAutoFixResponse is the session with its saved automatic fixing switches.
+type SetSessionAutoFixResponse struct {
+	OK        bool             `json:"ok"`
+	SessionID domain.SessionID `json:"sessionId"`
+	Session   SessionView      `json:"session"`
 }
 
 // SetSessionAutoInjectCIResponse confirms the persisted session policy.
@@ -4417,7 +4448,36 @@ type ConversationBotMentionRequest struct {
 	Name string `json:"name,omitempty"`
 	// Host is the name of the user's other machine the orchestrator runs on.
 	// The desktop delivers to it; the daemon only tells this chat's orchestrator.
-	Host string `json:"host,omitempty" maxLength:"200"`
+	Host           string           `json:"host,omitempty" maxLength:"200"`
+	CloudOrgID     string           `json:"cloudOrgId,omitempty"`
+	CloudSessionID domain.SessionID `json:"cloudSessionId,omitempty"`
+}
+
+// ListCloudBotMentionsResponse lists the mentions of orchestrators in Cloud that still wait for an answer.
+type ListCloudBotMentionsResponse struct {
+	Mentions []CloudBotMentionView `json:"mentions"`
+}
+
+// CloudBotMentionView is one of them.
+type CloudBotMentionView struct {
+	SessionID       domain.SessionID `json:"sessionId"`
+	ClientMessageID string           `json:"clientMessageId"`
+	ProjectID       domain.ProjectID `json:"projectId"`
+	CloudOrgID      string           `json:"cloudOrgId"`
+	CloudSessionID  domain.SessionID `json:"cloudSessionId"`
+	Sequence        int64            `json:"sequence"`
+	CreatedAt       time.Time        `json:"createdAt"`
+}
+
+// RecordCloudBotMentionRequest is what became of a message sent to an orchestrator in Cloud.
+type RecordCloudBotMentionRequest struct {
+	SessionID       domain.SessionID      `json:"sessionId"`
+	ClientMessageID string                `json:"clientMessageId"`
+	ProjectID       domain.ProjectID      `json:"projectId"`
+	Status          domain.BotReplyStatus `json:"status" enum:"working,needs_input,answered,failed"`
+	Reason          domain.BotReplyReason `json:"reason,omitempty" enum:"not_delivered,unconfirmed"`
+	Text            string                `json:"text,omitempty"`
+	Sequence        int64                 `json:"sequence,omitempty"`
 }
 
 // ResolveFileReferenceResponse describes the current availability of captured source.
@@ -4861,6 +4921,12 @@ type AskConversationQuestionsResponse struct {
 	Answers   []AskConversationQuestionAnswer `json:"answers,omitempty"`
 }
 
+// SuggestConversationRepliesRequest is an orchestrator's suggest_replies call: 2
+// to 4 one-click replies to show under the message of the turn it is running.
+type SuggestConversationRepliesRequest struct {
+	Replies []ConversationQuickReply `json:"replies"`
+}
+
 // SuggestObjectiveRequest is an objective an orchestrator suggests for itself. The user's answer in the chat decides
 // whether it is saved.
 type SuggestObjectiveRequest struct {
@@ -4949,6 +5015,24 @@ type ConversationTurnResponse struct {
 	// rather than a history of one: the earlier versions are the same plan with fewer
 	// steps ticked off.
 	Plan *ConversationPlanResponse `json:"plan,omitempty"`
+	// QuickReplies are the one-click replies an orchestrator offered with this
+	// turn's message. Absent when it offered none.
+	QuickReplies *ConversationQuickRepliesResponse `json:"quickReplies,omitempty"`
+}
+
+// ConversationQuickRepliesResponse are the one-click replies offered with a turn's message.
+type ConversationQuickRepliesResponse struct {
+	Replies []ConversationQuickReply `json:"replies"`
+	// Sequence is where the conversation was when they were offered. A message of
+	// the user's after it makes them stale.
+	Sequence int64 `json:"sequence"`
+}
+
+// ConversationQuickReply is one suggested reply: the button's words and the message it sends.
+type ConversationQuickReply struct {
+	Label       string `json:"label"`
+	Text        string `json:"text"`
+	Recommended bool   `json:"recommended,omitempty"`
 }
 
 // ConversationUsageLimitResponse separates a quota pause from other failures.
@@ -5132,9 +5216,13 @@ type ConversationSnapshotResponse struct {
 	// SupportsExcerpts advertises daemon-owned source verification separately from
 	// provider capabilities. Older daemons silently ignore the excerpts input,
 	// so SupportsSteerExcerpts says a steer may carry them too.
-	SupportsExcerpts           bool   `json:"supportsExcerpts,omitempty"`
-	SupportsFileReferences     bool   `json:"supportsFileReferences,omitempty"`
-	SupportsSteerExcerpts      bool   `json:"supportsSteerExcerpts,omitempty"`
+	SupportsExcerpts       bool `json:"supportsExcerpts,omitempty"`
+	SupportsFileReferences bool `json:"supportsFileReferences,omitempty"`
+	SupportsSteerExcerpts  bool `json:"supportsSteerExcerpts,omitempty"`
+	// KeepsSlackChannelsApart says a message from a Slack channel is given nothing
+	// from elsewhere, and that the history tells what joined its turn. AO Cloud
+	// passes channel messages on to, and answers them from, such a daemon only.
+	KeepsSlackChannelsApart    bool   `json:"keepsSlackChannelsApart,omitempty"`
 	ConversationID             string `json:"conversationId"`
 	ActiveBranchID             string `json:"activeBranchId,omitempty"`
 	BranchedFromEarlierMessage bool   `json:"branchedFromEarlierMessage"`
@@ -5577,6 +5665,8 @@ type SettingsResponse struct {
 	ClaudeInChrome string `json:"claudeInChrome" enum:"follow,on,off" description:"Claude in Chrome for every Claude Code launch (Settings, Agents, Claude Code): follow uses Claude's own setting; on and off override it. Open Claude chats restart in the background to apply a change."`
 	// CommitAttribution is the Orchestrator attribution beta.
 	CommitAttribution bool `json:"commitAttribution" description:"Beta: new sessions add a Co-authored-by: orchestrator-inc[bot] trailer to commits and an Generated by Orchestrator line to PR bodies, unless the project turns them off."`
+	// MoreArtifacts is the More Artifacts preview.
+	MoreArtifacts bool `json:"moreArtifacts" description:"Preview: slides are edited in the artifact viewer, and new sessions are told how to write them (Settings, General, in Developer mode)."`
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool `json:"skillSharing" description:"Sessions get the user's skills from ~/.agents, ~/.claude and ~/.codex that their agent does not load itself, inside Orchestrator only. A running session follows at its next resume."`
 	// BrowserScripts lets agents run scripts in the Browser panel.
@@ -5602,6 +5692,8 @@ type SettingsResponse struct {
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate, so a client can
 	// avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool `json:"trackerIntakeEnabled"`
+	LocalOnly            bool `json:"localOnly" description:"This daemon runs with Local only on: no analytics, error reports, Cloud, tunnel, phone push, price downloads or update checks of its own, and other devices reach it only over Tailscale."`
+	LocalOnlyForced      bool `json:"localOnlyForced" description:"AO_LOCAL_ONLY turned Local only on, so the saved choice cannot turn it off."`
 }
 
 // AgentInstallerCatalogResponse is the body of GET /api/v1/agents/installers.
@@ -5654,6 +5746,11 @@ type UpdateComputerUseRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
+// UpdateLocalOnlyRequest saves the Local only choice for the next start.
+type UpdateLocalOnlyRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
 // UpdateArchiveOnMergeRequest turns archive on merge on or off.
 type UpdateArchiveOnMergeRequest struct {
 	Enabled *bool `json:"enabled"`
@@ -5666,6 +5763,11 @@ type UpdateAccountHandoffRequest struct {
 
 // UpdateCommitAttributionRequest switches the Orchestrator attribution beta.
 type UpdateCommitAttributionRequest struct {
+	Enabled *bool `json:"enabled"`
+}
+
+// UpdateMoreArtifactsRequest switches the More Artifacts preview.
+type UpdateMoreArtifactsRequest struct {
 	Enabled *bool `json:"enabled"`
 }
 
@@ -5949,6 +6051,8 @@ type SideDraftRequest struct {
 // feedback waits to go with the user's message. Repeat it while the text stays.
 type ComposerDraftRequest struct {
 	HasDraft *bool `json:"hasDraft" nullable:"false"`
+	// ComposerID names the reporting composer, so its clear leaves other composers' holds.
+	ComposerID string `json:"composerId,omitempty" description:"Names the reporting composer. Reports without it share one hold."`
 }
 
 // SideDraftResponse returns a launch-scoped side draft.
@@ -6183,6 +6287,14 @@ type SwitchSessionAgentAccountRequest struct {
 	// once the move completes: queued messages wait for it on the new account. With
 	// no such request the move is refused.
 	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
+}
+
+// SetNextAgentAccountRequest picks the account the session uses once it switches
+// to another agent.
+type SetNextAgentAccountRequest struct {
+	// Harness is the agent the session will switch to, not the one it runs now.
+	Harness   string `json:"harness" minLength:"1"`
+	AccountID string `json:"accountId" minLength:"1"`
 }
 
 // SessionImportRequest carries opaque handles returned by the local preview.

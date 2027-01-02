@@ -307,6 +307,9 @@ func (m *Manager) StartReviewDoneSweepStaggered(ctx context.Context, interval, s
 func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
 	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt))
 	if err == nil && !found {
+		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt)+".watch")
+	}
+	if err == nil && !found {
 		// An attempt an older daemon made was recorded under the legacy id.
 		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, legacyReviewFeedbackClientID(key, sig, attempt))
 	}
@@ -347,6 +350,9 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		return sendOnceAccounted, nil
 	}
 	clientID := reviewFeedbackClientID(key, sig, attempts)
+	if strings.HasSuffix(ports.ClientMessageIDFromContext(ctx), ".watch") {
+		clientID += ".watch"
+	}
 	handedOff := m.handOffFeedback(rec, clientID, fb)
 	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, clientID), id, msg)
 	if outcome != sessionguard.Sent {

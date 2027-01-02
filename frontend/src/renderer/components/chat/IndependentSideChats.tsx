@@ -76,8 +76,8 @@ export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptR
 	return { draft: { ...draft, references: [...draft.references, { ...excerpt, order }] } };
 }
 
-/** What a surface adds to its side composer: `@` file completion, pasting files and the main composer's model picker. */
-export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps; configOptions?: ChatConfigOption[] };
+/** What a surface adds to its side composer: `@` file completion, pasting files, the main composer's model picker, and why sending waits. */
+export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps; configOptions?: ChatConfigOption[]; sendHeldReason?: string };
 const NO_COMPOSER_OPTIONS: SideComposerOptions = {};
 
 export function SideComposer({
@@ -111,6 +111,7 @@ export function SideComposer({
 	harness,
 	agentSwitch,
 	configOptions,
+	sendHeldReason,
 }: {
 	attachmentSource?: { sessionId: string; apiBaseUrl: string | null };
 	draft: SideChatDraft;
@@ -145,6 +146,8 @@ export function SideComposer({
 	agentSwitch?: AgentSwitchProps;
 	/** The main composer's provider options, which hold Claude's models. */
 	configOptions?: ChatConfigOption[];
+	/** Why sending waits, such as a machine that is not connected; the draft stays. */
+	sendHeldReason?: string;
 }) {
 	const { t } = useTranslation();
 	const unified = Boolean(agentSwitch && models.length > 0);
@@ -227,6 +230,7 @@ export function SideComposer({
 	}, [focusKey, ready]);
 	const canSend =
 		ready &&
+		!sendHeldReason &&
 		!sending &&
 		!deliveryPending &&
 		!dictating &&
@@ -327,7 +331,7 @@ export function SideComposer({
 						dictationStage={dictation.stage}
 						label="Side chat question"
 						placeholder={
-							ready
+							sendHeldReason ? sendHeldReason : ready
 								? sending || running || willQueue
 									? t("sideChat.nextMessageQueued")
 									: DEFAULT_CHAT_PLACEHOLDER
@@ -384,6 +388,7 @@ export function SideComposer({
 							}
 							if (
 								ready &&
+								!sendHeldReason &&
 								!sending &&
 								!deliveryPending &&
 								(next.text.trim() || files.length || draft.attachments.length || draft.references.length)
@@ -549,11 +554,12 @@ async function sideFilePayload(file: File): Promise<OutgoingAttachment> {
 	return { mimeType, data: await readBlobAsBase64(file) };
 }
 
-async function sideImagePayloads(sessionId: string, staged: ChatDraftAttachment[], files: { path: string; file: File }[]) {
+async function sideImagePayloads(baseUrl: string | undefined, sessionId: string, staged: ChatDraftAttachment[], files: { path: string; file: File }[]) {
 	const images = await Promise.all(staged.filter(file => /^image\/(png|jpeg|gif|webp)$/i.test(file.mimeType) && file.bytes <= INLINE_ATTACHMENT_BYTES).map(async saved => {
 		const live = files.find(file => file.path === saved.path)?.file;
 		if (live) return live.size <= INLINE_ATTACHMENT_BYTES ? sideFilePayload(live) : undefined;
-		const response = await fetch(attachmentURL(getApiBaseUrl(), sessionId, saved.path));
+		if (baseUrl === undefined) throw new AoError("SIDE_CHAT_IMAGE_UNAVAILABLE", `Could not load attached image: ${saved.name}`);
+		const response = await fetch(attachmentURL(baseUrl, sessionId, saved.path));
 		if (!response.ok) throw new Error(`Could not load attached image: ${saved.name}`);
 		const blob = await response.blob();
 		return blob.size <= INLINE_ATTACHMENT_BYTES ? sideFilePayload(new File([blob], saved.name, { type: saved.mimeType })) : undefined;
@@ -793,8 +799,9 @@ export function useIndependentSideChats(
 	useEffect(() => {
 		setLoadingOlder(false);
 	}, [sessionId, activeId, enabled]);
-	const baseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
-	const attachmentSource = backend === daemonSideChatBackend ? { sessionId, apiBaseUrl: baseUrl } : undefined;
+	const readBaseUrl = backend.files?.baseUrl ?? getApiBaseUrl;
+	const baseUrl = useSyncExternalStore(backend.files?.subscribe ?? subscribeApiBaseUrl, readBaseUrl, readBaseUrl);
+	const attachmentSource = backend.files ? { sessionId, apiBaseUrl: baseUrl ?? null } : undefined;
 	const [attachmentRevision, setAttachmentRevision] = useState(0);
 	const sessionRef = useRef(sessionId);
 	sessionRef.current = enabled ? sessionId : "";
@@ -1009,10 +1016,11 @@ export function useIndependentSideChats(
 		// A rename confirmed while this read is out shows over what it returns.
 		const readStartedAt = renameReadStarted();
 		try {
-			const { data, error: requestError } = await backend.list(sessionId);
+			const { data, error: requestError, unreachable } = await backend.list(sessionId);
 			if (!current()) return;
 			appliedListRequest.current = request;
 			listLoadedAt.current = 0;
+			if (unreachable) return;
 			if (requestError) { if (reportErrors) setListError(apiErrorMessage(requestError)); return; }
 			if (!Array.isArray(data?.sides)) { if (reportErrors) setListError("Could not load side chats."); return; }
 			inventoryKnown.current = true;
@@ -1110,7 +1118,8 @@ export function useIndependentSideChats(
 		const refresh = async () => {
 			if (!alive || !available()) return;
 			const requestNumber = ++issued;
-			const { data, error: requestError } = await backend.snapshot(sessionId, activeId);
+			const { data, error: requestError, unreachable } = await backend.snapshot(sessionId, activeId);
+			if (unreachable) return;
 			if (!alive || !available() || requestNumber < lastApplied) return;
 			lastApplied = requestNumber;
 			if (requestError) {
@@ -1595,7 +1604,7 @@ export function useIndependentSideChats(
 						const parentId = sides.find((side) => side.id === sideId)?.mainConversationId;
 						if (submitted.references.some((ref) => ref.conversationId !== parentId))
 							throw new Error("References from another side cannot be transferred. Remove them before creating a new side.");
-						const images = nativeImages ? [...extraAttachments, ...await sideImagePayloads(sessionId, draft.attachments, attachments[sideId] ?? [])] : [];
+						const images = nativeImages ? [...extraAttachments, ...await sideImagePayloads(readBaseUrl(), sessionId, draft.attachments, attachments[sideId] ?? [])] : [];
 						if (!available()) return;
 						const staged = extraAttachments.length ? await stageAttachments(extraAttachments) : [];
 						if (staged.length !== extraAttachments.length) throw new Error("Could not stage every attached file.");
@@ -1736,7 +1745,7 @@ export function useIndependentSideChats(
 					if (backend.maxAttachments !== undefined && draft.attachments.length + extraAttachments.length > backend.maxAttachments) throw tooManyAttachments(backend.maxAttachments);
 					const imagePayloads = [
 						...extraAttachments,
-						...nativeImages ? await sideImagePayloads(sessionId, draft.attachments, files) : [],
+						...nativeImages ? await sideImagePayloads(readBaseUrl(), sessionId, draft.attachments, files) : [],
 					];
 					if (!dispatchAvailable()) return;
 					const paths = extraAttachments.length ? await stageAttachments(extraAttachments) : [];
@@ -2203,7 +2212,7 @@ export function useIndependentSideChats(
 			setFocusKey(0);
 		};
 		const render: SideChatTabs["items"][number]["render"] = (active, onSelect, navigate) => {
-			const tabClass = inlineTabs ? "browser-panel__tab" : "flex h-full w-shell-tab-min";
+			const tabClass = inlineTabs ? "browser-panel__tab" : "flex h-full [&>[data-terminal-tab-frame]]:max-w-shell-tab-min";
 			const frame = (
 				<TerminalTabFrame
 					action={
@@ -2692,7 +2701,7 @@ export function useIndependentSideChats(
 				{closeDialog}
 				{pending ? transcriptSkeleton : <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-xs text-muted-foreground">
 					<p>
-						{!enabled ? t("sideChat.sideChatsAreAvailableOnlyForLocalDesktopChatSessions") : inventoryKnown.current && closeProjection.current.hydrated && closeProjection.current.recovery === "ready" ? t("sideChat.noneOpen") : t("sideChat.sideChatIsUnavailable")}
+						{enabled && inventoryKnown.current && closeProjection.current.hydrated && closeProjection.current.recovery === "ready" ? t("sideChat.noneOpen") : t("sideChat.sideChatIsUnavailable")}
 					</p>
 					{activeError ? <p role="alert">{translateDraft(activeError)}</p> : null}
 				</div>}

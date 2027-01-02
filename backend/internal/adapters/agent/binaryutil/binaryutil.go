@@ -523,7 +523,8 @@ func preferVersion(paths []string, version string) []string {
 		return paths
 	}
 	for i, path := range paths {
-		if normalizeNodeVersion(versionDirName(path)) != version {
+		installed := normalizeNodeVersion(versionDirName(path))
+		if installed != version && !strings.HasPrefix(installed, version+".") {
 			continue
 		}
 		out := make([]string, 0, len(paths))

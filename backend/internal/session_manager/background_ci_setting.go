@@ -9,6 +9,8 @@ import (
 // envBackgroundCI on a chat session's `ao mcp` server makes it offer pr_watch.
 const envBackgroundCI = config.EnvBackgroundCI
 
+const envQuickReplies = config.EnvQuickReplies
+
 // SetBackgroundCIEnabled supplies the Background CI setting. While it reports
 // true, new sessions are told about PR event watches and chat tool servers
 // offer pr_watch; sessions already running keep what they started with.

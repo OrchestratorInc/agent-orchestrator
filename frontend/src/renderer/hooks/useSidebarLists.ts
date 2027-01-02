@@ -188,3 +188,11 @@ export const ShownWorkspacesProvider = ShownWorkspacesContext.Provider;
 export function useShownWorkspaces(): WorkspaceSummary[] | undefined {
 	return useContext(ShownWorkspacesContext);
 }
+
+const ShownRemoteWorkspacesContext = createContext<WorkspaceSummary[]>(NO_WORKSPACES);
+export const ShownRemoteWorkspacesProvider = ShownRemoteWorkspacesContext.Provider;
+
+/** The other machines' projects as the sidebar shows them, offline machines' included. */
+export function useShownRemoteWorkspaces(): WorkspaceSummary[] {
+	return useContext(ShownRemoteWorkspacesContext);
+}

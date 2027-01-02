@@ -61,15 +61,14 @@ export function sessionCandidates(
 				.map((session) => {
 					const leads = session === orchestrator;
 					const title = !leads ? session.title.trim() || session.id
-						: ownProject ? t("mention.orchestrator")
-						: bot?.name ?? `${t("mention.orchestrator")} · ${workspace.name}`;
+						: bot?.name ?? (ownProject ? t("mention.orchestrator") : `${t("mention.orchestrator")} · ${workspace.name}`);
 					const detail = !ownProject ? [workspace.name, machine].filter(Boolean).join(" · ")
 						: leads ? t("mention.thisProject")
 						: session.displayStatus || getSessionStatusView(session.status, t).label;
 					return {
 						order: ownProject ? (leads ? 0 : 1) : 2,
 						createdAt: createdAt(session),
-						candidate: { href: sessionLink(workspace.id, session.id, linkHost), title, provider: session.provider, detail, bot: leads ? botKey(workspace.id, workspace.hostId) : undefined },
+						candidate: { href: sessionLink(workspace.id, session.id, linkHost), title, provider: session.provider, detail, bot: leads ? botKey(workspace.id, workspace.hostId) : undefined, look: leads ? bot?.color : undefined },
 					};
 				});
 		})

@@ -98,12 +98,20 @@ func findPaneSession(env map[string]string, match func(paneRecord) bool) (string
 	return found, found != "", nil
 }
 
-func runtimeFiles(env map[string]string, pattern ...string) ([]string, error) {
+func perplexityRuntimeDir(env map[string]string) (string, error) {
 	home, err := perplexityHome(env)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".perplexity", "computer", "runtime"), nil
+}
+
+func runtimeFiles(env map[string]string, pattern ...string) ([]string, error) {
+	dir, err := perplexityRuntimeDir(env)
 	if err != nil {
 		return nil, err
 	}
-	return filepath.Glob(filepath.Join(append([]string{home, ".perplexity", "computer", "runtime", "*"}, pattern...)...))
+	return filepath.Glob(filepath.Join(append([]string{dir, "*"}, pattern...)...))
 }
 
 func perplexityHome(env map[string]string) (string, error) {

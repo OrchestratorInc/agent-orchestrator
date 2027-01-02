@@ -219,6 +219,18 @@ export function senderHostOf(item: ConversationItem): SenderHost | undefined {
 	return host?.hostId && host.sessionId ? host : undefined;
 }
 
+/** The session and machine a relayed message's label names; null for an agent the user ran outside AO (`codex on <machine>`). */
+function remoteSenderIn(name: string): RegExpExecArray | null {
+	return Object.hasOwn(AGENT_LABELS, name.split(" ")[0]!) ? null : REMOTE_SENDER.exec(name);
+}
+
+/** Whether a session on another machine sent this. One from before senders carried their machine shows only in its label, by a session's numbered id. */
+export function sentFromAnotherMachine(item: ConversationItem): boolean {
+	if (senderHostOf(item)) return true;
+	const via = relayedVia(item);
+	return Boolean(via && !via.automation && /-\d+$/.test(remoteSenderIn(via.name)?.[1] ?? ""));
+}
+
 /** Reads the lists of every connected machine a chat's relayed senders ran on, so their cards draw resolved. */
 export function usePreloadSenderHosts(items: readonly ConversationItem[] | undefined): void {
 	const queryClient = useContext(QueryClientContext);
@@ -902,7 +914,7 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 			</SenderBubble>
 		);
 		const senderHost = senderHostOf(item);
-		const remote = senderHost || terminal || grokBot || harness ? null : REMOTE_SENDER.exec(via.name);
+		const remote = senderHost ? null : remoteSenderIn(via.name);
 		return (
 			<>
 				{senderHost ? (
@@ -952,6 +964,8 @@ export function FromAgent({ item, queued, status, children }: { item: Conversati
 
 /** The project this chat's session belongs to, so a sender from another one says so. */
 export const ChatProject = createContext<string | undefined>(undefined);
+/** Drawn at the end of a chat until the user first writes in it. */
+export const NewChatOffer = createContext<ReactNode>(null);
 
 /** This chat's own title, the headline of its opening brief ({@link OpeningBrief}). */
 export const OpeningBriefTitle = createContext<string | undefined>(undefined);
@@ -1271,15 +1285,33 @@ export function TaskNamedLine({ title }: { title: string }) {
 // ponytail: reads command output; #6507's session.spawned rows replace this once merged.
 const SPAWNED = /\bspawned\s+(?:session\s+([\w.-]+)|([\w.-]+)\s+\()/i;
 
+const SPAWN_COMMAND = /\bao'?\s+spawn\b/;
+
 export function spawnedSessionIds(items: readonly ConversationItem[]): string[] {
 	const ids: string[] = [];
 	for (const item of items) {
 		if (item.kind !== "activity" || item.activityKind !== "command" || item.status !== "completed") continue;
-		if (!/\bao'?\s+spawn\b/.test(item.detail?.command ?? item.summary)) continue;
+		if (!SPAWN_COMMAND.test(item.detail?.command ?? item.summary)) continue;
 		const match = SPAWNED.exec(item.detail?.output ?? "");
 		if (match) ids.push((match[1] ?? match[2])!);
 	}
 	return ids;
+}
+
+/** The nearest `ao spawn` in `before`, a turn's items up to a spawn's record, that can have started that worker. */
+export function spawnCommandOf(sessionId: string, before: readonly ConversationItem[]): ConversationItem | undefined {
+	let stepped = false;
+	return before.findLast((item) => {
+		if (item.kind === "activity" && item.activityKind === "command" && SPAWN_COMMAND.test(item.detail?.command ?? item.summary)) {
+			if (item.status === "running" || item.status === "pending") return true;
+			const output = item.detail?.output ?? "";
+			if (output.split(/[^\w.-]+/).includes(sessionId)) return true;
+			// Its output can be cut or redirected; it still made the worker if the agent did nothing else in between.
+			if (!stepped && !SPAWNED.test(output)) return true;
+		}
+		stepped ||= item.kind === "message" ? item.role === "assistant" : item.activityKind === "command" || item.activityKind === "mcp_tool";
+		return false;
+	});
 }
 
 function completedActionTarget(item: ConversationItem, action: string): string | undefined {

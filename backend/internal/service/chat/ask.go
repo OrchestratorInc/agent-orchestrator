@@ -290,6 +290,17 @@ func (c *Controller) closeAskQuestions(ctx context.Context, msg ports.ChatUserMe
 	}
 }
 
+// AsksBetweenTurns reports a chat whose turn ended with a question the user has not answered.
+func (s *Service) AsksBetweenTurns(id domain.SessionID) bool {
+	c, err := s.Controller(id)
+	if err != nil || c.busy() {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.askQuestions) > 0
+}
+
 // settleAskQuestionsAtTurnEnd stops routing answers to the ended turn's calls
 // and reports whether a question is still open that the user was not told of.
 func (c *Controller) settleAskQuestionsAtTurnEnd() bool {

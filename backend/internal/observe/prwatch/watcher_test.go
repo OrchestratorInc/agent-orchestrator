@@ -278,6 +278,38 @@ func TestWatchingGivesWayToWorkers(t *testing.T) {
 	})
 }
 
+func TestManyWatchedPRsAreLookedAtLessOften(t *testing.T) {
+	for prs, every := range map[int]time.Duration{50: 5 * time.Minute, 200: 10 * time.Minute, 500: 25 * time.Minute} {
+		t.Run(fmt.Sprint(prs), func(t *testing.T) {
+			f := newFixture(t)
+			for i := 1; i <= prs; i++ {
+				pr := fmt.Sprintf("acme/web#%d", i)
+				f.watch(fmt.Sprintf("w%d", i), pr, domain.PRWatchNewCommits)
+				f.provider.prs[pr] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "a", UpdatedAt: "1"}
+			}
+			const hours = 3
+			for range hours * 120 {
+				f.pass(30 * time.Second)
+			}
+			looks := map[string]int{}
+			for _, batch := range f.provider.batches {
+				for _, ref := range batch {
+					looks[ref.Key()]++
+				}
+			}
+			want := int(hours * time.Hour / every)
+			for pr, n := range looks {
+				if n < want-1 || n > want+1 {
+					t.Fatalf("%s was looked at %d times in %d hours, want about %d", pr, n, hours, want)
+				}
+			}
+			if len(looks) != prs || f.watcher.spent > f.watcher.limit/budgetShare {
+				t.Fatalf("looked at %d of %d PRs for %d points this hour", len(looks), prs, f.watcher.spent)
+			}
+		})
+	}
+}
+
 func TestPRWatchCreationBaseline(t *testing.T) {
 	ref, _ := domain.ParsePRWatchRef("acme/web#1")
 	// Each change lands between creating the watch and its first look.
@@ -296,6 +328,13 @@ func TestPRWatchCreationBaseline(t *testing.T) {
 			t.Fatalf("%s missed change before first poll", event)
 		}
 	}
+	// Reading the PR may show that little of the allowance is left.
+	f := newFixture(t)
+	f.provider.prs[ref.Key()] = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "old"}
+	f.provider.allowance.Remaining = 2000
+	if _, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchAddressed); err == nil || f.provider.threadReads != 0 {
+		t.Fatalf("on a low allowance: %d thread reads, %v; want none and an error", f.provider.threadReads, err)
+	}
 }
 
 func TestPRWatchBudgetAndPagination(t *testing.T) {
@@ -311,10 +350,15 @@ func TestPRWatchBudgetAndPagination(t *testing.T) {
 	f.pass(0)
 	f.pass(Interval)
 	ref, _ := domain.ParsePRWatchRef(key)
-	if _, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); err == nil {
-		t.Fatal("accepted baseline beyond budget")
+	if baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchNewCommits); err != nil || !strings.Contains(baseline, `"head":"a"`) {
+		t.Fatalf("baseline beyond budget = %q, %v; want the PR read all the same", baseline, err)
 	}
-	if len(f.provider.batches) != 1 || f.provider.threadReads != 1 || f.matched != 0 {
+	f.provider.threads[key] = ports.WatchedThreads{Read: 1, Total: 1, Mine: 1}
+	if baseline, err := f.watcher.Baseline(t.Context(), ref, domain.PRWatchAddressed); err != nil || !strings.Contains(baseline, `"sawOpen":true`) {
+		t.Fatalf("baseline of an open comment beyond budget = %q, %v", baseline, err)
+	}
+	f.provider.threads[key] = ports.WatchedThreads{Read: 100, Total: 101, Partial: true, Before: "cursor", Mine: 1, Resolved: 1}
+	if len(f.provider.batches) != 3 || f.provider.threadReads != 2 || f.matched != 0 {
 		t.Fatal("budget exceeded or partial result matched")
 	}
 	f.provider.allowance.Limit = 5000

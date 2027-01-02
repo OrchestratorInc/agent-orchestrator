@@ -825,6 +825,106 @@ describe("editor handoff (win32 fallback discovery)", () => {
 		installed.add(cursorBin);
 		expect((await handoff.getState("ao-1")).targets.some(({ id }) => id === "cursor")).toBe(true);
 	});
+
+	it("indexes Windows PATH and fallback dirs once per scan, preserving exact/shim precedence, skipping ambiguous collisions, and falling back on EACCES", async () => {
+		const antigravityDir = path.win32.join("C:", "Users", "tester", "AppData", "Local", "Programs", "Antigravity IDE", "bin");
+		const dirMap: Record<string, string[] | null | undefined> = {
+			"C:\\shim-dir": ["cursor.cmd", "Code.cmd", "code.CmD"],
+			"C:\\case-dir": ["code", "code.CmD", "cursor.CMD", "unrelated.txt"],
+			"C:\\CASE-DIR": ["fleet.cmd"],
+			"C:\\exact-dir": ["zed.CMD", "zed.cmd", "windsurf.EXE", "windsurf.cmd"],
+			"C:\\": ["subl.cmd"],
+			"C:\\restricted": undefined,
+			[antigravityDir]: ["antigravity.cmd"],
+		};
+		const readDir = vi.fn((dirPath: string): string[] | null | undefined =>
+			Object.prototype.hasOwnProperty.call(dirMap, dirPath) ? dirMap[dirPath] : null,
+		);
+		const isExecutable = vi.fn(installedExecutables(
+			"C:\\shim-dir\\cursor.cmd", "C:\\shim-dir\\Code.cmd", "C:\\shim-dir\\code.CmD",
+			"C:\\case-dir\\code", "C:\\case-dir\\code.CmD", "C:\\case-dir\\cursor.CMD",
+			"C:\\CASE-DIR\\fleet.cmd",
+			"C:\\exact-dir\\zed.CMD", "C:\\exact-dir\\zed.cmd", "C:\\exact-dir\\windsurf.EXE", "C:\\exact-dir\\windsurf.cmd",
+			"C:\\subl.cmd",
+			"C:\\restricted\\wt.exe",
+			path.win32.join(antigravityDir, "antigravity.cmd"),
+		));
+		const env: NodeJS.ProcessEnv = {
+			PATH: "C:\\missing;C:\\shim-dir;C:\\case-dir;c:/case-dir/;C:\\case-dir\\;C:\\CASE-DIR;C:\\foo\\\\bar;C:\\foo\\bar\\;C:\\exact-dir;C:;C:\\\\;\\;\\\\;\\\\server\\share;//server/share/;\\\\?\\C:\\;\\\\?\\C:;C:\\restricted",
+			LOCALAPPDATA: path.win32.join("C:", "Users", "tester", "AppData", "Local"),
+			PATHEXT: ".COM;.EXE;.BAT;.CMD",
+			ComSpec: "C:\\Windows\\System32\\cmd.exe",
+		};
+		const input = winDeps({
+			env,
+			readDir,
+			isExecutable,
+			readFileHead: (value) => value === "C:\\shim-dir\\cursor.cmd" ? "Error: No Cursor IDE installation found." : undefined,
+		});
+		const handoff = createEditorHandoff(input);
+		expect((await handoff.getState("ao-1")).targets.map(({ id }) => id)).toEqual([
+			"cursor", "vscode", "windsurf", "zed", "sublime", "fleet", "antigravity", "file-manager", "terminal", "windows-terminal",
+		]);
+		const scanned = readDir.mock.calls.map(([dir]) => dir);
+		for (const uniqueDir of ["C:\\missing", "C:\\case-dir", "C:\\CASE-DIR", "C:\\foo\\\\bar", "C:\\", "\\", "\\\\", "\\\\server\\share", "\\\\?\\C:\\", "\\\\?\\C:", "C:\\restricted", antigravityDir]) {
+			expect(scanned.filter((dir) => dir === uniqueDir)).toHaveLength(1);
+		}
+		for (const skippedDir of ["C:", "C:\\\\", "c:/case-dir/", "C:\\case-dir\\", "//server/share/"]) {
+			expect(scanned).not.toContain(skippedDir);
+		}
+		expect(scanned.filter((dir) => dir.toLowerCase().startsWith("c:\\foo"))).toHaveLength(1);
+		expect(isExecutable.mock.calls.some(([p]) => p.startsWith("C:\\missing") || p.endsWith("unrelated.txt"))).toBe(false);
+
+		await handoff.open({ sessionId: "ao-1", targetId: "cursor" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\case-dir\\cursor.CMD", ["/worktrees/ao-1"], "/worktrees/ao-1");
+		await handoff.open({ sessionId: "ao-1", targetId: "vscode" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\case-dir\\code.CmD", ["/worktrees/ao-1"], "/worktrees/ao-1");
+		await handoff.open({ sessionId: "ao-1", targetId: "windsurf" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\exact-dir\\windsurf.EXE", ["/worktrees/ao-1"], "/worktrees/ao-1");
+		await handoff.open({ sessionId: "ao-1", targetId: "zed" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\exact-dir\\zed.cmd", ["/worktrees/ao-1"], "/worktrees/ao-1");
+		await handoff.open({ sessionId: "ao-1", targetId: "sublime" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\subl.cmd", ["/worktrees/ao-1"], "/worktrees/ao-1");
+		await handoff.open({ sessionId: "ao-1", targetId: "fleet" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\CASE-DIR\\fleet.cmd", ["/worktrees/ao-1"], "/worktrees/ao-1");
+		await handoff.open({ sessionId: "ao-1", targetId: "windows-terminal" });
+		expect(input.launch).toHaveBeenLastCalledWith("C:\\restricted\\wt.exe", ["-d", "/worktrees/ao-1"], "/worktrees/ao-1");
+
+		readDir.mockClear();
+		expect((await handoff.getEditors()).editors.map(({ id }) => id)).toEqual(["cursor", "vscode", "windsurf", "zed", "sublime", "fleet", "antigravity"]);
+		expect(readDir.mock.calls.filter(([dir]) => dir === "C:\\case-dir")).toHaveLength(1);
+		expect(readDir.mock.calls.filter(([dir]) => dir === antigravityDir)).toHaveLength(1);
+	});
+
+	it.runIf(process.platform === "win32")("uses defaultReadDir and defaultIsExecutable against real Windows PATH entries", async () => {
+		const root = await mkdtemp(path.join(os.tmpdir(), "ao-win-path-index-"));
+		try {
+			const missingDir = path.join(root, "missing");
+			const fileEntry = path.join(root, "not-a-dir");
+			const subdirDir = path.join(root, "subdir-trap");
+			const realBinDir = path.join(root, "real-bin");
+			await writeFile(fileEntry, "plain file");
+			await mkdir(path.join(subdirDir, "code.cmd"), { recursive: true });
+			await mkdir(realBinDir, { recursive: true });
+			const realCode = path.join(realBinDir, "code.cmd");
+			await writeFile(realCode, "@echo off\r\n");
+			const input = winDeps({
+				env: {
+					PATH: [missingDir, fileEntry, subdirDir, realBinDir].join(";"),
+					PATHEXT: ".COM;.EXE;.BAT;.CMD",
+					ComSpec: "C:\\Windows\\System32\\cmd.exe",
+				},
+				isExecutable: undefined,
+				isDirectory: undefined,
+			});
+			const handoff = createEditorHandoff(input);
+			expect((await handoff.getState("ao-1")).targets.map(({ id }) => id)).toEqual(["vscode", "file-manager", "terminal"]);
+			await handoff.open({ sessionId: "ao-1", targetId: "vscode" });
+			expect(input.launch).toHaveBeenCalledWith(realCode, ["/worktrees/ao-1"], "/worktrees/ao-1");
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("shared terminal command", () => {

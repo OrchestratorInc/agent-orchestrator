@@ -4,7 +4,7 @@ import { forgetCloudAccountCaches } from "./accountCaches";
 import type { ConversationSnapshot } from "../chat/types";
 import { NOT_REPORTED, turnSettingsRows } from "../chat/turnSettingsModel";
 import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES } from "./chatHistory";
-import type { CloudClient } from "./client";
+import { createCloudClient, type CloudClient } from "./client";
 import { cachedAgentCatalog } from "./modelCatalog";
 import { DELETE_UNCONFIRMED, QUEUED_STEER_STALE_MS, STEER_UNCONFIRMED } from "./queuedMessages";
 import { CloudError } from "./errors";
@@ -298,6 +298,36 @@ describe("a newest page of only pull request updates", () => {
 
 // A turn takes its model and effort from the session row, so a late answer for
 // the session the view just left must not replace the one it shows now.
+it("cancels the worker model download on blur and loads fresh choices on return", async () => {
+	let pending: AbortSignal | null | undefined;
+	let finish!: () => void;
+	const worker = createCloudClient({
+		baseUrl: "https://api.example.test",
+		getToken: async () => "access",
+		newKey: () => "key",
+		fetch: async (_, init) => {
+			if (pending) return Response.json({ models: [{ id: "opus", displayName: "Opus", default: true }] });
+			pending = init?.signal;
+			await new Promise<void>((resolve) => { finish = resolve; });
+			return Response.json({ models: [] });
+		},
+	});
+	const client = Object.assign(cloud(), {
+		getSession: async () => ({ session: { ...SESSION, harness: "claude-code" } }),
+		listChatModels: worker.listChatModels,
+	});
+	await act(async () => { renderer = create(<Probe client={client} />); });
+	await settle();
+	expect(pending?.aborted).toBe(false);
+	await act(async () => { renderer?.update(<Probe client={client} active={false} />); });
+	const cancelled = pending?.aborted;
+	await act(async () => { finish(); });
+	expect(cancelled).toBe(true);
+	await act(async () => { renderer?.update(<Probe client={client} />); });
+	await settle();
+	expect(chat.models.map((item) => item.id)).toEqual(["opus"]);
+});
+
 it("drops a session read that answers after the view moved to another session", async () => {
 	const client = cloud();
 	const S2 = { ...SESSION, id: "s2", displayName: "Next task" } as CloudSession;

@@ -40,6 +40,7 @@ describe("gateAgentCommands", () => {
     setTimeout(() => control.giveBack("s1"), 20);
     const result = (await pending) as Record<string, unknown>;
     expect(result).toMatchObject({ ok: true, userControl: "interrupted" });
+    expect(result.userWaitMs).toBeGreaterThanOrEqual(15);
     expect(result.notice).toMatch(/stopped partway/);
     expect(result.notice).not.toMatch(/a\.test/);
     expect(result.output).toBe("Page before: http://a.test/form\nPage now: http://a.test/done");

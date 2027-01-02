@@ -6,15 +6,17 @@ import { artifactDraftKeys, promoteArtifactDraft } from "../stores/artifact-draf
 import { LocalArtifactCommentMarks, LocalUnplacedNote } from "./artifact-comments/LocalArtifactComments";
 import { LocalArtifactThreadsFooter } from "./artifact-comments/LocalArtifactThreadsFooter";
 import { LocalMediaBoxLayerContext, LocalMediaCommentsContext, LocalMediaDrawnContext } from "./artifact-comments/LocalArtifactMediaComments";
+import { useMoreArtifacts } from "../hooks/useMoreArtifacts";
 import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
 import { SharedDocumentSelections } from "./SharedArtifactSelection";
-import { FileContentPane, type FileViewMode } from "./FileContentPane";
+import { FileContentPane, type DocumentView, type FileViewMode } from "./FileContentPane";
+import { LocalDoc } from "./LocalDoc";
 import { LocalArtifactFileContext } from "./MediaContextMenu";
 import { isDelimitedTextPath } from "../lib/delimited-text";
 import { officeKind } from "../lib/office-files";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
-import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
+import { isMarkdownFilePath, isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
 import { useArtifactZoomRegistration } from "../lib/artifact-zoom";
 import { fileMediaKind } from "../lib/file-media";
@@ -142,6 +144,17 @@ export function ArtifactFileView({
 	);
 	const onThisComputer = !cloud && (!hostId || hostId === LOCAL_HOST);
 	const localFile = useMemo(() => (onThisComputer ? { sessionId, path } : null), [onThisComputer, sessionId, path]);
+	const moreArtifacts = useMoreArtifacts();
+	const settleDoc = useRef<(() => Promise<boolean>) | null>(null);
+	const [writingDoc, setWritingDoc] = useState(false);
+	const unsavedDoc = useRef(false);
+	const setUnsavedDoc = useCallback((unsaved: boolean) => { unsavedDoc.current = unsaved; }, []);
+	const revision = artifact?.version ?? "";
+	const documentView = useMemo<DocumentView | undefined>(() => (moreArtifacts && onThisComputer && !readOnly && !save && isMarkdownFilePath(path) ? {
+		show: (rendered, draw) => <LocalDoc draw={draw} key={`${sessionId}:${path}`} onUnsaved={setUnsavedDoc} onWriting={setWritingDoc} path={path} rawUrl={rawUrl} revision={revision} sessionId={sessionId} settle={settleDoc}>{rendered}</LocalDoc>,
+		settle: async () => (await settleDoc.current?.()) ?? true,
+		unsaved: () => unsavedDoc.current,
+	} : undefined), [moreArtifacts, onThisComputer, path, rawUrl, readOnly, revision, save, sessionId, setUnsavedDoc]);
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [mediaDrawn, setMediaDrawn] = useState(false);
 	const [mediaBoxLayer, setMediaBoxLayer] = useState<HTMLElement | null>(null);
@@ -212,7 +225,7 @@ export function ArtifactFileView({
 						<LocalMediaCommentsContext.Provider value={local ? queue : null}>
 						<LocalMediaDrawnContext.Provider value={setMediaDrawn}>
 						<LocalArtifactFileContext.Provider value={localFile}>
-						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} onLongCodeChange={setLongCode} draftKeys={draftKeys} />
+						<FileContentPane key={shown.current.replaced} active={active} annotation={annotation} initialEditing={initialEditing && !readOnly} initialMode={initialEditing && !readOnly ? "file" : initialModeFor(path)} hostId={hostId} path={path} sessionId={sessionId} source={source} split={false} toolbarHost={toolbarHost} menuActions={menuActions} footerHost={footerHost} onEditingChange={editingChanged} onLongCodeChange={setLongCode} draftKeys={draftKeys} documentView={documentView} />
 						</LocalArtifactFileContext.Provider>
 						</LocalMediaDrawnContext.Provider>
 						</LocalMediaCommentsContext.Provider>
@@ -222,7 +235,7 @@ export function ArtifactFileView({
 			</div>
 			{local ? <LocalArtifactThreadsFooter key={queue.key} queue={queue} /> : null}
 			<div className="shrink-0" ref={setFooterHost} />
-			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} />}
+			{noFeedback ? null : <ArtifactSelectionAsk annotation={annotation} containerRef={scrollRef} onStopPicking={stopPicking} path={path} picking={picking} writing={writingDoc} />}
 			{cloud ? <SharedDocumentSelections containerRef={scrollRef} path={path} /> : null}
 			{local ? <LocalArtifactCommentMarks containerRef={scrollRef} queue={queue} /> : null}
 			{local ? <LocalUnplacedNote mediaDrawn={mediaDrawn} queue={queue} /> : null}

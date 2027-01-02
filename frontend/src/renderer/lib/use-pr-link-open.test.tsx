@@ -52,11 +52,21 @@ describe("usePullRequestLinkOpen", () => {
 		expect(navigateToSession).toHaveBeenCalledWith("proj", "s2", undefined);
 	});
 
-	it("opens the session's spelling of a PR linked with a fragment", () => {
+	it.each(["issuecomment-123", "discussion_r45", "pullrequestreview-6"])("asks the PR's plain tab for the comment a #%s link names", (comment) => {
 		const current = session("s1", [own]);
 		const open = renderOpen(current, [current]);
-		expect(open?.(`${own}#issuecomment-123`)).toBe(true);
-		expect(prTabs("s1")).toMatchObject({ sidebar: { url: own } });
+		expect(open?.(`${own}#${comment}`)).toBe(true);
+		expect(prTabs("s1").sidebar).toMatchObject({ url: own, section: "comments", comment });
+		expect(useUiStore.getState().inspectorSessions.s1).toMatchObject({ view: `pr:${own}` });
+		expect(open?.(own)).toBe(true);
+		expect(prTabs("s1").sidebar).toMatchObject({ url: own, section: "summary", comment: undefined });
+	});
+
+	it("opens the summary for a fragment that names no comment", () => {
+		const current = session("s1", [own]);
+		const open = renderOpen(current, [current]);
+		expect(open?.(`${own}#issue-123`)).toBe(true);
+		expect(prTabs("s1").sidebar).toMatchObject({ url: own, section: "summary", comment: undefined });
 	});
 
 	it("opens a PR the chat's session knows only from its SCM summary", () => {

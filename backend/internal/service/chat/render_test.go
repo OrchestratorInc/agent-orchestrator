@@ -12,11 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 type renderDetail struct {
@@ -539,4 +542,59 @@ func TestPublishRenderStaysPublishedWhenTheArtifactSaveFails(t *testing.T) {
 		t.Fatalf("result = %+v", result)
 	}
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(renderRows(s)) == 1 })
+}
+
+func TestSuggestRepliesStayOnTheRunningTurnWithoutPausingIt(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	now := func() store.ConversationSnapshot {
+		return h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return true })
+	}
+	offer := []quickreply.Reply{{Label: "Not now"}, {Label: "Start E", Text: "Yes, start E.", Recommended: true}}
+	if err := h.svc.SuggestReplies(ctx, testSession, offer); err != nil {
+		t.Fatalf("SuggestReplies: %v", err)
+	}
+	turn := now().Turns[0]
+	if turn.State != domain.TurnStateRunning || turn.QuickReplies == nil {
+		t.Fatalf("turn = %+v, want it still running with its quick replies", turn)
+	}
+	want := []quickreply.Reply{{Label: "Start E", Text: "Yes, start E.", Recommended: true}, {Label: "Not now", Text: "Not now"}}
+	if !reflect.DeepEqual(turn.QuickReplies.Replies, want) {
+		t.Fatalf("replies = %+v, want %+v", turn.QuickReplies.Replies, want)
+	}
+	for _, message := range now().Messages {
+		if message.Origin == domain.MessageOriginHuman && message.Sequence > turn.QuickReplies.Sequence {
+			t.Fatalf("offer at %d is older than the message it follows at %d", turn.QuickReplies.Sequence, message.Sequence)
+		}
+	}
+	if len(now().Activities) != 0 {
+		t.Fatalf("activities = %+v, want none an older client would draw", now().Activities)
+	}
+
+	if err := h.svc.SuggestReplies(caller.With(ctx, "another-session"), testSession, offer); !errors.Is(err, chatsvc.ErrQuickRepliesOrchestratorOnly) {
+		t.Fatalf("from another session = %v, want ErrQuickRepliesOrchestratorOnly", err)
+	}
+	if err := h.svc.SuggestReplies(caller.With(ctx, string(testSession)), testSession, offer); err != nil {
+		t.Fatalf("from the orchestrator itself: %v", err)
+	}
+
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return s.Turns[0].State == domain.TurnStateCompleted && s.Turns[0].QuickReplies != nil
+	})
+	if err := h.svc.SuggestReplies(ctx, testSession, offer); !errors.Is(err, chatsvc.ErrNoActiveTurn) {
+		t.Fatalf("after the turn ended = %v, want ErrNoActiveTurn", err)
+	}
+
+	record, _, err := h.st.GetSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Kind = domain.KindWorker
+	if err := h.st.UpdateSession(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SuggestReplies(ctx, testSession, offer); !errors.Is(err, chatsvc.ErrQuickRepliesOrchestratorOnly) {
+		t.Fatalf("from a worker = %v, want ErrQuickRepliesOrchestratorOnly", err)
+	}
 }

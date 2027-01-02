@@ -405,6 +405,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newFolderCommand(ctx))
 	root.AddCommand(newFollowUpCommand(ctx))
 	root.AddCommand(newRoutineCommand(ctx))
+	root.AddCommand(newSlackCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))

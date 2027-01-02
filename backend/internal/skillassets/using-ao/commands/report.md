@@ -119,6 +119,11 @@ too, also send a plain `--done` report without the id:
 ao report --done --follow-up fu_3f9a2c1d7e4b --note "CI passed on PR #42"
 ```
 
+When nothing is registered but the session's artifact directory holds files, a
+done report also names the files the user now sees as artifacts. Register the
+ones the user asked for, and move the rest to the system temp directory unless
+something still uses them there.
+
 An exact repeat of a report the orchestrator has not received yet is counted
 on that report instead of sent again.
 

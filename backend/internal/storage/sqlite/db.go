@@ -615,11 +615,13 @@ const (
 // Foreign 0201 receipts remain intact; collided quota receipts move with their schema.
 // orchestratorV2RenumberedMigrations maps the versions the Orchestrator V2
 // migrations had on their branch, before they were renumbered after main's,
-// to the versions they ship as. Only that branch ever used the old ones.
+// to the versions they ship as. Only branch builds ever used the old ones.
 var orchestratorV2RenumberedMigrations = []struct{ old, current int64 }{
 	{20261208144840232, 20261214200000000}, // project_repos_columns, first number
 	{20261208214058723, 20261214200000000}, // project_repos_columns, second number
 	{20261212114600000, 20261214200100000}, // orchestrator_identity_columns
+	{20261229123620967, 20270101091029066}, // more_artifacts_setting, first number on its own branch
+	{20261231111049027, 20270101091029066}, // more_artifacts_setting, second number on its own branch
 }
 
 // repairRenumberedOrchestratorV2MigrationHistory moves a branch build's

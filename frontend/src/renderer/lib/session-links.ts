@@ -79,12 +79,22 @@ export function isWebSessionLink(value: string): boolean {
 	return value.startsWith(WEB_SESSION_LINK_PREFIX);
 }
 
+/** The in-app route of a session's web link: plain for a session in `workspaces`, else naming the machine or Cloud the link names. */
 export function sessionLinkForWebLink(value: string, workspaces: Array<{ id: string; sessions: Array<{ id: string; url?: string }> }>): string | undefined {
 	for (const workspace of workspaces) {
 		const session = workspace.sessions.find((entry) => entry.url === value);
 		if (session) return sessionLink(workspace.id, session.id);
 	}
-	return undefined;
+	const target = parseWebSessionLink(value);
+	return target && sessionLink(target.projectId, target.sessionId, target.hostId);
+}
+
+export function parseWebSessionLink(value: string): SessionLinkTarget | undefined {
+	if (!isWebSessionLink(value) || !URL.canParse(value)) return undefined;
+	const { origin, pathname, searchParams } = new URL(value);
+	const hostId = searchParams.get("host")?.trim();
+	const path = `${origin}${pathname}`;
+	return hostId && isWebSessionLink(path) ? parseSessionLink(`${SESSION_LINK_PREFIX}${path.slice(WEB_SESSION_LINK_PREFIX.length)}?host=${encodeURIComponent(hostId)}`) : undefined;
 }
 
 /** The canonical artifact route for a slash-separated path inside a session's artifact directory. */
@@ -246,7 +256,7 @@ export function findSessionLinks(text: string): Array<{ start: number; end: numb
 }
 
 // A bare session link in raw Markdown, where emphasis, quotes, brackets and table bars can follow it.
-const MARKDOWN_SESSION_LINK = /ao:\/\/sessions\/[^\s<>()[\]{}*`'"|“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…]+/g;
+const MARKDOWN_SESSION_LINK = /(?:ao:\/\/sessions|https:\/\/orchestrator\.inc\/open\/session)\/[^\s<>()[\]{}*`'"|“”‘’«»‹›「」『』（）【】《》〈〉。，、！？；：…]+/g;
 const PRIVATE_USE = /[\ue000-\uf8ff]/;
 
 /**
@@ -261,7 +271,7 @@ export function markSessionLinks(markdown: string, titleOf: (target: SessionLink
 	let cursor = 0;
 	for (const match of markdown.matchAll(MARKDOWN_SESSION_LINK)) {
 		const link = match[0].replace(/[_~.,;:!?]+$/, "");
-		const target = markdown.slice(0, match.index).endsWith("](") ? undefined : parseSessionLink(link);
+		const target = markdown.slice(0, match.index).endsWith("](") ? undefined : parseSessionLink(link) ?? parseWebSessionLink(link);
 		const title = target && titleOf(target)?.trim();
 		if (!title) continue;
 		const end = match.index + link.length;
@@ -277,18 +287,23 @@ export function markSessionLinks(markdown: string, titleOf: (target: SessionLink
 
 function trimSessionLinkCandidate(value: string, precedingText: string): string {
 	let candidate = value;
+	let leading = precedingText;
 	let previous = "";
 	while (candidate !== previous) {
 		previous = candidate;
-		if (precedingText.endsWith("&lt;") && candidate.endsWith("&gt;")) {
+		if (leading.endsWith("&lt;") && candidate.endsWith("&gt;")) {
 			candidate = candidate.slice(0, -"&gt;".length);
+			leading = leading.slice(0, -"&lt;".length);
 		}
 		candidate = candidate.replace(TRAILING_PUNCTUATION, "");
 		for (const [opening, closing] of TRAILING_DELIMITERS) {
 			if (!candidate.endsWith(closing)) continue;
-			const wrapsLink = precedingText.endsWith(opening);
 			const unbalanced = opening !== closing && count(candidate, opening) < count(candidate, closing);
-			if (wrapsLink || unbalanced) candidate = candidate.slice(0, -closing.length);
+			const wrapsSymmetric = opening === closing && leading.endsWith(opening);
+			if (unbalanced || wrapsSymmetric) {
+				candidate = candidate.slice(0, -closing.length);
+				if (wrapsSymmetric) leading = leading.slice(0, -opening.length);
+			}
 		}
 	}
 	return candidate;
@@ -309,13 +324,50 @@ export function remarkSessionLinks() {
 		visitMarkdown(tree, (text) => findSessionLinks(text).map((link) => ({ ...link, node: linkNode(link.text, link.text) })));
 }
 
+// CJK and Arabic sentence marks always separate clauses; paired CJK brackets stay inside rooted paths when balanced.
+const CJK_ARABIC_SENTENCE_MARKS = "\u060C\u061B\u061F\u06D4\u3001\u3002\uFF01\uFF0C\uFF0E\uFF1A\uFF1B\uFF1F\uFF61\uFF64";
+const CJK_BRACKET_PAIRS = [
+	["\u3008", "\u3009"],
+	["\u300A", "\u300B"],
+	["\u300C", "\u300D"],
+	["\u300E", "\u300F"],
+	["\u3010", "\u3011"],
+	["\u3014", "\u3015"],
+	["\uFF08", "\uFF09"],
+	["\uFF3B", "\uFF3D"],
+	["\uFF5B", "\uFF5D"],
+	["\uFF62", "\uFF63"],
+] as const;
+const CJK_BRACKET_OPEN_FOR_CLOSE = new Map<string, string>(CJK_BRACKET_PAIRS.map(([open, close]) => [close, open]));
+const CJK_BRACKET_CLOSE_FOR_OPEN = new Map<string, string>(CJK_BRACKET_PAIRS);
+const CJK_ARABIC_MARKS = `${CJK_ARABIC_SENTENCE_MARKS}\u3008-\u3011\u3014\u3015\uFF08\uFF09\uFF3B\uFF3D\uFF5B\uFF5D\uFF62\uFF63`;
+const LEADING_CJK_ARABIC = new RegExp(`^[${CJK_ARABIC_MARKS}]+`);
+const NEXT_CJK_ARABIC = new RegExp(`[${CJK_ARABIC_MARKS}]`, "g");
 // Quotes and brackets around a word, and the prose punctuation after it.
 const LEADING_WRAP = /^[("'“‘[<]+/;
 const TRAILING_WRAP = /[)"'”’\]>.,;:!?]+$/;
 // `~/x`, `./x`, `/a/b`; a bare `/word` reads as a slash command, not a path.
 const ROOTED_PATH = /^(?:~|\.{1,2})\/\S|^\/[^\s/]+\//;
+const ROOTED_FILE_END = /(?:\.[\p{L}\p{N}_@+-]+(?::\d+){0,2}|:\d+(?::\d+)?)$/u;
 // `a/b/c`, or `a/b.ext` (`a/b.test.tsx`, `a/.env.local`), optionally with `:line[:col]`. A single `and/or` is prose.
 const RELATIVE_PATH = /^[\w.-]+(?:\/[\w.@+-]+){2,}(?::\d+){0,2}$|^[\w.-]+\/[\w@+-]*(?:\.[\w@+-]+)+(?::\d+){0,2}$/;
+
+function hasBracketedPathContinuation(raw: string, openIndex: number, open: string, close: string): boolean {
+	let depth = 0;
+	for (let index = openIndex; index < raw.length; index += 1) {
+		const ch = raw[index]!;
+		if (CJK_ARABIC_SENTENCE_MARKS.includes(ch)) return false;
+		if (ch === open) depth += 1;
+		else if (ch === close) {
+			depth -= 1;
+			if (depth === 0) {
+				const next = raw[index + 1];
+				return next === "/" || (next === "." && index + 2 < raw.length && !CJK_ARABIC_SENTENCE_MARKS.includes(raw[index + 2]!));
+			}
+		}
+	}
+	return false;
+}
 
 /**
  * Plain-text references in prose nobody formatted: file paths become inline code,
@@ -324,17 +376,47 @@ const RELATIVE_PATH = /^[\w.-]+(?:\/[\w.@+-]+){2,}(?::\d+){0,2}$|^[\w.-]+\/[\w@+
 export function findPlainReferences(text: string, sessionProjects: ReadonlyMap<string, string>): TextMatch[] {
 	const matches: TextMatch[] = [];
 	for (const word of text.matchAll(/\S+/g)) {
-		const lead = LEADING_WRAP.exec(word[0])?.[0].length ?? 0;
-		const token = word[0].slice(lead).replace(TRAILING_WRAP, "");
-		if (!token) continue;
-		const projectId = sessionProjects.get(token);
-		const node = projectId
-			? linkNode(`${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(token)}`, token)
-			: ROOTED_PATH.test(token) || RELATIVE_PATH.test(token)
-				? { type: "inlineCode", value: token }
-				: undefined;
-		const start = word.index + lead;
-		if (node) matches.push({ start, end: start + token.length, node });
+		const raw = word[0];
+		let cursor = 0;
+		while (cursor < raw.length) {
+			cursor += LEADING_CJK_ARABIC.exec(raw.slice(cursor))?.[0].length ?? 0;
+			if (cursor >= raw.length) break;
+			const lead = LEADING_WRAP.exec(raw.slice(cursor))?.[0].length ?? 0;
+			const tokenStart = cursor + lead;
+			const rooted = ROOTED_PATH.test(raw.slice(tokenStart));
+			let end = raw.length;
+			NEXT_CJK_ARABIC.lastIndex = tokenStart;
+			for (let mark = NEXT_CJK_ARABIC.exec(raw); mark; mark = NEXT_CJK_ARABIC.exec(raw)) {
+				if (!rooted) {
+					end = mark.index;
+					break;
+				}
+				const ch = mark[0];
+				const prefix = raw.slice(tokenStart, mark.index);
+				const opening = CJK_BRACKET_OPEN_FOR_CLOSE.get(ch);
+				const closing = CJK_BRACKET_CLOSE_FOR_OPEN.get(ch);
+				const stopsRooted = CJK_ARABIC_SENTENCE_MARKS.includes(ch)
+					|| (opening !== undefined
+						? count(prefix, opening) <= count(prefix, ch)
+						: ROOTED_FILE_END.test(prefix.replace(TRAILING_WRAP, ""))
+							&& !(closing !== undefined && hasBracketedPathContinuation(raw, mark.index, ch, closing)));
+				if (stopsRooted) {
+					end = mark.index;
+					break;
+				}
+			}
+			const token = raw.slice(tokenStart, end).replace(TRAILING_WRAP, "");
+			if (token) {
+				const projectId = sessionProjects.get(token);
+				const node = projectId
+					? linkNode(`${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(token)}`, token)
+					: ROOTED_PATH.test(token) || RELATIVE_PATH.test(token)
+						? { type: "inlineCode", value: token }
+						: undefined;
+				if (node) matches.push({ start: word.index + tokenStart, end: word.index + tokenStart + token.length, node });
+			}
+			cursor = end;
+		}
 	}
 	return matches;
 }

@@ -272,6 +272,7 @@ export function ReadOnlyFileView({
 			side: "file",
 			line: first,
 			...(last > first ? { endLine: last } : {}),
+			...(side === "before" ? { oldLine: first } : {}),
 			lineKind: "context",
 			lineText: lines.slice(first - 1, last).join("\n"),
 			...(copyText ? { copyText } : {}),

@@ -222,7 +222,7 @@ export function BotChatSurface({ bot, hostId, headerBadge, headerAction, cover, 
 						}
 						actions={homeSessionId && !covered ? headerAction : null}
 					/>
-					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined}>
+					<div className="relative min-h-0 min-w-0 flex-1" data-setup-open={setupActive || undefined} data-slot="session-panel-body">
 						<div className="h-full min-h-0" inert={covered || Boolean(cover)}>
 							{!homeSessionId ? (
 								covered ? null : noHome ?? <BotNotice alert>{t("bots.noHome")}</BotNotice>

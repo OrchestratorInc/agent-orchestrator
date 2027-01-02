@@ -55,6 +55,13 @@ describe("cloud rows on the shared screens", () => {
 		const second = build([project()], [{ ...session() }, { ...orchestrator }]);
 		expect(second.sessions[0]).toBe(first.sessions[0]);
 		expect(second.projects[0]).toBe(first.projects[0]);
+		const another = project({ id: "p2", displayName: "tools" });
+		const otherBot = session({ id: "o2", projectId: another.id, kind: "orchestrator" });
+		const expanded = build([another, project()], [otherBot, orchestrator]);
+		expect(expanded.orchestrators[1]).toBe(first.orchestrators[0]);
+		const renamed = build([project(), { ...another, displayName: "cli", orchestratorMode: "v2", identity: { name: "River" } }], [orchestrator, otherBot]);
+		expect(renamed.orchestrators[0]).toBe(first.orchestrators[0]);
+		expect(renamed.orchestrators[1]).toMatchObject({ id: "o2", projectName: "cli", identity: { name: "River" } });
 		const changed = build([project()], [session({ status: "needs_input" })]);
 		expect(changed.sessions[0]).not.toBe(first.sessions[0]);
 	});

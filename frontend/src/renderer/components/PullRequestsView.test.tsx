@@ -1,5 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as renderBare, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession } from "../types/workspace";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -10,11 +12,16 @@ import { TooltipProvider } from "./ui/tooltip";
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspaces: [] as unknown[], remote: [] as unknown[], remoteHosts: [] as unknown[] }));
 vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => null }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({ ...(await importOriginal<typeof import("@tanstack/react-router")>()), useNavigate: () => mocks.navigate }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }), useRemoteWorkspaces: () => ({ data: mocks.remote }) }));
+vi.mock("../hooks/useSessionScmSummary", async (importOriginal) => ({ ...(await importOriginal<typeof import("../hooks/useSessionScmSummary")>()), useSessionScmSummary: () => ({ data: undefined, isLoading: false }) }));
+vi.mock("../hooks/useWorkspaceQuery", async (importOriginal) => ({ ...(await importOriginal<typeof import("../hooks/useWorkspaceQuery")>()), useWorkspaceQuery: () => ({ data: mocks.workspaces }), useRemoteWorkspaces: () => ({ data: mocks.remote }) }));
 vi.mock("../lib/shell-context", async (importOriginal) => ({ ...(await importOriginal<typeof import("../lib/shell-context")>()), useShellMaybe: () => ({ remoteHosts: mocks.remoteHosts }) }));
 
 const merged = { ...noPRDetails(), url: "https://github.com/o/r/pull/9", htmlUrl: "https://github.com/o/r/pull/9", number: 9, title: "Ship the list", state: "merged", provider: "github", repo: "o/r", author: "", sourceBranch: "", targetBranch: "", headSha: "", additions: 0, deletions: 0, changedFiles: 0, ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [] }, review: { decision: "approved", hasUnresolvedHumanComments: false, unresolvedBy: [] }, mergeability: { state: "mergeable", reasons: [], prUrl: "https://github.com/o/r/pull/9", conflictFiles: [] }, updatedAt: "2026-12-02T00:00:00Z" } as SessionPRSummary;
 const session = { id: "s1", title: "Build it", workspaceId: "p1", workspaceName: "Project", prs: [] } as unknown as WorkspaceSession;
+
+function render(ui: ReactNode) {
+	return renderBare(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+}
 
 describe("SessionPullRequestsList", () => {
 	it("lists only the session's PRs by their own titles, starting on a tab that has some, and opens one", async () => {

@@ -374,6 +374,13 @@ func (s *Store) commitSessionControllerEpoch(
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.txQueries(tx)
+	previous, err := q.GetSession(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, errors.Errorf("read controller owner for %s: %w", id, err)
+	}
 	var rows int64
 	if restore {
 		rows, err = q.RestoreSessionControllerEpoch(ctx, gen.RestoreSessionControllerEpochParams{
@@ -401,6 +408,14 @@ func (s *Store) commitSessionControllerEpoch(
 	}
 	if rows == 0 {
 		return false, nil
+	}
+	if chatID := previous.ProviderConversationID; !restore && source == domain.SessionModeChat && nativeID != "" && chatID != "" && chatID != nativeID {
+		// Chat only resumes, and only avoids replaying, the id its branch holds.
+		if err := q.ReplaceConversationBranchProvider(ctx, gen.ReplaceConversationBranchProviderParams{
+			ProviderConversationID: nativeID, ExpectedProviderConversationID: chatID, SessionID: &id,
+		}); err != nil {
+			return false, errors.Errorf("rename Chat provider for %s: %w", id, err)
+		}
 	}
 	if source == domain.SessionModeChat && target == domain.SessionModeTUI && nativeID == "" {
 		// A fresh TUI will choose its own native identity. Release the unused

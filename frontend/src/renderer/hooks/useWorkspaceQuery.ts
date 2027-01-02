@@ -51,6 +51,7 @@ import {
 	type SessionArtifact,
 	toAgentProvider,
 	isWorkerTarget,
+	parentOrchestratorProject,
 	toKanbanColumn,
 	toProjectKind,
 	toSessionActivity,
@@ -66,6 +67,8 @@ import {
 	type WorkspaceSummary,
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
+	isGuestOrchestrator,
+	isOrchestratorSession,
 } from "../types/workspace";
 
 function standaloneWorkspaceName(): string {
@@ -150,6 +153,8 @@ export function toWorkspaceSession(
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		roleAgent: session.roleAgent ? toAgentProvider(session.roleAgent) : undefined,
+		model: session.model,
+		effort: session.effort,
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		reviewerConfig: session.reviewerConfig
 			? {
@@ -188,6 +193,7 @@ export function toWorkspaceSession(
 		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
+		autoInjectConflicts: session.autoInjectConflicts,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
 		...(session.moveStarted ? { moveStarted: session.moveStarted } : {}),
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
@@ -295,6 +301,8 @@ export function toLocalWorkspaceSession(
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		roleAgent: session.roleAgent ? toAgentProvider(session.roleAgent) : undefined,
+		model: session.model,
+		effort: session.effort,
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
 		reviewerConfig: session.reviewerConfig
 			? {
@@ -333,6 +341,7 @@ export function toLocalWorkspaceSession(
 		terminateOnPrMerge: session.terminateOnPrMerge ?? (session.kind === "worker"),
 		autoInjectReview: session.autoInjectReview ?? true,
 		autoInjectCI: session.autoInjectCI ?? true,
+		autoInjectConflicts: session.autoInjectConflicts,
 		...(session.movedTo ? { movedTo: { orgId: session.movedTo.orgId, sessionId: session.movedTo.sessionId, at: session.movedTo.at } } : {}),
 		...(session.moveStarted ? { moveStarted: session.moveStarted } : {}),
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
@@ -863,6 +872,7 @@ export function toCloudWorkspaceSession(
 		autoInjectReview: session.autoInjectReview ?? true,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? true,
 		...(session.ownerName ? { ownerName: session.ownerName } : {}),
+		...(session.parentSessionId ? { parentSessionId: session.parentSessionId } : {}),
 		runtimeConnected: session.runtimeConnected,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -945,6 +955,7 @@ export function toCloudWorkspace(project: CloudCpProject, sessions: CloudCpSessi
 		...(project.identity && !project.standaloneAgent ? { identity: project.identity } : {}),
 		...(project.orchestratorMode ? { cloudOrchestratorMode: project.orchestratorMode } : {}),
 		...(project.createdByUserId ? { cloudCreatedByUserId: project.createdByUserId } : {}),
+		...(project.privateOrchestrator ? { cloudPrivateOrchestrator: true } : {}),
 		...(project.repositoryUrl && !project.standaloneAgent ? { repo: project.repositoryUrl } : {}),
 		// Cloud projects run in control-plane sandboxes; there is no local folder.
 		path: "",
@@ -1791,11 +1802,47 @@ export function useRemoteSessionProject(sessionId: string, hostId?: string) {
 	}).data;
 }
 
+type ScopeProject = Pick<WorkspaceSummary, "id" | "hostId" | "kind" | "name" | "path" | "repo" | "workspaceRepos" | "orchestratorAgent" | "standaloneAgent" | "identity" | "shared" | "cloudOrchestratorMode">;
+
+export type ProjectOrchestrator = {
+	project: ScopeProject;
+	orchestrator?: WorkspaceSession;
+};
+
+// Do not carry the project's complete sessions array into shell chrome. With
+// React Query's structural sharing, this small metadata projection retains
+// its identity when another session in the same project streams an update.
+function toScopeProject(workspace: WorkspaceSummary): ScopeProject {
+	return {
+		id: workspace.id,
+		...(workspace.hostId ? { hostId: workspace.hostId } : {}),
+		kind: workspace.kind,
+		name: workspace.name,
+		path: workspace.path,
+		...(workspace.repo ? { repo: workspace.repo } : {}),
+		...(workspace.workspaceRepos ? { workspaceRepos: workspace.workspaceRepos } : {}),
+		orchestratorAgent: workspace.orchestratorAgent,
+		...(workspace.standaloneAgent ? { standaloneAgent: true } : {}),
+		...(workspace.identity ? { identity: workspace.identity } : {}),
+		...(workspace.shared ? { shared: workspace.shared } : {}),
+		...(workspace.cloudOrchestratorMode ? { cloudOrchestratorMode: workspace.cloudOrchestratorMode } : {}),
+	};
+}
+
+function selectParentOrchestrator(workspaces: WorkspaceSummary[], session: WorkspaceSession | undefined): ProjectOrchestrator | undefined {
+	const project = parentOrchestratorProject(session, workspaces);
+	return project ? { project: toScopeProject(project), orchestrator: newestActiveOrchestrator(project.sessions) } : undefined;
+}
+
 export type WorkspaceScope = {
-	project?: Pick<WorkspaceSummary, "id" | "kind" | "name" | "orchestratorAgent" | "standaloneAgent" | "identity" | "shared" | "cloudOrchestratorMode">;
+	project?: ScopeProject;
 	hasWorkerSessions: boolean;
 	session?: WorkspaceSession;
 	orchestrator?: WorkspaceSession;
+	/** The orchestrator that started the routed session, whichever project it is in. */
+	parent?: ProjectOrchestrator;
+	/** The V2 project shared with this person that the routed worker is in. */
+	guestProject?: WorkspaceScope["project"];
 	/** The terminal orchestrator the routed Chat one took over from. */
 	terminalOrchestratorId?: string;
 	/** The Chat orchestrator that took over from the routed terminal one. */
@@ -1806,32 +1853,19 @@ function selectWorkspaceScope(
 	workspaces: WorkspaceSummary[],
 	projectId: string | undefined,
 	sessionId: string | undefined,
+	viewed?: WorkspaceSession,
 ): WorkspaceScope {
 	const session = sessionId
-		? workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === sessionId)
+		? workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === sessionId && (!viewed || Boolean(candidate.cloud) === Boolean(viewed.cloud)))
 		: undefined;
 	const resolvedProjectId = session?.workspaceId ?? projectId;
 	const workspace = resolvedProjectId ? workspaces.find((candidate) => candidate.id === resolvedProjectId) : undefined;
-	// Do not carry the project's complete sessions array into shell chrome. With
-	// React Query's structural sharing, this small metadata projection retains
-	// its identity when another session in the same project streams an update.
-	const project = workspace
-		? {
-				id: workspace.id,
-				kind: workspace.kind,
-				name: workspace.name,
-				orchestratorAgent: workspace.orchestratorAgent,
-				...(workspace.standaloneAgent ? { standaloneAgent: true } : {}),
-				...(workspace.identity ? { identity: workspace.identity } : {}),
-				...(workspace.shared ? { shared: workspace.shared } : {}),
-				...(workspace.cloudOrchestratorMode ? { cloudOrchestratorMode: workspace.cloudOrchestratorMode } : {}),
-			}
-		: undefined;
 	return {
-		project,
+		project: workspace && toScopeProject(workspace),
 		session,
 		hasWorkerSessions: workspace ? workerSessions(workspace.sessions).length > 0 : false,
 		orchestrator: workspace ? newestActiveOrchestrator(workspace.sessions) : undefined,
+		parent: selectParentOrchestrator(workspaces, session ?? viewed),
 		terminalOrchestratorId: workspace && session ? earlierTerminalOrchestrator(workspace.sessions, session)?.id : undefined,
 		chatOrchestratorId: workspace && session ? newerChatOrchestrator(workspace.sessions, session)?.id : undefined,
 	};
@@ -1840,29 +1874,39 @@ function selectWorkspaceScope(
 /**
  * Subscribe shell chrome to just the routed project and session. This avoids
  * redrawing the topbar for streamed activity from every other project.
+ * `viewed` is the routed session as its view shows it: Cloud lists only its newest, and a local one can have the same ID.
  */
-export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId?: string) {
+export function useWorkspaceScope(projectId?: string, sessionId?: string, hostId?: string, viewed?: WorkspaceSession) {
 	const selectLocalScope = useMemo(
-		() => (workspaces: WorkspaceSummary[]) => selectWorkspaceScope(workspaces, projectId, sessionId),
-		[projectId, sessionId],
+		() => (workspaces: WorkspaceSummary[]) => selectWorkspaceScope(workspaces, projectId, sessionId, viewed),
+		[projectId, sessionId, viewed],
 	);
 	const local = useQuery({ ...workspaceQueryOptions, select: selectLocalScope, enabled: !hostId });
 	const remote = useQuery({ queryKey: remoteWorkspaceQueryKey(hostId ?? ""), queryFn: () => fetchRemoteWorkspaces(hostId ?? ""), select: selectLocalScope, enabled: Boolean(hostId) });
 	// Only subscribe to cloud queries when this scope is not already resolved locally.
-	const needsCloudLookup = !hostId && !(local.data?.project || local.data?.session);
+	const foundLocally = !viewed?.cloud && Boolean(local.data?.project || local.data?.session);
+	const needsCloudLookup = !hostId && !foundLocally;
 	const cloud = useCloudProjectsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
 	const cloudSessions = useCloudSessionsQuery({ enabled: needsCloudLookup, subscribed: needsCloudLookup });
+	const shared = useSharedCloudWorkspacesQuery({ enabled: needsCloudLookup && Boolean(sessionId), subscribed: needsCloudLookup });
 	const { org, ready } = useCloudOrg();
 	const cloudScope = useMemo(() => {
 		if (!ready || !org?.id || !cloud.data) return undefined;
 		const workspaces = cloud.data.map((project) => toCloudWorkspace(project, cloudSessions.data ?? [], org.id));
-		return selectWorkspaceScope(workspaces, projectId, sessionId);
-	}, [cloud.data, cloudSessions.data, org?.id, projectId, ready, sessionId]);
+		return selectWorkspaceScope(workspaces, projectId, sessionId, viewed);
+	}, [cloud.data, cloudSessions.data, org?.id, projectId, ready, sessionId, viewed]);
+	const sharedScope = useMemo(() => {
+		if (!ready || !sessionId || !shared.data) return undefined;
+		const { parent, project, session } = selectWorkspaceScope(shared.data, undefined, sessionId);
+		const guestProject = project && session && !isOrchestratorSession(session) && isGuestOrchestrator(project) ? project : undefined;
+		return { parent, guestProject };
+	}, [ready, sessionId, shared.data]);
 	// Match useWorkspaceQuery's local-first semantics: do not reveal cloud
 	// records before the local workspace query has resolved successfully.
-	const data = local.data?.project || local.data?.session || !local.isSuccess
+	const own = foundLocally || !local.isSuccess
 		? local.data
 		: cloudScope ?? local.data;
+	const data = useMemo(() => own && !own.session && sharedScope ? { ...own, parent: sharedScope.parent ?? own.parent, guestProject: sharedScope.guestProject } : own, [own, sharedScope]);
 	return hostId ? remote : withQueryFields(local, { data });
 }
 

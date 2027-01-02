@@ -3,7 +3,7 @@ import { Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View, type
 import { Pressable } from "react-native-gesture-handler";
 import { AgentLogo } from "./AgentLogo";
 import { AppSymbol } from "./AppSymbol";
-import { agentHeld, type WheelAgent, type WheelSetting } from "./chat/useChatModelWheel";
+import { agentHeld, wheelChoice, type WheelAgent, type WheelSetting } from "./chat/useChatModelWheel";
 import { COMPOSER_CONTROL_RISE, ComposerOverlay } from "./composer-overlay";
 import { useWarmAfterIdle } from "./effort-slider-host";
 import { haptics } from "./haptics";
@@ -52,7 +52,9 @@ export type ModelWheelProps = {
 export type WheelPosition = { agent: string; model: string };
 
 function choosable(at: WheelPosition, { agents, agentsLocked, chosenAgent, runningAgent }: Pick<ModelWheelProps, "agents" | "agentsLocked" | "chosenAgent" | "runningAgent">): boolean {
-	return agents.some((agent) => agent.id === at.agent && agent.models.some((model) => model.key === at.model && !model.unavailableReason)) && !agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent);
+	if (agentHeld(at.agent, agentsLocked, chosenAgent, runningAgent)) return false;
+	const model = wheelChoice(agents.find((agent) => agent.id === at.agent), at.model);
+	return Boolean(model && !model.unavailableReason);
 }
 
 export const ModelWheelHost = memo(function ModelWheelHost({ slider, busy, settingsLocked = false, active = true, ...wheel }: ModelWheelProps & {

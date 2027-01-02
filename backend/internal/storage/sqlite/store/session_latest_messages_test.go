@@ -160,6 +160,10 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	wake("told-dots", "…")
 	deliver("told-dots", "…", `{"kind":"tell","text":"…"}`)
 	expect("tell of only an ellipsis", "Nothing new since the merge.")
+	wake("told-misspelled", "[silit]")
+	deliver("told-misspelled", "[silit] placeholder", `{"kind":"tell","text":"[silit] placeholder"}`)
+	turn("misspelled", domain.MessageOriginHuman, "**[silit]** Nothing new.")
+	expect("misspelled silent tag", "Nothing new since the merge.")
 	wake("told-after-dots", "…")
 	deliver("told-after-dots", "…", `{"kind":"tell","text":"…","detail":"Nightly is green."}`)
 	expect("tell that opens with an ellipsis", "Nightly is green.")
@@ -196,6 +200,36 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
+	wake("reacted", "Checking the workers.")
+	if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-reacted", domain.ConversationActivity{
+		ID: "reaction", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "👎", ProviderItemID: "reaction",
+		Detail: json.RawMessage(`{"event":"steer","origin":"human","text":"👎","content":[{"type":"excerpt","excerpt":{"reference":{"id":"bot-reaction:1"}}}]}`),
+	}, at); err != nil {
+		t.Fatal(err)
+	}
+	expect("words before a reaction joined", "Nothing new since the merge.")
+	if err := s.AppendAssistantDelta(ctx, conversation.ID, "item-reacted-after", "provider-wake-reacted", "What would you change?", "reply-reacted-after", at); err != nil {
+		t.Fatal(err)
+	}
+	expect("words after a reaction joined", "What would you change?")
+	turn("before-late", domain.MessageOriginHuman, "Nothing new since the merge.")
+	sent := at.Add(1500 * time.Millisecond)
+	wake("late", "Checking the workers.")
+	late := func(sentAt time.Time) {
+		t.Helper()
+		if err := s.UpsertActivity(ctx, conversation.ID, "provider-wake-late", domain.ConversationActivity{
+			ID: "reaction-late", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "👎", ProviderItemID: "reaction-late",
+			Detail: json.RawMessage(`{"event":"steer","origin":"human","text":"👎","sentAt":"` + sentAt.UTC().Format(time.RFC3339Nano) + `","content":[{"type":"excerpt","excerpt":{"reference":{"id":"bot-reaction:2"}}}]}`),
+		}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	late(at.Add(500 * time.Millisecond))
+	expect("a reply begun before a reaction recorded after it was sent", "Nothing new since the merge.")
+	late(sent)
+	expect("a reply begun after a reaction recorded late was sent", "Checking the workers.")
+	turn("after-reaction", domain.MessageOriginHuman, "Nothing new since the merge.")
+
 	open("6")
 	say("6", "Should I merge now?")
 	expect("reply repeating an open question card", "Nothing new since the merge.")
@@ -222,6 +256,9 @@ func TestSessionLatestMessagesReadsTheProjectConversationItDrives(t *testing.T) 
 	}
 	say("7", "[n")
 	expect("start of a tag", "Should I merge now?")
+	open("8-silit")
+	say("8-silit", "[sili")
+	expect("start of a misspelled tag", "Should I merge now?")
 	say("7", "ote] All green.")
 	expect("bracketed text that is no tag", "[note] All green.")
 	at = at.Add(time.Minute)

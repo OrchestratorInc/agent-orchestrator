@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -92,9 +93,9 @@ so that the answer goes to the one you read.`,
 			}
 			switch {
 			case len(pending) == 0:
-				return fmt.Errorf("%s is not waiting for that answer; `ao session answer %[1]s` shows what it waits on", id)
+				return errors.New(ctx.onHost(fmt.Sprintf("%s is not waiting for that answer; `ao session answer %[1]s` shows what it waits on", id)))
 			case request == "" && (len(pending) > 1 || pending[0].Kind == "approval"):
-				return usageError{fmt.Errorf("say which one with --request; `ao session answer %s` shows what it waits on", id)}
+				return usageError{errors.New(ctx.onHost(fmt.Sprintf("say which one with --request; `ao session answer %s` shows what it waits on", id)))}
 			}
 			if err := ctx.answerPending(cmd, pending[0], args[1:], decline); err != nil {
 				return err
@@ -118,6 +119,23 @@ func (c *commandContext) pendingRequests(cmd *cobra.Command, id string) ([]pendi
 	}
 	if err := c.getJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/conversation", &conversation); err != nil {
 		return nil, err
+	}
+	if c.onCloud() && !c.daemonHosted() {
+		open, err := c.cloudOpenQuestions(cmd.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		for _, question := range open {
+			if slices.ContainsFunc(conversation.Activities, func(shown pendingRequest) bool { return shown.RequestID == question.RequestID }) {
+				continue
+			}
+			var older pendingRequest
+			data, _ := json.Marshal(question)
+			if err := json.Unmarshal(data, &older); err != nil {
+				return nil, err
+			}
+			conversation.Activities = append(conversation.Activities, older)
+		}
 	}
 	pending := []pendingRequest{}
 	for _, activity := range conversation.Activities {
@@ -159,7 +177,7 @@ func (c *commandContext) answerPending(cmd *cobra.Command, request pendingReques
 			return len(answers) == 1 && (decision.ID == answers[0] || strings.EqualFold(decision.Label, answers[0]))
 		})
 		if at < 0 {
-			return usageError{fmt.Errorf("give one of the answers `ao session answer %s` lists", id)}
+			return usageError{errors.New(c.onHost(fmt.Sprintf("give one of the answers `ao session answer %s` lists", id)))}
 		}
 		return c.postJSON(cmd.Context(), path+"approvals/"+requestID+"/resolve", map[string]string{"decisionId": request.Detail.Decisions[at].ID}, nil)
 	}

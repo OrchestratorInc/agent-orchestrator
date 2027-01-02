@@ -12,7 +12,7 @@ import (
 
 func TestOrchestratorV2PromptUsesOrchestratorCommands(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury", Repo: "acme/mercury", DefaultBranch: "main", Path: "/repo"}
-	v2 := orchestratorV2SystemPrompt(project)
+	v2 := orchestratorV2SystemPrompt(project, true)
 
 	for _, want := range []string{
 		"move the work toward your objective without waiting to be asked",
@@ -118,7 +118,7 @@ func TestOrchestratorV1PromptKeepsProjectCommands(t *testing.T) {
 
 func TestV2WorkersStopTheirOwnMonitorsAndOnlyAWakesFinalReplyReachesTheUser(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
-	v2 := orchestratorV2SystemPrompt(project)
+	v2 := orchestratorV2SystemPrompt(project, true)
 	if strings.Contains(v2, "to stop its monitors and background tasks") {
 		t.Error("V2 orchestrator is still told to message finished workers to stop their monitors")
 	}
@@ -170,7 +170,7 @@ func TestV2WorkerPromptTeachesDoneBlockedAndWaitingOnly(t *testing.T) {
 }
 
 func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
-	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury", Path: "/repo"})
+	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury", Path: "/repo"}, true)
 	for _, want := range []string{
 		"List the existing ones first.",
 		"If one already does a similar job, change that one, never add a second beside it.",
@@ -186,7 +186,7 @@ func TestV2OrchestratorReusesAnExistingRoutineBeforeAddingOne(t *testing.T) {
 // user can confirm direct code edits; V1 keeps that escape hatch.
 func TestV2OrchestratorNeverChangesARepo(t *testing.T) {
 	project := promptProject{ID: "mer", Name: "Mercury"}
-	v2, v1 := orchestratorV2SystemPrompt(project), orchestratorSystemPrompt(project)
+	v2, v1 := orchestratorV2SystemPrompt(project, true), orchestratorSystemPrompt(project)
 	const only = "Orchestrator, not the user, blocks only publishing and changing files in a repo or your workspace"
 	const merge = "Merge only when they ask and your rules allow it"
 	const insists = "If the human explicitly insists that the orchestrator itself make code changes"
@@ -202,7 +202,7 @@ func TestV2OrchestratorNeverChangesARepo(t *testing.T) {
 }
 
 func TestV2OrchestratorRunsLongWorkInBackgroundSubagents(t *testing.T) {
-	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury"})
+	v2 := orchestratorV2SystemPrompt(promptProject{ID: "mer", Name: "Mercury"}, true)
 	for _, want := range []string{
 		"Start subagents freely",
 		"`ao subagent start \"<brief>\"`",

@@ -2,6 +2,12 @@ import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef,
 import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
+import {
+	clearChatElicitationDraft,
+	readChatElicitationDraft,
+	writeChatElicitationDraft,
+	type ChatDraftScope,
+} from "../../lib/chat-drafts";
 import { isWebLink } from "../../lib/external-link-policy";
 import { cn } from "../../lib/utils";
 import { useClipped } from "../../hooks/useClipped";
@@ -12,6 +18,7 @@ import { BubbleReplies, humanBubbleClass, MessageTimestamp } from "./ChatTimelin
 import { CopyButton } from "./CopyButton";
 import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 import { REPLY_BUBBLE_CLASS } from "./chatBubble";
+import { slackAnswerLabel } from "./slack-labels";
 import { AnsweredReview } from "./ReviewQuestion";
 import { Folded } from "./WorkerUpdates";
 import { reviewOffer } from "../../lib/review-offer";
@@ -39,11 +46,15 @@ const ANSWER = "[data-elicitation-answer]";
 export function ElicitationDock({
 	activity,
 	harness,
+	draftScope,
+	currentPendingRequestIdRef,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	/** The session's agent. Antigravity's question fields are read only when it asked. */
 	harness?: string;
+	draftScope?: ChatDraftScope;
+	currentPendingRequestIdRef?: { current: string | undefined };
 	onResolve?: (
 		requestId: string,
 		action: InputAction,
@@ -55,6 +66,7 @@ export function ElicitationDock({
 	const [submitting, setSubmitting] = useState(false);
 	const dockRef = useRef<HTMLDivElement>(null);
 	const [error, setError] = useState<string>();
+	const resolvedRef = useRef(false);
 
 	async function resolve(action: InputAction, content?: Record<string, unknown>) {
 		if (!requestId || !onResolve || submitting) return;
@@ -64,7 +76,9 @@ export function ElicitationDock({
 		setError(undefined);
 		try {
 			await onResolve(requestId, action, content);
+			resolvedRef.current = true;
 			forgetQuestionDraft(activity.id);
+			if (draftScope) clearChatElicitationDraft(draftScope, requestId);
 		} catch (reason) {
 			setError(reason instanceof Error ? reason.message : "The answer could not be sent.");
 		} finally {
@@ -79,12 +93,21 @@ export function ElicitationDock({
 			tabIndex={-1}
 			aria-label="Agent question"
 			data-testid="elicitation-dock"
-			className="elicitation-dock outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
+			className="elicitation-dock select-text outline-none animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate flex max-h-[min(65vh,32rem)] flex-col overflow-hidden rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface shadow-sm"
 		>
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
-				<FormRequest submitting={submitting} activity={activity} harness={harness} disabled={submitting || unavailable} onResolve={resolve} />
+				<FormRequest
+					submitting={submitting}
+					activity={activity}
+					harness={harness}
+					draftScope={draftScope}
+					currentPendingRequestIdRef={currentPendingRequestIdRef}
+					resolvedRef={resolvedRef}
+					disabled={submitting || unavailable}
+					onResolve={resolve}
+				/>
 			)}
 
 			{error ? (
@@ -127,15 +150,17 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 	// The line under the question is the answer, or how the question ended when
 	// there is no answer to show. An answer needs no "Answered" label above it.
 	const showsAnswers = answered && properties.length > 0;
-	const ending = showsAnswers ? null : <p className="text-muted-foreground">{outcome}</p>;
+	const ending = showsAnswers ? null : <p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{outcome}</p>;
+	const slackPlace = answered ? response.slackPlace : undefined;
+	const answeredFrom = slackPlace === undefined ? undefined : slackAnswerLabel(t, slackPlace);
 
 	const offer = reviewOffer(activity);
 	if (offer) return <AnsweredReview activity={activity} offer={offer} content={content} ending={outcome} />;
+	if (cardQuestions(activity, harness, "show")) {
+		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} answeredFrom={answeredFrom} />;
+	}
 	// In a bubbles chat (a bot's) the question reads as the bot's bubble and the
 	// answer as the user's, as if both had been said in the conversation.
-	if (bubbles && cardQuestions(activity, harness, "show")) {
-		return <AnsweredQuestions activity={activity} harness={harness} content={content} ending={outcome === "Question closed" ? t("bots.question.unanswered") : outcome} />;
-	}
 	if (bubbles) {
 		const asked: { key: string; prompt: string; fields: PropertyEntry[]; labelled: boolean }[] = form && groups
 			? groups.flatMap((group) => (group[0] ? [{ key: group[0][0], prompt: questionFormPrompt(form, group[0], activity.detail?.message), fields: group, labelled: false }] : []))
@@ -183,31 +208,35 @@ export function ElicitationHistory({ activity, harness }: { activity: Conversati
 						</Fragment>
 					);
 				})}
+				{answeredFrom ? <p className="self-end px-1 text-xs text-muted-foreground">{answeredFrom}</p> : null}
 			</section>
 		);
 	}
 
 	return (
-		<section aria-label="Agent question history" className="min-w-0 space-y-3 border-l-2 border-border-strong pl-3 text-sm">
+		<section aria-label="Agent question history" className="chat-question-card flex min-w-0 flex-col gap-2 p-1.5 text-sm">
 			{form && groups ? groups.map((group, index) => {
 				const question = group[0];
 				if (!question) return null;
 				return (
-					<div key={question[0]} data-history-question="" className="space-y-0.5">
-						<AskedText asked={questionAsked(form, question, activity.detail?.message)} />
+					<div key={question[0]} data-history-question="" className="flex min-w-0 flex-col gap-1">
+						<div className="px-1.5 pt-1"><AskedText asked={questionAsked(form, question, activity.detail?.message)} /></div>
 						{showsAnswers ? <HistoryAnswers properties={group} content={content} blank={groups.length > 1 && content ? t("bots.question.skipped") : undefined} /> : index === groups.length - 1 ? ending : null}
 					</div>
 				);
 			}) : (
-				<div data-history-question="" className="space-y-0.5">
-					<AskedText asked={{ title: message }} />
-					{schema?.description ? <DockText text={schema.description} className="text-muted-foreground" /> : null}
-					{activity.detail?.inputMode === "url" && activity.detail.url ? (
-						<p className="break-all text-xs text-muted-foreground">{activity.detail.url}</p>
-					) : null}
+				<div data-history-question="" className="flex min-w-0 flex-col gap-1">
+					<div className="px-1.5 pt-1">
+						<AskedText asked={{ title: message }} />
+						{schema?.description ? <DockText text={schema.description} className="text-muted-foreground" /> : null}
+						{activity.detail?.inputMode === "url" && activity.detail.url ? (
+							<p className="break-all text-xs text-muted-foreground">{activity.detail.url}</p>
+						) : null}
+					</div>
 					{showsAnswers ? <HistoryAnswers properties={properties} content={content} labelled /> : ending}
 				</div>
 			)}
+			{answeredFrom ? <p className="px-1.5 pb-1 text-muted-foreground">{answeredFrom}</p> : null}
 		</section>
 	);
 }
@@ -227,21 +256,23 @@ function HistoryAnswers({ properties, content, labelled = false, blank }: {
 }) {
 	const answers = givenAnswers(properties, content);
 	if (answers.length === 0) {
-		return <p className="text-muted-foreground">{blank ?? (content ? "No answer provided" : "Answer unavailable")}</p>;
+		return <p className="px-1.5 pb-1 text-muted-foreground" data-history-ending="">{blank ?? (content ? "No answer provided" : "Answer unavailable")}</p>;
 	}
 	if (!labelled) {
 		return (
 			<>
 				{answers.map(([name, property]) => (
-					<GivenAnswer key={name} text={answerText(property, content?.[name])} />
+					<div key={name} className={ANSWER_ROW} data-history-answer="" data-checked="">
+						<GivenAnswer text={answerText(property, content?.[name])} />
+					</div>
 				))}
 			</>
 		);
 	}
 	return (
-		<dl className="space-y-1.5">
+		<dl className="flex flex-col gap-1">
 			{answers.map(([name, property]) => (
-				<div key={name} className="min-w-0">
+				<div key={name} className={ANSWER_ROW} data-history-answer="" data-checked="">
 					<dt className="text-xs leading-relaxed text-muted-foreground">{propertyLabel([name, property])}</dt>
 					<dd><GivenAnswer text={answerText(property, content?.[name])} /></dd>
 				</div>
@@ -250,13 +281,12 @@ function HistoryAnswers({ properties, content, labelled = false, blank }: {
 	);
 }
 
-/** A pick or a short reply stands out by weight; a written paragraph reads better without it. */
-const BRIEF_ANSWER = 120;
+/** The person's answer reads as the pick on a bot's answered card (AnsweredRow): an option row in the accent wash. */
+const ANSWER_ROW = "chat-question-option min-w-0 rounded-md px-3 py-2";
 
 /** What the person answered: the text to find when scanning back, so it wears the chat's own size. */
 function GivenAnswer({ text }: { text: string }) {
-	const brief = text.length <= BRIEF_ANSWER && !text.includes("\n");
-	return <Folded watch={text}><DockText text={text} size={CHAT_TEXT_SIZE} className={cn("whitespace-normal text-sm text-foreground [&_p]:whitespace-pre-wrap", brief && "font-medium")} /></Folded>;
+	return <Folded watch={text}><DockText text={text} size={CHAT_TEXT_SIZE} className="whitespace-normal text-sm text-foreground [&_p]:whitespace-pre-wrap" /></Folded>;
 }
 
 /** A settled question: a quiet line above its answer, cut to two lines with the rest and any background one click away. */
@@ -459,37 +489,107 @@ function URLRequest({
 	);
 }
 
+const DRAFT_SAVE_DEBOUNCE_MS = 150;
+
 function FormRequest({
 	submitting,
 	activity,
 	harness,
+	draftScope,
+	currentPendingRequestIdRef,
+	resolvedRef,
 	disabled,
 	onResolve,
 }: {
 	activity: ConversationActivity;
 	harness?: string;
 	submitting: boolean;
+	draftScope?: ChatDraftScope;
+	currentPendingRequestIdRef?: { current: string | undefined };
+	resolvedRef: { current: boolean };
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 }) {
+	const { t } = useTranslation();
 	const schema = activity.detail?.schema;
 	const properties = useMemo(() => Object.entries(schema?.properties ?? {}), [schema?.properties]);
 	const form = useMemo(() => questionForm(properties, harness), [properties, harness]);
 	const questionGroups = form?.groups;
 	const otherAnswers = useMemo(() => otherAnswerFields(properties), [properties]);
 	const required = useMemo(() => new Set(schema?.required ?? []), [schema?.required]);
-	// Answers given so far, here or on a bot's question card, come back with the form.
+	const requestId = activity.requestId;
 	const [saved] = useState(() => questionDraft(activity.id));
-	const [values, setValues] = useState<Record<string, InputValue>>(() => ({ ...initialValues(properties), ...(saved?.values as Record<string, InputValue> | undefined) }));
+	const [initialDraft] = useState(() =>
+		draftScope && requestId ? readChatElicitationDraft(draftScope, requestId) : undefined,
+	);
+	const [values, setValues] = useState<Record<string, InputValue>>(() => {
+		if (saved) return saved.values as Record<string, InputValue>;
+		if (initialDraft) return initialDraft.values;
+		return initialValues(properties);
+	});
 	const [missing, setMissing] = useState<Set<string>>(new Set());
-	const [activeQuestion, setActiveQuestion] = useState(() => Math.min(saved?.step ?? 0, Math.max((questionGroups?.length ?? 1) - 1, 0)));
+	const [activeQuestion, setActiveQuestion] = useState(() => {
+		const maxQuestion = Math.max(0, (questionGroups?.length ?? 1) - 1);
+		const step = saved ? saved.step : (initialDraft?.activeQuestion ?? 0);
+		return Math.min(step, maxQuestion);
+	});
 	const opened = useRef({ values, step: activeQuestion });
-	// The card's unsent text is kept only until the dock's own answer changes; then the dock's wins.
 	useEffect(() => {
 		const untouched = values === opened.current.values && activeQuestion === opened.current.step;
+		if (untouched && !questionDraft(activity.id) && !initialDraft) return;
 		keepQuestionDraft(activity.id, untouched ? { ...questionDraft(activity.id), values, step: activeQuestion } : { values, step: activeQuestion });
-	}, [activity.id, values, activeQuestion]);
+	}, [activity.id, values, activeQuestion, initialDraft]);
 	const [collapsed, setCollapsed] = useState(false);
+	const [draftError, setDraftError] = useState<string>();
+	const isPending = activity.status === "pending";
+	const isPendingRef = useRef(isPending);
+	isPendingRef.current = isPending;
+	const hasEditedRef = useRef(
+		Boolean(
+			saved &&
+			(!initialDraft ||
+				saved.step !== initialDraft.activeQuestion ||
+				JSON.stringify(saved.values) !== JSON.stringify(initialDraft.values)),
+		),
+	);
+	const pendingDraftRef = useRef<{ values: Record<string, InputValue>; activeQuestion: number } | null>(null);
+
+	useEffect(() => {
+		if (!isPending) {
+			pendingDraftRef.current = null;
+			return;
+		}
+		if (!draftScope || !requestId || !hasEditedRef.current || resolvedRef.current) return;
+		const nextDraft = { values, activeQuestion };
+		pendingDraftRef.current = nextDraft;
+		const timer = setTimeout(() => {
+			pendingDraftRef.current = null;
+			if (resolvedRef.current || !isPendingRef.current || (currentPendingRequestIdRef && currentPendingRequestIdRef.current !== requestId)) return;
+			const result = writeChatElicitationDraft(draftScope, {
+				requestId,
+				values: nextDraft.values,
+				activeQuestion: nextDraft.activeQuestion,
+			});
+			setDraftError(
+				result.ok ? undefined : t("bots.question.draftSaveFailed"),
+			);
+		}, DRAFT_SAVE_DEBOUNCE_MS);
+		return () => clearTimeout(timer);
+	}, [activeQuestion, currentPendingRequestIdRef, draftScope, isPending, requestId, resolvedRef, t, values]);
+
+	useEffect(() => {
+		return () => {
+			// oxlint-disable-next-line react-hooks/exhaustive-deps -- unmount flush must read latest ref values
+			if (!draftScope || !requestId || resolvedRef.current || !isPendingRef.current || !pendingDraftRef.current || (currentPendingRequestIdRef && currentPendingRequestIdRef.current !== requestId)) return;
+			const pending = pendingDraftRef.current;
+			pendingDraftRef.current = null;
+			writeChatElicitationDraft(draftScope, {
+				requestId,
+				values: pending.values,
+				activeQuestion: pending.activeQuestion,
+			});
+		};
+	}, [currentPendingRequestIdRef, draftScope, requestId, resolvedRef]);
 	const visibleProperties = questionGroups?.[activeQuestion] ?? properties;
 	const hasPreviousQuestion = questionGroups !== undefined && activeQuestion > 0;
 	const hasNextQuestion = questionGroups !== undefined && activeQuestion < questionGroups.length - 1;
@@ -569,6 +669,7 @@ function FormRequest({
 			return;
 		}
 		if (hasNextQuestion) {
+			hasEditedRef.current = true;
 			setActiveQuestion((current) => current + 1);
 			return;
 		}
@@ -593,6 +694,7 @@ function FormRequest({
 			if (property.type === "array") next[name] = [];
 			else delete next[name];
 		}
+		hasEditedRef.current = true;
 		setValues(next);
 		setMissing(new Set());
 		if (hasNextQuestion) {
@@ -652,6 +754,7 @@ function FormRequest({
 									// Unmarked fields are independent, whatever their names.
 									const question = [...otherAnswers].find(([, other]) => other === name)?.[0];
 									const sibling = question ?? otherAnswers.get(name);
+									hasEditedRef.current = true;
 									setValues((current) => {
 										const next: Record<string, InputValue> = { ...current, [name]: value };
 										const singleChoice = sibling && !Array.isArray(current[question ?? name]) && !Array.isArray(value);
@@ -669,6 +772,11 @@ function FormRequest({
 						))}
 					</div>
 				</div>
+				{draftError ? (
+					<p role="alert" className="shrink-0 px-3 pb-1 pt-1.5 text-xs leading-snug text-destructive">
+						{draftError}
+					</p>
+				) : null}
 				<DockFooter>
 					<div className="flex items-center gap-1">
 						{hasPreviousQuestion ? (
@@ -682,6 +790,7 @@ function FormRequest({
 										disabled={disabled}
 										onClick={() => {
 											setMissing(new Set());
+											hasEditedRef.current = true;
 											setActiveQuestion((current) => current - 1);
 										}}
 									>
@@ -700,6 +809,7 @@ function FormRequest({
 										disabled={disabled || step >= activeQuestion}
 										onClick={() => {
 											setMissing(new Set());
+											hasEditedRef.current = true;
 											setActiveQuestion(step);
 										}}
 										className={cn(
@@ -811,13 +921,27 @@ function FormField({
 							? Array.isArray(value) && value.includes(option.value)
 							: value === option.value;
 						return (
-							<label
+							<AnswerLabel
 								key={option.value}
 								className={cn(
 									"relative flex min-w-0 items-start gap-3 rounded-(--radius-control) px-2 py-2 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/40",
 									checked ? "bg-logo-accent/[0.1]" : "hover:bg-interactive-hover",
 								)}
 							>
+								<span className="mt-0.5">
+									<ChoiceMark kind={multi ? "checkbox" : "radio"} checked={checked} />
+								</span>
+								<span className="peer min-w-0 flex-1">
+									<span className="relative z-1 block w-fit max-w-full">
+										<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
+										{option.description ? (
+											<span className="mt-0.5 block break-words text-xs leading-4 text-muted-foreground">
+												{option.description}
+											</span>
+										) : null}
+									</span>
+								</span>
+								{index < 9 ? <ShortcutCaps keys={[String(index + 1)]} className="select-none" /> : null}
 								<input
 									data-elicitation-answer={name}
 									type={multi ? "checkbox" : "radio"}
@@ -827,23 +951,11 @@ function FormField({
 									onChange={() =>
 										onChange(multi ? toggleValue(Array.isArray(value) ? value : [], option.value) : option.value)
 									}
-									// Invisible but laid over the whole row, so a pointer on the row
-									// lands on the real radio rather than on its label.
-									className="absolute inset-0 m-0 size-full opacity-0"
+									// Invisible but laid over the row, so a pointer beside the text lands on the real radio.
+									// It steps aside while the text is pressed, so a highlight can run past the text's end.
+									className="absolute inset-0 m-0 size-full opacity-0 peer-active:pointer-events-none"
 								/>
-								<span className="mt-0.5">
-									<ChoiceMark kind={multi ? "checkbox" : "radio"} checked={checked} />
-								</span>
-								<span className="min-w-0 flex-1">
-									<span className="block break-words text-sm leading-5 text-foreground">{option.label}</span>
-									{option.description ? (
-										<span className="mt-0.5 block break-words text-xs leading-4 text-muted-foreground">
-											{option.description}
-										</span>
-									) : null}
-								</span>
-								{index < 9 ? <ShortcutCaps keys={[String(index + 1)]} /> : null}
-							</label>
+							</AnswerLabel>
 						);
 					})}
 				</div>
@@ -859,7 +971,7 @@ function FormField({
 	if (property.type === "boolean") {
 		return (
 			<>
-				<label
+				<AnswerLabel
 					className={cn(
 						"flex min-h-10 min-w-0 items-center gap-2.5 rounded-(--radius-control) py-2 transition-colors hover:bg-interactive-hover",
 						rows ? "mx-2 px-2" : "px-3",
@@ -884,7 +996,7 @@ function FormField({
 							</span>
 						) : null}
 					</span>
-				</label>
+				</AnswerLabel>
 				{invalid ? (
 					<p id={errorId} role="alert" className={cn("px-3 text-xs text-destructive", rows ? "pb-1" : "pt-1")}>
 						This field is required.
@@ -1016,6 +1128,32 @@ function FormField({
 	);
 }
 
+/** A label whose text can be highlighted without picking its control. */
+function AnswerLabel({ className, children }: { className: string; children: ReactNode }) {
+	const pressed = useRef({ x: 0, y: 0 });
+	return (
+		<label
+			className={className}
+			onMouseDown={(event) => {
+				pressed.current = { x: event.clientX, y: event.clientY };
+			}}
+			onClick={(event) => {
+				if (event.target instanceof HTMLInputElement) return;
+				// Chromium drops a label click once a slip of the pointer selects a letter, so pick here.
+				event.preventDefault();
+				if (event.detail > 2) return;
+				const moved = Math.hypot(event.clientX - pressed.current.x, event.clientY - pressed.current.y);
+				if ((moved > 4 || event.shiftKey) && window.getSelection()?.isCollapsed === false) return;
+				const control = event.currentTarget.control;
+				control?.focus();
+				control?.click();
+			}}
+		>
+			{children}
+		</label>
+	);
+}
+
 function ChoiceMark({ kind, checked }: { kind: "radio" | "checkbox"; checked: boolean }) {
 	if (kind === "checkbox") return <PickBox checked={checked} />;
 	return (
@@ -1093,10 +1231,14 @@ export function questionForm(properties: PropertyEntry[], harness?: string): Que
 }
 
 /** The question a pending request opens on, to read aloud: a half-answered form opens on a later one. */
-export function questionAnnouncement(activity: ConversationActivity, harness?: string): string {
+export function questionAnnouncement(activity: ConversationActivity, harness?: string, draftScope?: ChatDraftScope): string {
 	const schema = activity.detail?.schema;
 	const form = questionForm(Object.entries(schema?.properties ?? {}), harness);
-	const shown = form?.groups[Math.min(questionDraft(activity.id)?.step ?? 0, form.groups.length - 1)]?.[0];
+	const step =
+		questionDraft(activity.id)?.step ??
+		(draftScope && activity.requestId ? readChatElicitationDraft(draftScope, activity.requestId)?.activeQuestion : undefined) ??
+		0;
+	const shown = form?.groups[Math.min(step, form.groups.length - 1)]?.[0];
 	return form && shown ? questionFormPrompt(form, shown, activity.detail?.message) : activity.detail?.message ?? schema?.title ?? activity.summary;
 }
 
@@ -1159,17 +1301,19 @@ export function otherAnswerLabel(property: PropertyEntry[1]): string | undefined
 	return isRecord(marker) && typeof marker.label === "string" && marker.label.trim() ? marker.label.trim() : undefined;
 }
 
-function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {
+export function initialValues(properties: PropertyEntry[]): Record<string, InputValue> {
 	const values: Record<string, InputValue> = {};
 	for (const [name, property] of properties) {
-		if (
+		if (property.type === "array") {
+			const defaults = Array.isArray(property.default) ? property.default : [];
+			const offered = new Set(enumOptions(property).map((option) => option.value));
+			values[name] = [...new Set(defaults.filter((value) => offered.has(value)))];
+		} else if (
 			typeof property.default === "string" ||
 			typeof property.default === "number" ||
 			typeof property.default === "boolean"
 		) {
 			values[name] = property.default;
-		} else if (property.type === "array") {
-			values[name] = [];
 		}
 	}
 	return values;

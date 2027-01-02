@@ -17,6 +17,7 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useState, type
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Square } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
+import { listedSessions } from "../../lib/listed-session";
 import { markSessionLinks } from "../../lib/session-links";
 import { cn } from "../../lib/utils";
 import { AgentAvatar } from "../AgentAvatar";
@@ -493,8 +494,7 @@ function SubagentLineText({ agent }: { agent: Subagent }) {
 	const { t } = useTranslation();
 	const workspaces = useChatLinkWorkspaces();
 	const words = (markdown: string) => {
-		const marked = markSessionLinks(markdown, ({ projectId, sessionId }) =>
-			workspaces.find((workspace) => workspace.id === projectId)?.sessions.find((session) => session.id === sessionId)?.title);
+		const marked = markSessionLinks(markdown, (target) => listedSessions(target, workspaces)[0]?.session.title);
 		return marked.restore(firstLine(plainText(marked.text)));
 	};
 	let text: ReactNode;

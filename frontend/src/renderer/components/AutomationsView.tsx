@@ -105,6 +105,7 @@ import {
 	useRunAutomation,
 	useUpdateAutomation,
 	type Automation,
+	type AutomationRun,
 	type CreateAutomationInput,
 } from "../hooks/useAutomations";
 import {
@@ -456,9 +457,7 @@ export function AutomationsView() {
 									{visibleAutomations.map((entry) => {
 										const isSelected = entry.key === selected?.key;
 										const onSelect = () => setSelectedId(isSelected ? null : entry.key);
-										return entry.cloud
-											? <CloudAutomationRow key={entry.key} rowKey={entry.key} item={entry.cloud} projectName={projectName(entry.projectId)} selected={isSelected} onSelect={onSelect} />
-											: entry.local ? <AutomationRow key={entry.key} rowKey={entry.key} item={entry.local} projectName={projectName(entry.projectId, entry.hostId)} hostLabel={entry.hostId && hostDisplayName(entry.hostId)} selected={isSelected} onSelect={onSelect} /> : null;
+										return <AutomationRow key={entry.key} entry={entry} projectName={projectName(entry.projectId, entry.hostId)} selected={isSelected} onSelect={onSelect} />;
 									})}
 								</div>
 							) : (
@@ -591,23 +590,28 @@ function StatusDot({ state }: { state: "failed" | "ran" | "waiting" }) {
 	);
 }
 
-function AutomationRow({ rowKey, item, projectName, hostLabel, selected, onSelect }: { rowKey: string; item: Automation; projectName: string; hostLabel?: string; selected: boolean; onSelect: () => void }) {
+function AutomationRow({ entry, projectName, selected, onSelect }: { entry: ListedAutomation; projectName: string; selected: boolean; onSelect: () => void }) {
 	const { t, i18n } = useTranslation();
 	const locale = i18n.resolvedLanguage;
 	const scheduleLabel = useScheduleLabel();
-	const failed = item.enabled && item.latestRun?.status === "failed";
-	const failedAt = item.latestRun?.finishedAt ?? item.latestRun?.scheduledFor;
+	const item = entry.cloud ?? entry.local!;
+	const latest = (entry.cloud && cloudAutomationActiveRun(entry.cloud)) ?? item.latestRun;
+	const failed = item.enabled && runFailed(latest?.status);
+	const failedAt = latest?.finishedAt ?? latest?.scheduledFor;
+	const schedule = item.trigger === "call" ? t("automations.whenCalled") : scheduleLabel(item.rrule);
 	return <article>
-		<Pressable id={automationRowId(rowKey)} aria-expanded={selected} aria-controls={selected ? AUTOMATION_DETAILS_ID : undefined} onClick={onSelect}
+		<Pressable id={automationRowId(entry.key)} aria-expanded={selected} aria-controls={selected ? AUTOMATION_DETAILS_ID : undefined} onClick={onSelect}
 			className={cn("flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2.5 text-start", selected ? "bg-interactive-hover" : "hover:bg-interactive-hover")}>
-			<StatusMark state={!item.enabled ? "paused" : failed ? "failed" : item.latestRun ? "ran" : "waiting"} />
+			<StatusMark state={!item.enabled ? "paused" : failed ? "failed" : latest ? "ran" : "waiting"} />
 			<div className="min-w-0 flex-1">
 				<h2 className="flex min-w-0 items-center gap-1.5 text-control font-medium leading-5 text-foreground">
 					<span className="truncate">{item.displayName}</span>
-					{hostLabel ? <>{" "}<HostMark label={hostLabel} className="max-w-1/2 text-caption font-normal" /></> : null}
+					{entry.hostId ? <>{" "}<HostMark label={hostDisplayName(entry.hostId)} className="max-w-1/2 text-caption font-normal" /></> : null}
+					{entry.cloud ? <>{" "}<span className="flex shrink-0 items-center gap-1 text-caption font-normal text-muted-foreground"><Cloud aria-hidden="true" className="size-icon-xs" />{t("automations.cloud.badge")}</span></> : null}
 				</h2>
 				<p className="flex min-w-0 items-center gap-1.5 text-caption leading-5 text-muted-foreground">
-					<span className="truncate">{item.trigger === "call" ? t("automations.whenCalled") : scheduleLabel(item.rrule)}</span>
+					{/* The organization shares a cloud automation, so its row names a timezone that is not this computer's. */}
+					<span className="truncate">{entry.cloud && item.trigger !== "call" && item.timezone !== localTimezone() ? t("automations.cloud.scheduleInZone", { schedule, timezone: item.timezone }) : schedule}</span>
 					<span aria-hidden="true" className="text-passive">·</span>
 					<span className="truncate">{projectName}</span>
 				</p>
@@ -632,8 +636,8 @@ function HostMark({ label, className }: { label: string; className: string }) {
 	);
 }
 
-/** A cloud automation's latest run did not finish: it failed or reached its time limit. */
-function cloudRunFailed(status: string | undefined) {
+/** A run did not finish: it failed or, in the cloud, reached its time limit. */
+function runFailed(status: string | undefined) {
 	return status === "failed" || status === "timed_out";
 }
 
@@ -645,51 +649,6 @@ function cloudRunFailed(status: string | undefined) {
 function runStatusLabel(status: string, reason: string) {
 	const lead = reason.split(/[:：]/, 1)[0]?.trim() ?? "";
 	return lead.localeCompare(status, undefined, { sensitivity: "accent" }) === 0 ? reason : `${status}: ${reason}`;
-}
-
-/** A schedule as a person reads it, with the automation's timezone when it is not this computer's (the organization shares it). */
-function useCloudScheduleLabel() {
-	const { t } = useTranslation();
-	const scheduleLabel = useScheduleLabel();
-	return (item: Pick<CloudAutomation, "rrule" | "timezone" | "trigger">) => item.trigger === "call"
-		? t("automations.whenCalled")
-		: item.timezone === localTimezone()
-		? scheduleLabel(item.rrule)
-		: t("automations.cloud.scheduleInZone", { schedule: scheduleLabel(item.rrule), timezone: item.timezone });
-}
-
-/** An AO Cloud automation's row: as a local one's, with the AO Cloud mark. */
-function CloudAutomationRow({ rowKey, item, projectName, selected, onSelect }: { rowKey: string; item: CloudAutomation; projectName: string; selected: boolean; onSelect: () => void }) {
-	const { t, i18n } = useTranslation();
-	const locale = i18n.resolvedLanguage;
-	const scheduleLabel = useCloudScheduleLabel();
-	const latest = cloudAutomationActiveRun(item) ?? item.latestRun;
-	const failed = item.enabled && cloudRunFailed(latest?.status);
-	const failedAt = latest?.finishedAt ?? latest?.scheduledFor;
-	return <article>
-		<Pressable id={automationRowId(rowKey)} aria-expanded={selected} aria-controls={selected ? AUTOMATION_DETAILS_ID : undefined} onClick={onSelect}
-			className={cn("flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2.5 text-start", selected ? "bg-interactive-hover" : "hover:bg-interactive-hover")}>
-			<StatusMark state={!item.enabled ? "paused" : failed ? "failed" : latest ? "ran" : "waiting"} />
-			<div className="min-w-0 flex-1">
-				<h2 className="flex min-w-0 items-center gap-1.5 text-control font-medium leading-5 text-foreground">
-					<span className="truncate">{item.displayName}</span>{" "}
-					<span className="flex shrink-0 items-center gap-1 text-caption font-normal text-muted-foreground"><Cloud aria-hidden="true" className="size-icon-xs" />{t("automations.cloud.badge")}</span>
-				</h2>
-				<p className="flex min-w-0 items-center gap-1.5 text-caption leading-5 text-muted-foreground">
-					<span className="truncate">{scheduleLabel(item)}</span>
-					<span aria-hidden="true" className="text-passive">·</span>
-					<span className="truncate">{projectName}</span>
-				</p>
-			</div>
-			<span className={cn("sr-only shrink-0 text-caption tabular-nums @md:not-sr-only", failed ? "text-destructive" : item.enabled ? "text-foreground" : "text-muted-foreground")}>
-				{!item.enabled
-					? t("automations.paused")
-					: failed && failedAt
-						? t("automations.failedOn", { date: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(new Date(failedAt)) })
-						: item.nextRunAt ? displayRelativeTime(new Date(item.nextRunAt), t, locale) : null}
-			</span>
-		</Pressable>
-	</article>;
 }
 
 const AUTOMATION_DETAILS_ID = "automation-details";
@@ -790,6 +749,68 @@ function RunNowButton({ name, running, pending, onRun }: { name: string; running
 	);
 }
 
+type ListedRun = Pick<AutomationRun, "id" | "scheduledFor" | "startedAt" | "finishedAt" | "sessionId" | "manual" | "errorMessage"> & { status: string; sessionEnded?: boolean };
+
+function RunHistory({ error, runs = [], onOpenSession }: { error?: string | null; runs?: ListedRun[]; onOpenSession: (sessionId: string) => void }) {
+	const { t, i18n } = useTranslation();
+	const locale = i18n.resolvedLanguage;
+	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
+	if (!error && !runs.length) return null;
+	return (
+		<section className="flex flex-col gap-1">
+			<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
+			{error ? (
+				<p role="alert" className="py-2 text-xs text-destructive">{error}</p>
+			) : (
+				<>
+					<ul className="divide-y divide-border">
+						{runs.slice(0, visibleRuns).map((run) => {
+							const failed = runFailed(run.status);
+							const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
+							const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
+							const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
+							return (
+								<li key={run.id} data-testid="automation-run" data-session={run.sessionId} className="flex min-h-9 items-center gap-2.5 py-1.5">
+									<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
+									<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
+										{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
+										{run.manual ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
+										{run.sessionEnded ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.sessionEnded")}</span> : null}
+									</p>
+									{run.errorMessage ? (
+										// The error stays one hover or focus away, so a long message never stretches the row.
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<Pressable type="button" aria-label={runStatusLabel(status, run.errorMessage)} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
+													{status}
+													<CircleAlert aria-hidden="true" className={cn("size-icon-sm", run.status === "skipped" ? "text-muted-foreground" : "text-destructive")} />
+												</Pressable>
+											</TooltipTrigger>
+											<TooltipContent side="left" className="max-w-72 break-words">{run.errorMessage}</TooltipContent>
+										</Tooltip>
+									) : (
+										<span className={statusClass}>{status}</span>
+									)}
+									{run.sessionId ? (
+										<Button type="button" size="icon-xs" variant="quiet" aria-label={t(run.sessionEnded ? "automations.cloud.viewSession" : "automations.runs.openSession")} onClick={() => onOpenSession(run.sessionId!)}>
+											<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
+										</Button>
+									) : null}
+								</li>
+							);
+						})}
+					</ul>
+					{runs.length > visibleRuns ? (
+						<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
+							{t("automations.runs.showMore")}
+						</Button>
+					) : null}
+				</>
+			)}
+		</section>
+	);
+}
+
 /** The selected automation beside the list: its actions, schedule, runs and prompt. */
 function AutomationDetails({ item, hostId, hostLabel, projectName, busy, runNowPending, onClose, onEdit, onDelete, onToggle, onRunNow }: { item: Automation; hostId?: HostId; hostLabel?: string; projectName: string; busy: boolean; runNowPending: boolean; onClose: () => void; onEdit?: () => void; onDelete: () => void; onToggle: (enabled: boolean) => Promise<void>; onRunNow: () => void }) {
 	const runs = useAutomationRuns(item.id, hostId);
@@ -804,7 +825,6 @@ function AutomationDetails({ item, hostId, hostLabel, projectName, busy, runNowP
 	const blockingSessionId = blockingRun?.sessionId;
 	const runOpen = Boolean(item.activeRun) || (item.latestRun?.status === "pending" && (item.enabled || Boolean(item.latestRun.manual)));
 	const closeRef = useRef<HTMLButtonElement>(null);
-	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
 	return (
 		<DetailsPanel label={item.displayName} closeRef={closeRef}>
 				<header className="flex flex-col gap-3">
@@ -866,58 +886,7 @@ function AutomationDetails({ item, hostId, hostLabel, projectName, busy, runNowP
 					<h3 className={FORM_CAPTION_CLASS}>{t("automations.field.eachRun")}</h3>
 					<p className="text-sm text-foreground">{t(item.continueSession ? "automations.eachRun.continue" : "automations.eachRun.fresh")}</p>
 				</section>
-				{runs.error || runs.data?.length ? (
-					<section className="flex flex-col gap-1">
-						<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
-						{runs.error ? (
-							<p role="alert" className="py-2 text-xs text-destructive">{runs.error.message}</p>
-						) : runs.data?.length ? (
-							<>
-								<ul className="divide-y divide-border">
-									{runs.data.slice(0, visibleRuns).map((run) => {
-										const failed = run.status === "failed";
-										const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
-										const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
-										const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
-										return (
-											<li key={run.id} className="flex min-h-9 items-center gap-2.5 py-1.5">
-												<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
-												<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
-													{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
-													{run.manual ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
-												</p>
-												{run.errorMessage ? (
-													// The error stays one hover or focus away, so a long message never stretches the row.
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<Pressable type="button" aria-label={`${status}: ${run.errorMessage}`} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
-																{status}
-																<CircleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
-															</Pressable>
-														</TooltipTrigger>
-														<TooltipContent side="left" className="max-w-72 break-words">{run.errorMessage}</TooltipContent>
-													</Tooltip>
-												) : (
-													<span className={statusClass}>{status}</span>
-												)}
-												{run.sessionId ? (
-													<Button type="button" size="icon-xs" variant="quiet" aria-label={t("automations.runs.openSession")} onClick={() => openSession(run.sessionId!)}>
-														<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-													</Button>
-												) : null}
-											</li>
-										);
-									})}
-								</ul>
-								{runs.data.length > visibleRuns ? (
-									<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
-										{t("automations.runs.showMore")}
-									</Button>
-								) : null}
-							</>
-						) : null}
-					</section>
-				) : null}
+				<RunHistory error={runs.error?.message} runs={runs.data} onOpenSession={openSession} />
 				<DetailsPrompt prompt={item.prompt} />
 		</DetailsPanel>
 	);
@@ -938,7 +907,6 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 	const locale = i18n.resolvedLanguage;
 	const scheduleLabel = useScheduleLabel();
 	const closeRef = useRef<HTMLButtonElement>(null);
-	const [visibleRuns, setVisibleRuns] = useState(RUNS_PAGE_SIZE);
 	const runAs = item.runAs.displayName || item.runAs.email || t("automations.cloud.runAsUnknown");
 	const latestError = item.latestRun ? cloudRunErrorMessage(item.latestRun, t) : undefined;
 	const called = item.trigger === "call";
@@ -1048,66 +1016,20 @@ function CloudAutomationDetails({ item, userId, sessionTerminated, projectName, 
 					<p className="text-sm text-foreground">{t(item.deleteSessionOnComplete ? "automations.eachRun.fresh" : "automations.eachRun.continue")}</p>
 				</section>
 			)}
-			{runs.error || runs.data?.length ? (
-				<section className="flex flex-col gap-1">
-					<h3 className={FORM_CAPTION_CLASS}>{t("automations.runs.title")}</h3>
-					{runs.error ? (
-						<p role="alert" className="py-2 text-xs text-destructive">{cloudAutomationErrorMessage(runs.error, t)}</p>
-					) : runs.data?.length ? (
-						<>
-							<ul className="divide-y divide-border">
-								{runs.data.slice(0, visibleRuns).map((run) => {
-									const failed = cloudRunFailed(run.status);
-									const duration = run.status === "completed" && run.startedAt && run.finishedAt ? formatDuration(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : null;
-									const status = duration ?? t(`automations.runStatus.${run.status}`, { defaultValue: run.status });
-									const statusClass = cn("shrink-0 text-xs tabular-nums", failed ? "text-destructive" : "text-muted-foreground");
-									const runError = cloudRunErrorMessage(run, t);
-									const sessionId = run.sessionId;
-									// An ended session is still readable (and restorable), never live. The
-									// session list says which have ended; one it does not carry ended with
-									// its settled run only when the automation deletes its runs' sessions.
-									// Otherwise the session stays, paused, and the next run continues in it.
-									const sessionEnded = Boolean(sessionId) && (sessionTerminated.get(sessionId!) ?? (!isCloudRunInFlight(run) && item.deleteSessionOnComplete));
-									return (
-										<li key={run.id} data-testid="automation-run" data-session={sessionId} className="flex min-h-9 items-center gap-2.5 py-1.5">
-											<StatusDot state={failed ? "failed" : run.status === "completed" ? "ran" : "waiting"} />
-											<p className="min-w-0 flex-1 truncate text-sm tabular-nums text-foreground">
-												{displayRelativeTime(new Date(run.scheduledFor), t, locale)}
-												{run.trigger === "manual" ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.manual")}</span> : null}
-												{sessionEnded ? <span className="ms-2 text-xs text-muted-foreground">{t("automations.cloud.sessionEnded")}</span> : null}
-											</p>
-											{runError ? (
-												// The reason stays one hover or focus away, so a long message never stretches the row.
-												<Tooltip>
-													<TooltipTrigger asChild>
-														<Pressable type="button" aria-label={runStatusLabel(status, runError)} className={cn("text-center", GHOST_PILL_CLASS, statusClass, "-mx-1.5 inline-flex h-control-sm items-center gap-1 rounded-md px-1.5 outline-none")}>
-															{status}
-															<CircleAlert aria-hidden="true" className={cn("size-icon-sm", failed ? "text-destructive" : "text-muted-foreground")} />
-														</Pressable>
-													</TooltipTrigger>
-													<TooltipContent side="left" className="max-w-72">{runError}</TooltipContent>
-												</Tooltip>
-											) : (
-												<span className={statusClass}>{status}</span>
-											)}
-											{sessionId ? (
-												<Button type="button" size="icon-xs" variant="quiet" aria-label={t(sessionEnded ? "automations.cloud.viewSession" : "automations.runs.openSession")} onClick={() => void navigate(sessionNavigateTarget(item.projectId, sessionId))}>
-													<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
-												</Button>
-											) : null}
-										</li>
-									);
-								})}
-							</ul>
-							{runs.data.length > visibleRuns ? (
-								<Button type="button" size="sm" variant="quiet" className="-ms-2.5 self-start" onClick={() => setVisibleRuns(visibleRuns + RUNS_PAGE_SIZE)}>
-									{t("automations.runs.showMore")}
-								</Button>
-							) : null}
-						</>
-					) : null}
-				</section>
-			) : null}
+			<RunHistory
+				error={cloudAutomationErrorMessage(runs.error, t)}
+				runs={runs.data?.map((run) => ({
+					...run,
+					manual: run.trigger === "manual",
+					errorMessage: cloudRunErrorMessage(run, t),
+					// An ended session is still readable (and restorable), never live. The
+					// session list says which have ended; one it does not carry ended with
+					// its settled run only when the automation deletes its runs' sessions.
+					// Otherwise the session stays, paused, and the next run continues in it.
+					sessionEnded: Boolean(run.sessionId) && (sessionTerminated.get(run.sessionId!) ?? (!isCloudRunInFlight(run) && item.deleteSessionOnComplete)),
+				}))}
+				onOpenSession={(sessionId) => void navigate(sessionNavigateTarget(item.projectId, sessionId))}
+			/>
 			<DetailsPrompt prompt={item.prompt} />
 		</DetailsPanel>
 	);

@@ -445,48 +445,118 @@ describe("ProjectSettingsForm", () => {
 		});
 	});
 
-	it("in Orchestrator V2 shows the objective and its rules, edits them and clears it", async () => {
-		mockProject({
-			id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
-			config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" } },
-			identity: { name: "Release Bot", nameSet: true, color: "violet", setUp: true, objective: "Keep CI green.", objectiveRules: "- Fix red builds first" },
-		} as unknown as Parameters<typeof mockProject>[0]);
-		patchMock.mockResolvedValue({ data: { project: { identity: { name: "Release Bot", color: "violet", setUp: true, nameSet: true, objective: "Keep CI green.", objectiveRules: "- Fix red builds first\n- Then flaky tests" } } }, error: undefined });
+	describe("the text fields of an Orchestrator V2 page", () => {
+		let stored: { identity: Record<string, unknown>; config: Record<string, unknown> } & Record<string, unknown>;
+		beforeEach(() => {
+			stored = {
+				id: "shop", name: "shop-web", kind: "single_repo", path: "/repo/shop", repo: "", defaultBranch: "main",
+				config: { worker: { agent: "codex" }, orchestrator: { agent: "claude-code" }, agentRules: "Run focused tests.", orchestratorRules: "Ask before a review." },
+				identity: { name: "Release Bot", nameSet: true, color: "violet", setUp: true, objective: "Keep CI green.", objectiveRules: "- Fix red builds first" },
+			};
+			mockProject(stored);
+			const readProject = getMock.getMockImplementation()!;
+			getMock.mockImplementation(async (path: string) => path === "/api/v1/projects/{id}" ? { data: { status: "ok", project: stored }, error: undefined } : readProject(path));
+			patchMock.mockImplementation(async (path: string, { body }: { body: Record<string, string> }) => {
+				stored = path.endsWith("/identity") ? { ...stored, identity: { ...stored.identity, ...body } } : { ...stored, config: { ...stored.config, ...body } };
+				return { data: { project: stored }, error: undefined };
+			});
+			putMock.mockResolvedValue({ data: { project: {} }, error: undefined });
+		});
+		const objectiveSaves = () => patchMock.mock.calls.filter(([path]) => path === "/api/v1/projects/{id}/identity").map(([, init]) => init.body);
 
-		renderSettings("shop", undefined, undefined, true);
+		it("saves the objective on click-away, undoes the save, and takes an unsaved edit back on Escape", async () => {
+			renderSettings("shop", undefined, undefined, true);
+			const objective = await screen.findByRole("textbox", { name: "Objective" });
+			expect(screen.queryByText("- Fix red builds first")).toBeNull();
+			await userEvent.type(objective, " Always.");
+			expect(screen.getByText("Saves when you click away · Esc to undo")).toBeInTheDocument();
+			expect(objectiveSaves()).toEqual([]);
+			await userEvent.click(document.body);
+			await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+			await waitFor(() => expect(objective).toHaveValue("Keep CI green."));
+			expect(objectiveSaves()).toEqual([{ objective: "Keep CI green. Always." }, { objective: "Keep CI green." }]);
 
-		expect(await screen.findByText("Keep CI green.")).toBeInTheDocument();
-		expect(screen.getByText("- Fix red builds first")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
-		expect(screen.queryByRole("button", { name: "Template" })).toBeNull();
-		await userEvent.type(screen.getByLabelText("How it works toward it"), "\n- Then flaky tests");
-		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
+			await userEvent.type(objective, " Never mind.{Escape}");
+			expect(objective).toHaveValue("Keep CI green.");
+			await userEvent.click(document.body);
+			expect(objectiveSaves()).toHaveLength(2);
+			expect(putMock).not.toHaveBeenCalled();
+		});
 
-		await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/identity", {
-			params: { path: { id: "shop" } },
-			body: { objectiveRules: "- Fix red builds first\n- Then flaky tests" },
-		}));
-		await screen.findByRole("button", { name: "Edit objective" });
-		expect(screen.getByText(/- Then flaky tests/)).toBeInTheDocument();
-		expect(putMock).not.toHaveBeenCalled();
+		it("keeps text whose save failed, also when the page is closed and opened again", async () => {
+			const saved = patchMock.getMockImplementation()!;
+			patchMock.mockResolvedValue({ data: undefined, error: { message: "The daemon is not running" } });
+			const { unmount } = render(<QueryClientProvider client={new QueryClient()}><ProjectSettingsForm projectId="shop" asOrchestrator /></QueryClientProvider>);
+			await userEvent.type(await screen.findByRole("textbox", { name: "Objective" }), " Always.");
+			await userEvent.click(document.body);
+			expect(await screen.findByText("The daemon is not running")).toBeInTheDocument();
+			expect(screen.getByRole("textbox", { name: "Objective" })).toHaveValue("Keep CI green. Always.");
+			unmount();
 
-		patchMock.mockResolvedValue({ data: { project: { identity: { name: "Release Bot", color: "violet", setUp: true, nameSet: true } } }, error: undefined });
-		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
-		await userEvent.clear(screen.getByLabelText("Objective"));
-		await userEvent.type(screen.getByLabelText("Objective"), "   ");
-		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
-		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		expect(patchMock).toHaveBeenCalledTimes(1);
-		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
-		expect(screen.getByText("Keep CI green.")).toBeInTheDocument();
+			patchMock.mockImplementation(saved);
+			renderSettings("shop", undefined, undefined, true);
+			const reopened = await screen.findByRole("textbox", { name: "Objective" });
+			expect(reopened).toHaveValue("Keep CI green. Always.");
+			const sent = objectiveSaves().length;
+			await userEvent.click(reopened);
+			await userEvent.click(document.body);
+			submitSettings();
+			expect(objectiveSaves()).toHaveLength(sent);
+			await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+			await waitFor(() => expect(stored.identity.objective).toBe("Keep CI green. Always."));
+		});
 
-		await userEvent.click(screen.getByRole("button", { name: "Edit objective" }));
-		await userEvent.clear(screen.getByLabelText("Objective"));
-		await userEvent.click(screen.getByRole("button", { name: "Save objective" }));
-		await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear objective" }));
-		await waitFor(() => expect(patchMock).toHaveBeenLastCalledWith("/api/v1/projects/{id}/identity", { params: { path: { id: "shop" } }, body: { objective: "" } }));
-		expect(await screen.findByRole("button", { name: "Set objective" })).toBeInTheDocument();
+		it("undoes to a change someone else made while the text was being edited", async () => {
+			const queryClient = renderSettings("shop", undefined, undefined, true);
+			const objective = await screen.findByRole("textbox", { name: "Objective" });
+			await userEvent.type(objective, " Always.");
+			stored = { ...stored, identity: { ...stored.identity, objective: "Ship weekly." } };
+			await act(async () => { await queryClient.invalidateQueries(); });
+			expect(objective).toHaveValue("Keep CI green. Always.");
+			await userEvent.click(document.body);
+			await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+			await waitFor(() => expect(stored.identity.objective).toBe("Ship weekly."));
+		});
+
+		it("clears the objective only once that is confirmed", async () => {
+			renderSettings("shop", undefined, undefined, true);
+			const objective = await screen.findByRole("textbox", { name: "Objective" });
+			await userEvent.clear(objective);
+			await userEvent.tab();
+			await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+			expect(objective).toHaveValue("Keep CI green.");
+			expect(objectiveSaves()).toEqual([]);
+
+			await userEvent.clear(objective);
+			await userEvent.tab();
+			await userEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Clear objective" }));
+			await waitFor(() => expect(objectiveSaves()).toEqual([{ objective: "" }]));
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+		});
+
+		it("carries the stored instructions over, and a later settings save keeps an edit to them", async () => {
+			const queryClient = renderSettings("shop", undefined, undefined, true);
+			const instructions = await screen.findByRole("textbox", { name: "Your instructions" });
+			expect(instructions).toHaveValue("Ask before a review.");
+			await userEvent.type(instructions, " Keep updates short.");
+			await userEvent.click(screen.getByRole("switch", { name: "Show background updates" }));
+			await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+			expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", { params: { path: { id: "shop" } }, body: { orchestratorRules: "Ask before a review. Keep updates short." } });
+			expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", expect.objectContaining({
+				body: expect.objectContaining({ config: expect.objectContaining({ agentRules: "Run focused tests.", orchestratorRules: "Ask before a review. Keep updates short." }) }),
+			}));
+			queryClient.clear();
+		});
+
+		it("edits the workers' instructions in the Worker card on Agents", async () => {
+			renderSettings("shop", undefined, "agents", true);
+			const instructions = await screen.findByRole("textbox", { name: "Instructions" });
+			expect(instructions).toHaveValue("Run focused tests.");
+			await userEvent.type(instructions, " Use pnpm.");
+			await userEvent.click(document.body);
+			await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", { params: { path: { id: "shop" } }, body: { agentRules: "Run focused tests. Use pnpm." } }));
+		});
 	});
 
 	it("in Orchestrator V2 turns on background updates, off by default", async () => {

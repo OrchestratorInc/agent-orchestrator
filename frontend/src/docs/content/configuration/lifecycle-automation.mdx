@@ -21,7 +21,7 @@ For a step-by-step pull-request workflow, see [Handle CI and review feedback](/g
 | Orchestrator review finished | Creates a notification when a reviewer approves or asks for changes |
 | Session needs input | Creates a durable notification for human attention |
 
-CI failures and merge conflicts reach the agent only while the session's **Automatically fix CI failures** switch is on, and review comments only while **Automatically fix review comments** is on. Both start on; set the project defaults for new sessions with `autoInjectCI` and `autoInjectReview`, and PR-merge termination with `terminateOnPrMerge` (see [Projects](/configuration/projects#configuration-fields)).
+CI failures, review comments and merge conflicts reach the agent only while their switches under the session's **Auto fix PR** are on: **Fix CI failures**, **Fix review comments** and **Fix merge conflicts**. All three start on, and **Auto fix PR** turns them on or off together. Set the project defaults for new sessions with `autoInjectCI`, `autoInjectReview` and `autoInjectConflicts`, and PR-merge termination with `terminateOnPrMerge` (see [Projects](/configuration/projects#configuration-fields)).
 
 Messages are signature-deduplicated, so an unchanged set of failures or comments is not sent on every poll. A changed failure set or changed unresolved feedback can produce a fresh nudge.
 

@@ -164,7 +164,7 @@ function useCloudPRWrites(cloud: WorkspaceSession["cloud"] | undefined, sessionI
 	return {
 		changeState: (action: PRStateAction) => client.changePullRequestState(cloud.orgId, sessionId, pr.number, { prUrl: pr.url, action }),
 		// Squash is the control plane's default: it is left out, so the merge reads as before.
-		merge: (method: PRMergeMethod) => client.mergeSessionPullRequest(cloud.orgId, sessionId, pr.number, { prUrl: pr.url, expectedHeadSha: pr.headSha, ...(method === "squash" ? {} : { method }) }),
+		merge: (method: PRMergeMethod, expectedHeadSha: string) => client.mergeSessionPullRequest(cloud.orgId, sessionId, pr.number, { prUrl: pr.url, expectedHeadSha, ...(method === "squash" ? {} : { method }) }),
 	};
 }
 
@@ -244,7 +244,7 @@ export function usePRMerge(pr: SessionPRSummary, sessionId: string, hostId?: str
 			if (usePreviewData) return undefined;
 			if (cloudWrites) {
 				try {
-					await cloudWrites.merge(method);
+					await cloudWrites.merge(method, expectedHeadSha);
 				} catch (error) {
 					throw new AoError("CLOUD_PR_MERGE_FAILED", error instanceof Error && error.message ? error.message : t("pr.merge.failed", { number: pr.number }));
 				}

@@ -57,6 +57,7 @@ export type GlobalSettingsSection =
 	| "notifications"
 	| "apiKeys"
 	| "secrets"
+	| "slack"
 	| "billing"
 	| "remoteHosts"
 	| "coder"
@@ -72,7 +73,7 @@ export type GlobalSettingsSection =
 	| "help";
 
 /** Project settings pages. */
-export type ProjectSettingsSection = ProjectFormSection | "environment" | "secrets" | "scripts" | "repositories" | "instructions" | "sharing";
+export type ProjectSettingsSection = ProjectFormSection | "environment" | "secrets" | "slack" | "scripts" | "repositories" | "instructions" | "sharing";
 
 /** Which failure a "Show diagnostics" shortcut is about: the job it produced,
  * if any, and the error the user saw. */
@@ -163,13 +164,15 @@ function pruneTaskTabs(tabs: BackgroundTaskTab[], active: string | undefined, se
 export type InspectorSessionState = {
 	isOpen: boolean;
 	view: InspectorView;
+	/** The tab shown while `view` is gone. Never saved, and dropped as soon as a tab is chosen. */
+	fallbackView?: InspectorView;
 	/** Open modular inspector tabs for this session, in order; Summary can be closed like the rest. */
 	openTabs?: InspectorView[];
 	/** The current non-empty browser content lifecycle has already been revealed. */
 	browserContentRevealed?: boolean;
 	/** Real browser activity occurred while Browser was not visible. */
 	browserUnseen?: boolean;
-	/** The session's chat has subagents, so the inspector offers its Subagents tab. */
+	/** Whether the session's chat has subagents, so the inspector offers its Subagents tab; undefined until the chat knows. */
 	subagentsAvailable?: boolean;
 	/** An artifact was registered while the user was busy in the inspector. */
 	artifactsUnseen?: boolean;
@@ -351,6 +354,7 @@ export type UiState = {
 	/** Experimental: connect to AO daemons on other machines. Default off. */
 	remoteHosts: boolean;
 	autoUpdateRemoteHosts: boolean;
+	remoteHostsPageOpen: boolean;
 	/** Updating a harness from the update notice also updates it on connected hosts that have it. Default off. */
 	syncHarnessUpdates: boolean;
 	/** Sends this computer's skills to every connected remote host. Default off. */
@@ -386,6 +390,8 @@ export type UiState = {
 	navigationGestures: boolean;
 	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
 	openOrchestratorOnProjectClick: boolean;
+	/** The one-time offer of Orchestrator V2 was answered, or V2 was already on. It never opens by itself again. */
+	orchestratorV2OfferSeen: boolean;
 	prSettingsHintSeen: boolean;
 	followUpLineHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
@@ -404,6 +410,13 @@ export type UiState = {
 	// Full-window first-run onboarding is showing; transient shell notices wait.
 	firstRunOnboardingOpen: boolean;
 	setFirstRunOnboardingOpen: (open: boolean) => void;
+	/** First-run onboarding is finished, skipped or was never due, so one-time offers may show. */
+	firstRunOnboardingSettled: boolean;
+	settleFirstRunOnboarding: () => void;
+	/** What opened the Try Orchestrator V2 pop-up: the one-time offer or the switch in Settings. Null while closed. */
+	orchestratorV2Intro: "offer" | "settings" | null;
+	openOrchestratorV2Intro: (from: "offer" | "settings") => void;
+	closeOrchestratorV2Intro: () => void;
 	/** Bumped by Developer mode's Replay onboarding; the flow reopens on each change. */
 	onboardingReplayRequest: number;
 	requestOnboardingReplay: () => void;
@@ -481,6 +494,7 @@ export type UiState = {
 	setDeveloperMode: (enabled: boolean) => void;
 	setRemoteHosts: (enabled: boolean) => void;
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
+	setRemoteHostsPageOpen: (open: boolean) => void;
 	setSyncHarnessUpdates: (enabled: boolean) => void;
 	setShareSkillsWithRemoteHosts: (enabled: boolean) => void;
 	setDiagnostics: (enabled: boolean) => void;
@@ -498,6 +512,7 @@ export type UiState = {
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
+	markOrchestratorV2OfferSeen: () => void;
 	markPrSettingsHintSeen: () => void;
 	markFollowUpLineHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
@@ -563,6 +578,8 @@ export type UiState = {
 	acknowledgeFailedTask: (sessionId: string, task: BackgroundTask) => void;
 	openInspectorTab: (sessionId: string, view: InspectorView) => void;
 	closeInspectorTab: (sessionId: string, view: InspectorView) => void;
+	/** Shows a neighbour while the chosen tab is gone; the choice itself is left alone. */
+	setInspectorFallbackView: (sessionId: string, view: InspectorView | undefined) => void;
 	reorderInspectorTabs: (sessionId: string, orderedTabs: InspectorView[]) => void;
 	/**
 	 * Runs the "entering this session" defaults — Summary tab, baseline browser
@@ -574,7 +591,7 @@ export type UiState = {
 	initializeInspectorSession: (sessionId: string, hasBrowserContent: boolean, hasInspector: boolean) => void;
 	setBrowserContentRevealed: (sessionId: string, revealed: boolean) => void;
 	setBrowserUnseen: (sessionId: string, unseen: boolean) => void;
-	setSubagentsAvailable: (sessionId: string, available: boolean) => void;
+	setSubagentsAvailable: (sessionId: string, available: boolean | undefined) => void;
 	setArtifactsUnseen: (sessionId: string, unseen: boolean) => void;
 	setCanvasUnseen: (sessionId: string, unseen: boolean) => void;
 	setComputerUseUnseen: (sessionId: string, unseen: boolean) => void;
@@ -644,6 +661,7 @@ const chatFollowUpModeStorageKey = "ao.chatFollowUpMode";
 const botChatStylesStorageKey = "ao.botChatStyles";
 const navigationGesturesStorageKey = "ao.navigationGestures";
 export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
+export const orchestratorV2OfferSeenStorageKey = "ao.orchestratorV2OfferSeen";
 export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
 export const followUpLineHintSeenStorageKey = "ao.followUpLineHintSeen";
 const renderMathStorageKey = "ao.renderMath";
@@ -732,6 +750,49 @@ function sameArtifactsView(a: RememberedArtifactsView | undefined, b: Remembered
 	return a !== undefined && a.path === b.path && a.awaited === b.awaited && a.htmlSource === b.htmlSource
 		&& a.previewVersion === b.previewVersion && a.zoom === b.zoom && a.requestKey === b.requestKey
 		&& a.scroll?.x === b.scroll?.x && a.scroll?.y === b.scroll?.y;
+}
+
+/** The tab the session's sidebar shows, which is a neighbour while the chosen one is gone. */
+export function shownInspectorView(sessions: Record<string, InspectorSessionState>, sessionId: string): InspectorView {
+	const current = sessions[sessionId];
+	return current?.fallbackView ?? current?.view ?? "summary";
+}
+
+type SavedInspectorTabs = Pick<InspectorSessionState, "isOpen" | "view" | "openTabs">;
+const inspectorTabsStorageKey = "ao.inspector.tabs";
+const MAX_SAVED_INSPECTORS = 200;
+
+// Browser tab ids start over with the app, so a saved one means the session's browser.
+const savedTab = (tab: InspectorView): InspectorView => (tab.startsWith("browser:") ? "browser" : tab);
+
+function readInspectorTabs(): Record<string, SavedInspectorTabs> {
+	try {
+		const saved: unknown = JSON.parse(getLocalStorage()?.getItem(inspectorTabsStorageKey) ?? "{}");
+		if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+		return Object.fromEntries(Object.entries(saved as Record<string, SavedInspectorTabs>).filter(([, tabs]) =>
+			typeof tabs?.isOpen === "boolean" && typeof tabs.view === "string"
+			&& (tabs.openTabs === undefined || (Array.isArray(tabs.openTabs) && tabs.openTabs.every((tab) => typeof tab === "string")))));
+	} catch {
+		return {};
+	}
+}
+
+function writeInspectorTabs(sessions: Record<string, InspectorSessionState>, previous: Record<string, InspectorSessionState>): void {
+	const changed = Object.entries(sessions).filter(([id, now]) => {
+		const was = previous[id];
+		return was !== now && (was?.isOpen !== now.isOpen || was.view !== now.view || was.openTabs !== now.openTabs);
+	});
+	if (changed.length === 0) return;
+	const saved = readInspectorTabs();
+	for (const [id, { isOpen, view, openTabs }] of changed) {
+		delete saved[id];
+		saved[id] = { isOpen, view: savedTab(view), openTabs: openTabs && [...new Set(openTabs.map(savedTab))] };
+	}
+	try {
+		getLocalStorage()?.setItem(inspectorTabsStorageKey, JSON.stringify(Object.fromEntries(Object.entries(saved).slice(-MAX_SAVED_INSPECTORS))));
+	} catch {
+		// Tabs that do not fit are not saved: the next start opens without them.
+	}
 }
 
 function inspectorState(sessions: Record<string, InspectorSessionState>, sessionId: string): InspectorSessionState {
@@ -857,7 +918,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	workbenchTab: "changes",
 	isSidebarOpen: initialSidebarOpen(),
 	isQuickDetailsOpen: initialQuickDetailsOpen(),
-	inspectorSessions: {},
+	inspectorSessions: readInspectorTabs(),
 	isCommandPaletteOpen: false,
 	newChatSending: false,
 	settingsModal: null,
@@ -868,6 +929,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	developerMode: initialDeveloperModeValue,
 	remoteHosts: initialRemoteHosts(),
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
+	remoteHostsPageOpen: false,
 	syncHarnessUpdates: getLocalStorage()?.getItem(syncHarnessUpdatesStorageKey) === "true",
 	shareSkillsWithRemoteHosts: getLocalStorage()?.getItem(shareSkillsWithRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
@@ -885,6 +947,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	botChatStyles: initialBotChatStyles(),
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
+	orchestratorV2OfferSeen: getLocalStorage()?.getItem(orchestratorV2OfferSeenStorageKey) === "true",
 	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
 	followUpLineHintSeen: getLocalStorage()?.getItem(followUpLineHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
@@ -895,6 +958,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 	endFirstRunLaunch: () => set({ firstRunLaunch: false }),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
+	firstRunOnboardingSettled: false,
+	settleFirstRunOnboarding: () => set({ firstRunOnboardingSettled: true }),
+	orchestratorV2Intro: null,
+	openOrchestratorV2Intro: (from) => set({ orchestratorV2Intro: from }),
+	closeOrchestratorV2Intro: () => set({ orchestratorV2Intro: null }),
 	onboardingReplayRequest: 0,
 	requestOnboardingReplay: () => set((state) => ({ onboardingReplayRequest: state.onboardingReplayRequest + 1 })),
 	projectCreationPending: false,
@@ -1020,6 +1088,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(remoteHostsStorageKey, String(remoteHosts));
 		set({ remoteHosts });
 	},
+	setRemoteHostsPageOpen: (remoteHostsPageOpen) => set({ remoteHostsPageOpen }),
 	setAutoUpdateRemoteHosts: (autoUpdateRemoteHosts) => {
 		getLocalStorage()?.setItem(autoUpdateRemoteHostsStorageKey, String(autoUpdateRemoteHosts));
 		set({ autoUpdateRemoteHosts });
@@ -1096,6 +1165,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}
 		telemetry.setProjectClickOpensOrchestratorSnapshot?.(openOrchestratorOnProjectClick);
 		set({ openOrchestratorOnProjectClick });
+	},
+	markOrchestratorV2OfferSeen: () => {
+		try {
+			getLocalStorage()?.setItem(orchestratorV2OfferSeenStorageKey, "true");
+		} catch {
+			// Persistence is best-effort; in memory it still never opens again this run.
+		}
+		set({ orchestratorV2OfferSeen: true });
 	},
 	markPrSettingsHintSeen: () => {
 		try {
@@ -1350,7 +1427,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
+					[sessionId]: { ...current, view, fallbackView: undefined, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
 				},
 			};
 		}),
@@ -1365,7 +1442,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
+					[sessionId]: { ...current, view, fallbackView: undefined, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
 				},
 			};
 		}),
@@ -1382,9 +1459,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, openTabs: nextTabs, view: nextView },
+					[sessionId]: { ...current, openTabs: nextTabs, view: nextView, fallbackView: undefined },
 				},
 			};
+		}),
+	setInspectorFallbackView: (sessionId, fallbackView) =>
+		set((state) => {
+			const current = state.inspectorSessions[sessionId];
+			if (!current || current.fallbackView === fallbackView) return state;
+			return { inspectorSessions: { ...state.inspectorSessions, [sessionId]: { ...current, fallbackView } } };
 		}),
 	reorderInspectorTabs: (sessionId, orderedTabs) =>
 		set((state) => {
@@ -1412,7 +1495,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, isOpen: true, view: "task", openTabs, taskTabs, activeTaskTab: task.id },
+					[sessionId]: { ...current, isOpen: true, view: "task", fallbackView: undefined, openTabs, taskTabs, activeTaskTab: task.id },
 				},
 			};
 		}),
@@ -1479,9 +1562,6 @@ export const useUiStore = create<UiState>((set, get) => ({
 					[sessionId]: {
 						...current,
 						initialized: true,
-						// A PR asked for on the way in (a hover card or chat link that
-						// switches here) stays in front; anything else starts on Summary.
-						view: current.view?.startsWith("pr:") ? current.view : "summary",
 						openTabs: normalizeInspectorOpenTabs(current.openTabs),
 						browserContentRevealed: current.browserContentRevealed ?? hasBrowserContent,
 					},
@@ -1517,7 +1597,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setSubagentsAvailable: (sessionId, subagentsAvailable) =>
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);
-			if (Boolean(current.subagentsAvailable) === subagentsAvailable) return state;
+			if (current.subagentsAvailable === subagentsAvailable || (!subagentsAvailable && !state.inspectorSessions[sessionId])) return state;
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
@@ -1773,6 +1853,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return { visibleTerminalKindBySession };
 		}),
 }));
+
+useUiStore.subscribe((state, previous) => {
+	if (state.inspectorSessions !== previous.inspectorSessions) writeInspectorTabs(state.inspectorSessions, previous.inspectorSessions);
+});
 
 try {
 	getLocalStorage()?.removeItem(retiredNewSidebarDesignStorageKey);
