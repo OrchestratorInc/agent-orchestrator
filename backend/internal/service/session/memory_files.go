@@ -218,7 +218,7 @@ func (s *Service) GetMemoryFile(ctx context.Context, id domain.SessionID, rawPat
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}
-	detail, err := scratchWorkspaceFile(rootDir, id, clean)
+	detail, err := scratchWorkspaceFile(ctx, rootDir, id, clean)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}

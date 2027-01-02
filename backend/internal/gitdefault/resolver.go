@@ -205,6 +205,8 @@ func (r *Resolver) FindCachedRemoteBranch(ctx context.Context, repo, branch stri
 // branch, and records the symbolic remote HEAD locally. If the live lookup or
 // fetch is unavailable, it falls back to the same remote's cached HEAD. The
 // remoteCtx bounds network work independently of local Git operations.
+// An explicit followRemoteHEAD of never, create, or warn keeps an existing
+// cached HEAD and skips that lookup.
 func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolution, error) {
 	remote, remotes, err := r.selectRemote(ctx, repo)
 	if err != nil {
@@ -217,6 +219,13 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 		remoteCtx = ctx
 	}
 
+	mode := r.remoteHeadMode(ctx, repo, remote)
+	if mode != remoteHeadUpdate {
+		if cached, ok := r.cachedRemoteHead(ctx, repo, remote); ok {
+			return cached, nil
+		}
+	}
+
 	branch, authArgs, liveErr := r.liveRemoteHeadWithAuth(ctx, remoteCtx, repo, remote)
 	if liveErr == nil {
 		if err := r.validateBranch(ctx, repo, branch); err != nil {
@@ -225,7 +234,7 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 			ref := remoteBranchRef(remote, branch)
 			_, fetchErr := r.run(remoteCtx, r.binary, fetchBranchArgs(repo, remote, branch, authArgs...)...)
 			if fetchErr == nil {
-				if err := r.setCachedRemoteHead(ctx, repo, remote, branch); err != nil {
+				if err := r.rememberRemoteHead(ctx, repo, remote, branch, mode); err != nil {
 					return Resolution{}, err
 				}
 				return Resolution{Branch: branch, Remote: remote, Ref: ref, Source: SourceLiveRemoteHead}, nil
@@ -234,7 +243,7 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 			// The live lookup still authoritatively named the branch. If that
 			// remote-tracking ref already exists, it is the best offline cache.
 			if r.refExists(ctx, repo, ref) {
-				if err := r.setCachedRemoteHead(ctx, repo, remote, branch); err != nil {
+				if err := r.rememberRemoteHead(ctx, repo, remote, branch, mode); err != nil {
 					return Resolution{}, err
 				}
 				return Resolution{Branch: branch, Remote: remote, Ref: ref, Source: SourceCachedRemoteHead}, nil
@@ -271,6 +280,8 @@ func (r *Resolver) Resolve(ctx, remoteCtx context.Context, repo string) (Resolut
 // remote changes its default: a remote-tracking ref left from earlier may be
 // stale. When the cached HEAD already names it, the caller refreshes the
 // branch's commits itself, so the common case never downloads here.
+// When followRemoteHEAD leaves an existing remote HEAD alone, this returns
+// without fetching another branch or writing the ref.
 func (r *Resolver) RefreshRemoteHead(ctx, remoteCtx context.Context, repo string) error {
 	remote, remotes, err := r.selectRemote(ctx, repo)
 	if err != nil {
@@ -281,6 +292,13 @@ func (r *Resolver) RefreshRemoteHead(ctx, remoteCtx context.Context, repo string
 	}
 	if remoteCtx == nil {
 		remoteCtx = ctx
+	}
+	mode := r.remoteHeadMode(ctx, repo, remote)
+	if mode == remoteHeadNever {
+		return nil
+	}
+	if mode == remoteHeadLeave && r.remoteHeadSymrefExists(ctx, repo, remote) {
+		return nil
 	}
 	branch, authArgs, err := r.liveRemoteHeadWithAuth(ctx, remoteCtx, repo, remote)
 	if err != nil {
@@ -294,7 +312,7 @@ func (r *Resolver) RefreshRemoteHead(ctx, remoteCtx context.Context, repo string
 			return errors.Errorf("fetch remote default %q from %q: %w", branch, remote, err)
 		}
 	}
-	return r.setCachedRemoteHead(ctx, repo, remote, branch)
+	return r.rememberRemoteHead(ctx, repo, remote, branch, mode)
 }
 
 // An empty clone can have an AO-created initial commit before its first push.
@@ -559,6 +577,72 @@ func (r *Resolver) setCachedRemoteHead(ctx context.Context, repo, remote, branch
 		return errors.Errorf("cache remote %q HEAD for repository %q: %w", remote, repo, err)
 	}
 	return nil
+}
+
+const (
+	// remoteHeadUpdate records the server default. It is also the mode when
+	// followRemoteHEAD is unset, so a repository that has not configured Git
+	// still tracks that default.
+	remoteHeadUpdate = "update"
+	// remoteHeadLeave keeps an existing remote HEAD symref, including a
+	// dangling one, and records a HEAD only when that symref is absent.
+	// create, warn, and warn-if-not-* do this.
+	remoteHeadLeave = "leave"
+	// remoteHeadNever does not create or change the cached remote HEAD.
+	remoteHeadNever = "never"
+)
+
+// remoteHeadMode reads remote.<name>.followRemoteHEAD, then
+// fetch.followRemoteHEAD. Git's own default is create, which leaves an
+// existing ref alone. An unset key is not that opt-out: Orchestrator still
+// records the server default unless the repository says not to.
+func (r *Resolver) remoteHeadMode(ctx context.Context, repo, remote string) string {
+	value, ok := r.gitConfig(ctx, repo, "remote."+remote+".followRemoteHEAD")
+	if !ok {
+		value, ok = r.gitConfig(ctx, repo, "fetch.followRemoteHEAD")
+	}
+	if !ok {
+		return remoteHeadUpdate
+	}
+	switch strings.ToLower(value) {
+	case "never":
+		return remoteHeadNever
+	case "create", "warn":
+		return remoteHeadLeave
+	case "always":
+		return remoteHeadUpdate
+	default:
+		if strings.HasPrefix(strings.ToLower(value), "warn-if-not-") {
+			return remoteHeadLeave
+		}
+		return remoteHeadUpdate
+	}
+}
+
+func (r *Resolver) gitConfig(ctx context.Context, repo, key string) (string, bool) {
+	out, err := r.run(ctx, r.binary, "-C", repo, "config", "--get", key)
+	if err != nil {
+		return "", false
+	}
+	value := strings.TrimSuffix(string(out), "\n")
+	return strings.TrimSuffix(value, "\r"), true
+}
+
+func (r *Resolver) remoteHeadSymrefExists(ctx context.Context, repo, remote string) bool {
+	_, err := r.run(ctx, r.binary, "-C", repo, "symbolic-ref", "--quiet", remoteHeadRef(remote))
+	return err == nil
+}
+
+func (r *Resolver) rememberRemoteHead(ctx context.Context, repo, remote, branch, mode string) error {
+	switch mode {
+	case remoteHeadNever:
+		return nil
+	case remoteHeadLeave:
+		if r.remoteHeadSymrefExists(ctx, repo, remote) {
+			return nil
+		}
+	}
+	return r.setCachedRemoteHead(ctx, repo, remote, branch)
 }
 
 func parseRemoteHEAD(output string) (string, error) {

@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -241,5 +242,88 @@ func TestTextForkIgnoresAResetAfterItsSelectedTurn(t *testing.T) {
 	note, err := source.Handoff(ctx, ports.ForkTarget{SessionID: "selected-fork"})
 	if err != nil || !strings.Contains(note, "selected value heron") || strings.Contains(note, "later value ibis") {
 		t.Fatalf("fork after reset: %q, %v", note, err)
+	}
+}
+
+func TestHistoricalCodexForkUsesOnlyTheSelectedReply(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t)
+	caps := productionCaps()
+	caps[ports.ChatCapabilityFork] = true
+	driver := &connectedSideForkDriver{}
+	var current *fakeConversation
+	var ids atomic.Int64
+	driver.caps = caps
+	driver.start = func(ports.ChatStartConfig) (ports.ChatConversation, error) {
+		current = newFakeConversation()
+		current.providerConversationID = fmt.Sprintf("thread-%d", ids.Add(1))
+		current.turnSeq = int(ids.Load()) * 100
+		current.setCapabilities(caps)
+		return current, nil
+	}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st, Reader: fullSnapshotReader(st), Drivers: fakeRegistry{driver: driver},
+		DataDir: t.TempDir(), Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return now },
+		NewID: func() string { return fmt.Sprintf("historical-fork-%d", ids.Add(1)) },
+	})
+	t.Cleanup(func() { svc.StopAll(ctx) })
+	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{st: st, svc: svc, ctrl: ctrl, conv: current}
+	nextNative := func() string {
+		current.mu.Lock()
+		defer current.mu.Unlock()
+		return fmt.Sprintf("provider-turn-%d", current.turnSeq+1)
+	}
+	selected := completeTurn(t, h, "selected heron .ao/attachments/selected.png", nextNative())
+	next := completeTurn(t, h, "later ibis .ao/attachments/later.png", nextNative())
+	for i, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+		if err := svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{
+			TargetHarness: harness, IdempotencyKey: fmt.Sprintf("switch-%d", i),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		h.conv = current
+		h.ctrl, err = svc.Controller(testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		completeTurn(t, h, fmt.Sprintf("switched later %d", i), nextNative())
+	}
+	record, found, err := st.GetSession(ctx, testSession)
+	if err != nil || !found {
+		t.Fatalf("session found=%v err=%v", found, err)
+	}
+	source, err := svc.SessionForkSource(ctx, record, selected)
+	if err != nil || source.Refusal != "" || source.ContextMode != domain.ForkContextTextHandoff || source.Handoff == nil || source.PrepareChat != nil {
+		t.Fatalf("historical source = %+v, %v", source, err)
+	}
+	if source.LatestTurnID != selected || !source.AnyTurn || !source.LimitAttachments || strings.Join(source.AttachmentNames, ",") != "selected.png" || source.FilesTurnID != next || source.FilesSnapshotRef == "" || source.FilesAsOf.IsZero() {
+		t.Fatalf("historical boundaries = %+v", source)
+	}
+	note, err := source.Handoff(ctx, ports.ForkTarget{SessionID: "historical-fork", WorkspacePath: t.TempDir()})
+	if err != nil || !strings.Contains(note, "reply to selected heron") || strings.Contains(note, "later ibis") || strings.Contains(note, "switched later") {
+		t.Fatalf("bounded note = %q, %v", note, err)
+	}
+	activeAnchor := nextNative()
+	activeOlder := completeTurn(t, h, "current older", activeAnchor)
+	latestAnchor := nextNative()
+	completeTurn(t, h, "current latest", latestAnchor)
+	for _, turnID := range []string{activeOlder, ""} {
+		native, err := svc.SessionForkSource(ctx, record, turnID)
+		if err != nil || native.Refusal != "" || native.ContextMode != domain.ForkContextNativeTurn || native.PrepareChat == nil || native.Handoff != nil {
+			t.Fatalf("native source = %+v, %v", native, err)
+		}
+		if _, err := native.PrepareChat(ctx, ports.ForkTarget{SessionID: "native-fork", WorkspacePath: t.TempDir()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(driver.anchors) != 2 || driver.anchors[0] != activeAnchor || driver.anchors[1] != latestAnchor || driver.sources[0] != record.Metadata.ProviderConversationID || driver.sources[1] != record.Metadata.ProviderConversationID {
+		t.Fatalf("native anchors=%v sources=%v", driver.anchors, driver.sources)
 	}
 }

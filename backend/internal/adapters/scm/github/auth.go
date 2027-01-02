@@ -172,7 +172,7 @@ func ghAuthToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := aoprocess.CommandContext(ctx, path, "auth", "token").Output()
+	out, err := aoprocess.OutputTree(ctx, path, "auth", "token")
 	if err != nil {
 		return "", err
 	}

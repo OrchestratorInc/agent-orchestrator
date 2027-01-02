@@ -225,7 +225,7 @@ func (s *Service) coldSwitchProvider(
 		started := time.Now()
 		var noteInput domain.HandoffNoteInput
 		if !request.ResetContext {
-			noteInput, err = s.handoffNoteInput(operationCtx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey), time.Time{})
+			noteInput, err = s.handoffNoteInput(operationCtx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey))
 			if err != nil {
 				return err
 			}
