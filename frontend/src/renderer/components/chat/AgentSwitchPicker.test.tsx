@@ -609,6 +609,52 @@ describe("AgentModelPicker", () => {
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "cursor", model: "claude-opus-4-8-thinking-high", thinking: true }));
 	});
 
+	it("offers DeepSeek Harness's JSON-array model IDs when switching to it", async () => {
+		const user = userEvent.setup();
+		catalogOverrides.set("deepseek-harness", () => ({
+			models: [
+				{ id: '["deepseek-official","deepseek-v4-flash"]', label: "DeepSeek V4 Flash", provider: "deepseek-official", isDefault: true },
+				{ id: '["command-code-goat-openai","deepseek/deepseek-v4.1-flash-fast"]', label: "DeepSeek V4.1 Flash Fast", provider: "command-code-goat-openai" },
+				{ id: '["deepseek-official","deepseek v4 spaced"]', label: "Spaced model name", provider: "deepseek-official" },
+				{ id: '["deepseek-official", "deepseek-v4-flash"]', label: "Spaced JSON", provider: "deepseek-official" },
+			],
+		}));
+		const { onPendingChange } = open({ harness: "deepseek-harness" });
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(await screen.findByRole("menuitemradio", { name: /DeepSeek V4 Flash/ })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: /Spaced/ })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("menuitemradio", { name: /DeepSeek V4\.1 Flash Fast/ }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({
+			harness: "deepseek-harness",
+			model: '["command-code-goat-openai","deepseek/deepseek-v4.1-flash-fast"]',
+			modelLabel: "DeepSeek V4.1 Flash Fast",
+		}));
+	});
+
+	it("names DeepSeek Harness models shared across providers by their route", async () => {
+		const user = userEvent.setup();
+		catalogOverrides.set("deepseek-harness", () => ({
+			models: [
+				{ id: '["route-one","deepseek/deepseek-v4.1-flash-fast"]', label: "DeepSeek V4.1 Flash Fast", provider: "route-one" },
+				{ id: '["route-two","deepseek/deepseek-v4.1-flash-fast"]', label: "DeepSeek V4.1 Flash Fast", provider: "route-two" },
+				{ id: '["deepseek-account","deepseek-v4-pro"]', label: "DeepSeek-V4-Pro", provider: "deepseek-account" },
+				{ id: '["deepseek-official","deepseek-v4-pro"]', label: "DeepSeek-V4-Pro", provider: "deepseek-official" },
+			],
+		}));
+		const { onPendingChange } = open({ harness: "deepseek-harness" });
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		expect(await screen.findByRole("menuitemradio", { name: "DeepSeek V4.1 Flash Fast (route-one)" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "DeepSeek V4.1 Flash Fast (route-two)" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "DeepSeek-V4-Pro (deepseek-account)" })).toBeInTheDocument();
+		expect(screen.getByRole("menuitemradio", { name: "DeepSeek-V4-Pro (deepseek-official)" })).toBeInTheDocument();
+		await user.click(screen.getByRole("menuitemradio", { name: "DeepSeek V4.1 Flash Fast (route-two)" }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({
+			harness: "deepseek-harness",
+			model: '["route-two","deepseek/deepseek-v4.1-flash-fast"]',
+			modelLabel: "DeepSeek V4.1 Flash Fast (route-two)",
+		}));
+	});
+
 	it("starts a switch on the agent's defaults when its remembered variant cannot run now", async () => {
 		const user = userEvent.setup();
 		rememberLastModel("agy", "gemini-3-pro-low");
