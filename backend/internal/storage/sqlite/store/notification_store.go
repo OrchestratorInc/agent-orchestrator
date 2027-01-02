@@ -25,6 +25,15 @@ func (s *Store) CreateNotification(ctx context.Context, rec domain.NotificationR
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if rec.Type == domain.NotificationTurnFinished {
+		settings, err := s.qw.GetAppSettings(ctx)
+		if err != nil {
+			return domain.NotificationRecord{}, false, errors.Errorf("read notifications revamp setting: %w", err)
+		}
+		if !settings.NotificationsRevamp {
+			return domain.NotificationRecord{}, false, nil
+		}
+	}
 	if existing, ok, err := s.getNotificationByDedupe(ctx, rec); err != nil {
 		return domain.NotificationRecord{}, false, err
 	} else if ok {
