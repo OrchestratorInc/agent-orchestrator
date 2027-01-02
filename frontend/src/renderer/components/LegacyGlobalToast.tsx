@@ -65,7 +65,7 @@ function MoveToast({ moveKey: key, move }: { moveKey: string; move: MoveState })
 			<LoaderCircle aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 animate-spin text-[var(--color-status-working)]" />
 			<div className="min-w-0 flex-1">
 				<p className="truncate font-medium text-(--color-text-import-title)">{move.title ?? moving}</p>
-				<p className="mt-0.5 truncate text-[var(--color-text-import-muted)]">{move.title ? `${moving} · ${step}` : step}</p>
+				<p className="mt-0.5 truncate text-(--color-text-toast-description)">{move.title ? `${moving} · ${step}` : step}</p>
 			</div>
 			{move.phase === "waiting" ? (
 				<Button type="button" variant="ghost" size="xs" className="-my-1 font-medium" onClick={() => cancelWaitingMove(key)}>
