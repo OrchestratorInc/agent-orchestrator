@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { ArtifactTextTooLargeError } from "../../lib/api";
 import { ArtifactGalleryImage, galleryPriority, type GalleryPriority } from "../../lib/ArtifactGalleryImage";
+import { galleryAccessDenied } from "../../lib/artifactFrames";
 import { ArtifactMedia } from "../../lib/ArtifactMedia";
 import { ArtifactPdf } from "../../lib/ArtifactPdf";
 import { ArtifactTable } from "../../lib/ArtifactTable";
@@ -102,7 +103,7 @@ function ArtifactViewerContent() {
 	const { backend, cloud, unavailable } = useArtifactsBackend(hostMatches ? sessionId : "", { preloadList: true });
 	const machine = !backend && !cloud ? appMachine : "ok";
 	const styles = useThemedStyles(makeStyles);
-	const { artifacts, loading } = useSessionArtifacts(hostMatches ? sessionId : "", backend);
+	const { artifacts, loading, relist } = useSessionArtifacts(hostMatches ? sessionId : "", backend);
 	// A listed file's modified time, so a document's regenerated image is not served from cache.
 	const versionOf = useCallback((filePath: string) => artifacts?.find((file) => file.path === filePath)?.updatedAt, [artifacts]);
 	// The page on screen: the file the route opened, until a swipe moves on, or
@@ -253,8 +254,8 @@ function ArtifactViewerContent() {
 	}, [routeHostId, router, sessionId]);
 	// Stable across swipes: a page re-renders only when it becomes, or stops being, the page on screen.
 	const renderPage = useCallback((page: SessionArtifact, active: boolean) => backend
-		? <ArtifactBody backend={backend} sessionId={sessionId} artifact={page} active={active} versionOf={versionOf} onAsk={askAbout} />
-		: null, [askAbout, backend, sessionId, versionOf]);
+		? <ArtifactBody backend={backend} sessionId={sessionId} artifact={page} active={active} versionOf={versionOf} onAsk={askAbout} relist={relist} />
+		: null, [askAbout, backend, relist, sessionId, versionOf]);
 
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon={{ ios: "doc.text", android: "description" }} title="This artifact belongs to another machine" message="Open it from that machine's session." action={<Button title="Open board" icon={{ ios: "square.grid.2x2", android: "dashboard" }} onPress={() => router.navigate("/")} />} /></View>;
 	if (unavailable) return <View style={styles.center}><EmptyState icon="cloud" title="Artifact unavailable" message={unavailable} /></View>;
@@ -269,7 +270,7 @@ function ArtifactViewerContent() {
 		// the page the daemon renders.
 		const unlisted: SessionArtifact = { path: currentPath, name: currentPath.split("/").pop() || currentPath, kind: /\.html?$/i.test(currentPath) ? "html" : "file", size: 0, updatedAt: openedAt };
 		const unlistedKind = artifactViewKind(unlisted);
-		if (UNLISTED_VIEWERS.has(unlistedKind)) return <ArtifactBody backend={backend} sessionId={sessionId} artifact={unlisted} active versionOf={versionOf} onAsk={() => {}} />;
+		if (UNLISTED_VIEWERS.has(unlistedKind)) return <ArtifactBody backend={backend} sessionId={sessionId} artifact={unlisted} active versionOf={versionOf} onAsk={() => {}} relist={relist} />;
 		if (UNLISTED_SIZED_VIEWERS.has(unlistedKind)) return <UnlistedSized backend={backend} sessionId={sessionId} artifact={unlisted} versionOf={versionOf} />;
 		const source = backend.webSource(sessionId, currentPath);
 		return source ? <ArtifactWeb backend={backend} file={{ sessionId, path: currentPath }} version="" page={/\.html?$/i.test(currentPath) ? { sessionId, path: currentPath } : undefined} /> : <Unavailable title="This artifact can't be opened" message="Its path isn't one the phone can request." />;
@@ -576,7 +577,9 @@ function PagerTitle({ title, position, actions }: { title: string; position: str
 	);
 }
 
-const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, active, versionOf, onAsk }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; active: boolean; versionOf: (path: string) => string | undefined; onAsk: (quote?: string) => void }) {
+type ArtifactPageProps = { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; active: boolean; relist?: () => Promise<boolean> };
+
+const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, active, versionOf, onAsk, relist }: ArtifactPageProps & { versionOf: (path: string) => string | undefined; onAsk: (quote?: string) => void }) {
 	const styles = useThemedStyles(makeStyles);
 	// Only the page on screen opens a comment. Checked when asked, not passed as
 	// a new handler, so a long document is not drawn again each time it moves
@@ -615,7 +618,7 @@ const ArtifactBody = memo(function ArtifactBody({ backend, sessionId, artifact, 
 			return <NoPreview artifact={artifact} cloud={backend.cloud} />;
 		case "image": {
 			const image = backend.imageSource(sessionId, artifact.path, artifact.updatedAt);
-			return image ? <ArtifactImage backend={backend} sessionId={sessionId} artifact={artifact} active={active} /> : <NoPreview artifact={artifact} cloud={backend.cloud} />;
+			return image ? <ArtifactImage backend={backend} sessionId={sessionId} artifact={artifact} active={active} relist={relist} /> : <NoPreview artifact={artifact} cloud={backend.cloud} />;
 		}
 		case "markdown":
 		case "text":
@@ -872,20 +875,32 @@ function ArtifactWeb({ backend, file, version, page, active = true, versionOf = 
 	);
 }
 
-type ArtifactImageProps = { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; active: boolean };
-
-function ArtifactImage(props: ArtifactImageProps) {
+function ArtifactImage(props: ArtifactPageProps) {
 	const { artifact } = props;
 	return <GalleryPage key={JSON.stringify([props.backend.key, props.sessionId, artifact.path, artifact.updatedAt, artifact.size, artifact.sha256])} {...props} />;
 }
 
-function GalleryPage({ backend, sessionId, artifact, active }: ArtifactImageProps) {
+function GalleryPage({ backend, sessionId, artifact, active, relist }: ArtifactPageProps) {
 	const styles = useThemedStyles(makeStyles);
 	const [zoomed, setZoomed] = useState(false);
 	const trackZoom = Platform.OS === "ios" ? ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
 		setZoomed((nativeEvent.zoomScale ?? 1) > 1.02);
 	} : undefined;
 	const [retries, setRetries] = useState(0);
+	const [checking, setChecking] = useState(false);
+	const retry = async () => {
+		if (relist && galleryAccessDenied(backend, sessionId, artifact.path)) {
+			setChecking(true);
+			try {
+				const confirmed = await relist();
+				const retriesOnRelist = artifact.size > 0;
+				if (!confirmed || retriesOnRelist) return;
+			} finally {
+				setChecking(false);
+			}
+		}
+		setRetries((n) => n + 1);
+	};
 	return (
 		<ScrollView
 			style={styles.screen}
@@ -899,7 +914,7 @@ function GalleryPage({ backend, sessionId, artifact, active }: ArtifactImageProp
 			onScrollEndDrag={trackZoom}
 		>
 			<ArtifactGalleryImage backend={backend} sessionId={sessionId} artifact={artifact} priority="high" page active={active} zoomed={zoomed} retries={retries}
-				fallback={<Unavailable title="This image didn't load" action={<Button title="Try again" onPress={() => setRetries((n) => n + 1)} />} />} />
+				fallback={<Unavailable title="This image didn't load" action={<Button title="Try again" onPress={retry} loading={checking} />} />} />
 		</ScrollView>
 	);
 }

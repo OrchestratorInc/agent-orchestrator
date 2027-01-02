@@ -40,7 +40,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 
 	const pending = useRef<AbortController | null>(null);
 	const load = useCallback(async () => {
-		if (!backend || !sessionId) return;
+		if (!backend || !sessionId) return false;
 		setError(undefined);
 		pending.current?.abort();
 		const request = new AbortController();
@@ -49,22 +49,26 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		request.signal.addEventListener("abort", () => list.cancel());
 		const same = () => pending.current === request && current.current.sessionId === sessionId && current.current.backend === backend;
 		try {
-			let artifacts = await backend.list(sessionId, request.signal);
-			if (same() && !isListed.current && list.overtaken() && !activeGallery(backend, sessionId)) {
-				const currentFiles = !backend.cloud && list.pairedFiles();
+			for (let attempt = 0; attempt < 2; attempt++) {
+				if (attempt) list = beginFrameList(backend, sessionId);
+				const artifacts = await backend.list(sessionId, request.signal).catch((cause: unknown) => {
+					if (list.current()) throw cause;
+				});
+				if (!same()) return false;
+				if (artifacts && list.current()) {
+					if (!isListed.current) list.accept(artifacts);
+					setFetched({ backend, sessionId, artifacts });
+					return true;
+				}
+				if (isListed.current || !list.overtaken()) return false;
+				const currentFiles = list.currentFiles();
 				if (currentFiles) {
 					setFetched({ backend, sessionId, artifacts: currentFiles });
-					return;
+					return true;
 				}
-				list = beginFrameList(backend, sessionId);
-				artifacts = await backend.list(sessionId, request.signal);
-			}
-			if (same() && list.current()) {
-				if (!isListed.current) list.accept(artifacts);
-				setFetched({ backend, sessionId, artifacts });
 			}
 		} catch (cause) {
-			if (!same() || !list.current()) return;
+			if (!same() || !list.current()) return false;
 			if (accessLost(cause)) {
 				setFetched(null);
 				clearAccess(backend, sessionId);
@@ -74,6 +78,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 			list.cancel();
 			if (same()) { pending.current = null; setLoading(false); }
 		}
+		return false;
 	}, [backend, sessionId]);
 
 	useEffect(() => {
@@ -144,6 +149,7 @@ export function useSessionArtifacts(sessionId: string, backend: ArtifactsBackend
 		artifacts,
 		loading: loading && !artifacts,
 		error: artifacts ? undefined : error,
+		relist: load,
 		reload,
 		markDeleted,
 	};

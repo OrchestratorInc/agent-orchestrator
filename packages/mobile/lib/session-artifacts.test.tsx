@@ -222,6 +222,24 @@ it.each(["Cloud", "paired"])("recovers an unlisted %s gallery overtaken by a cha
 	if (!backend.cloud) expect(list).toHaveBeenCalledTimes(1);
 });
 
+it.each(["chat", "viewer"])("keeps additions from a newer %s listing when a Cloud gallery refresh finishes late", async (source) => {
+	const first = { path: "one.png", name: "one.png", kind: "file" as const, size: 150, updatedAt: "1" };
+	const added = { ...first, path: "two.png", name: "two.png" };
+	const pending = Promise.withResolvers<SessionArtifact[]>();
+	const list = vi.fn().mockResolvedValueOnce([first]).mockReturnValueOnce(pending.promise).mockResolvedValue([first, added]);
+	const backend = { key: "gallery", cloud: true, galleryScope: {}, list } as unknown as ArtifactsBackend;
+	fixtures.backend = backend;
+	await openArtifacts();
+	const files = () => nodes("FlatList")[0]!.props.data;
+	expect(files()).toEqual([first]);
+	act(() => { nodes("FlatList")[0]!.props.refreshControl.props.onRefresh(); });
+	const newer = source === "viewer" ? backend : { ...backend, galleryScope: undefined };
+	beginFrameList(newer, fixtures.params.sessionId).accept([first, source === "viewer" ? added : { ...added, shareUrl: "https://example.org/other" }]);
+	await act(async () => { pending.resolve(source === "viewer" ? [first] : [first, added]); });
+	expect(files()).toEqual([first, added]);
+	expect(list).toHaveBeenCalledTimes(source === "viewer" ? 2 : 3);
+});
+
 it("does not restore a Cloud gallery from a list sent before access was lost", async () => {
 	const stale = Promise.withResolvers<SessionArtifact[]>();
 	const backend = { key: "shared", cloud: true, galleryScope: {}, list: () => stale.promise } as unknown as ArtifactsBackend;
