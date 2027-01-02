@@ -226,20 +226,16 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   if (!session.tabs.size && action === "tabs") return agentTabsResult(session);
   // While the shown document holds a filled secret, a selector that tests
   // a value would leak it one match at a time; refuse it up front.
-  if (
-    options.credentialFiller &&
-    session.tabs.size &&
-    action !== "fill-secret" &&
-    action !== "login" &&
-    action !== "vault-describe"
-  ) {
-    const probed = options.credentialFiller.selectorProbeBlocked(
-      sessionId,
-      vaultDocumentKey(agentEntry(session)),
-      args,
-    );
-    if (probed) throw browserError("BROWSER_SECRET_FIELD_LOCKED", probed);
-  }
+  const dispatchedDocuments = new Set<string>();
+  const refuseSelectorProbe = (documentKeys: Iterable<string>) => {
+    const filler = options.credentialFiller;
+    if (!filler || action === "fill-secret" || action === "login" || action === "vault-describe") return;
+    for (const documentKey of documentKeys) {
+      const refused = filler.selectorProbeBlocked(sessionId, documentKey, args);
+      if (refused) throw browserError("BROWSER_SECRET_FIELD_LOCKED", refused);
+    }
+  };
+  if (session.tabs.size) refuseSelectorProbe([vaultDocumentKey(agentEntry(session))]);
   const commandId = randomUUID();
   let revealOnFinish = false;
   // Set when this command's result carries the pending `retargeted` notice.
@@ -359,6 +355,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
             await keepAgentTabPainted(session, targetEntry);
           }
           await beforeDispatch?.(targetEntry);
+          refuseSelectorProbe([vaultDocumentKey(targetEntry)]);
+          dispatchedDocuments.add(vaultDocumentKey(targetEntry));
           if (!isTabSwitch && targetTabId !== session.activeTabId)
             await emulateAgentFocus(targetEntry);
           const targetBeforeAction = actionTarget(targetEntry);
@@ -997,10 +995,12 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
                 signal,
                 { annotate: args.annotate === true },
               );
+              await refuseIfCodeOnScreen(targetEntry);
               return { ...result, target: actionTarget(targetEntry) };
             } catch (error) {
               if (!isAgentBrowserTimeout(error)) throw error;
               const image = await captureScreenshotFallback(targetEntry, signal);
+              await refuseIfCodeOnScreen(targetEntry);
               if (image.isEmpty()) {
                 throw browserError("SCREENSHOT_UNAVAILABLE", "The browser page could not be captured");
               }
@@ -1126,7 +1126,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     }
   };
   try {
-    const result = await run();
+    // Match and no match both answer a selector, so a failure is checked too.
+    const result = await run().finally(() => refuseSelectorProbe(dispatchedDocuments));
     revealOnFinish = action === "tab-select" && args.show === true;
     // Delivered: only a successful result that carried it clears the notice.
     if (reportedRetarget) session.agentRetargetPending = false;

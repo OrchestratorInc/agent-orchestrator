@@ -292,6 +292,7 @@ describe("credential filler", () => {
     const t = target([{ id: "top", url: `${ORIGIN}/login`, focusMovesBeforeTyping: true, focused: { tag: "INPUT", type: "password" } }]);
     await expect(filler.fillSecret(t, { itemId, field: "password" })).rejects.toThrow(/changed before/);
     expect(t.inserted).toEqual([]);
+    expect(filler.selectorProbeBlocked("s1", t.documentKey(), { selector: "input[value]" })).toBeUndefined();
     expect((await store.readAudit())[0]).toMatchObject({ outcome: "denied", reason: "field changed" });
   });
 
@@ -399,6 +400,76 @@ describe("credential filler", () => {
     await filler.fillSecret(t, { itemId, field: "password" });
     frames[0].throwsIn = "ao-vault:revealed";
     await expect(filler.screenshotBlocked("s1", "tab1:0", t.cdp)).resolves.toMatch(/could not check/i);
+  });
+
+  it("protects the document while the text goes in, and keeps that when a later step fails", async () => {
+    for (const failure of ["insert", "check", "focus"] as const) {
+      let now = 1_000_000;
+      const frames: FakeFrame[] = [{ id: "top", url: `${ORIGIN}/2fa`, focused: { tag: "INPUT", type: "text" } }];
+      const filler = createCredentialFiller({ store, now: () => now });
+      const page = target(frames);
+      const probe = { selector: 'input[value^="1"]' };
+      const guards = async () => [
+        filler.selectorProbeBlocked("s1", "tab1:0", probe),
+        await filler.screenshotBlocked("s1", "tab1:0", page.cdp),
+        await filler.keyPressBlocked("s1", "tab1:0", page.cdp),
+      ];
+      const reached: unknown[] = [];
+      const cdp: CdpLike = {
+        async sendCommand(method, params) {
+          if (method !== "Input.insertText") return page.cdp.sendCommand(method, params);
+          Object.assign(frames[0], { revealedKind: "totp", focusOnFilled: true, filledValues: ["12345"] });
+          reached.push(...(await guards()));
+          if (failure === "check") frames[0].throwsIn = "ao-vault:after-insert";
+          if (failure === "focus") frames[0].focusMovesAfterTyping = true;
+          if (failure === "insert") throw new Error("target crashed");
+          return {};
+        },
+      };
+      const t = { ...page, cdp, documentKey: () => "tab1:0" };
+      await expect(filler.fillSecret(t, { itemId, field: "totp" })).rejects.toThrow();
+      const blocked = [expect.stringMatching(/value/), expect.stringMatching(/on screen/), expect.stringMatching(/filled/)];
+      expect(reached).toEqual(blocked);
+      expect(await guards()).toEqual(blocked);
+      await expect(filler.scrubLive("s1", "tab1:0", page.cdp, { value: "12345" })).resolves.toEqual({ value: "••••" });
+      now += 91_000;
+      await expect(filler.screenshotBlocked("s1", "tab1:0", page.cdp)).resolves.toBeUndefined();
+    }
+  });
+
+  it("does not protect a new browser because of a fill its closed one was still typing", async () => {
+    const filler = createCredentialFiller({ store });
+    const page = target([{ id: "top", url: `${ORIGIN}/login`, focused: { tag: "INPUT", type: "password" } }]);
+    const cdp: CdpLike = {
+      async sendCommand(method, params) {
+        if (method === "Input.insertText") filler.forget("s1");
+        return page.cdp.sendCommand(method, params);
+      },
+    };
+    await filler.fillSecret({ ...page, cdp, documentKey: () => "tab1:0" }, { itemId, field: "password" });
+    expect(filler.selectorProbeBlocked("s1", "tab1:0", { selector: "input[value]" })).toBeUndefined();
+  });
+
+  it("starts a code's protection again when typing outlasts the first window", async () => {
+    let now = 1_000_000;
+    const frames: FakeFrame[] = [{ id: "top", url: `${ORIGIN}/2fa`, focused: { tag: "INPUT", type: "text" } }];
+    const filler = createCredentialFiller({ store, now: () => now });
+    const page = target(frames);
+    const duringTyping: unknown[] = [];
+    const cdp: CdpLike = {
+      async sendCommand(method, params) {
+        if (method === "Input.insertText") {
+          frames[0].revealedKind = "totp";
+          duringTyping.push(await filler.screenshotBlocked("s1", "tab1:0", page.cdp));
+          now += 91_000;
+          await filler.screenshotBlocked("s1", "tab1:0", page.cdp);
+        }
+        return page.cdp.sendCommand(method, params);
+      },
+    };
+    await filler.fillSecret({ ...page, cdp, documentKey: () => "tab1:0" }, { itemId, field: "totp" });
+    expect(duringTyping).toEqual([expect.stringMatching(/on screen/)]);
+    await expect(filler.screenshotBlocked("s1", "tab1:0", page.cdp)).resolves.toMatch(/on screen/);
   });
 
   it("login refuses a 2FA page when the saved login has no 2FA key, before asking", async () => {

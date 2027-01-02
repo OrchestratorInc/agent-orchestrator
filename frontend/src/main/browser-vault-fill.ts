@@ -318,11 +318,8 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       throw new FillRefused("The verified field changed before typing; nothing was typed", "field changed");
     }
     ensureLive();
-    await target.cdp.sendCommand("Input.insertText", { text: secret });
-    if (!(await evaluate<boolean>(target.cdp, frame.id, afterInsert(token)))) {
-      throw new FillRefused("Focus moved while the secret went in; that field was cleared", "focus moved");
-    }
-    if (field !== "username") {
+    const markFilled = () => {
+      if (field === "username") return;
       const documents = filledDocuments.get(target.sessionId) ?? new Map<string, FilledDocument>();
       const key = target.documentKey();
       const filled = documents.get(key) ?? { frames: new Set<string>(), hasPassword: false };
@@ -331,6 +328,17 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       else filled.codeUntil = now() + CODE_ON_SCREEN_MS;
       documents.set(key, filled);
       filledDocuments.set(target.sessionId, documents);
+    };
+    const openRedactor = redactors.get(target.sessionId);
+    markFilled();
+    try {
+      await target.cdp.sendCommand("Input.insertText", { text: secret });
+    } finally {
+      // Again: typing can replace the document, and a code's expiry starts once it is typed.
+      if (redactors.get(target.sessionId) === openRedactor) markFilled();
+    }
+    if (!(await evaluate<boolean>(target.cdp, frame.id, afterInsert(token)))) {
+      throw new FillRefused("Focus moved while the secret went in; that field was cleared", "focus moved");
     }
     return origin;
   };

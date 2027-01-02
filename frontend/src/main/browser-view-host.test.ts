@@ -9007,6 +9007,83 @@ describe("browser view host credential fills", () => {
 		expect(actions()).toContain("click");
 	});
 
+	it("refuses a value selector sent while a cancelled fill is still typing", async () => {
+		const { host, item, runtime, debuggerSendCommand } = await setupVaultHost({});
+		const original = debuggerSendCommand.getMockImplementation()!;
+		let finishTyping: () => void = () => undefined;
+		const typing = new Promise<void>((started) => {
+			debuggerSendCommand.mockImplementation(async (method, params) => {
+				if (method === "Input.insertText") {
+					started();
+					await new Promise<void>((resolve) => (finishTyping = resolve));
+				}
+				return original(method, params);
+			});
+		});
+		const cancel = new AbortController();
+		const fill = host.execute("sess-1", "fill-secret", { ref: "e2", itemId: item.id, field: "password", projectId: "proj", approvedOrigin: ORIGIN }, cancel.signal);
+		await typing;
+		cancel.abort();
+		await expect(fill).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+		const probe = host.execute("sess-1", "wait", { selector: 'input[value^="a"]', timeoutMs: 50 });
+		setTimeout(() => finishTyping(), 20);
+		await expect(probe).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+		expect(vi.mocked(runtime.runAction).mock.calls.map((call) => call[1])).not.toContain("wait");
+	});
+
+	it("re-checks a queued value selector before it runs and before its outcome is returned", async () => {
+		for (const outcome of ["queued", "match", "no match"] as const) {
+			let filled = false;
+			let release: () => void = () => undefined;
+			const runtime = {
+				runAction: vi.fn(async (_s: string, action: string) => {
+					if (action === "scroll") {
+						await new Promise<void>((resolve) => (release = resolve));
+						filled = true;
+					}
+					if (action === "wait") {
+						filled = true;
+						if (outcome === "no match") throw new Error("wait timed out");
+					}
+					return {};
+				}),
+				closeSession: vi.fn(async () => undefined),
+				dispose: vi.fn(async () => undefined),
+			} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+			const selectorProbeBlocked = (_s: string, _d: string, args: Record<string, unknown>) =>
+				filled && args.selector ? "Selectors that test a value are refused" : undefined;
+			const filler = { selectorProbeBlocked, scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, forget: () => undefined };
+			const page = setupHost(runtime, { credentialFiller: filler as never });
+			await page.host.execute("sess-1", "tabs");
+			const actions = () => vi.mocked(runtime.runAction).mock.calls.map((call) => call[1]);
+			const ahead = outcome === "queued" ? page.host.execute("sess-1", "scroll", { direction: "down" }) : undefined;
+			if (ahead) await vi.waitFor(() => expect(actions()).toContain("scroll"));
+			const probe = page.host.execute("sess-1", "wait", { selector: 'input[value^="a"]', timeoutMs: 50 });
+			if (ahead) setTimeout(() => release(), 20);
+			await expect(probe).rejects.toMatchObject({ code: "BROWSER_SECRET_FIELD_LOCKED" });
+			await ahead;
+			expect(actions().includes("wait")).toBe(outcome !== "queued");
+		}
+	});
+
+	it("drops a capture when a secret became visible while it was taken", async () => {
+		let visible = false;
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			screenshot: vi.fn(async () => {
+				visible = true;
+				return { data: "cG5n", width: 1, height: 1, untrustedExternalContent: true as const };
+			}),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const filler = { screenshotBlocked: async () => (visible ? "A 2FA code is on screen" : undefined), scrub: <T,>(_s: string, v: T) => v, scrubLive: async <T,>(_s: string, _d: string, _c: unknown, v: T) => v, selectorProbeBlocked: () => undefined, forget: () => undefined };
+		const page = setupHost(runtime, { credentialFiller: filler as never });
+		await page.host.execute("sess-1", "tabs");
+		await expect(page.host.execute("sess-1", "screenshot", {})).rejects.toMatchObject({ code: "BROWSER_SECRET_ON_SCREEN" });
+		expect(vi.mocked(runtime.screenshot)).toHaveBeenCalled();
+	});
+
 	it("masks a filled field's edited value in get value", async () => {
 		const edited = PASSWORD.slice(0, -1);
 		const { host, item, debuggerSendCommand } = await setupVaultHost({ get: { value: edited } });
