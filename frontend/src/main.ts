@@ -17,7 +17,8 @@ import { syncMacWindowButtons } from "./main/window-chrome";
 import { MAC_INTERFACE_V2_EDGE_EXTRA, MAC_TRAFFIC_LIGHT_ROW_HEIGHT, MAC_WINDOW_BUTTON_X, MAC_WINDOW_BUTTON_RADIUS } from "./shared/window-chrome";
 import { finishUpdateQuit } from "./main/update-quit";
 import { acknowledgeMacUpdateRestart } from "./main/mac-update-progress";
-import { consumeUpdateRelaunchFlag } from "./main/update-relaunch-flag";
+import { setAppImageLocale } from "./main/linux-update-relaunch";
+import { claimDesktopInstance, consumeUpdateRelaunchFlag } from "./main/update-relaunch-flag";
 import {
 	app,
 	BaseWindow,
@@ -52,6 +53,7 @@ import {
 	checkForUpdatesNow,
 	downloadUpdateNow,
 	quitAndInstallUpdate,
+	installPendingAppImageUpdate,
 	isUpdateRestartRequested,
 	clearUpdateRestartRequest,
 	setUpdateRestartFailureHandler,
@@ -60,7 +62,7 @@ import {
 	setUpdateSettings,
 	setMacDifferentialUpdates,
 	returnToHome,
-	getMacInstallBlocker,
+	getInstallBlocker,
 	type UpdateCheckOptions,
 } from "./main/auto-updater";
 import { REMOTE_APP_UPDATE_ACTION, runRemoteAppUpdate } from "./main/remote-app-update";
@@ -930,7 +932,7 @@ protocol.registerSchemesAsPrivileged([
 // releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks and
 // billing returns: a second launch that is about to exit must not change it.
 // See registerCloudProtocol. Must run before app.whenReady().
-if (!app.requestSingleInstanceLock()) {
+if (!claimDesktopInstance(runFilePath(), () => app.requestSingleInstanceLock())) {
 	app.exit(0);
 } else {
 	registerCloudProtocol();
@@ -1670,6 +1672,11 @@ async function createWindowInternal(): Promise<void> {
 			browserQuitRequested,
 		};
 		const quitTeardownActive = isChatDraftQuitTeardownActive(quitTeardownState);
+		// A window close must not replace the pending restart's draft-flush callback.
+		if (!quitTeardownActive && process.platform === "linux" && isUpdateRestartRequested()) {
+			event.preventDefault();
+			return;
+		}
 		// A close only hides to the tray when the tray is up; without it, a close
 		// leaves the app on Windows and Linux.
 		if (!quitTeardownActive && (process.platform !== "darwin" || trayController)) quitTelemetry.begin("window_close");
@@ -2520,11 +2527,11 @@ function establishBrowserRuntimeLink(): void {
 				return runRemoteAppUpdate({
 					packaged: app.isPackaged,
 					hasUnsavedDrafts: () => chatDraftRisks.length > 0,
-					installBlocker: getMacInstallBlocker,
+					installBlocker: getInstallBlocker,
 					check: () => checkForUpdatesNow(path.dirname(rfp)),
 					download: () => downloadUpdateNow(),
 					status: getUpdateStatus,
-					install: quitAndInstallUpdate,
+					install: (version) => quitAndInstallUpdate(version, "remote"),
 				}, command.args ?? {});
 			}
 			const host = browserViewHost;
@@ -5061,6 +5068,7 @@ ipcMain.handle("uiSettings:get", async (): Promise<UiSettings> => {
 	const result = !runFile ? coerceUiSettings(settings) : await writeUiSettings(path.dirname(runFile), settings);
 	trayController?.setLocale(result.locale);
 	cachedUiLocale = result.locale;
+	setAppImageLocale(cachedUiLocale);
 	notificationsEnabled = result.notificationsEnabled;
 	soundNotificationsEnabled = result.soundNotificationsEnabled;
 	terminalShellPreference = result.terminalShell;
@@ -5328,7 +5336,9 @@ ipcMain.on(TRAY_SET_ATTENTION_STATE_CHANNEL, (event, state) => trayLifecycle.han
 // the user can see Orchestrator again and the macOS update helper may exit.
 // Loading the HTML or merely observing a new PID is not success.
 ipcMain.on("updates:shellShown", (event) => {
-	if (!app.isPackaged || process.platform !== "darwin" || event.sender !== getShellWebContents()) return;
+	if (!app.isPackaged || event.sender !== getShellWebContents()) return;
+	if (process.platform === "linux") void detectPostUpdateRelaunch();
+	if (process.platform !== "darwin") return;
 	const runFile = runFilePath();
 	if (!runFile) return;
 	void acknowledgeMacUpdateRestart({
@@ -6038,6 +6048,7 @@ void app.whenReady().then(async () => {
 	]);
 	keybindingOverrides = loadedKeybindings;
 	cachedUiLocale = initialUiSettings.locale;
+	setAppImageLocale(cachedUiLocale);
 
 	registerRendererProtocol();
 	// Frames in the shell show pages the app didn't make, such as other people's shared pages:
@@ -6289,6 +6300,13 @@ app.on("before-quit", (event) => {
 		}
 		return;
 	}
+	if (!installPendingAppImageUpdate()) {
+		event.preventDefault();
+		chatDraftQuitConfirmed = false;
+		desktopQuit.cancelQuit();
+		exitFeedbackGate.reset();
+		return;
+	}
 	if (mainWindow && !mainWindow.isDestroyed()) {
 		writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
 	}
@@ -6311,7 +6329,10 @@ app.on("before-quit", (event) => {
 			// wait for it (up to 2 s) alongside the two daemon requests (up to
 			// 3 s each), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
-			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
+			// A deliberate quit before the first shell frame also cancels a previous AppImage's retry.
+			const acknowledgeRelaunch = process.platform === "linux" && !isUpdateRestartRequested()
+				? Promise.race([detectPostUpdateRelaunch(), new Promise<void>(resolve => setTimeout(resolve, 750))]) : undefined;
+			agentQuitCleanupPromise = Promise.all([quitHeld, acknowledgeRelaunch, retireSideChatsOnQuit(), flushDaemonUsage()])
 				.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);

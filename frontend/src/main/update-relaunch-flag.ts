@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync, renameSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -15,27 +16,65 @@ import path from "node:path";
 // Correctness: the flag is true only for a genuine post-update relaunch of THIS
 // version and never sticks. The marker records the version being installed; after
 // the swap the relaunched process reports that same version, so a mismatch (the
-// update failed and the old build relaunched) reads as false. It is consumed
-// (deleted) on the first read, and a stale marker older than its lifetime is
-// ignored, so a later normal launch never sees it.
+// update failed and the old build relaunched) reads as false. A watched AppImage waits for the matching boot.
 
 const RELAUNCH_FLAG_FILE = "relaunch-flag.json";
 const FLAG_LIFETIME_MS = 30 * 60_000;
+
+export type RelaunchMarker = { file: string; contents: string };
 
 type RelaunchFlag = {
 	version: string;
 	fromPID: number;
 	startedAt: number;
+	appImage?: boolean;
 };
 
 function flagDir(stateDir: string): string {
 	return path.join(stateDir, "update-restart");
 }
 
-async function atomicJSON(file: string, value: unknown): Promise<void> {
+export function claimDesktopInstance(runFile: string | null, requestLock: () => boolean): boolean {
+	const expected = process.env.AO_APPIMAGE_RETRY;
+	if (!expected || process.platform !== "linux") return requestLock();
+	delete process.env.AO_APPIMAGE_RETRY;
+	if (!runFile) return false;
+	const file = path.join(flagDir(path.dirname(runFile)), RELAUNCH_FLAG_FILE);
+	const current = () => {
+		try {
+			return readFileSync(file, "utf8") === expected;
+		} catch {
+			return false;
+		}
+	};
+	return current() && requestLock() && current();
+}
+
+let markerQueue = Promise.resolve();
+
+function serializeMarker<T>(operation: () => Promise<T>): Promise<T> {
+	const result = markerQueue.then(operation);
+	markerQueue = result.then(() => undefined, () => undefined);
+	return result;
+}
+
+async function atomicJSON(file: string, value: unknown, signal?: AbortSignal): Promise<RelaunchMarker> {
+	const contents = JSON.stringify(value);
 	const temporary = `${file}.${randomUUID()}.tmp`;
-	await writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
-	await rename(temporary, file);
+	try {
+		await writeFile(temporary, contents, { mode: 0o600, signal });
+		if (signal) {
+			// A timeout must not run between the last check and publication.
+			signal.throwIfAborted();
+			renameSync(temporary, file);
+		} else {
+			await rename(temporary, file);
+		}
+	} catch (error) {
+		await rm(temporary, { force: true }).catch(() => undefined);
+		throw error;
+	}
+	return { file, contents };
 }
 
 /** Written on the quitAndInstall path, just before the app hands off to the installer. */
@@ -43,8 +82,10 @@ export async function markUpdateRelaunch(options: {
 	stateDir: string;
 	version: string;
 	pid?: number;
+	appImage?: boolean;
+	signal?: AbortSignal;
 	now?: number;
-}): Promise<void> {
+}): Promise<RelaunchMarker> {
 	const dir = flagDir(options.stateDir);
 	// mac-update-progress already ensures this directory on darwin; recreate it
 	// defensively so the non-darwin path (no helper) does not depend on that.
@@ -53,14 +94,14 @@ export async function markUpdateRelaunch(options: {
 		version: options.version,
 		fromPID: options.pid ?? process.pid,
 		startedAt: options.now ?? Date.now(),
+		...(options.appImage ? { appImage: true, attempt: randomUUID() } : {}),
 	};
-	await atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag);
+	return serializeMarker(() => atomicJSON(path.join(dir, RELAUNCH_FLAG_FILE), flag, options.signal));
 }
 
 /**
  * Read + validate + consume the marker. Returns true exactly once, only when the
- * current boot is a genuine post-update relaunch of the running version. Always
- * deletes the marker so a subsequent normal launch reads false.
+ * current boot is a genuine post-update relaunch of the running version.
  */
 export async function consumeUpdateRelaunchFlag(options: {
 	stateDir: string;
@@ -69,6 +110,10 @@ export async function consumeUpdateRelaunchFlag(options: {
 	now?: number;
 }): Promise<boolean> {
 	const file = path.join(flagDir(options.stateDir), RELAUNCH_FLAG_FILE);
+	return serializeMarker(() => consumeMarker(file, options.version, options.now));
+}
+
+async function consumeMarker(file: string, version: string, now?: number): Promise<boolean> {
 	let contents: string;
 	try {
 		contents = await readFile(file, "utf8");
@@ -76,36 +121,18 @@ export async function consumeUpdateRelaunchFlag(options: {
 		// No marker is the normal case.
 		return false;
 	}
-	// Consume unconditionally: a valid, stale, or corrupt marker is one-shot.
-	await rm(file, { force: true }).catch(() => undefined);
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(contents);
 	} catch {
-		// A corrupt marker must never block startup or survive into later boots.
-		return false;
+		parsed = null;
 	}
-	// A marker that is not a JSON object (null, a bare number, a truncated write)
-	// must read as "not an update", never throw and block startup.
-	if (typeof parsed !== "object" || parsed === null) {
-		return false;
-	}
-	const flag = parsed as Partial<RelaunchFlag>;
-	if (typeof flag.startedAt !== "number") {
-		return false;
-	}
-	const age = (options.now ?? Date.now()) - flag.startedAt;
-	if (
-		typeof flag.version !== "string" ||
-		typeof flag.fromPID !== "number" ||
-		!Number.isInteger(flag.fromPID) ||
-		flag.fromPID <= 0 ||
-		!Number.isFinite(age) ||
-		age < 0 ||
-		age > FLAG_LIFETIME_MS ||
-		flag.version !== options.version
-	) {
-		return false;
-	}
-	return true;
+	const flag = typeof parsed === "object" && parsed !== null ? parsed as Partial<RelaunchFlag> : {};
+	const age = typeof flag.startedAt === "number" ? (now ?? Date.now()) - flag.startedAt : NaN;
+	const valid = typeof flag.version === "string" &&
+		typeof flag.fromPID === "number" && Number.isInteger(flag.fromPID) && flag.fromPID > 0 &&
+		Number.isFinite(age) && age >= 0 && age <= FLAG_LIFETIME_MS;
+	if (valid && flag.appImage === true && flag.version !== version) return false;
+	await rm(file, { force: true }).catch(() => undefined);
+	return valid && flag.version === version;
 }

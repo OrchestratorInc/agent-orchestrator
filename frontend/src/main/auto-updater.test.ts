@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { EventEmitter } from "node:events";
 import semver from "semver";
@@ -34,6 +34,7 @@ type ImportOptions = {
 
 type AutoUpdaterMock = {
   on: ReturnType<typeof vi.fn>;
+  off: ReturnType<typeof vi.fn>;
   checkForUpdates: ReturnType<typeof vi.fn>;
   downloadUpdate: ReturnType<typeof vi.fn>;
   quitAndInstall: ReturnType<typeof vi.fn>;
@@ -59,6 +60,7 @@ type AutoUpdaterMock = {
 function createAutoUpdaterMock(): AutoUpdaterMock {
   return {
     on: vi.fn(),
+    off: vi.fn(),
     checkForUpdates: vi.fn(() => Promise.resolve()),
     downloadUpdate: vi.fn(() => Promise.resolve()),
     quitAndInstall: vi.fn(),
@@ -338,8 +340,10 @@ async function importAutoUpdater(
 ) {
   vi.resetModules();
   const updaterEvents = new Map<string, UpdaterEventHandler>();
-  const autoUpdater = createAutoUpdaterMock();
+  class AppImageUpdater { installerPath?: string }
+  const autoUpdater = Object.assign(new AppImageUpdater(), createAutoUpdaterMock());
   const powerMonitor = new EventEmitter();
+  const appEvents = new EventEmitter();
   const nativeUpdaterEvents = new Map<string, UpdaterEventHandler>();
   const nativeAutoUpdater = new EventEmitter();
   // Record each native handler so a test can fire it directly with explicit
@@ -395,11 +399,13 @@ async function importAutoUpdater(
   vi.doMock("./verified-nsis-updater", () => ({
     VerifiedNsisUpdater: class { constructor() { return autoUpdater; } },
   }));
-  vi.doMock("electron-updater", () => ({ autoUpdater }));
+  vi.doMock("electron-updater", () => ({ autoUpdater, AppImageUpdater }));
   vi.doMock("electron", () => ({
     powerMonitor,
     autoUpdater: nativeAutoUpdater,
     app: {
+      once: appEvents.once.bind(appEvents),
+      quit: () => appEvents.emit("before-quit"),
       isPackaged: options.isPackaged ?? true,
       getVersion: () => options.version ?? "1.0.0",
     },
@@ -449,6 +455,7 @@ async function importAutoUpdater(
   // the staging preflight in tests that have nothing to do with disk space.
   module.__setStagingProbesForTesting({ stagingDiskIsFull: () => false });
   return {
+    appEvents,
     powerMonitor,
     nativeAutoUpdater,
     startMacUpdateProgress,
@@ -3884,6 +3891,139 @@ describe("quitAndInstallUpdate", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.resetModules();
+  });
+
+  it.each(["missing", "inherited"])("blocks restart and install on quit with a %s AppImage", async (reason) => {
+    const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    const restore = stubProcess("linux", reason === "missing" ? "/tmp/.mount_ao/ao" : "/opt/ao/ao");
+    writeFileSync(image, "", { mode: 0o755 });
+    vi.stubEnv("APPIMAGE", image);
+    try {
+      const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(reason === "missing");
+      if (reason === "missing") rmSync(image);
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow(/AppImage/);
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      appEvents.emit("quit");
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
+  });
+
+  it.skipIf(hostPlatform.value !== "linux").each(["removed", "not executable", "replaced", "truncated"])("protects the running image when the confirmed AppImage is %s during draft flush", async (fault) => {
+    const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    const installer = nodePath.join(stateDir, "new.AppImage");
+    const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
+    writeFileSync(image, "old", { mode: 0o755 });
+    writeFileSync(installer, "new", { mode: 0o755 });
+    vi.stubEnv("APPIMAGE", image);
+    try {
+      const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      autoUpdater.installerPath = installer;
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      const markerDir = nodePath.join(stateDir, "update-restart");
+      writeFileSync(markerDir, "not a directory");
+      await expect(module.quitAndInstallUpdate("2.0.0")).rejects.toThrow(/restart request/);
+      expect(module.isUpdateRestartRequested()).toBe(false);
+      rmSync(markerDir);
+      const confirming = new Promise<void>((resolve) => appEvents.once("before-quit", resolve));
+      const origin = fault === "removed" ? "remote" : "local";
+      const handoff = module.quitAndInstallUpdate("2.0.0", origin);
+      await confirming;
+      autoUpdater.checkForUpdates.mockClear().mockImplementationOnce(async () => {
+        rmSync(installer);
+        return { isUpdateAvailable: true, updateInfo: { version: "3.0.0" } };
+      });
+      await module.checkForUpdatesNow(stateDir);
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled();
+      expect(readFileSync(installer, "utf8")).toBe("new");
+      const flag = nodePath.join(stateDir, "update-restart", "relaunch-flag.json");
+      expect(existsSync(flag)).toBe(true);
+      if (fault === "removed") rmSync(installer);
+      else if (fault === "not executable") chmodSync(installer, 0o644);
+      else if (fault === "truncated") writeFileSync(installer, "n");
+      else {
+        writeFileSync(installer + ".tmp", "bad", { mode: 0o755 });
+        renameSync(installer + ".tmp", installer);
+      }
+      expect(module.installPendingAppImageUpdate()).toBe(false);
+      await expect(handoff).rejects.toMatchObject({ code: origin === "remote" ? "REMOTE_APP_UPDATE_FAILED" : "UPDATE_NOT_READY" });
+      expect(autoUpdater.downloadedUpdateHelper.clear).toHaveBeenCalledOnce();
+      expect(existsSync(flag)).toBe(false);
+      expect(module.isUpdateRestartRequested()).toBe(false);
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      appEvents.emit("quit");
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+      expect(readFileSync(image, "utf8")).toBe("old");
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
+  });
+
+  it.skipIf(hostPlatform.value !== "linux")("accepts a fresh same-version download for a read-only AppImage in a writable directory", async () => {
+    const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    const installer = nodePath.join(stateDir, "new.AppImage");
+    const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
+    writeFileSync(image, "old", { mode: 0o555 });
+    writeFileSync(installer, "first", { mode: 0o755 });
+    vi.stubEnv("APPIMAGE", image);
+    try {
+      const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      autoUpdater.installerPath = installer;
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      writeFileSync(installer + ".tmp", "second", { mode: 0o755 });
+      renameSync(installer + ".tmp", installer);
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      expect(module.getInstallBlocker()).toBeUndefined();
+      appEvents.emit("quit");
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
+  });
+
+  it.skipIf(hostPlatform.value !== "linux")("only swaps an AppImage once after a cancelled quit and a second restart request", async () => {
+    const image = nodePath.join(stateDir, "Orchestrator.AppImage");
+    const restore = stubProcess("linux", "/tmp/.mount_ao/ao");
+    writeFileSync(image, "old", { mode: 0o755 });
+    vi.stubEnv("APPIMAGE", image);
+    try {
+      const { module, appEvents, autoUpdater, updaterEvents } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      autoUpdater.installerPath = nodePath.join(stateDir, "new.AppImage");
+      writeFileSync(autoUpdater.installerPath, "new", { mode: 0o755 });
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      appEvents.once("before-quit", module.clearUpdateRestartRequest);
+      autoUpdater.quitAndInstall.mockImplementationOnce(() => writeFileSync(image, "new"));
+      await module.quitAndInstallUpdate("2.0.0");
+      expect(readFileSync(image, "utf8")).toBe("old");
+      expect(module.isUpdateRestartRequested()).toBe(false);
+      const confirming = new Promise<void>((resolve) => appEvents.once("before-quit", resolve));
+      const handoff = module.quitAndInstallUpdate("2.0.0");
+      await confirming;
+      updaterEvents.get("error")?.(new Error("background check failed during draft flush"));
+      expect(module.isUpdateRestartRequested()).toBe(true);
+      expect(module.installPendingAppImageUpdate()).toBe(true);
+      await handoff;
+      updaterEvents.get("error")?.(new Error("background check failed during teardown"));
+      expect(module.isUpdateRestartRequested()).toBe(true);
+      expect(module.installPendingAppImageUpdate()).toBe(true);
+      appEvents.emit("quit");
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledOnce();
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+      expect(readFileSync(image, "utf8")).toBe("new");
+    } finally {
+      vi.unstubAllEnvs();
+      restore();
+    }
   });
 
   async function requestQuit(preserveAgents: () => boolean) {

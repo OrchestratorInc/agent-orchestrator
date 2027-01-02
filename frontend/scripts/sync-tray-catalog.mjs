@@ -22,6 +22,13 @@ const KEYS = [
 	"settings.title",
 	// Not tray text: the main process names the first-run browser profile.
 	"browser.profile.defaultName",
+	"settings.updates.appImage.direct",
+	"settings.updates.appImage.blocked",
+	"settings.updates.appImage.missing",
+	"settings.updates.appImage.cancelled",
+	"settings.updates.appImage.marker",
+	"settings.updates.appImage.reopen",
+	"shell.restarting",
 ];
 
 const catalogs = {};

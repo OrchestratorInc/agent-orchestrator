@@ -10,7 +10,14 @@ export const TRAY_MESSAGE_KEYS = [
 	"tray.quit",
 	"awake.title",
 	"settings.title",
-	"browser.profile.defaultName"
+	"browser.profile.defaultName",
+	"settings.updates.appImage.direct",
+	"settings.updates.appImage.blocked",
+	"settings.updates.appImage.missing",
+	"settings.updates.appImage.cancelled",
+	"settings.updates.appImage.marker",
+	"settings.updates.appImage.reopen",
+	"shell.restarting"
 ] as const;
 
 export type TrayMessageKey = (typeof TRAY_MESSAGE_KEYS)[number];
@@ -25,7 +32,14 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Quit Orchestrator Completely",
 		"awake.title": "Stay Awake",
 		"settings.title": "Settings",
-		"browser.profile.defaultName": "Personal"
+		"browser.profile.defaultName": "Personal",
+		"settings.updates.appImage.direct": "Open the Orchestrator AppImage directly to update it.",
+		"settings.updates.appImage.blocked": "Orchestrator can't replace its AppImage. Check that you can run the file and write to its folder, then reopen it and try again.",
+		"settings.updates.appImage.missing": "The downloaded AppImage is no longer available. Check for updates again.",
+		"settings.updates.appImage.cancelled": "The update was cancelled on that computer.",
+		"settings.updates.appImage.marker": "Orchestrator couldn't save the restart request. Check that you can write to the app data folder and try again.",
+		"settings.updates.appImage.reopen": "Orchestrator didn't reopen after updating. Open the updated AppImage to continue.",
+		"shell.restarting": "Restarting…"
 	},
 	"zh-CN": {
 		"tray.awakeActive": "保持唤醒：正在使此 Mac 保持唤醒",
@@ -36,7 +50,14 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "完全退出 Orchestrator",
 		"awake.title": "保持唤醒",
 		"settings.title": "设置",
-		"browser.profile.defaultName": "个人"
+		"browser.profile.defaultName": "个人",
+		"settings.updates.appImage.direct": "请直接打开 Orchestrator 的 AppImage 进行更新。",
+		"settings.updates.appImage.blocked": "Orchestrator 无法替换其 AppImage。请确认你能运行该文件，且对其所在文件夹有写入权限，然后重新打开文件并重试。",
+		"settings.updates.appImage.missing": "下载的 AppImage 已不可用。请重新检查更新。",
+		"settings.updates.appImage.cancelled": "那台电脑上的更新已取消。",
+		"settings.updates.appImage.marker": "Orchestrator 无法保存重启请求。请确认你对应用数据文件夹有写入权限，然后重试。",
+		"settings.updates.appImage.reopen": "Orchestrator 更新后未重新打开。请打开更新后的 AppImage 以继续。",
+		"shell.restarting": "正在重启…"
 	},
 	"ja": {
 		"tray.awakeActive": "スリープ防止：この Mac を起動状態に維持しています",
@@ -47,7 +68,14 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Orchestrator を完全に終了",
 		"awake.title": "スリープ防止",
 		"settings.title": "設定",
-		"browser.profile.defaultName": "個人"
+		"browser.profile.defaultName": "個人",
+		"settings.updates.appImage.direct": "更新するには Orchestrator の AppImage を直接開いてください。",
+		"settings.updates.appImage.blocked": "Orchestrator の AppImage を置き換えられません。ファイルの実行権限とフォルダーへの書き込み権限を確認し、開き直してもう一度お試しください。",
+		"settings.updates.appImage.missing": "ダウンロードした AppImage が見つかりません。もう一度更新を確認してください。",
+		"settings.updates.appImage.cancelled": "そのコンピューターで更新がキャンセルされました。",
+		"settings.updates.appImage.marker": "Orchestrator の再起動リクエストを保存できませんでした。アプリのデータフォルダーに書き込めることを確認し、もう一度お試しください。",
+		"settings.updates.appImage.reopen": "更新後に Orchestrator が再起動しませんでした。続行するには更新済みの AppImage を開いてください。",
+		"shell.restarting": "再起動中…"
 	},
 	"ko": {
 		"tray.awakeActive": "잠자기 방지: 이 Mac을 깨어 있게 유지하는 중",
@@ -58,7 +86,14 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Orchestrator 완전히 종료",
 		"awake.title": "깨어 있기",
 		"settings.title": "설정",
-		"browser.profile.defaultName": "개인"
+		"browser.profile.defaultName": "개인",
+		"settings.updates.appImage.direct": "업데이트하려면 Orchestrator AppImage를 직접 여세요.",
+		"settings.updates.appImage.blocked": "Orchestrator에서 AppImage를 교체할 수 없습니다. 파일 실행 권한과 해당 폴더의 쓰기 권한을 확인한 후 다시 열어 시도하세요.",
+		"settings.updates.appImage.missing": "다운로드한 AppImage를 더 이상 사용할 수 없습니다. 업데이트를 다시 확인하세요.",
+		"settings.updates.appImage.cancelled": "해당 컴퓨터에서 업데이트가 취소되었습니다.",
+		"settings.updates.appImage.marker": "Orchestrator에서 재시작 요청을 저장할 수 없습니다. 앱 데이터 폴더에 쓰기 권한이 있는지 확인하고 다시 시도하세요.",
+		"settings.updates.appImage.reopen": "업데이트 후 Orchestrator가 다시 열리지 않았습니다. 계속하려면 업데이트된 AppImage를 여세요.",
+		"shell.restarting": "다시 시작 중…"
 	},
 	"es": {
 		"tray.awakeActive": "Mantener despierto: este Mac se mantiene activo",
@@ -70,6 +105,13 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"awake.title": "Mantener activo",
 		"settings.title": "Ajustes",
 		"browser.profile.defaultName": "Personal",
+		"settings.updates.appImage.direct": "Abre directamente la AppImage de Orchestrator para actualizarla.",
+		"settings.updates.appImage.blocked": "Orchestrator no puede reemplazar su AppImage. Comprueba que puedes ejecutar el archivo y escribir en su carpeta. Vuelve a abrirlo e inténtalo de nuevo.",
+		"settings.updates.appImage.missing": "La AppImage descargada ya no está disponible. Vuelve a buscar actualizaciones.",
+		"settings.updates.appImage.cancelled": "La actualización se canceló en ese equipo.",
+		"settings.updates.appImage.marker": "Orchestrator no pudo guardar la solicitud de reinicio. Comprueba que puedes escribir en la carpeta de datos de la aplicación e inténtalo de nuevo.",
+		"settings.updates.appImage.reopen": "Orchestrator no se volvió a abrir tras la actualización. Abre la AppImage actualizada para continuar.",
+		"shell.restarting": "Reiniciando…",
 		"tray.attentionTooltip_many": "{{count}} sesiones requieren atención"
 	},
 	"fr": {
@@ -82,6 +124,13 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"awake.title": "Rester éveillé",
 		"settings.title": "Paramètres",
 		"browser.profile.defaultName": "Personnel",
+		"settings.updates.appImage.direct": "Ouvrez directement l’AppImage d’Orchestrator pour la mettre à jour.",
+		"settings.updates.appImage.blocked": "Orchestrator ne peut pas remplacer son AppImage. Vérifiez que vous pouvez exécuter le fichier et écrire dans son dossier. Rouvrez-le et réessayez.",
+		"settings.updates.appImage.missing": "L’AppImage téléchargée n’est plus disponible. Recherchez à nouveau les mises à jour.",
+		"settings.updates.appImage.cancelled": "La mise à jour a été annulée sur cet ordinateur.",
+		"settings.updates.appImage.marker": "Orchestrator n’a pas pu enregistrer la demande de redémarrage. Vérifiez vos droits d’écriture dans le dossier des données de l’application et réessayez.",
+		"settings.updates.appImage.reopen": "Orchestrator ne s’est pas rouvert après la mise à jour. Ouvrez l’AppImage mise à jour pour continuer.",
+		"shell.restarting": "Redémarrage…",
 		"tray.attentionTooltip_many": "{{count}} sessions nécessitent votre attention"
 	},
 	"de": {
@@ -93,7 +142,14 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Orchestrator vollständig beenden",
 		"awake.title": "Wach bleiben",
 		"settings.title": "Einstellungen",
-		"browser.profile.defaultName": "Persönlich"
+		"browser.profile.defaultName": "Persönlich",
+		"settings.updates.appImage.direct": "Öffne das AppImage von Orchestrator direkt, um es zu aktualisieren.",
+		"settings.updates.appImage.blocked": "Orchestrator kann sein AppImage nicht ersetzen. Prüfe, ob du die Datei ausführen und in ihren Ordner schreiben kannst. Öffne sie dann erneut und versuche es noch einmal.",
+		"settings.updates.appImage.missing": "Das heruntergeladene AppImage ist nicht mehr verfügbar. Suche erneut nach Updates.",
+		"settings.updates.appImage.cancelled": "Das Update wurde auf diesem Computer abgebrochen.",
+		"settings.updates.appImage.marker": "Orchestrator konnte die Neustartanforderung nicht speichern. Prüfe den Schreibzugriff auf den App-Datenordner und versuche es erneut.",
+		"settings.updates.appImage.reopen": "Orchestrator wurde nach dem Update nicht wieder geöffnet. Öffne das aktualisierte AppImage, um fortzufahren.",
+		"shell.restarting": "Wird neu gestartet…"
 	},
 	"pt-BR": {
 		"tray.awakeActive": "Manter acordado: este Mac está sendo mantido acordado",
@@ -105,6 +161,13 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"awake.title": "Manter acordado",
 		"settings.title": "Configurações",
 		"browser.profile.defaultName": "Pessoal",
+		"settings.updates.appImage.direct": "Abra a AppImage do Orchestrator diretamente para atualizá-la.",
+		"settings.updates.appImage.blocked": "O Orchestrator não consegue substituir a AppImage. Verifique se você pode executar o arquivo e gravar na pasta que o contém. Abra o arquivo novamente e tente de novo.",
+		"settings.updates.appImage.missing": "A AppImage baixada não está mais disponível. Verifique se há atualizações novamente.",
+		"settings.updates.appImage.cancelled": "A atualização foi cancelada nesse computador.",
+		"settings.updates.appImage.marker": "O Orchestrator não conseguiu salvar a solicitação de reinicialização. Verifique se você pode gravar na pasta de dados do aplicativo e tente novamente.",
+		"settings.updates.appImage.reopen": "O Orchestrator não reabriu após a atualização. Abra a AppImage atualizada para continuar.",
+		"shell.restarting": "Reiniciando…",
 		"tray.attentionTooltip_many": "{{count}} sessões precisam de atenção"
 	},
 	"ru": {
@@ -117,6 +180,13 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"awake.title": "Не засыпать",
 		"settings.title": "Настройки",
 		"browser.profile.defaultName": "Личный",
+		"settings.updates.appImage.direct": "Для обновления откройте AppImage Orchestrator напрямую.",
+		"settings.updates.appImage.blocked": "Orchestrator не может заменить свой AppImage. Проверьте, есть ли у вас права на запуск файла и запись в его папку. Откройте его снова и повторите попытку.",
+		"settings.updates.appImage.missing": "Загруженный AppImage больше недоступен. Проверьте наличие обновлений ещё раз.",
+		"settings.updates.appImage.cancelled": "Обновление на том компьютере отменено.",
+		"settings.updates.appImage.marker": "Orchestrator не удалось сохранить запрос на перезапуск. Проверьте права на запись в папку данных приложения и повторите попытку.",
+		"settings.updates.appImage.reopen": "Orchestrator не запустился после обновления. Откройте обновлённый AppImage, чтобы продолжить.",
+		"shell.restarting": "Перезапуск…",
 		"tray.attentionTooltip_few": "{{count}} сессии требуют внимания",
 		"tray.attentionTooltip_many": "{{count}} сессий требуют внимания"
 	},
@@ -129,6 +199,13 @@ export const trayCatalogs: Record<AppLocale, Record<TrayMessageKey, string> & Pa
 		"tray.quit": "Orchestrator'dan tamamen çıkın",
 		"awake.title": "Uyanık Tut",
 		"settings.title": "Ayarlar",
-		"browser.profile.defaultName": "Kişisel"
+		"browser.profile.defaultName": "Kişisel",
+		"settings.updates.appImage.direct": "Güncellemek için Orchestrator AppImage dosyasını doğrudan açın.",
+		"settings.updates.appImage.blocked": "Orchestrator, AppImage dosyasını değiştiremiyor. Dosyayı çalıştırabildiğinizi ve klasörüne yazabildiğinizi kontrol edin. Ardından dosyayı yeniden açıp tekrar deneyin.",
+		"settings.updates.appImage.missing": "İndirilen AppImage artık mevcut değil. Güncellemeleri tekrar kontrol edin.",
+		"settings.updates.appImage.cancelled": "Güncelleme o bilgisayarda iptal edildi.",
+		"settings.updates.appImage.marker": "Orchestrator yeniden başlatma isteğini kaydedemedi. Uygulama veri klasörüne yazabildiğinizi kontrol edip tekrar deneyin.",
+		"settings.updates.appImage.reopen": "Orchestrator güncellemeden sonra yeniden açılmadı. Devam etmek için güncellenen AppImage dosyasını açın.",
+		"shell.restarting": "Yeniden başlatılıyor…"
 	}
 };
