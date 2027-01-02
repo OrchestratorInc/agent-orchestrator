@@ -16,6 +16,7 @@ import (
 
 const (
 	primeCommandTimeout   = 10 * time.Second
+	primeShutdownTimeout  = 30 * time.Second
 	maxPrimeCommandOutput = 4 << 10
 )
 
@@ -33,6 +34,11 @@ type primeSessionSummary struct {
 	Created         string `json:"created"`
 	RLMDepth        int    `json:"rlmDepth"`
 	RuntimeKind     string `json:"runtimeKind"`
+	// AttachedClients is nil when the CLI does not report it.
+	AttachedClients       *int `json:"attachedClients"`
+	IsSessionActive       bool `json:"isSessionActive"`
+	HasRegisteredCronJob  bool `json:"hasRegisteredCronJob"`
+	HasBackgroundWakeWork bool `json:"hasBackgroundWakeWork"`
 }
 
 func runPrimeCommand(ctx context.Context, binary, workingDir string, env map[string]string, args ...string) ([]byte, error) {
@@ -78,7 +84,11 @@ func (p *Plugin) executePrimeCommandOn(ctx context.Context, dataDir string, priv
 	if runner == nil {
 		runner = runPrimeCommand
 	}
-	runCtx, cancel := context.WithTimeout(ctx, primeCommandTimeout)
+	timeout := primeCommandTimeout
+	if args[0] == "shutdown" {
+		timeout = primeShutdownTimeout
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return runner(runCtx, binary, dir, env, args...)
 }

@@ -17,7 +17,7 @@ var primeAgentKeyEnv = map[string][]string{
 	"azure-openai-responses": {"AZURE_OPENAI_API_KEY"},
 	"prime-inference":        {"PRIME_API_KEY"},
 	"deepseek":               {"DEEPSEEK_API_KEY"},
-	"google":                 {"GEMINI_API_KEY"},
+	"google":                 {"GEMINI_API_KEY", "GEMINI_ACCESS_TOKEN"},
 	"google-vertex":          {"GOOGLE_CLOUD_API_KEY"},
 	"groq":                   {"GROQ_API_KEY"},
 	"cerebras":               {"CEREBRAS_API_KEY"},

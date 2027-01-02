@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/primeagent"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/pkg/chatdriver/acp"
@@ -15,13 +16,21 @@ import (
 // launch refuses text-only background calls (task naming): Prime Agent has no
 // verified way to switch off its native tools, so naming falls back at once
 // instead of running the provider with its tools on.
-var launch = nativeacp.RefuseDisabledTools("Prime Agent ACP", configure)
+func launch(plugin *primeagent.Plugin) nativeacp.Configure {
+	return nativeacp.RefuseDisabledTools("Prime Agent ACP", func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+		// Reopening a chat skips PreLaunch.
+		if !cfg.ReconnectOnly {
+			plugin.RetireStaleDaemon(ctx, cfg.DataDir, cfg.Env)
+		}
+		return configure(ctx, cfg)
+	})
+}
 
 // New launches `prime-agent --mode acp`.
-func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
+func New(plugin *primeagent.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
 		Harness:          domain.HarnessPrimeAgent,
-		Configure:        launch,
+		Configure:        launch(plugin),
 		VersionProbe:     versionProbe,
 		PermissionPolicy: acpdriver.StandardPermissionPolicy(ports.PermissionModeAuto, ports.PermissionModeBypassPermissions),
 	}, log)

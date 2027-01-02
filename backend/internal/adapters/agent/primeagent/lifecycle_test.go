@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -221,4 +222,118 @@ func TestTerminateNativeSessionFallsBackToTheDefaultDaemonSocket(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreLaunchRetiresOnlyAnIdleDaemonHoldingOtherKeys(t *testing.T) {
+	for _, name := range DaemonCredentialEnvVars {
+		t.Setenv(name, "")
+	}
+	dataDir := t.TempDir()
+	primeDir := filepath.Join(dataDir, "agent-runtime", "prime-agent")
+	socket := filepath.Join(primeDir, "daemon.sock")
+	live := `{"sessions":[]}`
+	var starting []string
+	shutdowns := 0
+	started := time.Now().Add(-time.Minute)
+	p := &Plugin{
+		resolvedBinary: "prime-agent",
+		runCommand: func(_ context.Context, _, _ string, env map[string]string, args ...string) ([]byte, error) {
+			if env["PRIME_AGENT_DAEMON_SOCKET"] != socket {
+				return nil, fmt.Errorf("socket=%q, want AO's private socket", env["PRIME_AGENT_DAEMON_SOCKET"])
+			}
+			switch strings.Join(args, " ") {
+			case "list --json":
+				if len(starting) > 0 {
+					next := starting[0]
+					starting = starting[1:]
+					return []byte(next), nil
+				}
+				return []byte(live), nil
+			case "shutdown --force --json":
+				shutdowns++
+				return nil, os.Remove(socket)
+			}
+			return nil, fmt.Errorf("unexpected args: %q", args)
+		},
+	}
+	attaching := false
+	launch := func(key string, wantShutdowns int) {
+		t.Helper()
+		if !attaching {
+			lastDaemonLaunch = time.Time{}
+		}
+		if err := p.PreLaunch(t.Context(), ports.LaunchConfig{DataDir: dataDir, Env: map[string]string{"ANTHROPIC_API_KEY": key}}); err != nil {
+			t.Fatal(err)
+		}
+		if shutdowns != wantShutdowns {
+			t.Fatalf("shutdowns = %d, want %d", shutdowns, wantShutdowns)
+		}
+		if err := os.WriteFile(socket, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(socket, started, started); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launch("key-one", 0)
+	launch("key-one", 0)
+	for _, inUse := range []string{
+		`{"activity":"idle","attachedClients":1}`,
+		`{"activity":"working","attachedClients":0}`,
+		`{"activity":"idle","attachedClients":0,"hasRegisteredCronJob":true}`,
+		`{"activity":"idle"}`,
+	} {
+		live = `{"sessions":[{"activity":"idle","attachedClients":0},` + inUse + `]}`
+		launch("", 0)
+	}
+	live = "not running"
+	launch("", 0)
+	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
+	launch("replaced-key", 1)
+	launch("", 2)
+	launch("", 2)
+	launch("added-key", 3)
+
+	// Two launches race to start the daemon: either one's keys may win.
+	for _, key := range []string{"added-key", ""} {
+		if err := os.Remove(socket); err != nil {
+			t.Fatal(err)
+		}
+		launch(key, 3)
+	}
+	launch("", 4)
+	launch("", 4)
+
+	// A killed daemon leaves its socket behind, so a new one replaces it unseen.
+	live = "not running"
+	launch("key-after-crash", 4)
+	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
+	launch("", 5)
+
+	// A launch joins a busy daemon with its own key and leaves that key behind.
+	live = `{"sessions":[{"activity":"idle","attachedClients":1}]}`
+	launch("joined-key", 5)
+	live = `{"sessions":[{"activity":"idle","attachedClients":0}]}`
+	launch("", 6)
+
+	// A launch that has passed its check has not attached yet, whether it is
+	// starting the daemon or reusing one.
+	attached := `{"sessions":[{"activity":"idle","attachedClients":1}]}`
+	if err := os.Remove(socket); err != nil {
+		t.Fatal(err)
+	}
+	started = time.Now()
+	launch("key-one", 6)
+	starting = []string{live, attached}
+	started = started.Add(-time.Minute)
+	launch("key-one", 6)
+	launch("key-one", 7)
+	attaching = true
+	launch("key-one", 7)
+	starting = []string{live, attached}
+	launch("replaced-key", 7)
+
+	// If it never attaches, the daemon is stopped once its time is up.
+	lastDaemonLaunch = time.Now().Add(300*time.Millisecond - daemonStartGrace)
+	launch("replaced-key", 8)
 }

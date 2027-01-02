@@ -27,7 +27,8 @@ var _ interface {
 	PreLaunch(context.Context, ports.LaunchConfig) error
 } = (*Plugin)(nil)
 
-// PreLaunch records first-run onboarding as done in AO's Prime profile.
+// PreLaunch records first-run onboarding as done in AO's Prime profile and
+// retires an idle daemon that started with other provider keys.
 func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -39,6 +40,7 @@ func (p *Plugin) PreLaunch(ctx context.Context, cfg ports.LaunchConfig) error {
 	if err := markOnboardingShown(filepath.Join(dir, settingsFileName)); err != nil {
 		return errors.Errorf("prime-agent.PreLaunch: %w", err)
 	}
+	p.RetireStaleDaemon(ctx, cfg.DataDir, cfg.Env)
 	return ctx.Err()
 }
 
