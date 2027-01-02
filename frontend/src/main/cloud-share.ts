@@ -802,23 +802,19 @@ export interface SharePageFeatures {
 
 /**
  * What the control plane does with a page's files, from one list of the
- * person's links. One that cannot say, or predates both, gets neither: the
- * page's folder alone, at most MAX_PAGE_FILES files in one list.
+ * person's links. One that predates both gets neither: the page's folder
+ * alone, at most MAX_PAGE_FILES files in one list. A failed lookup throws
+ * rather than count as such a server: an update would drop files its link serves.
  */
 export async function sharePageFeatures(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): Promise<SharePageFeatures> {
-	try {
-		const links = await callApi<Partial<CloudShareLinks>>(api, baseUrl, "GET", "/me/artifact-shares", undefined, signal);
-		return { entries: links.pageEntries === true, batches: links.pageFileBatches === true, libraries: links.pageLibraries === true };
-	} catch (error) {
-		if (signal?.aborted) throw error;
-		return { entries: false, batches: false, libraries: false };
-	}
+	const links = await callApi<Partial<CloudShareLinks>>(api, baseUrl, "GET", "/me/artifact-shares", undefined, signal);
+	return { entries: links.pageEntries === true, batches: links.pageFileBatches === true, libraries: links.pageLibraries === true };
 }
 
 /**
  * Whether the control plane serves a page at its own path (entryPath), so a
- * page can include files from outside its folder. One that cannot say, or
- * predates it, gets the page's folder alone.
+ * page can include files from outside its folder. One that predates it gets
+ * the page's folder alone.
  */
 export async function pageEntriesServed(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): Promise<boolean> {
 	return (await sharePageFeatures(api, baseUrl, signal)).entries;
