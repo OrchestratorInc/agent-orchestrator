@@ -608,7 +608,7 @@ func hasNewChecksSinceBaseline(scm *ports.SCMObservation, initialNames []string)
 
 func hasActionableUnresolvedComments(comments []domain.PullRequestComment) bool {
 	for _, c := range comments {
-		if contract.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line) {
+		if contract.IsActionableReviewComment(c.Resolved, c.IsBot, c.File) {
 			return true
 		}
 	}

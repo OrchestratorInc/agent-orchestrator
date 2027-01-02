@@ -737,12 +737,19 @@ func (m *Manager) flushTerminal(ctx context.Context, rec domain.SessionRecord, p
 		m.retryRefused(id, outcome == sessionguard.SuppressedStartupPending, err)
 		return err
 	}
+	heads := map[string]string{}
+	for _, d := range due {
+		if _, read := heads[d.pr.url]; !read {
+			heads[d.pr.url] = m.prHead(ctx, d.pr.url)
+		}
+	}
 	m.react.mu.Lock()
 	var persistErr error
 	var prURLs []string
 	for _, d := range due {
 		m.react.seen[d.n.key] = d.n.sig
 		m.react.attempts[d.n.key]++
+		m.recordSentLocked(d.n.key, heads[d.pr.url])
 		m.react.recordToldLocked(d.n.key, id)
 		sent[d.n.key] = d.n.sig
 		if d.pr.url != "" && !slices.Contains(prURLs, d.pr.url) {

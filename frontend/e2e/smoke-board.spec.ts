@@ -19,14 +19,14 @@ test("renderer: card moves columns when its status changes @T0 @BRD", async ({ p
 	await expect(page.getByTestId("board")).toBeVisible();
 	// Starts in Building.
 	await expect(page.locator(columnCard("building", "mover"))).toBeVisible();
-	await expect(page.locator(columnCard("needs_review", "mover"))).toHaveCount(0);
+	await expect(page.locator(columnCard("needs_attention", "mover"))).toHaveCount(0);
 
-	// Fake agent hits waiting_input → the card must move to the "In review" column.
+	// Fake agent hits waiting_input → the card must move to the "Needs attention" column.
 	await page.evaluate(() => window.__aoFakeAgent!.setStatus("mover", "needs_input", "waiting_input"));
 
-	await expect(page.locator(columnCard("needs_review", "mover"))).toBeVisible();
+	await expect(page.locator(columnCard("needs_attention", "mover"))).toBeVisible();
 	await expect(page.locator(columnCard("building", "mover"))).toHaveCount(0);
-	await expect(page.locator(columnCard("needs_review", "mover"))).toContainText("Input needed");
+	await expect(page.locator(columnCard("needs_attention", "mover"))).toContainText("Input needed");
 });
 
 // #2483 BRD-006.

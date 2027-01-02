@@ -592,8 +592,12 @@ func (a *API) Register(root chi.Router) {
 					}
 					// An import scan reads every local history. Preparing an artifact
 					// snapshot copies and hashes a file of up to 2 GiB within the request.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) ||
-						chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/received-skills/{device}/{folder}" {
+					// A provider switch loads the session's whole conversation to write
+					// its handoff, which outlasts the REST budget for a long-lived
+					// orchestrator on a busy store.
+					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/received-skills/{device}/{folder}" ||
+						pattern == "/api/v1/sessions/{sessionId}/provider-switch" ||
+						attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) {
 						upload.ServeHTTP(w, req)
 						return
 					}

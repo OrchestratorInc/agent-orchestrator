@@ -263,7 +263,7 @@ func watchedThreads(threads map[string]any) ports.WatchedThreads {
 			bot = bot && isBotAuthor(author)
 		}
 		resolved, _ := thread["isResolved"].(bool)
-		if contract.IsActionableReviewComment(resolved, bot, str(thread["path"]), int(num(thread["line"]))) {
+		if contract.IsActionableReviewComment(resolved, bot, str(thread["path"])) {
 			out.Actionable++
 		}
 		if !startedMine {

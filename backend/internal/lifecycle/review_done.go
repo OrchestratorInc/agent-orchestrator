@@ -304,20 +304,70 @@ func (m *Manager) StartReviewDoneSweepStaggered(ctx context.Context, interval, s
 	return done
 }
 
+// reviewFeedbackDelivery finds the Chat message one attempt to relay review feedback became, under any id it was sent with.
+func reviewFeedbackDelivery(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (turn domain.TurnState, started, found bool, err error) {
+	clientID := reviewFeedbackClientID(key, sig, attempt)
+	// An attempt an older daemon made was recorded under the legacy id.
+	for _, sentAs := range []string{clientID, clientID + ".watch", legacyReviewFeedbackClientID(key, sig, attempt)} {
+		if turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, sentAs); found || err != nil {
+			break
+		}
+	}
+	return turn, started, found, err
+}
+
 func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
-	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt))
-	if err == nil && !found {
-		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt)+".watch")
-	}
-	if err == nil && !found {
-		// An attempt an older daemon made was recorded under the legacy id.
-		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, legacyReviewFeedbackClientID(key, sig, attempt))
-	}
+	turn, started, found, err := reviewFeedbackDelivery(ctx, chat, id, key, sig, attempt)
 	// A cancelled message counts as delivered: either the user withdrew it or
 	// Chat dropped it because the feedback no longer applied, and in neither
 	// case should the same feedback be sent again.
 	delivered = found && (started || turn == domain.TurnStateRunning || turn == domain.TurnStateCompleted || turn == domain.TurnStateRecovered || turn == domain.TurnStateCancelled)
 	return delivered, found && !delivered && turn == domain.TurnStateQueued, err
+}
+
+// chatRelayState is where AO's last relay of a review thread to a Chat session
+// stands, for the follow-up sweep.
+type chatRelayState int
+
+const (
+	chatRelayNone      chatRelayState = iota // none sent for this thread signature
+	chatRelayQueued                          // waiting for the agent to take it
+	chatRelayTaken                           // the agent took it
+	chatRelayCancelled                       // a person cancelled it before the agent took it
+)
+
+// chatReviewRelay reads where the last relay of a review thread (key, sig)
+// to rec's Chat session stands, and settles one the agent took as raised
+// (seen) when it is not yet (raised false), as the observer would.
+func (m *Manager) chatReviewRelay(ctx context.Context, rec domain.SessionRecord, prURL, key, sig string, raised bool) (chatRelayState, error) {
+	chat, ok := m.store.(reviewNoticeChatStore)
+	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return chatRelayNone, nil
+	}
+	m.react.mu.Lock()
+	attempts := m.react.attempts[key]
+	m.react.mu.Unlock()
+	if attempts == 0 {
+		return chatRelayNone, nil
+	}
+	turn, started, found, err := reviewFeedbackDelivery(ctx, chat, rec.ID, key, sig, attempts-1)
+	switch {
+	case err != nil:
+		return chatRelayNone, err
+	case !found:
+		return chatRelayNone, nil
+	case turn == domain.TurnStateCancelled && !started:
+		return chatRelayCancelled, nil
+	case turn == domain.TurnStateQueued && !started:
+		return chatRelayQueued, nil
+	}
+	if !raised {
+		m.react.mu.Lock()
+		m.react.seen[key] = sig
+		err = m.persistPRSignaturesLocked(ctx, prURL)
+		m.react.mu.Unlock()
+	}
+	return chatRelayTaken, err
 }
 
 // Caller holds key's send lock, which serializes this key's
@@ -365,8 +415,10 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		m.feedbackDelivered(ctx, rec, key, sig, fb)
 	}
 	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts)
+	head := m.prHead(ctx, prURL)
 	m.react.mu.Lock()
 	m.react.attempts[key] = attempts + 1
+	m.recordSentLocked(key, head)
 	if delivered && readErr == nil {
 		m.react.seen[key] = sig
 	}

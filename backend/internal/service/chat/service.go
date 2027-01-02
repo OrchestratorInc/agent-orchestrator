@@ -126,16 +126,22 @@ type Service struct {
 	viewClosedAt          map[domain.SessionID]time.Time
 	// drafts holds, per session and composer, the expiry of the report that
 	// the composer has unsent text (see SetComposerDraft).
-	draftMu            sync.Mutex
-	drafts             map[domain.SessionID]map[string]composerDraft
-	draftGen           uint64
-	draftCleared       func(domain.SessionID)
-	wakeMu             sync.Mutex
-	waking             map[domain.SessionID]int
-	sendHolds          map[domain.SessionID]chan struct{}
-	hibernatedAppends  map[domain.SessionID]int
-	wakeRuns           map[domain.SessionID]*wakeRun
-	backgroundWakes    map[domain.SessionID]*backgroundWake
+	draftMu           sync.Mutex
+	drafts            map[domain.SessionID]map[string]composerDraft
+	draftGen          uint64
+	draftCleared      func(domain.SessionID)
+	wakeMu            sync.Mutex
+	waking            map[domain.SessionID]int
+	sendHolds         map[domain.SessionID]chan struct{}
+	hibernatedAppends map[domain.SessionID]int
+	wakeRuns          map[domain.SessionID]*wakeRun
+	backgroundWakes   map[domain.SessionID]*backgroundWake
+	// sleptForWake is when a relay last put an exited agent to sleep to wake
+	// it for its messages (exitedWakeRetry).
+	sleptForWake map[domain.SessionID]time.Time
+	// startupReady holds background wakes until the daemon's startup ends
+	// (SetStartupGate).
+	startupReady       <-chan struct{}
 	autoResumeMu       sync.Mutex
 	autoResumeRetry    map[string]usageLimitRetry
 	autoResumeInFlight map[string]bool
@@ -492,6 +498,7 @@ func New(opts Options) *Service {
 		hibernatedAppends:      map[domain.SessionID]int{},
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
+		sleptForWake:           make(map[domain.SessionID]time.Time),
 		promptSuggestionSlots:  make(chan struct{}, 2),
 	}
 	svc.sides = newSideManager(svc, newMemorySideStore(), opts.AppRunID)
@@ -4230,6 +4237,15 @@ func (s *Service) relayChatTurn(
 		if errors.Is(err, errAsleep) {
 			// Hibernation finished after the read: queue it after all.
 			continue
+		}
+		if errors.Is(err, ErrNoController) && options.WakeIfExited {
+			slept, sleepErr := s.sleepExitedForWake(ctx, record)
+			if sleepErr != nil {
+				return domain.ConversationTurn{}, sleepErr
+			}
+			if slept {
+				continue
+			}
 		}
 		if err != nil {
 			return domain.ConversationTurn{}, err

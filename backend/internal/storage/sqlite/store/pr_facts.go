@@ -104,6 +104,7 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) (domain.PRFacts, error) {
 	if err := json.Unmarshal([]byte(r.HeadChecks), &checks); err != nil {
 		return domain.PRFacts{}, errors.Errorf("decode check counts of %s: %w", r.URL, err)
 	}
+	parent := stackParentFromJSON(r.StackParent)
 	return domain.PRFacts{
 		URL:                      r.URL,
 		Number:                   int(r.Number),
@@ -114,6 +115,10 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) (domain.PRFacts, error) {
 		Review:                   r.ReviewDecision,
 		Mergeability:             r.Mergeability,
 		ReviewComments:           r.ReviewComments,
+		UnresolvedThreads:        r.UnresolvedThreads,
+		ThreadsAnswered:          r.UnresolvedThreads && !r.ThreadsAwaitingAgent,
+		HasChecks:                r.HasChecks,
+		FollowUpsExhausted:       domain.ParseNudgeLog(r.LastNudgeSignature).FollowUpsExhausted(r.URL, r.HeadSha),
 		SourceBranch:             r.SourceBranch,
 		TargetBranch:             r.TargetBranch,
 		HeadSHA:                  r.HeadSha,
@@ -125,7 +130,9 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) (domain.PRFacts, error) {
 		ExternalApproved:         r.ExternalApproved,
 		ExternalChangesRequested: r.ExternalChangesRequested,
 		StaleChangesRequested:    r.StaleChangesRequested != 0,
-		StackParent:              int(r.StackParentNumber),
+		StackParent:              parent.Number,
+		StackParentURL:           parent.URL,
+		StackParentSession:       domain.SessionID(parent.Session),
 		Host:                     r.Host,
 		Repo:                     r.Repo,
 		Title:                    r.Title,
@@ -151,4 +158,21 @@ func prFactsFromGen(r gen.GetDisplayPRFactsBySessionRow) domain.PRFacts {
 		HeadSHA:        r.HeadSha,
 		UpdatedAt:      r.UpdatedAt,
 	}
+}
+
+// stackParentRow is the stack_parent column: the open PR this PR targets the
+// branch of, or "" when none.
+type stackParentRow struct {
+	Number  int    `json:"number"`
+	URL     string `json:"url"`
+	Session string `json:"session"`
+}
+
+func stackParentFromJSON(raw string) stackParentRow {
+	var parent stackParentRow
+	if raw != "" {
+		// A row the query wrote itself: a parse error leaves no parent.
+		_ = json.Unmarshal([]byte(raw), &parent)
+	}
+	return parent
 }
