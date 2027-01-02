@@ -259,6 +259,32 @@ func TestPermissionPolicyAutoApprovesOnlyInBypassMode(t *testing.T) {
 	}
 }
 
+func TestPermissionPolicyLeavesScheduleCardsToTheUserInBypassMode(t *testing.T) {
+	for command, asksUser := range map[string]bool{
+		`<cronjob_manage> (schedule "Daily check")`:       true,
+		`<cronjob_manage> (change "Daily check")`:         true,
+		`<cronjob_manage> (schedule "ls\") && echo (\"")`: true,
+		"rm -rf build":                           false,
+		"grep -r '<cronjob_manage> (schedule' .": false,
+		"<write to AGENTS.md>":                   false,
+		"<deploy> (plugin approval rule)":        false,
+	} {
+		id, handled := permissionPolicy(ports.PermissionModeBypassPermissions, acpsdk.RequestPermissionRequest{
+			ToolCall: acpsdk.ToolCallUpdate{
+				Kind:     acpsdk.Ptr(acpsdk.ToolKindExecute),
+				RawInput: map[string]any{"command": command, "description": "Schedule a job"},
+			},
+			Options: []acpsdk.PermissionOption{
+				allowOption("allow_once", acpsdk.PermissionOptionKindAllowOnce),
+				allowOption("deny", acpsdk.PermissionOptionKindRejectOnce),
+			},
+		})
+		if handled == asksUser {
+			t.Errorf("bypass policy for %q = (%q, %v), want user asked = %v", command, id, handled, asksUser)
+		}
+	}
+}
+
 func TestVersionProbeRequiresVersionOutput(t *testing.T) {
 	if err := versionProbe(context.Background(), "/nonexistent/hermes"); err == nil {
 		t.Fatal("versionProbe with a missing binary should fail")
