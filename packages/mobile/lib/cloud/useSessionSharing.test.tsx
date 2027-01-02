@@ -4,12 +4,13 @@ import type { CloudShareAccess, CloudShareEntry, CloudShareLink } from "./types"
 
 const keychain = vi.hoisted(() => new Map<string, string>());
 vi.mock("expo-secure-store", () => ({
-	getItemAsync: async (key: string) => keychain.get(key) ?? null,
+	getItemAsync: vi.fn(async (key: string) => keychain.get(key) ?? null),
 	setItemAsync: async (key: string, value: string) => { keychain.set(key, value); },
-	deleteItemAsync: async (key: string) => { keychain.delete(key); },
+	deleteItemAsync: vi.fn(async (key: string) => { keychain.delete(key); }),
 }));
 const { CloudError } = await import("./errors");
-const { forgetShareLinksMadeHere } = await import("./shareLinkUrls");
+const secureStore = await import("expo-secure-store");
+const { forgetShareLinksMadeHere, rememberShareLinkUrl, recallShareLinkUrls, forgetShareLinkUrls } = await import("./shareLinkUrls");
 const { useSessionSharing } = await import("./useSessionSharing");
 const { LINK_CHANGED, LINK_EXPIRED, LINK_OFF } = await import("./shareLinkErrors");
 type Sharing = ReturnType<typeof useSessionSharing>;
@@ -44,7 +45,7 @@ function sharingClient({ access = { entries: [] } as CloudShareAccess | Error, l
 			listed = [...listed, made];
 			return { link: made };
 		}),
-		listShareLinks: vi.fn(async () => ({ links: listed })),
+		listShareLinks: vi.fn(async (_org: string, _project: string, _signal?: AbortSignal) => ({ links: listed })),
 		revokeShareLink: vi.fn(async (_o: string, _p: string, linkId: string, removeJoined = false) => {
 			listed = listed.filter((other) => other.id !== linkId);
 			return removeJoined ? { removedGrants: 2 } : {};
@@ -54,8 +55,8 @@ function sharingClient({ access = { entries: [] } as CloudShareAccess | Error, l
 
 let sharing: Sharing;
 let renderer: ReactTestRenderer | undefined;
-function Probe({ client }: { client: ReturnType<typeof sharingClient> }) {
-	sharing = useSessionSharing({ client: client as never, orgId: "o", projectId: "p", sessionId: "s", userId: "me", active: true });
+function Probe({ client, active = true }: { client: ReturnType<typeof sharingClient>; active?: boolean }) {
+	sharing = useSessionSharing({ client: client as never, orgId: "o", projectId: "p", sessionId: "s", userId: "me", active });
 	return null;
 }
 const flush = () => act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
@@ -373,7 +374,7 @@ it("turns link access on with a link that watches, and keeps its URL to share ag
 	expect(sharing.copyMode).toBe("ready");
 	expect(sharing.url).toBe(url);
 	// Kept in the keychain, so the page shares the same link after it reopens.
-	expect([...keychain.values()].map((value) => JSON.parse(value) as { url: string; userId: string })).toEqual([{ baseUrl: "https://cp.example", userId: "me", url }]);
+	expect([...keychain.values()].map((value) => JSON.parse(value) as { url: string; userId: string })).toEqual([{ baseUrl: "https://cp.example", userId: "me", url, scope: JSON.stringify(["me", "o", "p", "s"]) }]);
 });
 
 it("shares a new link with the same access for one made on another device", async () => {
@@ -408,4 +409,192 @@ it("offers links only on a Cloud from before teams", async () => {
 	await mount(client);
 	expect(sharing.access).toBeNull();
 	expect(sharing.accessError).toBeUndefined();
+});
+
+it("cancels the covered page's reads and ignores them even if the transport answers after returning", async () => {
+	const client = sharingClient({ links: [link({ id: "new" })] });
+	let finish!: (value: { links: CloudShareLink[] }) => void;
+	client.listShareLinks.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+	await mount(client);
+	const signal = client.listShareLinks.mock.calls[0]![2];
+	act(() => renderer!.update(<Probe client={client} active={false} />));
+	expect(signal?.aborted).toBe(true);
+	await act(async () => renderer!.update(<Probe client={client} />));
+	await act(async () => finish({ links: [link({ id: "old" })] }));
+	expect(sharing.links.map((item) => item.id)).toEqual(["new"]);
+});
+
+it("doesn't make a new link after leaving during the check of the old one", async () => {
+	const client = sharingClient({ links: [link()] });
+	await mount(client);
+	let finish!: (value: { links: CloudShareLink[] }) => void;
+	client.listShareLinks.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+	let copy!: Promise<string>;
+	act(() => { copy = sharing.copyNew(); });
+	act(() => renderer!.unmount());
+	await act(async () => {
+		finish({ links: [link()] });
+		await expect(copy).rejects.toThrow();
+	});
+	expect(client.createShareLink).not.toHaveBeenCalled();
+});
+
+it("joins a keychain read, discards it on revoke and preserves another owner's replacement", async () => {
+	const host = "https://cp.example";
+	await rememberShareLinkUrl(host, "a", "l", "first");
+	forgetShareLinksMadeHere();
+	const get = vi.mocked(secureStore.getItemAsync).mockClear();
+	let release!: () => void;
+	const wait = new Promise<void>((done) => { release = done; });
+	get.mockImplementationOnce(async (key) => {
+		const value = keychain.get(key);
+		await wait;
+		return value ?? null;
+	});
+	const read = () => recallShareLinkUrls(host, "a", ["l"]);
+	const pending = [read(), read()];
+	await flush();
+	expect(get).toHaveBeenCalledTimes(1);
+	const removing = forgetShareLinkUrls(host, "a", ["l"]);
+	const replacing = rememberShareLinkUrl(host, "b", "l", "second");
+	release();
+	await Promise.all([removing, replacing]);
+	expect(await Promise.all(pending)).toEqual([{}, {}]);
+	await forgetShareLinkUrls(host, "a", ["l"]);
+	forgetShareLinksMadeHere();
+	expect(await read()).toEqual({});
+	expect(await recallShareLinkUrls(host, "b", ["l"])).toEqual({ l: "second" });
+});
+
+it("orders a new URL behind a late native delete and checks the session even on the same host and account", async () => {
+	const host = "https://cp.example";
+	await rememberShareLinkUrl(host, "me", "l", "first", "old");
+	let release!: () => void;
+	const wait = new Promise<void>((done) => { release = done; });
+	let started!: () => void;
+	const deleting = new Promise<void>((done) => { started = done; });
+	vi.mocked(secureStore.deleteItemAsync).mockImplementationOnce(async (key) => {
+		started();
+		await wait;
+		keychain.delete(key);
+	});
+	const removing = forgetShareLinkUrls(host, "me", ["l"], "old");
+	await deleting;
+	const replacing = rememberShareLinkUrl(host, "me", "l", "second", "new");
+	release();
+	await Promise.all([removing, replacing]);
+	forgetShareLinksMadeHere();
+	expect(await recallShareLinkUrls(host, "me", ["l"], "old")).toEqual({});
+	expect(await recallShareLinkUrls(host, "me", ["l"], "new")).toEqual({ l: "second" });
+});
+
+it("doesn't restore a revoked entry when an earlier read returns late", async () => {
+	const row = entry({ grantId: "g", subject: { kind: "team", teamId: "t" } });
+	const client = sharingClient({ access: { entries: [row] } });
+	await mount(client);
+	let finish!: (access: CloudShareAccess) => void;
+	client.getShareAccess.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+	act(() => sharing.refresh());
+	await act(async () => sharing.stop(row));
+	await act(async () => finish({ entries: [row] }));
+	expect(sharing.entries).toEqual([]);
+});
+
+it("cancels reads when the client changes without reading again on unrelated renders", async () => {
+	const first = sharingClient();
+	const next = sharingClient({ links: [link({ id: "next" })] });
+	await mount(first);
+	await act(async () => renderer!.update(<Probe client={next} />));
+	expect(first.listShareLinks.mock.calls[0]![2]?.aborted).toBe(true);
+	await act(async () => renderer!.update(<Probe client={next} />));
+	expect(next.getShareAccess).toHaveBeenCalledTimes(1);
+	expect(next.listShareLinks).toHaveBeenCalledTimes(1);
+	expect(sharing.links.map((item) => item.id)).toEqual(["next"]);
+});
+
+it("withholds the local URL on return until the new visit checks access and live links", async () => {
+	const client = sharingClient({ links: [link()] });
+	await rememberShareLinkUrl(client.baseUrl, "me", "l1", "first");
+	await mount(client);
+	expect(sharing.url).toBe("first");
+	act(() => renderer!.update(<Probe client={client} active={false} />));
+	let finish!: (value: { links: CloudShareLink[] }) => void;
+	client.listShareLinks.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+	await act(async () => renderer!.update(<Probe client={client} />));
+	expect(sharing.linkBusy).toBe(true);
+	expect(sharing.copyMode).toBe("ready");
+	expect(sharing.url).toBeUndefined();
+	expect(sharing.urls).toEqual({});
+	await act(async () => finish({ links: [] }));
+	expect(sharing.linkBusy).toBe(false);
+	expect(sharing.url).toBeUndefined();
+});
+
+it.each(["before", "after"])("keeps a grant when the refocus snapshot resolves %s creation", async (order) => {
+	const client = sharingClient();
+	await mount(client);
+	const grant = entry({ grantId: "new", subject: { kind: "team", teamId: "t" } });
+	let create!: (value: { entries: CloudShareEntry[] }) => void;
+	client.createShareGrants.mockImplementationOnce(() => new Promise((resolve) => { create = resolve; }));
+	let saved!: Promise<void>;
+	act(() => { saved = sharing.share([{ kind: "team", teamId: "t", name: "Team", memberCount: 1 }], "viewer", "read-only"); });
+	act(() => renderer!.update(<Probe client={client} active={false} />));
+	let snapshot!: (value: CloudShareAccess) => void;
+	client.getShareAccess.mockImplementationOnce(() => new Promise((resolve) => { snapshot = resolve; }));
+	await act(async () => renderer!.update(<Probe client={client} />));
+	if (order === "before") await act(async () => snapshot({ entries: [] }));
+	client.state.access = { entries: [grant] };
+	await act(async () => { create({ entries: [grant] }); await saved; });
+	if (order === "after") await act(async () => snapshot({ entries: [] }));
+	expect(sharing.entries).toEqual([grant]);
+	expect(client.createShareGrants).toHaveBeenCalledTimes(1);
+	expect(client.getShareAccess).toHaveBeenCalledTimes(3);
+	expect(client.listShareLinks).toHaveBeenCalledTimes(2);
+});
+
+it.each(["before", "after"])("keeps a newly made URL when a refocus keychain read finishes %s creation", async (order) => {
+	const client = sharingClient();
+	await mount(client);
+	const made = link({ id: "made" });
+	let create!: (value: { link: CloudShareLink }) => void;
+	client.createShareLink.mockImplementationOnce(() => new Promise((resolve) => { create = resolve; }));
+	let saved!: Promise<string>;
+	act(() => { saved = sharing.turnOn("24"); });
+	act(() => renderer!.update(<Probe client={client} active={false} />));
+	let recall!: (value: null) => void;
+	vi.mocked(secureStore.getItemAsync).mockImplementationOnce(() => new Promise((resolve) => { recall = resolve; }));
+	client.listShareLinks.mockResolvedValue({ links: [made] });
+	await act(async () => renderer!.update(<Probe client={client} />));
+	if (order === "before") await act(async () => recall(null));
+	await act(async () => { create({ link: { ...made, code: CODE } }); await saved; });
+	if (order === "after") await act(async () => recall(null));
+	expect(sharing.url).toBe(await saved);
+	expect(sharing.copyMode).toBe("ready");
+	expect(client.createShareLink).toHaveBeenCalledTimes(1);
+	expect(client.listShareLinks).toHaveBeenCalledTimes(3);
+});
+
+it("refreshes joined grants and links after a revoke completes on the next visit", async () => {
+	const joined = entry({ grantId: "joined", subject: { kind: "team", teamId: "t" } });
+	const client = sharingClient({ links: [link({ joinedCount: 1 })], access: { entries: [joined] } });
+	await mount(client);
+	let revoke!: () => void;
+	client.revokeShareLink.mockImplementationOnce(() => new Promise((resolve) => { revoke = () => resolve({ removedGrants: 1 }); }));
+	let pending!: Promise<number | undefined>;
+	await act(async () => { pending = sharing.turnOff(true); });
+	act(() => renderer!.update(<Probe client={client} active={false} />));
+	let access!: (value: CloudShareAccess) => void;
+	let list!: (value: { links: CloudShareLink[] }) => void;
+	client.getShareAccess.mockImplementationOnce(() => new Promise((resolve) => { access = resolve; }));
+	client.listShareLinks.mockImplementationOnce(() => new Promise((resolve) => { list = resolve; }));
+	await act(async () => renderer!.update(<Probe client={client} />));
+	client.state.access = { entries: [] };
+	client.listShareLinks.mockResolvedValue({ links: [] });
+	await act(async () => { revoke(); await pending; });
+	await act(async () => { access({ entries: [joined] }); list({ links: [link()] }); });
+	expect(sharing.entries).toEqual([]);
+	expect(sharing.links).toEqual([]);
+	expect(client.revokeShareLink).toHaveBeenCalledTimes(1);
+	expect(client.getShareAccess).toHaveBeenCalledTimes(3);
+	expect(client.listShareLinks).toHaveBeenCalledTimes(4);
 });

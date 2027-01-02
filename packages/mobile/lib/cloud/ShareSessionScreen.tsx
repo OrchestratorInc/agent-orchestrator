@@ -1,6 +1,6 @@
 import { useIsFocused } from "expo-router/react-navigation";
 import { Stack, useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Platform, Pressable, ScrollView, Share, Text, View } from "react-native";
 import {
 	actualLinkCap,
@@ -21,6 +21,7 @@ import { Spinner } from "../Spinner";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { space } from "../tokens";
 import { Button } from "../ui";
+import { useForeground } from "../useForeground";
 import { useGlassBarInset } from "../useHeaderOverlap";
 import { useCloud } from "./CloudProvider";
 import { cloudErrorMessage } from "./errors";
@@ -84,6 +85,8 @@ function confirm({ title, message, action, destructive = false, removeJoined, se
 	});
 }
 
+type ShareSessionProps = { orgId: string; projectId: string; sessionId: string; sessionTitle?: string };
+
 /**
  * Share a Cloud session of one's own, as the desktop's Share session dialog:
  * people and teams on top (search, pick, choose what they can do), then who
@@ -92,17 +95,36 @@ function confirm({ title, message, action, destructive = false, removeJoined, se
  * the session's ⋯ menu; only a session of the person's own organization,
  * where Cloud offers sharing, gets here.
  */
-export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }: { orgId: string; projectId: string; sessionId: string; sessionTitle?: string }) {
+export function ShareSessionScreen(props: ShareSessionProps) {
+	const cloud = useCloud();
+	const focused = useIsFocused();
+	const foreground = useForeground();
+	const active = focused && foreground;
+	const owner = JSON.stringify([cloud.client.baseUrl, cloud.account?.id, cloud.me?.user.id, props.orgId, props.projectId, props.sessionId]);
+	const [denied, setDenied] = useState<string>();
+	const onDenied = useCallback(() => setDenied(owner), [owner]);
+	useEffect(() => { if (!active || denied !== owner) setDenied(undefined); }, [active, denied, owner]);
+	const styles = useThemedStyles(makeStyles);
+	if (cloud.status === "loading" || cloud.status === "connecting") return <View style={styles.center}><LoadingState label="Loading sharing settings" /></View>;
+	if (cloud.status !== "ready" || !cloud.me || !cloud.account || cloud.org?.id !== props.orgId) {
+		return <View style={styles.center}><Text accessibilityRole="alert" style={styles.error}>{cloud.error || SHARE_COPY.errors.load}</Text></View>;
+	}
+	if (denied === owner) {
+		return <View style={styles.center}><LoadFailed text={SHARE_COPY.errors.load} onRetry={() => setDenied(undefined)} retrying={false} testID="share-access-failed" /></View>;
+	}
+	return <ShareSessionForm key={owner} {...props} active={active} onDenied={onDenied} />;
+}
+
+function ShareSessionForm({ orgId, projectId, sessionId, sessionTitle, active, onDenied }: ShareSessionProps & { active: boolean; onDenied: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const router = useRouter();
-	const focused = useIsFocused();
 	const glassInset = useGlassBarInset();
 	const cloud = useCloud();
 	const me = cloud.me?.user;
 	const workspace = cloud.me?.organizations.find((item) => item.id === orgId);
 	const solo = isPersonalWorkspace(workspace);
-	const sharing = useSessionSharing({ client: cloud.client, orgId, projectId, sessionId, userId: me?.id ?? "", active: focused && cloud.status === "ready" });
+	const sharing = useSessionSharing({ client: cloud.client, orgId, projectId, sessionId, userId: me?.id ?? "", accountId: cloud.account?.id, active, onDenied });
 	const people = sharing.access !== null;
 
 	const [query, setQuery] = useState("");
@@ -111,7 +133,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 	const [peopleError, setPeopleError] = useState<string>();
 	const [linkNotice, setLinkNotice] = useState<{ text: string; error?: boolean }>();
 	const [expiry, setExpiry] = useState<ShareExpiry>(DEFAULT_EXPIRY);
-	const candidates = useShareCandidates(cloud.client, orgId, query, people);
+	const candidates = useShareCandidates(cloud.client, orgId, query, active && people);
 	const taken = useMemo(() => takenKeys({ entries: sharing.entries, staged, owner: sharing.access?.owner }), [sharing.access?.owner, sharing.entries, staged]);
 	const options = useMemo(
 		() => (query.trim() ? shareOptions({ query, candidates: candidates.candidates, taken, myEmail: me?.email, peopleLabel: peopleCount }) : []),
@@ -143,6 +165,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 		setPeopleError(undefined);
 	};
 	const submit = () => {
+		if (!sharing.isCurrent()) return;
 		const recipients = staged;
 		const access = stagedAccess;
 		cancelStaging();
@@ -158,6 +181,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 		);
 	};
 	const changeEntry = (entry: CloudShareEntry, id: string) => {
+		if (!sharing.isCurrent()) return;
 		const choice = accessChoice(id, { role: entry.role, modeCap: entryCap(entry) });
 		if (!choice) return;
 		setPeopleError(undefined);
@@ -178,7 +202,16 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 	// ---- General access -------------------------------------------------------
 
 	const link = sharing.broadest;
+	const ask = async (options: Confirm) => {
+		if (!sharing.isCurrent()) return;
+		const answer = await confirm(options);
+		return sharing.isCurrent() ? answer : undefined;
+	};
+	const shareUrl = (url: string) => {
+		if (sharing.isCurrent()) openShareSheet(url, sessionTitle ?? SHARE_COPY.title);
+	};
 	const linkFailed = (error: unknown) => {
+		if (!sharing.isCurrent()) return;
 		haptics.error();
 		setLinkNotice({ text: linkErrorMessage(error), error: true });
 	};
@@ -197,7 +230,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 	const turnOff = async () => {
 		const count = sharing.links.length;
 		const joined = await joinedNow();
-		const answer = await confirm({
+		const answer = await ask({
 			title: SHARE_COPY.confirm.offTitle,
 			message: [offLinksText(count), joined > 0 ? keepJoinedText(count) : ""].filter(Boolean).join(" "),
 			action: SHARE_COPY.confirm.offAction,
@@ -216,7 +249,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 	const changeLink = async (next: { role: ShareRole; modeCap: ShareModeCap }, share = false) => {
 		const joined = await joinedNow();
 		const widening = widensToWrite(link, next);
-		const answer = await confirm({
+		const answer = await ask({
 			title: widening ? SHARE_COPY.confirm.writeTitle : SHARE_COPY.confirm.changeTitle,
 			message: [widening ? SHARE_COPY.confirm.writeSession : "", changeLinksText(sharing.links.length), joined > 0 ? keepJoinedText(sharing.links.length) : ""].filter(Boolean).join("\n\n"),
 			action: widening ? SHARE_COPY.confirm.writeAction : SHARE_COPY.confirm.changeAction,
@@ -227,39 +260,41 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 		setLinkNotice(undefined);
 		void sharing.replace(next.role, next.modeCap, answer.removeJoined).then((url) => {
 			haptics.success();
-			if (share) openShareSheet(url, sessionTitle ?? SHARE_COPY.title);
+			if (share) shareUrl(url);
 		}, (error: unknown) => {
 			linkFailed(error);
 			// The new link exists even when an old one couldn't be turned off; it can still be shared.
-			if (share && error instanceof Error && "url" in error && typeof error.url === "string") openShareSheet(error.url, sessionTitle ?? SHARE_COPY.title);
+			if (share && error instanceof Error && "url" in error && typeof error.url === "string") shareUrl(error.url);
 		});
 	};
 	const shareLink = async () => {
+		if (!sharing.isCurrent() || sharing.linkBusy) return;
 		setLinkNotice(undefined);
 		if (sharing.copyMode === "ready" && sharing.url) {
-			openShareSheet(sharing.url, sessionTitle ?? SHARE_COPY.title);
+			shareUrl(sharing.url);
 			return;
 		}
 		if (sharing.copyMode === "replace") {
 			const joined = await joinedNow();
-			const answer = await confirm({ title: SHARE_COPY.confirm.trustedTitle, message: SHARE_COPY.confirm.trustedCopy, action: SHARE_COPY.confirm.changeAction, removeJoined: joined, several: sharing.links.length > 1 });
+			const answer = await ask({ title: SHARE_COPY.confirm.trustedTitle, message: SHARE_COPY.confirm.trustedCopy, action: SHARE_COPY.confirm.changeAction, removeJoined: joined, several: sharing.links.length > 1 });
 			if (!answer) return;
-			void sharing.replace("editor", "standard", answer.removeJoined).then((url) => openShareSheet(url, sessionTitle ?? SHARE_COPY.title), linkFailed);
+			void sharing.replace("editor", "standard", answer.removeJoined).then(shareUrl, linkFailed);
 			return;
 		}
 		if (sharing.copyMode !== "new") return;
 		// Another link that can write asks first, as turning writing on does.
 		if (link?.role === "editor") {
-			const answer = await confirm({ title: SHARE_COPY.confirm.writeTitle, message: `${SHARE_COPY.confirm.writeSession}\n\n${SHARE_COPY.newLinkHint}`, action: SHARE_COPY.shareNewLink });
+			const answer = await ask({ title: SHARE_COPY.confirm.writeTitle, message: `${SHARE_COPY.confirm.writeSession}\n\n${SHARE_COPY.newLinkHint}`, action: SHARE_COPY.shareNewLink });
 			if (!answer) return;
 		}
-		void sharing.copyNew().then((url) => openShareSheet(url, sessionTitle ?? SHARE_COPY.title), linkFailed);
+		void sharing.copyNew().then(shareUrl, linkFailed);
 	};
 	const revokeLink = async (target: CloudShareLink) => {
 		const joined = await joinedNow(target);
+		if (!sharing.isCurrent()) return;
 		// A link nobody joined by stops at once, as on the desktop; otherwise the owner chooses about them.
 		if (joined > 0) {
-			const answer = await confirm({
+			const answer = await ask({
 				title: SHARE_COPY.confirm.revokeTitle,
 				message: `${SHARE_COPY.confirm.revokeLink} ${SHARE_COPY.confirm.keepJoined}`,
 				action: SHARE_COPY.revoke,
@@ -294,10 +329,6 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 				contentContainerStyle={[styles.content, Platform.OS === "android" ? { paddingTop: glassInset + space.lg } : null]}
 				testID="share-session"
 			>
-				{sharing.accessError && sharing.access === undefined ? (
-					<LoadFailed text={`${SHARE_COPY.errors.load} ${cloudErrorMessage(sharing.accessError)}`} onRetry={sharing.refresh} retrying={sharing.accessLoading} testID="share-access-failed" />
-				) : null}
-
 				{people ? (
 					<PeopleSearchField value={query} onChange={setQuery} placeholder={SHARE_COPY.addPlaceholder} loading={candidates.loading} editable={!sharing.sharing} testID="share-people-field" />
 				) : null}
@@ -387,7 +418,9 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 
 				<Section title={SHARE_COPY.generalAccess}>
 					{/* Until the links are read, whether anyone with a link can open it isn't known: never say Restricted then. */}
-					{!sharing.linksKnown && sharing.linksError ? (
+					{sharing.accessError ? (
+						<LoadFailed text={`${SHARE_COPY.errors.load} ${cloudErrorMessage(sharing.accessError)}`} onRetry={sharing.refresh} retrying={sharing.accessLoading} testID="share-access-failed" />
+					) : sharing.linksError ? (
 						<LoadFailed text={`${SHARE_COPY.errors.loadLinks} ${cloudErrorMessage(sharing.linksError)}`} onRetry={sharing.refresh} retrying={sharing.linksLoading} testID="share-links-failed" />
 					) : (<>
 						<Card>
@@ -466,7 +499,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 						/>
 						{sharing.links.map((item) => (
 							<LinkRow key={item.id} link={item} onThisDevice={Boolean(sharing.urls[item.id])} busy={busy} onSelect={(id) => {
-								if (id === "share" && sharing.urls[item.id]) openShareSheet(sharing.urls[item.id]!, sessionTitle ?? SHARE_COPY.title);
+								if (id === "share" && sharing.urls[item.id]) shareUrl(sharing.urls[item.id]!);
 								else if (id === "revoke") void revokeLink(item);
 							}} />
 						))}
