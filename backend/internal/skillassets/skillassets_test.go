@@ -565,11 +565,14 @@ func TestGuidesNameTheTestSuiteOnlyWhenItIsOn(t *testing.T) {
 	}
 	check := func(on bool) {
 		t.Helper()
+		if _, err := os.Stat(TestSuiteSetupFile(dataDir)); (err == nil) != on {
+			t.Errorf("with Test suite on=%v, the setup skill: %v", on, err)
+		}
 		text := guides()
 		if strings.Contains(text, "<!-- test suite") {
 			t.Error("a guide shows its marks")
 		}
-		for _, name := range []string{"ao verify", "verify.md", "verify.json", "ao remote setup", "remote setup", "ao config", "config import", "preview forward", "New agents start on"} {
+		for _, name := range []string{"ao verify", "verify.md", "verify.json", "ao remote setup", "remote setup", "ao config", "config import", "preview forward", "New agents start on", "test-suite-setup"} {
 			if strings.Contains(text, name) != on {
 				t.Errorf("with Test suite on=%v, the guides name %q: %v", on, name, !on)
 			}

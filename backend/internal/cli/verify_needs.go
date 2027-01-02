@@ -39,9 +39,10 @@ func (c *commandContext) notTested(cmd *cobra.Command, log io.Writer, problem no
 	return exitError{code: exitNotTested, err: errors.New("not tested: " + problem.reason)}
 }
 
-// installNeeds makes this machine have what the recipe's commands use. Only a
-// remote host gets it installed: a person's own computer stays as it is.
-func (c *commandContext) installNeeds(ctx context.Context, log io.Writer, recipe verify.Recipe, result *verify.Result) error {
+// installNeeds makes this machine have what the recipe's commands use. A remote
+// host gets it installed. A person's own computer does only when agreed, with
+// --install.
+func (c *commandContext) installNeeds(ctx context.Context, log io.Writer, recipe verify.Recipe, result *verify.Result, agreed bool) error {
 	lacking := func() (needs []string, why string) {
 		for _, need := range recipe.AllNeeds() {
 			if problem := verify.Lacks(ctx, need); problem != "" {
@@ -54,8 +55,8 @@ func (c *commandContext) installNeeds(ctx context.Context, log io.Writer, recipe
 	if len(needs) == 0 {
 		return ctx.Err()
 	}
-	if !onRemoteHost() {
-		hint := "Install it here, or choose a remote host, which installs what it lacks: Settings > Remote hosts > New agents start on, or `ao verify --on <machine>`."
+	if !onRemoteHost() && !agreed {
+		hint := "An agent can set it up with the test-suite-setup skill, after you agree. Or choose a remote host, which installs what it lacks: Settings > Remote hosts > New agents start on, or `ao verify --on <machine>`."
 		if os.Getenv(envSessionArtifactsDir) != "" {
 			hint = "" // the machine of a Cloud session is not the person's to change
 		}
@@ -93,8 +94,8 @@ func (c *commandContext) installNeeds(ctx context.Context, log io.Writer, recipe
 
 // installRecorder makes a remote host able to record the test. A test without a
 // video is still a test, so a problem is only said.
-func (c *commandContext) installRecorder(ctx context.Context, log io.Writer) {
-	if !onRemoteHost() {
+func (c *commandContext) installRecorder(ctx context.Context, log io.Writer, agreed bool) {
+	if !onRemoteHost() && !agreed {
 		return
 	}
 	for _, program := range []string{"agent-browser", "google-chrome-stable", "ffmpeg"} {
@@ -131,7 +132,7 @@ func installHere(ctx context.Context, step string, args ...string) error {
 		return err // the script's logs go there
 	}
 	if aoprocess.CommandContext(ctx, "sudo", "-n", "true").Run() != nil {
-		return errors.New("that needs sudo without a password")
+		return errors.New("that needs sudo without a password; on your own computer, run `sudo true && ao verify --install` in a terminal")
 	}
 	var output strings.Builder
 	cmd := aoprocess.CommandContext(context.WithoutCancel(ctx), "bash", append([]string{"-c", string(remoteSetupScript), "setup", "do", step}, args...)...)

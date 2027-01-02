@@ -4087,7 +4087,7 @@
 	"settings.pointerCursor": "Cursor de puntero",
 	"settings.pointerCursorHint": "Muestra una mano al pasar sobre botones, pestañas y filas en lugar de la flecha de escritorio.",
 	"settings.testSuite": "Test suite",
-	"settings.testSuiteHint": "Antes de abrir un pull request, los agentes inician tu app con su cambio, la prueban y graban un vídeo, aquí o en un host remoto.",
+	"settings.testSuiteHint": "Antes de abrir un pull request, los agentes inician tu app con su cambio y la prueban. En un host remoto también graban un vídeo. En este ordenador preguntan antes de instalar lo que falta.",
 	"settings.testSuiteSaveFailed": "No se pudo guardar. Inténtalo de nuevo.",
 	"settings.notificationsRevamp": "Notificaciones renovadas",
 	"settings.notificationsRevampHint": "Experimental. Prueba las notificaciones renovadas: la campana en el pie de la barra lateral con filas más sencillas, avisos emergentes en la app cuando llegan notificaciones y una notificación marcada como leída al abrir su sesión.",

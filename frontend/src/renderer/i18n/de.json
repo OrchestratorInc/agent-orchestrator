@@ -3990,7 +3990,7 @@
 	"settings.pointerCursor": "Zeiger-Cursor",
 	"settings.pointerCursorHint": "Zeigt über Schaltflächen, Tabs und Zeilen eine Zeigehand statt des Desktop-Pfeils an.",
 	"settings.testSuite": "Test suite",
-	"settings.testSuiteHint": "Bevor sie einen Pull Request öffnen, starten Agenten deine App mit ihrer Änderung, testen sie und nehmen ein Video auf, hier oder auf einem Remote-Host.",
+	"settings.testSuiteHint": "Bevor sie einen Pull Request öffnen, starten Agenten deine App mit ihrer Änderung und testen sie. Auf einem Remote-Host nehmen sie auch ein Video auf. Auf diesem Computer fragen sie, bevor sie Fehlendes installieren.",
 	"settings.testSuiteSaveFailed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
 	"settings.notificationsRevamp": "Überarbeitete Benachrichtigungen",
 	"settings.notificationsRevampHint": "Experimentell. Die überarbeiteten Benachrichtigungen ausprobieren: die Glocke unten in der Seitenleiste mit schlichteren Zeilen, Pop-ups in der App, sobald Benachrichtigungen eintreffen, und eine Benachrichtigung gilt als gelesen, sobald du ihre Sitzung öffnest.",

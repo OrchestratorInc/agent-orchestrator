@@ -8883,8 +8883,8 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		if note := m.forkBoundaryPrompt(ctx, sessionID); note != "" {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, note)
 		}
-		if m.testSuiteEnabled(ctx) && hasVerifyRecipe(project.Path, cfg.RepoNames) {
-			cfg.AdditionalSections = append(cfg.AdditionalSections, verifyPrompt())
+		if projectID != "" && m.testSuiteEnabled(ctx) {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, verifyPrompt(filepath.ToSlash(skillassets.TestSuiteSetupFile(m.dataDir))))
 		}
 	}
 	// A V2 orchestrator only coordinates: it gets its own short command list (with the Browser

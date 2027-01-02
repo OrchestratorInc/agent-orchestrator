@@ -2618,7 +2618,7 @@
 	"settings.pointerCursor": "Pointer cursor",
 	"settings.pointerCursorHint": "Show a pointing hand over buttons, tabs, and rows instead of the desktop arrow.",
 	"settings.testSuite": "Test suite",
-	"settings.testSuiteHint": "Before they open a pull request, agents start your app with their change, test it and record a video, here or on a remote host.",
+	"settings.testSuiteHint": "Before they open a pull request, agents start your app with their change and test it. On a remote host they also record a video. On this computer, they ask before they install what is missing.",
 	"settings.testSuiteSaveFailed": "Couldn't save. Try again.",
 	"settings.notificationsRevamp": "Notifications revamp",
 	"settings.notificationsRevampHint": "Experimental. Try the reworked notifications: the bell in the sidebar footer with simpler rows, popups in the app as notifications arrive, and a notification marked read once you open its session.",

@@ -4,12 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -751,27 +749,21 @@ Label every container you start with ` + "`" + `--label ao.session=$AO_SESSION_I
 }
 
 // verifyPrompt has a worker prove its change with `ao verify`, and then keep the
-// app running for the people who look at the pull request. Cloud workers get
+// app running for the people who look at the pull request. setupFile is the skill
+// that sets up what a test lacks. Cloud workers get
 // the first part, but for the video: a person's own computer records none.
-func verifyPrompt() string {
+func verifyPrompt(setupFile string) string {
 	return `## Proving a Change
 
-When the repository has ` + "`" + `.ao/verify.json` + "`" + `, run ` + "`" + `ao verify` + "`" + ` before you open a pull request, and before you push to one again, unless the change cannot affect the running app. It tests the change as it would land: a copy of this folder, also what is not committed, with the newest default branch merged in. When your pull request goes to another branch, name it with ` + "`" + `--base` + "`" + `. If the two conflict, merge that branch and run again.
+Run ` + "`" + `ao verify` + "`" + ` before you open a pull request, and before you push to one again, unless the change cannot affect the running app. It tests the change as it would land: a copy of this folder, also what is not committed, with the newest default branch merged in. When your pull request goes to another branch, name it with ` + "`" + `--base` + "`" + `. If the two conflict, merge that branch and run again.
+
+It starts the app as ` + "`" + `.ao/verify.json` + "`" + ` in the repository says. When that file is missing, write it from how the project starts, run ` + "`" + `ao verify` + "`" + ` until it passes, and commit it with your change: ` + "`" + `commands/verify.md` + "`" + ` says how. Leave it out, and say so in the pull request, when the repository has no app to start.
 
 Decide yourself what to test, from the change and what depends on it. Leave out what the change cannot break, or what another test already covers. There is no list to work through: the recipe's own test only shows that the app starts and works at all, and a script of your own steps after ` + "`" + `--` + "`" + ` replaces it. Read ` + "`" + `.ao/verify.md` + "`" + ` first when there is one. Write one for a change a person can see, and present it like a demo: ` + "`" + `ao verify say "<subtitle>"` + "`" + ` before each step.
 
-The person chooses the machine it runs on, which can be another one: that needs nothing from you. When it fails, fix the cause and run it again. If you cannot, say in the pull request what fails. Exit code 77 is not a failure: nothing here can test the app. Install nothing for it, say in the pull request that the change was not tested and why, and go on. Otherwise give the result in the pull request in two short lists: what you tested, and what you did not test and why. Details: ` + "`" + `commands/verify.md` + "`" + ` or ` + "`" + `ao verify --help` + "`" + `.
+The person chooses the machine it runs on, which can be another one: that needs nothing from you. When it fails, fix the cause and run it again. If you cannot, say in the pull request what fails. Exit code 77 is not a failure: this computer or the chosen machine lacks something. Read ` + "`" + setupFile + "`" + `, which sets it up, and ask the person first before you install anything on their own computer. When that is not possible, say in the pull request that the change was not tested and why, and go on. Otherwise give the result in the pull request in two short lists: what you tested, and what you did not test and why. Details: ` + "`" + `commands/verify.md` + "`" + ` or ` + "`" + `ao verify --help` + "`" + `.
 
 Once the pull request is open, run ` + "`" + `ao preview start` + "`" + `, and again after each push, unless the test ran on another machine or not at all. It keeps your version of the app running on this machine until the pull request is merged or closed (an app of ` + "`" + `.ao/launch.json` + "`" + ` runs until you stop it: ` + "`" + `ao preview stop` + "`" + `). Say in the pull request how to open it: the Browser tab of this session in Orchestrator, or ` + "`" + `ao preview forward <session> --host <machine>` + "`" + ` on another computer. Fill in your session's ID from ` + "`" + `$AO_SESSION_ID` + "`" + ` and leave ` + "`" + `<machine>` + "`" + ` as it is: never write a machine's name or address, or the app's own address, in a pull request. When the app does not start this way, leave this out.`
-}
-
-// hasVerifyRecipe is whether the project, or one of a workspace's repos, says
-// how to start and test its app.
-func hasVerifyRecipe(projectPath string, repos []string) bool {
-	return projectPath != "" && slices.ContainsFunc(append([]string{"."}, repos...), func(repo string) bool {
-		_, err := os.Stat(filepath.Join(projectPath, repo, filepath.FromSlash(verify.RecipePath)))
-		return err == nil
-	})
 }
 
 func projectContextSection(project promptProject) string {

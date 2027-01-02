@@ -4040,7 +4040,7 @@
 	"settings.pointerCursor": "手型光标",
 	"settings.pointerCursorHint": "悬停在按钮、标签页和列表行上时显示手型光标，而非桌面默认箭头。",
 	"settings.testSuite": "Test suite",
-	"settings.testSuiteHint": "智能体在创建拉取请求之前，会在本机或远程主机上启动包含其更改的应用，进行测试并录制视频。",
+	"settings.testSuiteHint": "智能体在创建拉取请求之前，会启动包含其更改的应用并进行测试。在远程主机上还会录制视频。在本机上，安装缺少的程序前会先询问你。",
 	"settings.testSuiteSaveFailed": "无法保存，请重试。",
 	"settings.notificationsRevamp": "通知改版",
 	"settings.notificationsRevampHint": "实验性功能。试用改版后的通知：侧边栏底部的铃铛与更简洁的行、通知到达时的应用内弹窗，以及打开会话后自动标为已读的通知。",

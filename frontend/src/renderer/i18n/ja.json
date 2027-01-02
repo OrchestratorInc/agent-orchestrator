@@ -3990,7 +3990,7 @@
 	"settings.pointerCursor": "ポインターカーソル",
 	"settings.pointerCursorHint": "ボタン、タブ、行の上でデスクトップの矢印ではなく指差しカーソルを表示します。",
 	"settings.testSuite": "Test suite",
-	"settings.testSuiteHint": "エージェントはプルリクエストを開く前に、変更を加えたアプリをこのコンピューターまたはリモートホストで起動し、テストして動画を記録します。",
+	"settings.testSuiteHint": "エージェントはプルリクエストを開く前に、変更を加えたアプリを起動してテストします。リモートホストでは動画も記録します。このコンピューターに不足しているものは、確認してからインストールします。",
 	"settings.testSuiteSaveFailed": "保存できませんでした。もう一度お試しください。",
 	"settings.notificationsRevamp": "通知の刷新",
 	"settings.notificationsRevampHint": "試験運用中。刷新された通知を試す：サイドバー下部のベルとシンプルな行、通知が届いたときのアプリ内ポップアップ、セッションを開くと既読になる通知。",

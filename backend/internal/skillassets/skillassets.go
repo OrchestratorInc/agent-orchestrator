@@ -1,5 +1,6 @@
-// Package skillassets embeds the using-ao skill (the ao CLI catalog) and the
-// bug-triage skill, and installs both into the AO data dir at daemon boot. Worker sessions run in a
+// Package skillassets embeds the using-ao skill (the ao CLI catalog), the
+// bug-triage skill and the test-suite-setup skill of the Test suite preview, and
+// installs them into the AO data dir at daemon boot. Worker sessions run in a
 // worktree of whatever project they were spawned in, so a repo-relative
 // skills/ path only resolves when that project happens to be the AO repo
 // itself. Installing under the data dir gives every session, in any project, a
@@ -27,7 +28,7 @@ import (
 	"embed"
 )
 
-//go:embed using-ao bug-triage
+//go:embed using-ao bug-triage test-suite-setup
 var files embed.FS
 
 // testSuite is whether installed guides cover the Test suite preview.
@@ -39,7 +40,22 @@ func SetTestSuite(on bool) { testSuite.Store(on) }
 // SwitchTestSuite also brings the guides that Install wrote in line, without removing them from agents that read them now.
 func SwitchTestSuite(dataDir string, on bool) error {
 	SetTestSuite(on)
-	return write(SkillName, Dir(dataDir))
+	return errors.Join(write(SkillName, Dir(dataDir)), writeTestSuiteSetup(dataDir))
+}
+
+const testSuiteSetupSkill = "test-suite-setup"
+
+// TestSuiteSetupFile is the skill that sets up what a test lacks. It is there only while the preview is on.
+func TestSuiteSetupFile(dataDir string) string {
+	return filepath.Join(dataDir, "skills", testSuiteSetupSkill, "SKILL.md")
+}
+
+func writeTestSuiteSetup(dataDir string) error {
+	dir := filepath.Dir(TestSuiteSetupFile(dataDir))
+	if testSuite.Load() {
+		return materialize(testSuiteSetupSkill, dir)
+	}
+	return os.RemoveAll(dir)
 }
 
 const testSuiteGuide = "using-ao/commands/verify.md"
@@ -84,7 +100,7 @@ func Install(dataDir string) error {
 	if err := Materialize(Dir(dataDir)); err != nil {
 		return err
 	}
-	return MaterializeBugTriage(BugTriageDir(dataDir))
+	return errors.Join(MaterializeBugTriage(BugTriageDir(dataDir)), writeTestSuiteSetup(dataDir))
 }
 
 // Materialize writes the embedded using-ao skill into destDir (the skill root

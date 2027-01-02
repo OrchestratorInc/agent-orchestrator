@@ -2543,7 +2543,7 @@
 	"settings.pointerCursor": "İşaretçi imleci",
 	"settings.pointerCursorHint": "Düğmelerin, sekmelerin ve satırların üzerinde masaüstü oku yerine el imleci göster.",
 	"settings.testSuite": "Test suite",
-	"settings.testSuiteHint": "Aracılar pull request açmadan önce uygulamanızı kendi değişiklikleriyle başlatır, test eder ve video kaydeder; burada ya da uzak bir makinede.",
+	"settings.testSuiteHint": "Aracılar pull request açmadan önce uygulamanızı kendi değişiklikleriyle başlatır ve test eder. Uzak bir makinede video da kaydeder. Bu bilgisayarda eksik olanı kurmadan önce sorar.",
 	"settings.testSuiteSaveFailed": "Kaydedilemedi. Tekrar deneyin.",
 	"settings.notificationsRevamp": "Yenilenen bildirimler",
 	"settings.notificationsRevampHint": "Deneysel. Yenilenen bildirimleri deneyin: kenar çubuğunun altında daha sade satırlarla zil, bildirimler geldiğinde uygulama içi açılır pencereler ve oturumunu açtığınızda okundu olarak işaretlenen bildirimler.",

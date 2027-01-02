@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,7 +62,8 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			"The run is on the machine that new agents start on (Settings, Remote hosts), or on this\n" +
 			"computer when none is chosen. --on names another one. That machine gets the copy, and the\n" +
 			"report and the video come back here. A remote host installs Docker, a recording browser and\n" +
-			"other programs of the recipe's needs first when it lacks them; this computer never does.\n" +
+			"other programs of the recipe's needs first when it lacks them. On your own computer only\n" +
+			"--install does that, on Linux: Docker then makes you equal to root there.\n" +
 			"When the test cannot run at all, the command says why and exits 77: nothing was tested, and\n" +
 			"nothing failed.\n\n" +
 			"--with-me is for a run in which a person does some steps, such as a sign-in or an\n" +
@@ -89,6 +91,9 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 			}
 			if target, err := url.Parse(run.url); run.url != "" && (err != nil || target.Host == "" || target.Scheme != "http" && target.Scheme != "https") {
 				return usageError{errors.New("--url must be an http address")}
+			}
+			if run.install && (runtime.GOOS != "linux" || os.Getenv(envSessionArtifactsDir) != "") {
+				return usageError{errors.New("--install is for a Linux computer of your own; the test-suite-setup skill says what to do elsewhere")}
 			}
 			var err error
 			if run.size, err = pageSize(size); err != nil {
@@ -120,6 +125,7 @@ func newVerifyCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&run.url, "url", "", "test the app that already runs at this address")
 	cmd.Flags().StringVar(&size, "size", "", "the browser page's size, such as 390x844 for a phone (default: 1280x720 in a browser of the run's own)")
 	cmd.Flags().StringVar(&run.machine, "on", "", "test on this machine of your account, by `NAME` or ID from ao hosts, or on this computer with here (default: where new agents start)")
+	cmd.Flags().BoolVar(&run.install, "install", false, "install what the test lacks on this computer too (Linux, with sudo)")
 	cmd.Flags().BoolVar(&withMe, "with-me", false, "a person takes part: show them the running app, and let the test wait for their steps")
 	cmd.MarkFlagsMutuallyExclusive("url", "on")
 	cmd.MarkFlagsMutuallyExclusive("url", "with")
@@ -276,6 +282,8 @@ type verifyRun struct {
 	// is a test of the folder itself.
 	base string
 	asIs bool
+	// install is the person's yes to installing here what the test lacks.
+	install bool
 	// checkout is the person's own one when the test runs in a copy of it.
 	checkout string
 	// sources are what the copies were made from: the tested one's has no name,
@@ -408,7 +416,7 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 	}
 	if run.url != "" {
 		recipe.Start, recipe.Stop, recipe.URL, recipe.Repos = "", "", run.url, nil
-	} else if err := c.installNeeds(ctx, log, recipe, result); err != nil {
+	} else if err := c.installNeeds(ctx, log, recipe, result, run.install); err != nil {
 		return nil, err
 	}
 	if err := verify.CheckNames(recipe.Repos, run.folders, others); err != nil {
@@ -435,7 +443,7 @@ func (c *commandContext) verifyHere(ctx context.Context, log io.Writer, root, da
 		opts.Show = func(address string) (func(), error) { return run.show(log, address) }
 	}
 	if opts.Browser == nil {
-		c.installRecorder(ctx, log)
+		c.installRecorder(ctx, log, run.install)
 		if program, err := c.deps.LookPath("agent-browser"); err == nil {
 			opts.BrowserProgram = program
 		}

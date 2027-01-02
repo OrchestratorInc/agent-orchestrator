@@ -433,7 +433,7 @@ func answers(ctx context.Context, client *http.Client, target string) bool {
 // verified, and the report says there is no video.
 func (o *Options) record(ctx context.Context, result *Result) (stop func()) {
 	if o.Browser == nil {
-		result.NoVideo = "this session has no browser that can record"
+		result.NoVideo = "this computer lacks agent-browser, which records the test; the test-suite-setup skill sets it up"
 		return func() {}
 	}
 	video := filepath.Join(o.OutDir, "video.mp4")

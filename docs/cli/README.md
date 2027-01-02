@@ -969,7 +969,8 @@ without `.ao/launch.json` are a preview. They work only while Developer mode and
 **Test suite** are on in the app (Settings > General). Until then they are hidden,
 a command that is run anyway says where to switch it on and does nothing else
 (exit code 77 for `ao verify`, 5 for the others), and no agent is told of them: the
-installed `using-ao` guide and the workers' instructions leave them out. Sessions
+installed `using-ao` guide and the workers' instructions leave them out, and the
+`test-suite-setup` skill is not installed. Sessions
 that are open when the switch changes keep their instructions; the commands follow
 at once.
 
@@ -979,6 +980,12 @@ Orchestrator Cloud, whose sessions follow at the next start of their worker. An
 older host or control plane ignores it. `AO_TEST_SUITE=1` stands for the switch
 where no app can be asked: in a Cloud session, and while `ao remote setup` sets up
 a machine.
+
+Workers write `.ao/verify.json` when their project has none. When a test lacks
+something, such as Docker, they follow the `test-suite-setup` skill
+(`<data dir>/skills/test-suite-setup/SKILL.md`): it installs what is missing on a remote
+host, and on a person's own computer only after they agreed (`ao verify --install` on
+Linux, Homebrew on macOS).
 
 Without `.ao/launch.json`, `ao preview start` keeps the app of `.ao/verify.json`
 running, for people who look at a pull request. A hidden `ao preview-host`

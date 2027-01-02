@@ -57,7 +57,8 @@ project. `--on <machine>` and `--on here` choose for one run.
 
 - A remote host first installs what it lacks: Docker with Compose, what the
   recipe `needs`, and the programs that record the video. That takes a few
-  minutes, once. A person's own computer never gets anything installed.
+  minutes, once. On a person's own computer, only `ao verify --install` installs
+  anything, on Linux, after they agreed.
 - A
   test script must be in the checkout and not ignored; it need not be committed.
 - Of this shell's variables only `AO_VERIFY_...` go along. Do not put a secret
@@ -65,8 +66,9 @@ project. `--on <machine>` and `--on here` choose for one run.
 - A run with `--url` stays on this computer. The folder of a `--repo` is sent too.
 - **Exit code 77** means that nothing could be tested: Docker is not here and no
   remote host is chosen, or the chosen one is offline. It says which. That is no
-  failed test. Do not install Docker for it. Say in the pull request that the
-  change was not tested and why, and go on.
+  failed test. Outside Cloud sessions, the `test-suite-setup` skill beside this one
+  sets up what is missing, and says when to ask the person first. When that is not
+  possible, say in the pull request that the change was not tested and why, and go on.
 
 ## The recipe
 
@@ -98,9 +100,25 @@ installed on a remote host, and elsewhere the run ends with exit code 77.
 `start` may keep running or start the app in the background; when it ends with an
 error during the test, the run fails. `stop` must end the app, and is checked.
 `needs`, `test`, `stop`, `readyTimeoutSeconds` (300) and `testTimeoutSeconds`
-(600) are optional. When
-the repository has no recipe and you worked out how to run the app, offer to
-add one; do not add it unasked.
+(600) are optional.
+
+### When the repository has no recipe
+
+Write one before your first pull request there:
+
+1. Find out how the app starts: the README, a compose file, the package scripts, CI.
+2. Make `start` work in a fresh clone on another machine, without anything that only
+   the person has. Use example settings, seed data and stand-ins for outside services.
+   The file is committed: no key, no password, no person's data.
+3. Let `test` be one quick check that the app starts and its main page works, or the
+   project's own end-to-end test when that takes a few minutes at most.
+4. Run `ao verify` until it passes, and commit the recipe with your change. Say in the
+   pull request that it is new and what it starts.
+
+Write none when there is no app to start, such as a library or documents, or when the app
+cannot run without somebody's account. Say that in the pull request in one line. Do not
+change the app only to make it testable, and use the recipe of another open pull request
+when there is one.
 
 ## Show the change, not only a green test
 
@@ -217,7 +235,9 @@ set, as in Cloud sessions). Without one, a machine that has `agent-browser`,
 Google Chrome and `ffmpeg` records too: each run gets a headless browser of its
 own, closed at the end. The test's `ao browser` commands reach it, in the forms
 of [browser-remote.md](browser-remote.md). On any other machine the report has
-the steps and the test's output, and says why there is no video.
+the steps and the test's output, and says why there is no video. There `ao browser`
+drives the session's Browser tab, which takes no CSS selectors: set up the programs
+above with the `test-suite-setup` skill first.
 
 ## Several branches together
 

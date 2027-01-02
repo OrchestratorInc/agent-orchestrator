@@ -3990,7 +3990,7 @@
 	"settings.pointerCursor": "포인터 커서",
 	"settings.pointerCursorHint": "버튼, 탭, 행 위에서 데스크톱 화살표 대신 손가락 커서를 표시합니다.",
 	"settings.testSuite": "Test suite",
-	"settings.testSuiteHint": "에이전트가 풀 리퀘스트를 열기 전에 변경 사항이 적용된 앱을 이 컴퓨터나 원격 호스트에서 실행해 테스트하고 동영상을 녹화합니다.",
+	"settings.testSuiteHint": "에이전트가 풀 리퀘스트를 열기 전에 변경 사항이 적용된 앱을 실행해 테스트합니다. 원격 호스트에서는 동영상도 녹화합니다. 이 컴퓨터에 없는 프로그램은 먼저 물어본 뒤 설치합니다.",
 	"settings.testSuiteSaveFailed": "저장하지 못했습니다. 다시 시도하세요.",
 	"settings.notificationsRevamp": "알림 개편",
 	"settings.notificationsRevampHint": "실험 기능. 개편된 알림을 사용해 보세요. 사이드바 하단의 벨과 더 간단한 행, 알림이 도착하면 앱 안에 뜨는 팝업, 세션을 열면 읽음으로 표시되는 알림이 있습니다.",

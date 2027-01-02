@@ -4087,7 +4087,7 @@
 	"settings.pointerCursor": "Curseur pointeur",
 	"settings.pointerCursorHint": "Affiche une main sur les boutons, onglets et lignes au lieu de la flèche du bureau.",
 	"settings.testSuite": "Test suite",
-	"settings.testSuiteHint": "Avant d'ouvrir une pull request, les agents démarrent votre app avec leur modification, la testent et enregistrent une vidéo, ici ou sur un hôte distant.",
+	"settings.testSuiteHint": "Avant d'ouvrir une pull request, les agents démarrent votre app avec leur modification et la testent. Sur un hôte distant, ils enregistrent aussi une vidéo. Sur cet ordinateur, ils demandent avant d'installer ce qui manque.",
 	"settings.testSuiteSaveFailed": "Enregistrement impossible. Réessayez.",
 	"settings.notificationsRevamp": "Notifications repensées",
 	"settings.notificationsRevampHint": "Expérimental. Essayez les notifications repensées : la cloche en bas de la barre latérale avec des lignes plus simples, des fenêtres contextuelles dans l'app à l'arrivée des notifications, et une notification marquée comme lue dès que vous ouvrez sa session.",

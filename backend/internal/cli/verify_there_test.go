@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -716,6 +717,51 @@ func TestTheNeedsFollowTheTest(t *testing.T) {
 		if tc.runs && err != nil || !tc.runs && ExitCode(err) != exitNotTested {
 			t.Errorf("%s with the test %q: err = %v\n%s", tc.recipe, tc.test, err, out)
 		}
+	}
+}
+
+// A person's own computer gets nothing installed unless they agreed.
+func TestInstallingHereNeedsTheFlag(t *testing.T) {
+	t.Setenv(testSuiteEnv, "1")
+	if runtime.GOOS != "linux" {
+		if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--install"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "test-suite-setup") {
+			t.Errorf("err = %v", err)
+		}
+		return
+	}
+	aRemoteHost(t, false, nil)
+	shopCheckout(t, strings.TrimSuffix(runningApp(t), "}")+`,"test":"docker ps"}`)
+	bin, asked := t.TempDir(), filepath.Join(t.TempDir(), "asked")
+	for _, program := range []string{"sh", "git"} {
+		found, err := exec.LookPath(program)
+		if err != nil {
+			t.Skip("no " + program)
+		}
+		if err := os.Symlink(found, filepath.Join(bin, program)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "sudo"), []byte("#!/bin/sh\necho \"$*\" >>'"+asked+"'\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	out, errOut, err := executeCLI(t, noBrowserProgram, "verify", "--on", "here", "--out", t.TempDir())
+	if said := out + errOut; ExitCode(err) != exitNotTested || !strings.Contains(said, "the test-suite-setup skill, after you agree") {
+		t.Errorf("without the flag: err = %v\n%s", err, said)
+	}
+	if _, err := os.Stat(asked); err == nil {
+		t.Error("without the flag, it tried to install")
+	}
+	_, _, err = executeCLI(t, noBrowserProgram, "verify", "--on", "here", "--install", "--out", t.TempDir())
+	if ExitCode(err) != exitNotTested || !strings.Contains(err.Error(), "sudo true && ao verify --install") {
+		t.Errorf("sudo asks for a password: err = %v", err)
+	}
+	if calls, _ := os.ReadFile(asked); string(calls) != "-n true\n" {
+		t.Errorf("sudo was called with %q", calls)
+	}
+	t.Setenv(envSessionArtifactsDir, t.TempDir())
+	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--install"); ExitCode(err) != 2 {
+		t.Errorf("in a Cloud session: err = %v", err)
 	}
 }
 
