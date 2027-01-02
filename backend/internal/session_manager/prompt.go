@@ -58,13 +58,14 @@ type systemPromptConfig struct {
 	// Objective is an orchestrator's objective; ObjectiveFile is where its current text lives.
 	Objective     string
 	ObjectiveFile string
-	// ObjectiveRules is how a V2 orchestrator works toward it; stale ones were written for an earlier objective.
-	ObjectiveRules string
-	PRWatch        bool
-	// PRWatchLimit is how many different PRs it may watch at once.
-	PRWatchLimit int
+	// ObjectiveRules is how a V2 orchestrator works toward it. ObjectiveRulesFor names the earlier objective stale ones were written for.
+	ObjectiveRules    string
+	ObjectiveRulesFor string
+	PRWatch           bool
 	// BackgroundCI says PR event watches are on for this machine.
 	BackgroundCI bool
+	// Slack says AO Cloud offers Slack bots.
+	Slack bool
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
@@ -130,7 +131,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 	switch cfg.Role {
 	case sessionPromptRoleOrchestrator:
 		if cfg.V2 {
-			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project), orchestratorv2.IdentitySection(cfg.Identity, cfg.IdentityFile))
+			sections = append(sections, orchestratorV2SystemPrompt(cfg.Project, cfg.Slack), orchestratorv2.IdentitySection(cfg.Identity, cfg.IdentityFile))
 			if rules := orchestratorv2.RulesSection(cfg.OrchestratorRules); rules != "" {
 				sections = append(sections, rules)
 			}

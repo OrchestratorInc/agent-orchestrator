@@ -1,4 +1,4 @@
-import { type CSSProperties, type DragEvent, type ReactNode, memo, useContext } from "react";
+import { type CSSProperties, type DragEvent, type ReactNode, Suspense, lazy, memo, useContext, useMemo } from "react";
 import { ChatPROwners, useChatPROwners } from "../../hooks/usePullRequestPreview";
 import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../../hooks/useHostConnection";
@@ -15,11 +15,14 @@ import type { SubagentTabsHost } from "../chat/SubagentPanel";
 import { SendsDirectly } from "../chat/chatBubble";
 import { CloudSessionChatSurface } from "../chat/CloudSessionChatSurface";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
+import { NewChatOffer } from "../chat/WorkerUpdates";
 import { BotLookPopover } from "./BotLookPopover";
 import { BotMascot } from "./BotMascot";
 import { BotRepoTray } from "./BotRepoTray";
 import { type BotView, useBotOps } from "./bot-ops";
 import { WorkingMascot } from "./useMascotPose";
+
+const SlackInvite = lazy(() => import("../chat/SlackOffer").then((module) => ({ default: module.SlackInvite })));
 
 export type BotChatReaderProps = {
 	bot: BotView;
@@ -53,6 +56,8 @@ export type BotChatReaderProps = {
 	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void;
 	/** Opens a web link in the rail's Browser tab. */
 	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
+	/** Browser takeover handoff control rendered above the local composer. */
+	browserHandoff?: ReactNode;
 };
 
 /**
@@ -61,7 +66,7 @@ export type BotChatReaderProps = {
  * (Bubbles: replies in bubbles, no "Worked for"), so switching keeps the chat,
  * its scroll and its draft where they are instead of mounting a new one.
  */
-export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, arrival, movedAt, covered = false, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, subagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser }: BotChatReaderProps & { style: BotChatStyle }) {
+export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, home, arrival, movedAt, covered = false, assistantMessageTimes, timelineStart, setupActive, hideStartup, onSetUp, connectorsContainer, subagentContainer, onRevealSubagents, subagentTabs, sideChatContainer, onSideChatTabsChange, onSideChatsChange, onOpenFiles, onOpenArtifact, onOpenLinkInBrowser, browserHandoff }: BotChatReaderProps & { style: BotChatStyle }) {
 	const { t } = useTranslation();
 	const ops = useBotOps();
 	const chatPROwners = useChatPROwners(home, ops.prSessions ?? ops.sessions.data);
@@ -69,6 +74,8 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 	const { baseUrl: hostBase } = useHostConnection(hostId);
 	useMarkBotChatRead(home, assistantMessageTimes);
 	useReportSessionRead(home, hostId);
+	const offersSlack = !setupActive && !ops.readOnly && !home.lastUserMessageAt;
+	const newChatOffer = useMemo(() => (offersSlack ? <Suspense fallback={null}><SlackInvite projectId={home.workspaceId} hostId={hostId} /></Suspense> : null), [offersSlack, home.workspaceId, hostId]);
 	// What a bot's chat changes in a session chat, local or Cloud alike.
 	const chat = {
 		itemFilter: botChatItems,
@@ -94,6 +101,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 	return (
 		// The bot's face stands in for the chat's loader ("Setting up session", "Thinking").
 		<LiveWorkingMarkOverride.Provider value={<WorkingRowFace color={bot.color} shareKey={botFaceKey(hostId, home.id)} />}>
+			<NewChatOffer.Provider value={newChatOffer}>
 			{/* Named on the line where its orchestrator became a bot. */}
 			<ChatBotIdentity.Provider value={{ name: bot.name, face: <BotMascot color={bot.color} className="size-icon-md" /> }}>
 			{/* The bot's replies offer Copy only: no Roll back or Fork. */}
@@ -122,6 +130,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 								pullRequestPanelSessions={ops.prSessions ?? ops.sessions.data}
 								connectorsContainer={connectorsContainer}
 								subagentTabs={subagentTabs}
+								browserHandoff={browserHandoff}
 							/>
 						)}
 						</ChatPROwners.Provider>
@@ -133,6 +142,7 @@ export const BotChatReader = memo(function BotChatReader({ style, bot, hostId, h
 			</HideTurnChanges.Provider>
 			</TurnActionsCopyOnly.Provider>
 			</ChatBotIdentity.Provider>
+			</NewChatOffer.Provider>
 		</LiveWorkingMarkOverride.Provider>
 	);
 });

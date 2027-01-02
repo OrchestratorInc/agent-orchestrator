@@ -142,8 +142,8 @@ function useReveal(reveal: number | undefined, open: () => void) {
 function useCommentFold(body: string, reveal?: number) {
 	const [expanded, setExpanded] = useState<boolean>();
 	useReveal(reveal, () => setExpanded(true));
-	// Sections and media start open: six lines would cut a picture in half.
-	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\//i.test(body);
+	// Sections, media and diagrams start open: six lines would cut a picture in half.
+	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\/|(?:```|~~~)[ \t]*mermaid/i.test(body);
 	const long = isLong(body);
 	const id = useId();
 	return {

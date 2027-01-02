@@ -52,7 +52,6 @@ import { artifactFileIcon, artifactTypeLabel } from "../artifact-file-icon";
 import { LOCAL_HOST } from "../../lib/hosts";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import { Markdown as WordsMarkdown, type ReactiveIslands } from "@pierre/words/react";
 import { ChevronRight, WrapText } from "@/components/app-icons";
@@ -72,6 +71,7 @@ import { CODE_ISLAND, COPY_ISLAND, EMOJI_GRAPHEME, GRAPHEME_SEGMENTER, IMAGE_ISL
 import { pageHidden } from "../../lib/page-hidden";
 import { ChatEntrance, isChatQuiet, isComposerActivelyTyping } from "./chat-entrance";
 import { createDollarDelimiters, isInlineMath, remarkMath } from "../../lib/remark-math";
+import { remarkSoftBreaks } from "../../lib/remark-soft-breaks";
 import { remarkHtmlBreaks } from "../../lib/remark-html-breaks";
 import { useUiStore } from "../../stores/ui-store";
 import { isAppLink } from "../../lib/app-links";
@@ -779,7 +779,7 @@ function MarkdownLink(props: MarkdownLinkProps) {
 function WebSessionLink(props: MarkdownLinkProps & { href: string }) {
 	const workspaces = useChatLinkWorkspaces();
 	const ready = useContext(ChatLinkWorkspacesReady);
-	return <MarkdownLinkTarget {...props} sessionRoute={ready ? sessionLinkForWebLink(props.href, workspaces) : undefined} />;
+	return <MarkdownLinkTarget {...props} sessionRoute={sessionLinkForWebLink(props.href, ready ? workspaces : EMPTY_LINK_WORKSPACES)} />;
 }
 
 /**
@@ -1123,7 +1123,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 		>
 			{sentSessionChip && route ? (
 				canReadSessions
-					? <LinkedSessionChipFace href={route} label={sentSessionChip} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
+					? <LinkedSessionChipFace href={route} label={sentSessionChip} bare={bareSession} sourceHostId={sessionLinkHostId} sourceKind={sessionLinkSourceKind} />
 					: <ComposerChipFace kind="session" value={route} label={sentSessionChip} />
 			) : chip && pullRequest ? <PullRequestChipContent href={pullRequest.url} repo={chip.repo} number={chip.number} /> : site ? (
 				<LinkSiteChipContent url={href!}>{children}</LinkSiteChipContent>
@@ -1509,7 +1509,7 @@ const COMPONENTS: Components = {
 	// Wide tables scroll inside their own container so the conversation column
 	// never scrolls sideways.
 	table: ({ children }) => (
-		<div data-no-swipe-nav="" className="my-2.5 overflow-x-auto rounded-lg border border-border">
+		<div data-markdown="table-scroller" data-no-swipe-nav="" className="my-2.5 overflow-x-auto rounded-panel border border-border">
 			<table className="w-full border-collapse text-xs">{children}</table>
 		</div>
 	),
@@ -1558,28 +1558,11 @@ const USER_LITERAL_CONSTRUCTS = [
 	"gfmFootnoteDefinition", "gfmFootnoteCall", "gfmPotentialFootnoteCall",
 ];
 
-function remarkUserSubset(this: Processor) {
+export function remarkUserSubset(this: Processor) {
 	const data = this.data();
 	(data.micromarkExtensions ??= []).push({ disable: { null: USER_LITERAL_CONSTRUCTS } });
 }
 
-type MarkdownParent = { children: RootContent[] };
-
-/** A newline the person typed is a line break, as it was in the plain bubble. */
-function splitSoftBreaks(parent: MarkdownParent) {
-	parent.children = parent.children.flatMap((child): RootContent[] => {
-		if ("children" in child) splitSoftBreaks(child as MarkdownParent);
-		if (child.type !== "text" || !child.value.includes("\n")) return [child];
-		return child.value.split("\n").flatMap((value, index): RootContent[] => [
-			...(index > 0 ? [{ type: "break" } as const] : []),
-			...(value ? [{ type: "text", value } as const] : []),
-		]);
-	});
-}
-
-function remarkSoftBreaks() {
-	return (tree: Root) => splitSoftBreaks(tree);
-}
 
 const USER_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkSessionLinks, remarkUserSubset, remarkSoftBreaks];
 

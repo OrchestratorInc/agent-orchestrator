@@ -32,8 +32,10 @@ vi.mock("./conversationEvents", () => ({
 	conversationRowsPushed: () => fixture.pushed,
 }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
-vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
+vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: vi.fn(async () => null) }));
 import { useMobileConversation } from "./useConversation";
+import { loadSavedConversation } from "./savedConversations";
+import { toSnapshot, type WireSnapshot } from "./wire";
 
 const cfg = { hostId: "a", host: "192.168.1.20" } as ServerConfig;
 const envelope = {
@@ -209,4 +211,20 @@ it("applies a frame pushed just after a read hands over the frames it held", asy
 		if (text("r1") !== "Hello there") stuck++;
 	}
 	expect(stuck).toBe(0);
+});
+
+it("applies pushed replies even if the saved read finishes after the live one", async () => {
+	let finish!: () => void;
+	vi.mocked(loadSavedConversation).mockImplementationOnce(() => new Promise((resolve) => {
+		finish = () => resolve(toSnapshot({ ...page, controller: "ready", messages: [] } as unknown as WireSnapshot));
+	}));
+	await open();
+	await act(async () => { finish(); });
+	expect(shown?.saved).toBe(false);
+	expect(text("r1")).toBe("Hel");
+	await push(sync, undefined);
+	await push({ v: 1, sessionId: "s1", mode: "rows", from: 0, messages: [message("r1", 2, "Hello", 2, true)] as never }, sync.set);
+	expect(text("r1")).toBe("Hello");
+	await act(async () => { vi.advanceTimersByTime(1_000); });
+	expect(reads()).toBe(1);
 });

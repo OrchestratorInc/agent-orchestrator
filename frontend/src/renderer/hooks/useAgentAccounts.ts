@@ -317,6 +317,15 @@ export function useAgentAccountActions(hostId?: HostId) {
 			}));
 			return result.transition;
 		},
+		/** Saves the account the session uses once it switches to `harness`, an agent it does not run now. */
+		setNextAccount: async (sessionId: string, harness: string, accountId: string) => {
+			const filters = { queryKey: sessionAccountsKey(sessionId, hostId), exact: true };
+			const saved = unwrap(await client(hostId).PUT("/api/v1/agents/accounts/sessions/{sessionId}/next", {
+				params: { path: { sessionId } }, body: { harness, accountId },
+			}));
+			await queryClient.cancelQueries(filters);
+			queryClient.setQueryData(filters.queryKey, saved);
+		},
 		sessionKey: (sessionId: string) => sessionAccountsKey(sessionId, hostId),
 	};
 }

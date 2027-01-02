@@ -351,6 +351,7 @@ export function useMobileConversation(
 		setShownReplyState(value ? { key, replyAt: value } : undefined);
 	}, []);
 	const savedPage = useRef<ConversationPage | undefined>(undefined);
+	const liveArrived = useRef(false);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ key: string; at: number; message: string } | undefined>(undefined);
 	const [error, setError] = useState<string>();
@@ -533,6 +534,8 @@ export function useMobileConversation(
 				if (quietRetryTimer.current) clearTimeout(quietRetryTimer.current);
 				quietRetryTimer.current = null;
 				quietFailures.current = 0;
+				liveArrived.current = true;
+				savedPage.current = undefined;
 				setSavedShown(false);
 				savedShownNow.current = false;
 				if (replyAtSent) setShownReplyAt(cacheKey, replyAtSent);
@@ -675,12 +678,13 @@ export function useMobileConversation(
 		setShownReplyAt(cacheKey, undefined);
 		// Another chat's saved page is not this one's.
 		savedPage.current = undefined;
+		liveArrived.current = false;
 		// Nothing in memory (the app was closed since): the page saved on the phone
 		// shows, read-only, until the first read answers, which replaces it.
 		if (!cacheKey || cached.pages.length) return;
 		let active = true;
 		void savedRead(cacheKey).then((saved) => {
-			if (!active || !saved) return;
+			if (!active || !saved || liveArrived.current) return;
 			savedPage.current = saved;
 			setPages((current) => current.length ? current : [saved]);
 			setSavedShown(true);
