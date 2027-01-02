@@ -27,7 +27,7 @@ import { useAncestorsUntilFlag } from "../../hooks/useElementFlag";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ConfirmDialog } from "../ConfirmDialog";
-import { RutoIllustration } from "../illustrations/RutoIllustration";
+import { EmptyState } from "../EmptyState";
 import { ShortcutKeys, shortcutKeysDescription } from "../ShortcutKeys";
 import { RadioGroup } from "radix-ui";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -483,7 +483,16 @@ export function KeyboardShortcutsContent({
 					</section>;
 				})}
 						</> : null}
-				{filteredShortcuts.length === 0 ? <div className="shortcut-empty">{modifiedOnly && !query ? <RutoIllustration scene="shortcuts" size="panel" /> : <Search className="size-icon-display" aria-hidden="true" />}<p>{modifiedOnly && !query ? t("shortcut.noModified") : t("shortcut.noMatching")}</p><span>{modifiedOnly && !query ? t("shortcut.noModifiedHelp") : t("shortcut.noMatchingHelp")}</span><Button type="button" variant="secondary" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
+				{filteredShortcuts.length === 0 ? modifiedOnly && !query ? (
+					<EmptyState
+						actions={<Button type="button" variant="primary" size="sm" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button>}
+						className="flex-1 justify-center px-4 py-8"
+						description={t("shortcut.noModifiedHelp")}
+						scene="shortcuts"
+						size="panel"
+						title={t("shortcut.noModified")}
+					/>
+				) : <div className="shortcut-empty"><Search className="size-icon-display" aria-hidden="true" /><p>{t("shortcut.noMatching")}</p><span>{t("shortcut.noMatchingHelp")}</span><Button type="button" variant="primary" size="sm" onClick={() => { setQuery(""); setModifiedOnly(false); searchRef.current?.focus(); }}>{t("shortcut.showAll")}</Button></div> : null}
 						</div>
 					</div>
 				</SettingsSection>
