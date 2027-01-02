@@ -356,6 +356,7 @@ export type UiState = {
 	/** Experimental: connect to AO daemons on other machines. Default off. */
 	remoteHosts: boolean;
 	autoUpdateRemoteHosts: boolean;
+	remoteHostsPageOpen: boolean;
 	/** Updating a harness from the update notice also updates it on connected hosts that have it. Default off. */
 	syncHarnessUpdates: boolean;
 	/** The computer new chats start on: this one, or a saved host. */
@@ -502,6 +503,7 @@ export type UiState = {
 	setDeveloperMode: (enabled: boolean) => void;
 	setRemoteHosts: (enabled: boolean) => void;
 	setAutoUpdateRemoteHosts: (enabled: boolean) => void;
+	setRemoteHostsPageOpen: (open: boolean) => void;
 	setSyncHarnessUpdates: (enabled: boolean) => void;
 	setDefaultHost: (hostId: HostId) => void;
 	setShareSkillsWithRemoteHosts: (enabled: boolean) => void;
@@ -940,6 +942,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	developerMode: initialDeveloperModeValue,
 	remoteHosts: initialRemoteHosts(),
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
+	remoteHostsPageOpen: false,
 	syncHarnessUpdates: getLocalStorage()?.getItem(syncHarnessUpdatesStorageKey) === "true",
 	defaultHost: getLocalStorage()?.getItem(defaultHostStorageKey) || LOCAL_HOST,
 	shareSkillsWithRemoteHosts: getLocalStorage()?.getItem(shareSkillsWithRemoteHostsStorageKey) === "true",
@@ -1102,6 +1105,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(remoteHostsStorageKey, String(remoteHosts));
 		set({ remoteHosts });
 	},
+	setRemoteHostsPageOpen: (remoteHostsPageOpen) => set({ remoteHostsPageOpen }),
 	setAutoUpdateRemoteHosts: (autoUpdateRemoteHosts) => {
 		getLocalStorage()?.setItem(autoUpdateRemoteHostsStorageKey, String(autoUpdateRemoteHosts));
 		set({ autoUpdateRemoteHosts });
