@@ -99,6 +99,9 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Ẩn thanh bên"
 
+msgid "Installation"
+msgstr "Cài đặt"
+
 msgctxt "article footer"
 msgid "Last updated {date}"
 msgstr "Cập nhật lần cuối {date}"
@@ -179,6 +182,9 @@ msgctxt "sidebar section"
 msgid "Reference"
 msgstr "Tham khảo"
 
+msgid "Report a broken link"
+msgstr "Báo cáo liên kết hỏng"
+
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Môi trường chạy"
@@ -198,6 +204,10 @@ msgstr "Các phần"
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Hiện thanh bên"
+
+msgctxt "article footer"
+msgid "Suggest a change"
+msgstr "Đề xuất thay đổi"
 
 msgctxt "header"
 msgid "Switch theme"
@@ -224,6 +234,9 @@ msgstr "Bật/tắt menu"
 msgctxt "sidebar section"
 msgid "Trackers"
 msgstr "Trình theo dõi"
+
+msgid "Troubleshooting"
+msgstr "Khắc phục sự cố"
 
 msgctxt "sidebar section"
 msgid "Using Orchestrator"

@@ -84,7 +84,12 @@ export function articleRoute(locale: SupportedLocale) {
               <div lang={locale} className="docs-prose prose">
                 <MDX components={components} />
               </div>
-              <ArticleFooter modified={lastModified(page.path).toISOString()} sourceUrl={githubUrl} />
+              <ArticleFooter
+                modified={lastModified(page.path).toISOString()}
+                title={page.data.title}
+                pageUrl={`${COMPANY.DOCS_URL}${localePath(articlePath(page.slugs), locale)}`}
+                sourceUrl={githubUrl}
+              />
             </>
           )}
           <BottomBar />

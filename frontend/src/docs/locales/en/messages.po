@@ -99,6 +99,9 @@ msgctxt "sidebar"
 msgid "Hide sidebar"
 msgstr "Hide sidebar"
 
+msgid "Installation"
+msgstr "Installation"
+
 msgctxt "article footer"
 msgid "Last updated {date}"
 msgstr "Last updated {date}"
@@ -179,6 +182,9 @@ msgctxt "sidebar section"
 msgid "Reference"
 msgstr "Reference"
 
+msgid "Report a broken link"
+msgstr "Report a broken link"
+
 msgctxt "sidebar section"
 msgid "Runtimes"
 msgstr "Runtimes"
@@ -198,6 +204,10 @@ msgstr "Sections"
 msgctxt "sidebar"
 msgid "Show sidebar"
 msgstr "Show sidebar"
+
+msgctxt "article footer"
+msgid "Suggest a change"
+msgstr "Suggest a change"
 
 msgctxt "header"
 msgid "Switch theme"
@@ -224,6 +234,9 @@ msgstr "Toggle menu"
 msgctxt "sidebar section"
 msgid "Trackers"
 msgstr "Trackers"
+
+msgid "Troubleshooting"
+msgstr "Troubleshooting"
 
 msgctxt "sidebar section"
 msgid "Using Orchestrator"
