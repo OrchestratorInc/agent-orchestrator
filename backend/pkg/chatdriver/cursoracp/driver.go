@@ -115,6 +115,7 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	model, params, explicitFast := cursorModelParams(settings.Model)
 	if settings.Effort != "" {
 		params["effort"] = settings.Effort
+		model = cursorChatModelName(model)
 	}
 	options := []acpdriver.SessionOption{{ID: "model", Value: model}}
 	for _, id := range []string{"thinking", "fast"} {

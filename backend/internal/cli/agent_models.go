@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/modelvariants"
 )
 
 // agentModel mirrors ports.AgentModelInfo.
@@ -119,7 +120,15 @@ func offeredAgentModels(catalog agentModelCatalog, disabled []string) []agentMod
 	if len(usable) > 0 {
 		models = usable
 	}
-	enabled := keep(models, func(m agentModel) bool { return !slices.Contains(disabled, m.ID) })
+	switchedOff := func(m agentModel) bool {
+		return slices.Contains(disabled, m.ID) || len(m.Efforts) > 0 && !slices.ContainsFunc(m.Efforts, func(effort string) bool {
+			return !slices.ContainsFunc(disabled, func(id string) bool {
+				base, named, ok := modelvariants.Split(id)
+				return ok && base == m.ID && named == effort
+			})
+		})
+	}
+	enabled := keep(models, func(m agentModel) bool { return !switchedOff(m) })
 	if slices.ContainsFunc(enabled, func(m agentModel) bool { return m.UnavailableReason == "" }) {
 		return enabled
 	}

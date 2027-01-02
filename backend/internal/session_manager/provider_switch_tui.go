@@ -82,6 +82,21 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		return err
 	}
 
+	model, effort := request.Model, request.Effort
+	if sameAgent {
+		model, effort = cmp.Or(model, rec.Metadata.Model), cmp.Or(effort, rec.Metadata.Effort)
+	}
+	if ports.FoldsModelEffortVariants(string(target)) && (request.Model != "" || request.Effort != "") {
+		resolved, err := m.resolveAgentConfig(ctx, ports.SpawnConfig{
+			ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: target, RequestedMode: domain.SessionModeTUI,
+			EffortOverride: true, EffortFromSettings: request.Effort == "", AgentConfig: ports.AgentConfig{Model: model, Effort: effort},
+		}, domain.ProjectConfig{})
+		if err != nil {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: err.Error(), Cause: err}
+		}
+		model, effort = resolved.Model, resolved.Effort
+	}
+
 	lastInputAt, releaseInput := m.beginTerminalInputDrain(rec)
 	if releaseInput == nil {
 		releaseInput = func() {}
@@ -170,12 +185,12 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	targetRecord := source
 	md := &targetRecord.Metadata
 	if sameAgent {
-		md.Model, md.Effort = cmp.Or(request.Model, md.Model), cmp.Or(request.Effort, md.Effort)
+		md.Model, md.Effort = model, effort
 		targetLaunch = sourceLaunch
 	} else {
 		targetRecord.Harness = target
 		md.AgentSessionID, md.NativeTranscriptPath, md.NativeIdentityObservedAt = "", "", time.Time{}
-		md.Model, md.Effort, md.LatestUserPrompt, md.LatestAssistantUpdate = request.Model, request.Effort, "", ""
+		md.Model, md.Effort, md.LatestUserPrompt, md.LatestAssistantUpdate = model, effort, "", ""
 		md.ConversationCheckpointState, md.ConversationCheckpointGeneration = domain.ConversationCheckpointEmpty, ""
 		md.ConversationCheckpointNativeID, md.ConversationCheckpointTurnID, md.ConversationCheckpointUnsettled = "", "", false
 		// The note stays saved with the target's choices until it has started, so a

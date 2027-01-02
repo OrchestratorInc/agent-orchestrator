@@ -46,6 +46,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/modelvariants"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
@@ -1805,7 +1806,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// resolveAgentConfig which clears effort for harnesses that do not support it,
 	// so non-effort harnesses with an inherited effort reach this gate, resolve
 	// it to empty, and store the corrected config durably.
-	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || cfg.Harness == domain.HarnessFreebuff || strings.TrimSpace(cfg.AgentConfig.Effort) != "" || strings.TrimSpace(agentConfig.Effort) != "") {
+	// Agy and Cursor terminals always need the per-effort id.
+	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || cfg.Harness == domain.HarnessFreebuff || ports.FoldsModelEffortVariants(string(cfg.Harness)) ||
+		strings.TrimSpace(cfg.AgentConfig.Effort) != "" || strings.TrimSpace(agentConfig.Effort) != "") {
 		checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
 		checked(err)
@@ -2612,7 +2615,8 @@ func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig,
 		cfg.AgentConfig.Model = ""
 		return m.resolveAgentConfigOnce(ctx, cfg, project)
 	}
-	if err != nil && unattendedSpawn(cfg) && errors.Is(err, ports.ErrUnsupportedEffort) {
+	unmappedEffort := ports.FoldsModelEffortVariants(string(cfg.Harness)) && errors.Is(err, ports.ErrModelCapabilitiesUnavailable)
+	if err != nil && unattendedSpawn(cfg) && (errors.Is(err, ports.ErrUnsupportedEffort) || unmappedEffort) {
 		// An agent, a schedule or tracker intake asked for (or inherited from
 		// the project or role) a level this harness or model does not offer.
 		// Nobody is there to pick another one, and every retry fails the same
@@ -2661,6 +2665,114 @@ func startedByUser(ctx context.Context, cfg ports.SpawnConfig) bool {
 }
 
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
+	resolved, err := m.resolveAgentModelAndEffort(ctx, cfg, project)
+	if err != nil || !ports.FoldsModelEffortVariants(string(cfg.Harness)) {
+		return resolved, err
+	}
+	// Cursor's chat takes model and effort apart; agy's takes the per-effort id.
+	if cfg.RequestedMode == domain.SessionModeChat && ports.FoldsChatModelEffortVariants(string(cfg.Harness)) {
+		return m.chatEffortVariantConfig(ctx, cfg, resolved)
+	}
+	return m.effortVariantConfig(ctx, cfg, resolved)
+}
+
+// chatEffortVariantConfig names a folded Cursor model by its effort, so the chat turns off the settings the id leaves out.
+func (m *Manager) chatEffortVariantConfig(ctx context.Context, cfg ports.SpawnConfig, resolved ports.AgentConfig) (ports.AgentConfig, error) {
+	model, effort := strings.TrimSpace(resolved.Model), strings.TrimSpace(resolved.Effort)
+	var catalog ports.AgentModelCatalog
+	if m.modelCatalog != nil {
+		if saved, err := m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false); err == nil {
+			catalog = saved
+		}
+	}
+	if model == "" {
+		for _, item := range catalog.Models {
+			if item.IsDefault && len(item.EffortVariants) > 0 {
+				model = item.ID
+				break
+			}
+		}
+	}
+	item := ports.ListedModel(catalog, model)
+	if item == nil || len(item.EffortVariants) == 0 {
+		return unmappedEffortConfig(cfg, resolved, cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != "")
+	}
+	if effort == "" && item.ID == model {
+		effort = item.DefaultEffort
+	}
+	if effort == "" {
+		return resolved, nil
+	}
+	base, fast := strings.CutSuffix(item.ID, "-fast")
+	resolved.Model, resolved.Effort = base+"-"+effort, effort
+	if fast {
+		resolved.Model += "-fast"
+	}
+	return resolved, nil
+}
+
+// effortVariantConfig maps a folded model and effort to the CLI's id ("gemini-4-neon-high").
+func (m *Manager) effortVariantConfig(ctx context.Context, cfg ports.SpawnConfig, resolved ports.AgentConfig) (ports.AgentConfig, error) {
+	model, effort := strings.TrimSpace(resolved.Model), strings.TrimSpace(resolved.Effort)
+	if model == "" && effort == "" {
+		return resolved, nil
+	}
+	var catalog ports.AgentModelCatalog
+	err := errors.New("model catalog is unavailable")
+	if m.modelCatalog != nil {
+		catalog, err = m.modelCatalog.Models(ctx, string(cfg.Harness), string(cfg.ProjectID), false)
+	}
+	explicit := cfg.EffortOverride || strings.TrimSpace(cfg.AgentConfig.Effort) != ""
+	if err != nil {
+		return unmappedEffortConfig(cfg, resolved, explicit)
+	}
+	if model == "" {
+		for _, item := range catalog.Models {
+			if item.IsDefault && len(item.EffortVariants) > 0 {
+				model = item.ID
+				break
+			}
+		}
+		if model == "" {
+			return unmappedEffortConfig(cfg, resolved, explicit)
+		}
+	}
+	variant, used, ok := ports.ModelEffortVariant(catalog, model, effort)
+	if item := ports.ListedModel(catalog, model); ok && variant == model && used == effort && (item == nil || len(item.EffortVariants) == 0) {
+		return unmappedEffortConfig(cfg, resolved, explicit)
+	}
+	if !ok {
+		return resolved, nil
+	}
+	if explicit && effort != "" && used != effort {
+		return ports.AgentConfig{}, errors.Errorf("%w %q for model %q", ports.ErrUnsupportedEffort, effort, model)
+	}
+	resolved.Model, resolved.Effort = variant, used
+	return resolved, nil
+}
+
+// unmappedEffortConfig settles an effort the catalog has no id for: a terminal takes it only in the
+// model id, so a chosen effort is refused, not guessed, and any other gives way to the one the id names.
+func unmappedEffortConfig(cfg ports.SpawnConfig, resolved ports.AgentConfig, explicit bool) (ports.AgentConfig, error) {
+	effort := strings.TrimSpace(resolved.Effort)
+	_, named, _ := modelvariants.Split(strings.TrimSpace(resolved.Model))
+	if named != "" && (cfg.EffortFromSettings || !explicit) {
+		resolved.Effort = named
+		return resolved, nil
+	}
+	sentApart := cfg.RequestedMode == domain.SessionModeChat &&
+		(strings.TrimSpace(resolved.Model) != "" || !ports.FoldsChatModelEffortVariants(string(cfg.Harness)))
+	if effort == "" || effort == named || sentApart {
+		return resolved, nil
+	}
+	if explicit && !cfg.EffortFromSettings {
+		return ports.AgentConfig{}, errors.Errorf("%w: model catalog cannot confirm %q at effort %q", ports.ErrModelCapabilitiesUnavailable, resolved.Model, effort)
+	}
+	resolved.Effort = named
+	return resolved, nil
+}
+
+func (m *Manager) resolveAgentModelAndEffort(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
 	requested := cfg.AgentConfig
 	resolved := applySpawnAgentConfig(base, requested)
@@ -2676,7 +2788,7 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
 		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP ||
 			cfg.Harness == domain.HarnessOpenInterpreter || cfg.Harness == domain.HarnessPerplexity || cfg.Harness == domain.HarnessOpenCode || cfg.Harness == domain.HarnessOpenCodeV2 ||
-			cfg.Harness == domain.HarnessFreebuff)
+			cfg.Harness == domain.HarnessFreebuff || ports.FoldsModelEffortVariants(string(cfg.Harness)))
 	freebuffExplicitEffort := cfg.EffortOverride || (strings.TrimSpace(requested.Effort) != "" && !cfg.EffortFromSettings)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
@@ -2779,13 +2891,8 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 			}
 		}
 	}
-	var selected *ports.AgentModelInfo
-	for i := range catalog.Models {
-		if catalog.Models[i].ID == modelID {
-			selected = &catalog.Models[i]
-			break
-		}
-	}
+	selected := ports.ListedModel(catalog, modelID)
+	namesOwnEffort := selected != nil && selected.ID != modelID
 	NoteSpawnModel(ctx, modelID, selected != nil ||
 		containsString(claudeFamilyAliases, strings.ToLower(strings.TrimSuffix(modelID, "[1m]"))))
 	if selected != nil && selected.RequiresVersion != "" {
@@ -2802,9 +2909,12 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 		}
 	}
 	if modelChangedWithoutExplicitEffort {
-		if selected == nil || !containsString(selected.Efforts, base.Effort) {
+		if selected == nil || namesOwnEffort || !containsString(selected.Efforts, base.Effort) {
 			resolved.Effort = ""
 		}
+	}
+	if namesOwnEffort && (cfg.EffortFromSettings || !freebuffExplicitEffort) {
+		resolved.Effort = ""
 	}
 	if resolved.Effort == "" {
 		return resolved, nil
@@ -3933,7 +4043,7 @@ func (m *Manager) resolveRestoreSettings(ctx context.Context, rec domain.Session
 	resolve := func(effort string) (ports.AgentConfig, error) {
 		cfg := ports.SpawnConfig{
 			ProjectID: rec.ProjectID, Kind: rec.Kind, Harness: rec.Harness,
-			RequestedMode: domain.NormalizeSessionMode(rec.Mode), EffortOverride: true,
+			RequestedMode: domain.NormalizeSessionMode(rec.Mode), EffortOverride: true, EffortFromSettings: picks.Effort == "",
 			AgentConfig: ports.AgentConfig{Model: model, Effort: effort},
 		}
 		if cfg.RequestedMode == domain.SessionModeTUI {
@@ -10833,8 +10943,9 @@ func savedCatalogCovers(catalog ports.AgentModelCatalog, modelID, effort string)
 	if catalog.Stale || len(catalog.Models) == 0 || (catalog.RefreshState != "" && catalog.RefreshState != "idle") {
 		return false
 	}
+	listed := ports.ListedModel(catalog, modelID)
 	for _, item := range catalog.Models {
-		if item.ID == modelID || (modelID == "" && item.IsDefault) {
+		if (listed != nil && item.ID == listed.ID) || (modelID == "" && item.IsDefault) {
 			if effort == "" || containsString(item.Efforts, effort) {
 				return true
 			}

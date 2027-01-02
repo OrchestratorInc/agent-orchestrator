@@ -6,18 +6,19 @@ import { HarnessModelsPanel } from "./HarnessModelsPanel";
 
 const h = vi.hoisted(() => ({
 	catalog: undefined as {
-		models: Array<{ id: string; label: string; isDefault?: boolean }>;
+		models: Array<{ id: string; label: string; isDefault?: boolean; efforts?: string[] }>;
 		allowCustom?: boolean;
 		customModelEntry?: "direct" | "configured" | "none";
 		source?: string;
 	} | undefined,
 	fail: undefined as string | undefined,
+	disabled: undefined as string[] | undefined,
 }));
-afterEach(() => { h.catalog = undefined; h.fail = undefined; });
+afterEach(() => { h.catalog = undefined; h.fail = undefined; h.disabled = undefined; update.mockClear(); });
 
 const update = vi.fn(async () => undefined);
 vi.mock("../../../hooks/useSettings", () => ({
-	useSettings: () => ({ settings: { harnessDefaults: {} } }),
+	useSettings: () => ({ settings: { harnessDefaults: h.disabled ? { agy: { disabledModels: h.disabled } } : {} } }),
 	useUpdateHarnessDefault: () => ({ update, error: undefined }),
 }));
 const endpoint = vi.hoisted(() => ({
@@ -114,6 +115,24 @@ describe("HarnessModelsPanel", () => {
 		expect(screen.getAllByRole("switch")).toHaveLength(2);
 		await userEvent.click(opus);
 		expect(update).toHaveBeenCalledWith({ agentId: "cursor", disabledModels: ["claude-opus-4-8-high", "claude-opus-4-8-thinking-high"] });
+	});
+
+	it("reads per-effort ids saved before agy's models were folded, and clears them when the model is switched back on", async () => {
+		h.catalog = { models: [
+			{ id: "gemini-4-neon", label: "Gemini 4 Neon", isDefault: true, efforts: ["low", "high"] },
+			{ id: "gemini-4-carbon", label: "Gemini 4 Carbon", efforts: ["low", "high"] },
+		] };
+		h.disabled = ["gemini-4-neon-low", "gemini-4-neon-high", "gemini-4-carbon-low"];
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<HarnessModelsPanel agentId="agy" installed needsLogin={false} onOpenAccount={() => {}} />
+			</QueryClientProvider>,
+		);
+		const neon = await screen.findByRole("switch", { name: /Gemini 4 Neon/ });
+		expect(neon).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: /Gemini 4 Carbon/ })).toBeChecked();
+		await userEvent.click(neon);
+		expect(update).toHaveBeenCalledWith({ agentId: "agy", disabledModels: ["gemini-4-carbon-low"] });
 	});
 
 	it("makes an endpoint model the default by saving it with the endpoint", async () => {

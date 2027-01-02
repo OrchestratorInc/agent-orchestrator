@@ -860,6 +860,40 @@ func TestTriggerNamedAmpChoiceReplacesTheSavedOne(t *testing.T) {
 	}
 }
 
+func TestSavedFoldedReviewerLaunchesOnTheListedID(t *testing.T) {
+	saved, listed := domain.AgentConfig{Model: "gpt-5.5-xhigh"}, domain.AgentConfig{Model: "gpt-5.5-extra-high", Effort: "xhigh"}
+	for name, tc := range map[string]struct {
+		harness domain.ReviewerHarness
+		err     error
+		want    domain.AgentConfig
+	}{
+		"mapped":              {domain.ReviewerCursor, nil, listed},
+		"cannot be mapped":    {domain.ReviewerCursor, errors.New("no catalog"), saved},
+		"agent without folds": {domain.ReviewerCodex, nil, saved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			worker := liveWorker()
+			worker.ReviewerHarness, worker.ReviewerConfig = tc.harness, saved
+			store, launcher := &fakeStore{}, &fakeLauncher{}
+			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			eng.resolve = func(context.Context, ConfigRequest) (domain.AgentConfig, error) { return listed, tc.err }
+			if _, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if launcher.gotSpec.AgentConfig != tc.want {
+				t.Fatalf("triggered on %+v, want %+v", launcher.gotSpec.AgentConfig, tc.want)
+			}
+			launcher.alive, launcher.gotSpec = false, LaunchSpec{}
+			if _, err := eng.RestoreReviewer(context.Background(), "mer-1"); err != nil {
+				t.Fatal(err)
+			}
+			if launcher.gotSpec.AgentConfig != tc.want {
+				t.Fatalf("restored on %+v, want %+v", launcher.gotSpec.AgentConfig, tc.want)
+			}
+		})
+	}
+}
+
 func TestTriggerNamedChoicesFailBeforeStarting(t *testing.T) {
 	running := requestedRun("run-1", domain.ReviewerCodex, domain.ReviewRunRunning, domain.VerdictNone, 1)
 	running.PRURL, running.TargetSHA = "https://github.com/o/app/pull/7", "sha-app"

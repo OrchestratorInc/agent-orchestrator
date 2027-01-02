@@ -183,15 +183,17 @@ function ScopedModelCombobox({
 	const explicitModel = namesModel(value) ? value : "";
 	// Cursor lists one id per model setting: each model shows once, but the variant's id is saved.
 	const families = useMemo(
-		() => (listsModelVariants(agentId) ? collapseModelVariants(concreteModels.map((model) => ({ id: model.id, label: model.label }))) : undefined),
+		() => (listsModelVariants(agentId) ? collapseModelVariants(concreteModels) : undefined),
 		[agentId, concreteModels],
 	);
 	const listedModels = useMemo(() => families
-		? families.map((family) => ({ ...concreteModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, provider: family.group }))
+		? families.map((family) => ({ ...concreteModels.find((model) => model.id === family.defaultVariant.source)!, id: family.id, label: family.label, provider: family.group }))
 		: concreteModels, [concreteModels, families]);
+	// A saved variant is checked against the catalog entry it comes from.
+	const tunedModel = families ? findModelVariant(families, explicitModel)?.variant.source ?? explicitModel : explicitModel;
 	const { selected: effortModel, invalidEffort, effortChoices: effortOptions, unverifiedEfforts } = useModelTuning({
 		models: effortModels ?? concreteModels,
-		model: explicitModel,
+		model: tunedModel,
 		effort: tuning?.effort ?? "",
 		effortsWithoutModel: tuning?.effortsWithoutModel,
 		defaultEffortWithoutModel: tuning?.defaultEffortWithoutModel,
@@ -216,7 +218,7 @@ function ScopedModelCombobox({
 	// after the choices were cleared.
 	useApplyEffortDefault(
 		explicitModel,
-		tuning && !explicitEffort && !(preserveDefaultSelection && !explicitModel) ? aoDefaultEffort : undefined,
+		tuning && !explicitEffort && !families && !(preserveDefaultSelection && !explicitModel) ? aoDefaultEffort : undefined,
 		tuning?.onEffortChange ?? ignoreEffortChange,
 		{ disabled: disabled || !tuning },
 	);
@@ -234,12 +236,17 @@ function ScopedModelCombobox({
 	const searchIndex = useMemo(() => buildModelSearchIndex(listedModels), [listedModels]);
 	const defaultModel = concreteModels.find((model) => model.isDefault)?.id || "";
 	const effectiveModel = explicitModel || defaultModel;
-	const variant = families ? findModelVariant(families, effectiveModel) : undefined;
+	const found = families ? findModelVariant(families, effectiveModel) : undefined;
+	// A folded model saved with its effort apart shows at that effort; a variant id keeps its own.
+	const variant = found && explicitEffort && found.variant.source === effectiveModel && found.family.efforts.includes(explicitEffort)
+		? { family: found.family, variant: pickModelVariant(found.family, { ...found.variant, effort: explicitEffort }) }
+		: found;
 	// The row a Cursor variant id shows as is its model's.
 	const shownModel = variant?.family.id ?? effectiveModel;
 	// Cursor's effort is part of its model variant, so it stays in the model menu.
 	const effortChip = effortPlacement === "chip" && !variant;
-	const effortInMenu = showEffort && !effortChip;
+	// A variant's effort is chosen through the variant, so its levels are not offered twice.
+	const effortInMenu = showEffort && !effortChip && !variant;
 	const selected = searchIndex.byID.get(modelIDKey(shownModel));
 	const hasMultipleProviders = useMemo(
 		() =>
@@ -325,7 +332,10 @@ function ScopedModelCombobox({
 	const selectModel = (picked: string, want?: Partial<ModelVariant>) => {
 		// A Cursor model keeps the current effort, thinking and speed where it has them.
 		const family = families?.find((entry) => entry.id === picked) ?? (want ? variant?.family : undefined);
-		const modelID = family ? pickModelVariant(family, { ...(variant?.variant ?? family.defaultVariant), ...want }).id : picked;
+		const chosen = family ? pickModelVariant(family, { ...(variant?.variant ?? family.defaultVariant), ...want }) : undefined;
+		const modelID = chosen?.id ?? picked;
+		// A saved effort apart from the model follows the variant, so the two never disagree.
+		if (chosen && explicitEffort && chosen.effort !== explicitEffort) tuning?.onEffortChange(chosen.effort ?? "");
 		if (recentScope) setRecentModelIDs(rememberRecentModel(recentScope, modelID));
 		onChange(!preserveDefaultSelection && modelID === defaultModel ? "" : modelID);
 	};

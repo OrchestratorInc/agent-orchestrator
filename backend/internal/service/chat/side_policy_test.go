@@ -87,3 +87,32 @@ func TestSideProviderEligibilityRequiresResume(t *testing.T) {
 		t.Fatalf("non-resumable fork admission: %v", err)
 	}
 }
+
+type perEffortModels []ports.ChatModel
+
+func (m perEffortModels) ListModels(context.Context) ([]ports.ChatModel, error) { return m, nil }
+
+// TestChatModelListsFoldOnlyCursor asserts side drafts and pickers read
+// Cursor's per-effort ids folded, as its chat takes model and effort apart,
+// while agy's list stays as its ACP server names the models it accepts.
+func TestChatModelListsFoldOnlyCursor(t *testing.T) {
+	ids := func(harness domain.AgentHarness, models perEffortModels) []string {
+		listed, err := listChatModels(context.Background(), harness, models)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, model := range listed {
+			out = append(out, model.ID)
+		}
+		return out
+	}
+	cursor := perEffortModels{{ID: "gpt-5.5-low", DisplayName: "GPT-5.5 Low"}, {ID: "gpt-5.5-high", DisplayName: "GPT-5.5 High", Default: true}}
+	if got := ids(domain.HarnessCursor, cursor); strings.Join(got, ",") != "gpt-5.5" {
+		t.Fatalf("cursor models = %v; want folded", got)
+	}
+	agy := perEffortModels{{ID: "gemini-4-neon-low", DisplayName: "Gemini 4 Neon (Low)"}, {ID: "gemini-4-neon-high", DisplayName: "Gemini 4 Neon (High)", Default: true}}
+	if got := ids(domain.HarnessAgy, agy); strings.Join(got, ",") != "gemini-4-neon-low,gemini-4-neon-high" {
+		t.Fatalf("agy models = %v; want the ids its server accepts", got)
+	}
+}
