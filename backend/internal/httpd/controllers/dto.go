@@ -1772,6 +1772,7 @@ type KillSessionResponse struct {
 	CleanupPending   bool             `json:"cleanupPending,omitempty"`
 	ArtifactsDeleted bool             `json:"artifactsDeleted,omitempty"`
 	KeptArtifactIDs  []string         `json:"keptArtifactIds,omitempty" description:"IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete."`
+	Missing          bool             `json:"missing,omitempty" description:"No session has this id, so nothing was terminated. The status stays 200 for clients that treat a deleted session as archived."`
 }
 
 // RollbackSessionResponse is the body of POST /api/v1/sessions/{sessionId}/rollback.

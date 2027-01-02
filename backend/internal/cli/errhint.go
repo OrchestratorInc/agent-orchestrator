@@ -101,6 +101,7 @@ func findUnknownCommand(root *cobra.Command, args []string) error {
 var movedCommands = map[string]string{
 	"ao list":            "session ls",
 	"ao kill":            "session kill",
+	"ao archive":         "session kill",
 	"ao delete":          "session delete",
 	"ao claim-pr":        "session claim-pr",
 	"ao pr-create":       "gh pr create",

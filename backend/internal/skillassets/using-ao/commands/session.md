@@ -1,6 +1,6 @@
 # ao session
 
-Manage agent sessions: list, inspect, interrupt, rename, kill, restore, exit or resume an
+Manage agent sessions: list, inspect, interrupt, rename, kill (archive), restore, exit or resume an
 agent, switch harnesses, clean up, claim PRs, and turn automatic fixing on or off.
 
 ## In-app session links
@@ -282,7 +282,33 @@ ao session answer mer-3 "Postgres"
 
 ### ao session kill
 
-Terminate a session.
+Terminate a session and move it to the archive, as Archive in the app does. Alias: `archive`.
+
+When the user asks you to archive sessions:
+
+- Do it yourself, once for each session they mean, and say which ones you
+  couldn't.
+- Before archiving one that is still working or has an open PR, ask first,
+  unless they clearly included it.
+- On the user's computer, `ao session restore <id>` brings it back, unless it
+  never finished starting.
+- In Orchestrator Cloud, the user restores it from Archive in the app.
+
+If any kill fails, whether the user asked for it or the worker is stuck, run the
+same kill once more right away. The session may have ended with its cleanup
+unfinished, and Orchestrator could then start it again after a restart. If it
+fails again, tell the user the error, even if `ao session get <id>` shows that
+the session ended. Don't retry `SESSION_OPERATION_IN_PROGRESS`, and never retry
+later without asking: the user may be restoring the session, or have restored it
+since, and the kill would stop it again.
+
+In Orchestrator Cloud, every kill deletes the sandbox, whether the user asked for
+it or the worker is stuck. Unpushed work is usually kept but not guaranteed, so
+if a worker may have some, use `ao send --wait` to ask it to finish, push
+everything, stop, and confirm with `ao report`, within the user's limits on
+publishing. Read the report with `ao session get <id>` and kill the worker right
+after it confirms the push. If it may have worked since, ask it again. Without
+that confirmation, tell the user the risk and kill it only once they agree.
 
 **Syntax:**
 ```

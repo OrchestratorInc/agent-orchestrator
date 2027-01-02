@@ -4105,6 +4105,7 @@ func (m *Manager) recordKillTermination(ctx context.Context, id domain.SessionID
 type KillResult struct {
 	Freed          bool
 	CleanupPending bool
+	Missing        bool
 	terminated     bool
 }
 
@@ -4226,7 +4227,7 @@ func (m *Manager) kill(
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
 	if !ok {
-		return KillResult{}, nil
+		return KillResult{Missing: true}, nil
 	}
 	var releaseChatFence func()
 	if expectedOwner != nil {
@@ -7973,7 +7974,7 @@ ao spawn --project %s --name "<label, max 100 chars>" --prompt "<clear worker ta
 
 If a suitable worker already exists, use ao send to redirect that worker instead. After spawning or redirecting, report the worker session id and stop. Do not do the worker's task in this orchestrator session.
 
-If a worker is stuck in an active turn, use ao session interrupt <session-id> to stop that turn without terminating the session; use ao session kill <session-id> only when the session cannot be recovered.
+If a worker is stuck in an active turn, use ao session interrupt <session-id> to stop that turn without terminating the session; use ao session kill <session-id> only when the session cannot be recovered, or when the user asks you to archive it (it is the app's Archive). Read the using-ao guide commands/session.md first: it says how to keep unpushed work. Before archiving one that is still working or has an open PR, ask first, unless they clearly included it.
 
 USER MESSAGE:
 %s`, project, project, message)

@@ -189,6 +189,7 @@ type killSessionResponse struct {
 	SessionID      string `json:"sessionId"`
 	Freed          bool   `json:"freed"`
 	CleanupPending bool   `json:"cleanupPending"`
+	Missing        bool   `json:"missing,omitempty"`
 }
 
 type restoreSessionResponse struct {
@@ -387,9 +388,10 @@ Unicode characters. The middle is omitted and the head and tail are kept.
 func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
 	cmd := &cobra.Command{
-		Use:   "kill <id>",
-		Short: "Terminate a session",
-		Args:  oneSessionIDArg,
+		Use:     "kill <id>",
+		Aliases: []string{"archive"},
+		Short:   "Terminate and archive a session",
+		Args:    oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := normalizeSessionID(args[0])
 			if err != nil {
@@ -1048,6 +1050,9 @@ func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id
 	req := killSessionRequest{CallerSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID"))}
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/kill", req, &res); err != nil {
 		return err
+	}
+	if res.Missing {
+		return apiResponseError{StatusCode: http.StatusNotFound, ErrorBody: apiError{Code: "SESSION_NOT_FOUND", Message: "Unknown session"}}
 	}
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)

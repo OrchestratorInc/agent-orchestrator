@@ -2844,7 +2844,7 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 			artifactsDeleted = true
 		}
 	}
-	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted, KeptArtifactIDs: kept})
+	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted, KeptArtifactIDs: kept, Missing: result.Missing})
 }
 
 // rollback undoes a partially-completed spawn: if the session row is still in

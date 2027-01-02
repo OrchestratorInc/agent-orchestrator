@@ -12483,6 +12483,8 @@ export interface components {
             freed?: boolean;
             /** @description IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete. */
             keptArtifactIds?: string[];
+            /** @description No session has this id, so nothing was terminated. The status stays 200 for clients that treat a deleted session as archived. */
+            missing?: boolean;
             ok: boolean;
             sessionId: string;
         };
