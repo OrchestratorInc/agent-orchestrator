@@ -700,6 +700,8 @@ func (c *conversation) requestInputWithMode(
 	case response := <-parked.result:
 		return response, nil
 	case <-ctx.Done():
+		c.inputCloseMu.Lock()
+		defer c.inputCloseMu.Unlock()
 		c.discardInput(requestID)
 		if !c.providerDetaching() {
 			c.emit(ports.ChatEvent{Kind: ports.ChatEventInputResolved, RequestID: requestID})
