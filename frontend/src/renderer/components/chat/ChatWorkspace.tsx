@@ -10284,14 +10284,13 @@ function bubbleDrawing(workerUpdates: boolean, hideWakeTurns: boolean, index: Wo
 			const updates = workerUpdatesOf(item);
 			if (updates.length > 0 && hideWakeTurns && (workerUpdates || updates[0]?.state)) return updates.some((update) => needsYouNow(index, update));
 			if (workerUpdates && botReactionOf(item)) return [...piggybackedUpdates(item), ...(batched.under.get(item.id) ?? [])].some((update) => needsYouNow(index, update));
-			return !isOrchestratorGreetingNote(item);
+			return item.kind !== "message" || !isOrchestratorGreetingNote(item);
 		}
 		if (item.kind === "message") return item.text.trim() !== "";
-		if (isSubagentLaunch(item)) return true;
 		const worker = spawnedWorker(item);
 		if (worker) return !isRoutineWorker(worker);
 		if (isModelReroute(item) || isSilentProviderSwitch(item)) return false;
-		return item.activityKind === "user_input" || isNoticeItem(item, LIVE_BUBBLES);
+		return item.activityKind === "user_input" || isNoticeItem(item, LIVE_BUBBLES) || isSubagentLaunch(item);
 	};
 }
 
@@ -10305,9 +10304,8 @@ function groupDrawsBubbles(group: TimelineGroup, draws: BubbleDrawing): boolean 
 function bubbleSide(item: ConversationItem): "user" | "bot" | undefined {
 	if (item.kind === "message") return item.role === "user" ? (item.origin === "human" ? "user" : undefined) : "bot";
 	if (item.kind === "activity") {
-		if (spawnedWorker(item) || isSubagentLaunch(item) || isPosted(item)) return "bot";
 		if (isSteer(item)) return "user";
-		if (item.activityKind === "user_input" || item.detail?.event === "orchestrator_message") return "bot";
+		if (item.activityKind === "user_input" || item.detail?.event === "orchestrator_message" || isPosted(item) || spawnedWorker(item) || isSubagentLaunch(item)) return "bot";
 	}
 	return undefined;
 }
