@@ -174,20 +174,25 @@ export type CommitSelectionRequest = {
 	selectionKey: string;
 };
 
+function needsSingleCommitSelection(shas: readonly string[], manifest: WorkspaceFilesResponse | undefined, history: WorkspaceHistoryResponse | undefined, selectionSupported: boolean): boolean {
+	return Boolean(selectionSupported && manifest && !isLegacyManifest(manifest) && history?.commitsTruncated && shas.length === 1 && history.commits.some((commit) => commit.sha === shas[0] && commit.files.length === 0));
+}
+
 /**
  * The selection route's request when the picked changes need it: All commits
  * or several commits of another branch, or several commits of the worktree's
- * branch. One commit reads its own listed files. Undefined while another
+ * branch. Complete single commits use listed files. Undefined while another
  * branch's history (which carries the fence) is still loading.
  */
-export function commitSelectionRequest(branch: FilesBranchTarget, changes: FilesChanges, manifest: WorkspaceFilesResponse | undefined, history: WorkspaceHistoryResponse | undefined): CommitSelectionRequest | undefined {
+export function commitSelectionRequest(branch: FilesBranchTarget, changes: FilesChanges, manifest: WorkspaceFilesResponse | undefined, history: WorkspaceHistoryResponse | undefined, selectionSupported = true): CommitSelectionRequest | undefined {
 	if (changes.kind !== "commits") return undefined;
 	const shas = changes.shas;
+	const missingDetails = needsSingleCommitSelection(shas, manifest, history, selectionSupported);
 	if (branch.kind === "checked_out") {
-		if (shas.length < 2 || !manifest) return undefined;
+		if ((shas.length < 2 && !missingDetails) || !manifest) return undefined;
 		return { commitShas: shas, workspaceVersion: manifest.workspaceVersion, selectionKey: workspaceSelectionKey(undefined, shas) };
 	}
-	if (shas.length === 1 || !history) return undefined;
+	if ((shas.length === 1 && !missingDetails) || !history) return undefined;
 	const view = workspaceViewParams(branch, history.view);
 	return { view, commitShas: shas, selectionKey: workspaceSelectionKey(view, shas) };
 }
@@ -203,6 +208,7 @@ export function buildReviewTarget({
 	history,
 	historyError,
 	selection,
+	selectionSupported = true,
 }: {
 	branch: FilesBranchTarget;
 	/** Already normalized. */
@@ -214,6 +220,7 @@ export function buildReviewTarget({
 	historyError?: Error | null;
 	/** The selection route's state, when commitSelectionRequest asks for it. */
 	selection?: CommitSelectionState;
+	selectionSupported?: boolean;
 }): ReviewTarget {
 	const shas = changes.kind === "commits" ? changes.shas : [];
 	const view = workspaceViewParams(branch, history?.view);
@@ -227,14 +234,14 @@ export function buildReviewTarget({
 		workspaceVersion: branch.kind === "checked_out" ? manifest?.workspaceVersion : undefined,
 		selectionKey: workspaceSelectionKey(view, shas),
 		openable: true,
-  source: changes.kind === "commits" ? { kind: "snapshot" as const, view: { ...view, expectedTipSha: history?.view?.tipSha ?? view?.expectedTipSha, expectedBaseSha: history?.view?.baseSha || undefined }, commitShas: [...shas], label: `${branch.kind === "branch" ? branch.name.replace(/^refs\/remotes\//, "") : branch.kind === "pull_request" ? `PR #${branch.number}` : "Committed"} · ${shas.length===1 ? shas[0].slice(0,7) : shas.length>1 ? `${shas.length} commits` : history?.view?.tipSha?.slice(0,7) ?? "all"}` } : undefined,
+  source: changes.kind === "commits" ? { kind: "snapshot" as const, view: { ...view, expectedTipSha: history?.view?.tipSha ?? view?.expectedTipSha, expectedBaseSha: history?.view?.baseSha || undefined }, commitShas: [...shas], label: `${branch.kind === "branch" ? branchDisplayName(branch.name) : branch.kind === "pull_request" ? `PR #${branch.number}` : "Committed"} · ${shas.length===1 ? shas[0].slice(0,7) : shas.length>1 ? `${shas.length} commits` : history?.view?.tipSha?.slice(0,7) ?? "all"}` } : undefined,
 	};
 	const awaitingHistory = (): ReviewTarget => (historyError ? { ...base, state: "error", error: historyError } : { ...base, state: "pending" });
 
 	if (changes.kind !== "commits") {
 		return manifest ? { ...base, state: "ready", files: scopeFiles(manifest, changes.kind, legacy) } : { ...base, state: "pending" };
 	}
-	if (shas.length === 1) {
+	if (shas.length === 1 && !needsSingleCommitSelection(shas, manifest, history, selectionSupported)) {
 		const commit = history?.commits.find((entry) => entry.sha === shas[0]);
 		return commit
 			? { ...base, state: "ready", files: commit.files, sha: commit.sha, subject: commit.subject }
@@ -275,9 +282,21 @@ export function scopeFiles(manifest: WorkspaceFilesResponse, scope: ScopeKind, l
 	}
 }
 
+const ESCAPED_LOCAL_BRANCH_RE = /^(?:refs\/heads\/)*refs\/remotes\//;
+const ENCODED_LOCAL_BRANCH_RE = /^refs\/heads\/(?:refs\/heads\/)*refs\/remotes\//;
+
+export function branchDisplayName(name: string): string {
+	if (ENCODED_LOCAL_BRANCH_RE.test(name)) return name.slice("refs/heads/".length);
+	if (name.startsWith("refs/remotes/")) return name.slice("refs/remotes/".length);
+	return name;
+}
+
 /** Names the branch a review comment is about, for the agent. */
 export function annotationSource(branch: FilesBranchTarget): string {
-	if (branch.kind === "branch") return `Branch ${branch.name}`;
+	if (branch.kind === "branch") {
+		if (branch.name.startsWith("refs/remotes/")) return `Remote branch ${branch.name.slice("refs/remotes/".length)}`;
+		return `Branch ${branchDisplayName(branch.name)}`;
+	}
 	if (branch.kind === "pull_request") return `PR #${branch.number} (${branch.url})`;
 	return "Workspace";
 }
@@ -297,7 +316,12 @@ export function branchRowId(row: WorkspaceBranch): string {
 export function branchTargetOf(row: WorkspaceBranch): FilesBranchTarget {
 	if (row.checkedOut) return CHECKED_OUT_BRANCH;
 	if (row.kind === "pull_request") return { kind: "pull_request", number: row.prNumber ?? 0, url: row.prUrl ?? "", branch: row.name, tipSha: row.tipSha };
-	return { kind: "branch", name: row.kind === "remote" ? `refs/remotes/${row.name}` : row.name, tipSha: row.tipSha };
+	const name = row.kind === "remote"
+		? `refs/remotes/${row.name}`
+		: ESCAPED_LOCAL_BRANCH_RE.test(row.name)
+			? `refs/heads/${row.name}`
+			: row.name;
+	return { kind: "branch", name, tipSha: row.tipSha };
 }
 
 /**
@@ -309,8 +333,17 @@ export function findBranchRow(rows: readonly WorkspaceBranch[], branch: FilesBra
 	switch (branch.kind) {
 		case "checked_out":
 			return rows.find((row) => row.checkedOut);
-		case "branch":
-			return rows.find((row) => (row.kind === "local" && row.name === branch.name) || (row.kind === "remote" && `refs/remotes/${row.name}` === branch.name));
+		case "branch": {
+			if (ENCODED_LOCAL_BRANCH_RE.test(branch.name)) {
+				const localName = branch.name.slice("refs/heads/".length);
+				return rows.find((row) => row.kind === "local" && row.name === localName);
+			}
+			if (branch.name.startsWith("refs/remotes/")) {
+				const remoteName = branch.name.slice("refs/remotes/".length);
+				return rows.find((row) => row.kind === "remote" && row.name === remoteName);
+			}
+			return rows.find((row) => row.kind === "local" && row.name === branch.name);
+		}
 		case "pull_request": {
 			const isPR = (row: WorkspaceBranch) => (branch.url ? row.prUrl === branch.url : row.prNumber === branch.number);
 			return rows.find((row) => row.kind === "pull_request" && isPR(row)) ?? rows.find((row) => row.kind === "local" && isPR(row));

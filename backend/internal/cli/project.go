@@ -144,10 +144,12 @@ type projectConfig struct {
 	Orchestrator          roleOverride         `json:"orchestrator,omitempty"`
 	TrackerIntake         trackerIntakeConfig  `json:"trackerIntake,omitempty"`
 	AutoReview            bool                 `json:"autoReview,omitempty"`
+	ReviewQuestionOff     bool                 `json:"reviewQuestionOff,omitempty"`
 	TerminateOnPRMerge    *bool                `json:"terminateOnPrMerge,omitempty"`
 	// The auto-fix defaults for new sessions round-trip so a CLI edit keeps them.
-	AutoInjectCI     *bool `json:"autoInjectCI,omitempty"`
-	AutoInjectReview *bool `json:"autoInjectReview,omitempty"`
+	AutoInjectCI        *bool `json:"autoInjectCI,omitempty"`
+	AutoInjectReview    *bool `json:"autoInjectReview,omitempty"`
+	AutoInjectConflicts *bool `json:"autoInjectConflicts,omitempty"`
 	// WorkersRequestReview must round-trip through set-config so a CLI edit
 	// of another field never silently turns it off.
 	WorkersRequestReview bool `json:"workersRequestReview,omitempty"`
@@ -183,6 +185,7 @@ type routineConfig struct {
 	ID               string     `json:"id"`
 	Name             string     `json:"name"`
 	Schedule         string     `json:"schedule"`
+	Timezone         string     `json:"timezone,omitempty"`
 	Instruction      string     `json:"instruction"`
 	OnlyIfChanged    *bool      `json:"onlyIfChanged,omitempty"`
 	RunAs            string     `json:"runAs,omitempty"`
@@ -204,6 +207,40 @@ type orchestratorIdentity struct {
 	PRWatchLimit      int    `json:"prWatchLimit,omitempty"`
 	SetUp             bool   `json:"setUp,omitempty"`
 	V2Marked          bool   `json:"v2Marked,omitempty"`
+	FirstFocus        string `json:"firstFocus,omitempty"`
+
+	StoppedWork *stoppedOrchestratorWork `json:"stoppedWork,omitempty"`
+
+	ObjectiveRulesFor string           `json:"objectiveRulesFor,omitempty"`
+	PreviousSetup     *objectiveSetup  `json:"previousSetup,omitempty"`
+	ObjectiveReview   *objectiveReview `json:"objectiveReview,omitempty"`
+}
+
+// objectiveSetup mirrors domain.ObjectiveSetup.
+type objectiveSetup struct {
+	Objective      string          `json:"objective"`
+	Template       string          `json:"template,omitempty"`
+	Rules          string          `json:"rules,omitempty"`
+	PRWatch        bool            `json:"prWatch,omitempty"`
+	Routines       []routineConfig `json:"routines,omitempty"`
+	WatchesEndedAt time.Time       `json:"watchesEndedAt,omitzero"`
+	RoutinesEnded  bool            `json:"routinesEnded,omitempty"`
+}
+
+// objectiveReview mirrors domain.ObjectiveReview.
+type objectiveReview struct {
+	From string    `json:"from,omitempty"`
+	At   time.Time `json:"at"`
+	Told bool      `json:"told,omitempty"`
+
+	SentFrom string    `json:"sentFrom,omitempty"`
+	SentAt   time.Time `json:"sentAt,omitzero"`
+}
+
+// stoppedOrchestratorWork mirrors domain.StoppedOrchestratorWork.
+type stoppedOrchestratorWork struct {
+	SessionID string    `json:"sessionId"`
+	StoppedAt time.Time `json:"stoppedAt"`
 }
 
 // setConfigRequest mirrors the daemon's SetConfigInput body for

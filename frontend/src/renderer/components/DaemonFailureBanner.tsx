@@ -33,12 +33,12 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 	const slowStartup = isSlowDaemonStartupStatus(status);
 	const details = status.details?.trim();
 	const hint = slowStartup ? "" : daemonFailureHint(status, t);
-	const title = slowStartup ? t("daemon.title.notReady") : daemonFailureTitle(status, t);
+	const title = slowStartup && !status.dataDirHeld ? t("daemon.title.notReady") : daemonFailureTitle(status, t);
 	// Restarting the same build cannot open a database a newer one migrated.
 	const canRestart =
-		!slowStartup &&
 		status.exitReason !== "schema_newer" &&
-		(status.code === "not_ready" ||
+		(status.dataDirHeld ||
+			status.code === "not_ready" ||
 			// The binary can come back (an installer finishing, antivirus restoring it).
 			status.code === "binary_missing" ||
 			status.code === "spawn_failed" ||
@@ -115,7 +115,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 							size="sm"
 							variant="primary"
 						>
-							{t("daemon.restart")}
+							{status.dataDirHeld ? t("daemon.retry") : t("daemon.restart")}
 						</Button>
 					) : null}
 					<Button variant="ghost" size="sm" loading={reporting} loadingLabel={t("report.opening")} onClick={() => void report()}>{t("report.action")}</Button>

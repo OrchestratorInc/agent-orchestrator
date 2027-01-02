@@ -93,7 +93,17 @@ func (a *Agy) ReadAccount(ctx context.Context, home string) ports.AgentAccountPr
 		return ports.AgentAccountProbe{Identity: identity, IdentityErr: err}
 	}
 	usage := a.readUsage(ctx, home)
-	probe := ports.AgentAccountProbe{Identity: identity, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
+	current, found, err := readAgySignIn(home)
+	if err != nil {
+		return ports.AgentAccountProbe{IdentityErr: err}
+	}
+	if !found || !current.SignedIn || !strings.EqualFold(current.Email, identity.Email) {
+		return ports.AgentAccountProbe{Identity: current, LimitsErr: ports.ErrAgentAccountChanged}
+	}
+	if current.Email != "" && usage.Identity.Email != "" && !strings.EqualFold(usage.Identity.Email, current.Email) {
+		return ports.AgentAccountProbe{Identity: current, LimitsErr: ports.ErrAgentAccountLimitsUnverified}
+	}
+	probe := ports.AgentAccountProbe{Identity: current, Limits: usage.Limits, LimitsErr: usage.LimitsErr}
 	switch {
 	case usage.IdentityErr != nil:
 		probe.LimitsErr = usage.IdentityErr
@@ -426,12 +436,12 @@ type agyUsageGroup struct {
 }
 
 type agyUsageBucket struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Window            string   `json:"window"`
-	RemainingFraction *float64 `json:"remaining_fraction"`
-	ResetTime         string   `json:"reset_time"`
-	Disabled          bool     `json:"disabled"`
+	ID                string     `json:"id"`
+	Name              string     `json:"name"`
+	Window            string     `json:"window"`
+	RemainingFraction *float64   `json:"remaining_fraction"`
+	ResetTime         usageReset `json:"reset_time"`
+	Disabled          bool       `json:"disabled"`
 }
 
 func decodeAgyPrintResponse(raw []byte) (agyPrintResponse, bool) {
@@ -540,7 +550,7 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 			if bucket.Disabled {
 				continue
 			}
-			if bucket.RemainingFraction == nil {
+			if bucket.RemainingFraction == nil || bucket.ResetTime.invalid {
 				out.Incomplete = true
 				continue
 			}
@@ -581,11 +591,9 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 				DurationMinutes: durationMinutes,
 				Scope:           scope,
 			}
-			if rawReset := strings.TrimSpace(bucket.ResetTime); rawReset != "" {
-				if at, err := time.Parse(time.RFC3339Nano, rawReset); err == nil && at.Unix() > 0 {
-					utc := at.UTC()
-					window.ResetsAt = &utc
-				}
+			if at := bucket.ResetTime.at; at != nil && at.Unix() > 0 {
+				utc := at.UTC()
+				window.ResetsAt = &utc
 			}
 			groupWindows = append(groupWindows, window)
 		}

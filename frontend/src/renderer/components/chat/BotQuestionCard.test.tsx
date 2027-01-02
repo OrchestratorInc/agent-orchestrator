@@ -1,11 +1,12 @@
 import { act, fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { readChatElicitationDraft, writeChatElicitationDraft } from "../../lib/chat-drafts";
 import type { ConversationActivity } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 import { AnsweredQuestions, BotQuestionCard, cardQuestions } from "./BotQuestionCard";
 import { ElicitationDock } from "./ElicitationDock";
-import { keepQuestionDraft, questionDraft } from "./questionDrafts";
+import { forgetQuestionDraft, keepQuestionDraft, questionDraft } from "./questionDrafts";
 
 /** The card's time and Copy carry tooltips, which the app provides once for every chat. */
 function render(ui: ReactElement) {
@@ -178,7 +179,7 @@ describe("BotQuestionCard", () => {
 		fireEvent.click(screen.getByText("Something else"));
 		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "foo" } });
 		card.unmount();
-		const dock = rtlRender(<ElicitationDock activity={activity} onResolve={vi.fn()} />);
+		const dock = render(<ElicitationDock activity={activity} onResolve={vi.fn()} />);
 		fireEvent.click(screen.getByRole("radio", { name: /alpha/ }));
 		dock.unmount();
 		render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
@@ -192,7 +193,7 @@ describe("BotQuestionCard", () => {
 		fireEvent.click(screen.getByText("Something else"));
 		fireEvent.change(screen.getByRole("textbox", { name: "Something else" }), { target: { value: "foo" } });
 		card.unmount();
-		rtlRender(<ElicitationDock activity={activity} onResolve={vi.fn()} />).unmount();
+		render(<ElicitationDock activity={activity} onResolve={vi.fn()} />).unmount();
 		render(<BotQuestionCard activity={activity} onResolve={vi.fn()} />);
 		expect(screen.getByRole("textbox", { name: "Something else" })).toHaveValue("foo");
 	});
@@ -227,7 +228,8 @@ describe("BotQuestionCard", () => {
 
 	it("ticks a picked (Recommended) option in place, with no row of its own", () => {
 		const recommended = { ...repo, oneOf: [{ const: "alpha", title: "alpha (Recommended)" }, { const: "landing", title: "ao-landing" }] };
-		render(<AnsweredQuestions activity={asked({ question_0: recommended })} content={{ question_0: "alpha" }} ending="Cancelled" />);
+		render(<AnsweredQuestions activity={asked({ question_0: recommended })} content={{ question_0: "alpha" }} ending="Cancelled" answeredFrom="Answered from #dev in Slack" />);
+		expect(screen.getByText("Answered from #dev in Slack")).toBeInTheDocument();
 		const rows = [...document.querySelectorAll("[data-history-question] .chat-question-option")];
 		expect(rows.map((row) => [row.firstElementChild?.textContent, row.hasAttribute("data-checked")])).toEqual([["alpha", true], ["ao-landing", false]]);
 		// One choice reads by its tint, and "Picked" for a screen reader: no box or tick.
@@ -257,35 +259,6 @@ describe("BotQuestionCard", () => {
 	});
 });
 
-describe("BotQuestionCard once a message was sent after it", () => {
-	it("lists every option greyed out, takes no pick and offers only Back and Next", () => {
-		const onResolve = vi.fn();
-		const second = { ...repo, description: "And then?" };
-		render(<BotQuestionCard activity={asked({ question_0: repo, question_1: second })} onResolve={onResolve} superseded />);
-		expect(screen.queryByRole("radio")).toBeNull();
-		expect(screen.queryByRole("checkbox")).toBeNull();
-		expect(screen.getByText("alpha")).toBeInTheDocument();
-		expect(screen.getByText("ao-landing")).toBeInTheDocument();
-		expect(screen.queryByText("Skipped")).toBeNull();
-		expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
-		expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
-		fireEvent.click(screen.getByText("alpha"));
-		expect(onResolve).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "Next" }));
-		expect(screen.getByText("And then?")).toBeInTheDocument();
-	});
-
-	it("still lets the person skip a question the bot waits on, as when its cancel failed", async () => {
-		const onResolve = vi.fn().mockRejectedValueOnce(new Error("Daemon unreachable")).mockResolvedValue(undefined);
-		render(<BotQuestionCard activity={asked({ question_0: repo })} onResolve={onResolve} superseded />);
-		await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
-		expect(onResolve).toHaveBeenLastCalledWith("req-1", "cancel", undefined);
-		expect(screen.getByRole("alert")).toHaveTextContent("Daemon unreachable");
-		await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
-		expect(onResolve).toHaveBeenCalledTimes(2);
-	});
-});
-
 describe("AnsweredQuestions", () => {
 	const second = { ...repo, description: "And then?" };
 	it("steps through several questions in one card, every option listed and the pick marked", () => {
@@ -308,5 +281,57 @@ describe("AnsweredQuestions", () => {
 	it("has no Back or Next for a single question", () => {
 		render(<AnsweredQuestions activity={asked({ question_0: repo })} content={{ question_0: "alpha" }} ending="Cancelled" />);
 		expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+	});
+});
+
+describe("BotQuestionCard draft preservation with ElicitationDock", () => {
+	it("preserves a saved draft when an untouched card mounts before switching to the dock", async () => {
+		localStorage.clear();
+		forgetQuestionDraft("q-saved");
+		const scope = { sessionId: "s-saved", incarnation: "inc-saved" };
+		const form = {
+			...asked({ question_0: repo, question_1: { ...repo, description: "And then?" } }),
+			id: "q-saved",
+			requestId: "req-saved",
+		};
+		writeChatElicitationDraft(scope, {
+			requestId: "req-saved",
+			values: { question_0: "alpha" },
+			activeQuestion: 1,
+		});
+
+		const card = render(<BotQuestionCard activity={form} draftScope={scope} onResolve={vi.fn()} />);
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		card.unmount();
+
+		render(<ElicitationDock activity={form} draftScope={scope} onResolve={vi.fn()} />);
+		expect(screen.getByText("And then?")).toBeInTheDocument();
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 200));
+		});
+		expect(readChatElicitationDraft(scope, "req-saved")).toMatchObject({
+			values: { question_0: "alpha" },
+			activeQuestion: 1,
+		});
+	});
+
+	it("keeps schema defaults when an untouched card mounts before switching to the dock", () => {
+		localStorage.clear();
+		forgetQuestionDraft("q-default");
+		const scope = { sessionId: "s-default", incarnation: "inc-default" };
+		const form = {
+			...asked({ question_0: { ...repo, default: "landing" } }),
+			id: "q-default",
+			requestId: "req-default",
+		};
+
+		const card = render(<BotQuestionCard activity={form} draftScope={scope} onResolve={vi.fn()} />);
+		card.unmount();
+
+		const onResolve = vi.fn().mockResolvedValue(undefined);
+		render(<ElicitationDock activity={form} draftScope={scope} onResolve={onResolve} />);
+		expect(screen.getByRole("radio", { name: "ao-landing" })).toBeChecked();
+		fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		expect(onResolve).toHaveBeenCalledWith("req-default", "accept", { question_0: "landing" });
 	});
 });

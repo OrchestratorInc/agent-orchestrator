@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { TooltipProvider } from "./ui/tooltip";
 import { apiClient } from "../lib/api-client";
+import { aoBridge } from "../lib/bridge";
 import { fetchPairingCode } from "../lib/mobile-pairing-code";
 import { useUiStore } from "../stores/ui-store";
 
@@ -119,11 +120,6 @@ function decodeQr(value: string): Record<string, unknown> {
 	const code = value.slice(value.indexOf("#") + 1);
 	const b64 = code.replace(/-/g, "+").replace(/_/g, "/");
 	return JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
-}
-
-async function selectConnectionMethod(mode: "LAN" | "Tailscale") {
-	await userEvent.click(await screen.findByRole("button", { name: "Connection method" }));
-	await userEvent.click(await screen.findByRole("menuitem", { name: mode }));
 }
 
 beforeEach(() => {
@@ -333,21 +329,6 @@ test.each([
 	}
 });
 
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("keeps the connection-method dropdown at its fixed width", async () => {
-	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-
-	const control = screen.getByRole("button", { name: "Connection method" });
-	expect(control).toHaveClass("w-44", "justify-between");
-
-	await userEvent.click(control);
-	expect(screen.getByRole("menu")).toHaveClass("!w-44", "!min-w-0");
-});
-
 // A code without a tunnel says so itself (localOnlyReason) and the
 // no-connector case is stated by remoteAccessUnavailable, so the generic
 // intro must not tell everyone to join the same Wi-Fi.
@@ -381,6 +362,20 @@ test("shows the store links as one segmented control beside Get the app", async 
 	expect(ios.parentElement?.parentElement).toHaveTextContent("Get the app");
 });
 
+// A storefront-pinned App Store link ("/us/") fails for visitors elsewhere.
+test("store links open the public listings", async () => {
+	const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+	try {
+		renderMobileSettings();
+		await userEvent.click(await screen.findByRole("button", { name: "Open Orchestrator on the App Store" }));
+		expect(openExternal).toHaveBeenLastCalledWith("https://apps.apple.com/app/ao-mobile/id6792552173");
+		await userEvent.click(screen.getByRole("button", { name: "Open Orchestrator on Google Play" }));
+		expect(openExternal).toHaveBeenLastCalledWith("https://play.google.com/store/apps/details?id=aoagents.dev&pcampaignid=web_share");
+	} finally {
+		openExternal.mockRestore();
+	}
+});
+
 test("shows a square Google Play QR tooltip for Android", async () => {
 	renderMobileSettings();
 	await userEvent.hover(await screen.findByRole("button", { name: "Open Orchestrator on Google Play" }));
@@ -395,49 +390,6 @@ test("shows a QR-only App Store tooltip", async () => {
 	const tooltip = await screen.findByTestId("ios-store-qr");
 	expect(tooltip).not.toHaveTextContent("App Store");
 	expect(tooltip.querySelector("canvas")).toBeInTheDocument();
-});
-
-// v1 encoded one chosen address, so switching mode had to re-encode the code.
-// A v2 code carries every endpoint the daemon advertises and the phone races
-// them, so the mode selector now only changes which address is *displayed* —
-// the code itself is the same either way. Re-encoding per mode would defeat the
-// race by handing the phone a single path again.
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("keeps one code across modes, carrying every advertised endpoint", async () => {
-	mobileStatus.endpoints = [
-		{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false },
-		{ kind: "tailscale", host: "100.72.46.7", port: 3011, secure: false },
-	];
-	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	const before = qrPayload()!;
-
-	await selectConnectionMethod("Tailscale");
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-
-	expect(decodeQr(qrPayload()!).endpoints).toEqual([
-		{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false },
-		{ kind: "tailscale", host: "100.72.46.7", port: 3011, secure: false },
-	]);
-	expect(decodeQr(before).endpoints).toEqual(decodeQr(qrPayload()!).endpoints);
-});
-
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("shows a hint instead of a QR when Tailscale is not running", async () => {
-	mobileStatus.tailscaleHost = "";
-	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-
-	await selectConnectionMethod("Tailscale");
-
-	await waitFor(() => expect(screen.getByText(/Tailscale isn't running/i)).toBeInTheDocument());
-	expect(qrPayload()).toBeNull();
 });
 
 test("shows a hint instead of an unscannable QR when no endpoint is available", async () => {
@@ -472,19 +424,6 @@ test.each([
 	expect(qrPayload()).toBeNull();
 });
 
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("the address line follows the selected mode", async () => {
-	renderMobileSettings();
-	const address = await screen.findByTestId("mobile-pairing-address");
-	expect(within(address).getByText("192.168.1.42:3011")).toBeInTheDocument();
-
-	await selectConnectionMethod("Tailscale");
-	await waitFor(() => expect(within(address).getByText("100.72.46.7:3011")).toBeInTheDocument());
-});
-
 test("omits the secure key entirely for plaintext pairing", () => {
 	expect(JSON.parse(pairingPayload("192.168.1.42", 3011, "pw"))).toEqual({
 		v: 1, host: "192.168.1.42", port: 3011, password: "pw",
@@ -495,51 +434,6 @@ test("encodes secure:true when secure pairing is active", () => {
 	expect(JSON.parse(pairingPayload("host.tail1.ts.net", 443, "pw", true))).toEqual({
 		v: 1, host: "host.tail1.ts.net", port: 443, password: "pw", secure: true,
 	});
-});
-
-// KNOWN GAP, recorded rather than asserted away: a v2 code is built purely from
-// the daemon's endpoint list, and Endpoints() only ever marks the tunnel
-// secure — tailscale entries are the plain tailnet IP. So the MagicDNS host
-// secure pairing sets up is not carried in the code at all.
-//
-// This predates the v1 removal; it was hidden because the old fixture
-// advertised no endpoints, which forced the v1 branch that did encode it. The
-// tunnel's publicly trusted certificate is what satisfies iOS ATS now, so this
-// may be intentional obsolescence — but the setting is still offered, and a
-// user who enables it gets a code that does not use it.
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("does not carry the secure-pairing MagicDNS host in the code", async () => {
-	mobileStatus.securePairing = {
-		enabled: true, available: true, active: true,
-		host: "prasads-macbook-pro.tail057d04.ts.net", port: 443, reason: "",
-	};
-	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	await selectConnectionMethod("Tailscale");
-
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	const hosts = (decodeQr(qrPayload()!).endpoints as { host: string }[]).map((e) => e.host);
-	expect(hosts).not.toContain("prasads-macbook-pro.tail057d04.ts.net");
-});
-
-// SKIPPED: drives the connection picker, which is commented out in
-// ConnectMobileContent. Un-skip with it — the behaviour is unchanged, only
-// the way in is gone. TLS coverage does NOT live here any more: it keys off
-// the tailnet address, so those tests run without the picker.
-test.skip("shows setup steps and no QR when certs are not enabled", async () => {
-	mobileStatus.securePairing = {
-		enabled: true, available: false, active: false,
-		host: "h.tail1.ts.net", port: 0, reason: "no_certs",
-	};
-	renderMobileSettings();
-	await waitFor(() => expect(qrPayload()).not.toBeNull());
-	await selectConnectionMethod("Tailscale");
-
-	await waitFor(() => expect(screen.getByText(/HTTPS certificates/i)).toBeInTheDocument());
-	expect(qrPayload()).toBeNull();
 });
 
 // A failing secure-pairing POST must surface an error rather than silently

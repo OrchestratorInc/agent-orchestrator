@@ -1,11 +1,9 @@
-// Package box keeps a session that Cloud started inside a macOS sandbox. A
-// session is boxed when its folder is below Dir, so every program the daemon
-// starts in such a folder is wrapped without asking who started it.
+// Package box runs the daemon's own git inside a macOS sandbox for worktrees
+// left by the removed Cloud sandbox, whose agents could plant programs that git
+// starts. Delete it once no such worktrees remain.
 package box
 
 import (
-	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,27 +11,15 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
-// Dir is the folder in the managed worktree root that holds boxed worktrees as
+// Dir is the folder in the managed worktree root that held boxed worktrees as
 // <project>/<session>.
 const Dir = ".orchestrator-sandbox"
 
 const stateDir = Dir + "-state"
-
-// Config is what Wrap needs from the daemon.
-type Config struct {
-	// Launcher returns the command that starts the sandbox launcher.
-	Launcher func(context.Context) ([]string, error)
-}
-
-var config atomic.Pointer[Config]
-
-// Use installs the daemon's configuration. Until then Wrap fails.
-func Use(cfg Config) { config.Store(&cfg) }
 
 // Root returns the boxed worktree that contains path, or "" when path is not
 // in one.
@@ -73,63 +59,6 @@ func repoState(path string) string {
 // Borrowed returns the file naming the project's objects folder, which Repo
 // reads from. The box cannot write it.
 func Borrowed(root string) string { return filepath.Join(State(root), "borrowed") }
-
-// Origin returns the file naming the GitHub remote the box may reach. The box
-// cannot write it, unlike Repo's own settings, which git in Repo rewrites.
-func Origin(root string) string { return filepath.Join(State(root), "origin") }
-
-// Check reports why this computer cannot run a boxed session.
-func Check(ctx context.Context) error {
-	_, err := launcher(ctx)
-	return err
-}
-
-func launcher(ctx context.Context) ([]string, error) {
-	if runtime.GOOS != "darwin" {
-		return nil, errors.New("sandboxed sessions need macOS")
-	}
-	cfg := config.Load()
-	if cfg == nil {
-		return nil, errors.New("the sandbox is not set up")
-	}
-	return cfg.Launcher(ctx)
-}
-
-// Wrap returns argv changed to run in the box that dir belongs to. An argv for
-// a folder outside every box is returned as it is.
-func Wrap(ctx context.Context, dir string, argv []string) ([]string, error) {
-	root := Root(dir)
-	if root == "" {
-		return argv, nil
-	}
-	prefix, err := launcher(ctx)
-	if err != nil {
-		return nil, err
-	}
-	git, err := readGit(root)
-	if err != nil {
-		return nil, err
-	}
-	state := State(root)
-	if err := os.MkdirAll(state, 0o700); err != nil {
-		return nil, errors.Errorf("create sandbox state: %w", err)
-	}
-	if state, err = filepath.EvalSymlinks(state); err != nil {
-		return nil, errors.Errorf("resolve sandbox state: %w", err)
-	}
-	origin, err := os.ReadFile(Origin(root))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, errors.Errorf("read sandbox origin: %w", err)
-	}
-	spec, err := json.Marshal(map[string]any{
-		"state": state, "worktree": git.worktree, "origin": strings.TrimSpace(string(origin)),
-		"git": map[string]any{"common": git.common, "borrowed": git.borrowed, "write": git.write, "deny": git.deny},
-	})
-	if err != nil {
-		return nil, errors.Errorf("encode sandbox: %w", err)
-	}
-	return append(append(prefix[:len(prefix):len(prefix)], string(spec)), argv...), nil
-}
 
 type gitPaths struct {
 	worktree, admin, common, borrowed string

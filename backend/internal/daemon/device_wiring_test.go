@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -30,6 +31,9 @@ func TestTheStorageSweepSeesEverySessionsWorktree(t *testing.T) {
 		s.Activity.State = state
 		s.Activity.LastActivityAt = at
 		s.IsTerminated = terminated
+		s.ID = domain.SessionID(filepath.Base(path))
+		s.ProjectID = "p"
+		s.DisplayName = "Demo"
 		return s
 	}
 	list := listedSessions{
@@ -44,12 +48,12 @@ func TestTheStorageSweepSeesEverySessionsWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []devices.WorkspaceInfo{
-		{Path: "/ao/worktrees/p/working", LastActive: worked, Busy: true},
-		{Path: "/ao/worktrees/p/idle", LastActive: worked},
+		{Session: "working", Title: "Demo", Project: "p", Path: "/ao/worktrees/p/working", LastActive: worked, Busy: true},
+		{Session: "idle", Title: "Demo", Project: "p", Path: "/ao/worktrees/p/idle", LastActive: worked},
 		// Never active: last touched when it was created.
-		{Path: "/ao/worktrees/p/never-ran", LastActive: created},
+		{Session: "never-ran", Title: "Demo", Project: "p", Path: "/ao/worktrees/p/never-ran", LastActive: created},
 		// An ended session's agent is not at work, whatever it last reported.
-		{Path: "/ao/worktrees/p/killed-mid-turn", LastActive: worked},
+		{Session: "killed-mid-turn", Title: "Demo", Project: "p", Ended: true, Path: "/ao/worktrees/p/killed-mid-turn", LastActive: worked},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("listed %+v, want %+v", got, want)

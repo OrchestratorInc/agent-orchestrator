@@ -36,11 +36,17 @@ type AppSettings struct {
 	// CommitAttribution is the Orchestrator attribution beta: new sessions
 	// credit Orchestrator on their commits and PRs.
 	CommitAttribution bool
+	// MoreArtifacts is the More Artifacts preview: slides are edited in the
+	// artifact viewer, and new sessions are told how to write them.
+	MoreArtifacts bool
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool
+	// BrowserScripts lets agents run scripts in the Browser panel. On by default.
+	BrowserScripts bool
 	// Canvas is the design canvas (Developer mode): new chat sessions get the
 	// canvas tools.
-	Canvas bool
+	Canvas       bool
+	BackgroundCI bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Developer mode). Off by default.
 	NotificationsRevamp bool
@@ -83,8 +89,11 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ComputerUse:         row.ComputerUse,
 		ClaudeInChrome:      domain.ClaudeInChromeMode(row.ClaudeInChrome),
 		CommitAttribution:   row.CommitAttribution,
+		MoreArtifacts:       row.MoreArtifacts,
 		SkillSharing:        row.SkillSharing,
+		BrowserScripts:      row.BrowserScripts,
 		Canvas:              row.Canvas,
+		BackgroundCI:        row.BackgroundCI,
 		NotificationsRevamp: row.NotificationsRevamp,
 		OrchestratorMode:    domain.OrchestratorMode(row.OrchestratorMode).WithDefault(),
 		OrchestratorNotifications: domain.OrchestratorNotifications{
@@ -170,6 +179,16 @@ func (s *Store) SetCommitAttribution(ctx context.Context, enabled bool, now time
 	return nil
 }
 
+// SetMoreArtifacts persists the More Artifacts preview switch.
+func (s *Store) SetMoreArtifacts(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetMoreArtifacts(ctx, gen.SetMoreArtifactsParams{MoreArtifacts: enabled, UpdatedAt: now}); err != nil {
+		return errors.Errorf("set more artifacts: %w", err)
+	}
+	return nil
+}
+
 // SetArchiveOnMerge persists whether worker sessions archive once their pull requests merge.
 func (s *Store) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
@@ -196,12 +215,35 @@ func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time
 	return nil
 }
 
+// SetBrowserScripts persists whether agents may run scripts in the Browser panel.
+func (s *Store) SetBrowserScripts(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBrowserScripts(ctx, gen.SetBrowserScriptsParams{
+		BrowserScripts: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return errors.Errorf("set browser scripts: %w", err)
+	}
+	return nil
+}
+
 // SetCanvas persists whether new chat sessions get the design canvas.
 func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
 		return errors.Errorf("set canvas: %w", err)
+	}
+	return nil
+}
+
+// SetBackgroundCI persists the Background CI switch.
+func (s *Store) SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBackgroundCI(ctx, gen.SetBackgroundCIParams{BackgroundCI: enabled, UpdatedAt: now}); err != nil {
+		return errors.Errorf("set background-ci: %w", err)
 	}
 	return nil
 }

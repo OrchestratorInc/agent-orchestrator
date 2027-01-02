@@ -24,7 +24,7 @@ function formulaAround(node: Node): HTMLElement | null {
  */
 document.addEventListener("copy", (event) => {
 	const selection = window.getSelection();
-	if (!event.clipboardData || !selection || selection.isCollapsed || selection.rangeCount === 0) return;
+	if (event.defaultPrevented || !event.clipboardData || !selection || selection.isCollapsed || selection.rangeCount === 0) return;
 	// A selection that starts or ends inside a formula takes all of it.
 	const range = selection.getRangeAt(0).cloneRange();
 	const first = formulaAround(range.startContainer);

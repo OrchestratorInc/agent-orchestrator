@@ -11,10 +11,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/dirseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const maxSubagentNameLength = 60
@@ -36,7 +37,8 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if m.chat == nil {
 		return fail(errors.Errorf("%w: chat mode is not available in this build", ports.ErrChatUnsupported))
 	}
-	if strings.TrimSpace(cfg.Prompt) == "" {
+	tabChat := cfg.OpensTabChat() && caller.From(ctx) == ""
+	if strings.TrimSpace(cfg.Prompt) == "" && !tabChat {
 		return fail(errors.Errorf("%w: it needs a task", ErrSubagentInvalid))
 	}
 	if cfg.RequestedMode == domain.SessionModeTUI || cfg.Fork != nil || cfg.Transfer != nil || cfg.TaskPreparation != "" || cfg.AutomationRunID != nil {
@@ -61,8 +63,8 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return fail(errors.Errorf("%w: start it from a running session", ErrSubagentInvalid))
 	case cfg.SenderSessionID == parent.ID && !cfg.AwaitSubagent && domain.NormalizeSessionMode(parent.Mode) == domain.SessionModeTUI && !m.harnessSemanticAcceptance(parent.Harness):
 		return fail(errors.Errorf("%w: its result cannot be delivered to this terminal. Start it with `ao subagent start --wait`, or have the user switch the session to Chat", ErrSubagentInvalid))
-	case box.Root(parent.Metadata.WorkspacePath) != "":
-		return fail(ports.ErrWalledUnsupported)
+	case ports.InRemovedCloudSandbox(parent.Metadata.WorkspacePath):
+		return fail(ports.ErrCloudSandboxRemoved)
 	}
 	if _, err := m.sessionWorkspace(ctx, parent); err != nil {
 		return fail(err)
@@ -74,12 +76,16 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if cfg.IsolateSubagent && (parent.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo) {
 		return fail(errors.Errorf("%w: only a session in a single-repository project can give it a worktree; start it in the shared folder", ErrSubagentInvalid))
 	}
+	parentView, err := m.sessionProjectView(ctx, project, parent)
+	if err != nil {
+		return fail(err)
+	}
 	cfg.ProjectID, cfg.RequestedMode = parent.ProjectID, domain.SessionModeChat
 	settings, err := m.parentSettings(ctx, parent)
 	if err != nil {
 		return fail(err)
 	}
-	if settings.PlanMode {
+	if settings.PlanMode && !tabChat {
 		return fail(errors.Errorf("%w: this session is in plan mode", ErrSubagentInvalid))
 	}
 	if cfg.Harness == "" {
@@ -135,16 +141,17 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	if err := m.preflightChat(ctx, cfg.Harness, cfg.AgentConfig.Permissions, env); err != nil {
 		return fail(agentlaunch.RedactError(err, project.Config.Env))
 	}
-	if strings.TrimSpace(cfg.DisplayName) == "" {
+	if strings.TrimSpace(cfg.DisplayName) == "" && !tabChat {
 		cfg.DisplayName = subagentName(cfg.Prompt)
 	}
 
 	seed := m.seedRecord(cfg, project.Config, m.clock())
-	seed.ParentSessionID = parent.ID
+	seed.ParentSessionID, seed.StartedByUser = parent.ID, tabChat
+	seed.BrowserTemporary = cfg.BrowserTemporary || parent.BrowserTemporary
 	seed.ProvisionState = domain.SessionProvisionProvisioning
 	seed.Metadata.Permissions = cfg.AgentConfig.Permissions
 	seed.Metadata.Model, seed.Metadata.Effort = cfg.AgentConfig.Model, cfg.AgentConfig.Effort
-	seed.AutoReviewEnabled, seed.AutoInjectReview, seed.AutoInjectCI, seed.TerminateOnPRMerge = false, false, false, false
+	seed.AutoReviewEnabled, seed.AutoInjectReview, seed.AutoInjectCI, seed.AutoInjectConflicts, seed.TerminateOnPRMerge = false, false, false, false, false
 	rec, fresh, err := m.createSubagent(ctx, seed)
 	if err != nil {
 		return fail(err)
@@ -163,13 +170,15 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 			return rollback(ErrSpawnAgentAccount, err)
 		}
 	}
-	systemPrompt, err := m.subagentSystemPrompt(ctx, project, cfg.ProjectID, id, cfg.IsolateSubagent)
+	systemPrompt, err := m.subagentSystemPrompt(ctx, parentView, cfg.ProjectID, id, subagentRole(tabChat, cfg.IsolateSubagent))
 	if err != nil {
 		return rollback(ErrSpawnPrompt, err)
 	}
 	m.markFreshSessionStatusReady(id)
-	if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt, cfg.SenderSessionID); err != nil {
-		return rollback(ErrSpawnDeliverPrompt, err)
+	if !tabChat {
+		if _, err := m.chat.QueueChatPrompt(ctx, id, cfg.Prompt, ports.PromptSender{SessionID: cfg.SenderSessionID}); err != nil {
+			return rollback(ErrSpawnDeliverPrompt, err)
+		}
 	}
 	if rec, err = m.setProvisionState(ctx, id, domain.SessionProvisionProvisioning, ""); err != nil {
 		return rollback(ErrSpawnCreate, err)
@@ -265,7 +274,10 @@ func (m *Manager) sessionWorkspace(ctx context.Context, rec domain.SessionRecord
 		}
 		rec = parent
 	}
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
 	missing, err := workspacePathMissing(ws.Path)
 	if err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("read the folder of session %s: %w", rec.ID, err)
@@ -337,7 +349,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		Permissions:             in.cfg.AgentConfig.Permissions,
 		SystemPrompt:            in.systemPrompt,
 		AdditionalDirectories:   directories,
-		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.record.ProjectID, ws.Path, env),
+		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, domain.KindSubagent, in.record.ProjectID, ws.Path, env),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.project.Config.Env, expected)
@@ -711,12 +723,16 @@ func clampPermission(harness domain.AgentHarness, requested, preferred, ceiling 
 	return "", errors.Errorf("%w: %s has no permission mode as strict as %q", ErrSpawnPermissionExceedsPolicy, harness, ceiling)
 }
 
-func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, isolated bool) (string, error) {
+func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.ProjectRecord, projectID domain.ProjectID, id domain.SessionID, role string) (string, error) {
 	words := func(text string, _ ...string) string { return text }
 	if projectID != "" && m.orchestratorMode(ctx) == domain.OrchestratorModeV2 {
 		words = v2Wording
 	}
-	sections := []string{subagentPrompt(isolated), "## Git\n\n" + worktreeRule}
+	linkRule := orchestratorv2.SessionLinkRule(string(domain.StandaloneLinkProject))
+	if projectID != "" {
+		linkRule = words(orchestratorv2.SessionLinkRule("{project-id}"))
+	}
+	sections := []string{role, linkRule, "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
 		RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile",
@@ -728,7 +744,7 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 		sections = append(sections, words("## Project Rules")+"\n"+rules)
 	}
 	if projectID != "" {
-		workspace, repoNames, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)
+		workspace, repoNames, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, project)
 		if err != nil {
 			return "", err
 		}

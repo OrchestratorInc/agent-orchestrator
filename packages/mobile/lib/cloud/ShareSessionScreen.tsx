@@ -15,6 +15,8 @@ import {
 } from "../../../shared/share/share-access";
 import { AppSymbol } from "../AppSymbol";
 import { haptics } from "../haptics";
+import { retryDetail } from "../retryDetail";
+import { LoadingState } from "../LoadingState";
 import { Spinner } from "../Spinner";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { space } from "../tokens";
@@ -273,7 +275,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 
 	const loading = sharing.accessLoading && sharing.linksLoading;
 	const header = <Stack.Screen options={{ title: SHARE_COPY.title }} />;
-	if (loading) return <>{header}<View style={styles.center}><Spinner size="large" /></View></>;
+	if (loading) return <>{header}<View style={styles.center}><LoadingState label="Loading sharing settings" /></View></>;
 
 	const workspaceName = workspaceDisplayName(workspace?.displayName);
 	const others = sharing.links.length - 1;
@@ -293,7 +295,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 				testID="share-session"
 			>
 				{sharing.accessError && sharing.access === undefined ? (
-					<LoadFailed text={`${SHARE_COPY.errors.load} ${cloudErrorMessage(sharing.accessError)}`} onRetry={sharing.refresh} testID="share-access-failed" />
+					<LoadFailed text={`${SHARE_COPY.errors.load} ${cloudErrorMessage(sharing.accessError)}`} onRetry={sharing.refresh} retrying={sharing.accessLoading} testID="share-access-failed" />
 				) : null}
 
 				{people ? (
@@ -386,7 +388,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 				<Section title={SHARE_COPY.generalAccess}>
 					{/* Until the links are read, whether anyone with a link can open it isn't known: never say Restricted then. */}
 					{!sharing.linksKnown && sharing.linksError ? (
-						<LoadFailed text={`${SHARE_COPY.errors.loadLinks} ${cloudErrorMessage(sharing.linksError)}`} onRetry={sharing.refresh} testID="share-links-failed" />
+						<LoadFailed text={`${SHARE_COPY.errors.loadLinks} ${cloudErrorMessage(sharing.linksError)}`} onRetry={sharing.refresh} retrying={sharing.linksLoading} testID="share-links-failed" />
 					) : (<>
 						<Card>
 							<View style={[styles.general, busy && styles.busy]} accessibilityState={{ busy }}>
@@ -476,12 +478,12 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 }
 
 /** What couldn't be read, and a way to read it again. */
-function LoadFailed({ text, onRetry, testID }: { text: string; onRetry: () => void; testID?: string }) {
+function LoadFailed({ text, onRetry, retrying, testID }: { text: string; retrying: boolean; onRetry: () => void; testID?: string }) {
 	const styles = useThemedStyles(makeStyles);
 	return (
 		<View style={[styles.inset, { gap: space.sm, alignItems: "flex-start" }]} testID={testID}>
-			<Text accessibilityRole="alert" style={styles.error}>{text}</Text>
-			<Button title={SHARE_COPY.retry} variant="ghost" icon="refresh" onPress={onRetry} />
+			<Text accessibilityRole="alert" style={styles.error}>{retryDetail("", text, SHARE_COPY.retry) ?? text}</Text>
+			<Button loading={retrying} title={SHARE_COPY.retry} variant="ghost" icon="refresh" onPress={onRetry} />
 		</View>
 	);
 }

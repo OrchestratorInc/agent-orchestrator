@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -18,13 +19,18 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	sessioncaller "github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/botmention"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	subagentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/subagent"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/askuser"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -95,9 +101,23 @@ type turnAutoResumeService interface {
 	SetTurnAutoResume(context.Context, domain.SessionID, string, bool) error
 }
 
+type usageLimitResumeService interface {
+	UsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error)
+	ResumeUsageLimitedTurn(context.Context, domain.SessionID, chatsvc.UsageLimitResume) (domain.ConversationTurn, error)
+	ResumeWithPicks(context.Context, domain.SessionID, domain.ProviderSwitchRequest, []string) (domain.ProviderSwitchResult, bool, error)
+	ResumeOnAgent(context.Context, domain.SessionID, domain.ProviderSwitchRequest) (chatsvc.ProviderSwitchSendResult, error)
+}
+
+type switchAndContinueService interface {
+	SwitchAndContinue(context.Context, domain.SessionID, chatsvc.SwitchAndContinueRequest) (chatsvc.SwitchAndContinueResult, error)
+}
+
 // ConversationsController owns the Chat routes and the explicit Stop turn route.
 type ConversationsController struct {
-	Svc ConversationService
+	Sessions *SessionsController
+	Svc      ConversationService
+	// BotMentions shares a message with the orchestrators it mentions. Nil refuses mentions.
+	BotMentions BotMentioner
 	// UserMessages counts accepted human steers for product telemetry. Nil
 	// counts nothing.
 	UserMessages UserMessageRecorder
@@ -150,11 +170,17 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/side-chats/launch/retire", c.retireSideLaunch)
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
+	r.Get("/sessions/{sessionId}/conversation/output", c.activityOutput)
 	r.Get("/sessions/{sessionId}/task", c.taskStatus)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
+	r.Get("/cloud-bot-mentions", c.listCloudBotMentions)
+	r.Post("/cloud-bot-mentions", c.recordCloudBotMention)
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
+	r.Post("/sessions/{sessionId}/conversation/questions", c.askQuestions)
+	r.Post("/sessions/{sessionId}/conversation/quick-replies", c.suggestReplies)
+	r.Post("/sessions/{sessionId}/conversation/objective-suggestion", c.suggestObjective)
 	r.Post("/sessions/{sessionId}/conversation/interrupt", c.interrupt)
 	r.Post("/sessions/{sessionId}/stop-turn", c.stopTurn)
 	r.Get("/sessions/{sessionId}/subagent-result", c.subagentResult)
@@ -172,12 +198,18 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/config-options", c.configOptions)
 	r.Patch("/sessions/{sessionId}/conversation/config-options/{configId}", c.setConfigOption)
 	r.Get("/sessions/{sessionId}/conversation/skills", c.skills)
+	r.Get("/sessions/{sessionId}/conversation/goal", c.goal)
+	r.Post("/sessions/{sessionId}/conversation/goal", c.startGoal)
+	r.Patch("/sessions/{sessionId}/conversation/goal", c.setGoalStatus)
+	r.Delete("/sessions/{sessionId}/conversation/goal", c.clearGoal)
 	r.Patch("/sessions/{sessionId}/conversation/settings", c.setSettings)
+	r.Post("/sessions/{sessionId}/conversation/switch-and-continue", c.switchAndContinue)
 	r.Get("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollbackPreview)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollback)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/edit", c.editMessage)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/retry", c.retryTurn)
 	r.Patch("/sessions/{sessionId}/conversation/turns/{turnId}/auto-resume", c.setTurnAutoResume)
+	r.Post("/sessions/{sessionId}/conversation/usage-limit/resume", c.resumeUsageLimit)
 	r.Post("/sessions/{sessionId}/conversation/branches/{branchId}/activate", c.activateBranch)
 	r.Put("/sessions/{sessionId}/conversation/title", c.setTitle)
 	r.Post("/sessions/{sessionId}/conversation/mcp/reload", c.reloadMCPServers)
@@ -448,6 +480,46 @@ func (c *ConversationsController) retryTurn(w http.ResponseWriter, r *http.Reque
 		ProviderTurnID: turn.ProviderTurnID,
 		State:          turn.State,
 	})
+}
+
+func (c *ConversationsController) resumeUsageLimit(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(usageLimitResumeService)
+	if !ok {
+		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/{sessionId}/conversation/usage-limit/resume")
+		return
+	}
+	var req ResumeUsageLimitRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_BODY", "request body is not valid JSON", nil)
+		return
+	}
+	turn, err := svc.ResumeUsageLimitedTurn(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
+		chatsvc.UsageLimitResume{TurnID: req.TurnID, AccountID: req.AccountID, Harness: domain.AgentHarness(req.Harness)})
+	if err != nil {
+		writeUsageLimitResumeError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, RetryTurnResponse{
+		TurnID: turn.ID, ProviderTurnID: turn.ProviderTurnID, State: turn.State,
+	})
+}
+
+func writeUsageLimitResumeError(w http.ResponseWriter, r *http.Request, err error) {
+	var refusal *domain.ProviderSwitchError
+	switch {
+	case errors.As(err, &refusal):
+		writeProviderSwitchError(w, r, err)
+	case errors.Is(err, chatsvc.ErrNoUsageLimitedTurn):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_USAGE_LIMIT_NOT_HELD", chatsvc.ErrNoUsageLimitedTurn.Error(), nil)
+	case errors.Is(err, chatsvc.ErrResumeQueued):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_QUEUED", chatsvc.ErrResumeQueued.Error(), nil)
+	case errors.Is(err, chatsvc.ErrResumeStopped):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_STOPPED", chatsvc.ErrResumeStopped.Error(), nil)
+	case errors.Is(err, chatsvc.ErrResumeMoved):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_RESUME_MOVED", chatsvc.ErrResumeMoved.Error(), nil)
+	default:
+		writeConversationRetryError(w, r, err)
+	}
 }
 
 func (c *ConversationsController) setTurnAutoResume(w http.ResponseWriter, r *http.Request) {
@@ -1019,6 +1091,107 @@ func configOptionsPayload(options []ports.ChatConfigOption) ConversationConfigOp
 	return out
 }
 
+func (c *ConversationsController) switchAndContinue(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/switch-and-continue")
+		return
+	}
+	svc, ok := c.Svc.(switchAndContinueService)
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/switch-and-continue")
+		return
+	}
+	var req SwitchAndContinueConversationRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.IdempotencyKey) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_IDEMPOTENCY_KEY", "idempotencyKey is required", nil)
+		return
+	}
+	permissionMode := domain.PermissionMode(strings.TrimSpace(req.PermissionMode))
+	if req.PermissionMode != "" && !permissionMode.Valid() {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_MODE_INVALID", fmt.Sprintf("unknown approval mode %q", req.PermissionMode), nil)
+		return
+	}
+	if strings.TrimSpace(req.ExpectedTurnID) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_EXPECTED_TURN", "expectedTurnId is required", nil)
+		return
+	}
+	configOpts := make(map[string]ports.ChatConfigOptionValue, len(req.ConfigOptions))
+	for configID, opt := range req.ConfigOptions {
+		if (opt.Value == "") == (opt.Enabled == nil) {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_CONFIG_OPTION_VALUE_REQUIRED", fmt.Sprintf("config option %q must provide exactly one of value or enabled", configID), nil)
+			return
+		}
+		configOpts[configID] = ports.ChatConfigOptionValue{Select: opt.Value, Boolean: opt.Enabled}
+	}
+	sessionID := domain.SessionID(chi.URLParam(r, "sessionId"))
+	ctx, cancel := withoutClientCancel(r.Context())
+	defer cancel()
+
+	serviceReq := chatsvc.SwitchAndContinueRequest{
+		SenderSessionID:   sessioncaller.From(r.Context()),
+		ExpectedTurnID:    strings.TrimSpace(req.ExpectedTurnID),
+		IdempotencyKey:    strings.TrimSpace(req.IdempotencyKey),
+		TargetHarness:     domain.AgentHarness(strings.TrimSpace(req.TargetHarness)),
+		Model:             capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
+		ReasoningEffort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.ReasoningEffort))),
+		FastMode:          req.FastMode,
+		PlanMode:          req.PlanMode,
+		PermissionMode:    permissionMode,
+		Ultracode:         req.Ultracode,
+		AutoCompactWindow: req.AutoCompactWindow,
+		ConfigOptions:     configOpts,
+	}
+	var warnings []string
+	if serviceReq.TargetHarness != "" {
+		pickReq := domain.ProviderSwitchRequest{
+			TargetHarness:     serviceReq.TargetHarness,
+			Model:             serviceReq.Model,
+			Effort:            serviceReq.ReasoningEffort,
+			FastMode:          serviceReq.FastMode != nil && *serviceReq.FastMode,
+			PermissionMode:    serviceReq.PermissionMode,
+			AutoCompactWindow: serviceReq.AutoCompactWindow,
+		}
+		var warnErr error
+		warnings, warnErr = c.checkSwitchPicks(ctx, &pickReq)
+		if warnErr != nil {
+			writeProviderSwitchError(w, r, warnErr)
+			return
+		}
+		serviceReq.Model = pickReq.Model
+		serviceReq.ReasoningEffort = pickReq.Effort
+	}
+
+	result, err := svc.SwitchAndContinue(ctx, sessionID, serviceReq)
+	if err != nil {
+		writeProviderSwitchError(w, r, err)
+		return
+	}
+	resp := SwitchAndContinueConversationResponse{
+		Status:               "ok",
+		Harness:              string(result.Harness),
+		Outcome:              result.Outcome,
+		AlreadyApplied:       result.AlreadyApplied,
+		Continued:            result.Continued,
+		PreservedQueuedCount: result.PreservedQueuedCount,
+		Settings:             turnSettingsPayload(result.Settings),
+		Warnings:             warnings,
+	}
+	if result.Turn != nil {
+		resp.Turn = &SendConversationMessageResponse{
+			TurnID:         result.Turn.ID,
+			ProviderTurnID: result.Turn.ProviderTurnID,
+			State:          result.Turn.State,
+		}
+	}
+	if len(result.ConfigOptions) > 0 {
+		resp.ConfigOptions = configOptionsPayload(result.ConfigOptions).Options
+	}
+	envelope.WriteJSON(w, http.StatusOK, resp)
+}
+
 func turnSettingsPayload(settings domain.ConversationSettings) ConversationTurnSettingsPayload {
 	return ConversationTurnSettingsPayload{
 		Model:           settings.Model,
@@ -1069,17 +1242,38 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "settledThrough must be a positive integer", nil)
 		return
 	}
-	var snapshot chatsvc.Snapshot
-	if paged, ok := c.Svc.(pagedConversationService); ok {
-		snapshot, err = paged.SnapshotPage(r.Context(), session, before, after, limit)
-	} else {
-		snapshot, err = c.Svc.Snapshot(r.Context(), session)
-	}
+	response, err := c.readPage(r.Context(), session, before, after, limit, outputLimit, settledThrough, query.Get("settledDigest"))
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
 	}
-	response := conversationTailResponse(snapshot, settledThrough, query.Get("settledDigest"))
+	envelope.WriteJSON(w, http.StatusOK, response)
+}
+
+var errConversationsUnavailable = errors.New("conversations are not available")
+
+// ReadPage is the conversation page GET /sessions/{id}/conversation serves, for
+// a caller that already validated the cursors: the event stream builds the rows
+// it pushes from the same read, so a pushed row is byte-for-byte a page row.
+func (c *ConversationsController) ReadPage(ctx context.Context, session domain.SessionID, before, after, limit, outputLimit int64) (ConversationSnapshotResponse, error) {
+	return c.readPage(ctx, session, before, after, limit, outputLimit, 0, "")
+}
+
+func (c *ConversationsController) readPage(ctx context.Context, session domain.SessionID, before, after, limit, outputLimit, settledThrough int64, settledDigest string) (ConversationSnapshotResponse, error) {
+	if c.Svc == nil {
+		return ConversationSnapshotResponse{}, errConversationsUnavailable
+	}
+	var snapshot chatsvc.Snapshot
+	var err error
+	if paged, ok := c.Svc.(pagedConversationService); ok {
+		snapshot, err = paged.SnapshotPage(ctx, session, before, after, limit)
+	} else {
+		snapshot, err = c.Svc.Snapshot(ctx, session)
+	}
+	if err != nil {
+		return ConversationSnapshotResponse{}, err
+	}
+	response := conversationTailResponse(snapshot, settledThrough, settledDigest)
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
@@ -1089,7 +1283,43 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	// Older daemons ignore this request field, so clients must negotiate support.
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
-	envelope.WriteJSON(w, http.StatusOK, response)
+	response.SupportsSteerExcerpts = true
+	response.KeepsSlackChannelsApart = true
+	return response, nil
+}
+
+// activityOutput serves the whole output of the activity at one sequence, for
+// a client whose page cut it to its head and tail. It reads the same one-row
+// page a client would read for it, and answers with only the output: the rest
+// of that page is metadata the client already holds.
+func (c *ConversationsController) activityOutput(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/conversation/output")
+		return
+	}
+	sequence, err := strconv.ParseInt(r.URL.Query().Get("sequence"), 10, 64)
+	if err != nil || sequence < 1 || sequence == math.MaxInt64 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "sequence must be a positive integer", nil)
+		return
+	}
+	var after int64
+	if sequence > 1 {
+		after = sequence - 1
+	}
+	page, err := c.ReadPage(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), sequence+1, after, 1, 0)
+	if err != nil {
+		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
+		return
+	}
+	for _, activity := range page.Activities {
+		if activity.Sequence != sequence {
+			continue
+		}
+		output, _ := activity.Detail["output"].(string)
+		envelope.WriteJSON(w, http.StatusOK, ConversationOutputResponse{ID: activity.ID, Revision: activity.Revision, Output: output})
+		return
+	}
+	envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "CONVERSATION_OUTPUT_NOT_FOUND", "no activity at that sequence", nil)
 }
 
 // outputElision joins the head and tail of a cut command output.
@@ -1180,10 +1410,23 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 		message.Text, _ = relayed(r, message.Text)
 		message.Origin = domain.MessageOriginAutomation
 	}
+	var shared botmention.Plan
+	if len(req.BotMentions) > 0 {
+		var err error
+		if shared, err = c.prepareBotMentions(r, req); err != nil {
+			envelope.WriteError(w, r, err)
+			return
+		}
+		message.AgentNote = shared.OriginNote
+		message.MentionedProjectIDs = mentionedProjects(req.BotMentions)
+	}
 	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CHAT_DELIVERY_FAILED", "Chat delivery failed")
 		return
+	}
+	if len(req.BotMentions) > 0 {
+		c.BotMentions.Deliver(context.WithoutCancel(r.Context()), shared, req.Text)
 	}
 	envelope.WriteJSON(w, http.StatusAccepted, sendConversationMessageResponse(turn))
 }
@@ -1215,21 +1458,25 @@ func chatUserMessage(req SendConversationMessageRequest, sessionID string) (port
 			text = fmt.Sprintf("Attached %d item(s) for context", len(content))
 		}
 	}
-	excerpts := make([]ports.ChatExcerptReference, 0, len(req.Excerpts))
-	for _, excerpt := range req.Excerpts {
+	return ports.ChatUserMessage{
+		Text:            text,
+		Content:         content,
+		Excerpts:        chatExcerptReferences(req.Excerpts),
+		ClientMessageID: req.ClientMessageID,
+		Origin:          domain.MessageOriginHuman,
+		Continuation:    req.Continuation,
+	}, nil
+}
+
+func chatExcerptReferences(requests []ConversationExcerptReferenceRequest) []ports.ChatExcerptReference {
+	excerpts := make([]ports.ChatExcerptReference, 0, len(requests))
+	for _, excerpt := range requests {
 		excerpts = append(excerpts, ports.ChatExcerptReference{
 			ConversationID: excerpt.ConversationID, MessageID: excerpt.MessageID,
 			Revision: excerpt.Revision, Text: excerpt.Text, ID: excerpt.ID, Order: excerpt.Order, Snapshot: excerpt.Snapshot, Comment: excerpt.Comment,
 		})
 	}
-	return ports.ChatUserMessage{
-		Text:            text,
-		Content:         content,
-		Excerpts:        excerpts,
-		ClientMessageID: req.ClientMessageID,
-		Origin:          domain.MessageOriginHuman,
-		Continuation:    req.Continuation,
-	}, nil
+	return excerpts
 }
 
 // sendConversationMessageResponse reports an accepted send. An empty turn means
@@ -1362,6 +1609,105 @@ func (c *ConversationsController) resolveInput(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (c *ConversationsController) askQuestions(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		AskQuestions(context.Context, domain.SessionID, []askuser.Question) (askuser.Response, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/questions")
+		return
+	}
+	var req AskConversationQuestionsRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	questions := make([]askuser.Question, 0, len(req.Questions))
+	for _, question := range req.Questions {
+		options := make([]askuser.Option, 0, len(question.Options))
+		for _, option := range question.Options {
+			options = append(options, askuser.Option{Label: option.Label, Description: option.Description})
+		}
+		questions = append(questions, askuser.Question{
+			Question: question.Question, Header: question.Header, Context: question.Context, Options: options, MultiSelect: question.MultiSelect,
+			ReviewPR: question.ReviewPR, ReviewAsked: question.ReviewAsked,
+		})
+	}
+	questions, err := askuser.Validate(questions)
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
+		return
+	}
+	answer, err := svc.AskQuestions(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), questions)
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	answers := make([]AskConversationQuestionAnswer, 0, len(answer.Answers))
+	for _, given := range answer.Answers {
+		answers = append(answers, AskConversationQuestionAnswer{Question: given.Question, Answers: given.Answers})
+	}
+	envelope.WriteJSON(w, http.StatusOK, AskConversationQuestionsResponse{
+		Status: answer.Status, RequestID: answer.RequestID, Answers: answers,
+	})
+}
+
+func (c *ConversationsController) suggestReplies(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SuggestReplies(context.Context, domain.SessionID, []quickreply.Reply) error
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/quick-replies")
+		return
+	}
+	var req SuggestConversationRepliesRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	replies := make([]quickreply.Reply, 0, len(req.Replies))
+	for _, reply := range req.Replies {
+		replies = append(replies, quickreply.Reply(reply))
+	}
+	replies, err := quickreply.Validate(replies)
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUICK_REPLIES_INVALID", err.Error(), nil)
+		return
+	}
+	err = svc.SuggestReplies(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), replies)
+	if errors.Is(err, chatsvc.ErrQuickRepliesOrchestratorOnly) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "NOT_ORCHESTRATOR", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *ConversationsController) suggestObjective(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		SuggestObjective(ctx context.Context, id domain.SessionID, objective string, prWatch bool) error
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/objective-suggestion")
+		return
+	}
+	var req SuggestObjectiveRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	err := svc.SuggestObjective(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), strings.TrimSpace(req.Objective), req.PRWatch)
+	if errors.Is(err, chatsvc.ErrNotOrchestrator) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "NOT_ORCHESTRATOR", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (c *ConversationsController) stopTurn(w http.ResponseWriter, r *http.Request) {
 	svc, ok := c.Svc.(interface {
 		StopTurn(context.Context, domain.SessionID) error
@@ -1465,9 +1811,17 @@ func writeConversationError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err error, fallbackCode, fallbackMessage string) {
+	var tooOldErr *ports.ChatAgentVersionError
+	var openCodeHistoryErr ports.OpenCodeHistoryError
 	switch {
 	case errors.Is(err, chatsvc.ErrFileReferenceInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_FILE_REFERENCE_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionInvalid):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_QUESTIONS_INVALID", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionUserOnly):
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "CHAT_REVIEW_USER_ONLY", err.Error(), nil)
+	case errors.Is(err, chatsvc.ErrReviewQuestionChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_QUESTION_CHANGED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrOrchestratorPermissionsFixed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_ORCHESTRATOR_PERMISSIONS_FIXED", err.Error(), nil)
 	case errors.Is(err, ports.ErrSessionNotFound):
@@ -1684,6 +2038,14 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"SESSION_MODE_UNSUPPORTED", err.Error(), nil)
 
+	case errors.As(err, &tooOldErr):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			sessionsvc.ChatAgentUpdateRequiredCode, tooOldErr.Error(), sessionsvc.ChatAgentUpdateRequiredDetails(tooOldErr))
+
+	case errors.As(err, &openCodeHistoryErr):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"OPENCODE_HISTORY_NOT_MOVED", openCodeHistoryErr.Error(), nil)
+
 	case errors.Is(err, ports.ErrChatDriverUnavailable):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_DRIVER_UNAVAILABLE", err.Error(), nil)
@@ -1738,6 +2100,9 @@ func releasedTurnAnchor(turn domain.ConversationTurn) *float64 {
 	anchor := float64(turn.ReleasedAfterSequence) + rank/(rank+1)
 	return &anchor
 }
+
+// itemTimeFormat keeps a fixed width, so that clients can sort a chat's items by this text.
+const itemTimeFormat = "2006-01-02T15:04:05.000Z07:00"
 
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
 // Items arrive already ordered by sequence, so nothing is re-sorted here.
@@ -1795,11 +2160,14 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			ID:              turn.ID,
 			State:           string(turn.State),
 			ProviderTurnID:  turn.ProviderTurnID,
+			Model:           turn.Model,
+			ReasoningEffort: turn.ReasoningEffort,
 			RetryOfTurnID:   turn.RetryOfTurnID,
 			AnchorSequence:  releasedTurnAnchor(turn),
 			HasRetryAttempt: turn.HasRetryAttempt,
 			HasHumanPrompt:  turn.HasHumanPrompt,
 			HasEventPrompt:  turn.HasEventPrompt,
+			UserPrompted:    turn.UserPrompted,
 			ErrorMessage:    turn.ErrorMessage,
 			FailureCode:     string(turn.FailureCode),
 			UsageLimit:      usageLimitPayload(turn.UsageLimit),
@@ -1809,6 +2177,7 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			Diff:            turnDiffPayload(turn.Diff),
 			Artifacts:       turnArtifactsPayload(turn.Artifacts),
 			Plan:            turnPlanPayload(turn.Plan),
+			QuickReplies:    quickRepliesPayload(turn.QuickReplies),
 			RolledBack:      turn.RolledBackAt != nil,
 			SwitchTo:        queuedSwitchTarget(turn),
 			ResetContext:    turn.State == domain.TurnStateQueued && chatsvc.QueuedSwitchResetsContext(turn.ProviderSwitchJSON),
@@ -1831,9 +2200,10 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 			SenderSessionID:   msg.SenderSessionID,
 			SenderProjectID:   msg.SenderProjectID,
 			SenderDisplayName: msg.SenderDisplayName,
+			SenderHost:        messageSenderHost(msg.SenderHost),
 			ClientMessageID:   msg.ClientMessageID,
 			Streaming:         msg.Streaming,
-			CreatedAt:         msg.CreatedAt.UTC().Format(time.RFC3339),
+			CreatedAt:         msg.CreatedAt.UTC().Format(itemTimeFormat),
 			Continuation:      msg.Continuation,
 			AuthoredByUser:    msg.AuthoredByUser,
 		}
@@ -1852,22 +2222,29 @@ func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) 
 		if through > 0 && activity.Sequence <= through {
 			continue
 		}
-		out.Activities = append(out.Activities, ConversationActivityResponse{
-			Kind:           "activity",
-			ID:             activity.ID,
-			TurnID:         activity.TurnID,
-			Sequence:       activity.Sequence,
-			Revision:       activity.Revision,
-			ActivityKind:   string(activity.Kind),
-			Status:         string(activity.Status),
-			Summary:        activity.Summary,
-			Detail:         activityDetailPayload(activity),
-			RequestID:      activity.RequestID,
-			ProviderItemID: activity.ProviderItemID,
-			CreatedAt:      activity.CreatedAt.UTC().Format(time.RFC3339),
-		})
+		out.Activities = append(out.Activities, conversationActivityResponse(activity))
+	}
+	for _, question := range s.OpenQuestions {
+		out.OpenQuestions = append(out.OpenQuestions, conversationActivityResponse(question))
 	}
 	return out
+}
+
+func conversationActivityResponse(activity domain.ConversationActivity) ConversationActivityResponse {
+	return ConversationActivityResponse{
+		Kind:           "activity",
+		ID:             activity.ID,
+		TurnID:         activity.TurnID,
+		Sequence:       activity.Sequence,
+		Revision:       activity.Revision,
+		ActivityKind:   string(activity.Kind),
+		Status:         string(activity.Status),
+		Summary:        activity.Summary,
+		Detail:         activityDetailPayload(activity),
+		RequestID:      activity.RequestID,
+		ProviderItemID: activity.ProviderItemID,
+		CreatedAt:      activity.CreatedAt.UTC().Format(itemTimeFormat),
+	}
 }
 
 func usageLimitPayload(limit *domain.ConversationUsageLimit) *ConversationUsageLimitResponse {
@@ -2034,6 +2411,17 @@ func turnPlanPayload(plan *domain.ConversationPlan) *ConversationPlanResponse {
 			Status: string(step.Status),
 			Worked: step.Worked,
 		})
+	}
+	return out
+}
+
+func quickRepliesPayload(quick *domain.ConversationQuickReplies) *ConversationQuickRepliesResponse {
+	if quick == nil {
+		return nil
+	}
+	out := &ConversationQuickRepliesResponse{Replies: make([]ConversationQuickReply, 0, len(quick.Replies)), Sequence: quick.Sequence}
+	for _, reply := range quick.Replies {
+		out.Replies = append(out.Replies, ConversationQuickReply(reply))
 	}
 	return out
 }
@@ -2288,4 +2676,11 @@ func orEarlier(turn, fallback string) string {
 		return fallback
 	}
 	return turn + " or an earlier one"
+}
+
+func messageSenderHost(host domain.SenderHost) *MessageSenderHost {
+	if host.HostID == "" {
+		return nil
+	}
+	return &MessageSenderHost{HostID: host.HostID, SessionID: host.SessionID, ProjectID: host.ProjectID}
 }

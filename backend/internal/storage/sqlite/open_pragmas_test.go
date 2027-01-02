@@ -34,14 +34,10 @@ func TestPragmasSetJournalSizeLimit(t *testing.T) {
 	}
 }
 
-// A burst that grows the -wal file past the cap (a large migration, or a reader
-// holding back the checkpoint) must not leave it at that size for the life of
-// the daemon: the writer Open returns cuts it back at the next WAL reset.
-func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
-	dir := t.TempDir()
-	// The background timestamp repair reads the database. A read open during
-	// the burst stops its checkpoint partway, and the writer cannot reset a log
-	// that is not fully checkpointed, so let the repair finish first.
+// openAfterTimestampRepair waits for the background timestamp repair, whose
+// reads stop a checkpoint partway and whose commits can reset the log.
+func openAfterTimestampRepair(t *testing.T, dir string) *Store {
+	t.Helper()
 	repaired := make(chan struct{})
 	store, err := openWithTimestampOptions(dir, timestampOpenOptions{fenceBudget: timestampFenceTimeout, repairDone: repaired})
 	if err != nil {
@@ -53,6 +49,15 @@ func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("timestamp repair never finished")
 	}
+	return store
+}
+
+// A burst that grows the -wal file past the cap (a large migration, or a reader
+// holding back the checkpoint) must not leave it at that size for the life of
+// the daemon: the writer Open returns cuts it back at the next WAL reset.
+func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
+	dir := t.TempDir()
+	store := openAfterTimestampRepair(t, dir)
 
 	// Inflate the log from a connection that has no limit. It checkpoints the
 	// log into the database right after the commit, so the writer is free to
@@ -78,8 +83,12 @@ func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 		t.Fatalf("setup left the -wal file at %d bytes; it must exceed the %d byte cap", grown.Size(), walSizeLimit)
 	}
 
-	if err := store.UpsertProject(context.Background(), domain.ProjectRecord{ID: "after-burst", Path: filepath.Join(dir, "repo")}); err != nil {
-		t.Fatalf("write after burst: %v", err)
+	// A background checkpoint running during the burst leaves the log for the
+	// first write to checkpoint and the second to reset.
+	for range 2 {
+		if err := store.UpsertProject(context.Background(), domain.ProjectRecord{ID: "after-burst", Path: filepath.Join(dir, "repo")}); err != nil {
+			t.Fatalf("write after burst: %v", err)
+		}
 	}
 	trimmed, err := os.Stat(wal)
 	if err != nil {
@@ -87,5 +96,46 @@ func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 	}
 	if trimmed.Size() > walSizeLimit {
 		t.Fatalf("-wal file is %d bytes after the next reset, want at most %d", trimmed.Size(), walSizeLimit)
+	}
+}
+
+func TestOpenCheckpointsTheWALAwayFromTheWriter(t *testing.T) {
+	dir := t.TempDir()
+	openAfterTimestampRepair(t, dir)
+
+	writer, err := sql.Open("ao-sqlite", databaseURI(dir)+pragmas)
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	writer.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = writer.Close() })
+	if _, err := writer.Exec(`CREATE TABLE wal_backlog (payload BLOB)`); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	const pages = 2000
+	var writerPages int
+	if err := writer.QueryRow(`PRAGMA wal_autocheckpoint`).Scan(&writerPages); err != nil {
+		t.Fatalf("read wal_autocheckpoint: %v", err)
+	}
+	if writerPages <= pages {
+		t.Fatalf("the writer checkpoints at %d pages, so its commits still wait for the disk", writerPages)
+	}
+	if _, err := writer.Exec(`INSERT INTO wal_backlog VALUES (zeroblob(?))`, pages*4096); err != nil {
+		t.Fatalf("write backlog: %v", err)
+	}
+
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var busy, logged, copied int
+		if err := writer.QueryRow(`PRAGMA wal_checkpoint(NOOP)`).Scan(&busy, &logged, &copied); err != nil {
+			t.Fatalf("read backlog: %v", err)
+		}
+		if copied >= pages {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the background worker copied %d of %d logged pages", copied, logged)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

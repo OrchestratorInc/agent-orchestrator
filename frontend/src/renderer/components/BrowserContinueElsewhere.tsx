@@ -8,6 +8,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import { create } from "zustand";
 import type { BrowserSiteBlock } from "../../shared/browser-site-block";
 import { Button } from "./ui/button";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
@@ -34,15 +35,12 @@ export function useUserBrowser(): UserBrowserInfo | null {
 
 export function resetUserBrowserForTest(): void {
 	userBrowserLookup = undefined;
-	dismissedHosts.clear();
+	useDismissedHosts.setState({ hosts: new Set() });
 }
 
 /** "Continue in Chrome", or the default browser's name, or a generic label. */
-export function continueLabel(t: TFunction, browser: UserBrowserInfo | null, verb: "continue" | "open"): string {
-	if (verb === "continue") {
-		return browser?.name ? t("browser.continueElsewhere.continueIn", { browser: browser.name }) : t("browser.continueElsewhere.continueInYourBrowser");
-	}
-	return browser?.name ? t("browser.continueElsewhere.openIn", { browser: browser.name }) : t("browser.continueElsewhere.openInYourBrowser");
+function continueLabel(t: TFunction, browser: UserBrowserInfo | null): string {
+	return browser?.name ? t("browser.continueElsewhere.continueIn", { browser: browser.name }) : t("browser.continueElsewhere.continueInYourBrowser");
 }
 
 type OpenState = { status: "idle" | "opening" } | { status: "opened"; name: string } | { status: "failed" };
@@ -78,7 +76,11 @@ export function useOpenInUserBrowser(viewId: string): { state: OpenState; open: 
 }
 
 // Hosts the person waved off this run: the bar never nags twice for one site.
-const dismissedHosts = new Set<string>();
+const useDismissedHosts = create<{ hosts: ReadonlySet<string> }>(() => ({ hosts: new Set() }));
+
+function dismissHost(host: string): void {
+	useDismissedHosts.setState(({ hosts }) => ({ hosts: new Set(hosts).add(host) }));
+}
 
 const OPENED_VISIBLE_MS = 2_500;
 
@@ -89,8 +91,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 	const { state, open, reset } = useOpenInUserBrowser(viewId);
 	const host = siteBlock?.host;
 	// Read during render, so a dismissed site never flashes back for a frame.
-	const [, rerender] = useState(0);
-	const dismissed = host ? dismissedHosts.has(host) : false;
+	const dismissed = useDismissedHosts(({ hosts }) => Boolean(host && hosts.has(host)));
 	const doneTimer = useRef<number | null>(null);
 
 	// A different site, view (or none) starts fresh, and a pending fold-away
@@ -108,8 +109,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 	}, []);
 
 	const dismiss = useCallback(() => {
-		if (host) dismissedHosts.add(host);
-		rerender((count) => count + 1);
+		if (host) dismissHost(host);
 	}, [host]);
 
 	const continueElsewhere = useCallback(async () => {
@@ -119,8 +119,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 		// Leave the confirmation up long enough to read, then fold away.
 		doneTimer.current = window.setTimeout(() => {
 			doneTimer.current = null;
-			if (openedHost) dismissedHosts.add(openedHost);
-			rerender((count) => count + 1);
+			if (openedHost) dismissHost(openedHost);
 		}, OPENED_VISIBLE_MS);
 	}, [host, open]);
 
@@ -166,7 +165,7 @@ export function BrowserSiteBlockRow({ viewId, siteBlock }: { viewId: string; sit
 							type="button"
 							variant="primary"
 						>
-							{continueLabel(t, browser, "continue")}
+							{continueLabel(t, browser)}
 						</Button>
 					)}
 					<Button

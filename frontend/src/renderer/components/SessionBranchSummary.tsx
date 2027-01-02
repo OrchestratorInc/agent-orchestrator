@@ -18,11 +18,11 @@ import {
 	Pencil,
 	RefreshCw,
 } from "@/components/app-icons";
-import { useCloudBranchFacts } from "../hooks/useCloudBranchFacts";
+import { useSessionFilesReady } from "../hooks/useCloudWorkspaceReady";
 import { sessionWorkspaceFilesQueryOptions, type WorkspaceFileSummary } from "../hooks/useSessionWorkspaceFiles";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { sessionUiKey } from "../lib/hosts";
+import { sessionHostId, sessionUiKey } from "../lib/hosts";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
 import { BranchNamingLabel } from "./BranchNamingLabel";
@@ -30,7 +30,7 @@ import { ChangeCounts, ChangedFilesList } from "./ChangedFilesList";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { useSessionGitActionStore, type SessionGitActionKind } from "../stores/session-git-action-store";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { type SessionBranchState, type WorkspaceSession, sessionIsActive, sessionWorkspaceReady } from "../types/workspace";
+import { type SessionBranchState, type WorkspaceSession, sessionIsActive } from "../types/workspace";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { useSessionIssueLink } from "../hooks/useSessionIssueLink";
 import { Button } from "./ui/button";
@@ -125,21 +125,14 @@ export function SessionBranchSummary({
 	const { t } = useTranslation();
 	const issue = useSessionIssueLink(session, hostId);
 	// Orchestrators coordinate workers rather than shipping a branch of their
-	// own. An imported chat has no branch until it is opened. A Cloud worker's
-	// work comes from its worker's review summary, not this computer.
+	// own. An imported chat has no branch until it is opened.
 	const showGit = session.kind !== "orchestrator" && !session.needsResume;
-	const localGit = showGit && !session.cloud;
 	// No worktree yet means a guaranteed 404; read it once the start publishes one.
-	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, hostId), enabled: localGit && sessionWorkspaceReady(session) });
-	const cloudFacts = useCloudBranchFacts(session, showGit && Boolean(session.cloud));
+	const filesReady = useSessionFilesReady(session);
+	const manifest = useQuery({ ...sessionWorkspaceFilesQueryOptions(session.id, undefined, sessionHostId(session, hostId)), enabled: showGit && filesReady });
 
 	const sections = manifest.data?.sections;
-	const facts: GitFacts = cloudFacts ? {
-		loaded: cloudFacts.loaded,
-		uncommitted: cloudFacts.uncommitted,
-		committed: cloudFacts.committed,
-		base: displayBaseRef(cloudFacts.baseRef),
-	} : {
+	const facts: GitFacts = {
 		loaded: manifest.data !== undefined,
 		uncommitted: sections ? uniqueByPath([...sections.staged, ...sections.unstaged, ...sections.untracked]) : [],
 		committed: sections?.committed ?? [],
@@ -148,7 +141,7 @@ export function SessionBranchSummary({
 		base: manifest.data?.compareMode === "head_fallback" ? undefined : displayBaseRef(manifest.data?.compareBaseRef),
 	};
 	// A Cloud branch has no push facts to plan a git step from; its rows only report the work.
-	const plan = cloudFacts ? null : gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
+	const plan = session.cloud ? null : gitActionPlan(facts, openPRNumber, shippedHeadShas, openPRConflicting, merged);
 	const { pending, run, error: sendError } = useAgentGitAction(session, hostId, "", (kind) => gitActionDone(kind, facts, openPRNumber, openPRConflicting));
 
 	const renderCards = (work: BranchWork | undefined) => {
@@ -163,7 +156,7 @@ export function SessionBranchSummary({
 		</InspectorSection> : null;
 	}
 
-	const commitsRow = commitsRowView(facts, t, openPRConflicting);
+	const commitsRow = merged && !facts.branch?.remoteBranch ? null : commitsRowView(facts, t, openPRConflicting);
 	// The base the daemon counted against names the update and conflict actions.
 	const behindBase = facts.branch?.base;
 	const hasWork = facts.uncommitted.length > 0 || commitsRow !== null;
@@ -257,7 +250,7 @@ export function SessionBranchSummary({
 		// A merged session keeps its branch commits as history, not as work: only
 		// new uncommitted or unpushed work earns a working tree. Being behind the
 		// base is not work, as for hasWork above.
-		const newWork = facts.uncommitted.length > 0 || (facts.branch?.unpushed ?? 0) > 0;
+		const newWork = facts.uncommitted.length > 0 || hasUnpushedWork(facts.branch, merged);
 		const showWorkingTree = !workInPR && ((merged ? newWork : hasWork) || action !== null || sendError !== null || (openPRNumber === undefined && !merged && (checkoutBranch || naming)));
 		const workingTreeTitle = checkoutBranch
 			? t("inspector.workingTreeBranch", { branch: branchTopic(checkoutBranch) })
@@ -490,10 +483,13 @@ export function branchPushNote(branch: SessionBranchState, t: TFunction): { note
 	return { note: t("inspector.git.pushed"), noteTone: "muted" };
 }
 
+function hasUnpushedWork(branch: SessionBranchState | undefined, merged: boolean): boolean {
+	return Boolean(branch && branch.unpushed > 0 && (branch.remoteBranch || !merged));
+}
+
 export function gitActionPlan(facts: GitFacts, openPRNumber: number | undefined, shippedHeadShas: string[] = [], prConflicting = false, merged = false): GitActionPlan | null {
 	if (!facts.loaded) return null;
 	const dirty = facts.uncommitted.length > 0;
-	const unpushed = facts.branch?.unpushed ?? 0;
 	const head = facts.branch?.head;
 	// A squash or rebase merge leaves the branch "ahead" of its base for good, so
 	// a tip that is a merged or closed PR's head has nothing new to ship or update.
@@ -512,7 +508,7 @@ export function gitActionPlan(facts: GitFacts, openPRNumber: number | undefined,
 	if (branchRemoteAhead(facts.branch) > 0) return { primary: "syncRemote", menu: dirty ? ["commit"] : [] };
 	// Work comes first: nothing offers a PR until every change is committed and pushed.
 	if (dirty) return { primary: "commitPush", menu: ["commit", ...update] };
-	if (unpushed > 0) return { primary: "push", menu: update };
+	if (hasUnpushedWork(facts.branch, merged)) return { primary: "push", menu: update };
 	if (openPRNumber === undefined && (facts.branch?.commits ?? 0) > 0 && !shipped) return { primary: "createPR", menu: ["createDraftPR", ...update] };
 	return update.length ? { primary: update[0], menu: [] } : null;
 }

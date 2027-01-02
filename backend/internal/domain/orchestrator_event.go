@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -154,8 +155,17 @@ func FollowUpDueEvent(f OrchestratorFollowUp, now time.Time) OrchestratorEvent {
 	payload, _ := json.Marshal(FollowUpDuePayloadOf(f))
 	return OrchestratorEvent{
 		Source: OrchestratorEventSourceFollowUp, Kind: OrchestratorEventFollowUpDue, ProjectID: f.ProjectID,
-		DedupeKey: "follow_up:" + f.ID, Payload: payload, OccurredAt: now,
+		DedupeKey: f.FiringKey(), Payload: payload, OccurredAt: now,
 	}
+}
+
+// FiringKey names one firing of a follow-up, so its message is sent once. A PR watch fires again, each time with its own key.
+func (f OrchestratorFollowUp) FiringKey() string {
+	key := "follow_up:" + f.ID
+	if f.ForPR() && f.Attempts > 0 {
+		key += ":" + strconv.Itoa(f.Attempts)
+	}
+	return key
 }
 
 // WorkersIdlePayload is the payload of a workers.idle event.

@@ -129,32 +129,32 @@ describe("BotPanel", () => {
 		expect(screen.queryByRole("button", { name: "Delete bot" })).not.toBeInTheDocument();
 	});
 
-	it("shows Sessions only once the bot has some", () => {
+	it("shows Workers only once the bot has some", () => {
 		sessionsState.list = [];
 		const { unmount } = render(<BotPanel bot={bot} />);
-		expect(screen.queryByRole("region", { name: "Sessions" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "Workers" })).not.toBeInTheDocument();
 		unmount();
 		sessionsState.list = [{ id: "s1" }];
 		render(<BotPanel bot={bot} />);
-		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Workers" })).toBeInTheDocument();
 		sessionsState.list = [];
 	});
 
-	it("shows Sessions when they couldn't be read, so the error is seen", () => {
+	it("shows Workers when they couldn't be read, so the error is seen", () => {
 		sessionsState.isError = true;
 		render(<BotPanel bot={bot} />);
-		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Workers" })).toBeInTheDocument();
 		sessionsState.isError = false;
 	});
 
-	it("keeps Sessions up while a failed read is retried, so the list doesn't remount and retry again", () => {
+	it("keeps Workers up while a failed read is retried, so the list doesn't remount and retry again", () => {
 		sessionsState.isError = true;
 		const { rerender } = render(<BotPanel bot={bot} />);
 		// The retry puts the query back to pending: no error and still no list.
 		sessionsState.isError = false;
 		sessionsState.retrying = true;
 		rerender(withOps(<BotPanel bot={bot} />));
-		expect(screen.getByRole("region", { name: "Sessions" })).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Workers" })).toBeInTheDocument();
 		sessionsState.retrying = false;
 	});
 });

@@ -1,5 +1,6 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
 import { base64Bytes, MAX_CLOUD_ATTACHMENTS, uploadCloudSource, type CloudUploadDeps, type CloudUploadSource } from "../cloud/attachments";
+import { hiddenCloudTurns } from "../cloud/chatBranches";
 import { readCloudChatEvents } from "../cloud/chatHistory";
 import type { CloudClient } from "../cloud/client";
 import { cloudConversationSnapshot } from "../cloud/conversation";
@@ -67,7 +68,8 @@ export async function sendCloudShare(
  * events: the newest page, or the whole history from a control plane that
  * can't read back.
  */
-export async function cloudLastReply(client: Pick<CloudClient, "listChatEvents">, orgId: string, session: CloudSession): Promise<string> {
+export async function cloudLastReply(client: Pick<CloudClient, "listChatEvents" | "getChatBranches">, orgId: string, session: CloudSession): Promise<string> {
 	const read = await readCloudChatEvents(client, orgId, session.id, []);
-	return lastReplyMarkdown(cloudConversationSnapshot(session, read.events).items);
+	const hiddenTurnIds = await hiddenCloudTurns(client, orgId, session.id, read.events);
+	return lastReplyMarkdown(cloudConversationSnapshot(session, read.events, { hiddenTurnIds }).items);
 }

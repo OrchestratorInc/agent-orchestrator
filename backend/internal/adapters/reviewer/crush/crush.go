@@ -66,3 +66,8 @@ func (*Reviewer) ReviewMessage(_ context.Context, inv ports.ReviewInvocation) (s
 func (*Reviewer) ReviewCancel(context.Context) (ports.ReviewCancelSpec, error) {
 	return ports.ReviewCancelSpec{Mode: ports.ReviewCancelInterrupt, Interrupts: 2}, nil
 }
+
+// ReviewModelFixed reports that Crush reviews always run on the model in the
+// user's Crush settings: Crush has no model flag, and the reviewer does not
+// write the workspace config a worker uses instead.
+func (*Reviewer) ReviewModelFixed() {}

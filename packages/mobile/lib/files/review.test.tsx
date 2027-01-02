@@ -53,7 +53,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	const modifier = (name: string) => (value?: unknown) => ({ [name]: value });
 	return Object.fromEntries([
 		"accessibilityElement", "accessibilityHint", "accessibilityLabel", "buttonBorderShape", "buttonStyle", "controlSize", "deleteDisabled", "font",
-		"foregroundStyle", "lineLimit", "listRowBackground", "listStyle", "scrollContentBackground", "tint", "truncationMode",
+		"foregroundStyle", "lineLimit", "listRowBackground", "listStyle", "scrollContentBackground", "scrollIndicators", "tint", "truncationMode",
 	].map((name) => [name, modifier(name)]));
 });
 vi.mock("@expo/ui/jetpack-compose", async () => {

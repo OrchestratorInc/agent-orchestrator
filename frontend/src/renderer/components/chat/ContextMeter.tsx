@@ -307,7 +307,6 @@ function CompactCard({
 	const [pending, setPending] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const triggerRef = useRef<HTMLElement | null>(null);
-	const contentRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement | null>(null);
 	// Set when a key asks for the button before the card shows: the button takes focus as it mounts.
 	const focusOnMount = useRef(false);
@@ -360,13 +359,12 @@ function CompactCard({
 				}}
 				// Focus moving onto the card's button leaves the card open.
 				onBlur={(event) => {
-					if (event.relatedTarget instanceof Node && contentRef.current?.contains(event.relatedTarget)) event.preventDefault();
+					if (event.relatedTarget && event.relatedTarget === buttonRef.current) event.preventDefault();
 				}}
 			>
 				{trigger}
 			</HoverCardTrigger>
 			<HoverCardContent
-				ref={contentRef}
 				side="top"
 				align="center"
 				animation="enter"

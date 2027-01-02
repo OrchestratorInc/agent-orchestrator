@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
 import { useWindowFullScreen } from "../hooks/useWindowFullScreen";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
 import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
 import { PageTopbarSurface } from "./PageTopbar";
 
@@ -12,8 +12,8 @@ import { PageTopbarSurface } from "./PageTopbar";
  * `center-panel-surface`).
  *
  * `titlebarAlign` (default true) pulls Board/Terminal titles up level with the
- * fixed TitlebarNav cluster on macOS and Linux. Windows keeps those controls in
- * its custom titlebar, so it does not need this clearance.
+ * fixed TitlebarNav cluster on macOS. Windows and Linux keep those controls in
+ * WindowTitlebar, so they do not need this clearance.
  */
 export function CenterPanelShell({
 	className,
@@ -35,10 +35,8 @@ export function CenterPanelShell({
 	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const isFullScreen = useWindowFullScreen();
 	const isMac = isMacPlatform();
-	const isLinux = isLinuxPlatform();
 	const align = titlebarAlign && isMac;
 	const titlebarClearance = align && !isSidebarOpen;
-	const linuxTitlebarClearance = titlebarAlign && isLinux && !isSidebarOpen;
 	// With the sidebar closed the traffic lights and nav cluster float over the
 	// panel's top-left corner, so the band stays even when the page has no bar.
 	const reservesTopbarBand = topbar || titlebarClearance;
@@ -60,7 +58,6 @@ export function CenterPanelShell({
 				pillTabs && "center-panel-shell--tab-pills",
 				titlebarClearance && "center-panel-shell--titlebar-clearance",
 				titlebarClearance && isFullScreen && "center-panel-shell--titlebar-clearance-fullscreen",
-				linuxTitlebarClearance && "center-panel-shell--titlebar-clearance-linux",
 				align && isFullScreen && "center-panel-shell--fullscreen",
 				className,
 			)}

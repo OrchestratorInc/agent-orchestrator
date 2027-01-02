@@ -593,11 +593,7 @@ var canvasHandlers = map[string]func(*server, context.Context, json.RawMessage) 
 	"canvas_export":           (*server).callCanvasExport,
 }
 
-// addCanvasTools lists the canvas tools when the canvas is on.
 func (s *server) addCanvasTools() {
-	if !s.cfg.Canvas {
-		return
-	}
 	for _, tool := range canvasTools {
 		call := canvasHandlers[tool.Name]
 		s.mcp.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {

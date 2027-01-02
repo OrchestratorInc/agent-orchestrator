@@ -4,6 +4,8 @@ import { blurSessionWorkspace, SESSION_WORKSPACE_ID, setSessionSwitchHeld } from
 export { SESSION_WORKSPACE_ID };
 /** Longest a switch keeps the previous session before rendering the destination directly. */
 export const SESSION_HOLD_LIMIT_MS = 500;
+/** Longest a switch waits for the destination's history: the destination takes typing while it loads, the held session does not. */
+export const HISTORY_HOLD_LIMIT_MS = 150;
 
 /**
  * Route state reaches React as a synchronous store update. Deferring it lets
@@ -13,14 +15,13 @@ export const SESSION_HOLD_LIMIT_MS = 500;
  * route has nothing to keep, so it renders directly.
  *
  * `destinationPending` says the destination's chat history is still on its
- * first read. The session on screen stays for that too, within the same limit,
+ * first read. The session on screen stays for that too, for HISTORY_HOLD_LIMIT_MS,
  * so the destination's first frame has its history instead of its chrome over
  * a loading chat that fills in a moment later. Past the limit it renders with
  * the chat's own loading state, as before.
  */
-export function useHeldSession(liveSessionId: string | undefined, liveProjectId: string | undefined, destinationPending = false) {
+export function useHeldSession(liveSessionId: string | undefined, liveProjectId: string | undefined, destinationPending = false, linkScope?: "cloud" | "local") {
 	const deferredSessionId = useDeferredValue(liveSessionId);
-	const deferredProjectId = useDeferredValue(liveProjectId);
 	// The read landing is an urgent store update; ending the hold through the
 	// deferred copy keeps the destination's render interruptible, as above.
 	const deferredPending = useDeferredValue(destinationPending);
@@ -30,19 +31,17 @@ export function useHeldSession(liveSessionId: string | undefined, liveProjectId:
 	const [forcedSessionId, setForcedSessionId] = useState<string | undefined>(undefined);
 	// Only the session already on screen is kept. Returning from another route
 	// before the deferred value caught up must not bring back an older session.
-	const shownSessionId = useRef<string | undefined>(undefined);
-	const shownProjectId = useRef<string | undefined>(undefined);
-	const rendering = Boolean(liveSessionId && deferredSessionId && deferredSessionId === shownSessionId.current);
-	const awaitingHistory = Boolean(
-		liveSessionId && shownSessionId.current && shownSessionId.current !== liveSessionId && (destinationPending || deferredPending),
+	// Never combine the held session's IDs with the next location's routing decision.
+	const live = { sessionId: liveSessionId, projectId: liveProjectId, linkScope };
+	const shown = useRef(live);
+	const switching = Boolean(
+		liveSessionId && shown.current.sessionId && shown.current.sessionId !== liveSessionId
+		&& forcedSessionId !== liveSessionId
+		&& (deferredSessionId === shown.current.sessionId || destinationPending || deferredPending),
 	);
-	const keepShown = (rendering || awaitingHistory) && forcedSessionId !== liveSessionId;
-	const sessionId = keepShown ? (rendering ? deferredSessionId : shownSessionId.current) : liveSessionId;
-	const projectId = keepShown ? (rendering ? deferredProjectId : shownProjectId.current) : liveProjectId;
-	const switching = sessionId !== liveSessionId;
+	const current = switching ? shown.current : live;
 	useLayoutEffect(() => {
-		shownSessionId.current = sessionId;
-		shownProjectId.current = projectId;
+		shown.current = current;
 	});
 	useLayoutEffect(() => {
 		setSessionSwitchHeld(switching);
@@ -57,13 +56,13 @@ export function useHeldSession(liveSessionId: string | undefined, liveProjectId:
 	}, [switching]);
 	useEffect(() => {
 		if (!switching || !liveSessionId) return;
-		const timer = window.setTimeout(() => setForcedSessionId(liveSessionId), SESSION_HOLD_LIMIT_MS);
+		const timer = window.setTimeout(() => setForcedSessionId(liveSessionId), destinationPending ? HISTORY_HOLD_LIMIT_MS : SESSION_HOLD_LIMIT_MS);
 		return () => {
 			window.clearTimeout(timer);
 			// The shown session has moved on, so a stale force cannot affect a later switch.
 			setForcedSessionId(undefined);
 		};
-	}, [switching, liveSessionId]);
+	}, [switching, liveSessionId, destinationPending]);
 	useEffect(() => () => setSessionSwitchHeld(false), []);
-	return { sessionId, projectId, switching };
+	return { ...current, switching };
 }

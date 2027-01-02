@@ -1,5 +1,19 @@
 import { useLayoutEffect, useRef } from "react";
 
+let offscreenObserver: IntersectionObserver | undefined;
+
+function observeOffscreen(host: Element): () => void {
+	if (typeof IntersectionObserver === "undefined") return () => undefined;
+	offscreenObserver ??= new IntersectionObserver((entries) => {
+		for (const { target, isIntersecting } of entries) target.toggleAttribute("data-working-offscreen", !isIntersecting);
+	}, { rootMargin: "180px 0px", scrollMargin: "180px 0px" });
+	offscreenObserver.observe(host);
+	return () => {
+		offscreenObserver?.unobserve(host);
+		host.removeAttribute("data-working-offscreen");
+	};
+}
+
 /**
  * The bright band of `.chat-working-shimmer`, run on the compositor. Render it as
  * the next sibling of the shimmering label, inside a `.chat-working-sweep-host`
@@ -27,11 +41,15 @@ export function WorkingSweep({ text }: { text: string }) {
 			sweep.style.setProperty("--sweep-host-w", `${host.getBoundingClientRect().width}px`);
 		};
 		measure();
-		if (typeof ResizeObserver === "undefined") return;
+		const stopOffscreen = observeOffscreen(host);
+		if (typeof ResizeObserver === "undefined") return stopOffscreen;
 		const observer = new ResizeObserver(measure);
 		observer.observe(label);
 		observer.observe(host);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+			stopOffscreen();
+		};
 	}, [text]);
 	return (
 		<span ref={ref} aria-hidden="true" className="chat-working-sweep">

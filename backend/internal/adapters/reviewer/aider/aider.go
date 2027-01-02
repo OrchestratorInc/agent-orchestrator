@@ -4,6 +4,7 @@ package aider
 import (
 	"context"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	workeraider "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/aider"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -43,6 +44,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 		"--no-stream",
 		"--no-pretty",
 	}
+	agentbase.AppendModelFlag(&argv, inv.Config, "--model")
 	if inv.SystemPromptFile != "" {
 		argv = append(argv, "--read", inv.SystemPromptFile)
 	}

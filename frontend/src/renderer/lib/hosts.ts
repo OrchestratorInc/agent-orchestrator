@@ -23,9 +23,23 @@ export function refKey(ref: Ref): string {
 	return `${encodeURIComponent(ref.host)}:${encodeURIComponent(ref.id)}`;
 }
 
-/** Keep existing local UI state while isolating equal IDs on different hosts. */
+const CLOUD_HOST_PREFIX = "cloud:";
+
+export function cloudHostId(orgId: string): HostId {
+	return `${CLOUD_HOST_PREFIX}${orgId}`;
+}
+
+export function cloudHostOrg(host?: HostId): string | undefined {
+	return host?.startsWith(CLOUD_HOST_PREFIX) ? host.slice(CLOUD_HOST_PREFIX.length) : undefined;
+}
+
+export function sessionHostId(session: { cloud?: { orgId: string } } | undefined, host?: HostId): HostId | undefined {
+	return session?.cloud ? cloudHostId(session.cloud.orgId) : host;
+}
+
+/** Keep existing local and Cloud UI state while isolating equal IDs on different hosts. */
 export function sessionUiKey(id: string, host?: HostId): string {
-	return host && !isLocal(host) ? `remote:${refKey({ host, id })}` : id;
+	return host && !isLocal(host) && !cloudHostOrg(host) ? `remote:${refKey({ host, id })}` : id;
 }
 
 export function parseRefKey(key: string): Ref {

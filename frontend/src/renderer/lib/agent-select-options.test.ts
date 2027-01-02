@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { components } from "../../api/schema";
-import { buildRankedAgentOptions, defaultProjectAgents, isLaunchableAgent, preferredAgentList, preferredAgentNeedsChecks } from "./agent-select-options";
+import { buildRankedAgentOptions, defaultProjectAgents, isLaunchableAgent, listedAgentId, preferredAgentList, preferredAgentNeedsChecks, withOneOpenCode } from "./agent-select-options";
 
 type Agent = components["schemas"]["AgentReadinessSnapshot"];
 
@@ -232,6 +232,22 @@ describe("preferredAgentNeedsChecks", () => {
 	});
 });
 
+describe("one OpenCode entry", () => {
+	it.each([
+		["only 1.x", "installed", "not_installed", [["opencode", "OpenCode"]], "opencode", "opencode"],
+		["only 2.x", "not_installed", "installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
+		["both", "installed", "installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
+		["neither", "not_installed", "not_installed", [["opencode-v2", "OpenCode"]], "opencode-v2", "opencode-v2"],
+		["no 2.x, 1.x unchecked", "unknown", "not_installed", [["opencode", "OpenCode"]], "opencode", "opencode"],
+		["1.x and unchecked 2.x", "installed", "unknown", [["opencode", "OpenCode"]], "opencode", "opencode-v2"],
+	] as const)("with %s installed, lists it and keeps saved choices working", (_name, v1, v2, listed, savedV1, savedV2) => {
+		const agents = [agent("opencode", v1), agent("opencode-v2", v2)];
+		expect(withOneOpenCode(agents).map(({ id, label }) => [id, label])).toEqual(listed);
+		expect(listedAgentId("opencode", agents)).toBe(savedV1);
+		expect(listedAgentId("opencode-v2", agents)).toBe(savedV2);
+	});
+});
+
 describe("defaultProjectAgents", () => {
 	it("starts every role on the most preferred agent", () => {
 		expect(defaultProjectAgents([agent("claude-code", "not_installed"), agent("codex")])).toEqual({
@@ -266,5 +282,17 @@ describe("defaultProjectAgents", () => {
 			orchestratorAgent: "claude-code",
 			reviewerAgent: "claude-code",
 		});
+	});
+});
+
+describe("harnesses AO cannot start sessions on", () => {
+	it("shows Freebuff disabled with its reason and never picks it as a default", () => {
+		const agents = [agent("freebuff", "installed", "authorized", 10), agent("codex")];
+		const ranked = buildRankedAgentOptions({ agents, priorityRank: new Map(), fallbackAgents: [] });
+		const freebuff = ranked.find((option) => option.id === "freebuff");
+		expect(freebuff).toMatchObject({ disabled: true, status: "Can't start yet", statusTone: "muted" });
+		expect(ranked.at(-1)?.id).toBe("freebuff");
+		expect(isLaunchableAgent(agents[0])).toBe(false);
+		expect(defaultProjectAgents(agents).workerAgent).toBe("codex");
 	});
 });

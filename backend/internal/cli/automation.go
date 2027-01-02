@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -33,6 +34,7 @@ type automationDTO struct {
 	LatestRun   *automationRunSummaryDTO `json:"latestRun,omitempty"`
 	Trigger     string                   `json:"trigger,omitempty"`
 	HookKey     string                   `json:"hookKey,omitempty"`
+	HookURL     string                   `json:"hookUrl,omitempty"`
 
 	HookSecretSet       bool     `json:"hookSecretSet,omitempty"`
 	HookSignatureHeader string   `json:"hookSignatureHeader,omitempty"`
@@ -165,7 +167,8 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 		}
 		a := response.Automation
 		if a.Trigger == "call" {
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "created automation %s (%s), runs on POST /hooks/%s at this machine's Remote access address\n", a.ID, a.DisplayName, a.HookKey)
+			address := cmp.Or(a.HookURL, "/hooks/"+a.HookKey+" at this machine's Remote access address")
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "created automation %s (%s), runs on POST %s\n", a.ID, a.DisplayName, address)
 			return err
 		}
 		when := automationWhen(a)
@@ -312,7 +315,7 @@ func newAutomationGetCommand(ctx *commandContext) *cobra.Command {
 		}
 		a := response.Automation
 		if a.Trigger == "call" {
-			out := fmt.Sprintf("%s\nProject: %s\nRuns: when called at POST /hooks/%s\nEnabled: %t\nEach run: %s\n", a.DisplayName, a.ProjectID, a.HookKey, a.Enabled, automationEachRun(a)) + automationModelLines(a)
+			out := fmt.Sprintf("%s\nProject: %s\nRuns: when called at POST %s\nEnabled: %t\nEach run: %s\n", a.DisplayName, a.ProjectID, cmp.Or(a.HookURL, "/hooks/"+a.HookKey), a.Enabled, automationEachRun(a)) + automationModelLines(a)
 			if a.HookSecretSet {
 				out += "Signature header: " + a.HookSignatureHeader + "\n"
 			} else {

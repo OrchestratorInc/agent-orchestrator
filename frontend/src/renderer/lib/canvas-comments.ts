@@ -13,7 +13,7 @@ import {
 import type { Rect } from "./canvas-camera";
 
 /** The style properties the canvas shows and edits, as CSS names. */
-export const DESIGN_PROPS = ["color", "background-color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align"] as const;
+export const DESIGN_PROPS = ["color", "background-color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-decoration-line", "border-radius", "translate", "width", "height", "border-color", "border-width", "border-style", "opacity", "object-fit"] as const;
 export type DesignProp = (typeof DESIGN_PROPS)[number];
 export type DesignStyle = Partial<Record<DesignProp, string>>;
 

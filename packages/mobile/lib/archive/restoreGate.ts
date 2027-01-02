@@ -1,6 +1,6 @@
-// One Restore at a time, as on desktop, whichever screen sends it. The board
-// and an archived conversation each had their own guard, so opening another
-// archived worker while the board's Restore was in flight let a second one start.
+// One Restore at a time, as on desktop, whichever screen sends it: opening
+// another archived conversation while one's Restore is in flight must not let a
+// second one start.
 import { useSyncExternalStore } from "react";
 
 let inFlight: string | undefined;

@@ -1,6 +1,7 @@
 import type { NativeScrollEvent } from "react-native";
-import type { ConversationItem } from "./types";
+import { queueHeldByFailure, type ConversationItem, type ConversationSnapshot } from "./types";
 
+export type ScrollPosition = { height: number; offset: number };
 type ScrollMetrics = Pick<NativeScrollEvent, "contentOffset" | "contentSize" | "layoutMeasurement">;
 
 /** How close to the end, in points, still counts as reading the newest message. */
@@ -45,7 +46,7 @@ export function nearsOlderHistory(offset: number, viewport: number): boolean {
  * the last scroll event and the content itself reported (the content can
  * resize after the last scroll event), and the last offset.
  */
-export type OlderLanding = { heights: readonly number[]; offset: number; at: number };
+export type OlderLanding = { heights: readonly number[]; offset: number; at: number; segmentHeight?: number };
 
 /**
  * How long after an older page lands a scroll event that still reports the
@@ -64,9 +65,16 @@ export const OLDER_LANDING_STALE_MS = 500;
  * lays out in whole pixels and reports in points. Rows still measuring can
  * resize the content either side of the landing, so the offset decides first.
  */
-export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event: { height: number; offset: number }, viewport: number, now: number): boolean {
+export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event: ScrollPosition, viewport: number, now: number): boolean {
 	if (landing === undefined || now - landing.at >= OLDER_LANDING_STALE_MS) return false;
 	return event.offset < landing.offset + viewport || landing.heights.some((before) => Math.abs(event.height - before) <= 1);
+}
+
+export function scrollingThroughFold(landing: OlderLanding, previous: ScrollPosition | undefined, current: ScrollPosition, height: number, viewport: number): boolean {
+	if (!landing.segmentHeight || !previous || current.offset >= viewport || current.offset >= previous.offset) return false;
+	const added = current.height - Math.max(...landing.heights);
+	return added > 1 && added < viewport && Math.abs(added - landing.segmentHeight) <= 1
+		&& Math.abs(current.height - previous.height) <= 1 && Math.abs(current.height - height) <= 1;
 }
 
 /**
@@ -77,7 +85,7 @@ export function beforeOlderRowsMounted(landing: OlderLanding | undefined, event:
  * the rows stays where it was, so a release at the top still loads the next
  * page; one from before them is now a page below, and does not.
  */
-export function releaseAfterLanding(event: { height: number; offset: number }, contentHeight: number): number {
+export function releaseAfterLanding(event: ScrollPosition, contentHeight: number): number {
 	return event.offset + Math.max(0, contentHeight - event.height);
 }
 
@@ -106,19 +114,19 @@ const ANCHOR_FIRST_VISIBLE = { minIndexForVisible: 0 } as const;
 /**
  * What the list holds in place when content off screen resizes (its
  * `maintainVisibleContentPosition`): the first row in view, except on iOS while
- * it follows the newest message, where nothing needs holding because every
- * size change scrolls it to the end anyway.
+ * the chat opens, hidden, where every size change scrolls it to the end anyway.
  *
  * React Native's iOS anchor is the first view in sight, and that can be the
  * list's spacer for rows not drawn yet. A long chat opening scrolls to its end
  * before the newest rows are drawn, so it landed in the spacer below the tall
- * replies. Drawing those rows recycled the spacer as another view, and the
- * anchor read the move as the content shifting by the spacer's whole offset and
- * scrolled back by as much: up into the tall replies, where the spacer was drawn
- * again, so each follow to the end bounced back to the same place.
+ * replies, and was carried back up by the spacer's offset as they were drawn.
+ *
+ * Once open it holds even while the list follows the newest message: a flick
+ * let go near the end still follows as it coasts away, and an older page
+ * landing then threw the reader up the conversation by that page's height.
  */
-export function visibleContentAnchor(platform: string, following: boolean): typeof ANCHOR_FIRST_VISIBLE | undefined {
-	return platform === "ios" && following ? undefined : ANCHOR_FIRST_VISIBLE;
+export function visibleContentAnchor(platform: string, opened: boolean): typeof ANCHOR_FIRST_VISIBLE | undefined {
+	return platform === "ios" && !opened ? undefined : ANCHOR_FIRST_VISIBLE;
 }
 
 /**
@@ -135,6 +143,8 @@ export function openingRow(count: number, window: number): number {
 export const GLIDE_TAU_MS = 140;
 /** The fastest a glide moves, in points per millisecond, so a long one starts gently. */
 export const GLIDE_MAX_SPEED = 3;
+/** How long a glide at the end of the content waits for more: JS can hear of a new line before iOS draws it. */
+export const GLIDE_WAIT_MS = 250;
 /** The slowest, so its last few points do not crawl. */
 const GLIDE_MIN_SPEED = 0.2;
 
@@ -153,6 +163,42 @@ export function glideStep(from: number, to: number, elapsedMs: number, reach = 0
 	const eased = Math.abs(gap) * (1 - Math.exp(-elapsed / GLIDE_TAU_MS));
 	const distance = Math.min(Math.max(eased, GLIDE_MIN_SPEED * elapsed), GLIDE_MAX_SPEED * elapsed, Math.abs(gap));
 	return start + Math.sign(gap) * distance;
+}
+
+/**
+ * Where a list rests at the end of content `height` tall: `shown` is how much of
+ * it fits on screen, and `top` where the list rests when all of it fits. A glide
+ * works this out again as iOS moves the list to hold its place (see
+ * `visibleContentAnchor`), which JS can hear of before or after.
+ */
+export function contentEnd(height: number, shown: number, top: number): number {
+	"worklet";
+	return Math.max(height - shown, top);
+}
+
+/**
+ * Where a glide's step to `next` may put the list, `end` being the end of the
+ * content as it is now. JS can ask for an end the content has since shrunk
+ * from, and stepping there drew nothing at all until JS corrected it. A list
+ * already past the end still glides back to it.
+ */
+export function withinEnd(from: number, next: number, end: number): number {
+	"worklet";
+	return next > from ? Math.min(next, Math.max(end, from)) : next;
+}
+
+/** How soon after a shrink iOS makes its second move for it (see `heldAtEnd`). */
+export const SHRINK_SETTLE_MS = 50;
+
+/**
+ * Where the list belongs after content above shrank near its end. iOS pulls a
+ * list left past its end back `pulled` points, then also moves it by all that
+ * shrank to hold the first row in view, so the text dropped by `pulled`. The
+ * height is rounded, so a list within a point of its end is at it.
+ */
+export function heldAtEnd(offset: number, pulled: number, end: number): number {
+	"worklet";
+	return offset < end - 1 ? Math.min(offset + pulled, end) : offset;
 }
 
 /** Where a send's new message will be found: after the newest item the conversation had. */
@@ -232,6 +278,26 @@ export function matchesSend(item: ConversationItem, anchor: SendAnchor): boolean
 	return !anchor.clientMessageId || id === undefined || id === anchor.clientMessageId;
 }
 
+/** Whether the message just sent still waits for the turn that answers it to start; `nextTurnId` reads as sent whatever runs before it. */
+export function awaitsTurn(snapshot: Pick<ConversationSnapshot, "turns" | "controller">, sent: ConversationItem | undefined, nextTurnId?: string): boolean {
+	if (sent?.kind !== "message") return false;
+	if (sent.id.startsWith(OPTIMISTIC_ID)) return true;
+	if (!sent.turnId || (sent.turnId !== nextTurnId && snapshot.turns.some((turn) => turn.state === "running"))) return false;
+	if (snapshot.controller.state === "stopped" || queueHeldByFailure(snapshot as ConversationSnapshot)) return false;
+	return snapshot.turns.some((turn) => turn.id === sent.turnId && turn.state === "queued");
+}
+
+/** The queued turn of the message that woke its agent: it is taken after the agent's own greeting, and reads as sent until then. */
+export function wakingTurnId(snapshot: Pick<ConversationSnapshot, "items" | "turns" | "controller"> | null | undefined, clientMessageId: string | undefined): string | undefined {
+	if (!snapshot || !clientMessageId || snapshot.controller.state === "stopped" || queueHeldByFailure(snapshot as ConversationSnapshot)) return undefined;
+	const turnId = snapshot.items.find((item) => item.kind === "message" && item.clientMessageId === clientMessageId)?.turnId;
+	return snapshot.turns.some((turn) => turn.id === turnId && turn.state === "queued") ? turnId : undefined;
+}
+
+const OPTIMISTIC_ID = "optimistic:";
+/** How long a returned send's early copy is drawn while the conversation does not show it under its key. */
+export const OPTIMISTIC_SETTLED_MS = 10_000;
+
 /**
  * The sent message as the list draws it before the conversation has it: a
  * human message in a turn of its own, or a steer in the running turn, after
@@ -239,9 +305,9 @@ export function matchesSend(item: ConversationItem, anchor: SendAnchor): boolean
  */
 export function optimisticSentItem(anchor: SendAnchor, newest: number): ConversationItem | undefined {
 	if (!anchor.text) return undefined;
-	const base = { id: `optimistic:${anchor.at}`, sequence: Math.max(newest, anchor.after) + 0.5, revision: 0, createdAt: new Date(anchor.at).toISOString() };
+	const base = { id: `${OPTIMISTIC_ID}${anchor.at}`, sequence: Math.max(newest, anchor.after) + 0.5, revision: 0, createdAt: new Date(anchor.at).toISOString() };
 	if (anchor.kind === "steer") {
 		return { ...base, kind: "activity", turnId: anchor.turnId, activityKind: "system", status: "completed", summary: anchor.text, detail: { event: "steer", text: anchor.text, clientMessageId: anchor.clientMessageId } };
 	}
-	return { ...base, kind: "message", role: "user", origin: "human", text: anchor.text, streaming: false, clientMessageId: anchor.clientMessageId };
+	return { ...base, turnId: base.id, kind: "message", role: "user", origin: "human", text: anchor.text, streaming: false, clientMessageId: anchor.clientMessageId };
 }

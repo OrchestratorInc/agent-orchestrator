@@ -32,11 +32,10 @@ func (f *switchableProberFake) set(state domain.AgentAuthenticationState) {
 func (f *switchableProberFake) ResolveAgentBinary(_ context.Context, agentID string) (string, error) {
 	return "/test/bin/" + agentID, nil
 }
-func (f *switchableProberFake) InvalidateAgentAuthentication(string) {}
-func (f *switchableProberFake) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
+func (f *switchableProberFake) ProbeLoginAuthentication(context.Context, string) (domain.AgentAuthenticationObservation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh}}, nil
+	return domain.AgentAuthenticationObservation{State: f.state, Freshness: domain.AgentReadinessFresh}, nil
 }
 
 const agyMenuScreen = "Welcome to the Antigravity CLI. You are currently not signed in.\n" +
@@ -847,8 +846,8 @@ func (f *guidedTerminalFake) SendAuthTerminalCode(_ context.Context, _ string, c
 // as the readiness coordinator does when a check is inconclusive.
 type staleProberFake struct{ switchableProberFake }
 
-func (f *staleProberFake) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
-	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationAuthorized, Freshness: domain.AgentReadinessStale}}, nil
+func (f *staleProberFake) ProbeLoginAuthentication(context.Context, string) (domain.AgentAuthenticationObservation, error) {
+	return domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationAuthorized, Freshness: domain.AgentReadinessStale}, nil
 }
 
 func testGuidedLoginIgnoresAStaleSignIn(t *testing.T) {
@@ -1129,5 +1128,158 @@ func TestHasLoginCommandAsksEachAgyBuildOnce(t *testing.T) {
 	svc.hasLoginCommand(t.Context(), plan)
 	if got := len(ran()); got != 2 {
 		t.Fatalf("help ran %d times for a binary that cannot be read, want 2", got)
+	}
+}
+
+func TestGuidedLoginFailedKeyStopsAndAllowsRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		onPlatform(t, "darwin")
+		pty := &guidedTerminalFake{output: agyCloudFirstMenuScreen, keyErr: os.ErrClosed}
+		svc := New(foundExecutable("agy"), pty)
+		defer svc.Close()
+		svc.commandContext = nil
+		started, err := svc.StartLogin(t.Context(), "agy", "browser", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		result, err := svc.Login(t.Context(), "agy", started.ID)
+		if err != nil || result.Status != "failed" || !pty.isClosed() || !reflect.DeepEqual(pty.pressed(), []string{"next"}) {
+			t.Fatalf("failed menu input: result=%+v err=%v keys=%v", result, err, pty.pressed())
+		}
+		if _, err := svc.StartLogin(t.Context(), "agy", "browser", ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestGuidedLoginTimeoutClearsCodePrompt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		onPlatform(t, "darwin")
+		pty := &guidedTerminalFake{output: agyLoginCommandScreen}
+		svc := New(foundExecutable("agy"), pty)
+		defer svc.Close()
+		svc.loginTimeout = 2 * time.Second
+		started, err := svc.startHiddenLogin(t.Context(), "agy", "browser", nil, LoginOptions{}, "login", "--no-browser")
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		prompt, err := svc.Login(t.Context(), "agy", started.ID)
+		if err != nil || !prompt.AcceptsCode || prompt.LoginURL != agyShortLink {
+			t.Fatalf("prompt=%+v err=%v", prompt, err)
+		}
+		time.Sleep(2 * time.Second)
+		result, err := svc.Login(t.Context(), "agy", started.ID)
+		if err != nil || result.Status != "timed_out" || result.LoginURL != "" || result.AcceptsCode || result.PanelOpensLink || !pty.isClosed() {
+			t.Fatalf("expired prompt=%+v err=%v", result, err)
+		}
+	})
+}
+
+func TestGuidedLoginCancelledBeforeEnter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		onPlatform(t, "darwin")
+		pty := &guidedTerminalFake{output: agyLoginCommandScreen}
+		svc := New(foundExecutable("agy"), pty)
+		defer svc.Close()
+		started, err := svc.startHiddenLogin(t.Context(), "agy", "browser", nil, LoginOptions{}, "login", "--no-browser")
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		submitted := make(chan error, 1)
+		go func() {
+			_, err := svc.SubmitLoginCode(t.Context(), "agy", started.ID, "fake-code")
+			submitted <- err
+		}()
+		synctest.Wait()
+		if _, err := svc.CancelLogin(t.Context(), "agy", started.ID); err != nil {
+			t.Fatal(err)
+		}
+		native, err := svc.StartLogin(t.Context(), "agy", "native", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.CancelLogin(t.Context(), "agy", native.ID); err != nil {
+			t.Fatal(err)
+		}
+		retry, err := svc.startHiddenLogin(t.Context(), "agy", "browser", nil, LoginOptions{}, "login", "--no-browser")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pty.setOutput(agyLoginCommandScreen)
+		time.Sleep(time.Second)
+		if _, err := svc.SubmitLoginCode(t.Context(), "agy", started.ID, "old-code"); err == nil {
+			t.Fatal("the old login accepted a code")
+		}
+		if _, err := svc.CancelLogin(t.Context(), "agy", native.ID); err == nil {
+			t.Fatal("the old login was still current")
+		}
+		if current, err := svc.Login(t.Context(), "agy", retry.ID); err != nil || current.Status != "running" || !current.AcceptsCode {
+			t.Fatalf("retry=%+v err=%v", current, err)
+		}
+		if err := <-submitted; err == nil || !reflect.DeepEqual(pty.pressed(), []string{"code:fake-code"}) {
+			t.Fatalf("cancelled submission: err=%v keys=%v", err, pty.pressed())
+		}
+	})
+}
+
+type slowClosingLoginTerminal struct{ guidedTerminalFake }
+
+func (f *slowClosingLoginTerminal) CloseShellTerminal(ctx context.Context, id string) error {
+	time.Sleep(time.Second)
+	return f.guidedTerminalFake.CloseShellTerminal(ctx, id)
+}
+
+func TestGuidedLoginTimeoutDuringCodeEntry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		onPlatform(t, "darwin")
+		pty := &slowClosingLoginTerminal{}
+		pty.setOutput(agyLoginCommandScreen)
+		svc := New(foundExecutable("agy"), pty)
+		defer svc.Close()
+		svc.loginTimeout = 1500 * time.Millisecond
+		started, err := svc.startHiddenLogin(t.Context(), "agy", "browser", nil, LoginOptions{}, "login", "--no-browser")
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(750 * time.Millisecond)
+		if _, err := svc.SubmitLoginCode(t.Context(), "agy", started.ID, "fake-code"); err == nil {
+			t.Fatal("sent code after expiry")
+		}
+		<-svc.operations[started.ID].done
+		result, err := svc.Login(t.Context(), "agy", started.ID)
+		if err != nil || result.Status != "timed_out" || !reflect.DeepEqual(pty.pressed(), []string{"code:fake-code"}) {
+			t.Fatalf("expired submission: result=%+v err=%v keys=%v", result, err, pty.pressed())
+		}
+	})
+}
+
+func TestGuidedLoginExitAfterLastStepNeedsNewSignIn(t *testing.T) {
+	for _, tc := range []struct{ output, want string }{{agyMenuScreen, "failed"}, {agySignedInChat, "succeeded"}} {
+		synctest.Test(t, func(t *testing.T) {
+			onPlatform(t, "darwin")
+			pty := &guidedTerminalFake{output: agyMenuScreen}
+			probe := &switchableProberFake{state: domain.AgentAuthenticationAuthorized}
+			svc := NewWithAgentResolver(nil, probe, pty, "")
+			defer svc.Close()
+			svc.commandContext = nil
+			start, err := svc.StartLogin(t.Context(), "agy", "browser", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(1250 * time.Millisecond)
+			if keys := pty.pressed(); len(keys) != 1 || keys[0] != "select" {
+				t.Fatalf("menu keys=%v", keys)
+			}
+			pty.mu.Lock()
+			pty.output, pty.alive = tc.output, false
+			pty.mu.Unlock()
+			<-svc.operations[start.ID].done
+			if result, err := svc.Login(t.Context(), "agy", start.ID); err != nil || result.Status != tc.want {
+				t.Fatalf("exit status=%q err=%v want %q", result.Status, err, tc.want)
+			}
+		})
 	}
 }

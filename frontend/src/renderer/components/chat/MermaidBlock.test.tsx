@@ -20,6 +20,7 @@ function render(ui: ReactElement, options?: RenderOptions) {
 // these pin the boundary: the block calls render once per settled diagram,
 // shows source while streaming, and falls back to source on any failure.
 vi.mock("../../lib/mermaid-diagram", () => ({
+	getCachedMermaidDiagram: () => undefined,
 	isRenderableDiagram: (code: string) => code.trim().length > 0 && code.length <= 20_000,
 	renderMermaidDiagram: vi.fn(),
 }));

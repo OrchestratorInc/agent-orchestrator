@@ -29,7 +29,9 @@ export {
 	prSummaryBlockReason,
 };
 export type { PRBlockReason, PRReviewer };
-import { sortedPRs, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
+import { LOCAL_HOST, sessionUiKey } from "./hosts";
+import { isArchivedSession } from "./standalone-archive";
+import { isOrchestratorSession, type PRCheckCounts, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
 import { appI18n, type PluralMessageKey } from "../i18n";
 import type {
 	PRCardPresentation,
@@ -54,7 +56,7 @@ export type {
 	PRSummaryPartKey,
 } from "@aoagents/product-ui";
 
-function detectProviderFromUrl(url: string): "github" | "gitlab" {
+export function detectProviderFromUrl(url: string): "github" | "gitlab" {
 	if (url.includes("/-/merge_requests/")) return "gitlab";
 	return "github";
 }
@@ -122,6 +124,10 @@ export function prThreadDiffUrl(url: string): string {
 	return url.replace(/#discussion_r(\d+)$/, "/files#r$1");
 }
 
+/** The anchor of the comment, review comment or review a GitHub link names, such as `issuecomment-12`. */
+export function prCommentAnchor(url: string | undefined): string | undefined {
+	return /#(issuecomment-\d+|discussion_r\d+|pullrequestreview-\d+)$/.exec(url ?? "")?.[1];
+}
 
 // Older daemons and cloud responses can omit the provider's explanation list.
 // Keep the display layer tolerant of that wire-format drift because the PR
@@ -130,20 +136,8 @@ function mergeReasons(pr: SessionPRSummary): string[] {
 	return pr.mergeability.reasons ?? [];
 }
 
-/**
- * Canonical identity key for deduplication. Reuses the URL normalization
- * from `prURL` (which normalizes GitHub issues→pull, strips query/fragment,
- * and handles GitLab MR paths). When the URL is absent or unrecognized
- * (e.g. API URLs), falls back to `number:${number}` so the enriched summary
- * still matches the session fact.
- */
-function canonicalKey(url: string, number: number): string {
-	return canonicalURL(url) || `number:${number}`;
-}
-
-/** The key that tells two observations of one pull request apart from others. */
 export function prDisplayKey(pr: { url: string; number: number }): string {
-	return canonicalKey(pr.url, pr.number);
+	return canonicalPRUrl(pr.url) || `number:${pr.number}`;
 }
 
 /**
@@ -154,41 +148,129 @@ export function prDisplayKey(pr: { url: string; number: number }): string {
 export function samePRUrl(a: string | undefined, b: string | undefined): boolean {
 	if (!a || !b) return false;
 	if (a === b) return true;
-	const canonical = canonicalURL(a);
-	return canonical !== undefined && canonical !== "" && canonical === canonicalURL(b);
+	const canonical = canonicalPRUrl(a);
+	return canonical !== undefined && canonical !== "" && canonical === canonicalPRUrl(b);
 }
 
-function canonicalURL(rawUrl: string): string | undefined {
-	return prURL({ url: rawUrl, htmlUrl: rawUrl, mergeability: { prUrl: rawUrl } } as SessionPRSummary);
+export function canonicalPRUrl(rawUrl: string): string | undefined {
+	const url = normalizedPRUrl(rawUrl)?.replace(/^https?:\/\/(?:www\.)?github\.com\//, "https://github.com/");
+	return url?.startsWith("https://github.com/") ? url.toLowerCase() : url;
+}
+
+// A merge is final. Otherwise use the latest observation, preferring
+// the detailed summary on a tie.
+export function newerPRState(next: Pick<PullRequestFacts, "state" | "updatedAt">, current: Pick<PullRequestFacts, "state" | "updatedAt">) {
+	if (next.state !== current.state && (next.state === "merged" || current.state === "merged")) return next.state === "merged";
+	return Date.parse(next.updatedAt) > Date.parse(current.updatedAt);
+}
+
+function latestByUrl<T extends Pick<PullRequestFacts, "url" | "number" | "state" | "updatedAt">>(prs: T[]) {
+	const latest = new Map<string, T>();
+	for (const pr of prs) {
+		const key = prDisplayKey(pr);
+		const previous = latest.get(key);
+		if (!previous || newerPRState(pr, previous)) latest.set(key, pr);
+	}
+	return latest;
+}
+
+type SessionPR = { session: WorkspaceSession; pr: PullRequestFacts | SessionPRSummary };
+
+export function sessionPRLookup(current?: WorkspaceSession, sessions: readonly WorkspaceSession[] = [], summaries?: SessionPRSummary[]) {
+	const prs = current ? sessionPRDisplaySummaries(current, summaries).filter((pr) => pr.url) : [];
+	const byUrl = new Map<string, SessionPR[]>();
+	function add(session: WorkspaceSession, items: Iterable<SessionPR["pr"]>) {
+		for (const pr of items) {
+			const url = ("htmlUrl" in pr && pr.htmlUrl) || pr.url;
+			const key = canonicalPRUrl(url) ?? url;
+			if (!key || (key.startsWith("https://github.com/") && !key.endsWith(`/pull/${pr.number}`))) continue;
+			const candidates = byUrl.get(key) ?? [];
+			candidates.push({ session, pr });
+			byUrl.set(key, candidates);
+			if (url !== pr.url && pr.url) byUrl.set(pr.url, candidates);
+		}
+	}
+	if (current) {
+		// An orchestrator lists its project’s PRs, including its workers’ PRs.
+		const aggregate = isOrchestratorSession(current);
+		if (!aggregate) add(current, prs);
+		for (const session of sessions) {
+			if (session.id === current.id || isOrchestratorSession(session) || !session.prs?.length) continue;
+			if (session.cloud?.orgId !== current.cloud?.orgId || (session.hostId ?? LOCAL_HOST) !== (current.hostId ?? LOCAL_HOST)) continue;
+			add(session, session.prs.length === 1 ? session.prs : latestByUrl(session.prs).values());
+		}
+		if (aggregate) add(current, prs);
+	}
+	function findPR(url: string, preferred?: string) {
+		const candidates = byUrl.get(canonicalPRUrl(url) ?? url);
+		const owner = candidates?.find(({ session }) => session.id === preferred) ?? candidates?.[0];
+		if (!owner) return;
+		const { session, pr } = owner;
+		return { session, pr: "headSha" in pr ? pr : sessionPRFactToSummary(session, pr) };
+	}
+	/** The address of the pull request `#number` names here: in `repo`, or else the chat's own before its project's. */
+	function findMention(number: number, repo?: string): string | undefined {
+		if (repo) {
+			const url = `https://github.com/${repo}/pull/${number}`;
+			return findPR(url) && url;
+		}
+		const named = [...byUrl].filter(([key]) => key.startsWith("https://github.com/") && key.endsWith(`/pull/${number}`));
+		const own = named.filter(([, owners]) => owners.some(({ session }) => session === current));
+		const [only, ...others] = own.length > 0 ? own : named;
+		return others.length === 0 ? only?.[0] : undefined;
+	}
+	return { prs, findPR, findMention };
+}
+
+/** The live sessions that have claimed the PR, on any machine or Cloud org, in the order given after the chat's own. */
+export function sessionPRClaimants(url: string, current: WorkspaceSession, sessions: readonly WorkspaceSession[]): WorkspaceSession[] {
+	const seen = new Set<string>();
+	return [current, ...sessions].filter((session) => {
+		const key = sessionUiKey(session.id, session.hostId);
+		if (seen.has(key)) return false;
+		seen.add(key);
+		if (isArchivedSession(session) || (session !== current && isOrchestratorSession(session))) return false;
+		return session.prs?.some((pr) => samePRUrl(pr.url, url));
+	});
+}
+
+// Workspace updates and the detailed SCM read arrive independently. Keep
+// the details, but don't undo a newer state or display its old timestamp.
+function withLatestFacts(summary: SessionPRSummary, fact: PullRequestFacts): SessionPRSummary {
+	const changed = summary.state !== fact.state && newerPRState(fact, summary);
+	const ci = toCIState(fact.ci);
+	const failingChecks = fact.failingChecks ?? [];
+	const checksChanged = (ci !== summary.ci.state || failingChecks.length > 0)
+		&& Date.parse(fact.updatedAt) > Date.parse(summary.ciObservedAt ?? summary.updatedAt);
+	if (!changed && !checksChanged) return summary;
+	let checks = ci === summary.ci.state ? summary.ci.checks ?? [] : [];
+	if (checksChanged && checks.length && failingChecks.length) {
+		// The panel prefers the full list. Replace old failures and any
+		// previous row for the same run, keeping unrelated jobs intact.
+		const retained = checks.filter((row) => row.status !== "failed" && row.status !== "cancelled" &&
+			!failingChecks.some((failure) => failure.name === row.name && (!failure.url || !row.url || failure.url === row.url)));
+		checks = [...failingChecks, ...retained];
+	}
+	return {
+		...summary,
+		...(changed && { state: fact.state, stateChangedAt: undefined }),
+		...(checksChanged && {
+			ci: { ...summary.ci, state: ci, checks, failingChecks },
+			ciObservedAt: fact.updatedAt,
+		}),
+	};
 }
 
 export function sessionPRDisplaySummaries(
 	session: WorkspaceSession,
 	summaries: SessionPRSummary[] = [],
 ): SessionPRSummary[] {
-	// Key by canonical web URL so a GitHub PR #7 and a GitLab MR #7 (or any
-	// same-numbered PRs across providers/repos) both appear instead of one
-	// hiding the other. The key normalizes known URL shapes (e.g. GitHub
-	// issues/7 → pull/7, query params/fragments stripped) so the same PR
-	// observed under different URL variants collapses to one card.
-	// Non-standard URLs (API URLs, etc.) fall back to `number:${number}` so
-	// the enriched summary still matches the session fact.
-	const summariesByUrl = new Map<string, SessionPRSummary>();
-	for (const s of summaries) {
-		const key = canonicalKey(s.url, s.number);
-		if (!summariesByUrl.has(key)) summariesByUrl.set(key, s);
+	const byUrl = latestByUrl(summaries);
+	for (const [key, fact] of latestByUrl(session.prs ?? [])) {
+		const summary = byUrl.get(key);
+		byUrl.set(key, summary ? withLatestFacts(summary, fact) : sessionPRFactToSummary(session, fact));
 	}
-	const seen = new Set<string>();
-	const fromFactsMap = new Map<string, SessionPRSummary>();
-	for (const pr of sortedPRs(session)) {
-		const key = canonicalKey(pr.url, pr.number);
-		seen.add(key);
-		if (!fromFactsMap.has(key)) {
-			fromFactsMap.set(key, summariesByUrl.get(key) ?? sessionPRFactToSummary(session, pr));
-		}
-	}
-	const summaryOnly = [...summariesByUrl.values()].filter((s) => !seen.has(canonicalKey(s.url, s.number)));
-	return [...fromFactsMap.values(), ...summaryOnly].sort(comparePRDisplaySummaries);
+	return [...byUrl.values()].sort(comparePRDisplaySummaries);
 }
 
 /**
@@ -301,7 +383,7 @@ export function prStatusRows(pr: SessionPRSummary): PRStatusRow[] {
  * The detailed three-row presentation remains available for dense reports,
  * but cards should not repeat the same blocker under Merge and Review.
  * `noChecks` (see prHasNoChecks) stops a PR that nothing checks from
- * waiting on checks; the classic card leaves it unset.
+ * waiting on checks.
  */
 /**
  * The card's status: its rows, what decides the merge, and, beside the
@@ -342,11 +424,12 @@ export function readinessSignals(pr: SessionPRSummary): PRCardSignal[] {
 
 function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean }): PRCardPresentation {
 	// CI "unknown" means checks are still being read, unless the PR has none.
-	const awaitingChecks = pr.ci.state === "unknown" && !options.noChecks;
+	const checksIncomplete = pr.unavailableSections?.includes("checks");
+	const awaitingChecks = pr.ci.state === "unknown" && !options.noChecks && !checksIncomplete;
 	const queued = prMergeQueueEntry(pr);
 	let primary: PRCardStatus;
 	if (pr.state === "merged") {
-		primary = cardStatus("lifecycle", "pr.card.merged", "success");
+		primary = cardStatus("lifecycle", "pr.card.merged", "merged");
 	} else if (pr.state === "closed") {
 		primary = cardStatus("lifecycle", "pr.card.closed", "passive");
 	} else if (queued) {
@@ -365,6 +448,8 @@ function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean })
 		primary = cardStatus("ci", "pr.card.checksPending", "neutral", undefined, [], prChecksUrl(pr), true);
 	} else if (ciCancelled(pr)) {
 		primary = cardStatus("ci", "pr.card.checksCancelled", "passive", undefined, [], prChecksUrl(pr));
+	} else if (checksIncomplete) {
+		primary = cardStatus("ci", "pr.card.checksUnavailable", "warning");
 	} else if (awaitingChecks) {
 		primary = cardStatus("ci", "pr.card.checksLoading", "passive", undefined, [], prChecksUrl(pr), true);
 	} else if (pr.mergeability.state === "blocked" || pr.mergeability.state === "unstable") {
@@ -409,14 +494,16 @@ function cardPresentation(pr: SessionPRSummary, options: { noChecks?: boolean })
 			statusRows.push(cardStatus("ci", "pr.card.checksPassing", "success", undefined, [], prChecksUrl(pr)));
 		} else if (pr.ci.state === "failing") {
 			statusRows.push(cardStatus("ci", "pr.card.checksFailing", "error", undefined, [], prChecksUrl(pr)));
-		} else if (mergeReasons(pr).includes("github_checks_unavailable")) {
+		} else if (checksIncomplete || mergeReasons(pr).includes("github_checks_unavailable")) {
 			statusRows.push(cardStatus("ci", "pr.card.checksUnavailable", "warning", undefined, [], prChecksUrl(pr)));
 		} else if (ciCancelled(pr)) {
 			statusRows.push(cardStatus("ci", "pr.card.checksCancelled", "neutral", undefined, [], prChecksUrl(pr)));
 		} else if (pr.ci.state === "pending" || awaitingChecks) {
 			statusRows.push(cardStatus("ci", pr.ci.state === "pending" ? "pr.card.checksPending" : "pr.card.checksLoading", "neutral", undefined, [], prChecksUrl(pr), true));
 		}
-		statusRows.push(cardStatus("review", "pr.card.reviewStatus", reviewTone(pr.review.decision, pr.review.hasUnresolvedHumanComments), reviewStatusDetail(pr)));
+		statusRows.push(pr.unavailableSections?.includes("reviews")
+			? cardStatus("review", "pr.card.reviewStatus", "passive", appI18n.t("pr.fact.unknown"))
+			: cardStatus("review", "pr.card.reviewStatus", reviewTone(pr.review.decision, pr.review.hasUnresolvedHumanComments), reviewStatusDetail(pr)));
 		const readinessRows = mergeReadinessRows(pr, options);
 		const mergeable = prCanMerge(pr, options);
 		if (queued) {
@@ -482,7 +569,7 @@ function mergeReadinessRows(pr: SessionPRSummary, options: { noChecks?: boolean 
 	// link of its own; it says the counts at each state in place of its label.
 	const checks = prChecksTally(pr);
 	const withChecks = (status: PRCardStatus): PRCardStatus => (checks ? { ...status, checks } : status);
-	if (mergeReasons(pr).includes("github_checks_unavailable")) {
+	if (pr.unavailableSections?.includes("checks") || mergeReasons(pr).includes("github_checks_unavailable")) {
 		rows.push(cardStatus("ci", "pr.card.checksUnavailable", "warning"));
 	} else if (pr.ci.state === "passing") {
 		rows.push(withChecks(cardStatus("ci", "pr.card.checksPassing", "success")));
@@ -511,9 +598,6 @@ export const prCheckState: Record<PRCheck["status"], PRCheckState> = {
 	passed: "passed",
 	skipped: "skipped",
 };
-
-/** Check states from worst to best: the order of the checks row's counts and of its groups. */
-export const prCheckStates: PRCheckState[] = ["failed", "running", "pending", "passed", "skipped"];
 
 /**
  * How many of a PR's checks stand at each state, worst first, with the counts
@@ -546,6 +630,7 @@ export function prChecksTally(pr: SessionPRSummary): PRChecksTally | undefined {
  * GitHub drops a reviewer from the requested list once they review.
  */
 function askedReviewerCount(pr: SessionPRSummary, approvedBy: string[]): number {
+	if (pr.unavailableSections?.includes("requestedReviewers")) return 0;
 	const waiting = (pr.requestedReviewers ?? []).filter((reviewer) => !approvedBy.includes(reviewer.login)).length;
 	return approvedBy.length + waiting;
 }
@@ -563,6 +648,7 @@ function reviewReadinessRow(pr: SessionPRSummary): PRCardStatus {
 	// The label is the whole fact in words; `value` is what follows "Review" on a row that splits it.
 	const row = (label: string, tone: PRDisplayTone, detail: string | undefined, state: PRCheckState, value = label): PRCardStatus =>
 		({ key: "review", label, detail, links: [], tone, fact: { title: appI18n.t("pr.fact.review"), value, state } });
+	if (pr.unavailableSections?.includes("reviews")) return row(appI18n.t("pr.fact.unknown"), "warning", unresolved, "pending");
 	const decision = pr.review.decision;
 	if (decision === "changes_requested" || (decision === "none" && changesRequestedBy.length > 0)) {
 		return row(
@@ -1068,7 +1154,10 @@ function prBaseUrl(pr: SessionPRSummary): string | undefined {
 }
 
 function prURL(pr: SessionPRSummary): string | undefined {
-	const raw = pr.htmlUrl || pr.mergeability.prUrl || pr.url;
+	return normalizedPRUrl(pr.htmlUrl || pr.mergeability.prUrl || pr.url);
+}
+
+function normalizedPRUrl(raw: string): string | undefined {
 	if (!raw) {
 		return undefined;
 	}
@@ -1077,7 +1166,7 @@ function prURL(pr: SessionPRSummary): string | undefined {
 		// GitHub: /owner/repo/pull/N or /issues/N
 		const ghMatch = url.pathname.match(/^(\/[^/]+\/[^/]+)\/(?:pull|issues)\/(\d+)(?:\/.*)?$/);
 		if (ghMatch) {
-			url.pathname = `${ghMatch[1]}/pull/${ghMatch[2]}`;
+			url.pathname = `${ghMatch[1]}/pull/${ghMatch[2].replace(/^0+(?=\d)/, "")}`;
 			url.search = "";
 			url.hash = "";
 			return url.toString();
@@ -1239,15 +1328,20 @@ export type PRQuickStatus = {
  */
 export type PRChecksBreakdown = { passed: number; failed: number; running: number; skipped: number };
 
-export function prChecksBreakdown(checks: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[]): PRChecksBreakdown {
-	const breakdown: PRChecksBreakdown = { passed: 0, failed: 0, running: 0, skipped: 0 };
-	for (const check of checks) {
-		if (check.status === "passed") breakdown.passed++;
-		else if (check.status === "failed") breakdown.failed++;
-		else if (check.status === "skipped" || check.status === "cancelled") breakdown.skipped++;
-		else breakdown.running++;
+type ListedChecks = readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[];
+
+function prCheckCounts(checks: ListedChecks): PRCheckCounts {
+	const counts: PRCheckCounts = { passed: 0, failed: 0, running: 0, skipped: 0, cancelled: 0 };
+	for (const { status } of checks) {
+		if (status === "passed" || status === "failed" || status === "skipped" || status === "cancelled") counts[status]++;
+		else counts.running++;
 	}
-	return breakdown;
+	return counts;
+}
+
+export function prChecksBreakdown(checks: ListedChecks | PRCheckCounts): PRChecksBreakdown {
+	const { cancelled, ...counts } = "passed" in checks ? checks : prCheckCounts(checks);
+	return { ...counts, skipped: counts.skipped + cancelled };
 }
 
 /** The breakdown in words, worst first, for the hover and screen readers: "1 failing · 4 running · 7 passed". */
@@ -1271,7 +1365,8 @@ export function prChecksBreakdownLabel(breakdown: PRChecksBreakdown): string {
  */
 export function prQuickStatus(
 	pr: Pick<PullRequestFacts, "state"> & Partial<Pick<PullRequestFacts, "mergeability" | "ci" | "review">>,
-	checks?: readonly Pick<SessionPRSummary["ci"]["checks"][number], "status">[],
+	/** The checks as listed, or only their counts, which the session list carries. */
+	checks?: ListedChecks | PRCheckCounts,
 	/** The CI state the checks were listed with, which says whether they are this run's. */
 	checksCi?: SessionPRSummary["ci"]["state"],
 	/**
@@ -1281,13 +1376,10 @@ export function prQuickStatus(
 	 */
 	awaitingChecks = false,
 ): PRQuickStatus {
-	const listed = checks ?? [];
-	const counted = listed.filter((check) => check.status !== "skipped" && check.status !== "cancelled");
-	const total = counted.length;
-	const failed = counted.filter((check) => check.status === "failed").length;
-	const passed = counted.filter((check) => check.status === "passed").length;
-	const waiting = total - failed - passed;
-	const cancelled = listed.some((check) => check.status === "cancelled");
+	const listed = checks && "passed" in checks ? checks : prCheckCounts(checks ?? []);
+	const { passed, failed, running: waiting } = listed;
+	const total = passed + failed + waiting;
+	const cancelled = listed.cancelled > 0;
 	// The provider calls a run with a cancelled check failing; the checks that
 	// actually ran say whether it is still going or passed.
 	const ci = pr.ci === "failing" && cancelled && failed === 0
@@ -1327,7 +1419,7 @@ export function prQuickStatus(
 	}
 	// Just opened or pushed to: the provider has not listed a check yet. Saying so
 	// beats a bare "Open", which reads as if nothing were happening.
-	if (awaitingChecks && (ci ?? "unknown") === "unknown" && listed.length === 0) {
+	if (awaitingChecks && (ci ?? "unknown") === "unknown" && total + listed.skipped + listed.cancelled === 0) {
 		return { label: appI18n.t("pr.card.checksStarting"), className: "text-muted-foreground", starting: true };
 	}
 	return { label: appI18n.t("pr.tab.state.open"), className: "text-passive" };

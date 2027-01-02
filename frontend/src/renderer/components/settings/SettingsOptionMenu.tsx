@@ -34,6 +34,7 @@ export function SettingsOptionMenu<T extends string>({
 	menuClassName,
 	menuItemClassName,
 	menuAlign = "end",
+	menuHeader,
 	searchable = false,
 	searchPlaceholder,
 	action,
@@ -59,6 +60,7 @@ export function SettingsOptionMenu<T extends string>({
 	menuClassName?: string;
 	menuItemClassName?: string;
 	menuAlign?: "start" | "center" | "end";
+	menuHeader?: ReactNode;
 	searchable?: boolean;
 	searchPlaceholder?: string;
 	/** An extra row under the options, such as "Manage…". */
@@ -123,6 +125,7 @@ export function SettingsOptionMenu<T extends string>({
 				}}
 				className={cn(SETTINGS_MENU_SURFACE, "overflow-hidden!", menuClassName)}
 			>
+				{menuHeader}
 				{searchable && (
 					<div className="shrink-0 p-1" onKeyDown={(event) => event.stopPropagation()}>
 						<input

@@ -119,8 +119,12 @@ func (s *Service) GetPRFile(ctx context.Context, id domain.SessionID, number int
 	if err != nil {
 		return WorkspaceFileDetail{}, unavailablePRSource()
 	}
+	base, ok := gitMergeBaseOf(ctx, root, pr.BaseSHA, pr.HeadSHA)
+	if !ok {
+		return WorkspaceFileDetail{}, unavailablePRSource()
+	}
 	additions, deletions := counts[rel][0], counts[rel][1]
-	detail := WorkspaceFileDetail{SessionID: id, Path: rel, PreviousPath: previous[rel], Status: status, Additions: additions, Deletions: deletions, Deleted: status == WorkspaceFileDeleted, CompareBaseSHA: pr.BaseSHA, CompareBaseRef: pr.TargetBranch, CompareMode: WorkspaceCompareBase}
+	detail := WorkspaceFileDetail{SessionID: id, Path: rel, PreviousPath: previous[rel], Status: status, Additions: additions, Deletions: deletions, Deleted: status == WorkspaceFileDeleted, CompareBaseSHA: base, CompareBaseRef: pr.TargetBranch, CompareMode: WorkspaceCompareBase}
 	if !detail.Deleted {
 		detail.Size = gitRevisionFileSize(ctx, root, pr.HeadSHA, rel, status)
 		_, hasTextCounts := counts[rel]
@@ -179,7 +183,11 @@ func (s *Service) GetPRFileRevision(ctx context.Context, id domain.SessionID, nu
 		if previous[rel] != "" {
 			path = previous[rel]
 		}
-		revision = pr.BaseSHA
+		base, ok := gitMergeBaseOf(ctx, rec.Metadata.WorkspacePath, pr.BaseSHA, pr.HeadSHA)
+		if !ok {
+			return WorkspaceFileRevision{}, unavailablePRSource()
+		}
+		revision = base
 	}
 	return readPRFileRevision(ctx, rec.Metadata.WorkspacePath, id, rel, side, revision+":"+path)
 }
@@ -220,12 +228,14 @@ func readPRFileRevision(ctx context.Context, root string, id domain.SessionID, r
 		return WorkspaceFileRevision{}, unavailablePRSource()
 	}
 	result := WorkspaceFileRevision{SessionID: id, Path: rel, Side: side, Encoding: "utf-8", Exists: exists, Size: size, Truncated: truncated}
-	if !exists || truncated {
+	if !exists {
 		return result, nil
 	}
 	content := string(data)
-	result.Revision = hashWorkspaceReviewValue(content)
-	result.Binary = isBinary(data) || !utf8.Valid(data)
+	if !truncated {
+		result.Revision = hashWorkspaceReviewValue(content)
+	}
+	result.Binary = isBinary(data)
 	if !result.Binary {
 		result.MediaType = "text/plain"
 		result.Content = content

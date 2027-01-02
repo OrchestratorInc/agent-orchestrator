@@ -7,6 +7,7 @@ import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
 import { orderSessionPeople, personInitials, SESSION_PEOPLE_SHOWN, sessionPeopleFromLive, type SessionPerson } from "../lib/session-people";
 import { cn } from "../lib/utils";
 import { ShareSessionDialog } from "./ShareSessionDialog";
+import { PersonPhoto } from "./teams/TeamVisuals";
 import { Button } from "./ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
 import { Pressable } from "./ui/pressable";
@@ -48,7 +49,7 @@ export function SessionPeopleStack({ people, list = people, me, onActivate, ring
 					className={cn(circleClassName, index > 0 && "-ml-1.5", person.state === "working" ? "ring-status-working" : ringClassName)}
 					data-person-state={person.state}
 				>
-					<SessionPersonAvatar key={person.avatarUrl} person={person} />
+					<PersonPhoto key={person.avatarUrl} url={person.avatarUrl} fallback={personInitials(person.name)} />
 				</span>
 			))}
 			{more > 0 ? (
@@ -91,20 +92,6 @@ export function SessionPeopleStack({ people, list = people, me, onActivate, ring
 			</HoverCardContent>
 		</HoverCard>
 	);
-}
-
-/** The sign-in photo, with initials when it is absent or cannot load. */
-function SessionPersonAvatar({ person }: { person: SessionPerson }) {
-	const [broken, setBroken] = useState(false);
-	return person.avatarUrl && !broken ? (
-		<img
-			src={person.avatarUrl}
-			alt=""
-			className="size-full rounded-full object-cover"
-			referrerPolicy="no-referrer"
-			onError={() => setBroken(true)}
-		/>
-	) : personInitials(person.name);
 }
 
 /**

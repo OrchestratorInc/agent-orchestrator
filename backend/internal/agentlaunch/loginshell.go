@@ -102,6 +102,7 @@ func zshWrapper(name string) string {
 		"ZDOTDIR=\"$_ao_zdotdir\"\n" +
 		"unset _ao_zdotdir\n" +
 		"[[ -n \"$AO_PATH_PIN\" ]] && path=(\"$AO_PATH_PIN\" \"${(@)path:#$AO_PATH_PIN}\")\n" +
+		"path=(\"${(@u)path}\")\n" +
 		lastInteractiveFile[name]
 }
 

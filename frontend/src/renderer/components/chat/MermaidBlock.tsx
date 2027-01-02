@@ -8,9 +8,8 @@
  * rather than hover-revealed like the copy control: a diagram whose source
  * is undiscoverable reads as a picture the reader cannot audit.
  *
- * Loading shows the source as plain text and swaps in the diagram when the
- * engine chunk arrives — the same plain-first pattern as syntax highlighting,
- * so there is no spinner flash and no layout shift on first paint.
+ * A cached diagram is visible on the first render. On a cache miss, show
+ * the source as plain text until the diagram is ready, without a spinner.
  *
  * On any failure (syntax error, oversized block, engine chunk that will not
  * load) the block stays source text with a quiet caption. A missing diagram
@@ -18,11 +17,11 @@
  * is not.
  */
 
-import { memo, useCallback, useEffect, useState, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
-import { isRenderableDiagram, renderMermaidDiagram, type DiagramTheme } from "../../lib/mermaid-diagram";
+import { getCachedMermaidDiagram, isRenderableDiagram, renderMermaidDiagram, type DiagramTheme } from "../../lib/mermaid-diagram";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 
@@ -59,11 +58,14 @@ function useDiagramTheme(): DiagramTheme {
 export const MermaidBlock = memo(function MermaidBlock({
 	code,
 	interactive = true,
+	fill = false,
 	onLinkOpen,
 }: {
 	code: string;
 	/** Passive document thumbnails render the diagram without buttons or link actions. */
 	interactive?: boolean;
+	/** Draws the diagram alone, scaled to fit its box, as a hover card shows it. */
+	fill?: boolean;
 	/**
 	 * Where a web link inside the diagram goes. Chat passes its AO Browser
 	 * handler; surfaces without one (file preview) leave it undefined and
@@ -73,31 +75,30 @@ export const MermaidBlock = memo(function MermaidBlock({
 	onLinkOpen?: (url: string) => void;
 }) {
 	const theme = useDiagramTheme();
-	const [svg, setSvg] = useState<string | undefined>(undefined);
-	const [failed, setFailed] = useState(false);
+	const cachedSvg = useMemo(() => getCachedMermaidDiagram(code, theme), [code, theme]);
+	const [result, setResult] = useState<{ code: string; theme: DiagramTheme; svg?: string }>();
 	const [showSource, setShowSource] = useState(false);
+	const currentResult = result?.code === code && result.theme === theme ? result : undefined;
+	const svg = cachedSvg ?? currentResult?.svg;
+	const renderable = isRenderableDiagram(code);
+	const failed = svg === undefined && (currentResult !== undefined || (!renderable && code.trim().length > 0));
 
 	useEffect(() => {
-		if (!isRenderableDiagram(code)) {
-			setSvg(undefined);
-			setFailed(code.trim().length > 0);
-			return;
-		}
+		if (!renderable || cachedSvg !== undefined) return;
 		let live = true;
-		setSvg(undefined);
-		setFailed(false);
+		setResult(undefined);
 		void renderMermaidDiagram(code, theme).then(
 			(diagram) => {
-				if (live) setSvg(diagram);
+				if (live) setResult({ code, theme, svg: diagram });
 			},
 			() => {
-				if (live) setFailed(true);
+				if (live) setResult({ code, theme });
 			},
 		);
 		return () => {
 			live = false;
 		};
-	}, [code, theme]);
+	}, [cachedSvg, code, renderable, theme]);
 
 	// A `click A https://…` directive in the source becomes a live anchor in
 	// the SVG. Letting it navigate would drive the whole renderer to that
@@ -140,8 +141,8 @@ export const MermaidBlock = memo(function MermaidBlock({
 	const showingDiagram = svg !== undefined && !showSource;
 
 	return (
-		<div data-chat-find-exclude="" className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}>
-			<ChatBoxHeader
+		<div data-chat-find-exclude="" className={fill ? "h-full" : cn(CHAT_BOX_CLASS, "group/code my-2.5")}>
+			{fill ? null : <ChatBoxHeader
 				data-excerpt-exclude=""
 				label="mermaid"
 				extra={interactive ? <div className="flex items-center gap-1.5">
@@ -180,9 +181,9 @@ export const MermaidBlock = memo(function MermaidBlock({
 					{/* Always shown, like every box's copy. */}
 					<CopyButton compact size="icon-xs" text={code} label="Copy diagram source" className="[&_svg]:size-icon-sm" />
 				</div> : null}
-			/>
+			/>}
 			{showingDiagram ? (
-				<div className="overflow-x-auto px-3 pt-1 pb-3">
+				<div className={fill ? "h-full p-3" : "overflow-x-auto px-3 pt-1 pb-3"}>
 					{/* The SVG string is sanitized in `lib/mermaid-diagram.ts`
 					    (mermaid strict mode plus DOMPurify; scripts and
 					    active-content tags forbidden, `foreignObject` labels
@@ -198,7 +199,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 						// The theme already matches AO's: the diagram re-renders with
 						// mermaid's dark theme when AO is dark (see
 						// useDiagramTheme), so no CSS inversion is applied here.
-						className="mx-auto max-w-full [&>svg]:mx-auto [&>svg]:h-auto [&>svg]:max-w-full"
+						className={fill ? "h-full [&>svg]:mx-auto [&>svg]:size-full" : "mx-auto max-w-full [&>svg]:mx-auto [&>svg]:h-auto [&>svg]:max-w-full"}
 						dangerouslySetInnerHTML={{ __html: svg }}
 					/>
 				</div>

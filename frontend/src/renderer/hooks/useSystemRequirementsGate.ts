@@ -42,6 +42,7 @@ export const systemRequirementsQueryOptions = {
 export const githubAuthRequirementQueryOptions = {
 	queryKey: ["github-auth-requirement"] as const,
 	queryFn: fetchGitHubAuthRequirement,
+	retry: false,
 	refetchOnWindowFocus: false,
 	enabled: () => !usesPreviewWorkspaceData || freshMachineSimActive(),
 };
@@ -56,6 +57,10 @@ export function useGitHubAuthRequirement(loginActive = false) {
 		// closes promptly after authorization without permanent background polling.
 		refetchInterval: loginActive ? GITHUB_AUTH_POLL_INTERVAL_MS : false,
 	});
+}
+
+export function isConfirmedGitHubSignOut(auth: ReturnType<typeof useGitHubAuthRequirement>) {
+	return auth.isSuccess && auth.fetchStatus === "idle" && auth.data.id === "github-auth" && auth.data.satisfied === false;
 }
 
 export function useStartGitHubAuthTerminal() {

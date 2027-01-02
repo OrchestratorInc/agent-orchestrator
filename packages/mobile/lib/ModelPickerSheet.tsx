@@ -9,7 +9,7 @@ import type { AgentModelCatalog } from "./api";
 import { haptics } from "./haptics";
 import { ComposerSearchField } from "./chat/ComposerSearchField";
 import { NativePickerList, type PickerOption } from "./NativePickerList";
-import { Spinner } from "./Spinner";
+import { LoadingState } from "./LoadingState";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { SheetHeader } from "./ui";
@@ -17,6 +17,10 @@ import { modelFamilies } from "./modelAvailability";
 import { listsModelVariants } from "../../shared/models/model-variants";
 import { space, type } from "./tokens";
 import { InlineHost } from "./native-host";
+
+function normalizeModelSearch(text: string): string {
+	return text.trim().normalize("NFC").toLowerCase();
+}
 
 export function ModelPickerSheet({ catalog, selected, loading, refreshing, error, onClose, onSelect, onRefresh }: {
 	catalog?: AgentModelCatalog;
@@ -39,8 +43,10 @@ export function ModelPickerSheet({ catalog, selected, loading, refreshing, error
 		label: family.label,
 		unavailableReason: family.unavailableReason,
 	})) : raw;
-	const needle = query.trim().toLowerCase();
-	const matches = needle ? models.filter((model) => model.label.toLowerCase().includes(needle) || model.id.toLowerCase().includes(needle)) : models;
+	const needle = normalizeModelSearch(query);
+	const matches = needle
+		? models.filter((model) => normalizeModelSearch(model.label).includes(needle) || normalizeModelSearch(model.id).includes(needle))
+		: models;
 	const options: PickerOption[] = [
 		// Not "Auto", which reads as the approval mode.
 		...(needle ? [] : [{ id: "", title: "Default model", detail: raw.find((model) => model.isDefault)?.label ?? "The agent's own default" }]),
@@ -59,7 +65,7 @@ export function ModelPickerSheet({ catalog, selected, loading, refreshing, error
 				{/* iOS titles the sheet in its native bar. */}
 				<SheetHeader title={Platform.OS === "ios" ? undefined : "Model"} subtitle="Choose how this agent runs the task." />
 				{notice ? <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text> : null}
-				{loading ? <Spinner size="large" accessibilityLabel="Loading models" style={styles.loading} /> : null}
+				{loading ? <LoadingState label="Loading models" style={styles.loading} /> : null}
 				{models.length > SEARCH_FROM ? <ComposerSearchField initialQuery="" placeholder={`Search ${models.length.toLocaleString()} models`} onQuery={setQuery} /> : null}
 				{hidden > 0 ? <Text style={styles.more}>{`${hidden.toLocaleString()} more. Search to narrow them.`}</Text> : null}
 			</>}

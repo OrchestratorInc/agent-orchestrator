@@ -1,13 +1,14 @@
+import { LoadingState } from "../lib/LoadingState";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import { ActivityIndicator, Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { ArtifactMedia } from "../lib/ArtifactMedia";
 import { backOr } from "../lib/backNavigation";
 import { isMediaPath } from "../lib/chat/mediaModel";
 import { useRenderSource } from "../lib/chat/RenderFrame";
 import { HostScope } from "../lib/store";
 import type { Theme } from "../lib/theme";
-import { useTheme, useThemedStyles } from "../lib/ThemeProvider";
+import { useThemedStyles } from "../lib/ThemeProvider";
 import { toolbarIcon } from "../lib/toolbarIcon";
 import { EmptyState } from "../lib/ui";
 
@@ -18,7 +19,6 @@ export default function MediaViewerRoute() {
 
 function MediaViewerPage() {
 	const router = useRouter();
-	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { path, title, details } = useLocalSearchParams<{ path?: string; title?: string; details?: string }>();
 	const pageTitle = title || "Video";
@@ -35,7 +35,7 @@ function MediaViewerPage() {
 	let body: React.ReactNode;
 	if (!loadable) body = <View style={styles.center}><EmptyState icon="warning" title="This video can't be shown" message="Open it again from its conversation." /></View>;
 	else if (!available) body = <View style={styles.center}><EmptyState icon="offline" title="Not connected" message="Connect to the machine this conversation runs on to watch it." /></View>;
-	else if (!source) body = <View style={[styles.center, styles.centered]}><ActivityIndicator color={t.accent} /></View>;
+	else if (!source) body = <View style={[styles.center, styles.centered]}><LoadingState label="Loading media" /></View>;
 	else body = <ArtifactMedia key={attempt} retry={() => setAttempt((n) => n + 1)} source={source} kind="video" active name={pageTitle} label={details || pageTitle} hint="Watch it in this conversation on your computer." />;
 	return (
 		<>

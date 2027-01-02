@@ -324,7 +324,7 @@ func gitCommitTime(ctx context.Context, root, sha string) time.Time {
 	if !fullCommitSHA.MatchString(sha) {
 		return time.Time{}
 	}
-	out, err := gitWorkspaceOutput(ctx, root, "log", "-1", "--format=%ct", sha, "--")
+	out, err := gitWorkspaceOutput(ctx, root, "log", "-1", "--no-show-signature", "--format=%ct", sha, "--")
 	if err != nil {
 		return time.Time{}
 	}

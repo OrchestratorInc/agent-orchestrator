@@ -1,0 +1,74 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+// cancelledMoveLife is how long a cancelled move's id is refused, far longer
+// than a request of it can take to arrive.
+const cancelledMoveLife = 90 * 24 * time.Hour
+
+// CancelMove records that the person cancelled a move, so nothing of it is
+// taken from now on.
+func (s *Store) CancelMove(ctx context.Context, moveID string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "cancel move", func(q *gen.Queries) error { return cancelMove(ctx, q, moveID, at) })
+}
+
+func cancelMove(ctx context.Context, q *gen.Queries, moveID string, at time.Time) error {
+	if err := q.DeleteCancelledMovesBefore(ctx, at.Add(-cancelledMoveLife)); err != nil {
+		return err
+	}
+	return q.InsertCancelledMove(ctx, gen.InsertCancelledMoveParams{MoveID: moveID, CancelledAt: at})
+}
+
+// CancelSessionMove is CancelMove for a move of session id to AO Cloud, which
+// it also ends here. It returns ok=false, and records nothing, for a session
+// that already moved, or does not exist.
+func (s *Store) CancelSessionMove(ctx context.Context, id domain.SessionID, moveID string, at time.Time) (ok bool, err error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	err = s.inTx(ctx, "cancel session move", func(q *gen.Queries) error {
+		rows, err := q.EndCancelledSessionMove(ctx, gen.EndCancelledSessionMoveParams{MoveID: moveID, UpdatedAt: at, ID: id})
+		if err != nil || rows == 0 {
+			return err
+		}
+		ok = true
+		return cancelMove(ctx, q, moveID, at)
+	})
+	return ok && err == nil, err
+}
+
+// MoveCancelled reports whether the person cancelled a move.
+func (s *Store) MoveCancelled(ctx context.Context, moveID string) (bool, error) {
+	cancelled, err := s.qr.IsMoveCancelled(ctx, moveID)
+	if err != nil {
+		return false, errors.Errorf("read cancelled move: %w", err)
+	}
+	return cancelled, nil
+}
+
+// AddMoveCloneFolder records a folder a move clones into until RemoveMoveCloneFolder.
+func (s *Store) AddMoveCloneFolder(ctx context.Context, path string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.InsertMoveCloneFolder(ctx, gen.InsertMoveCloneFolderParams{Path: path, CreatedAt: at})
+}
+
+// RemoveMoveCloneFolder forgets a folder that is gone, or that holds a finished clone.
+func (s *Store) RemoveMoveCloneFolder(ctx context.Context, path string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.DeleteMoveCloneFolder(ctx, path)
+}
+
+// ListMoveCloneFolders returns the folders AddMoveCloneFolder recorded.
+func (s *Store) ListMoveCloneFolders(ctx context.Context) ([]string, error) {
+	return s.qr.ListMoveCloneFolders(ctx)
+}

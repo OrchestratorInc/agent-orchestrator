@@ -66,7 +66,7 @@ describe("CloudAgentAccountsPanel", () => {
 		expect(within(row("a-1")).getByRole("button", { name: "Sign in again" })).toBeInTheDocument();
 		expect(within(row("a-3")).queryByRole("button", { name: "Sign in again" })).toBeNull();
 		// Each subscription login shows its plan usage, as the local Accounts card does.
-		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly: 21% used" })).toBeInTheDocument();
+		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly, 21% used" })).toBeInTheDocument();
 		expect(within(row("a-2")).queryByRole("progressbar")).toBeNull();
 		// A reading from days ago says so, as Usage → Cloud does.
 		expect(within(row("a-1")).getByText(/Checked .* · May be out of date/)).toHaveClass("text-warning");
@@ -85,7 +85,7 @@ describe("CloudAgentAccountsPanel", () => {
 		] });
 		renderPanel();
 		await screen.findByText("work@example.com");
-		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly: 21% used" })).toBeInTheDocument();
+		expect(await within(row("a-1")).findByRole("progressbar", { name: "Weekly, 21% used" })).toBeInTheDocument();
 		expect(within(row("a-4")).queryByRole("progressbar")).toBeNull();
 	});
 

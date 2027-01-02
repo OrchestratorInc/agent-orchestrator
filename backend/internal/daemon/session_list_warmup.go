@@ -49,6 +49,7 @@ func warmSessionListReads(ctx context.Context, store *sqlite.Store, dataDir stri
 	run(func() { _, _ = store.ListCurrentHeadReviewRunsForSessions(ctx, ids) })
 	run(func() { _, _ = store.ListInterruptedSessions(ctx, ids) })
 	run(func() { _, _ = store.ListFailedLatestTurns(ctx, ids) })
+	run(func() { _, _ = store.ListSessionsAwaitingUser(ctx, ids) })
 	run(func() { _, _ = store.ListSessionCleanupFactsForSessions(ctx, ids) })
 	run(func() { _, _ = store.SessionLatestMessages(ctx, ids) })
 	run(func() { _, _ = store.SessionReadStates(ctx, ids) })

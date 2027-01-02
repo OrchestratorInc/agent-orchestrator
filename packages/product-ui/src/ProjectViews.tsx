@@ -358,18 +358,21 @@ export function ProjectSetupFormView({
 export function ProjectSettingsSection({
 	children,
 	grouped,
+	large,
 	title,
 	titleHidden,
 }: {
 	children: ReactNode;
 	grouped?: boolean;
+	/** The larger heading of an orchestrator's General page. */
+	large?: boolean;
 	title: string;
 	titleHidden?: boolean;
 }) {
 	return (
 		<section aria-label={titleHidden ? title : undefined} className="flex w-full flex-col items-stretch gap-(--size-settings-section-inner-gap)">
 			{!titleHidden && (
-				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">
+				<h2 className={cn("px-(--settings-row-inset) text-foreground", large ? "text-subtitle font-semibold" : "text-sm font-medium leading-5")}>
 					{title}
 				</h2>
 			)}

@@ -148,7 +148,7 @@ func TestServeRejectsTerminalInputWhileSessionGateIsClosed(t *testing.T) {
 	recv(t, conn, chTerminal, msgOpened, time.Second)
 	conn.in <- clientMsg{Ch: chTerminal, ID: "worker-1", Type: msgData, Data: base64.StdEncoding.EncodeToString([]byte("unsafe\n"))}
 	errFrame := recv(t, conn, chTerminal, msgError, time.Second)
-	if errFrame.ID != "worker-1" || errFrame.Error == "" {
+	if errFrame.ID != "worker-1" || errFrame.Error == "" || !errFrame.InputRefused {
 		t.Fatalf("error frame = %#v", errFrame)
 	}
 	time.Sleep(20 * time.Millisecond)
@@ -1632,6 +1632,44 @@ func TestReplayEndComesOnlyFromTheRegisteredAttachment(t *testing.T) {
 	for _, m := range frames {
 		if m.Type == msgReplayEnd {
 			t.Fatal(`a deregistered attachment sent "replay-end"`)
+		}
+	}
+}
+
+type viewOnlyConn struct{ *fakeConn }
+
+func (viewOnlyConn) ViewOnly() bool { return true }
+
+func TestViewOnlyConnectionWatchesButCannotType(t *testing.T) {
+	pty := newFakePTY()
+	sp := &fakeSpawner{ptys: []*fakePTY{pty}}
+	src := &fakeSource{alive: true, spawner: sp}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mgr.Serve(ctx, viewOnlyConn{conn})
+
+	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgOpen, Rows: 5, Cols: 20}
+	recv(t, conn, chTerminal, msgOpened, time.Second)
+	pty.push([]byte("prompt$ "))
+	data := recv(t, conn, chTerminal, msgData, time.Second)
+	if got, _ := base64.StdEncoding.DecodeString(data.Data); string(got) != "prompt$ " {
+		t.Fatalf("streamed data = %q", got)
+	}
+
+	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgData, Data: base64.StdEncoding.EncodeToString([]byte("rm -rf ~\n"))}
+	conn.in <- clientMsg{Ch: chTerminal, ID: "t1", Type: msgResize, Rows: 30, Cols: 100}
+	conn.in <- clientMsg{Ch: chSystem, Type: msgPing}
+	recv(t, conn, chSystem, msgPong, time.Second)
+	if written := pty.writtenBytes(); len(written) != 0 {
+		t.Fatalf("view only connection typed %q", written)
+	}
+	for _, size := range append(pty.resizeCalls(), sp.spawnSizes()...) {
+		if size == [2]uint16{30, 100} || size == [2]uint16{5, 20} {
+			t.Fatalf("view only connection sized the terminal %v", size)
 		}
 	}
 }

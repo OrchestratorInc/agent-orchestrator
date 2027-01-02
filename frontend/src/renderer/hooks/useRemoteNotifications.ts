@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import { baseUrlForHost, clientForHost, connectedHosts, labelForHost, subscribeConnectedHosts } from "../lib/host-clients";
 import { probeRemoteSse } from "../lib/remote-sse-probe";
 import { useConnectedHosts } from "./useHostConnection";
-import { NOTIFICATION_PAGE_SIZE, type NotificationListStatus, type NotificationsPage } from "../lib/notifications";
+import { NOTIFICATION_PAGE_SIZE, type NotificationListStatus, type NotificationsPage, type RemovedNotification } from "../lib/notifications";
 
 export const remoteNotificationsQueryKey = (hostId: string, status: NotificationListStatus) =>
 	["remote-notifications", hostId, status] as const;
@@ -22,9 +22,25 @@ function setStreaming(hostId: string, streaming: boolean) {
 	for (const listener of streamListeners) listener();
 }
 
+function deletedNotificationId(event: Event): string | undefined {
+	const data = (event as MessageEvent<string>).data;
+	if (typeof data !== "string" || data === "") return undefined;
+	try {
+		const id = (JSON.parse(data) as { id?: unknown }).id;
+		return typeof id === "string" && id ? id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+type RemoteRemovalListener = (hostId: string, removed: RemovedNotification) => void;
+// Clears made here over REST reach the same listeners as the stream's, which a polled host never sends.
+const removalListeners = new Set<RemoteRemovalListener>();
+
 /** One stream per connected host; the existing REST query polls until a frame arrives. */
-export function connectRemoteNotificationStreams(queryClient: QueryClient): () => void {
+export function connectRemoteNotificationStreams(queryClient: QueryClient, onRemoved?: RemoteRemovalListener): () => void {
 	const connections = new Map<string, { base: string; close: () => void }>();
+	if (onRemoved) removalListeners.add(onRemoved);
 	const invalidate = (hostId: string) => {
 		void queryClient.invalidateQueries({ queryKey: remoteNotificationsQueryKey(hostId, "unread") });
 		void queryClient.invalidateQueries({ queryKey: remoteNotificationsQueryKey(hostId, "all") });
@@ -43,7 +59,12 @@ export function connectRemoteNotificationStreams(queryClient: QueryClient): () =
 			const close = probeRemoteSse(
 				`${base.replace(/\/+$/, "")}/api/v1/notifications/stream`,
 				["notification_created", "notification_resolved", "notification_deleted", "notification_cleared", "notification_read_changed"],
-				() => invalidate(hostId),
+				(event) => {
+					invalidate(hostId);
+					if (event.type === "notification_cleared") onRemoved?.(hostId, { kind: "cleared" });
+					const deleted = event.type === "notification_deleted" ? deletedNotificationId(event) : undefined;
+					if (deleted) onRemoved?.(hostId, { kind: "deleted", id: deleted });
+				},
 				() => { setStreaming(hostId, true); invalidate(hostId); },
 				() => { setStreaming(hostId, false); invalidate(hostId); },
 			);
@@ -54,6 +75,7 @@ export function connectRemoteNotificationStreams(queryClient: QueryClient): () =
 	sync();
 	return () => {
 		unsubscribe();
+		if (onRemoved) removalListeners.delete(onRemoved);
 		for (const [hostId, connection] of connections) {
 			connection.close();
 			setStreaming(hostId, false);
@@ -80,6 +102,7 @@ export async function markRemoteNotificationsRead(hostId: string, ids: string[],
 export async function clearRemoteNotifications(hostId: string, queryClient: QueryClient): Promise<void> {
 	const { error } = await clientForHost(hostId).DELETE("/api/v1/notifications");
 	if (error) throw apiErrorException(error);
+	for (const listener of removalListeners) listener(hostId, { kind: "cleared" });
 	await queryClient.invalidateQueries({ queryKey: ["remote-notifications", hostId] });
 }
 
@@ -88,6 +111,7 @@ export async function clearRemoteNotification(hostId: string, id: string, queryC
 		params: { path: { id } },
 	});
 	if (error && response.status !== 404) throw apiErrorException(error);
+	for (const listener of removalListeners) listener(hostId, { kind: "deleted", id });
 	await queryClient.invalidateQueries({ queryKey: ["remote-notifications", hostId] });
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
-import { checkHostUpdate, createLocalHostIdentity, IncompatibleRemoteVersionError, pairDevice, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, startHostUpdate } from "./remote-request";
+import { checkHostUpdate, createLocalHostIdentity, IncompatibleRemoteVersionError, pairDevice, checkRemote, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, remoteUrl, restrictRemotesToOwnNetwork, startHostUpdate } from "./remote-request";
 
 const entry = { label: "workbox", url: "http://192.0.2.1:3011", password: "pw" };
 
@@ -144,6 +144,19 @@ describe("probeRemote", () => {
 		await expect(probeRemote(entry, refused)).resolves.toBe("offline");
 	});
 
+	it.each([
+		["dns", new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } })],
+		["refused", new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } })],
+		["no-route", new TypeError("fetch failed", { cause: { code: "EHOSTUNREACH" } })],
+		["tls", new TypeError("fetch failed", { cause: { code: "DEPTH_ZERO_SELF_SIGNED_CERT" } })],
+		["timeout", new DOMException("timed out", "TimeoutError")],
+		["tunnel-down", 530],
+		["http-503", 503],
+	])("reports %s as the reason a host is offline", async (code, answer) => {
+		const fetchImpl = typeof answer === "number" ? fakeFetch(answer) : vi.fn<typeof fetch>(async () => { throw answer; });
+		await expect(checkRemote(entry, fetchImpl)).resolves.toEqual({ health: "offline", code });
+	});
+
 	it("bounds probes to sleeping hosts", async () => {
 		const sleeping = vi.fn<typeof fetch>((_input, init) =>
 			new Promise((_resolve, reject) => {
@@ -201,6 +214,26 @@ describe("pairDevice", () => {
 		await expect(pairDevice(host, "secret", device, fakeFetch(200, { hostId: "h_other", token }))).resolves.toEqual({ kind: "offline" });
 		await expect(pairDevice(host, "secret", device, fakeFetch(200, { hostId: "h_vm", token: "b".repeat(64) }))).resolves.toEqual({ kind: "offline" });
 		await expect(pairDevice(host, "secret", device, vi.fn<typeof fetch>(async () => { throw new TypeError("fetch failed"); }))).resolves.toEqual({ kind: "offline" });
+	});
+});
+
+describe("Local only", () => {
+	it("contacts saved hosts only on this computer or over Tailscale", async () => {
+		restrictRemotesToOwnNetwork(true);
+		try {
+			for (const url of ["https://mini.tail1.ts.net", "mini.tail1.ts.net:3011", "http://100.100.1.2:3011", "http://[fd7a:115c:a1e0::1]:3011", "http://127.0.0.1:4000", "http://localhost:4000"]) {
+				expect(() => remoteUrl({ url }, "/healthz"), url).not.toThrow();
+			}
+			for (const url of ["https://vm.example", "https://ts.net.example", "http://192.168.1.4:3011", "http://100.128.0.1:3011", "http://[2606:4700::1]"]) {
+				expect(() => remoteUrl({ url }, "/healthz"), url).toThrow("Local only is on");
+			}
+			const fetchImpl = fakeFetch(200, {});
+			await expect(readRemoteIdentity({ url: "https://vm.example" }, fetchImpl)).rejects.toThrow("Local only is on");
+			await expect(probeRemote({ ...entry, url: "https://vm.example" }, fetchImpl)).resolves.toBe("offline");
+			expect(fetchImpl).not.toHaveBeenCalled();
+		} finally {
+			restrictRemotesToOwnNetwork(false);
+		}
 	});
 });
 

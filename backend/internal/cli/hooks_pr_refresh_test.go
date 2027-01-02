@@ -58,6 +58,9 @@ func TestPostToolUseHookReportsCreatedPRs(t *testing.T) {
 		want                         []string
 	}{
 		{"claude result", "post-tool-use", `"gh pr create --draft --fill"`, `"tool_response":{"stdout":"` + pr7 + `\n","stderr":"","interrupted":false}`, []string{pr7}},
+		{"shell wrapper with a variable", "post-tool-use", `"bash -lc \"gh pr create --title \\\"$T\\\" --fill\""`, `"tool_response":{"stdout":"` + pr7 + `\n"}`, []string{pr7}},
+		{"shell wrapper with a substitution", "post-tool-use", `"/bin/bash -c \"gh pr create --body \\\"$(cat b.md)\\\"\""`, `"tool_response":{"stdout":"` + pr7 + `\n"}`, []string{pr7}},
+		{"mention in a shell wrapper", "post-tool-use", `"bash -lc \"echo \\\"gh pr create $T\\\"\""`, `"tool_response":{"stdout":"` + pr7 + `\n"}`, nil},
 		{"two creates in one command", "post-tool-use", `"gh pr create -H perf/a --fill && gh pr create -H perf/b --fill"`, `"tool_response":{"stdout":"` + pr7 + `\n` + pr8 + `\n"}`, []string{pr7, pr8}},
 		{"argv shell wrapper", "post-tool-use", `["bash","-lc","glab mr create --fill"]`, `"tool_response":"` + pr7 + `"`, []string{pr7}},
 		{"cursor json result", "post-tool-use", `"gh pr create --fill"`, `"tool_output":"{\"output\":\"` + pr7 + `\\n\",\"exitCode\":0}"`, []string{pr7}},

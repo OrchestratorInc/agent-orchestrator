@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 
 vi.mock("react-native", () => ({
+	Text: "Text",
 	ActivityIndicator: "ActivityIndicator",
 	Linking: { openURL: vi.fn() },
 	StyleSheet: { create: (styles: unknown) => styles },

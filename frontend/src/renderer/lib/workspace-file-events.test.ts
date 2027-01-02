@@ -536,4 +536,46 @@ describe("subscribeWorkspaceFileChanges", () => {
 		expect(getWorkspaceFileConnectionState("sess-no-eventsource")).toBe("degraded");
 		unsubscribe();
 	});
+
+	it("follows a Cloud session through its manifest instead of an event stream", async () => {
+		vi.useFakeTimers();
+		baseUrlForHostMock.mockReturnValue("https://cp.test/orgs/org-1/daemon");
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+		const host = "cloud:org-1";
+		const key = (name: string, ...rest: string[]) => [name, host, "s", ...rest];
+		const diffs = vi.fn(async () => "diff");
+		const tree = vi.fn(async (): Promise<string> => { throw new Error("paused"); });
+		const observers = [
+			new QueryObserver(queryClient, { queryKey: key("session-workspace-diffs", "a"), queryFn: diffs }).subscribe(() => undefined),
+			new QueryObserver(queryClient, { queryKey: key("session-workspace-tree", ""), queryFn: tree }).subscribe(() => undefined),
+		];
+		const stop = subscribeWorkspaceFileChanges("s", queryClient, host);
+		expect(EventSourceStub.instances).toHaveLength(0);
+		expect(getWorkspaceFileConnectionState("s", host)).toBe("connected");
+		const answer = async (workspaceVersion: string) => {
+			queryClient.setQueryData(key("session-workspace-files"), { workspaceVersion });
+			await vi.advanceTimersByTimeAsync(INVALIDATE_TEST_WINDOW_MS);
+		};
+
+		await vi.advanceTimersByTimeAsync(0);
+		await answer("v1");
+		expect([diffs.mock.calls.length, tree.mock.calls.length]).toEqual([1, 2]);
+
+		await answer("v1");
+		expect(tree).toHaveBeenCalledTimes(2);
+
+		tree.mockResolvedValue("tree");
+		await vi.advanceTimersByTimeAsync(30_000);
+		await answer("v1");
+		expect([diffs.mock.calls.length, tree.mock.calls.length]).toEqual([1, 3]);
+
+		await answer("v2");
+		expect([diffs.mock.calls.length, tree.mock.calls.length]).toEqual([2, 4]);
+
+		stop();
+		await answer("v3");
+		expect(diffs).toHaveBeenCalledTimes(2);
+		for (const unsubscribe of observers) unsubscribe();
+		queryClient.clear();
+	});
 });

@@ -12,7 +12,7 @@ import { InlineBanner } from "../InlineBanner";
 import { openGitHub } from "../openGitHub";
 import { beginRestore, endRestore, useRestoreInFlight } from "../archive/restoreGate";
 import { canRestore } from "../sessionStatus";
-import { useApp } from "../store";
+import { useAppSelector, useAppSnapshot } from "../store";
 import { useSessionContentShown } from "../telemetry/useSessionSurface";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -47,7 +47,16 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	const navigation = useNavigation();
 	const router = useRouter();
 	const insets = useSafeAreaInsets();
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, restore, refreshHost, waitForConnection } = useApp();
+	const getAppState = useAppSnapshot();
+	const config = useAppSelector((state) => state.config);
+	const machine = useAppSelector((state) => state.machine);
+	const currentHostId = useAppSelector((state) => state.currentHostId);
+	const connection = useAppSelector((state) => state.connection);
+	const unreachable = useAppSelector((state) => state.unreachable);
+	const linkHealth = useAppSelector((state) => state.linkHealth);
+	const projectName = useAppSelector((state) => conversationProjectLabel(session, state.projects));
+	const sessionNamesKey = useAppSelector((state) => state.sessions.map((item) => `${item.id}\u0000${item.displayName ?? ""}`).join("\n"));
+	const waitForConnection = useCallback((hostId?: string) => getAppState().waitForConnection(hostId), [getAppState]);
 	const conversation = useMobileConversation(config, machine, session.id, {
 		waitForConnection,
 		quietUnanswered: { machineAnswering: linkHealth === "ok" || linkHealth === "slow" },
@@ -56,13 +65,13 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	const snapshot = conversation.snapshot;
 	useSessionContentShown(Boolean(snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable);
 
+	const conversationRetry = useRefreshActions(conversation.refresh, { scope: session.id });
 	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
-		if (currentHostId) await refreshHost(currentHostId);
+		if (currentHostId) await getAppState().refreshHost(currentHostId);
 		await conversation.refresh();
 	});
 
 	const title = session.displayName || session.issueTitle || session.issueLabel || snapshot?.title || session.id;
-	const projectName = conversationProjectLabel(session, projects);
 	const harness = snapshot?.harness || session.harness || "Agent";
 	useLayoutEffect(() => {
 		navigation.setOptions({ headerTitle: () => <ConversationTitle title={title} subtitle={projectName} harness={harness} /> });
@@ -82,7 +91,11 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 		}
 		void openGitHub(mobileReachablePreviewURL(url, config?.host ?? "")?.href ?? url);
 	}, [config?.host, currentHostId, router]);
-	const nameOfSession = useCallback((sessionId: string) => sessions.find((candidate) => candidate.id === sessionId)?.displayName || undefined, [sessions]);
+	const nameOfSession = useCallback(
+		(sessionId: string) => getAppState().sessions.find((candidate) => candidate.id === sessionId)?.displayName || undefined,
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- sessionNamesKey changes whenever any session id or displayName changes
+		[getAppState, sessionNamesKey],
+	);
 
 	// The board's restore: the session's machine must be reachable, one request
 	// at a time, and a failure stays here with its reason. Success needs nothing
@@ -104,7 +117,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 		setRestoring(true);
 		setRestoreError(undefined);
 		try {
-			await restore(session.id, currentHostId ?? undefined);
+			await getAppState().restore(session.id, currentHostId ?? undefined);
 			if (mounted.current) haptics.success();
 		} catch (cause) {
 			if (!mounted.current) return;
@@ -115,7 +128,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 			restoringRef.current = false;
 			if (mounted.current) setRestoring(false);
 		}
-	}, [currentHostId, offline, restorable, restore, session.id]);
+	}, [currentHostId, getAppState, offline, restorable, session.id]);
 
 	const bar = (
 		<View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, space.sm) }]}>
@@ -157,13 +170,13 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	} else if (!snapshot && connection !== "open" && linkHealth === "reconnecting") {
 		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Centered>;
 	} else if (!snapshot && unreachable) {
-		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Centered>;
+		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Centered>;
 	} else if ((conversation.loading && !snapshot) || holdArrivingSnapshot) {
 		content = <Centered alert={false}><EmptyState busy title="Loading conversation…" /></Centered>;
 	} else if (!snapshot && conversation.errorUnreachable) {
 		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Centered>;
 	} else if (!snapshot) {
-		content = <Centered><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error || "The machine didn't return this conversation. Try again."} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Centered>;
+		content = <Centered><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Centered>;
 	} else {
 		content = timelineMounted ? (
 			<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
@@ -186,12 +199,11 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 
 	return (
 		<View style={styles.screen} testID="archived-chat">
-			<FreshnessLine hostId={currentHostId ?? undefined} onRetry={retryMachine} />
+			<FreshnessLine hostId={currentHostId ?? undefined} retrying={retryingMachine} onRetry={retryMachine} />
 			{/* A refresh that failed over saved history, as the live chat shows it:
 			    the machine can answer the board and still fail this conversation. */}
 			{snapshot && loadError && dismissedError !== loadError.key ? (
-				<InlineBanner tone="danger" icon="offline" title={loadError.title} body={loadError.body} action="Retry"
-					onPress={() => void conversation.refresh()} onDismiss={() => setDismissedError(loadError.key)} />
+				<InlineBanner tone="danger" icon="offline" title={loadError.title} body={loadError.body} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} onDismiss={() => setDismissedError(loadError.key)} />
 			) : null}
 			<View style={styles.conversation}>{content}</View>
 			{bar}

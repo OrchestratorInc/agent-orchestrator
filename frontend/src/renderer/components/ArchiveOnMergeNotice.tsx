@@ -23,6 +23,7 @@ import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { EASE_OUT, MOTION_S } from "../lib/motion";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
+import { skipIntroScreens } from "../lib/skip-intro-screens";
 import { useShellMaybe } from "../lib/shell-context";
 import { captureRendererEvent } from "../lib/telemetry";
 import { cn } from "../lib/utils";
@@ -258,7 +259,7 @@ function ArchiveOnMergePreview() {
 							)}
 						>
 							<Archive className="size-icon-sm shrink-0" />
-							<span className="min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
+							<span className="min-w-0 flex-1 truncate">{t("worker.archived")}</span>
 							<span
 								className={cn(
 									"font-sans text-caption tabular-nums",
@@ -274,7 +275,7 @@ function ArchiveOnMergePreview() {
 				<div className="flex min-w-0 flex-1 flex-col pr-2 pb-2 pl-1">
 					<div className="flex h-10 shrink-0 items-center justify-between px-2">
 						<span className="text-subtitle font-semibold tracking-tight text-foreground">
-							{t("projectClickNotice.previewBoard")}
+							{t("archiveOnMergeNotice.previewBoard")}
 						</span>
 					</div>
 
@@ -474,25 +475,25 @@ function ArchiveOnMergePreview() {
 	);
 }
 
+const noticeOff = usesPreviewWorkspaceData || skipIntroScreens;
+
 export function ArchiveOnMergeNotice() {
 	const { t } = useTranslation();
 	const shell = useShellMaybe();
 	const workspaceQuery = useWorkspaceQuery();
 	const seen = useUiStore((state) => state.archiveOnMergeNoticeSeen);
 	const firstRunOnboardingOpen = useUiStore((state) => state.firstRunOnboardingOpen);
-	const projectClickNoticeSeen = useUiStore((state) => state.projectClickOrchestratorNoticeSeen);
-	const projectClickNoticeOpen = useUiStore((state) => state.projectClickOrchestratorNoticeOpen);
 	const markSeen = useUiStore((state) => state.markArchiveOnMergeNoticeSeen);
 	const setNoticeOpen = useUiStore((state) => state.setArchiveOnMergeNoticeOpen);
 	const keepOpen = useUpdateArchiveOnMerge("notice_modal");
 	const { settings } = useSettings();
 
 	const [firstRunPrompt, setFirstRunPrompt] = useState<"loading" | "pending" | "seen">(() =>
-		seen || usesPreviewWorkspaceData ? "seen" : "loading",
+		seen || noticeOff ? "seen" : "loading",
 	);
 
 	useEffect(() => {
-		if (seen || usesPreviewWorkspaceData) return;
+		if (seen || noticeOff) return;
 		let mounted = true;
 		void aoBridge.appState.getFirstRunProjectPrompt()
 			.then((status) => {
@@ -512,18 +513,16 @@ export function ArchiveOnMergeNotice() {
 
 	// Brand-new installs start with archive-on-merge by default and never saw the old toggle.
 	useEffect(() => {
-		if (seen || usesPreviewWorkspaceData || !daemonReady || !isNewInstall) return;
+		if (seen || noticeOff || !daemonReady || !isNewInstall) return;
 		markSeen();
 	}, [daemonReady, isNewInstall, markSeen, seen]);
 
 	const waitingForBlockingFlow =
 		firstRunPrompt === "loading" ||
 		firstRunOnboardingOpen ||
-		projectClickNoticeOpen ||
-		!projectClickNoticeSeen ||
 		(firstRunPrompt === "pending" && (!workspaceQuery.isSuccess || projectCount === 0));
 
-	const open = !seen && !usesPreviewWorkspaceData && daemonReady && !waitingForBlockingFlow;
+	const open = !seen && !noticeOff && daemonReady && !waitingForBlockingFlow;
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 
 	useLayoutEffect(() => {
