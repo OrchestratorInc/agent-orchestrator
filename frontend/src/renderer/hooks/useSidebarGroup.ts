@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pruneGroupOrder } from "../lib/sidebar-order";
+import { LOCAL_HOST } from "../lib/hosts";
 import { getSessionRowIndicator, type SessionRowIndicator } from "../lib/session-presentation";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 
@@ -10,11 +11,12 @@ export function isUrgentMarker(marker: SessionRowIndicator | null): boolean {
 type GroupSnapshot = {
 	ids: Set<string>;
 	hasCloud: boolean;
+	hosts: Set<string>;
 	arrivals: Set<string>;
 	urgent: Set<string>;
 };
 
-export function useSidebarGroup(visible: readonly WorkspaceSession[], limit: number, group: "project" | "projectless") {
+export function useSidebarGroup(visible: readonly WorkspaceSession[], limit: number, group: "project" | "combined" | "projectless") {
 	const [order, setSessionOrder] = useState<GroupOrder>(EMPTY_GROUP_ORDER);
 	useEffect(() => setSessionOrder((current) => pruneGroupOrder(current, visible)), [visible]);
 
@@ -24,9 +26,10 @@ export function useSidebarGroup(visible: readonly WorkspaceSession[], limit: num
 		const last = previous.current;
 		const ids = new Set(visible.map((session) => session.id));
 		const hasCloud = visible.some((session) => session.cloud);
+		const hosts = new Set(visible.map((session) => session.hostId ?? LOCAL_HOST));
 		const arrivals = new Set<string>();
 		const urgent = new Set<string>();
-		const floatAttention = group === "project" && !order.pinned.length && !order.rest.length;
+		const floatAttention = group !== "projectless" && !order.pinned.length && !order.rest.length;
 		const sessions = orderGroupSessions(visible, order, (rest) => {
 			if (floatAttention) {
 				for (const session of rest) {
@@ -41,7 +44,8 @@ export function useSidebarGroup(visible: readonly WorkspaceSession[], limit: num
 				const { id } = session;
 				// Cloud history can arrive after the project or local Sessions list has rendered.
 				const loadingCloud = session.cloud && !last?.hasCloud;
-				const added = last && !last.ids.has(id) && !session.needsResume && !isOrchestratorSession(session)
+				const loadingHost = group === "combined" && !last?.hosts.has(session.hostId ?? LOCAL_HOST);
+				const added = last && !last.ids.has(id) && !loadingHost && !session.needsResume && !isOrchestratorSession(session)
 					&& (!loadingCloud || Date.parse(session.createdAt ?? "") >= mountedAt);
 				if (added || (keepLeading && last?.arrivals.has(id) && !order.rest.includes(id))) {
 					arrivals.add(id);
@@ -56,7 +60,7 @@ export function useSidebarGroup(visible: readonly WorkspaceSession[], limit: num
 		});
 		const pinnedCount = sessions.findIndex((session) => !isPinnedWorker(session));
 		const sessionLimit = Math.max(limit, pinnedCount < 0 ? sessions.length : pinnedCount + Number(arrivals.size > 0));
-		return { sessions, sessionLimit, snapshot: { ids, hasCloud, arrivals, urgent } };
+		return { sessions, sessionLimit, snapshot: { ids, hasCloud, hosts, arrivals, urgent } };
 	}, [group, limit, mountedAt, order, visible]);
 
 	useLayoutEffect(() => {

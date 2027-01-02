@@ -106,6 +106,7 @@ export function toBoardSessionPresentation(
 		activity: session.activity,
 		branch: sessionBranchPresentation(session).branch,
 		id: session.id,
+		hostId: session.hostId,
 		isTerminated: session.isTerminated,
 		kanbanColumn: session.kanbanColumn,
 		displayStatus: session.displayStatus,
@@ -129,6 +130,7 @@ export function sessionsBoardLabels(t: TFunction, workerLabels: boolean): BoardC
 
 export function BoardSessionCardAdapter({
 	backgroundTasks,
+	hostLabel,
 	me,
 	participants,
 	memory,
@@ -141,6 +143,7 @@ export function BoardSessionCardAdapter({
 	session,
 }: {
 	backgroundTasks?: ReactNode;
+	hostLabel?: string;
 	/** Live reading of the session's process tree, for the card's resource chip. */
 	memory?: SessionMemoryReading;
 	/** Colour for the chip; neutral unless this card is part of the fix. */
@@ -161,6 +164,7 @@ export function BoardSessionCardAdapter({
 	return (
 		<DesktopSessionCard
 			footer={backgroundTasks}
+			hostLabel={hostLabel}
 			me={me}
 			participants={participants}
 			memory={memory}
@@ -256,6 +260,7 @@ function DesktopSessionCard({
 	branchAction,
 	footer,
 	hideTerminatedStatus = false,
+	hostLabel,
 	interactive = true,
 	live = true,
 	memory,
@@ -273,6 +278,7 @@ function DesktopSessionCard({
 	branchAction?: ReactNode;
 	footer?: ReactNode;
 	hideTerminatedStatus?: boolean;
+	hostLabel?: string;
 	interactive?: boolean;
 	/** Fetch and follow the session's PRs and archive state (on by default). */
 	live?: boolean;
@@ -302,7 +308,7 @@ function DesktopSessionCard({
 		session,
 		useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId).data?.prs,
 	);
-	const termination = useTerminateSessionState(session.id, session.hostId, live);
+	const termination = useTerminateSessionState(session.id, session.hostId, live && !hostLabel);
 	// The card links PRs by their browser URL; the PR view keys them by the session's PR URL.
 	const openPRFor = onOpenPR
 		? (href: string) => {
@@ -441,7 +447,7 @@ function DesktopSessionCard({
 				url: prBrowserUrl(pr),
 			}))}
 			renderAvatar={(provider) => <AgentAvatar provider={provider} />}
-			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
+			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : hostLabel ? <span className="truncate text-caption text-muted-foreground">{hostLabel}</span> : undefined}
 			session={
 				hideTerminatedStatus
 					? hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))

@@ -23,3 +23,25 @@ export function projectsWithRepo(local: WorkspaceSummary[], remote: WorkspaceSum
 export function hostsWithRepo(local: WorkspaceSummary[], remote: WorkspaceSummary[], repo: RepoKeys | undefined): RepoHost[] {
 	return projectsWithRepo(local, remote, repo).filter((project, index, all) => all.findIndex((other) => other.hostId === project.hostId) === index);
 }
+
+const LOCAL_PATH = /^(?:[/\\.~]|file:|[a-z]:[/\\])/i;
+
+export function reposOnSeveralHosts(local: readonly WorkspaceSummary[], remote: readonly WorkspaceSummary[]): WorkspaceSummary[][] {
+	const groups: WorkspaceSummary[][] = [];
+	for (const workspace of [...local, ...remote]) {
+		const keys = [workspace.repoKey, workspace.currentRepoKey].filter((key) => key && !LOCAL_PATH.test(key));
+		if (!keys.length) continue;
+		const group = groups.find((projects) => projects.some((project) => keys.includes(project.repoKey) || keys.includes(project.currentRepoKey)));
+		if (!group) groups.push([workspace]);
+		else if (group.every((project) => project.hostId !== workspace.hostId)) group.push(workspace);
+	}
+	return groups.filter((projects) => projects.length > 1);
+}
+
+export function shortHostLabels(hosts: readonly { hostId: HostId; label: string }[]): Map<HostId, string> {
+	const short = (label: string) => label.replace(/^\S+['’]s\s+/u, "");
+	return new Map(hosts.map(({ hostId, label }) => [
+		hostId,
+		hosts.some((other) => other.hostId !== hostId && short(other.label) === short(label)) ? label : short(label),
+	]));
+}
