@@ -286,7 +286,7 @@ function setEnabled(next: boolean, reason: BrowserAnnotationCancelReason): void 
 	if (next) {
 		if (session.draft) {
 			selectedElement = resolveTarget(session.draft.target);
-			composerAnchorRect = selectedElement ? copyRect(tabRect(selectedElement)) : null;
+			composerAnchorRect = selectedElement ? visibleRect(tabRect(selectedElement)) : null;
 		}
 		// Escape is heard only here, not while the keyboard is in a frame.
 		if (document.activeElement?.matches("iframe, frame")) (document.activeElement as HTMLElement).blur();
@@ -391,7 +391,7 @@ function parentAcrossShadow(element: Element): Element | null {
 
 function openComposer(element: Element, annotation?: BrowserSavedAnnotation): void {
 	selectedElement = element;
-	composerAnchorRect = copyRect(tabRect(element));
+	composerAnchorRect = visibleRect(tabRect(element));
 	adjustmentLocks = emptyAdjustmentLocks();
 	const target: BrowserAnnotationTarget = annotation?.target ?? { context: createBrowserAnnotationContext(element) };
 	targetElements.set(target, element);
@@ -647,7 +647,7 @@ function follow(): void {
 		shadow?.querySelector<HTMLTextAreaElement>(".composer-note")?.focus();
 	}
 	const hovered = hoveredRect();
-	const layout = JSON.stringify([targets, hovered, frames.map(tabRect), hostOrigin(), viewportSize()]);
+	const layout = JSON.stringify([targets, hovered, frames.map(tabRect), hostOrigin(), viewportSize(), pinchViewport()]);
 	if (layout === followedLayout) return;
 	followedLayout = layout;
 	coverFrames(frames);
@@ -785,7 +785,7 @@ function renderComposer(): void {
 	const textarea = form.querySelector<HTMLTextAreaElement>(".composer-note")!;
 	const addButton = form.querySelector<HTMLButtonElement>('[data-action="add"]');
 	textarea.value = draft.body;
-	if (!composerAnchorRect && target) composerAnchorRect = copyRect(tabRect(target));
+	if (!composerAnchorRect && target) composerAnchorRect = visibleRect(tabRect(target));
 	const resize = () => composerAnchorRect && resizeAndPositionComposer(form, textarea, composerAnchorRect);
 	textarea.addEventListener("input", () => {
 		// Typing takes over from dictation, so the next transcript update cannot overwrite it.
@@ -935,7 +935,7 @@ async function toggleAdjustmentMode(
 		} else {
 			if (!target) return;
 			draft.kind = "adjustment";
-			promoteAdjustmentPanel(form, target, resize, { startRect: copyRect(form.getBoundingClientRect()) });
+			promoteAdjustmentPanel(form, target, resize, { startRect: visibleRect(form.getBoundingClientRect()) });
 		}
 		emitState();
 	} finally {
@@ -1043,9 +1043,10 @@ function adjustmentPanelHeightCap(form: HTMLFormElement): number {
 	// Everything the card spends on itself — the input row, the padding and the
 	// hairline — so a capped panel can fill the card without its edge clipping.
 	const panel = form.querySelector<HTMLElement>("[data-adjustment-panel]");
+	const row = form.querySelector(".composer-input-row");
 	const overhead = panel
-		? Math.max(0, form.getBoundingClientRect().height - panel.getBoundingClientRect().height)
-		: (form.querySelector(".composer-input-row")?.getBoundingClientRect().height ?? 36) + COMPOSER_PAD;
+		? Math.max(0, visibleRect(form.getBoundingClientRect()).height - visibleRect(panel.getBoundingClientRect()).height)
+		: (row ? visibleRect(row.getBoundingClientRect()).height : 36) + COMPOSER_PAD;
 	return Math.max(ADJUSTMENT_MIN_HEIGHT - 20, formMax - overhead);
 }
 
@@ -1071,7 +1072,7 @@ function panelInlineHeight(panel: HTMLElement): number {
 		const parsed = Number.parseFloat(inline);
 		if (Number.isFinite(parsed)) return parsed;
 	}
-	return panel.getBoundingClientRect().height;
+	return visibleRect(panel.getBoundingClientRect()).height;
 }
 
 function prefersReducedMotion(): boolean {
@@ -1160,7 +1161,7 @@ async function toggleSpacingSection(
 	spacingSectionAnimations.get(body)?.stop();
 	spacingSectionAnimations.delete(body);
 	const opening = !details.open;
-	const startBodyHeight = body.getBoundingClientRect().height;
+	const startBodyHeight = visibleRect(body.getBoundingClientRect()).height;
 	const startPanelHeight = panelInlineHeight(panel);
 	body.style.overflow = "hidden";
 	// Measure the panel with the group already in its new size, then animate the
@@ -1175,7 +1176,7 @@ async function toggleSpacingSection(
 		body.style.height = "";
 		body.style.overflow = "";
 		details.open = true;
-		endBodyHeight = body.getBoundingClientRect().height;
+		endBodyHeight = visibleRect(body.getBoundingClientRect()).height;
 		endPanelHeight = measureAdjustmentPanelHeight(inner, form);
 		body.style.overflow = "hidden";
 		body.style.height = "0px";
@@ -1285,11 +1286,11 @@ async function animateAdjustmentPanel(
 	const targetPanelHeight = measureAdjustmentPanelHeight(inner, form);
 	const startPanelHeight = open ? 0 : panelInlineHeight(panel);
 	const endPanelHeight = open ? targetPanelHeight : 0;
-	const formRect = form.getBoundingClientRect();
+	const formRect = visibleRect(form.getBoundingClientRect());
 	// Where the card sat before the panel was inserted, so opening continues from
 	// the row the user is already looking at instead of re-deriving it.
 	const startRect = transition.startRect ?? formRect;
-	const chromeHeight = Math.max(0, formRect.height - panel.getBoundingClientRect().height);
+	const chromeHeight = Math.max(0, formRect.height - visibleRect(panel.getBoundingClientRect()).height);
 	const width = formRect.width > 0 ? formRect.width : composerWidth(true);
 	const endPlacement = composerAnchorRect
 		? composerPlacement(composerAnchorRect, width, chromeHeight + endPanelHeight)
@@ -1713,9 +1714,10 @@ function refreshPositions(): void {
 	if (!session.draft) return;
 	const form = shadow?.querySelector<HTMLFormElement>(".composer");
 	const textarea = form?.querySelector<HTMLTextAreaElement>(".composer-note");
-	const rect = targetRect(session.draft.target);
+	const box = targetRect(session.draft.target);
+	const rect = box && visibleRect(box);
 	// Resizing the element from the panel leaves the panel where it is.
-	if (rect && (!session.draft.adjustments.length || rect.left !== composerAnchorRect?.left || rect.top !== composerAnchorRect.top)) composerAnchorRect = copyRect(rect);
+	if (rect && (!session.draft.adjustments.length || rect.left !== composerAnchorRect?.left || rect.top !== composerAnchorRect.top)) composerAnchorRect = rect;
 	if (form && textarea && composerAnchorRect) resizeAndPositionComposer(form, textarea, composerAnchorRect, true);
 }
 
@@ -1725,8 +1727,20 @@ function hostOrigin(): { left: number; top: number } {
 	return { left: rect?.left ?? 0, top: rect?.top ?? 0 };
 }
 
-function copyRect(rect: AnnotationRectLike): AnnotationRectLike {
-	return { left: rect.left, top: rect.top, bottom: rect.bottom };
+/** In screen pixels from the visible corner, because the comment box keeps its size while the page is pinched. */
+function visibleRect(rect: DOMRect): DOMRect {
+	const { left, top, scale } = pinchViewport();
+	return new DOMRect((rect.left - left) * scale, (rect.top - top) * scale, rect.width * scale, rect.height * scale);
+}
+
+function unpinchComposer(mount: HTMLElement): void {
+	const { left, top, scale } = pinchViewport();
+	const origin = hostOrigin();
+	const shrink = 1 / scale;
+	mount.style.transformOrigin = "0 0";
+	mount.style.transform = scale === 1
+		? ""
+		: `translate(${left - origin.left * (1 - shrink)}px, ${top - origin.top * (1 - shrink)}px) scale(${shrink})`;
 }
 
 function positionBox(box: HTMLElement, rect: DOMRect): void {
@@ -1743,6 +1757,7 @@ function resizeAndPositionComposer(
 	rect: AnnotationRectLike,
 	follow = false,
 ): void {
+	unpinchComposer(form.parentElement!);
 	const viewport = viewportSize();
 	const adjusting = form.classList.contains("composer--adjustment");
 	const width = composerWidth(adjusting);
@@ -1766,7 +1781,7 @@ function resizeAndPositionComposer(
 	}
 	// The card's own height decides where it lands, so the placement matches what
 	// the panel animation settled on instead of drifting from a rounded-up guess.
-	const measured = form.getBoundingClientRect().height;
+	const measured = visibleRect(form.getBoundingClientRect()).height;
 	const height = Math.min(viewport.height - PROMPT_GUTTER * 2, measured > 1 ? measured : 44);
 	const placement = composerPlacement(rect, width, height);
 	const origin = hostOrigin();
@@ -1777,7 +1792,9 @@ function resizeAndPositionComposer(
 		if (!adjusting) form.classList.toggle("composer--above", placement.above);
 		const above = form.classList.contains("composer--above");
 		const rawTop = above ? rect.top - PROMPT_GAP - height : rect.bottom + PROMPT_GAP;
-		const top = follow || !above ? rawTop : Math.max(PROMPT_GUTTER, rawTop);
+		const pinched = pinchViewport().scale !== 1;
+		const inView = Math.max(PROMPT_GUTTER, pinched ? Math.min(rawTop, viewport.height - height - PROMPT_GUTTER) : rawTop);
+		const top = pinched || (above && !follow) ? inView : rawTop;
 		form.style.top = `${top - origin.top}px`;
 	}
 	form.style.left = `${placement.left - origin.left}px`;

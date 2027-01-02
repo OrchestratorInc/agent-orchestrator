@@ -1,4 +1,4 @@
-import { ensureDebugger } from "./network-capture";
+import { ensureDebugger, unlessUnanswered } from "./network-capture";
 import type { BrowserEntry, BrowserSessionEntry } from "./types";
 
 export const DESKTOP_FIT_MIN_PANEL_WIDTH = 960;
@@ -40,9 +40,11 @@ export function initAgentTabZoom(entry: BrowserEntry): void {
 
 /** A drag locates both ends first; scrolling to the second pans a pinch-zoomed page off the first. */
 export async function resetPinchZoom(entry: BrowserEntry): Promise<void> {
-  await ensureDebugger(entry)
-    .then(() => entry.view.webContents.debugger?.sendCommand("Emulation.setPageScaleFactor", { pageScaleFactor: 1 }))
-    .catch(() => undefined);
+  await unlessUnanswered(
+    ensureDebugger(entry).then(() =>
+      entry.view.webContents.debugger?.sendCommand("Emulation.setPageScaleFactor", { pageScaleFactor: 1 }),
+    ),
+  );
 }
 
 /**

@@ -278,6 +278,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           const targetEntry = agentEntry(session);
           await targetEntry.ready;
           await keepAgentTabPainted(session, targetEntry);
+          if (argv[0] === "drag") await resetPinchZoom(targetEntry);
           if (argv[0] === "tab") {
             session.nativeActiveTabId = undefined;
             session.nativeFrameScoped = undefined;

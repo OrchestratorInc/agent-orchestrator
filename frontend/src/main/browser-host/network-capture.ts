@@ -40,6 +40,10 @@ export async function ensureDebugger(entry: BrowserEntry): Promise<void> {
   await debug.sendCommand("DOM.enable");
 }
 
+/** Chromium answers no command while a page dialog is open, so wait at most a second. */
+export const unlessUnanswered = (command: Promise<unknown>): Promise<unknown> =>
+  Promise.race([command.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 1_000))]);
+
 export function networkEntryFor(session: BrowserSessionEntry): BrowserEntry {
   if (session.networkTabId) {
     const captured = session.tabs.get(session.networkTabId);
