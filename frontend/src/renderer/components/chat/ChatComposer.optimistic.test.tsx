@@ -649,7 +649,7 @@ describe("optimistic message delivery", () => {
 		} finally {
 			getItem.mockRestore();
 		}
-		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(pending.onSend).toHaveBeenCalledTimes(2));
 		expect(pending.onSend.mock.calls[1]).toEqual(pending.onSend.mock.calls[0]);
 		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());

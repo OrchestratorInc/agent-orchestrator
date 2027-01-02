@@ -705,7 +705,7 @@ describe("NewChatPage", () => {
 		await act(async () => {
 			outcome = await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch((error: unknown) => error);
 		});
-		// The error itself, not a final refusal: the composer keeps the send and offers "Retry message safely".
+		// The error itself, not a final refusal: the composer keeps the send and offers "Retry".
 		expect(outcome).toMatchObject({ status });
 		expect(outcome).not.toMatchObject({ code: "TASK_CREATE_FAILED" });
 		expect(JSON.parse(window.localStorage.getItem("ao.newTask.pendingLaunch.v1") ?? "{}").local).toMatchObject({ clientMessageId: "cid-1" });

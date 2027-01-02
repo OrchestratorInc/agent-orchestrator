@@ -826,7 +826,7 @@ describe("ChatWorkspace timeline", () => {
 				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]?.comments).toHaveLength(1));
 				// A comment added before the retry is not part of the steer that may have arrived.
 				act(() => useArtifactCommentsStore.getState().add(key, { sessionId: snapshot.sessionId, path: "notes.md", name: "notes.md" }, { place: { kind: "file" }, feedback: "Add a summary." }));
-				await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+				await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(2));
 				expect(onSteer.mock.calls[1]![2]).toBe(onSteer.mock.calls[0]![2]);
 				// The same steer, word for word: its note, and not the one added since.
@@ -3382,7 +3382,7 @@ describe("ChatWorkspace timeline", () => {
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [] }} onSend={onSend} onSteer={undefined} />);
-		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
 		expect(onSend.mock.calls[1]?.[0]).toBe("Keep this");
 		expect(onSend.mock.calls[1]?.[2]).toBe(onSend.mock.calls[0]?.[2]);
@@ -3453,7 +3453,7 @@ describe("ChatWorkspace timeline", () => {
 		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: [{ id: "t2", state: "running" as const, requestedAt: at, startedAt: at }] }} onSend={onSend} onSteer={onSteer} />);
-		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
 		expect(onSend.mock.calls[1]?.[0]).toBe("Keep this");
 		expect(onSend.mock.calls[1]?.[2]).toBe(onSend.mock.calls[0]?.[2]);

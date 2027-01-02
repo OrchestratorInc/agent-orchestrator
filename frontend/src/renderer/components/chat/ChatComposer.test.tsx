@@ -1265,7 +1265,7 @@ describe("send keys", () => {
 		const draft = readChatSessionDraft(sessionId).composer;
 		expect(draft.delivery).toBeUndefined();
 		expect(draft.excerpts).toEqual(excerpts.map(upgradeExcerpt));
-		expect(screen.queryByRole("button", { name: "Retry message safely" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 	});
 
 	it("queues instead of steering when excerpts are attached and the steer cannot carry them", async () => {
@@ -1385,12 +1385,12 @@ describe("send keys", () => {
 		const first = render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={onSend} />);
 		await typeInComposer(screen.getByLabelText("Message the agent"), "possibly accepted request");
 		fireEvent.keyDown(screen.getByLabelText("Message the agent"), { key: "Enter" });
-		await waitFor(() => expect(screen.getByRole("button", { name: "Retry message safely" })).toBeEnabled());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
 		first.unmount();
 		render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={onSend} />);
-		await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Retry message safely" })).toBeEnabled());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
 		expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
 		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("contenteditable", "false");
 		expect(readChatSessionDraft(sessionId).composer.delivery?.state).toBe("dispatching");
@@ -1495,7 +1495,7 @@ describe("send keys", () => {
 		});
 		const onSend = vi.fn().mockResolvedValue(undefined);
 		render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={onSend} />);
-		await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(onSend).toHaveBeenCalledWith("/side original question", undefined, "original-key");
 	});
@@ -1528,7 +1528,7 @@ describe("send keys", () => {
 
 			failAcceptance = false;
 			expect(readChatSessionDraft(sessionId).composer.delivery?.state).toBe("dispatching");
-			await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 			await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
 			expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 			expect(onSend).toHaveBeenCalledTimes(2);
@@ -1552,15 +1552,16 @@ describe("send keys", () => {
 		render(<ChatComposer parkUnsentSends={false} onSend={vi.fn()} draftSessionId={sessionId} />);
 
 		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"Message delivery wasn’t confirmed before Chat restarted",
+			"Message delivery wasn’t confirmed after Chat restarted.",
 		);
+		expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 		await waitFor(() => expect(getChatDraftBoundaries(sessionId)).toEqual([]));
 	});
 
 	// Signed out, nothing can be sent: a restored delivery waits for the login
 	// rather than offering a retry whose send would be dropped.
 	it.each([
-		["the send button", false, "Retry message safely"],
+		["the send button", false, "Retry"],
 		["the unsent strip", true, "Retry"],
 	])("holds a restored delivery's retry on %s while typing is locked", async (_where, parkUnsentSends, name) => {
 		const sessionId = `composer-restored-delivery-locked-${parkUnsentSends}`;
@@ -2405,7 +2406,7 @@ describe("steering", () => {
 		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
 		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
 		expect(field).toHaveTextContent("send this normally instead");
-		expect(screen.queryByRole("button", { name: "Retry message safely" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 		const restored = readChatSessionDraft(sessionId);
 		expect(restored.composer.text).toBe("send this normally instead");
 		expect(restored.composer.delivery).toBeUndefined();
@@ -2424,7 +2425,7 @@ describe("steering", () => {
 			"send this normally instead",
 		);
 		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("contenteditable", "true");
-		expect(screen.queryByRole("button", { name: "Retry message safely" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 		expect(onSteer).toHaveBeenCalledTimes(1);
 	});
 
@@ -2464,7 +2465,7 @@ describe("steering", () => {
 			"contenteditable",
 			"false",
 		);
-		await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(2));
 		expect(onSteer.mock.calls[1]?.[2]).toBe(clientMessageId);
 		await waitFor(() => expect(screen.getByLabelText("Message the agent")).toHaveTextContent(""));
@@ -2508,7 +2509,7 @@ describe("steering", () => {
 		await waitFor(() => expect(restored).toHaveAttribute("contenteditable", "true"));
 		expect(restored).toHaveTextContent("possibly delivered guidance");
 		expect(onSteer).toHaveBeenCalledTimes(1);
-		expect(screen.queryByRole("button", { name: "Retry message safely" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
 		expect(screen.getByRole("status")).toHaveTextContent("may already have been delivered");
 		const draft = readChatSessionDraft({ sessionId, incarnation });
 		expect(draft.composer.text).toBe("possibly delivered guidance");
@@ -3268,12 +3269,12 @@ describe("attachments", () => {
 		fireEvent.paste(field, { clipboardData: clipboardData([textFile()]) });
 		await screen.findByLabelText("Remove notes.txt");
 		fireEvent.keyDown(field, { key: "Enter" });
-		await waitFor(() => expect(screen.getByRole("button", { name: "Retry message safely" })).toBeEnabled());
+		await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled());
 		first.unmount();
 		render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} holdAttachments attachmentsRefusal={reason} onSend={onSend} />);
 		await screen.findByLabelText("Remove notes.txt");
 		expect(screen.queryByText(reason)).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
 		expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
 		expect(onSend.mock.calls[1]?.[1]).toEqual([{ mimeType: "text/plain", data: btoa("hello"), name: "notes.txt" }]);
@@ -3476,7 +3477,7 @@ describe("attachments", () => {
 		await screen.findByLabelText("Remove native-retry.png");
 		await typeInComposer(field, "inspect this image");
 		fireEvent.keyDown(field, { key: "Enter" });
-		await screen.findByRole("button", { name: "Retry message safely" });
+		await screen.findByRole("button", { name: "Retry" });
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		const first = onSend.mock.calls[0];
 		expect(first?.[1]).toEqual([{ mimeType: "image/png", data: "iVBORw==" }]);
@@ -3493,7 +3494,7 @@ describe("attachments", () => {
 				view = render(<ChatComposer parkUnsentSends={false} onSend={onSend} draftSessionId={sessionId} nativeImages={false} onStageAttachments={stage} />);
 				field = screen.getByLabelText("Message the agent");
 			}
-			await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 			await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
 			expect(onSend.mock.calls[1]).toEqual(first);
 			await waitFor(() => expect(field.textContent).toBe(""));
@@ -4071,14 +4072,14 @@ describe("attachments", () => {
 		const onSend = vi.fn(async () => undefined);
 		const view = render(<ChatComposer onSend={onSend} draftSessionId={sessionId} />);
 		try {
-			await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 			await waitFor(() =>
 				expect(screen.getByRole("alert")).toHaveTextContent("Nothing was sent"),
 			);
 			expect(onSend).not.toHaveBeenCalled();
 
 			storageAvailable = true;
-			await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+			await userEvent.click(screen.getByRole("button", { name: "Retry" }));
 			await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 			expect(onSend).toHaveBeenCalledWith(
 				"restored exact draft",
@@ -4256,7 +4257,7 @@ it("shows restored composer recovery notices and actions in the selected languag
 		expect(await screen.findByRole("alert")).toHaveTextContent("Message delivery wasn’t confirmed");
 		await act(async () => { await appI18n.changeLanguage("fr"); });
 		expect(await screen.findByRole("alert")).toHaveTextContent("La livraison du message n’a pas été confirmée");
-		expect(screen.getByRole("button", { name: "Réessayer sans risque de doublon" })).toBeEnabled();
+		expect(screen.getByRole("button", { name: "Réessayer" })).toBeEnabled();
 		expect(getChatDraftBoundaries(sessionId)).toEqual([]);
 	} finally {
 		view.unmount();
@@ -4474,7 +4475,7 @@ it("keeps a frozen retry unchanged after the destination budget is lowered", asy
 	const onSend = vi.fn().mockResolvedValue(undefined);
 	const frozen = structuredClone(readChatSessionDraft(sessionId).composer.delivery);
 	render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={onSend} messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES} />);
-	await userEvent.click(await screen.findByRole("button", { name: "Retry message safely" }));
+	await userEvent.click(await screen.findByRole("button", { name: "Retry" }));
 	await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 	expect(onSend.mock.calls[0][0]).toBe(frozen!.requestText);
 	expect(onSend.mock.calls[0][2]).toBe(frozen!.clientMessageId);
@@ -4492,9 +4493,9 @@ it("keeps cloud captures in shared drafts through reload and retries with the sa
 	view.unmount();view=render(<ChatComposer {...props} />);
 	expect(readChatSessionDraft(sessionId).composer.fileReferences?.[0].id).toBe(ref.id);
 	fireEvent.keyDown(screen.getByLabelText("Message the agent"),{key:"Enter"});
-	await screen.findByRole("button",{name:"Retry message safely"});
+	await screen.findByRole("button",{name:"Retry"});
 	expect(readChatSessionDraft(sessionId).composer.fileReferences?.[0].id).toBe(ref.id);
-	await userEvent.click(screen.getByRole("button",{name:"Retry message safely"}));
+	await userEvent.click(screen.getByRole("button",{name:"Retry"}));
 	await waitFor(()=>expect(onSend).toHaveBeenCalledTimes(2));
 	expect(onSend.mock.calls[1]).toEqual(onSend.mock.calls[0]);
 	expect(onSend.mock.calls[0][0]).toContain('"cloud.ts"#L1-L1');
@@ -4521,7 +4522,7 @@ it("retries a legacy cloud receipt with its original filename format and identit
 	}
 	const onSend=vi.fn().mockResolvedValue(undefined);
 	render(<ChatComposer parkUnsentSends={false} draftSessionId={sessionId} onSend={onSend} fileReferenceDelivery="text"/>);
-	await userEvent.click(await screen.findByRole("button",{name:"Retry message safely"}));
+	await userEvent.click(await screen.findByRole("button",{name:"Retry"}));
 	await waitFor(()=>expect(onSend).toHaveBeenCalledOnce());
 	expect(onSend.mock.calls[0][0]).toContain("cloud.ts#L1-L1");
 	expect(onSend.mock.calls[0][0]).not.toContain('"cloud.ts"#L1-L1');
@@ -4667,7 +4668,13 @@ describe("unsent message strip", () => {
 		fireEvent.keyDown(field, { key: "Enter" });
 		expect(await screen.findByRole("alert")).toHaveTextContent("Message delivery wasn’t confirmed");
 		await waitFor(() => expect(field.textContent).toBe("second message"));
-		expect(screen.getByRole("button", { name: "Retry message safely" })).toBeEnabled();
+		expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(2);
+		expect(
+			within(screen.getByRole("group", { name: "Send message controls" })).getByRole("button", { name: "Retry" }),
+		).toBeEnabled();
+		expect(
+			within(screen.getByTestId("unsent-message-strip")).getByRole("button", { name: "Retry" }),
+		).toBeDisabled();
 		expect(screen.getByTestId("unsent-message-strip")).toHaveTextContent("the long paste that never arrived");
 		expect(readChatSessionDraft("unsent-second-loss").unsent?.clientMessageId).toBe("unsent-second-loss-old");
 	});
@@ -5272,7 +5279,7 @@ describe("fresh sessions", () => {
 		await screen.findByText("Your next message starts a fresh session.");
 		await typeInComposer(field, "Use this selection");
 		fireEvent.keyDown(field, { key: "Enter" });
-		const retry = await screen.findByRole("button", { name: "Retry message safely" });
+		const retry = await screen.findByRole("button", { name: "Retry" });
 		await waitFor(() => expect(retry).toBeEnabled());
 		expect(screen.getByRole("button", { name: "Keep the current session" })).toBeDisabled();
 		const id = onSend.mock.calls[0][2];
