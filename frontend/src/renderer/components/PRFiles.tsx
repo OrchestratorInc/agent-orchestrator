@@ -6,6 +6,7 @@ import { prReviewBranch, usePRReview } from "../hooks/usePRReview";
 import { annotationSource } from "../lib/files-review-selection";
 import { sessionWorkspaceReady, type WorkspaceSession } from "../types/workspace";
 import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
+import { FilesFilterField } from "./SessionFileExplorer";
 import { PanelMessage } from "./WorkspaceDiffView";
 
 /**
@@ -30,6 +31,7 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 	// these reads, so the tab usually opens on the PR's diff.
 	const review = usePRReview({ errorMessage: t("files.error.loadWorkspace"), hostId, pr, sessionId });
 	const annotation = useFileAnnotation(sessionId, { hostId, source: annotationSource(prReviewBranch(pr)) });
+	const [filter, setFilter] = useState("");
 	const [split] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 
 	if (review.unsupported) return <PanelMessage>{t("pr.tab.filesUnavailable")}</PanelMessage>;
@@ -39,13 +41,16 @@ function PRFilesReview({ hostId, pr, session }: { hostId?: string; pr: SessionPR
 				allowVerticalScrollChaining
 				annotation={annotation}
 				canOpenInCenter={false}
-				filter=""
+				filter={filter}
 				hostId={hostId}
 				onRetry={review.retry}
 				prUrl={pr.url}
 				session={session}
 				sessionId={sessionId}
 				split={split}
+				summaryTrailing={
+					<FilesFilterField className="w-40 shrink" compact onChange={setFilter} onEscape={filter ? () => setFilter("") : undefined} value={filter} />
+				}
 				target={review.target}
 			/>
 		</div>

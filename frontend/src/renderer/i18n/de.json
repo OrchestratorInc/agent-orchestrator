@@ -3447,7 +3447,6 @@
 	"files.openComments_one": "{{count}} offener Kommentar",
 	"files.openComments_other": "{{count}} offene Kommentare",
 	"files.commentNotInView": "Nicht in dieser Ansicht",
-	"files.changedFiles": "Geänderte Dateien",
 	"files.threadOn": "Review-Kommentar zu {{location}}",
 	"files.showFoldedLines": "Weitere unveränderte Zeilen anzeigen",
 	"files.threadShow": "Kommentar von {{name}} zu {{location}} anzeigen",

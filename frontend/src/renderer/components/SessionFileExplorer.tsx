@@ -107,6 +107,37 @@ type SessionFileExplorerProps = {
  * answers 404, so the explorer and its queries wait instead of showing it as
  * a failure. They mount once the worktree exists.
  */
+export function FilesFilterField({ autoFocus, className, compact = false, onBlur, onChange, onEscape, value }: {
+	autoFocus?: boolean;
+	className?: string;
+	compact?: boolean;
+	onBlur?: () => void;
+	onChange: (value: string) => void;
+	onEscape?: () => void;
+	value: string;
+}) {
+	const { t } = useTranslation();
+	return (
+		<label className={cn("relative min-w-0", className)}>
+			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
+			<Input
+				aria-label={t("files.explorer.filter")}
+				autoFocus={autoFocus}
+				className={cn("inspector-field-input pl-8", compact && "h-control-sm! text-xs!")}
+				onBlur={onBlur}
+				onChange={(event) => onChange(event.target.value)}
+				onKeyDown={onEscape ? (event) => {
+					if (event.key !== "Escape") return;
+					event.stopPropagation();
+					onEscape();
+				} : undefined}
+				placeholder={t("files.explorer.filterPlaceholder")}
+				value={value}
+			/>
+		</label>
+	);
+}
+
 export function SessionFileExplorer({ workspacePending = false, ...props }: SessionFileExplorerProps) {
 	const { t } = useTranslation();
 	if (workspacePending) return <PanelMessage>{t("files.workspacePending")}</PanelMessage>;
@@ -360,25 +391,19 @@ function SessionFileExplorerContent({
 		filterButtonRef.current?.focus();
 	}, [filterShown]);
 	const filterField = (
-		<label className={cn("relative min-w-0", filterInSummary ? "w-40 shrink" : toolbarRow ? "w-52 shrink" : filterInRail ? "block w-full" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
-			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
-			<Input
-				aria-label={t("files.explorer.filter")}
-				autoFocus={toolbarRow && filterOpen}
-				className={cn("inspector-field-input pl-8", toolbarRow && "h-control-sm! text-xs!")}
-				onBlur={toolbarRow ? () => setFilterOpen(false) : undefined}
-				onChange={(event) => setFilterValue(event.target.value)}
-				onKeyDown={toolbarRow ? (event) => {
-					if (event.key !== "Escape") return;
-					event.stopPropagation();
-					refocusFilterButton.current = true;
-					setFilterValue("");
-					setFilterOpen(false);
-				} : undefined}
-				placeholder={t("files.explorer.filterPlaceholder")}
-				value={filter}
-			/>
-		</label>
+		<FilesFilterField
+			autoFocus={toolbarRow && filterOpen}
+			className={filterInSummary ? "w-40 shrink" : toolbarRow ? "w-52 shrink" : filterInRail ? "block w-full" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink"}
+			compact={toolbarRow}
+			onBlur={toolbarRow ? () => setFilterOpen(false) : undefined}
+			onChange={setFilterValue}
+			onEscape={toolbarRow ? () => {
+				refocusFilterButton.current = true;
+				setFilterValue("");
+				setFilterOpen(false);
+			} : undefined}
+			value={filter}
+		/>
 	);
 	const filterButton = (
 		<Tooltip>

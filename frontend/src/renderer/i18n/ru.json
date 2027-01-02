@@ -4139,7 +4139,6 @@
 	"files.openComments_many": "{{count}} открытых комментариев",
 	"files.openComments_other": "{{count}} открытого комментария",
 	"files.commentNotInView": "Не в этом представлении",
-	"files.changedFiles": "Изменённые файлы",
 	"files.threadOn": "Комментарий ревью к {{location}}",
 	"files.showFoldedLines": "Показать ещё строки без изменений",
 	"files.threadShow": "Показать комментарий {{name}} к {{location}}",
