@@ -56,7 +56,7 @@ describe("active turn controls", () => {
 	});
 
 	it("keeps the turn settings in the pill's controls row", () => {
-		expect(composerSource).toContain("style={[styles.controlsRow, { paddingLeft: CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>");
+		expect(composerSource).toContain("style={[styles.controlsRow, { paddingLeft: inlineDictation ? DICTATION_INSET : CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>");
 	});
 	// One name per session, as on desktop: useWorkspaceQuery derives
 	// `displayName ?? issueId ?? id`, ChatWorkspace prefers that over the

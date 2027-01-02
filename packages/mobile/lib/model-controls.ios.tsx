@@ -74,13 +74,23 @@ export function Choice({ label, systemImage, icon, selected, onChoose, unavailab
  * arrow, filled, the chat composer's discs' height, inside a full touch target
  * so every point of the label opens the menu.
  */
-export function ModelCapsuleLabel({ mark, title }: { mark: ReactNode; title: string }) {
+export function ModelCapsuleLabel({ mark, title, compact = false }: {
+	mark: ReactNode;
+	title: string;
+	/**
+	 * The mark and the arrow alone, for a row with no room for the whole name: a
+	 * name cut down to an ellipsis says nothing. VoiceOver still hears the name
+	 * from the trigger's label. Ignored without a mark, which would leave nothing.
+	 */
+	compact?: boolean;
+}) {
 	const t = useTheme();
+	const showsName = !compact || !mark;
 	return (
 		<HStack modifiers={[frame({ minHeight: touchTarget }), contentShape(shapes.rectangle())]}>
 			<HStack spacing={space.xs} modifiers={[padding({ horizontal: space.md }), frame({ minHeight: COMPOSER_DISC, maxHeight: COMPOSER_DISC }), backgroundOverlay({ color: t.bgElevated }), clipShape("capsule")]}>
 				{mark}
-				<Text modifiers={[font({ textStyle: "subheadline", weight: "medium" }), lineLimit(1), truncationMode("tail")]}>{title}</Text>
+				{showsName ? <Text modifiers={[font({ textStyle: "subheadline", weight: "medium" }), lineLimit(1), truncationMode("tail")]}>{title}</Text> : null}
 				<Image systemName="chevron.up.chevron.down" modifiers={[font({ textStyle: "caption2", weight: "semibold" })]} />
 			</HStack>
 		</HStack>

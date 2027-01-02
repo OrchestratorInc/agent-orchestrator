@@ -137,6 +137,10 @@ const OPEN_FIELD_INSET = COMPOSER_OPEN_FIELD_INSET;
 // The waveform's inset from the pill's leading edge while the mic is open.
 const DICTATION_INSET = space.md;
 
+function withSpoken(draft: string, spoken: string): string {
+	return draft && !/\s$/.test(draft) ? `${draft} ${spoken}` : draft + spoken;
+}
+
 /**
  * Plain sends in flight, by draft key: the text each emptied from its field.
  * A composer opened on the same conversation while one is in flight (the
@@ -512,13 +516,72 @@ function Composer({
 	) : null);
 	const canSteer = snapshot.capabilities?.includes("steer") && !steerUnavailable && active;
 	const canEmbedFiles = snapshot.capabilities?.includes("embedded_context");
-	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => { setText((old) => old ? `${old} ${spoken}` : spoken); setCursor(undefined); }, []) });
+	// iOS sizes the field by its old text when code sets a new one; an empty prop change measures it again.
+	const [fieldRemeasure, setFieldRemeasure] = useState(0);
+	const heard = useRef("");
+	const keepSpoken = useCallback((spoken: string) => {
+		heard.current = "";
+		setText((old) => withSpoken(old, spoken));
+		setCursor(undefined);
+	}, []);
+	const typedOver = useRef(false);
+	const voice = useVoiceInput({ onTranscript: useCallback((spoken: string) => {
+		if (!typedOver.current) keepSpoken(spoken);
+	}, [keepSpoken]) });
 	const hasDraft = Boolean(text.trim() || quotes.length);
 	/** A reply says something of its own; quotes alone can go as context. */
 	const onlyReplies = !text.trim() && quotes.length > 0 && quotes.every((quote) => isReplyId(quote.source?.id));
 	const listening = voice.state === "starting" || voice.state === "recording";
 	const transcribing = voice.state === "transcribing";
 	const dictating = listening || transcribing;
+	// Started from the mic beside send: the words show in the field and the waveform takes the controls row.
+	const [inlineStarted, setInlineStarted] = useState(false);
+	const inlineDictation = inlineStarted && dictating;
+	const slimDictation = dictating && !inlineStarted;
+	const finishingInline = useRef(false);
+	const spoken = inlineDictation && !typedOver.current ? voice.partial : "";
+	const shownText = spoken ? withSpoken(text, spoken) : text;
+	useLayoutEffect(() => {
+		if (spoken) heard.current = spoken;
+		if (inlineStarted && !dictating) {
+			// Cut short (backgrounded, a recogniser error), the words on screen stay.
+			if (heard.current && !typedOver.current) keepSpoken(heard.current);
+			heard.current = "";
+			typedOver.current = false;
+			setInlineStarted(false);
+		}
+	}, [inlineStarted, dictating, spoken, keepSpoken]);
+	const latestShown = useRef(shownText);
+	latestShown.current = shownText;
+	const followedEnd = useRef<number>(undefined);
+	const placedCaret = useRef<{ start: number; end: number }>(undefined);
+	useLayoutEffect(() => {
+		if (!inlineStarted) {
+			followedEnd.current = placedCaret.current = undefined;
+			return;
+		}
+		if (typedOver.current) return;
+		if (followedEnd.current !== undefined) {
+			followedEnd.current = Math.min(followedEnd.current, shownText.length);
+			// Read before the new text lands: iOS shifts the caret by what was added.
+			if (fieldSelection.current && fieldSelection.current.start < followedEnd.current) placedCaret.current ??= fieldSelection.current;
+		}
+		const scheduledAt = fieldSelection.current;
+		const frame = requestAnimationFrame(() => {
+			if (typedOver.current) return;
+			// Android also reports the shift from setting the text, which would pass for a tap.
+			if (Platform.OS === "ios" && fieldSelection.current !== scheduledAt) placedCaret.current = fieldSelection.current;
+			setFieldRemeasure((n) => n + 1);
+			// A full field scrolls to its caret, not to text set from code.
+			const end = latestShown.current.length;
+			const caret = placedCaret.current ?? { start: end, end };
+			placedCaret.current = undefined;
+			followedEnd.current = end;
+			fieldSelection.current = caret;
+			inputRef.current?.setSelection?.(Math.min(caret.start, end), Math.min(caret.end, end));
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [inlineStarted, shownText]);
 	// Collapsed, the composer is a slim pill under the session's chips. Writing
 	// grows it into a card that adds the turn settings between attach and the
 	// round button, and it stays open while anything waits to be sent. While the
@@ -526,16 +589,16 @@ function Composer({
 	// button, so the trace gets the whole width.
 	// `keyboardSend.holding` keeps it open through a hardware-Return send, while the
 	// draft has cleared and the field has yet to get its focus back.
-	const expanded = !dictating && (focused || keyboardSend.holding || hasDraft || attachments.length > 0);
+	const expanded = !slimDictation && (inlineDictation || focused || keyboardSend.holding || hasDraft || attachments.length > 0);
 	// 0 collapsed, 1 open. Everything that changes as the pill opens reads it, so
 	// the row, the field's insets and the settings move as one.
 	const reduceMotion = useReducedMotion();
 	const openness = useSharedValue(expanded ? 1 : 0);
 	// 1 while the mic is open: the attach button is gone and the field reaches the pill's leading edge.
-	const micOpen = useSharedValue(dictating ? 1 : 0);
+	const micOpen = useSharedValue(slimDictation ? 1 : 0);
 	useEffect(() => {
-		micOpen.value = withTiming(dictating ? 1 : 0, { duration: reduceMotion ? 0 : COMPOSER_FADE_MS });
-	}, [dictating, micOpen, reduceMotion]);
+		micOpen.value = withTiming(slimDictation ? 1 : 0, { duration: reduceMotion ? 0 : COMPOSER_FADE_MS });
+	}, [slimDictation, micOpen, reduceMotion]);
 	useEffect(() => { onExpandedChange?.(expanded); }, [expanded, onExpandedChange]);
 	useEffect(() => {
 		openness.value = reduceMotion ? withTiming(expanded ? 1 : 0, { duration: 0 }) : withSpring(expanded ? 1 : 0, COMPOSER_SPRING);
@@ -544,7 +607,7 @@ function Composer({
 	// further along, so it opens with the keys rather than once JS hears of the
 	// focus. Each worklet reads the shared values itself: Reanimated tracks only
 	// the values a worklet reads directly.
-	const rideKeyboard = !dictating;
+	const rideKeyboard = !slimDictation;
 	const shownOpenness = (open: number, keyboardProgress: number, closingWithKeyboard: boolean) => {
 		"worklet";
 		if (!rideKeyboard) return open;
@@ -556,7 +619,7 @@ function Composer({
 	// spring that waits for the blur to reach JS. Nothing else may hold it open.
 	const { closedByBlur } = useKeyboardMotion();
 	const { input: focusedInput } = useReanimatedFocusedInput();
-	const held = !dictating && (keyboardSend.holding || hasDraft || attachments.length > 0);
+	const held = !slimDictation && (inlineDictation || keyboardSend.holding || hasDraft || attachments.length > 0);
 	useComposerDraftSignal(reportsDraft ? config : null, sessionId, hasDraft || attachments.length > 0);
 	const heldOpen = useSharedValue(held);
 	useEffect(() => { heldOpen.value = held; }, [held, heldOpen]);
@@ -877,6 +940,19 @@ function Composer({
 		latestText.current = next;
 		setText(next);
 	};
+	const takeField = (value: string) => {
+		if (!inlineDictation) return takeTyped(value);
+		if (value === shownText) return;
+		typedOver.current = true;
+		latestText.current = shownText;
+		takeTyped(value);
+		finishInline();
+	};
+	const finishInline = () => {
+		if (finishingInline.current) return;
+		finishingInline.current = true;
+		voice.toggleLatched();
+	};
 	const addImage = async () => {
 		// Captured now: the pick can outlive this composer, and the stored list may
 		// have changed while the picker was open.
@@ -945,7 +1021,7 @@ function Composer({
 	// it (a space, a deleted sigil) closes the list.
 	// Only while the field has focus: with the keyboard down a list over the
 	// composer would answer a question nobody is asking.
-	const suggestion = useMemo(() => focused ? findComposerSuggestion(text, cursor) : undefined, [cursor, focused, text]);
+	const suggestion = useMemo(() => focused && !inlineDictation ? findComposerSuggestion(text, cursor) : undefined, [cursor, focused, inlineDictation, text]);
 	const suggestionKind = suggestion?.kind;
 	const mentioning = suggestionKind === "files";
 	const [candidates, setCandidates] = useState<ReferenceCandidates>();
@@ -1202,10 +1278,10 @@ function Composer({
 	// A long draft opens full screen from the pill's top corner, over the field's
 	// first line, where the eye already is; the field keeps that column clear.
 	// The expand column is cleared from the first word, so the button showing rewraps nothing.
-	const expandColumn = Boolean(text.trim()) && !dictating;
+	const expandColumn = Boolean(shownText.trim()) && !slimDictation;
 	const showExpand = draftLong && expandColumn;
 	const expandAction = showExpand ? <ComposerExpandButton
-		disabled={locked || stopped || submitting}
+		disabled={locked || stopped || submitting || dictating}
 		onPress={() => {
 			void editor.openEditor({
 				initialText: latestText.current,
@@ -1231,6 +1307,26 @@ function Composer({
 	// A lock that lands mid-dictation still lets the mic be stopped, so what was
 	// said is kept in the draft; it only keeps a new dictation from starting.
 	const micBlocked = (locked && primary !== "stopDictation") || stopped || submitting;
+	const startInlineDictation = () => {
+		if (voice.state === "denied") { voice.toggleLatched(); return; }
+		if (micBlocked || inlineStarted || dictating) return;
+		typedOver.current = false;
+		finishingInline.current = false;
+		heard.current = "";
+		setInlineStarted(true);
+		voice.toggleLatched();
+	};
+	const micAction = canDictate && (primary === "send" || primary === "stopTurn") ? <Pressable
+		accessibilityRole="button"
+		accessibilityLabel={micDenied ? "Turn on microphone access in Settings" : "Dictate"}
+		accessibilityState={{ disabled: micBlocked }}
+		disabled={micBlocked}
+		android_ripple={iconFeedback.android_ripple}
+		onPress={startInlineDictation}
+		style={({ pressed }) => [styles.micAction, pressed && iconFeedback.pressed, micBlocked && styles.inactive]}
+	>
+		<AppSymbol name={micDenied ? "micOff" : "mic"} size={iconSize.md} color={t.textSecondary} />
+	</Pressable> : null;
 	// Down, the round button checks the machine again instead: a send would only
 	// fail a minute later as "delivery uncertain". A dictation already running
 	// keeps its stop, so what was said still lands in the draft.
@@ -1247,7 +1343,7 @@ function Composer({
 				accessibilityState={{ disabled: micBlocked || transcribing, busy: transcribing }}
 				disabled={micBlocked || transcribing}
 				android_ripple={sendFeedback.android_ripple}
-				onPress={() => { if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}
+				onPress={() => { if (inlineDictation) { finishInline(); return; } if (primary === "dictate") Keyboard.dismiss(); voice.toggleLatched(); }}
 				style={({ pressed }) => [styles.roundTarget, pressed && sendFeedback.pressed, micBlocked && styles.inactive]}
 			>
 				<View style={[styles.roundDisc, primary === "stopDictation" ? styles.dictating : styles.roundAccent]}>
@@ -1313,7 +1409,7 @@ function Composer({
 		watchFieldRow.setActive(false);
 	}, [watchFieldRow]);
 	// Field changes other than a keystroke.
-	useEffect(() => { watchFieldBriefly(); }, [text, quotes.length, trayItems.length, expanded, dictating, watchFieldBriefly]);
+	useEffect(() => { watchFieldBriefly(); }, [shownText, quotes.length, trayItems.length, expanded, dictating, watchFieldBriefly]);
 	// How much shorter the pill is than open. The closed pill stands on a floor
 	// (COMPOSER_HEIGHT) the controls row fills first.
 	// A request card unmounts the field row, which then no longer reports its
@@ -1544,10 +1640,10 @@ function Composer({
 					const { y, height } = event.nativeEvent.layout;
 					takeFieldRow(y, height);
 				} : undefined}>
-					{dictating ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={styles.dictation} waveformOnly /> : null}
+					{slimDictation ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={styles.dictation} waveformOnly /> : null}
 					{/* Return on a hardware keyboard (iPad); the wrapper holds the field's
 					    place in the row, so it hides with the field while dictating. */}
-					<HardwareReturn style={[styles.inputSlot, dictating && styles.hiddenField]} enabled={!sendBlocked} onReturn={(modifiers) => send(hardwareReturnIntent(modifiers), "keyboard")}>
+					<HardwareReturn style={[styles.inputSlot, slimDictation && styles.hiddenField]} enabled={!sendBlocked && !dictating} onReturn={(modifiers) => send(hardwareReturnIntent(modifiers), "keyboard")}>
 						{/* iOS scrolls a field's padding with its text, so a scrolled draft
 						    showed a line cut through along the field's top. There the padding
 						    is this frame's instead, and the field, whole lines tall at its
@@ -1557,7 +1653,7 @@ function Composer({
 						    send until the machine is back. An empty field shows the
 						    placeholder saying why, even beside a quote, and dimming would
 						    leave that unreadable. */}
-						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, dictating && styles.hiddenField, machineDown && text !== "" && styles.inactive]}>
+						<Pressable accessible={false} onPress={() => inputRef.current?.focus()} style={[styles.fieldFrame, slimDictation && styles.hiddenField, machineDown && text !== "" && styles.inactive]}>
 						<ComposerField
 							ref={inputRef}
 							// Its caret and handles step aside for the slider and the picker.
@@ -1567,9 +1663,10 @@ function Composer({
 								onFieldLayout(event);
 							}}
 							accessibilityLabel="Message the agent"
+							nativeID={fieldRemeasure % 2 ? "composer-field-b" : "composer-field"}
 							editable={fieldEditable}
-							value={text}
-							onChangeText={takeTyped}
+							value={shownText}
+							onChangeText={takeField}
 							onSelectionChange={(event) => {
 								if (editor.editorOpen.current) return;
 								fieldSelection.current = event.nativeEvent.selection;
@@ -1577,14 +1674,14 @@ function Composer({
 							}}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => { setFocused(false); blurred(); }}
-							placeholder={placeholder}
+							placeholder={inlineDictation ? "Listening…" : placeholder}
 							placeholderTextColor={t.textTertiary}
 							maxFontSizeMultiplier={COMPOSER_FONT_SCALE_CAP}
 							// No height of its own: a multiline field grows with its text
 							// between the rule's min and max and then scrolls. Setting the
 							// height from the content-size event lagged a line behind, so
 							// each new line first scrolled the field and cut off its top line.
-							style={[styles.input, styles.framedInput, fieldSize.input, dictating && styles.hiddenField]}
+							style={[styles.input, styles.framedInput, fieldSize.input, slimDictation && styles.hiddenField]}
 							multiline
 							maxLength={COMPOSER_MAX_CHARS}
 						/>
@@ -1594,13 +1691,14 @@ function Composer({
 				</Animated.View>
 				{/* Mounted closed too, at no height, so the settings are already
 				    drawn when the row opens rather than appearing partway through. */}
-				<Animated.View pointerEvents={expanded ? "box-none" : "none"} style={[styles.controlsRow, { paddingLeft: CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>
-					<View style={styles.settingsSlot}>
+				<Animated.View pointerEvents={expanded ? "box-none" : "none"} style={[styles.controlsRow, { paddingLeft: inlineDictation ? DICTATION_INSET : CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>
+					{inlineDictation ? <DictationField state={voice.state} partial={voice.partial} subscribeLevel={voice.subscribeLevel} style={styles.inlineDictation} waveformOnly /> : <View style={styles.settingsSlot}>
 						{/* With no agent or model to roll, the wheels have nothing to show:
 						    the capsule keeps its menu, so the provider's settings stay reachable. */}
 						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider, toggles: effortToggles }} permissions={{ choices: permissions.choices, slider: permissions.slider }} modelWheel={modelWheel.listsRunning ? { slider: modelWheel.slider } : undefined} />
-					</View>
-					{steerAction}
+					</View>}
+					{inlineDictation ? null : steerAction}
+					{inlineDictation ? null : micAction}
 				</Animated.View>
 				{/* The corner controls, pinned to the pill's bottom corners in both
 				    shapes. The round button changes face in place, as the new-task
@@ -1739,8 +1837,10 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	contextText: { fontFamily: "DMSans_600SemiBold", fontSize: type.footnote.fontSize, fontWeight: "600" },
 	tabular: { fontVariant: ["tabular-nums"] },
 	// As tall as the row; it yields before the controls do.
+	micAction: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	steerAction: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 	dictation: { minHeight: COMPOSER_FIELD_HEIGHT },
+	inlineDictation: { minHeight: touchTarget },
 	// Out of the layout but still mounted, with its draft and its place.
 	hiddenField: { display: "none" },
 	steerDisc: { width: CHIP_HEIGHT, height: CHIP_HEIGHT, alignItems: "center", justifyContent: "center", borderRadius: radius.pill, backgroundColor: t.accentTint },
