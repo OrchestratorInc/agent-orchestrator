@@ -377,6 +377,12 @@ export function orchestratorProjectSections(
 	sessions: readonly DashboardSession[],
 	orchestrators: readonly OrchestratorLink[],
 ): OrchestratorProjectSection[] {
+	if (!projects.length) return [];
+
+	const sessionsByProject = new Map<string, DashboardSession[]>();
+	for (const project of projects) sessionsByProject.set(project.id, []);
+	for (const session of sessions) sessionsByProject.get(session.projectId)?.push(session);
+
 	const links = new Map(orchestrators.map((orchestrator) => [orchestrator.projectId, orchestrator]));
 	if (!projects.length) return [];
 	const sessionsByProject = new Map<string, DashboardSession[]>();
