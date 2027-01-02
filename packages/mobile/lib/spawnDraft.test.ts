@@ -314,6 +314,118 @@ describe("the New task draft", () => {
 		expect(await flushing).toBe("dropped");
 	});
 
+	it.each([
+		{ action: "cancel", fails: false },
+		{ action: "cancel", fails: true },
+		{ action: "forget", fails: false },
+		{ action: "forget", fails: true },
+	])("drops Start on $action during a write (fails: $fails) without retrying", async ({ action, fails }) => {
+		const writing = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const owner = { hostId: "machine-a", accountId: null };
+		const request = { id: "req-1", payload: "{}", attachments: attachmentsKey([log]) };
+		const { default: storage } = await import("@react-native-async-storage/async-storage");
+		const write = storage.setItem.bind(storage);
+		const commit = vi.spyOn(storage, "setItem").mockImplementation(async (key, value) => {
+			writing.resolve();
+			await finish.promise;
+			if (fails) throw new Error("storage busy");
+			await write(key, value);
+		});
+		const saver = createSpawnDraftSaver();
+		const starting = saveBeforeStart(saver, { prompt: "Ship it", attachments: [log], owner, request });
+		await writing.promise;
+		const cleanup = action === "cancel" ? saver.cancel() : forgetSpawnDraftFor({ hostId: owner.hostId });
+		finish.resolve();
+		const result = await starting;
+		await cleanup;
+		await saver.flush();
+		saver.release();
+		const attempts = commit.mock.calls.length;
+		commit.mockRestore();
+		expect(result).toBe("dropped");
+		expect(attempts).toBe(1);
+		if (action === "forget") {
+			expect(await loadSpawnDraft()).toBeNull();
+			expect(draftFiles()).toEqual([]);
+		}
+	});
+
+	it("forgets files left by a failed commit without deleting the prior owner's files", async () => {
+		const previous = { prompt: "Keep", attachments: [log] };
+		await saveSpawnDraft(previous);
+		const { default: storage } = await import("@react-native-async-storage/async-storage");
+		const commit = vi.spyOn(storage, "setItem").mockRejectedValueOnce(new Error("storage busy"));
+		const owner = { hostId: "machine-a", accountId: null };
+		await expect(saveSpawnDraft({ prompt: "Private", attachments: [log, image], owner })).rejects.toThrow("storage busy");
+		commit.mockRestore();
+		await forgetSpawnDraftFor({ hostId: owner.hostId });
+		expect(await loadSpawnDraft()).toMatchObject(previous);
+		expect(draftFiles()).toHaveLength(1);
+	});
+
+	it.each([false, true])("recovers a failed Start on flush unless another page saved since (replaced: %s)", async (replaced) => {
+		const request = { id: "req-1", payload: "{}", attachments: attachmentsKey([log]) };
+		const sent = { prompt: "Ship it", attachments: [log], request };
+		const next = { prompt: "Later", attachments: [image] };
+		const saver = createSpawnDraftSaver();
+		store.failWrite = log.data;
+		expect(await saveBeforeStart(saver, sent)).toBe(false);
+		store.failWrite = null;
+		if (replaced) {
+			const other = createSpawnDraftSaver();
+			other.schedule(next);
+			await other.flush();
+			other.release();
+		}
+		// The request failed. The page leaves without a further edit.
+		await saver.flush();
+		saver.release();
+		const restored = await loadSpawnDraft();
+		if (replaced) expect(restored).toMatchObject({ prompt: next.prompt, attachments: [{ data: image.data }] });
+		else expect(restored).toMatchObject(sent);
+		expect(draftFiles()).toHaveLength(1);
+	});
+
+	it.each([
+		{ page: "same", failures: 1 },
+		{ page: "same", failures: 2 },
+		{ page: "another", failures: 1 },
+		{ page: "another", failures: 2 },
+	])("keeps a newer draft (page: $page, failed Start saves: $failures)", async ({ page, failures }) => {
+		const writing = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const request = { id: "req-1", payload: "{}", attachments: attachmentsKey([image]) };
+		const sent = { prompt: "Ship it", attachments: [image], request };
+		const next = { prompt: "Next task", attachments: [log] };
+		const attempts: string[] = [];
+		const saver = createSpawnDraftSaver(async (draft) => {
+			if (draft.request) {
+				attempts.push(draft.request.id);
+				writing.resolve();
+				await finish.promise;
+				if (attempts.length <= failures) throw new Error("storage busy");
+			}
+			await saveSpawnDraft(draft);
+		});
+		const other = page === "same" ? saver : createSpawnDraftSaver();
+		const starting = saveBeforeStart(saver, sent);
+		await writing.promise;
+		other.schedule(next);
+		const queued = other === saver ? undefined : other.flush();
+		finish.resolve();
+		const saved = await starting;
+		await queued;
+		await saver.flush();
+		await clearStartedSpawnDraft(request.id, sent);
+		saver.release();
+		if (other !== saver) other.release();
+		expect(saved).toBe(failures === 1);
+		expect(attempts).toEqual([request.id, request.id]);
+		expect(await loadSpawnDraft()).toMatchObject(next);
+		expect(draftFiles()).toHaveLength(1);
+	});
+
 	// Two pages open: one's Start finishing must not delete the draft the other saved meanwhile.
 	it("clears the started draft only while the phone still holds it", async () => {
 		const request = { id: "req-1", payload: "{}", attachments: "" };
@@ -377,6 +489,40 @@ describe("the New task draft", () => {
 		fail = false;
 		expect(await saver.flush()).toBe(true);
 		expect(saved).toEqual(["latest edits", "newer"]);
+	});
+
+	it.each([false, true])("retries behind another page only if that page never committed (commits: %s)", async (commits) => {
+		const previous = { prompt: "Keep", attachments: [log], owner: { hostId: "machine-a", accountId: null } };
+		const next = { prompt: "Newer", attachments: [image], owner: { hostId: "machine-b", accountId: null } };
+		store.hosts.push(next.owner.hostId);
+		const first = createSpawnDraftSaver();
+		first.schedule(previous);
+		store.failWrite = log.data;
+		expect(await first.flush()).toBe(false);
+		store.failWrite = null;
+
+		const writing = Promise.withResolvers<void>();
+		const finish = Promise.withResolvers<void>();
+		const second = createSpawnDraftSaver(async (draft) => {
+			writing.resolve();
+			await finish.promise;
+			if (!commits) throw new Error("storage busy");
+			await saveSpawnDraft(draft);
+		});
+		second.schedule(next);
+		const saving = second.flush();
+		await writing.promise;
+		const forgetting = commits ? undefined : forgetSpawnDraftFor({ hostId: next.owner.hostId });
+		const retry = first.flush();
+		finish.resolve();
+		await Promise.all([saving, forgetting]);
+		expect(await retry).toBe(!commits);
+		first.release();
+		second.release();
+		const restored = await loadSpawnDraft();
+		if (commits) expect(restored).toMatchObject({ prompt: next.prompt, attachments: [{ data: image.data }] });
+		else expect(restored).toMatchObject(previous);
+		expect(draftFiles()).toHaveLength(1);
 	});
 
 	it("does not retry an older failed save once a newer one is queued", async () => {
