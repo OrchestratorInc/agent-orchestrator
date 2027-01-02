@@ -1,6 +1,7 @@
 package httpd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -141,6 +142,39 @@ func TestGateLeavesCallersWithNoGrantAlone(t *testing.T) {
 	} {
 		if status, _, _ := f.do(call); status != http.StatusOK {
 			t.Errorf("%s %s: status %d, want 200", call.method, call.path, status)
+		}
+	}
+}
+
+// The log line is what tells a change by an agent from one by the user.
+func TestRequestLogNamesTheCaller(t *testing.T) {
+	f := newGateFixture(t)
+	secret := f.token("ci", access.LevelManage)
+	token := f.registry.List()[0]
+	var buf bytes.Buffer
+	handler := requestLogger(slog.New(slog.NewTextHandler(&buf, nil)), nil)(f.router)
+	for name, tc := range map[string]struct {
+		header, value string
+		credential    requestscope.Credential
+		want          string
+	}{
+		"user":        {want: "caller=user\n"},
+		"session":     {header: caller.Header, value: "api-1", want: "caller=session caller_id=api-1\n"},
+		"token":       {header: "Authorization", value: "Bearer " + secret, want: "caller=token caller_id=" + token.ID + "\n"},
+		"device":      {credential: requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: "phone-1"}, want: "caller=device caller_id=phone-1\n"},
+		"wrong token": {header: "Authorization", value: "Bearer " + access.TokenPrefix + "nope", want: "remote=192.0.2.1:1234\n"},
+	} {
+		buf.Reset()
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/sessions/api-1", nil)
+		if tc.header != "" {
+			req.Header.Set(tc.header, tc.value)
+		}
+		if tc.credential.Kind != "" {
+			req = req.WithContext(requestscope.WithCredential(req.Context(), tc.credential))
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		if got := buf.String(); !strings.HasSuffix(got, tc.want) || strings.Contains(got, secret) || strings.Contains(got, token.TokenHash) {
+			t.Errorf("%s: log line = %q, want it to end with %q and hold no secret", name, got, tc.want)
 		}
 	}
 }
@@ -686,13 +720,28 @@ func TestAOMCPHTTPEndpointAuthAndAgentTokenRefusal(t *testing.T) {
 			}
 		},
 	})
-	router := NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, APIDeps{
+	var logged bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: LevelTrace}))
+	router := NewRouterWithControl(config.Config{}, log, nil, APIDeps{
 		Access: registry,
 		AOMCP:  aoMCP,
 	}, ControlDeps{})
 	srv := httptest.NewServer(router)
-	defer srv.Close()
 	aoMCP.SetBaseURL(srv.URL)
+	defer func() {
+		srv.Close() // waits for the handlers, which write the lines
+		// The endpoint authenticates the session itself, after the gate took the request for the user's.
+		for _, want := range []string{"caller=session caller_id=ao-1\n", "caller=session caller_id=btw-run1-side-1\n"} {
+			if !strings.Contains(logged.String(), want) {
+				t.Errorf("no log line ends with %q in\n%s", want, logged.String())
+			}
+		}
+		for _, line := range strings.Split(logged.String(), "\n") {
+			if strings.Contains(line, "status=401") && strings.Contains(line, "caller=session") {
+				t.Errorf("a refused request is logged as a session's: %s", line)
+			}
+		}
+	}()
 
 	endpoint, headers, ok := aoMCP.ForSession("ao-1")
 	if !ok {

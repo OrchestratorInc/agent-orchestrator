@@ -228,36 +228,28 @@ func (s *HTTPService) endpointFor(macDomain, pathPrefix, id, computerUseTarget s
 
 // ServeSession authenticates and serves one Streamable HTTP MCP request for sessionID.
 func (s *HTTPService) ServeSession(w http.ResponseWriter, r *http.Request, sessionID string) {
-	id := strings.TrimSpace(sessionID)
-	cuaTarget := strings.TrimSpace(r.Header.Get(HeaderComputerUseTarget))
-	subject, valid := tokenSubject(id, cuaTarget)
-	if !valid || !s.verifyScopedToken(httpMACDomain, subject, bearerToken(r)) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	cfg, ok := s.resolveSessionConfig(r, id, false, cuaTarget)
-	if !ok {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return
-	}
-	ctx := context.WithValue(r.Context(), httpSessionConfigKey{}, cfg)
-	s.handler.ServeHTTP(w, r.WithContext(ctx))
+	s.serveScoped(w, r, sessionID, httpMACDomain, false)
 }
 
 // ServeSide authenticates and serves one Streamable HTTP MCP request for a side chat host.
 func (s *HTTPService) ServeSide(w http.ResponseWriter, r *http.Request, hostID string) {
-	id := strings.TrimSpace(hostID)
+	s.serveScoped(w, r, hostID, httpSideMACDomain, true)
+}
+
+func (s *HTTPService) serveScoped(w http.ResponseWriter, r *http.Request, sessionID, macDomain string, side bool) {
+	id := strings.TrimSpace(sessionID)
 	cuaTarget := strings.TrimSpace(r.Header.Get(HeaderComputerUseTarget))
 	subject, valid := tokenSubject(id, cuaTarget)
-	if !valid || !s.verifyScopedToken(httpSideMACDomain, subject, bearerToken(r)) {
+	if !valid || !s.verifyScopedToken(macDomain, subject, bearerToken(r)) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	cfg, ok := s.resolveSessionConfig(r, id, true, cuaTarget)
+	cfg, ok := s.resolveSessionConfig(r, id, side, cuaTarget)
 	if !ok {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	access.NoteCaller(r.Context(), access.Caller{Kind: access.CallerSession, ID: id})
 	ctx := context.WithValue(r.Context(), httpSessionConfigKey{}, cfg)
 	s.handler.ServeHTTP(w, r.WithContext(ctx))
 }

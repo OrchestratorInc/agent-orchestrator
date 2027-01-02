@@ -123,6 +123,23 @@ func CallerFrom(ctx context.Context) Caller {
 	return Caller{Kind: CallerUser}
 }
 
+type loggedCallerKey struct{}
+
+// WithLoggedCaller returns a context through which NoteCaller tells the request
+// logger, which runs before anything knows the caller, who made the request.
+func WithLoggedCaller(ctx context.Context) (context.Context, *Caller) {
+	logged := &Caller{}
+	return context.WithValue(ctx, loggedCallerKey{}, logged), logged
+}
+
+// NoteCaller records who made a request for its log line. The last one wins: an
+// endpoint that authenticates a session itself knows more than the access gate.
+func NoteCaller(ctx context.Context, caller Caller) {
+	if logged, ok := ctx.Value(loggedCallerKey{}).(*Caller); ok {
+		*logged = caller
+	}
+}
+
 // SeesProject reports whether the caller's grant reaches a project, so what one session says cannot name another's.
 func SeesProject(ctx context.Context, project string) bool {
 	grant := CallerFrom(ctx).Grant

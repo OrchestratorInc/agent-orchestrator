@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -67,6 +68,10 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			r, capturedErr := envelope.WithErrorCapture(r)
+			// Only the kind and ID of the caller are logged, never a secret; a request
+			// that the access gate refused to resolve has no caller on its line.
+			ctx, who := access.WithLoggedCaller(r.Context())
+			r = r.WithContext(ctx)
 			start := time.Now()
 			defer func() {
 				attrs := []any{
@@ -77,6 +82,12 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					"bytes", ww.BytesWritten(),
 					"duration", time.Since(start),
 					"remote", r.RemoteAddr,
+				}
+				if who.Kind != "" {
+					attrs = append(attrs, "caller", who.Kind)
+				}
+				if who.ID != "" {
+					attrs = append(attrs, "caller_id", who.ID)
 				}
 				captured := capturedErr()
 				if captured.Err != nil && ww.Status() >= http.StatusInternalServerError {
