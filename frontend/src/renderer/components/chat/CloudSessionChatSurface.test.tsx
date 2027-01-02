@@ -280,7 +280,10 @@ describe("CloudSessionChatSurface", () => {
 				// An older control plane ignores the agent asked for and answers for the running one.
 				cloudMocks.getSessionAgentAccount.mockImplementation(async (_org: string, _session: string, options?: { agent?: string }) =>
 					controlPlane === "current" && options?.agent === "claude-code" ? { agent: "claude-code", accountId: "b-1" } : { agent: "codex", accountId: "a-1" });
-				cloudMocks.setNextSessionAgentAccount.mockReset().mockResolvedValue({ agent: "claude-code", accountId: "b-2" });
+				let savePick = () => {};
+				cloudMocks.setNextSessionAgentAccount.mockReset().mockImplementation(() => new Promise((resolve) => {
+					savePick = () => resolve({ agent: "claude-code", accountId: "b-2" });
+				}));
 				renderSurface();
 				const picker = () => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch;
 				await waitFor(() => expect(picker()?.account?.value).toBe("a-1"));
@@ -297,6 +300,15 @@ describe("CloudSessionChatSurface", () => {
 				expect(cloudMocks.setNextSessionAgentAccount).toHaveBeenCalledExactlyOnceWith("org-1", session.id, { agent: "claude-code", accountId: "b-2" });
 				expect(cloudMocks.switchSessionAgentAccount).not.toHaveBeenCalled();
 				expect(picker().account.value).toBe("a-1");
+
+				cloudMocks.startInterfaceTransition.mockClear();
+				let sent = Promise.resolve();
+				act(() => { sent = cloudMocks.chatProps.mock.lastCall?.[0].onSend("now with Claude", undefined, "pick-then-send"); });
+				await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+				expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
+				savePick();
+				await act(async () => { await sent; });
+				expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledOnce();
 			});
 
 			it.each(["valid", "invalid"])("judges a failed turn by the %s bound login even when the default says otherwise", async (bound) => {

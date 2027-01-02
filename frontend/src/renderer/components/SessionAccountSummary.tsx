@@ -98,13 +98,20 @@ export function useNextAgentAccount(session: WorkspaceSession, nextHarness: stri
 }
 
 function useNextAccountPick(sessionId: string, harness: string | undefined, save: (sessionId: string, harness: string, accountId: string) => Promise<void>) {
+	const saving = useRef<Promise<void>>(undefined);
 	const { mutate, reset, variables, isPending, error } = useMutation({
 		retry: false,
-		mutationFn: (pick: { sessionId: string; harness: string; accountId: string }) => save(pick.sessionId, pick.harness, pick.accountId),
+		mutationFn: (pick: { sessionId: string; harness: string; accountId: string }) => {
+			const request = save(pick.sessionId, pick.harness, pick.accountId);
+			saving.current = request;
+			return request;
+		},
+		onSettled: () => { saving.current = undefined; },
 	});
 	const mine = Boolean(harness) && variables?.sessionId === sessionId && variables.harness === harness;
 	const onPick = useCallback((accountId: string) => { if (harness) mutate({ sessionId, harness, accountId }); }, [harness, mutate, sessionId]);
-	return { savingId: mine && isPending ? variables?.accountId : undefined, onPick, error: mine && error ? error.message : "", clearError: reset };
+	const saved = useCallback(() => saving.current ?? Promise.resolve(), []);
+	return { savingId: mine && isPending ? variables?.accountId : undefined, onPick, saved, error: mine && error ? error.message : "", clearError: reset };
 }
 
 function useNextAccountChoice({ savingId, onPick }: ReturnType<typeof useNextAccountPick>, ready: boolean, options: AccountChoice["options"], value?: string) {
@@ -127,7 +134,7 @@ export function useCloudNextAccount(session: WorkspaceSession, nextHarness: stri
 	const pick = useNextAccountPick(session.id, shown ? nextHarness : undefined, (sessionId, harness, accountId) => setNextAccount(orgId!, sessionId, harness, accountId));
 	const { options } = useCloudAccountOptions(accounts.data, nextHarness);
 	const choice = useNextAccountChoice(pick, shown && accounts.isSuccess && Boolean(saved.data), options, pick.savingId ?? saved.data?.accountId);
-	return { choice, error: pick.error, clearError: pick.clearError };
+	return { choice, saved: pick.saved, error: pick.error, clearError: pick.clearError };
 }
 
 type MoveRequest = { scope: object } & (

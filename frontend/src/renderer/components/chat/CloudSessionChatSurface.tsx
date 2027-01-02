@@ -2551,7 +2551,7 @@ export function CloudSessionChatSurface({
 	useEffect(() => {
 		if (switchError) uiUsage.errorShown("composer_send_failed", "inline", "composer", AGENT_SWITCH_FAILED);
 	}, [switchError]);
-	const startPickedSwitch = (pick: PendingAgentSwitch) => cloudSwitch.start(pick).then(
+	const startPickedSwitch = (pick: PendingAgentSwitch) => nextAccount.saved().then(() => cloudSwitch.start(pick)).then(
 		() => {
 			setChosenSwitch(undefined);
 			if (!cloud) return;
