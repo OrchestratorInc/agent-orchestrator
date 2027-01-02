@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/usagelimit"
 )
 
 // claudeShared are the parts of the computer's own Claude folder every account
@@ -248,8 +249,8 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 }
 
 type claudeUsageWindow struct {
-	Utilization *float64   `json:"utilization"`
-	ResetsAt    usageReset `json:"resets_at"`
+	Utilization *float64         `json:"utilization"`
+	ResetsAt    usagelimit.Reset `json:"resets_at"`
 }
 
 type claudeUsageBody struct {
@@ -300,7 +301,7 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 			out.Incomplete = true
 			return
 		}
-		if w.ResetsAt.invalid {
+		if w.ResetsAt.Invalid {
 			out.Incomplete = true
 			out.IncompleteScopes = append(out.IncompleteScopes, scope)
 			return
@@ -312,7 +313,7 @@ func (b claudeUsageBody) limits(now time.Time) domain.AgentAccountLimits {
 		if id == "five_hour" {
 			window.DurationMinutes = 5 * 60
 		}
-		window.ResetsAt = w.ResetsAt.at
+		window.ResetsAt = w.ResetsAt.At
 		out.Windows = append(out.Windows, window)
 	}
 	add("five_hour", "Session (5h)", "", r.FiveHour)
@@ -339,7 +340,7 @@ func (b claudeUsageBody) autoResumeResetAt(now time.Time) *time.Time {
 		return nil
 	}
 	valid := func(w *claudeUsageWindow) bool {
-		return w != nil && !w.ResetsAt.invalid && w.Utilization != nil && !math.IsNaN(*w.Utilization) &&
+		return w != nil && !w.ResetsAt.Invalid && w.Utilization != nil && !math.IsNaN(*w.Utilization) &&
 			!math.IsInf(*w.Utilization, 0) && *w.Utilization >= 0 && *w.Utilization <= 100
 	}
 	// Without a model-specific failure identity, a saturated model meter cannot
@@ -364,7 +365,7 @@ func (b claudeUsageBody) autoResumeResetAt(now time.Time) *time.Time {
 		if *w.Utilization < 100 {
 			continue
 		}
-		reset := w.ResetsAt.at
+		reset := w.ResetsAt.At
 		if reset == nil || !reset.After(now) {
 			return nil
 		}
