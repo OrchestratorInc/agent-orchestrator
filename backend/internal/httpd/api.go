@@ -29,6 +29,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	"github.com/aoagents/agent-orchestrator/backend/internal/receivedskills"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/codexplugins"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/devicetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/dictation"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -144,8 +145,10 @@ type APIDeps struct {
 	CloudSuggestions controllers.CloudSuggestionService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
+	// DeviceTestRunner serves device test dispatch from Cloud sessions; nil answers 501.
+	DeviceTestRunner *devicetest.Runner
 	// Devices serves simulators and emulators to sessions; nil answers 501.
-	Devices                  controllers.DeviceService
+	Devices controllers.DeviceService
 	Storage                  controllers.StorageService
 	PreviewServer            controllers.ManagedPreviewServer
 	SessionCapabilities      controllers.SessionCapabilityValidator
@@ -272,6 +275,7 @@ type API struct {
 	received      *controllers.ReceivedSkillsController
 	dev           *controllers.DevController
 	devices       *controllers.DevicesController
+	deviceTests   *controllers.DeviceTestsController
 	storage       *controllers.StorageController
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
@@ -375,6 +379,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		dev:           &controllers.DevController{Import: deps.DevImport},
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome, ActionBudget: max(cfg.RequestTimeout, browserActionBudget)},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		deviceTests:   &controllers.DeviceTestsController{Runner: deps.DeviceTestRunner},
 		storage:       &controllers.StorageController{Svc: deps.Storage},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
@@ -671,6 +676,7 @@ func (a *API) Register(root chi.Router) {
 			a.dev.Register(r)
 			a.browser.Register(r)
 			a.devices.Register(r)
+			a.deviceTests.Register(r)
 			a.storage.Register(r)
 			a.panes.Register(r)
 			a.cloudSuggest.Register(r)

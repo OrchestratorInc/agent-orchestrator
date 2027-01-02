@@ -24,7 +24,7 @@ export { DEFAULT_MACHINE_NOTE, FORGET_MACHINE_NOTE, RECONNECT_NOTE, type Machine
 // routes, the actions that change how the phone reaches it, and Forget at the
 // foot. Edit is a top app bar action. A route row copies its address on a tap
 // or a long press, as a settings row showing a value does.
-export function MachineDetail({ host, activeConfig, isDefault, status, switching, forgetting, testing, canTest, onTest, onMakeDefault, onReconnect, onForget, onEdit, onOrchestratorNotifications, notify }: MachineDetailProps) {
+export function MachineDetail({ host, activeConfig, isDefault, status, switching, forgetting, testing, canTest, onTest, onMakeDefault, onReconnect, onForget, onEdit, onOrchestratorNotifications, onDeviceTestRequests, notify }: MachineDetailProps) {
 	const t = useTheme();
 	// Under a clear pill bar the list starts below it, clear of the frost's 16dp seam too.
 	const barInset = useGlassBarInset();
@@ -100,6 +100,16 @@ export function MachineDetail({ host, activeConfig, isDefault, status, switching
 								onPress={onOrchestratorNotifications}
 								disabled={forgetting}
 								testID={`environment-orchestrator-notifications-${host.id}`}
+							/>
+						</GroupedSection>
+					) : null}
+					{onDeviceTestRequests ? (
+						<GroupedSection>
+							<GroupedRow
+								headline="Device test requests"
+								onPress={onDeviceTestRequests}
+								disabled={forgetting}
+								testID={`environment-device-test-requests-${host.id}`}
 							/>
 						</GroupedSection>
 					) : null}
