@@ -209,11 +209,13 @@ describe("render activity", () => {
 			const dialog = screen.getByRole("dialog");
 			expect(within(dialog).getByTitle("Turns by day").getAttribute("src")).toContain(renderOrigin);
 			rerender(chat("http://127.0.0.1:4001/tok456"));
+			expect(within(dialog).getByRole("status")).toHaveTextContent(/loading/i);
 			expect(within(dialog).getByRole("button", { name: "View source" })).toBeDisabled();
 			expect(within(dialog).getByRole("button", { name: "Save page" })).toBeDisabled();
 			expect(document.querySelector("iframe")).toBeNull();
 			act(() => resolveNext("http://ao-preview-4567.localhost:4001/r1"));
 			await waitFor(() => expect(within(dialog).getByTitle("Turns by day").getAttribute("src")).toMatch(/^http:\/\/ao-preview-4567\.localhost:4001\/r1#/));
+			expect(within(dialog).getByRole("status")).toBeEmptyDOMElement();
 		});
 
 		it("shows the note while the host is not connected", () => {

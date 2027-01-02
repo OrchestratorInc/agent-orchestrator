@@ -647,6 +647,7 @@ function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRend
 							</RenderAction>
 						) : null}
 					</div>
+					<span role="status" className="sr-only">{pending ? t("common.loading") : null}</span>
 					{!expanded ? null : pending ? (
 						<Loader2 aria-hidden="true" className="mx-auto size-icon-lg motion-safe:animate-spin" />
 					) : showSource ? (
