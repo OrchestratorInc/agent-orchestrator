@@ -2,6 +2,7 @@ import { apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
+import { cloudHostOrg } from "../lib/hosts";
 import { snapshotQuery, WorkspaceRequestError, retryWorkspaceRead, type FilesSource, isChangedWorkspaceFile, type WorkspaceFileSummary } from "./useSessionWorkspaceFiles";
 
 export type WorkspaceTreeEntry = components["schemas"]["WorkspaceTreeEntry"];
@@ -19,8 +20,9 @@ async function fetchSessionWorkspaceTree(
 	filter?: string,
 	signal?: AbortSignal,
 ): Promise<WorkspaceTreeResponse> {
-	const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/workspace/tree", {
-		...(source?.kind === "snapshot" ? { signal } : {}),
+	const reader = source?.kind === "snapshot" ? undefined : dir ? "files-browse" : "files";
+	const { data, error } = await clientForSessionHost(hostId, reader).GET("/api/v1/sessions/{sessionId}/workspace/tree", {
+		...(source?.kind === "snapshot" || cloudHostOrg(hostId) ? { signal } : {}),
 		params: {
 			path: { sessionId },
 			query: source?.kind === "snapshot" ? { path: dir || undefined, ...snapshotQuery(source), filter: filter || undefined } : dir ? { path: dir } : {},

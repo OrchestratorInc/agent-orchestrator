@@ -278,9 +278,11 @@ export function FileTree({
 	expandChanged = false,
 	workspaceReady = true,
 	onEmptyChange,
+	onBrowseDirectory,
 }: {
 	/** Told when the empty-folder drawing shows, so the preview beside it can drop its own. */
 	onEmptyChange?: (empty: boolean) => void;
+	onBrowseDirectory?: () => void;
 	/** Start the first row at the top edge (the Files split view's divider). */
 	flushTop?: boolean;
 	/** Changed-only: open every folder, including ones that appear later. */
@@ -318,6 +320,7 @@ export function FileTree({
 			flushTop={flushTop}
 			hostId={hostId}
 			onEmptyChange={onEmptyChange}
+			onBrowseDirectory={onBrowseDirectory}
 			onSelectPath={onSelectPath}
 			onPrefetchPath={onPrefetchPath}
 			selectedPath={selectedPath}
@@ -337,9 +340,11 @@ function WorkspaceFileTree({
 	onPrefetchPath,
 	flushTop,
 	onEmptyChange,
+	onBrowseDirectory,
 	workspaceReady,
 }: {
 	onEmptyChange?: (empty: boolean) => void;
+	onBrowseDirectory?: () => void;
 	workspaceReady: boolean;
  source?: FilesSource;
 	filterText: string;
@@ -370,21 +375,21 @@ function WorkspaceFileTree({
 
 	const rootQuery = useQuery({ ...sessionWorkspaceTreeQueryOptions(sessionId, "", "Unable to load workspace tree", hostId,source,searchFilter), enabled: workspaceReady && (snapshot || normalizedFilter.length === 0) });
 	const searchQuery = useQuery({
-		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, t("files.error.searchWorkspace"), hostId),
-		enabled: !snapshot && searchFilter.length > 0,
+		...sessionWorkspaceSearchQueryOptions(sessionId, searchFilter, t("files.error.searchWorkspace"), hostId, undefined, "files-browse"),
+		enabled: workspaceReady && !snapshot && searchFilter.length > 0,
 	});
 
 	const requested = directories.key === uiKey ? directories.requested : [];
 	const directoryQueries = useQueries({
 		queries: requested.map((dir) => ({
 			...sessionWorkspaceTreeQueryOptions(sessionId, dir, t("files.error.loadWorkspaceTree"), hostId,source),
-			enabled: normalizedFilter.length === 0 && directories.open.has(dir),
+			enabled: workspaceReady && normalizedFilter.length === 0 && directories.open.has(dir),
 		})),
 	});
 	const directoryEntries = new Map<string, WorkspaceTreeEntry[]>();
 	requested.forEach((dir, index) => {
 		const entries = directoryQueries[index]?.data?.entries;
-		if (entries) directoryEntries.set(dir, entries);
+		if (entries && directories.open.has(dir)) directoryEntries.set(dir, entries);
 	});
 	const lazyData = treeFromDirectories(rootQuery.data?.entries ?? [], directoryEntries);
 
@@ -432,7 +437,9 @@ function WorkspaceFileTree({
 					expandAll={normalizedFilter.length > 0}
 					flushTop={flushTop}
 					id={`workspace-files-${sessionId}`}
+					onBrowseDirectory={onBrowseDirectory}
 					onDirectoryExpanded={normalizedFilter ? undefined : loadChildren}
+					openDirectories={directories.key === uiKey ? directories.open : undefined}
 					onPrefetchPath={onPrefetchPath}
 					onSelectPath={onSelectPath}
 					selectedPath={selectedPath}
@@ -505,7 +512,9 @@ function PierreTreeSurface({
 	expandAll,
 	flushTop,
 	id,
+	onBrowseDirectory,
 	onDirectoryExpanded,
+	openDirectories,
 	onPrefetchPath,
 	onSelectPath,
 	selectedPath: selectedFile,
@@ -514,7 +523,9 @@ function PierreTreeSurface({
 	expandAll: boolean;
 	flushTop: boolean;
 	id: string;
+	onBrowseDirectory?: () => void;
 	onDirectoryExpanded?: (path: string, open: boolean) => void;
+	openDirectories?: ReadonlySet<string>;
 	onPrefetchPath?: (node: TreeNode) => void;
 	onSelectPath: (node: TreeNode) => void;
 	selectedPath: string | null;
@@ -523,13 +534,13 @@ function PierreTreeSurface({
 	const selectedPath = selectedFile && treePath(selectedFile);
 	const entries = useMemo(() => flattenTreeNodes(data), [data]);
 	const entriesByPath = useMemo(() => new Map(entries.map((entry) => [treePath(entry.path), entry])), [entries]);
-	const prefetch = useTreePrefetch(entriesByPath, onPrefetchPath);
+	const prefetch = useTreePrefetch(entriesByPath, (node) => {
+		if (node.type === "file" || onDirectoryExpanded) onPrefetchPath?.(node);
+	});
 	const entriesByPathRef = useRef(entriesByPath);
 	entriesByPathRef.current = entriesByPath;
 	const onSelectPathRef = useRef(onSelectPath);
 	onSelectPathRef.current = onSelectPath;
-	const onDirectoryExpandedRef = useRef(onDirectoryExpanded);
-	onDirectoryExpandedRef.current = onDirectoryExpanded;
 	const paths = useMemo(() => entries.map(pierrePath), [entries]);
 	const preparedInput = useMemo(() => preparePresortedFileTreeInput(paths), [paths]);
 	const gitStatus = useMemo(
@@ -549,7 +560,7 @@ function PierreTreeSurface({
 		flattenEmptyDirectories: false,
 		icons: TREE_ICONS,
 		unsafeCSS: TREE_UNSAFE_CSS,
-		initialExpansion: expandAll ? "open" : "closed",
+		initialExpansion: "closed",
 		initialSelectedPaths: selectedPath && entriesByPath.get(selectedPath)?.type === "file" ? [selectedPath] : [],
 		itemHeight: ROW_HEIGHT,
 		overscan: 8,
@@ -569,29 +580,27 @@ function PierreTreeSurface({
 	const hostRef = useTreeExpandAnimation(model);
 
 	useLayoutEffect(() => {
-		const expandedPaths = expandAll
-			? entries.filter((entry) => entry.type === "dir").map(pierrePath)
-			: model.getVisibleRows(0, model.getVisibleCount())
-				.filter((row) => row.kind === "directory" && row.isExpanded)
-				.map((row) => row.path);
-		model.resetPaths({ preparedInput, initialExpandedPaths: expandedPaths });
+		const folders = entries.filter((entry) => entry.type === "dir");
+		const initialExpandedPaths = folders.filter((entry) => expandAll || openDirectories?.has(entry.path)).map(pierrePath);
+		model.resetPaths({ preparedInput, initialExpandedPaths });
 		model.setGitStatus(gitStatus);
-	}, [entries, expandAll, gitStatus, model, preparedInput]);
-
-	useEffect(() => {
-		const loadExpandedDirectories = () => {
-			const load = onDirectoryExpandedRef.current;
-			if (!load) return;
-			for (const entry of entriesByPathRef.current.values()) {
-				const item = model.getItem(pierrePath(entry));
-				if (entry.type === "dir" && item && "isExpanded" in item) {
-					load(entry.path, item.isExpanded());
-				}
+		if (!onDirectoryExpanded && !onBrowseDirectory) return;
+		const expanded = new Set(initialExpandedPaths);
+		return model.subscribe(() => {
+			for (const entry of folders) {
+				const path = pierrePath(entry);
+				const item = model.getItem(path);
+				if (!item || !("isExpanded" in item)) continue;
+				const open = item.isExpanded();
+				if (expanded.has(path) === open) continue;
+				if (open) {
+					expanded.add(path);
+					onBrowseDirectory?.();
+				} else expanded.delete(path);
+				onDirectoryExpanded?.(entry.path, open);
 			}
-		};
-		loadExpandedDirectories();
-		return model.subscribe(loadExpandedDirectories);
-	}, [model]);
+		});
+	}, [entries, expandAll, gitStatus, model, onBrowseDirectory, onDirectoryExpanded, openDirectories, preparedInput]);
 
 	useLayoutEffect(() => {
 		if (!selectedPath || entriesByPath.get(selectedPath)?.type !== "file") return;

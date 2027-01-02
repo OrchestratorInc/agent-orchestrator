@@ -3,7 +3,7 @@ import type { paths } from "../../api/schema";
 import { aoBridge } from "./bridge";
 import { apiClient, reportingFetch } from "./api-client";
 import { markApiError, withApiErrorOwnership } from "./reported-errors";
-import { cloudDaemonBaseUrl, cloudDaemonClient } from "./cloud-cp/daemon-client";
+import { cloudDaemonBaseUrl, cloudDaemonClient, type CloudDaemonReader } from "./cloud-cp/daemon-client";
 import { cloudHostOrg, LOCAL_HOST, type HostId } from "./hosts";
 
 type ConnectedHost = { hostId: HostId; label: string; url: string; base: string; missedCheck?: true };
@@ -74,10 +74,10 @@ export function backgroundCIClient(hostId?: HostId) {
 	return clientForSessionHost(hostId);
 }
 
-export function clientForHost(hostId: HostId) {
+export function clientForHost(hostId: HostId, reader?: CloudDaemonReader) {
 	if (hostId === LOCAL_HOST) throw new Error("local is not a remote host");
 	const orgId = cloudHostOrg(hostId);
-	const cloud = orgId ? cloudDaemonClient(orgId) : undefined;
+	const cloud = orgId ? cloudDaemonClient(orgId, reader) : undefined;
 	if (cloud) return cloud;
 	const host = hosts.get(hostId);
 	if (!host) {
@@ -94,8 +94,8 @@ export function clientForHost(hostId: HostId) {
 }
 
 /** Resolve the daemon that owns a session at the point a request is made. */
-export function clientForSessionHost(hostId?: HostId) {
-	return hostId && hostId !== LOCAL_HOST ? clientForHost(hostId) : apiClient;
+export function clientForSessionHost(hostId?: HostId, reader?: CloudDaemonReader) {
+	return hostId && hostId !== LOCAL_HOST ? clientForHost(hostId, reader) : apiClient;
 }
 
 export async function connectHost(url: string, hostId?: HostId, shouldAdopt: () => boolean = () => true): Promise<ConnectedHost> {

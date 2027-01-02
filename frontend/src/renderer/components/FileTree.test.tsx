@@ -4,6 +4,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileTree } from "./FileTree";
+import { SessionFileExplorer } from "./SessionFileExplorer";
+import { TooltipProvider } from "./ui/tooltip";
+import * as hostClients from "../lib/host-clients";
+import { apiClient } from "../lib/api-client";
 import { buildWorkspaceFileTree, type TreeNode } from "../hooks/useSessionWorkspaceTree";
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
@@ -136,6 +140,11 @@ describe("FileTree", () => {
 		await userEvent.click(await findTreeRow("workspace-file-tree", "src/"));
 		await userEvent.click(await findTreeRow("workspace-file-tree", "src/nested/"));
 		expect(await findTreeRow("workspace-file-tree", "src/nested/old.go")).toBeInTheDocument();
+		await userEvent.click(await findTreeRow("workspace-file-tree", "src/"));
+		await act(() => view.client.invalidateQueries({ queryKey: ["session-workspace-tree", "sess-1"] }));
+		expect(await findTreeRow("workspace-file-tree", "src/")).toHaveAttribute("aria-expanded", "false");
+		await userEvent.click(await findTreeRow("workspace-file-tree", "src/"));
+		expect(await findTreeRow("workspace-file-tree", "src/nested/old.go")).toBeInTheDocument();
 		file = "new.go";
 		await act(() => view.client.invalidateQueries({ queryKey: ["session-workspace-tree", "sess-1"] }));
 		expect(await findTreeRow("workspace-file-tree", "src/nested/new.go")).toBeInTheDocument();
@@ -183,11 +192,13 @@ describe("FileTree", () => {
 			},
 		});
 
+		const browse = vi.fn();
 		renderWithQuery(
-			<FileTree changedOnly={false} changedOnlyData={[]} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="target" />,
+			<FileTree changedOnly={false} changedOnlyData={[]} onBrowseDirectory={browse} onSelectPath={vi.fn()} selectedPath={null} sessionId="sess-1" filterText="target" />,
 		);
 
 		expect(await findTreeRow("workspace-file-tree", "src/nested/target.ts")).toBeInTheDocument();
+		expect(browse).not.toHaveBeenCalled();
 		expect(getMock).toHaveBeenCalledTimes(1);
 		expect(getMock).toHaveBeenCalledWith(
 			"/api/v1/sessions/{sessionId}/workspace/search",
@@ -196,6 +207,56 @@ describe("FileTree", () => {
 				signal: expect.any(AbortSignal),
 			}),
 		);
+	});
+
+	it("clears automatic search expansion without treating it as directory browsing", async () => {
+		const browse = vi.fn();
+		getMock.mockImplementation(async (path: string, options: { params: { query: { path?: string } } }) => {
+			if (path.endsWith("/search")) return { data: { results: [{ path: "src/target.ts", status: "unmodified", binary: false }] } };
+			if (options.params.query.path) return treeResponse("src", []);
+			return treeResponse("", [{ path: "src", name: "src", type: "dir" }]);
+		});
+		const tree = (filterText: string) => <FileTree sessionId="filter" changedOnly={false} changedOnlyData={[]} selectedPath={null} onSelectPath={vi.fn()} onBrowseDirectory={browse} filterText={filterText} />;
+		const view = renderWithQuery(tree(""));
+		await findTreeRow("workspace-file-tree", "src/");
+		view.rerender(<QueryClientProvider client={view.client}>{tree("target")}</QueryClientProvider>);
+		await findTreeRow("workspace-file-tree", "src/target.ts");
+		view.rerender(<QueryClientProvider client={view.client}>{tree("")}</QueryClientProvider>);
+		const folder = await findTreeRow("workspace-file-tree", "src/");
+		await waitFor(() => expect(folder).toHaveAttribute("aria-expanded", "false"));
+		expect(browse).not.toHaveBeenCalled();
+		await userEvent.click(folder);
+		expect(browse).toHaveBeenCalledTimes(1);
+	});
+
+	it("stays in Files after reopening a filtered directory while the Cloud manifest loads", async ({ onTestFinished }) => {
+		const host = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue(apiClient);
+		onTestFinished(() => host.mockRestore());
+		const manifest = Promise.withResolvers<unknown>();
+		const file = { path: "src/target.ts", status: "modified", binary: false, size: 12, additions: 1, deletions: 0 };
+		getMock.mockImplementation(async (path: string) => {
+			if (path.endsWith("/manifest")) return manifest.promise;
+			if (path.endsWith("/search")) return { data: { results: [file] } };
+			if (path.endsWith("/tree")) return treeResponse("", [{ path: "src", name: "src", type: "dir" }]);
+			return new Promise(() => {});
+		});
+		renderWithQuery(<TooltipProvider><SessionFileExplorer sessionId="filtered" hostId="cloud:org-1" /></TooltipProvider>);
+		await userEvent.type(screen.getByRole("textbox", { name: "Filter files" }), "target");
+		await findTreeRow("workspace-file-tree", file.path);
+		const folder = await findTreeRow("workspace-file-tree", "src/");
+		await userEvent.click(folder);
+		await waitFor(() => expect(folder).toHaveAttribute("aria-expanded", "false"));
+		await userEvent.click(folder);
+		await findTreeRow("workspace-file-tree", file.path);
+		await act(async () => manifest.resolve({ data: {
+			sessionId: "filtered", files: [file], workspaceVersion: "v1", truncated: false,
+			sections: { committed: [], staged: [], unstaged: [file], untracked: [] },
+			summary: { additions: 1, deletions: 0, files: 1 },
+		} }));
+		await screen.findByRole("tab", { name: "Changes" });
+		expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+		expect(await findTreeRow("workspace-file-tree", file.path)).toBeInTheDocument();
+		expect(getMock.mock.calls.filter(([path]) => path.endsWith("/tree"))).toHaveLength(1);
 	});
 
 	it("renders the precomputed changed-only tree without calling the tree endpoint", async () => {

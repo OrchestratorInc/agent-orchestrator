@@ -27,7 +27,7 @@ function CloudSessionFiles({ orgId, session, ...props }: SessionFilesProps & { o
 	const { client, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const queryClient = useQueryClient();
 	const hostId = cloudHostId(orgId);
-	const workspaceReady = useCloudWorkspaceReady(session);
+	const workspaceReady = useCloudWorkspaceReady(session, "files");
 	const loaded = useCachedQueryData(sessionWorkspaceFilesQueryKey(session.id, hostId), true) !== undefined;
 	const restarting = useCloudSessionStartRequestInFlight(orgId, session.id);
 	const [restartError, setRestartError] = useState<string>();

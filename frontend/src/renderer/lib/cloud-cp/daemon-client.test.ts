@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionWorkspaceFilesQueryOptions } from "../../hooks/useSessionWorkspaceFiles";
+import { sessionWorkspaceTreeQueryOptions } from "../../hooks/useSessionWorkspaceTree";
 import { settingsQueryKey } from "../../hooks/useSettings";
 import { useUiStore } from "../../stores/ui-store";
 import { baseUrlForHost, clientForSessionHost } from "../host-clients";
 import { cloudHostId, sessionHostId, sessionUiKey } from "../hosts";
-import { cloudWorkerStartingWait, resetCloudWorkerStartingForTests } from "../cloud-worker-starting";
+import { cloudWorkerStartingWait, forgetCloudWorkerStarting, recordCloudWorkspaceStartupEvent, resetCloudWorkerStartingForTests } from "../cloud-worker-starting";
 import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
 import { queryClient } from "../query-client";
 import { appI18n } from "../../i18n";
@@ -12,7 +13,7 @@ import { appI18n } from "../../i18n";
 const request = vi.fn();
 const HOST = cloudHostId("org_1");
 const TREE = "/api/v1/sessions/{sessionId}/workspace/tree" as const;
-const tree = () => clientForSessionHost(HOST).GET(TREE, { params: { path: { sessionId: "ses_1" }, query: { path: "src" } } });
+const tree = (reader?: "files") => clientForSessionHost(HOST, reader).GET(TREE, { params: { path: { sessionId: "ses_1" }, query: { path: "src" } } });
 const answer = (status: number, body: unknown, headers: Record<string, string> = {}) => ({ status, headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 
 beforeEach(async () => {
@@ -82,19 +83,162 @@ describe("a Cloud organization as a session host", () => {
 		expect(request).toHaveBeenCalledTimes(4);
 	});
 
-	it("keeps a read waiting while the worker starts, then asks again", async () => {
+	it("tries Files on connect but waits for Retry-After once the worker says it is starting", async () => {
 		vi.useFakeTimers();
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
 		request.mockResolvedValueOnce(answer(503, { error: "unavailable", code: "WORKER_STARTING", message: "Starting." }, { "retry-after": "5" }));
 		request.mockResolvedValue(answer(200, { sessionId: "ses_1", path: "src", entries: [], truncated: false }));
-		const first = tree();
-		await vi.advanceTimersByTimeAsync(1_000);
-		const second = tree();
-		await vi.advanceTimersByTimeAsync(3_000);
+		const background = tree();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(request).not.toHaveBeenCalled();
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(3_900);
 		expect(request).toHaveBeenCalledTimes(1);
 		await vi.advanceTimersByTimeAsync(2_000);
-		expect((await first).data?.path).toBe("src");
-		expect((await second).data?.path).toBe("src");
+		expect((await files).data?.path).toBe("src");
+		expect((await background).data?.path).toBe("src");
 		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+	});
+
+	it("does not accept a late tree or release other reads on a replacement worker", async () => {
+		vi.useFakeTimers();
+		const connect = (sequence: number) => recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence, payload: {}, createdAt: new Date().toISOString() });
+		const previous = Promise.withResolvers<ReturnType<typeof answer>>();
+		const replacement = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValueOnce(previous.promise).mockReturnValueOnce(replacement.promise);
+		connect(1);
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(1);
+		forgetCloudWorkerStarting("org_1", "ses_1");
+		connect(2);
+		previous.resolve(answer(200, { path: "old", entries: [] }));
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(true);
+		replacement.resolve(answer(200, { path: "current", entries: [] }));
+		expect((await files).data?.path).toBe("current");
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+	});
+
+	it("returns a retryable error after repeated worker replacements", async () => {
+		for (let sequence = 1; sequence <= 4; sequence++) {
+			request.mockImplementationOnce(() => {
+				recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence, payload: {}, createdAt: new Date().toISOString() });
+				return Promise.resolve(answer(200, { path: "old", entries: [] }));
+			});
+		}
+		request.mockResolvedValue(answer(200, { path: "current", entries: [] }));
+		const result = await tree("files");
+		expect(result.response.status).toBe(503);
+		expect(result.error).toMatchObject({ code: "WORKER_UNAVAILABLE" });
+		expect(request).toHaveBeenCalledTimes(4);
+		expect((await tree("files")).data?.path).toBe("current");
+	});
+
+	it("keeps a read in flight across replayed connection events", async () => {
+		vi.useFakeTimers();
+		const connected = { type: "worker.connected", sessionId: "ses_1", sequence: 2, payload: {}, createdAt: new Date().toISOString() };
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", connected);
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { ...connected, type: "agent.ready", sequence: 3 });
+		const current = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValue(current.promise);
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(1);
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { ...connected, sequence: 1 });
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", connected);
+		current.resolve(answer(200, { path: "current", entries: [] }));
+		expect((await files).data?.path).toBe("current");
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+	});
+
+	it.each([
+		answer(200, { path: "old", entries: [] }),
+		answer(409, { code: "SESSION_PAUSED" }),
+		answer(402, { code: "PLAN_REQUIRED" }),
+		answer(504, { code: "WORKER_TIMEOUT" }),
+	])("drops a previous worker's %s even after the replacement is ready", async (late) => {
+		vi.useFakeTimers();
+		const previous = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValueOnce(previous.promise).mockResolvedValueOnce(answer(200, { path: "current", entries: [] }));
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(1);
+		const event = { sessionId: "ses_1", payload: {}, createdAt: new Date().toISOString() };
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { ...event, type: "worker.connected", sequence: 2 });
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { ...event, type: "agent.ready", sequence: 3 });
+		previous.resolve(late);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		expect((await files).data?.path).toBe("current");
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(useUiStore.getState().globalToasts).toHaveLength(0);
+	});
+
+	it.each(["tree", "manifest"] as const)("retries only the Files %s that timed out without extending the connect wait", async (slow) => {
+		vi.useFakeTimers();
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
+		const sibling = Promise.withResolvers<ReturnType<typeof answer>>();
+		const responses = {
+			tree: answer(200, { path: "src", entries: [] }),
+			manifest: answer(200, { sessionId: "ses_1", files: [] }),
+		};
+		let attempts = 0;
+		request.mockImplementation(async ({ path }: { path: string }) => {
+			if (!path.includes(`/workspace/${slow}`)) return sibling.promise;
+			if (++attempts === 1) return answer(504, { code: "WORKER_TIMEOUT" }, { "retry-after": "30" });
+			return responses[slow];
+		});
+		const changes = clientForSessionHost(HOST, "files").GET("/api/v1/sessions/{sessionId}/workspace/manifest", { params: { path: { sessionId: "ses_1" } } });
+		await vi.advanceTimersByTimeAsync(1);
+		const files = tree("files");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(true);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		expect(request).toHaveBeenCalledTimes(2);
+		sibling.resolve(responses[slow === "tree" ? "manifest" : "tree"]);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		expect((await changes).data?.sessionId).toBe("ses_1");
+		expect((await files).data?.path).toBe("src");
+		expect(request).toHaveBeenCalledTimes(3);
+	});
+
+	it("shares the manifest timeout policy when the summary starts the read first", async () => {
+		vi.useFakeTimers();
+		const slow = Promise.withResolvers<ReturnType<typeof answer>>();
+		request.mockReturnValueOnce(slow.promise)
+			.mockResolvedValueOnce(answer(200, { path: "", entries: [] }))
+			.mockResolvedValueOnce(answer(200, { sessionId: "ses_1", files: [] }));
+		const read = (reader?: "files") => queryClient.fetchQuery(sessionWorkspaceFilesQueryOptions("ses_1", undefined, HOST, reader));
+		const summary = read();
+		await vi.advanceTimersByTimeAsync(1);
+		const files = read("files");
+		await sessionWorkspaceTreeQueryOptions("ses_1", "", undefined, HOST).queryFn({});
+		slow.resolve(answer(504, { code: "WORKER_TIMEOUT" }));
+		await vi.advanceTimersByTimeAsync(1);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect((await summary).sessionId).toBe("ses_1");
+		expect(await files).toEqual(await summary);
+		expect(request).toHaveBeenCalledTimes(3);
+	});
+
+	it("keeps a child directory timeout local without bypassing the connection wait", async () => {
+		vi.useFakeTimers();
+		recordCloudWorkspaceStartupEvent("org_1", "ses_1", { type: "worker.connected", sessionId: "ses_1", sequence: 1, payload: {}, createdAt: new Date().toISOString() });
+		request.mockResolvedValueOnce(answer(200, { path: "", entries: [] }))
+			.mockResolvedValueOnce(answer(504, { code: "WORKER_TIMEOUT" }))
+			.mockResolvedValueOnce(answer(200, { path: "src", entries: [] }));
+		const read = (dir: string) => sessionWorkspaceTreeQueryOptions("ses_1", dir, undefined, HOST).queryFn({});
+		const child = read("src");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(request).not.toHaveBeenCalled();
+		await read("");
+		await vi.advanceTimersByTimeAsync(1);
+		expect(request).toHaveBeenCalledTimes(2);
+		expect(cloudWorkerStartingWait("org_1", "ses_1")).toBe(false);
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect((await child).path).toBe("src");
 	});
 
 	it("does not hold back a save, and sends nothing for a read dropped while waiting", async () => {
@@ -114,10 +258,10 @@ describe("a Cloud organization as a session host", () => {
 		expect(request).toHaveBeenCalledTimes(1);
 	});
 
-	it("reports a worker that keeps timing out", async () => {
+	it.each([undefined, "files"] as const)("reports a worker that keeps timing out for reader %s", async (reader) => {
 		vi.useFakeTimers();
 		request.mockResolvedValue(answer(504, { error: "timeout", code: "WORKER_TIMEOUT", message: "Timed out." }));
-		const read = tree();
+		const read = tree(reader);
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect((await read).error).toMatchObject({ code: "WORKER_TIMEOUT" });
 		expect(request).toHaveBeenCalledTimes(4);

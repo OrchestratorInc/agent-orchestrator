@@ -42,6 +42,10 @@ function startingAnswer(error: unknown): StartingAnswer | undefined {
 	return undefined;
 }
 
+export function isCloudWorkerTimeout(error: unknown): boolean {
+	return startingAnswer(error) === "timeout";
+}
+
 /** Whether an answer can mean the worker is still starting (see startingAnswer). */
 export function isCloudWorkerStarting(error: unknown): error is CloudCpError {
 	return startingAnswer(error) !== undefined;
@@ -141,9 +145,32 @@ export function noteCloudWorkerStarting(orgId: string, sessionId: string, error?
 	return waits;
 }
 
+const filesRetries = new Set<{ key: string; resume: () => void }>();
+
+export function waitForCloudFilesRetry(orgId: string, sessionId: string, signal: AbortSignal, delay: number): Promise<void> {
+	signal.throwIfAborted();
+	return new Promise((resolve) => {
+		const retry = { key: keyOf(orgId, sessionId), resume };
+		const timer = setTimeout(resume, delay);
+		function resume() {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", resume);
+			filesRetries.delete(retry);
+			resolve();
+		}
+		filesRetries.add(retry);
+		signal.addEventListener("abort", resume, { once: true });
+	});
+}
+
+function resumeFilesRetries(key: string) {
+	for (const retry of filesRetries) if (retry.key === key) retry.resume();
+}
+
 /** The session's worker answered (or its workspace reported ready): its reads go ahead. */
 export function noteCloudWorkerAnswered(orgId: string, sessionId: string): void {
 	const key = keyOf(orgId, sessionId);
+	resumeFilesRetries(key);
 	const entry = entries.get(key);
 	if (!entry) return;
 	if (entry.timer) clearTimeout(entry.timer);
@@ -152,9 +179,9 @@ export function noteCloudWorkerAnswered(orgId: string, sessionId: string): void 
 }
 
 /** Whether the session's workspace reads are waiting out a "still starting" answer. */
-export function cloudWorkerStartingWait(orgId: string, sessionId: string): boolean {
+export function cloudWorkerStartingWait(orgId: string, sessionId: string, reader?: "files"): boolean {
 	const entry = entries.get(keyOf(orgId, sessionId));
-	return entry !== undefined && entry.until > Date.now();
+	return entry !== undefined && (reader !== "files" || entry.attempts > 0) && entry.until > Date.now();
 }
 
 /** How long until the session's current backoff window ends (0 when none). */
@@ -168,15 +195,28 @@ export function subscribeCloudWorkerStarting(listener: () => void): () => void {
 	return () => { listeners.delete(listener); };
 }
 
-/** Resolves once the session's reads may be sent again; rejects when the signal fires first. */
-export function cloudWorkerStartingEnd(orgId: string, sessionId: string, signal: AbortSignal): Promise<void> {
+// Track only in-flight reads. A connection change invalidates their replies
+// even after the replacement is ready. A sibling timeout keeps the same worker.
+const pendingReads = new Set<{ key: string }>();
+
+function invalidateWorkerReads(key: string) {
+	for (const read of pendingReads) if (read.key === key) pendingReads.delete(read);
+}
+
+/** Waits for permission to send. Call the returned function on completion to release the read and check whether its worker is still current. */
+export function cloudWorkerStartingEnd(orgId: string, sessionId: string, signal: AbortSignal, reader?: "files"): Promise<() => boolean> {
 	return new Promise((resolve, reject) => {
 		const settle = () => {
-			if (!signal.aborted && cloudWorkerStartingWait(orgId, sessionId)) return;
+			if (!signal.aborted && cloudWorkerStartingWait(orgId, sessionId, reader)) return;
 			unsubscribe();
 			signal.removeEventListener("abort", settle);
-			if (signal.aborted) reject(signal.reason);
-			else resolve();
+			if (signal.aborted) {
+				reject(signal.reason);
+				return;
+			}
+			const read = { key: keyOf(orgId, sessionId) };
+			pendingReads.add(read);
+			resolve(() => pendingReads.delete(read));
 		};
 		const unsubscribe = subscribeCloudWorkerStarting(settle);
 		signal.addEventListener("abort", settle);
@@ -218,6 +258,10 @@ export function cloudWorkerStartingRetryDelay(orgId: string, sessionId: string, 
 /** How old a worker connect may be and still mean a workspace is being prepared now. */
 const FRESH_CONNECT_MS = 2 * 60_000;
 
+// Other subscribers can replay startup history. Remember its sequence even
+// after a successful read has cleared the wait, until the events age out.
+const recentStartup = new Map<string, { sequence: number; at: number }>();
+
 /**
  * Events the worker sends only once its workspace is prepared: the project's
  * Setup (which runs in the prepared checkout), the agent's start, or a Chat
@@ -227,25 +271,35 @@ const WORKSPACE_READY_EVENTS: ReadonlySet<string> = new Set(["workspace.setup", 
 
 /**
  * Follows a session's startup in its event stream: a worker that has just
- * connected is preparing its workspace, so its reads wait one window before
- * the first is sent; a sign that the workspace is ready ends any wait.
+ * connected may still be preparing its workspace. Files can try immediately.
+ * Background reads wait one window or until the worker answers.
  */
 export function recordCloudWorkspaceStartupEvent(orgId: string, sessionId: string, event: CloudCpClientEvent, now = Date.now()): void {
 	if (event.sessionId !== sessionId) return;
-	if (WORKSPACE_READY_EVENTS.has(event.type)) {
+	const ready = WORKSPACE_READY_EVENTS.has(event.type);
+	if (!ready && event.type !== "worker.connected" && event.type !== "worker.ready") return;
+	const key = keyOf(orgId, sessionId);
+	const seen = recentStartup.get(key);
+	if (seen && seen.sequence >= event.sequence) return;
+	const at = Date.parse(event.createdAt);
+	if (Number.isFinite(at) && now - at <= FRESH_CONNECT_MS) {
+		for (const [id, last] of recentStartup) if (now - last.at > FRESH_CONNECT_MS) recentStartup.delete(id);
+		recentStartup.set(key, { sequence: event.sequence, at });
+	} else if (!ready) return;
+	if (ready) {
 		noteCloudWorkerAnswered(orgId, sessionId);
 		return;
 	}
-	if (event.type !== "worker.connected" && event.type !== "worker.ready") return;
-	const at = Date.parse(event.createdAt);
-	if (!Number.isFinite(at) || now - at > FRESH_CONNECT_MS) return;
+	invalidateWorkerReads(key);
+	resumeFilesRetries(key);
 	// A connect starts a new worker's backoff, without stretching one already running.
 	if (cloudWorkerStartingWait(orgId, sessionId)) return;
-	setEntry(keyOf(orgId, sessionId), { attempts: 0, timeouts: 0 }, FIRST_WAIT_MS, now);
+	setEntry(key, { attempts: 0, timeouts: 0 }, FIRST_WAIT_MS, now);
 }
 
 /** Forgets a session's backoff, as when its worker went away: the next worker starts afresh. */
 export function forgetCloudWorkerStarting(orgId: string, sessionId: string): void {
+	invalidateWorkerReads(keyOf(orgId, sessionId));
 	noteCloudWorkerAnswered(orgId, sessionId);
 }
 
@@ -253,5 +307,8 @@ export function forgetCloudWorkerStarting(orgId: string, sessionId: string): voi
 export function resetCloudWorkerStartingForTests(): void {
 	for (const entry of entries.values()) if (entry.timer) clearTimeout(entry.timer);
 	entries.clear();
+	for (const retry of filesRetries) retry.resume();
+	pendingReads.clear();
+	recentStartup.clear();
 	notify();
 }
