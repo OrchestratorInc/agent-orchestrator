@@ -146,6 +146,9 @@ func (c *commandContext) verifyThere(ctx context.Context, log io.Writer, root st
 	if err != nil {
 		return nil, usageError{err}
 	}
+	if err := errors.Join(verify.RefuseForks(ctx, root, own), verify.RefuseForks(ctx, root, others)); err != nil {
+		return nil, notTestedError{reason: err.Error()}
+	}
 	there := &commandContext{deps: c.deps, host: run.machine}
 	conn, name, err := there.dialVerify(ctx)
 	if err != nil {
@@ -709,6 +712,9 @@ func publish(root *os.Root, arriving string, names []string) (err error) {
 	return nil
 }
 
+// maxVerifyFiles keeps a machine that never stops sending from filling this one's disk.
+var maxVerifyFiles int64 = 4 << 30
+
 // unpackInto puts the files of the tar in dir, and none outside it.
 func unpackInto(dir string, in io.Reader) (names, unread []string, err error) {
 	root, err := os.OpenRoot(dir)
@@ -716,7 +722,13 @@ func unpackInto(dir string, in io.Reader) (names, unread []string, err error) {
 		return nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
-	for files := tar.NewReader(in); ; {
+	limited := &io.LimitedReader{R: in, N: maxVerifyFiles}
+	defer func() {
+		if err != nil && limited.N <= 0 {
+			err = fmt.Errorf("its files are larger than %d MB together", maxVerifyFiles>>20)
+		}
+	}()
+	for files := tar.NewReader(limited); ; {
 		header, err := files.Next()
 		if errors.Is(err, io.EOF) {
 			return nil, nil, errors.New("the connection ended before all of it was sent")
@@ -739,7 +751,7 @@ func unpackInto(dir string, in io.Reader) (names, unread []string, err error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		_, err = io.Copy(file, files) //nolint:gosec // the person's own machine sends it
+		_, err = io.Copy(file, files) //nolint:gosec // maxVerifyFiles is its limit
 		if err := errors.Join(err, file.Close()); err != nil {
 			return nil, nil, err
 		}

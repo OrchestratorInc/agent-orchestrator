@@ -14,10 +14,14 @@ import (
 
 const verifyRunPath = "/api/v1/verify-run"
 
+const verifyRunOff = "Test suite is off there. The Orchestrator app turns it on when it connects to that machine " +
+	"while Test suite is on in the app (Settings > General, with Developer mode on), and so does `ao remote setup`."
+
 // UseVerifyHost sets what tests a change that another of the account's
-// computers sends. It reads and writes the connection until the test ends.
-func (m *LANManager) UseVerifyHost(host func(context.Context, io.ReadWriter) error) {
-	m.verifyHost = host
+// computers sends, while enabled says that this machine takes part in the Test
+// suite preview. It reads and writes the connection until the test ends.
+func (m *LANManager) UseVerifyHost(host func(context.Context, io.ReadWriter) error, enabled func(context.Context) bool) {
+	m.verifyHost, m.verifyOn = host, enabled
 }
 
 // serveVerifyRun tests the change of another computer on this machine. That
@@ -29,6 +33,10 @@ func (m *LANManager) serveVerifyRun(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.verifyHost == nil {
 		http.NotFound(w, r)
+		return
+	}
+	if !m.verifyOn(r.Context()) {
+		refuseLoopback(w, verifyRunOff)
 		return
 	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {

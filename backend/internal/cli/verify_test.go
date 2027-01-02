@@ -240,6 +240,37 @@ func TestVerifySaysWhyThereIsNoVideo(t *testing.T) {
 	}
 }
 
+func TestATestReachesTheSessionsBrowser(t *testing.T) {
+	app := httptest.NewServer(http.NotFoundHandler())
+	defer app.Close()
+	verifyTestRepo(t, `{"version":1,"start":"exit 3","url":"http://127.0.0.1:9/"}`)
+	setBrowserIdentity(t)
+	capture := &browserRequestCapture{}
+	writeRunFileFor(t, setConfigEnv(t), browserCLIServer(t, capture))
+	env := filepath.Join(t.TempDir(), "env")
+	if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", t.TempDir(), "--url", app.URL, "--", "env >'"+env+"'"); err != nil {
+		t.Fatalf("err = %v, output %q", err, out)
+	}
+	testEnv, err := os.ReadFile(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, variable := range os.Environ() {
+		name, value, _ := strings.Cut(variable, "=")
+		t.Setenv(name, value)
+		_ = os.Unsetenv(name)
+	}
+	for line := range strings.Lines(string(testEnv)) {
+		if name, value, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "="); ok {
+			_ = os.Setenv(name, value)
+		}
+	}
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "browser", "status")
+	if err != nil || !strings.Contains(out, "Browser runtime: connected") || capture.capability != "capability-1" {
+		t.Fatalf("err = %v, capability %q, output %q", err, capture.capability, out)
+	}
+}
+
 // Without a browser service, agent-browser gives the run a browser that the
 // test's own `ao browser` reaches, also in a session of the desktop app.
 func TestVerifyWithABrowserOfItsOwn(t *testing.T) {

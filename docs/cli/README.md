@@ -332,7 +332,7 @@ this grant is read, and session.send needs operate
 | `3` | A person must act: the session waits for an answer or an approval. |
 | `4` | Still going when the wait ended. Do not start it again. |
 | `5` | Refused: by the grant or the token, or by a rule of the command, such as `ao artifact share` on a link only the user may change. Do not retry; tell the person what was refused. |
-| `77` | `ao verify` only: nothing could be tested, for lack of Docker or of the chosen machine. No test failed; the message says what is missing. |
+| `77` | `ao verify` only: nothing could be tested, for lack of Docker or of the chosen machine, or because a pull request of `--with` comes from a fork and `--trust` does not name it. No test failed; the message says what is missing. |
 
 A failed command prints its error on stderr. When the error is a mistyped
 command, subcommand or flag, `Did you mean this?` follows with the closest
@@ -755,7 +755,7 @@ the report. Re-running skips rows that already exist.
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
 | `ao preview forward <session> [--host <name>]` | `GET /api/v1/sessions/{id}`; with `--host` then one `GET /api/v1/loopback-tunnel?port=` WebSocket on that machine for each connection to the printed address, until interrupted |
-| `ao verify [--base <branch>] [--as-is] [--with <branch or pull request>] [--repo <name>=<folder>] [--url <address>] [--on <machine>] [--size <width>x<height>] [--with-me] [-- <test>]` | `GET /settings` for the chosen machine and, in a session, `GET /projects/{id}` for its base branch; merges the newest base branch into a copy; runs locally, or on a remote host over one `/verify-run` WebSocket; adds its report to the session's artifacts |
+| `ao verify [--base <branch>] [--as-is] [--with <branch or pull request>] [--trust <pull request>] [--repo <name>=<folder>] [--url <address>] [--on <machine>] [--size <width>x<height>] [--with-me] [-- <test>]` | `GET /settings` for the chosen machine and, in a session, `GET /projects/{id}` for its base branch; merges the newest base branch into a copy; runs locally, or on a remote host over one `/verify-run` WebSocket; adds its report to the session's artifacts |
 | `ao verify say <subtitle>` | runs locally, in the test of `ao verify`: starts a scene of its video |
 | `ao verify cut` | runs locally, in the test of `ao verify`: leaves out what follows |
 | `ao verify ask <step>` | runs locally, in the test of `ao verify --with-me`: hands a step to the person who takes part |
@@ -976,8 +976,9 @@ at once.
 
 The app keeps the switch in the daemon (`PATCH /api/v1/settings/test-suite`), turns
 it off with Developer mode, and sends it to the connected remote hosts and to
-Orchestrator Cloud, whose sessions follow at the next start of their worker. An
-older host or control plane ignores it. `AO_TEST_SUITE=1` stands for the switch
+Orchestrator Cloud, whose sessions follow at the next start of their worker. A host
+tests for another computer only while the switch is on there: otherwise that `ao verify`
+says so and ends with exit code 77. An older host or control plane ignores it. `AO_TEST_SUITE=1` stands for the switch
 where no app can be asked: in a Cloud session, and while `ao remote setup` sets up
 a machine.
 

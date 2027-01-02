@@ -2021,7 +2021,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	if tcp, ok := srv.Addr().(*net.TCPAddr); ok {
 		lan.SetDaemonPort(tcp.Port)
 	}
-	lan.UseVerifyHost(managedPreview.TestForAnotherComputer)
+	lan.UseVerifyHost(managedPreview.TestForAnotherComputer, settingsSvc.TestSuiteEnabled)
 	bs.LAN = lan
 
 	// Restore Connect Mobile across a daemon restart: if the bridge was left

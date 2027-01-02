@@ -148,7 +148,7 @@ const unfinishedSuffix = ".unfinished"
 func (o *Options) clearLeftovers(ctx context.Context) (finished func()) {
 	marker := filepath.Join(o.LockDir, o.project+unfinishedSuffix)
 	left := unfinished{Root: o.Root, URL: o.Recipe.URL, Stop: o.Recipe.Stop, Port: o.port, Repos: map[string]string{},
-		Older: stopUnfinished(ctx, marker, os.Environ(), o.Log)}
+		Older: stopUnfinished(ctx, marker, o.environment(), o.Log)}
 	for _, repo := range o.Repos {
 		left.Repos[repo.Name] = repo.Dir
 	}

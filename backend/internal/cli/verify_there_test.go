@@ -96,6 +96,11 @@ func aRemoteHost(t *testing.T, tests bool, opened func(address string)) (stop fu
 
 func aRemoteHostThat(t *testing.T, tests func(context.Context, io.ReadWriter) error, opened func(address string)) (stop func()) {
 	t.Helper()
+	return aRemoteHostWithSwitch(t, true, tests, opened)
+}
+
+func aRemoteHostWithSwitch(t *testing.T, testSuite bool, tests func(context.Context, io.ReadWriter) error, opened func(address string)) (stop func()) {
+	t.Helper()
 	tab.show("")
 	cfg := setConfigEnv(t)
 	account := httptest.NewServer(http.NotFoundHandler())
@@ -110,7 +115,7 @@ func aRemoteHostThat(t *testing.T, tests func(context.Context, io.ReadWriter) er
 	}), otherMachine, 0, slog.New(slog.DiscardHandler), nil)
 	lan.SetPasswordHash(mobilebridge.HashPassword(forwardPassword))
 	if tests != nil {
-		lan.UseVerifyHost(tests)
+		lan.UseVerifyHost(tests, func(context.Context) bool { return testSuite })
 	}
 	port, err := lan.Start(0)
 	if err != nil {
@@ -216,6 +221,43 @@ func TestVerifyRunsOnTheMachineThatNewAgentsStartOn(t *testing.T) {
 	out, _, err = executeCLI(t, noBrowserProgram, "verify", "--out", dir, "--on", "build box", "--", "FLOW_EXIT=4 ./flow.sh")
 	if err == nil || ExitCode(err) != 1 || !strings.Contains(out, "exit status 4") {
 		t.Errorf("a failed test: err = %v\n%s", err, out)
+	}
+}
+
+func TestAForksCodeRunsOnlyWhenItIsTrusted(t *testing.T) {
+	asked := false
+	stop := aRemoteHostThat(t, func(context.Context, io.ReadWriter) error { asked = true; return nil }, nil)
+	root := shopCheckout(t, runningApp(t))
+	origin := filepath.Join(filepath.Dir(root), "acme", "shop")
+	for _, args := range [][]string{{"checkout", "-q", "--detach"}, {"mv", ".gitignore", ".ao/theirs"}, {"commit", "-q", "-m", "theirs"}, {"update-ref", "refs/pull/12/head", "HEAD"}, {"switch", "-q", "-"}} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", origin, "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	verifyFork := func(args ...string) (ran bool, err error) {
+		t.Helper()
+		out, _, err := executeCLI(t, noBrowserProgram, append(append([]string{"verify", "--out", t.TempDir(), "--with", "#12"}, args...), "--", "echo the test ran")...)
+		if ran = strings.Contains(out, "\nthe test ran\n"); ran && !strings.Contains(out, "This change edits .ao/theirs, which decides what is tested") {
+			t.Errorf("it does not say that the pull request edits the test:\n%s", out)
+		}
+		return ran, err
+	}
+	for _, machine := range []string{"here", "build box"} {
+		ran, err := verifyFork("--on", machine)
+		if ran || asked || ExitCode(err) != exitNotTested || !strings.Contains(err.Error(), "#12 is on no branch of its repository") {
+			t.Errorf("on %s: ran %v, asked the other machine %v, err = %v", machine, ran, asked, err)
+		}
+	}
+	if _, err := verifyFork("--trust", "#13"); ExitCode(err) != 2 {
+		t.Errorf("trust in another pull request: err = %v", err)
+	}
+	if ran, err := verifyFork("--on", "here", "--trust", "#12"); err != nil || !ran {
+		t.Errorf("trusted here: ran %v, err = %v", ran, err)
+	}
+	stop()
+	aRemoteHost(t, true, nil)
+	if ran, err := verifyFork("--on", "build box", "--trust", "#12"); err != nil || !ran {
+		t.Errorf("trusted there: ran %v, err = %v", ran, err)
 	}
 }
 
@@ -625,6 +667,13 @@ func TestAReportArrivesWholeOrNotAtAll(t *testing.T) {
 		}
 		old("interrupted")
 	}
+	limit := maxVerifyFiles
+	maxVerifyFiles = 3 << 10
+	if _, err := deliver(t, folder, out, result, 0); err == nil || !strings.Contains(err.Error(), "its files are larger than") {
+		t.Errorf("too much arrives: err = %v", err)
+	}
+	maxVerifyFiles = limit
+	old("too large")
 	missing := result
 	missing.TestLog = "test.log"
 	if _, err := deliver(t, folder, out, missing, 0); err == nil || !strings.Contains(err.Error(), "test.log is not among its files") {
@@ -849,6 +898,15 @@ func TestVerifySaysWhenNothingCanBeTested(t *testing.T) {
 	verify("New agents start on", "--on", "here")
 }
 
+func TestAMachineWithTestSuiteOffTestsNothing(t *testing.T) {
+	aRemoteHostWithSwitch(t, false, func(context.Context, io.ReadWriter) error { t.Error("it tests"); return nil }, nil)
+	shopCheckout(t, runningApp(t))
+	_, _, err := executeCLI(t, noBrowserProgram, "verify", "--out", t.TempDir(), "--", "true")
+	if ExitCode(err) != exitNotTested || !strings.Contains(err.Error(), "not tested: Build Box: Test suite is off there") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 // The test is of the change as it would land, here and on another machine.
 func TestVerifyTestsTheChangeWithTheNewestMain(t *testing.T) {
 	aRemoteHost(t, true, nil)
@@ -866,6 +924,10 @@ func TestVerifyTestsTheChangeWithTheNewestMain(t *testing.T) {
 		}
 	}
 	land("landed.txt", "meanwhile")
+	land(".ao/landed", "not this change's")
+	recipeFile, script := filepath.Join(root, ".ao/verify.json"), filepath.Join(root, ".ao/flow.sh")
+	recipe, _ := os.ReadFile(recipeFile)
+	const note = "decides what is tested"
 	for _, machine := range []string{"build box", hereMachine} {
 		dir := t.TempDir()
 		out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", machine, "--out", dir, "--", "cat landed.txt && ./flow.sh")
@@ -878,8 +940,26 @@ func TestVerifyTestsTheChangeWithTheNewestMain(t *testing.T) {
 				t.Errorf("%s: the report lacks %q", machine, want)
 			}
 		}
-		if out, _, err := executeCLI(t, noBrowserProgram, "verify", "--on", machine, "--as-is", "--out", dir, "--", "test ! -e landed.txt && ./flow.sh"); err != nil {
-			t.Errorf("%s: --as-is: err = %v\n%s", machine, err, out)
+		if strings.Contains(string(page)+out, note) {
+			t.Errorf("%s: an edit of the recipe that is not this change's:\n%s", machine, out)
+		}
+		if err := errors.Join(os.WriteFile(recipeFile, append(slices.Clone(recipe), '\n'), 0o600), os.WriteFile(script, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"--as-is", "--", "test ! -e landed.txt && ./flow.sh"}, {"--", "./flow.sh"}} {
+			out, _, err := executeCLI(t, noBrowserProgram, append([]string{"verify", "--on", machine, "--out", dir}, args...)...)
+			if err != nil {
+				t.Errorf("%s: %v: err = %v\n%s", machine, args, err, out)
+			}
+			page, _ := os.ReadFile(filepath.Join(dir, "report.html"))
+			for _, want := range []string{".ao/verify.json", ".ao/flow.sh", note} {
+				if !strings.Contains(string(page), want) || !strings.Contains(out, want) {
+					t.Errorf("%s: %v: the report or the output lacks %q:\n%s", machine, args, want, out)
+				}
+			}
+		}
+		if err := errors.Join(os.WriteFile(recipeFile, recipe, 0o600), os.Remove(script)); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "--base", "typo", "--out", t.TempDir()); ExitCode(err) != 2 || !strings.Contains(err.Error(), "--base typo: ") {

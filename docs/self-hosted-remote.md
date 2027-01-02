@@ -26,7 +26,8 @@ It connects with your system's `ssh`, then:
 
 1. checks the machine
 2. installs Docker with Compose, and lets the user there run it. That user joins
-   the `docker` group, which equals root on that machine. This Docker keeps the
+   the `docker` group, which equals root on that machine: see [One machine, one
+   circle of trust](#one-machine-one-circle-of-trust). This Docker keeps the
    ports of a project to the machine, unless the project names an address, such
    as `0.0.0.0:3000:3000`. A Docker that was there before keeps its settings.
 3. installs Google Chrome, ffmpeg and agent-browser on Ubuntu and Debian, so that
@@ -45,12 +46,23 @@ It connects with your system's `ssh`, then:
 8. lists what is left for you, such as signing in to a coding agent
 
 No sign-in, stored token, key or password leaves your computer. A project's setup
-commands are copied unless they look like they hold a secret, so check them
-first. If a step fails, run the same
+commands are copied unless they look like they hold a secret. Setup ends with the
+list of those it copied: check them, since an unusual secret can pass. If a step fails, run the same
 command again: it skips what is done. Each run copies your settings again, so a
 setting you changed on the machine goes back to yours. Without a terminal, for example when an
 agent runs it, it prints the links and exits with code 10; run it again after you
 approved them.
+
+### One machine, one circle of trust
+
+All sessions, tests and projects on a machine run as the same user. Whatever runs
+there, also the code of a pull request under test, can use the machine's GitHub
+sign-in and the sign-ins of its coding agents, read the other projects there, and
+through Docker change the whole machine. So:
+
+- test only code there that you would run on your own computer
+- use another machine for work that has to stay apart
+- keep passwords and keys of your live systems off it
 
 ### Copy your settings
 
@@ -66,8 +78,9 @@ The file holds how sessions start, default agents, models and permission modes,
 notifications, and each project's branch, rules, agents, reviewers and setup
 commands. It never holds sign-ins, tokens, keys, the values of environment
 variables, connectors, automations or routines, nor text that looks like a secret
-or names a folder of your computer. It lists what it left out, so that you can
-set it by hand. A project's settings go to the project with the same repository,
+or names a folder of your computer. `ao config export` lists the setup commands
+that it copied, for you to check, and what it left out, so that you can set it by
+hand. A project's settings go to the project with the same repository,
 so add the project first. Import only a file you made yourself: a project's setup
 commands in it run on that machine.
 
@@ -334,6 +347,11 @@ sessions.
   scoped credential, so re-pair the host with the account afterward. Every
   device signed in to the account holds the same scoped credential, so one of
   them cannot be revoked alone; sign it out of the account.
+- On a computer that is signed in with `ao login`, agents can use that sign-in
+  too: with `--host` they start work on the account's other machines, with
+  `ao verify --on` they run a command there, and with `ao preview forward` they
+  open an app there, all with the rights of the user there. `ao logout` ends
+  that; it also unlinks the computer.
 - Host-ID checks prevent connecting to the wrong host, but not an active
   network attacker or a copied AO data directory. Desktop credentials are stored
   in `~/.ao/remotes.json` (or `AO_DATA_DIR/remotes.json`) with owner-only

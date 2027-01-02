@@ -156,19 +156,33 @@ var projectConfigNotCopied = map[string]string{
 var (
 	copiedSecret = regexp.MustCompile(`(?i)(?:token|secret|passwd|password|passphrase|api[_-]?key|private[_-]?key|credentials?)[a-z0-9_-]*["'\\]*\s*[:=]\s*["'\\]*[^\s"'\\$<{]` +
 		`|--?(?:token|secret|password|api-key)\s+["']?[^\s"'$<{-]` +
+		`|--pass\s+["']?[^\s"'$<{-]` +
+		`|\bpass(?:word|phrase)\s+is\s+(?:["'` + "`" + `][^\s"'` + "`" + `$<{]{3,}["'` + "`" + `]|(?:[^\s$<{]*[a-z][^\s]*\d|\d[^\s]*[a-z])[^\s.,;)]*(?:$|[.,;)\r\n]))` +
 		`|\b(?:echo|printf)\s+(?:-[a-z]+\s+)*(?:["']?%s(?:\\n)?["']?\s+)?["']?[^\s"'$<{%` + "`" + `-][^|\n]*\|[^|;&\n]*--(?:password-stdin|with-token)` +
 		`|--(?:password-stdin|with-token)\b[^|;&\n]*<<<\s*["']?[^\s"'$<{` + "`" + `]` +
 		`|\b(?:bearer|basic)\s+[a-z0-9._~+/=-]{12,}` +
 		`|\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|akia|asia|aiza|eyj)[a-z0-9_-]{12,}` +
-		`|-----begin|hooks\.slack\.com/services/|https?://[^\s/@]+@|[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]*@`)
-	copiedLongToken = regexp.MustCompile(`[A-Za-z0-9+_=-]{32,}`)
+		`|-----begin|hooks\.slack\.com/(?:services|triggers|workflows)/|discord(?:app)?\.com/api/webhooks/|webhook\.office\.com/webhook|hooks\.zapier\.com/hooks/|https?://[^\s/@]+@|[a-z][a-z0-9+.-]*://[^\s/@]+:[^\s/@]*@`)
+	copiedLongToken  = regexp.MustCompile(`[A-Za-z0-9+_=-]{32,}`)
+	copiedPlainToken = regexp.MustCompile(`\b(?:[a-z0-9]{40,}|[A-Z0-9]{40,})\b`)
+	// Commits and image digests look the same, so this is a secret only as a key's value or after a login.
+	copiedHexKey = regexp.MustCompile(`(?i)^(?:[0-9a-f]{32,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$`)
+	copiedValue  = regexp.MustCompile(`([A-Za-z0-9_.-]+)["'\\]*\s*([=:])\s*["'\\]*([^\s"'\\,;&|)=][^\s"'\\,;&|)]*)`)
+	// A whole line or field: "all tests must pass: run them" is none.
+	copiedPassField = regexp.MustCompile(`(?im)(?:^|["'{,])\s*(?:-\s+)?(?:[a-z0-9_.-]*[_.-])?pass["']?\s*:\s*["']?([^\s"',}]+)["']?\s*(?:$|[,}])`)
+	plainValue      = regexp.MustCompile(`(?i)^(?:\d{1,3}|true|false|yes|no|on|off)$`)
 	copiedLocalPath = regexp.MustCompile(`(?i)/users/[^/\s]|/home/[^/\s]|/volumes/|/opt/homebrew|\b[a-z]:\\|^(?:/|file:)`)
 )
 
 // unsafeToCopy says why text must stay on this computer, or "".
 func unsafeToCopy(text string) string {
-	if copiedSecret.MatchString(text) || literalLogin(text) {
+	if copiedSecret.MatchString(text) || secretByName(text) || literalLogin(text) {
 		return "it may hold a secret"
+	}
+	for _, token := range copiedPlainToken.FindAllString(text, -1) {
+		if strings.ContainsAny(token, "0123456789") && !copiedHexKey.MatchString(token) {
+			return "it may hold a secret"
+		}
 	}
 	for _, token := range copiedLongToken.FindAllString(text, -1) {
 		digits, upper, lower := strings.ContainsAny(token, "0123456789"), strings.ToLower(token) != token, strings.ToUpper(token) != token
@@ -182,6 +196,40 @@ func unsafeToCopy(text string) string {
 	}
 	return ""
 }
+
+// secretByName is whether text gives a literal value to a short name for a
+// password, such as DB_PASS or MYSQL_PWD, or hex digits to a key.
+func secretByName(text string) bool {
+	literal := func(value string) bool { return written(value) && !plainValue.MatchString(value) }
+	for _, found := range copiedPassField.FindAllStringSubmatch(text, -1) {
+		if literal(found[1]) {
+			return true
+		}
+	}
+	for _, found := range copiedValue.FindAllStringSubmatch(text, -1) {
+		name, value := strings.ToLower(found[1]), found[3]
+		short := name[strings.LastIndexAny(name, "_.-")+1:]
+		secret := (strings.HasSuffix(short, "key") || short == "auth") && copiedHexKey.MatchString(value)
+		if found[2] == "=" {
+			switch short {
+			case "pass", "pgpass":
+				secret = true
+			case "pwd", "pw": // The shell's own PWD is a folder.
+				secret = short != name && !strings.ContainsAny(value[:1], "/.~")
+			case "auth":
+				secret = secret || len(value) >= 8 && strings.ContainsAny(value, "0123456789")
+			}
+		}
+		if secret && literal(value) {
+			return true
+		}
+	}
+	return false
+}
+
+// written is whether a word is the value itself, and not a variable or a place
+// to fill in.
+func written(word string) bool { return word != "" && !strings.ContainsAny(word[:1], "$<{`") }
 
 // literalLogin is whether a command in text has a login as name:password. It
 // reads the words as a shell does, and also split at every quote, for a command
@@ -201,8 +249,9 @@ func literalLogin(text string) bool {
 // Any word can also be the value of a flag, such as a user with the name docker,
 // so nothing after a login or curl makes this less strict again.
 func hasLogin(words []string) bool {
-	written := func(s string) bool { return s != "" && !strings.ContainsAny(s[:1], "$<{`") }
 	login, container, flags := false, false, loginFlag
+	previous := ""
+	var databasePassword *regexp.Regexp
 	for i, word := range words {
 		program := word
 		if !strings.Contains(word, "://") {
@@ -219,6 +268,16 @@ func hasLogin(words []string) bool {
 			container, flags = false, curlLoginFlag
 		case "login", "sshpass":
 			container, login = false, true
+		case "mysql", "mysqldump", "mysqladmin", "mariadb", "mariadb-dump":
+			databasePassword = mysqlPasswordFlag
+		case "redis-cli":
+			databasePassword = redisPasswordFlag
+		}
+		if (previous == "login" || previous == "auth") && copiedHexKey.MatchString(word) {
+			return true
+		}
+		if !strings.HasPrefix(word, "-") {
+			previous = word
 		}
 		valueOf := func(flag *regexp.Regexp) string {
 			found := flag.FindStringSubmatch(word)
@@ -232,6 +291,11 @@ func hasLogin(words []string) bool {
 		}
 		if login && written(valueOf(passwordFlag)) {
 			return true
+		}
+		if databasePassword != nil {
+			if password := valueOf(databasePassword); written(password) && !publishedPort.MatchString(password) {
+				return true
+			}
 		}
 		if flags == nil {
 			continue
@@ -297,6 +361,11 @@ var (
 	loginFlag     = regexp.MustCompile(`^(?:-u|--user|--proxy-user)(?:=(.*))?$`)
 	curlLoginFlag = regexp.MustCompile(`^(?:--user|--proxy-user|-[a-zA-Z#0-9]*?[uU])=?(.*)$`)
 	passwordFlag  = regexp.MustCompile(`^-p=?(.*)$`)
+	// mysql asks for the password when it is not in the same word.
+	mysqlPasswordFlag = regexp.MustCompile(`^-p(.+)$`)
+	redisPasswordFlag = regexp.MustCompile(`^-a(.*)$`)
+	// publishedPort is docker's -p, in the command that starts the database.
+	publishedPort = regexp.MustCompile(`^[\d.]*:?\d*:\d+(?:/(?:tc|ud)p)?$`)
 	// bareFlag has no value, so the word after it can be a program: sudo -n, bash -lc, --.
 	bareFlag = regexp.MustCompile(`^-(?:[nEHS]+|[a-z]*c|-)$`)
 )
@@ -401,6 +470,9 @@ func newConfigCommand(ctx *commandContext) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if _, err := fmt.Fprintf(out, "Wrote %s: settings and %d project(s)\n", args[0], len(file.Projects)); err != nil {
+				return err
+			}
+			if err := printSetupCommands(out, file.setupCommands()); err != nil {
 				return err
 			}
 			return printNotCopied(out, file.NotCopied)
@@ -819,6 +891,25 @@ func (r configImportResult) print(out io.Writer) error {
 		return err
 	}
 	return printNotCopied(out, r.NotCopied)
+}
+
+// setupCommands are the projects' commands that the other machine runs, for the person to check.
+func (f configCopy) setupCommands() []string {
+	commands := []string{}
+	for _, project := range f.Projects {
+		for _, command := range slices.Concat(project.Config.PostCreate, project.Config.PreRemove) {
+			commands = append(commands, project.Name+": "+command)
+		}
+	}
+	return commands
+}
+
+func printSetupCommands(out io.Writer, commands []string) error {
+	if len(commands) == 0 {
+		return nil
+	}
+	_, err := fmt.Fprintf(out, "Setup commands copied. Each session there runs them, so check that none holds a secret:\n  %s\n", strings.Join(commands, "\n  "))
+	return err
 }
 
 func printNotCopied(out io.Writer, lines []string) error {

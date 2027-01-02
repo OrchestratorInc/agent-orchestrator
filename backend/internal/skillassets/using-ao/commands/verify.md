@@ -61,8 +61,9 @@ project. `--on <machine>` and `--on here` choose for one run.
   anything, on Linux, after they agreed.
 - A
   test script must be in the checkout and not ignored; it need not be committed.
-- Of this shell's variables only `AO_VERIFY_...` go along. Do not put a secret
-  in one: the test's output is in the report.
+- On every machine, the app and its test get only these of this shell's variables:
+  `AO_VERIFY_...`, and those for Docker and a proxy. Do not put a secret in an
+  `AO_VERIFY_...` one: the test's output is in the report.
 - A run with `--url` stays on this computer. The folder of a `--repo` is sent too.
 - **Exit code 77** means that nothing could be tested: Docker is not here and no
   remote host is chosen, or the chosen one is offline. It says which. That is no
@@ -225,10 +226,14 @@ test ran on another machine. See
 In a Cloud session the report and the video are added to the session's
 artifacts. After you open the pull request, also attach the video to it:
 `gh pr edit <url> --attach '<path of video.mp4>#The change in use'`. Check
-first that it shows no secret and no customer's data.
-GitHub takes it only from a person's connected account. When it answers that
-attaching needs write access, do not try again: say in the pull request that
-the video is in the session's artifacts.
+first that it shows no secret and no customer's data, and for a public
+repository no name of a private repository or branch: the video names all that
+were tested. GitHub takes it only from a person's connected account. When it
+answers that attaching needs write access, do not try again: say in the pull
+request that the video is in the session's artifacts.
+
+When the run says that the change edits files of `.ao/`, say that in the pull
+request too.
 
 The video comes from the machine's browser service (`AO_AGENT_BROWSER_URL` is
 set, as in Cloud sessions). Without one, a machine that has `agent-browser`,
@@ -248,6 +253,11 @@ the commit of each. Origin's version of a branch is taken; one that is only here
 is used too, and the report says so. When two branches change the same lines it
 names the branch and the files. The app must start from a fresh checkout, so `start` has to install what
 it needs.
+
+The code of a pull request runs with this machine's sign-ins, files and Docker, so test
+somebody else's fork only when the person asked for that pull request. Then add `--trust '#12'`
+to `--with '#12'`; without it the run ends with exit code 77. The same rule holds for a
+pull request that you checked out in this folder: `ao verify` does not see whose code that is.
 
 ## An app in more than one repository
 

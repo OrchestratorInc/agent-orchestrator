@@ -59,6 +59,8 @@ type remoteSetupResult struct {
 	Steps     []setupStep `json:"steps"`
 	ToDo      []string    `json:"toDo"`
 	NotCopied []string    `json:"notCopied"`
+	// SetupCommands are the ones that came with the projects' settings.
+	SetupCommands []string `json:"setupCommands"`
 }
 
 type remoteSetup struct {
@@ -86,9 +88,12 @@ func newRemoteSetupCommand(ctx *commandContext) *cobra.Command {
 			"computer's settings, with your name and email for Git when it has none. For the two sign-ins\n" +
 			"it shows a link and a code to approve in a browser. No sign-in, stored token, key or\n" +
 			"password is copied. A project's setup commands are, unless one of them looks like it holds a\n" +
-			"secret or names a folder of this computer: check them first. It ends with what it left out.\n" +
+			"secret or names a folder of this computer. It ends with those it copied and with what it\n" +
+			"left out: check both.\n" +
 			"It is safe to run again: it skips what is done.\n\n" +
-			"The user there may use Docker through the docker group. That equals root on that machine.\n\n" +
+			"The user there may use Docker through the docker group. That equals root on that machine.\n" +
+			"All sessions, tests and projects there share that user, and so the GitHub and agent\n" +
+			"sign-ins: run only code there that you trust, and keep keys of live systems off it.\n\n" +
 			"Without a terminal it does not wait for the sign-ins: it prints the links and exits 10. Run\n" +
 			"it again once they are approved.",
 		Args: usageArgs(cobra.ExactArgs(1)),
@@ -117,7 +122,7 @@ func (c *commandContext) runRemoteSetup(cmd *cobra.Command, dest string, opts re
 		return err
 	}
 	s := &remoteSetup{c: c, dest: dest, terminal: remoteSetupTerminal(c.deps.In), out: c.humanOut(cmd)}
-	s.result = remoteSetupResult{Machine: dest, Steps: []setupStep{}, ToDo: []string{}, NotCopied: []string{}}
+	s.result = remoteSetupResult{Machine: dest, Steps: []setupStep{}, ToDo: []string{}, NotCopied: []string{}, SetupCommands: []string{}}
 	if s.sshArgs, err = remoteSSHArgs(dest, opts, s.terminal); err != nil {
 		return err
 	}
@@ -315,6 +320,9 @@ func (s *remoteSetup) signIns(ctx context.Context) error {
 			return s.failed(step.name, step.title, err)
 		}
 		if link != "" {
+			if link, err = s.signInLink(ctx, step.name, link); err != nil {
+				return s.failed(step.name, step.title, err)
+			}
 			waiting = append(waiting, setupStep{Step: step.name, Status: setupNeedsHuman, Detail: step.title + ": " + link})
 			if s.terminal {
 				s.say(step.title + ": " + link)
@@ -353,6 +361,29 @@ func (s *remoteSetup) signIns(ctx context.Context) error {
 		s.report(step.name, setupFixed, step.title+": "+detail)
 	}
 	return nil
+}
+
+var signInLine = regexp.MustCompile(`^open (\S+) and check or enter the code ([A-Za-z0-9-]+)$`)
+
+// signInLink is what a person is told to open. The machine names the page, so
+// only GitHub's and the one of this computer's own account pass.
+func (s *remoteSetup) signInLink(ctx context.Context, step, line string) (string, error) {
+	found := signInLine.FindStringSubmatch(line)
+	if found == nil {
+		return "", fmt.Errorf("the machine gave no sign-in link and code, but %q", line)
+	}
+	link, code, want := found[1], found[2], "https://github.com/login/device"
+	if step == "account" {
+		device, err := startDeviceSignIn(ctx, workOSClientID())
+		if err != nil {
+			return "", fmt.Errorf("check the machine's sign-in link: %w", err)
+		}
+		want = device.VerificationURI
+	}
+	if link != want && link != want+"?user_code="+code {
+		return "", fmt.Errorf("the machine asks you to sign in at %q, which is not %s. Do not sign in there", link, want)
+	}
+	return fmt.Sprintf("to sign in %s, open %s and check or enter the code %s", s.dest, link, code), nil
 }
 
 func (c *commandContext) gitIdentity(ctx context.Context) (name, email string) {
@@ -422,7 +453,7 @@ func (s *remoteSetup) settings(ctx context.Context, projects []remoteSetupProjec
 	if jsonErr := json.Unmarshal([]byte(out), &imported); jsonErr != nil {
 		return s.failed("settings", "Settings", errors.Join(err, jsonErr))
 	}
-	s.result.NotCopied = imported.NotCopied
+	s.result.NotCopied, s.result.SetupCommands = imported.NotCopied, file.setupCommands()
 	if len(imported.Failed) > 0 {
 		return s.failed("settings", "Settings", errors.New(strings.Join(imported.Failed, "\n")))
 	}
@@ -470,7 +501,12 @@ func (s *remoteSetup) finish() error {
 	} else {
 		fmt.Fprintf(&text, "\n%s is set up. Left for you:\n  %s\n", s.dest, strings.Join(s.result.ToDo, "\n  "))
 	}
+	text.WriteString("Whatever runs there, also a pull request under test, can use its GitHub and agent sign-ins and, through Docker, the whole machine.\n" +
+		"Test only code there that you trust, and keep passwords and keys of live systems off it.\n")
 	if _, err := io.WriteString(s.out, text.String()); err != nil {
+		return err
+	}
+	if err := printSetupCommands(s.out, s.result.SetupCommands); err != nil {
 		return err
 	}
 	return printNotCopied(s.out, s.result.NotCopied)

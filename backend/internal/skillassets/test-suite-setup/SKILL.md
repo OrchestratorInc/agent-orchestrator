@@ -69,6 +69,12 @@ When the person names a Linux machine, or this computer cannot run the tests:
 ao remote setup USER@HOST            # -i <path of the key file> when ssh needs one
 ```
 
+Before you start, tell the person what this means: all sessions, tests and projects on
+that machine share one user. Whatever runs there, also the code of a pull request under
+test, can use its GitHub and agent sign-ins and, through Docker, the whole machine. So
+they test only code there that they trust, use another machine for work that has to stay
+apart, and keep passwords and keys of live systems off it.
+
 Run it in the background and pass on each link with its code: the person approves the
 Orchestrator and the GitHub sign-in in a browser. Without a terminal it prints them and
 exits 10; run it again once they are approved. It installs Docker, the browser that

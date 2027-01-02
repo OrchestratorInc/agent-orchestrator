@@ -57,8 +57,11 @@ type With struct {
 	// Ref is what to fetch, and Name how the person wrote it.
 	Ref  string `json:"ref"`
 	Name string `json:"name"`
+	// Trusted is the person's yes to a pull request from a fork.
+	Trusted bool `json:"trusted,omitempty"`
 	// Commit is what was merged. Before that it is the branch's commit on the
-	// computer that sent it. Local is whether origin does not have it.
+	// computer that sent it, or the one of a pull request that RefuseForks saw.
+	// Local is whether origin does not have it.
 	Commit string `json:"commit,omitempty"`
 	Local  bool   `json:"local,omitempty"`
 }
@@ -123,6 +126,45 @@ func SplitWith(ctx context.Context, root string, changes []With) (own, others []
 		}
 	}
 	return own, others, nil
+}
+
+// RefuseForks is an error for a pull request that no branch of its repository
+// has: anybody can open one from a fork, and its code would run here. It notes
+// the commits it saw in changes, so that those are merged and no later ones.
+func RefuseForks(ctx context.Context, root string, changes []With) error {
+	origin, _ := Git(ctx, root, "config", "--get", "remote.origin.url")
+	for i := range changes {
+		change := &changes[i]
+		if change.branch() || change.Trusted {
+			continue
+		}
+		remote := "origin"
+		if !change.of(repositoryOf(origin)) {
+			var err error
+			if remote, err = siblingRemote(origin, change.Repository); err != nil {
+				return err
+			}
+		}
+		listed, err := Git(ctx, root, "ls-remote", "--", remote, change.Ref, branchRef+"*")
+		if err != nil {
+			return fmt.Errorf("pull request %s: %w", change.Name, err)
+		}
+		change.Commit = ""
+		branches := map[string]bool{}
+		for line := range strings.Lines(listed) {
+			switch commit, ref, _ := strings.Cut(strings.TrimSpace(line), "\t"); {
+			case ref == change.Ref:
+				change.Commit = commit
+			case strings.HasPrefix(ref, branchRef):
+				branches[commit] = true
+			}
+		}
+		if change.Commit != "" && !branches[change.Commit] {
+			return fmt.Errorf("%[1]s is on no branch of its repository, so it comes from a fork (or its branch was deleted), and its code could use the files, the sign-ins and the Docker of the machine that tests it. "+
+				"When the person asked for a test of this pull request, add --trust '%[1]s'", change.Name)
+		}
+	}
+	return nil
 }
 
 // hostOf is the host of a remote's address as a pull request's address has it.

@@ -150,6 +150,40 @@ func TestRunTestsTheAppAndKeepsTheProof(t *testing.T) {
 	}
 }
 
+func TestTheRecipesCommandsGetAShortEnvironment(t *testing.T) {
+	recipe, _ := appRecipe(t)
+	dir := t.TempDir()
+	dump := func(name string) string { return "env > '" + filepath.Join(dir, name) + "'" }
+	recipe.Start = dump("start") + "; " + recipe.Start
+	recipe.Test, recipe.Stop = dump("test"), dump("stop")
+	for _, name := range []string{"PAYMENT_API_KEY", "AO_BROWSER_CAPABILITY", "AO_RUN_FILE", "AO_VERIFY_OPTION", "DOCKER_CERT_PATH", "https_proxy"} {
+		t.Setenv(name, "set")
+	}
+	if result, _ := run(t.Context(), t, recipe, nil); !result.OK {
+		t.Fatal(failedStep(result))
+	}
+	for command, want := range map[string]string{
+		"start": "AO_RUN_FILE AO_VERIFY_OPTION DOCKER_CERT_PATH https_proxy",
+		"test":  "AO_BROWSER_CAPABILITY AO_RUN_FILE AO_VERIFY_OPTION DOCKER_CERT_PATH https_proxy",
+		"stop":  "AO_RUN_FILE AO_VERIFY_OPTION DOCKER_CERT_PATH https_proxy",
+	} {
+		env, err := os.ReadFile(filepath.Join(dir, command))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for line := range strings.Lines(string(env)) {
+			if name, ok := strings.CutSuffix(line, "=set\n"); ok {
+				got = append(got, name)
+			}
+		}
+		slices.Sort(got)
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s gets %q, want %q", command, got, want)
+		}
+	}
+}
+
 func TestAFailedTestStillKeepsTheProofAndStopsTheApp(t *testing.T) {
 	recipe, addr := appRecipe(t)
 	recipe.Test = "echo wrong total; exit 1"
@@ -334,8 +368,8 @@ func TestRunsWithTheirOwnPortOverlap(t *testing.T) {
 	locks, both := t.TempDir(), t.TempDir()
 	recipe := Recipe{URL: "http://127.0.0.1:${AO_VERIFY_PORT}/", ReadyTimeoutSeconds: 20,
 		Start: fmt.Sprintf("VERIFY_TEST_APP=127.0.0.1:$AO_VERIFY_PORT exec '%s' -test.run='^TestHelperApp$'", os.Args[0]),
-		Stop:  `echo "$AO_VERIFY_PORT $COMPOSE_PROJECT_NAME" > "$VERIFY_TEST_STOP"`}
-	t.Setenv("VERIFY_TEST_STOP", filepath.Join(both, "stop"))
+		Stop:  `echo "$AO_VERIFY_PORT $COMPOSE_PROJECT_NAME" > "$AO_VERIFY_TEST_STOP"`}
+	t.Setenv("AO_VERIFY_TEST_STOP", filepath.Join(both, "stop"))
 	var logs []*liveLog
 	var results []<-chan *Result
 	for _, name := range []string{"a", "b"} {

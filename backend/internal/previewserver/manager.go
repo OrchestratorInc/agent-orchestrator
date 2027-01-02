@@ -28,6 +28,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/verify"
 )
 
 const (
@@ -882,19 +883,7 @@ func previewEnvironment(
 	sessionID domain.SessionID,
 	port int,
 ) []string {
-	allowed := map[string]struct{}{
-		"PATH": {}, "HOME": {}, "USERPROFILE": {}, "SYSTEMROOT": {}, "COMSPEC": {},
-		"PATHEXT": {}, "TEMP": {}, "TMP": {}, "TMPDIR": {}, "SHELL": {}, "LANG": {},
-		"LC_ALL": {}, "APPDATA": {}, "LOCALAPPDATA": {},
-		"DOCKER_HOST": {}, "DOCKER_CONTEXT": {}, "DOCKER_CONFIG": {},
-	}
-	env := make([]string, 0, len(allowed)+len(projectEnv)+len(configured)+3)
-	for _, item := range base {
-		key, _, ok := strings.Cut(item, "=")
-		if _, keep := allowed[strings.ToUpper(key)]; ok && keep {
-			env = append(env, item)
-		}
-	}
+	env := verify.Environment(base)
 	interpolated := make(map[string]string, len(configured))
 	for key, value := range configured {
 		interpolated[key] = interpolatePort(value, port)

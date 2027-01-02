@@ -57,7 +57,7 @@ func Host(ctx context.Context, root, lockDir string, stdin io.Reader, stdout, lo
 		}
 	}
 	if err == nil {
-		err = keep(ctx, Options{Root: root, LockDir: lockDir, Recipe: recipe, Repos: repos, Log: output}, func(address string) {
+		err = keep(ctx, Options{Root: root, LockDir: lockDir, Recipe: recipe, Repos: repos, Log: output, Env: os.Environ()}, func(address string) {
 			_ = reports.Encode(KeepReport{URL: address})
 		})
 	}

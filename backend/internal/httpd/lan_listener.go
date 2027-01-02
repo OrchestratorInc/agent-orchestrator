@@ -32,6 +32,7 @@ type LANManager struct {
 	loopback    http.Handler // loopbackTunnelPath, behind the same auth
 	verify      http.Handler // verifyRunPath, behind the same auth
 	verifyHost  func(context.Context, io.ReadWriter) error
+	verifyOn    func(context.Context) bool
 	lend        http.Handler
 	auth        func(http.Handler) http.Handler
 	guard       func(http.Handler) http.Handler

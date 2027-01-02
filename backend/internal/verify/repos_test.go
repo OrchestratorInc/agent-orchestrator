@@ -120,6 +120,49 @@ func TestARunGetsTheOtherRepositoriesOfItsRecipe(t *testing.T) {
 	}
 }
 
+func TestAPullRequestFromAForkNeedsTrust(t *testing.T) {
+	server, app := twoRepositories(t)
+	mustGit(t, app, "switch", "-q", "-c", "green")
+	commit(t, app, "green.txt", "green\n")
+	mustGit(t, app, "update-ref", "refs/pull/8/head", "green")
+	mustGit(t, app, "switch", "-q", "trunk")
+	own := filepath.Join(t.TempDir(), "app")
+	mustGit(t, server, "clone", "-q", "file://"+app, own)
+
+	for name, tc := range map[string]struct {
+		root    string
+		change  With
+		refused bool
+	}{
+		"from a fork":                       {own, With{Ref: "refs/pull/7/head", Name: "#7"}, true},
+		"from a fork, trusted":              {own, With{Ref: "refs/pull/7/head", Name: "#7", Trusted: true}, false},
+		"from a fork of another repository": {server, With{Repository: "acme/app", Ref: "refs/pull/7/head", Name: "acme/app#7"}, true},
+		"from a branch":                     {own, With{Ref: "refs/pull/8/head", Name: "#8"}, false},
+		"from another repository's branch":  {server, With{Repository: "acme/app", Ref: "refs/pull/8/head", Name: "acme/app#8"}, false},
+		"a branch":                          {own, With{Ref: "refs/heads/green", Name: "green"}, false},
+	} {
+		err := RefuseForks(t.Context(), tc.root, []With{tc.change})
+		if refused := err != nil && strings.Contains(err.Error(), "--trust '"+tc.change.Name+"'"); refused != tc.refused || !refused && err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	// What is pushed after that is not merged.
+	changes := []With{{Repository: "acme/app", Ref: "refs/pull/8/head", Name: "acme/app#8"}}
+	if err := RefuseForks(t.Context(), server, changes); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, app, "update-ref", "refs/pull/8/head", "refs/pull/7/head")
+	found, remove, err := CheckOutRepos(t.Context(), server, t.TempDir(), map[string]string{"app": "acme/app"}, nil, changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	if got := mustGit(t, found[0].Dir, "ls-files"); got != "app.txt\ngreen.txt" {
+		t.Errorf("tested %s", got)
+	}
+}
+
 func TestAFolderStandsInForARepository(t *testing.T) {
 	server, app := twoRepositories(t)
 	if err := os.WriteFile(filepath.Join(app, "new.txt"), nil, 0o600); err != nil {

@@ -755,7 +755,7 @@ Label every container you start with ` + "`" + `--label ao.session=$AO_SESSION_I
 func verifyPrompt(setupFile string) string {
 	return `## Proving a Change
 
-Run ` + "`" + `ao verify` + "`" + ` before you open a pull request, and before you push to one again, unless the change cannot affect the running app. It tests the change as it would land: a copy of this folder, also what is not committed, with the newest default branch merged in. When your pull request goes to another branch, name it with ` + "`" + `--base` + "`" + `. If the two conflict, merge that branch and run again.
+Run ` + "`" + `ao verify` + "`" + ` before you open a pull request, and before you push to one again, unless the change cannot affect the running app. It tests the change as it would land: a copy of this folder, also what is not committed, with the newest default branch merged in. When your pull request goes to another branch, name it with ` + "`" + `--base` + "`" + `. If the two conflict, merge that branch and run again. The code of a pull request runs with this machine's sign-ins: test somebody else's fork, also one you checked out, only when the person asked for that pull request.
 
 It starts the app as ` + "`" + `.ao/verify.json` + "`" + ` in the repository says. When that file is missing, write it from how the project starts, run ` + "`" + `ao verify` + "`" + ` until it passes, and commit it with your change: ` + "`" + `commands/verify.md` + "`" + ` says how. Leave it out, and say so in the pull request, when the repository has no app to start.
 
