@@ -28,10 +28,7 @@ const FileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" //nolint:gosec // a vari
 
 // GeminiHome resolves Antigravity's storage directory (~/.gemini or $GEMINI_HOME).
 func GeminiHome(env map[string]string) (string, error) {
-	if dir := strings.TrimSpace(env[GeminiHomeEnv]); dir != "" {
-		return dir, nil
-	}
-	if dir := strings.TrimSpace(os.Getenv(GeminiHomeEnv)); dir != "" {
+	if dir := configuredGeminiHome(env); dir != "" {
 		return dir, nil
 	}
 	home, err := os.UserHomeDir()
@@ -39,6 +36,15 @@ func GeminiHome(env map[string]string) (string, error) {
 		return "", errors.Errorf("resolve user home directory: %w", err)
 	}
 	return filepath.Join(home, ".gemini"), nil
+}
+
+// configuredGeminiHome is the GEMINI_HOME set for the session, else the one the
+// daemon inherited; empty when neither names a folder.
+func configuredGeminiHome(env map[string]string) string {
+	if dir := strings.TrimSpace(env[GeminiHomeEnv]); dir != "" {
+		return dir
+	}
+	return strings.TrimSpace(os.Getenv(GeminiHomeEnv))
 }
 
 // BridgeConversationToCLI ensures Antigravity conversation files created in
