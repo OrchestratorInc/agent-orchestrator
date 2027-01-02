@@ -15,6 +15,7 @@ import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
+import { onSessionSwitchDone, takeEarlyTyping } from "../../hooks/useSessionSwitchSnap";
 import { useLatestCallback } from "../../hooks/useStable";
 /**
  * The Chat composer.
@@ -93,6 +94,7 @@ import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
+import type { HostId } from "../../lib/hosts";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
 import { AGENT_SWITCH_FAILED, SEND_REJECTION_CODES, sendRejectionCode, type ComposerErrorCode } from "../../lib/composer-send-failure";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
@@ -533,6 +535,9 @@ const HELD_STEER_RETRY_MS = 1_000;
  */
 export const ComposerTakesFocusContext = createContext(true);
 
+/** The session whose early typing this composer takes, when not its own: the one a tab's chat is opened in, or null behind such a tab. */
+export const EarlyTypingSessionContext = createContext<string | null | undefined>(undefined);
+
 export const ChatComposer = memo(function ChatComposer({
 	focusRef,
 	onSend,
@@ -601,6 +606,7 @@ export const ChatComposer = memo(function ChatComposer({
 	contextSendable = false,
 	unsentContextLabel,
 	onUnsentChange,
+	limitedNotice,
 	queuedDock,
 	onFloatingStackResize,
 	onCompact,
@@ -617,6 +623,7 @@ export const ChatComposer = memo(function ChatComposer({
 	remoteHost = false,
 	secretHostId,
 	onSaveSecret,
+	remoteHostId,
 	cloud = false,
 	assetSessionId,
 	acceptedClientMessageIds,
@@ -843,6 +850,8 @@ export const ChatComposer = memo(function ChatComposer({
 	unsentContextLabel?: (clientMessageId: string) => string | undefined;
 	/** Told when the message waiting to be retried changes: parked, retried, discarded or restored. */
 	onUnsentChange?: () => void;
+	/** What a chat at its usage limit offers, floating at the right above the other boxes. */
+	limitedNotice?: ReactNode;
 	/** Queued messages rendered above the composer. */
 	queuedDock?: ReactNode;
 	/** Told, before paint, when the boxes floating over the transcript change height. */
@@ -877,6 +886,8 @@ export const ChatComposer = memo(function ChatComposer({
 	remoteHost?: boolean;
 	secretHostId?: string;
 	onSaveSecret?: (value: string) => Promise<string>;
+	/** The remote host that owns the session, told while this composer holds a draft. */
+	remoteHostId?: HostId;
 	/** The session runs in Cloud, so this computer's daemon has never heard of it. */
 	cloud?: boolean;
 	/** Daemon wire session ID when draft storage uses a host-scoped identity. */
@@ -1905,8 +1916,8 @@ export const ChatComposer = memo(function ChatComposer({
 			onDraftEmptyChange(!hasDraft);
 		});
 	}, [hasDraft, onDraftEmptyChange]);
-	// A remote or Cloud session's queue lives on its own host, not this computer's daemon.
-	useComposerDraftSignal(remoteHost || cloud ? undefined : draftSessionId, hasDraft);
+	const draftWireSessionId = remoteHost ? remoteHostId && assetSessionId : draftSessionId;
+	useComposerDraftSignal(cloud || !draftSessionId ? undefined : draftWireSessionId, hasDraft, remoteHostId);
 	const savingQueuedEdit = Boolean(editingQueuedTurnId);
 	// What the chip holds can be sent on its own, but is not a draft: Stop, Continue and steering stay as they are.
 	const contextOnly = contextSendable && !savingQueuedEdit;
@@ -2460,6 +2471,32 @@ export const ChatComposer = memo(function ChatComposer({
 		flushPendingDraftPersist,
 		parkUnsentSends,
 	]);
+
+	const earlyTypingContext = useContext(EarlyTypingSessionContext);
+	const earlyTypingSession = autoFocusKey && (earlyTypingContext === undefined ? autoFocusKey : earlyTypingContext);
+	const addEarlyTyping = useLatestCallback((typed: string) => {
+		if (!typed) return;
+		if (editor.current) {
+			editor.current.appendText(typed);
+			return;
+		}
+		// An approval stands in the editor's place; the editor takes this text when it returns.
+		textRef.current += typed;
+		hasTextRef.current = textRef.current.trim().length > 0;
+		setHasText(hasTextRef.current);
+		scheduleDraftPersist(textRef.current, readSavedMentions());
+	});
+	// Runs after the effect above, so early typing joins the restored draft instead of replacing it.
+	useEffect(() => {
+		if (!earlyTypingSession || !autoFocus || !takesFocus || disabled) return;
+		addEarlyTyping(takeEarlyTyping(earlyTypingSession) ?? "");
+		return onSessionSwitchDone(() => {
+			const typed = takeEarlyTyping(earlyTypingSession);
+			if (typed === undefined) return;
+			if (!document.activeElement?.closest("input, textarea, [contenteditable]")) autoFocusEditor();
+			addEarlyTyping(typed);
+		});
+	}, [addEarlyTyping, autoFocus, autoFocusEditor, disabled, earlyTypingSession, takesFocus]);
 
 	useEffect(() => {
 		if (!durableDelivery || !draftScope) return;
@@ -3830,6 +3867,7 @@ export const ChatComposer = memo(function ChatComposer({
 	submitLatest.current = submit;
 	const heldSubmitReady = Boolean(
 		heldSubmit &&
+			!sendBlockedReason &&
 			!submitting &&
 			!busy &&
 			!disabled &&
@@ -3934,7 +3972,7 @@ export const ChatComposer = memo(function ChatComposer({
 					return;
 				}
 			}
-			if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+			if (plainKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
 				event.preventDefault();
 				const next = moveHighlight(
 					Math.min(highlightedRef.current, liveSuggestions.length - 1),
@@ -4388,6 +4426,7 @@ export const ChatComposer = memo(function ChatComposer({
 			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
 				{requestAnnouncement ? <span key={requestAnnouncementId} role="alert" className="sr-only">{t("chat.request.waiting", { request: requestAnnouncement })}</span> : null}
 				<div ref={floatingStackRef} className="chat-composer-floating-stack">
+					{limitedNotice}
 					{queuedDock ? (
 						<div
 							// The queue appears at once, like its rows: no entrance fade.

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { ApiError } from "../api";
 import type { ServerConfig } from "../config";
@@ -22,6 +22,7 @@ export function useComposerDraftSignal(config: ServerConfig | null, sessionId: s
 	// The last connection it had: a chat being left loses it before its clear is sent.
 	const latest = useRef(config);
 	if (config) latest.current = config;
+	const [composerId] = useState(() => `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 	const unsupported = useRef(false);
 	const reporting = Boolean(config) && hasDraft;
 	useEffect(() => {
@@ -32,7 +33,7 @@ export function useComposerDraftSignal(config: ServerConfig | null, sessionId: s
 			const cfg = latest.current;
 			if (!cfg || unsupported.current) return;
 			const next = (reports.get(sessionId) ?? Promise.resolve())
-				.then(() => reportComposerDraft(cfg, sessionId, draft))
+				.then(() => reportComposerDraft(cfg, sessionId, composerId, draft))
 				.catch((cause) => { if (cause instanceof ApiError && cause.status === 404) unsupported.current = true; });
 			reports.set(sessionId, next);
 			void next.finally(() => { if (reports.get(sessionId) === next) reports.delete(sessionId); });
@@ -47,5 +48,5 @@ export function useComposerDraftSignal(config: ServerConfig | null, sessionId: s
 		update(AppState.currentState === "active");
 		const subscription = AppState.addEventListener("change", (state) => update(state === "active"));
 		return () => { subscription.remove(); update(false); };
-	}, [reporting, sessionId]);
+	}, [composerId, reporting, sessionId]);
 }

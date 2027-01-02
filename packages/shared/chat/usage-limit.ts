@@ -16,6 +16,7 @@ const USAGE_LIMIT_PREFIXES = [
 	"You have exhausted your quota",
 	"You have exhausted your capacity on this model",
 	"Your organization's prepaid balance is insufficient",
+	"You have hit your ChatGPT usage limit",
 ];
 const USAGE_LIMIT_MESSAGE = /^(?:usage limit (?:reached|exceeded)\b|(?:session|5-hour|weekly|daily)(?:\s+third-party)? usage limit (?:reached|exceeded)\b|the Claude account has no available quota\b)/i;
 
@@ -47,7 +48,7 @@ export function sameSentence(a: string, b: string): boolean {
 }
 
 function stripErrorWrapper(value: string): string {
-	return value.trim().replace(/^(?:internal error:\s*|codex turn (?:failed|interrupted):\s*|rpc error:\s*code\s*=\s*\w+\s+desc\s*=\s*)+/i, "");
+	return value.trim().replace(/^(?:internal error:\s*|provider request failed:\s*|codex turn (?:failed|interrupted):\s*|rpc error:\s*code\s*=\s*\w+\s+desc\s*=\s*)+/i, "");
 }
 
 // The first `field` string in the text, less the "Internal error: " a JSON-RPC

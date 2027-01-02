@@ -331,6 +331,36 @@ Orchestrator.inc sends structured events in a few broad categories:
   is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
   `caller`, never the tool's arguments or result. Each is sent at most once per
   installation per UTC day for each combination of its values
+- Browser scripts: `ao.browser_runs.finished` is sent when a `browser_run` script
+  in the desktop Browser panel ends. It never includes the script, its title or
+  output, a prompt, a URL or host name, page content, or an error message. Every
+  text value comes from a fixed list, or is a version number or a hash:
+  - `outcome`: `ok`, `script_error` (the script ran and threw), `user_control`
+    (you had taken over the browser), `cancelled`, or `failed` (Orchestrator
+    could not run it). `ok` means the script finished, not that the task was done
+    right. `script_error` and `failed` add an `error_code`, `other` when the code
+    is not on the list
+  - `duration_ms`, and `user_wait_ms` when the run waited for you to give the
+    browser back. `duration_ms` includes that wait
+  - `engine_version`: the version of the browser engine that ran the script. It is
+    missing when the script never reached the engine, and from older desktop apps
+  - `harness`, `kind`, `orchestrator_mode` (`v1`, `v2`, or `none` outside a
+    project), and `started_by`, who started the session: `user`, `orchestrator`,
+    `routine` (any schedule) or `other`
+  - `script_size`: `none`, `under_1kb`, `1kb_to_8kb` or `over_8kb`
+  - `target`: `public` when the script's text names any public web address,
+    `localhost` for only local ones, `other` for a private network or an address
+    built at run time, and `none` when it names no address, as when it goes on
+    with a page that is already open
+  - `step_*`: how many times the script's text calls each browser function on a
+    fixed list, such as `step_open_tab` or `step_click`. It counts calls as
+    written, not how often they ran. Calls to anything else are only counted, in
+    `step_other`, never named
+  - `session_id_hash`, the same hash other session events carry
+
+  It has no per-minute cap; the daily cap of 200 still applies. It does not cover
+  Orchestrator Cloud or the other `ao browser` commands. A call the tool refuses
+  before it reaches the daemon is counted only in `ao.mcp_tools.called`
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the
@@ -537,10 +567,16 @@ Orchestrator.inc sends structured events in a few broad categories:
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
   setting, or the value this app last read when the daemon has not answered
   yet, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
-  `v2`, and `source`) when you change it in Settings. `source` is `settings`
-  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
-  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
-  on and answering Not now. Never a project, session, or path
+  `v2`, and `source`) when you change it. `source` is `settings` for the switch
+  in Settings, `intro_offer` for turning V2 on from the one-time offer, and
+  `intro_not_now` (`from` and `to` both `v1`) for closing that pop-up without
+  turning V2 on. `ao.orchestrators.v2_intro_action`, and on the phone
+  `mobile.app.orchestrator_v2_intro_action`, count what people do with the Try
+  Orchestrator V2 pop-up: `action` is `shown`, `turn_on` or `not_now` for a
+  click on that button, or `dismissed` for closing it any other way, and
+  `opened_from` is `offer` (the one-time offer) or `settings` (the switch).
+  `turn_on` is the click, sent even if saving then fails, so a retry sends it
+  again. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -2997,6 +3033,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
 | (new) | `ao.orchestrators.mode_changed` |
+| (new) | `ao.orchestrators.v2_intro_action`, `mobile.app.orchestrator_v2_intro_action` |
 
 
 ## Questions or corrections
