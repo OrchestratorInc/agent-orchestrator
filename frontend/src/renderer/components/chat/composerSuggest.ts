@@ -88,8 +88,8 @@ export function triggerWordEnd(text: string, caret: number): number {
 export function pickedWordEnd(text: string, trigger: ActiveTrigger & { end: number }, picked: string): number {
 	const end = triggerWordEnd(text, trigger.end);
 	const typed = text.slice(trigger.start + 1, end).toLowerCase();
-	const match = trigger.kind === "file" ? score : looseScore;
-	return trigger.query && match(picked, typed, 0) !== null ? end : trigger.end;
+	const matches = score(picked, typed, 0) !== null || (trigger.kind === "skill" && looseScore(picked, typed, 0) === 0);
+	return trigger.query && matches ? end : trigger.end;
 }
 
 /**
