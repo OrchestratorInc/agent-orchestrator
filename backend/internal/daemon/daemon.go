@@ -1424,6 +1424,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
 	browserService.UseLender(lender)
 	browserService.UseScriptsSetting(settingsSvc.BrowserScriptsEnabled)
+	browserService.UseTelemetry(browsersvc.RunTelemetry{Sink: telemetrySink, Mode: settingsSvc.LoadOrchestratorMode, Facts: store.GetSessionTelemetry})
 	computerUse.UseLender(lender)
 	computerUse.SetHostID(hostIdentity.HostID)
 	go computerUse.RefreshRemoteTarget(ctx)
