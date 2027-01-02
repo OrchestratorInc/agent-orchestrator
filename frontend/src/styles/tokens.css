@@ -79,6 +79,7 @@
 	/* The quietest text tier still has to be read: 4.5:1 on the canvas, and
 	   clearly below muted (7:1). It is not tied to a chart colour. */
 	--color-text-passive: oklch(0.62 0.003 80);
+	--color-text-toast-description: var(--muted-foreground);
 	--color-brand-logo: #338ad3;
 	--color-brand-logo-bright: #66a4de;
 	--color-brand-logo-foreground: #ffffff;

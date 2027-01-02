@@ -87,7 +87,7 @@
 		"src/renderer/components/ImageDiffView.tsx": 1,
 		"src/renderer/components/InspectorInfoRow.tsx": 1,
 		"src/renderer/components/InstallDependencyDialog.tsx": 3,
-		"src/renderer/components/LegacyGlobalToast.tsx": 19,
+		"src/renderer/components/LegacyGlobalToast.tsx": 16,
 		"src/renderer/components/LinkNoAccessDialog.tsx": 1,
 		"src/renderer/components/MoveBanner.tsx": 1,
 		"src/renderer/components/MoveSessionDialog.tsx": 2,
