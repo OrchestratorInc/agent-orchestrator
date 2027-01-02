@@ -128,6 +128,21 @@ it("names the newer build when a full disk holds it back (#6607)", async () => {
 	expect(screen.getByText("v0.13.8-nightly.202610121355 is available")).toBeVisible();
 });
 
+it("does not claim the latest version once a later check failed (#12850)", async () => {
+	updGetStatus.mockResolvedValue({
+		state: "not-available",
+		checkedAt: Date.now() - 771 * 60_000,
+		checkError: "Couldn't check for updates — the update server couldn't be reached. Check your connection and try again.",
+		checkErrorInfo: { kind: "unreachable", phase: "check" },
+		checksFailing: true,
+	} satisfies UpdateStatus);
+	renderUpdates();
+
+	expect(await screen.findByText("You were on the latest version at the last successful check.")).toBeVisible();
+	expect(screen.queryByText("You're on the latest version.")).toBeNull();
+	expect(screen.getByText("Checked 771 minutes ago")).toBeVisible();
+});
+
 it("keeps restart available when native staging has stalled", async () => {
 	updGetStatus.mockResolvedValue({
 		state: "downloaded",
