@@ -228,13 +228,18 @@ describe("CloudPlanUsage", () => {
 		expect(container).toBeEmptyDOMElement();
 	});
 
-	it("says the plan and credits failed to load, and retries", async () => {
+	it("says the plan and credits failed to load, retries, and shows the plan once a read succeeds", async () => {
 		mocks.summary = undefined;
 		mocks.billingFailed = true;
 		const user = userEvent.setup();
-		renderUsage();
+		const view = renderUsage();
 		expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load billing.");
 		await user.click(screen.getByRole("button", { name: "Try again" }));
 		expect(mocks.refetchBilling).toHaveBeenCalled();
+		mocks.summary = summary();
+		mocks.billingFailed = false;
+		view.rerender(<QueryClientProvider client={new QueryClient()}><CloudPlanUsage now={new Date()} /></QueryClientProvider>);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.getByRole("meter", { name: "This week" })).toBeInTheDocument();
 	});
 });
