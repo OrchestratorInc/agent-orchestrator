@@ -45,8 +45,8 @@ It connects with your system's `ssh`, then:
 8. lists what is left for you, such as signing in to a coding agent
 
 No sign-in, stored token, key or password leaves your computer. A project's setup
-commands are copied unless they look like they hold a secret, so check them
-first. If a step fails, run the same
+commands are copied unless they look like they hold a secret. Setup ends with the
+list of those it copied: check them, since an unusual secret can pass. If a step fails, run the same
 command again: it skips what is done. Each run copies your settings again, so a
 setting you changed on the machine goes back to yours. Without a terminal, for example when an
 agent runs it, it prints the links and exits with code 10; run it again after you
@@ -66,8 +66,9 @@ The file holds how sessions start, default agents, models and permission modes,
 notifications, and each project's branch, rules, agents, reviewers and setup
 commands. It never holds sign-ins, tokens, keys, the values of environment
 variables, connectors, automations or routines, nor text that looks like a secret
-or names a folder of your computer. It lists what it left out, so that you can
-set it by hand. A project's settings go to the project with the same repository,
+or names a folder of your computer. `ao config export` lists the setup commands
+that it copied, for you to check, and what it left out, so that you can set it by
+hand. A project's settings go to the project with the same repository,
 so add the project first. Import only a file you made yourself: a project's setup
 commands in it run on that machine.
 

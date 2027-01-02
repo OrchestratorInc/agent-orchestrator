@@ -197,6 +197,7 @@ func TestConfigExportLeavesSecretsOut(t *testing.T) {
 }
 
 func TestUnsafeToCopy(t *testing.T) {
+	hexKey, uuid := strings.Repeat("ab12cd34", 5), "0a1b2c3d"+strings.Repeat("-4e5f", 3)+"-0a1b2c3d4e5f"
 	// Put together here, so that a secret scanner does not take the source for real ones.
 	for _, private := range []string{
 		"DB=postgres://app:" + "pw1@db/x", "export API_KEY=abc", "tool --pass" + "word hunter2", `{"client_secret":"abc"}`, "Authorization: Basic " + strings.Repeat("A1", 8),
@@ -212,6 +213,11 @@ func TestUnsafeToCopy(t *testing.T) {
 		"curl -o docker x/run " + "-u ci:" + "demo https://x", "wget -O docker run " + "--user ci:" + "demo https://x", "sshpass " + "-p demo ssh box docker run x",
 		"echo demo" + " | docker login -u ci --password-stdin r.test", "printf '%s' 'demo'" + " | sudo -n docker login --password-stdin r.test", "docker login -u ci --password-stdin r.test <<< " + "demo",
 		"sudo -n curl " + "-u ci:" + "demo https://x", "wget -O docker " + "--user ci:" + "demo https://x", "sudo -n docker exec web curl " + "-u ci:" + "demo https://x", "sh -c 'curl " + "--user=me:" + "pw1 https://x'",
+		"DB_" + "PASS=demo ./x", "export MYSQL_" + "PWD='demo'", "PG" + "PASS=demo psql", "REDIS_" + "AUTH=demo1234 ./x", "./x --db-" + "pass=demo", "./x --" + "pass demo", "db:\n  pa" + "ss: demo", `{"pa` + `ss":"demo"}`,
+		"The password" + " is `demo`.", "Sign in as ada, the password" + " is demo123. Then wait.",
+		"mysql -uroot " + "-pdemo < schema.sql", "docker compose exec -T db mysqldump " + "-pdemo app", "docker run --name mysql -p3306:3306 x && mysql " + "-p123456 app", "redis-cli " + "-a demo ping",
+		"SIGNING_" + "KEY=" + hexKey, "curl -H 'X-Key: " + hexKey + "' https://x", "wandb login " + "--relogin " + hexKey, "snyk auth " + uuid, "az devops login <<< " + strings.Repeat("a1b2xyz4", 7),
+		"curl https://discord.com/api/web" + "hooks/1/x", "curl https://a.webhook.office.com/web" + "hookb2/x",
 	} {
 		if unsafeToCopy(private) == "" {
 			t.Errorf("%q would be copied", private)
@@ -222,6 +228,9 @@ func TestUnsafeToCopy(t *testing.T) {
 		"git@github.com:example/calc.git", "https://github.com/example/calc.git", "claude-opus-5",
 		"docker run -u 1000:1000 x", "docker run --user $(id -u):$(id -g) x", "curl " + "-u $NAME:" + "$PASS https://x", "systemctl --user start x",
 		"echo \"$TOKEN\" | docker login -u ci --password-stdin r.test", "printf '%s' \"$TOKEN\" | docker login -u ci --password-stdin r.test", "docker login -u docker --password-stdin r.test < token.txt", "docker login --password-stdin r.test <<< \"$TOKEN\"",
+		"git checkout " + hexKey, "uses: actions/checkout@" + hexKey, "docker pull x@sha256:" + hexKey + strings.Repeat("ab12cd34", 3), "echo '" + hexKey + "  x.tgz' | sha1sum -c", "The auth change is in commit " + hexKey, "xcrun simctl boot " + uuid,
+		"npm test -- --pass-with-no-tests", "All tests must pass: run npm test first.", "PASS=1 BYPASS=yes ./x", "pass=$((pass+1))", "DB_PASS=$DB_PASS ./x", `{"tests":{"pass":12,"fail":0}}`, "[ \"$DB_PASS\" == \"$X\" ]", "PWD=/work ./x", "INIT_PWD=/work ./x", "AUTH=oauth2 AUTH_MODE=none ./x",
+		"The password is required, and is stored in the vault.", "The password is sha256 hashed.", "docker run --name mysql -p3306:3306 mysql:8", "docker run --name mysql -p 127.0.0.1:3306:3306 mysql:8", "mysql -uroot -p app", "mysql -uroot -p\"$MYSQL\" app", "mkdir -p mysql", "redis-cli ping",
 		"docker run --user app:app image", "sudo -- docker run --user app:app image", "sudo /usr/bin/docker run \\\n --user 1:1 x", "sudo -n docker run --user app:app image", "sudo -E docker compose -p shop run " + "-u node:" + "node web npm ci", "bash -c 'docker --context box exec --user app:app web ls'",
 		"ssh -p 22 box docker run -p 80:80 --user app:app x", "sudo -n docker login -u ci -p \"$TOKEN\" r.test", "env A=b docker-compose run --user app:app web", "Don't forget: start it with docker run --user 1:1 x", "echo 'docker login' && docker run -p 80:80 x", "docker run -p 80:80 " + "-u app:" + "app image", "docker compose run " + "-u node:" + "node web npm ci", "curl " + "-u me https://x", "go test -run=A:B ./...", "git push -u origin work:main",
 	} {
@@ -263,6 +272,10 @@ func TestConfigExportKnowsALoginFromAContainersUser(t *testing.T) {
 	want := []string{"npm ci", "sudo -n docker run --user app:app image", "docker run --user app:app image"}
 	if out, file = export(want[0], want[1], want[2]); !slices.Equal(file.Projects[0].Config.PostCreate, want) {
 		t.Errorf("the export has not all three commands:\n%s", out)
+	}
+	path := filepath.Join(t.TempDir(), "copy.json")
+	if said, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "config", "export", path); err != nil || !strings.Contains(said, "\n  Calc: npm ci\n") {
+		t.Errorf("the copied setup commands are not listed: %v\n%s", err, said)
 	}
 }
 

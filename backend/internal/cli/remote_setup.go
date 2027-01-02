@@ -59,6 +59,8 @@ type remoteSetupResult struct {
 	Steps     []setupStep `json:"steps"`
 	ToDo      []string    `json:"toDo"`
 	NotCopied []string    `json:"notCopied"`
+	// SetupCommands are the ones that came with the projects' settings.
+	SetupCommands []string `json:"setupCommands"`
 }
 
 type remoteSetup struct {
@@ -86,7 +88,8 @@ func newRemoteSetupCommand(ctx *commandContext) *cobra.Command {
 			"computer's settings, with your name and email for Git when it has none. For the two sign-ins\n" +
 			"it shows a link and a code to approve in a browser. No sign-in, stored token, key or\n" +
 			"password is copied. A project's setup commands are, unless one of them looks like it holds a\n" +
-			"secret or names a folder of this computer: check them first. It ends with what it left out.\n" +
+			"secret or names a folder of this computer. It ends with those it copied and with what it\n" +
+			"left out: check both.\n" +
 			"It is safe to run again: it skips what is done.\n\n" +
 			"The user there may use Docker through the docker group. That equals root on that machine.\n\n" +
 			"Without a terminal it does not wait for the sign-ins: it prints the links and exits 10. Run\n" +
@@ -117,7 +120,7 @@ func (c *commandContext) runRemoteSetup(cmd *cobra.Command, dest string, opts re
 		return err
 	}
 	s := &remoteSetup{c: c, dest: dest, terminal: remoteSetupTerminal(c.deps.In), out: c.humanOut(cmd)}
-	s.result = remoteSetupResult{Machine: dest, Steps: []setupStep{}, ToDo: []string{}, NotCopied: []string{}}
+	s.result = remoteSetupResult{Machine: dest, Steps: []setupStep{}, ToDo: []string{}, NotCopied: []string{}, SetupCommands: []string{}}
 	if s.sshArgs, err = remoteSSHArgs(dest, opts, s.terminal); err != nil {
 		return err
 	}
@@ -422,7 +425,7 @@ func (s *remoteSetup) settings(ctx context.Context, projects []remoteSetupProjec
 	if jsonErr := json.Unmarshal([]byte(out), &imported); jsonErr != nil {
 		return s.failed("settings", "Settings", errors.Join(err, jsonErr))
 	}
-	s.result.NotCopied = imported.NotCopied
+	s.result.NotCopied, s.result.SetupCommands = imported.NotCopied, file.setupCommands()
 	if len(imported.Failed) > 0 {
 		return s.failed("settings", "Settings", errors.New(strings.Join(imported.Failed, "\n")))
 	}
@@ -471,6 +474,9 @@ func (s *remoteSetup) finish() error {
 		fmt.Fprintf(&text, "\n%s is set up. Left for you:\n  %s\n", s.dest, strings.Join(s.result.ToDo, "\n  "))
 	}
 	if _, err := io.WriteString(s.out, text.String()); err != nil {
+		return err
+	}
+	if err := printSetupCommands(s.out, s.result.SetupCommands); err != nil {
 		return err
 	}
 	return printNotCopied(s.out, s.result.NotCopied)
