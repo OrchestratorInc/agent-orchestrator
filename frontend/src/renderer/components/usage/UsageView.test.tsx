@@ -13,6 +13,9 @@ const mocks = vi.hoisted(() => ({
 	report: vi.fn(),
 	reportRefetch: vi.fn(),
 	workspaces: [] as Array<{ id: string; name: string; kind?: string }>,
+	remoteWorkspaces: [] as Array<{ id: string; name: string; hostId: string }>,
+	connectedHosts: [] as string[],
+	accountReads: vi.fn(),
 	cloudAvailable: false,
 	cloudUsage: vi.fn(),
 	cloudRefetch: vi.fn(),
@@ -23,16 +26,21 @@ const mocks = vi.hoisted(() => ({
 	planAvailable: false,
 }));
 
-vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }) }));
+vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ data: mocks.workspaces }), useRemoteWorkspaces: () => ({ data: mocks.remoteWorkspaces }) }));
+vi.mock("../../hooks/useHostConnection", () => ({ useConnectedHosts: () => mocks.connectedHosts }));
+vi.mock("../../lib/host-clients", () => ({ labelForHost: (id: string) => id === "h_mac" ? "Demo Mac" : undefined }));
 vi.mock("../../hooks/useUsageReport", () => ({
-	useUsageReport: (days: number, offset: number, projectId?: string, enabled?: boolean) => {
-		mocks.report(days, offset, projectId, enabled);
+	useUsageReport: (days: number, offset: number, projectId?: string, enabled?: boolean, hostId?: string) => {
+		mocks.report(days, offset, projectId, enabled, ...(hostId ? [hostId] : []));
 		return { data: undefined, isLoading: false, isFetching: false, error: null, isPlaceholderData: false, refetch: mocks.reportRefetch };
 	},
 }));
 vi.mock("../../hooks/useAgentAccounts", () => ({
-	useAgentAccounts: () => ({ data: [], isLoading: false, isFetching: false, error: null }),
-	useAgentAccountActions: () => ({ refresh: mocks.localRefresh }),
+	useAgentAccounts: (enabled: boolean, hostId?: string) => {
+		mocks.accountReads(enabled, hostId);
+		return { data: [], isLoading: false, isFetching: false, error: null };
+	},
+	useAgentAccountActions: (hostId?: string) => ({ refresh: () => mocks.localRefresh(hostId) }),
 }));
 vi.mock("../../hooks/useCloudAgentAccounts", () => ({
 	useCloudAgentAccounts: (enabled: boolean) => {
@@ -75,6 +83,9 @@ describe("UsageView", () => {
 		mocks.report.mockReset();
 		mocks.reportRefetch.mockReset();
 		mocks.workspaces = [{ id: "demo", name: "Demo" }, { id: "web", name: "Web app" }];
+		mocks.remoteWorkspaces = [];
+		mocks.connectedHosts = [];
+		mocks.accountReads.mockReset();
 		mocks.cloudAvailable = false;
 		mocks.cloudUsage.mockReset();
 		mocks.cloudRefetch.mockReset().mockResolvedValue(undefined);
@@ -139,6 +150,36 @@ describe("UsageView", () => {
 		renderView();
 		await user.click(within(screen.getByRole("group", { name: "Usage view" })).getByRole("button", { name: "Spend" }));
 		expect(screen.queryByRole("button", { name: "Filter" })).not.toBeInTheDocument();
+	});
+
+	it("reads limits, spend and projects from the connected computer picked, and says when it is offline", async () => {
+		mocks.connectedHosts = ["h_mac"];
+		mocks.remoteWorkspaces = [{ id: "mac-app", name: "Mac app", hostId: "h_mac" }, { id: "other", name: "Other host", hostId: "h_other" }];
+		const user = userEvent.setup();
+		const view = renderView({ initialView: "spend" });
+		await user.click(screen.getByRole("button", { name: "Filter" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: "Web app" }));
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, "web", true);
+
+		await user.click(screen.getByRole("button", { name: "Computer" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Demo Mac" }));
+		expect(mocks.report).toHaveBeenLastCalledWith(7, 0, undefined, true, "h_mac");
+		await user.click(screen.getByRole("button", { name: "Filter" }));
+		expect((await screen.findAllByRole("menuitemradio")).map((item) => item.textContent)).toEqual(["All projects", "Mac app"]);
+		await user.keyboard("{Escape}");
+
+		await user.click(screen.getByRole("button", { name: "Limits" }));
+		expect(mocks.accountReads).toHaveBeenLastCalledWith(true, "h_mac");
+		await user.click(screen.getByRole("button", { name: "Refresh" }));
+		expect(mocks.localRefresh).toHaveBeenLastCalledWith("h_mac");
+
+		view.unmount();
+		mocks.connectedHosts = [];
+		renderView({ initialHostId: "h_mac" });
+		expect(screen.getByRole("alert")).toHaveTextContent("Can't reach this host");
+		expect(screen.getByRole("button", { name: "Computer" })).toHaveTextContent("Demo Mac");
+		expect(screen.queryByText("Limits content")).not.toBeInTheDocument();
+		expect(mocks.accountReads).toHaveBeenLastCalledWith(false, "h_mac");
 	});
 
 	it("offers no Cloud toggle when Cloud usage is unavailable", () => {

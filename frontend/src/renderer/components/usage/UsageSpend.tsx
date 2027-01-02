@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { agentLabel } from "../../lib/agent-options";
 import { agentTone } from "../../lib/agent-tone";
 import { formatPeriod, formatShare, formatTokens, formatUsd, formatUsdCompact } from "../../lib/usage-format";
+import type { HostId } from "../../lib/hosts";
 import { useNavigateToSession } from "../../lib/navigate-to-session";
 import { useUsagePrices } from "../../hooks/useUsageReport";
 import {
@@ -50,11 +51,13 @@ export function UsageSpend({
 	unit,
 	onUnitChange,
 	projectNames,
+	hostId,
 }: {
 	report: UsageReport;
 	unit: UsageUnit;
 	onUnitChange: (unit: UsageUnit) => void;
 	projectNames: ReadonlyMap<string, string>;
+	hostId?: HostId;
 }) {
 	const { t, i18n } = useTranslation();
 	const locale = i18n.language;
@@ -182,7 +185,7 @@ export function UsageSpend({
 				/>
 			</section>
 
-			<UsageBreakdown report={report} unit={unit} projectNames={projectNames} total={total} />
+			<UsageBreakdown report={report} unit={unit} projectNames={projectNames} total={total} hostId={hostId} />
 		</div>
 	);
 }
@@ -242,7 +245,7 @@ function PartsBar({
 	);
 }
 
-function UsageBreakdown({ report, unit, projectNames, total }: { report: UsageReport; unit: UsageUnit; projectNames: ReadonlyMap<string, string>; total: number }) {
+function UsageBreakdown({ report, unit, projectNames, total, hostId }: { report: UsageReport; unit: UsageUnit; projectNames: ReadonlyMap<string, string>; total: number; hostId?: HostId }) {
 	const { t, i18n } = useTranslation();
 	const locale = i18n.language;
 	const [breakdown, setBreakdownState] = useState<Breakdown>("model");
@@ -253,7 +256,7 @@ function UsageBreakdown({ report, unit, projectNames, total }: { report: UsageRe
 	};
 	const navigateToSession = useNavigateToSession();
 	const [pricesFor, setPricesFor] = useState<string | null>(null);
-	const customPrices = new Set((useUsagePrices().data?.overrides ?? []).map((override) => override.modelId));
+	const customPrices = new Set((useUsagePrices(hostId).data?.overrides ?? []).map((override) => override.modelId));
 	const seenModels = useMemo(() => [...new Set(report.rows.map((row) => row.model))].sort(), [report.rows]);
 	const fraction = (cost: number, tokens: number) => (total > 0 ? (unit === "cost" ? cost : tokens) / total : 0);
 	const share = (cost: number, tokens: number, pricedEvents: number, harness?: string) =>
@@ -374,7 +377,7 @@ function UsageBreakdown({ report, unit, projectNames, total }: { report: UsageRe
 								<Pressable
 									type="button"
 									className="flex w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-start hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-									onClick={() => navigateToSession(session.projectId, session.sessionId)}
+									onClick={() => navigateToSession(session.projectId, session.sessionId, hostId)}
 								>
 									<AgentAvatar provider={session.harness} decorative className="size-4 shrink-0" />
 									<span className="flex min-w-0 flex-col">
@@ -400,7 +403,7 @@ function UsageBreakdown({ report, unit, projectNames, total }: { report: UsageRe
 					{t(showAll ? "shell.showLess" : "shell.showMore")}
 				</Pressable>
 			) : null}
-			<UsagePricesDialog open={pricesFor !== null} onOpenChange={(open) => !open && setPricesFor(null)} model={pricesFor || undefined} seenModels={seenModels} />
+			<UsagePricesDialog open={pricesFor !== null} onOpenChange={(open) => !open && setPricesFor(null)} model={pricesFor || undefined} seenModels={seenModels} hostId={hostId} />
 		</section>
 	);
 }

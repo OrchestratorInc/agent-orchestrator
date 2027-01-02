@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { useSaveUsagePrices, useUsagePrices, type UsagePriceOverride } from "../../hooks/useUsageReport";
+import type { HostId } from "../../lib/hosts";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 
@@ -51,15 +52,17 @@ export function UsagePricesDialog({
 	onOpenChange,
 	model,
 	seenModels,
+	hostId,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	model?: string;
 	seenModels: readonly string[];
+	hostId?: HostId;
 }) {
 	const { t } = useTranslation();
-	const prices = useUsagePrices();
-	const save = useSaveUsagePrices();
+	const prices = useUsagePrices(hostId);
+	const save = useSaveUsagePrices(hostId);
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const [drafts, setDrafts] = useState<Draft[]>([]);
 	const [busy, setBusy] = useState(false);
