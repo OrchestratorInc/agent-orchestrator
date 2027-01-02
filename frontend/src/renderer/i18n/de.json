@@ -4016,6 +4016,7 @@
 	"settings.harness.remoteBrowserAuthNote": "Für die Anmeldung im Browser ist möglicherweise ein Browser auf dem Host oder eine Weiterleitung des Callback-Ports erforderlich.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "Aktualisieren",
+	"settings.harness.upgrade": "Upgrade",
 	"settings.harness.updateAll": "Alle aktualisieren",
 	"settings.harness.startingAllUpdates": "Updates werden gestartet…",
 	"settings.harness.updateAvailable": "Update verfügbar",

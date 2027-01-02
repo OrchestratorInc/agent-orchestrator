@@ -4113,6 +4113,7 @@
 	"settings.harness.remoteBrowserAuthNote": "Es posible que el inicio de sesión en el navegador requiera un navegador en el host o el reenvío del puerto de retorno.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "Actualizar",
+	"settings.harness.upgrade": "Actualizar a v2",
 	"settings.harness.updateAll": "Actualizar todos",
 	"settings.harness.startingAllUpdates": "Iniciando actualizaciones…",
 	"settings.harness.updateAvailable": "Actualización disponible",

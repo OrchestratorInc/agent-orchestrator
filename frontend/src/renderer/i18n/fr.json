@@ -4113,6 +4113,7 @@
 	"settings.harness.remoteBrowserAuthNote": "La connexion dans le navigateur peut nécessiter un navigateur sur l’hôte ou la redirection du port de rappel.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "Mettre à jour",
+	"settings.harness.upgrade": "Passer à la v2",
 	"settings.harness.updateAll": "Tout mettre à jour",
 	"settings.harness.startingAllUpdates": "Démarrage des mises à jour…",
 	"settings.harness.updateAvailable": "Mise à jour disponible",
