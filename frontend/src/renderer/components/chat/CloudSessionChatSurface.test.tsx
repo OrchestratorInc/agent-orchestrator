@@ -276,13 +276,17 @@ describe("CloudSessionChatSurface", () => {
 					{ id: "a-1", agent: "codex", name: "Work", validationState: "valid" },
 					{ id: "b-1", agent: "claude-code", name: "Work", validationState: "valid" },
 					{ id: "b-2", agent: "claude-code", name: "Personal", validationState: "valid" },
+					{ id: "c-1", agent: "cursor", name: "Work", validationState: "valid" },
+					{ id: "c-2", agent: "cursor", name: "Personal", validationState: "valid" },
 				] });
 				// An older control plane ignores the agent asked for and answers for the running one.
 				cloudMocks.getSessionAgentAccount.mockImplementation(async (_org: string, _session: string, options?: { agent?: string }) =>
-					controlPlane === "current" && options?.agent === "claude-code" ? { agent: "claude-code", accountId: "b-1" } : { agent: "codex", accountId: "a-1" });
-				let savePick = () => {};
-				cloudMocks.setNextSessionAgentAccount.mockReset().mockImplementation(() => new Promise((resolve) => {
-					savePick = () => resolve({ agent: "claude-code", accountId: "b-2" });
+					controlPlane === "current" && options?.agent === "claude-code" ? { agent: "claude-code", accountId: "b-1" }
+						: controlPlane === "current" && options?.agent === "cursor" ? { agent: "cursor", accountId: "c-1" }
+						: { agent: "codex", accountId: "a-1" });
+				const savePick: Record<string, () => void> = {};
+				cloudMocks.setNextSessionAgentAccount.mockReset().mockImplementation((_org: string, _session: string, pick: { agent: string; accountId: string }) => new Promise((resolve) => {
+					savePick[pick.agent] = () => resolve(pick);
 				}));
 				renderSurface();
 				const picker = () => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch;
@@ -301,12 +305,18 @@ describe("CloudSessionChatSurface", () => {
 				expect(cloudMocks.switchSessionAgentAccount).not.toHaveBeenCalled();
 				expect(picker().account.value).toBe("a-1");
 
+				act(() => picker().onPendingChange({ harness: "cursor" }));
+				await waitFor(() => expect(picker().pendingAccount?.value).toBe("c-1"));
+				act(() => picker().pendingAccount.onPick("c-2"));
+				await waitFor(() => expect(picker().pendingAccount?.value).toBe("c-2"));
+				await act(async () => { savePick["claude-code"](); });
+
 				cloudMocks.startInterfaceTransition.mockClear();
 				let sent = Promise.resolve();
-				act(() => { sent = cloudMocks.chatProps.mock.lastCall?.[0].onSend("now with Claude", undefined, "pick-then-send"); });
+				act(() => { sent = cloudMocks.chatProps.mock.lastCall?.[0].onSend("now with Cursor", undefined, "pick-then-send"); });
 				await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 				expect(cloudMocks.startInterfaceTransition).not.toHaveBeenCalled();
-				savePick();
+				savePick.cursor();
 				await act(async () => { await sent; });
 				expect(cloudMocks.startInterfaceTransition).toHaveBeenCalledOnce();
 			});
