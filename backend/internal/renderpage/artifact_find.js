@@ -1,7 +1,7 @@
 // Shared by the renderer and the sandbox bootstrap. The host supplies the
 // session find Unicode fold table; no document text crosses the frame boundary.
-export function createArtifactSearchEngine(exceptions) {
-  var owned;
+export function createArtifactSearchEngine(exceptions, options) {
+  var owned, pdfLineWraps = Boolean(options && options.pdfLineWraps);
   async function cooperate(iterator, signal) {
     var deadline = performance.now() + 8, step;
     do {
@@ -15,8 +15,16 @@ export function createArtifactSearchEngine(exceptions) {
     if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
     return step.value;
   }
+  var cjkChar = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  function isSoftPdfWrap(source, index, length) {
+    if (!pdfLineWraps || !/^(?:\r\n|\n|\r)$/.test(source.slice(index, index + length))) return false;
+    var prev = index > 0 ? source[index - 1] : "", next = index + length < source.length ? source[index + length] : "";
+    var before = index > 1 ? source[index - 2] : "";
+    if (!prev || !next) return false;
+    return (cjkChar.test(prev) && cjkChar.test(next)) || (prev === "-" && /[\p{L}\p{N}]/u.test(before) && /[0-9]/.test(next));
+  }
   function* fold(source) {
-    if (/^[\x00-\x7F]*$/.test(source)) {
+    if (/^[\x00-\x7F]*$/.test(source) && !(pdfLineWraps && /[\r\n]/.test(source))) {
       var ascii = source.toLowerCase().replace(/[\t-\r]/g, " ");
       if (!/ {2}/.test(ascii)) return { text: ascii, starts: [], ends: [], identity: true };
     }
@@ -27,6 +35,7 @@ export function createArtifactSearchEngine(exceptions) {
         ? String.fromCharCode(code - 0xFEE0) : c;
     }
     for (var item of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(source)) {
+      if (isSoftPdfWrap(source, item.index, item.segment.length)) continue;
       var value = Array.from(item.segment.normalize("NFD"), function (c) { var folded = narrow(c); return exceptions[folded] || folded.toLowerCase(); }).join("");
       for (var c of value) {
         var next = /[\p{White_Space}\uFEFF]/u.test(c) ? " " : c;
