@@ -54,6 +54,57 @@ describe("mobile Chat timeline model", () => {
 		expect(groups.map((group) => group.items.map((item) => item.id))).toEqual([["u1", "a1"], ["u2", "a2"]]);
 	});
 
+	it("keeps completed child work under its launch and the parent's answer last", () => {
+		const value = snapshot();
+		const launch = { ...activity("mcp_tool", 2, "t1"), providerItemId: "spawn" };
+		const detail = { childTurn: true, parentProviderItemId: "spawn" };
+		const first = { ...activity("command", 3, "t2"), detail };
+		const second = { ...activity("mcp_tool", 5, "t3"), detail };
+		const progress = { ...value.items[2], id: "progress", sequence: 4 };
+		const answer = { ...value.items[2], sequence: 6 };
+		value.turns.push({ ...value.turns[1], id: "t3" });
+		value.items = [value.items[0], launch, first, progress, second, answer];
+
+		const groups = groupConversationByTurn(value);
+		expect(groups.map((group) => group.key)).toEqual(["turn-t1"]);
+		const { items, turn } = groups[0];
+		const parts = partitionTurnItems(items, turn);
+		expect(parts?.work).toEqual([launch, first, second, progress]);
+		expect(parts?.final).toEqual([answer]);
+		const steps = items.filter((item) => item.kind === "activity");
+		expect(activityHierarchy(steps)[0].children.map((node) => node.activity.turnId)).toEqual(["t2", "t3"]);
+	});
+
+	it("keeps older child work above the loaded answer until its launch arrives", () => {
+		const value = snapshot();
+		const launch = { ...activity("mcp_tool", 2, "t1"), providerItemId: "spawn" };
+		const step = { ...activity("command", 4, "t2"), detail: { childTurn: true, parentProviderItemId: "spawn" } };
+		const answer = { ...value.items[2], sequence: 5 };
+		const page = [activity("command", 3, "t1"), step, answer];
+		const seams = new Set([answer.id]);
+		const partial = groupConversationByTurn({ ...value, hasMoreBefore: true, items: page }, page, seams);
+		expect(partial.map((group) => group.items)).toEqual([[step], [page[0]], [answer]]);
+		value.items = [value.items[0], launch, ...page];
+		seams.add(page[0].id);
+		const full = groupConversationByTurn(value, value.items, seams);
+		expect(full.map((group) => group.items)).toEqual([[value.items[0], launch, step], [page[0]], [answer]]);
+		expect(full.at(-1)?.key).toBe(partial.at(-1)?.key);
+	});
+
+	it("leaves child work visible when the launch is off page or the child needs a separate row", () => {
+		const value = snapshot();
+		const launch = { ...activity("mcp_tool", 2, "t1"), providerItemId: "spawn" };
+		const detail = { childTurn: true, parentProviderItemId: "spawn" };
+		const step = { ...activity("command", 3, "t2"), detail };
+		value.items = [step];
+		expect(groupConversationByTurn(value)[0].items).toEqual([step]);
+		value.items = [launch, step, { ...activity("approval", 4, "t2"), detail, status: "pending" }];
+		expect(groupConversationByTurn(value).map((group) => group.items)).toEqual([[launch], value.items.slice(1)]);
+		value.items = [launch, step];
+		value.turns[1].state = "failed";
+		expect(groupConversationByTurn(value).map((group) => group.items)).toEqual([[launch], [step]]);
+	});
+
 	it("keys a loaded turn by durable identity rather than its current page boundary", () => {
 		const value = snapshot();
 		value.items = value.items.filter((item) => item.id !== "u1");

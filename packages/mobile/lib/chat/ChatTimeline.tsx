@@ -2243,7 +2243,7 @@ function activityRuns(items: ConversationItem[]): TimelineRow[] {
 			else rows.push({ kind: "pullRequestFeedback", key: `pr-feedback:${item.id}`, items: [item] });
 			continue;
 		}
-		if (runnable && previous?.kind === "activities" && previous.items[0]?.turnId === item.turnId) {
+		if (runnable && previous?.kind === "activities" && (previous.items[0]?.turnId === item.turnId || item.detail?.childTurn === true)) {
 			previous.items.push(item);
 		} else if (runnable) {
 			rows.push({ kind: "activities", key: `run-${item.sequence}`, items: [item] });

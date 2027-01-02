@@ -243,10 +243,62 @@ export function groupConversationByTurn(
 	groups.sort((left, right) => left.anchor - right.anchor);
 	// The plan draws under the turn's last rows, below any seam.
 	attachCurrentPlans(cutAt.size ? groups.filter((group) => !cutAt.has(group)) : groups);
-	const parts = groups.flatMap((group) => splitAtSteers(group, cutAt.get(group)));
+	const parts = groupChildWork(groups, snapshot.hasMoreBefore).flatMap((group) => splitAtSteers(group, cutAt.get(group)));
 	const replyStartFor = indexSplitReplies(snapshot.items);
 	for (const part of parts) part.replyStart = replyStartFor(part.items);
 	return mergeQueuedPullRequestFeedback(parts);
+}
+
+function childLaunchId({ turn, items }: ConversationGroup): string | undefined {
+	const first = items[0];
+	if (first.kind !== "activity" || first.detail?.childTurn !== true) return undefined;
+	const id = first.detail.parentProviderItemId;
+	if (!id || turn?.state !== "completed" || turn.hasHumanPrompt || turn.hasEventPrompt || turn.rolledBack) return undefined;
+	if (turn.plan || turn.diff?.files.length || turn.artifacts?.length || turn.errorMessage || turn.usageLimit) return undefined;
+	const onlySteps = items.every((item) => item.kind === "activity" && item.detail?.childTurn === true &&
+		item.detail.parentProviderItemId === id && item.detail.event === undefined &&
+		(item.activityKind === "command" || item.activityKind === "mcp_tool" || item.activityKind === "file_change"));
+	return onlySteps ? id : undefined;
+}
+
+function groupChildWork(groups: ConversationGroup[], hasMoreBefore: boolean): ConversationGroup[] {
+	const children = new Map<ConversationGroup, string>();
+	for (const group of groups) {
+		const id = childLaunchId(group);
+		if (id) children.set(group, id);
+	}
+	if (!children.size) return groups;
+	const launches = new Map<string, ConversationActivity | null>();
+	for (const group of groups) {
+		for (const item of group.items) {
+			if (item.kind !== "activity" || item.activityKind !== "mcp_tool" || !item.providerItemId || item.detail?.childTurn) continue;
+			launches.set(item.providerItemId, launches.has(item.providerItemId) ? null : item);
+		}
+	}
+	const abovePage: ConversationGroup[] = [];
+	const steps = new Map<ConversationItem, ConversationItem[]>();
+	const remaining: ConversationGroup[] = [];
+	for (const group of groups) {
+		const id = children.get(group);
+		const launch = id && launches.get(id);
+		if (launch) {
+			const work = steps.get(launch) ?? [];
+			work.push(...group.items);
+			steps.set(launch, work);
+		} else if (id && hasMoreBefore && !launches.has(id)) {
+			abovePage.push(group);
+		} else {
+			remaining.push(group);
+		}
+	}
+	for (const group of remaining) {
+		if (!group.items.some((item) => steps.has(item))) continue;
+		group.items = group.items.flatMap((item) => {
+			const work = steps.get(item);
+			return work ? [item, ...work] : item;
+		});
+	}
+	return [...abovePage, ...remaining];
 }
 
 const NO_SEAMS: ReadonlySet<string> = new Set();
