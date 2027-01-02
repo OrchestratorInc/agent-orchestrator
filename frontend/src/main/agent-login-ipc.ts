@@ -1,4 +1,5 @@
 import type { IpcMain, WebContents } from "electron";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 
 // Inline sign-in must not wait behind the renderer's HTTP/1.1 socket pool.
 // Chromium allows six connections per origin, and the daemon's long-lived event
@@ -43,7 +44,7 @@ function text(value: unknown, max: number): value is string {
 function secretReference(value: unknown): { accountId: string; reference: string } | undefined {
 	if (value === undefined) return undefined;
 	const { accountId, reference } = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
-	if (!text(accountId, MAX_ACCOUNT_ID_LENGTH) || !text(reference, MAX_REFERENCE_LENGTH)) throw new Error("Invalid 1Password reference.");
+	if (!text(accountId, MAX_ACCOUNT_ID_LENGTH) || !text(reference, MAX_REFERENCE_LENGTH)) throw new AoError("AGENT_LOGIN_INVALID_REFERENCE", "Invalid 1Password reference.");
 	return { accountId, reference };
 }
 
