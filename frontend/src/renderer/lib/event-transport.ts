@@ -1,7 +1,9 @@
 import { hashKey, notifyManager, type QueryCacheNotifyEvent, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
-import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
+import { sessionUiKey } from "./hosts";
+import { requestRemoteHostCheck } from "../hooks/useRemoteHosts";
+import { getEventsConnectionState, remoteEventsConnected, setRemoteEventsConnected, setEventsConnectionState } from "./events-connection";
 import { computeSseRetryDelayMs } from "./sse-backoff";
 import { agentAccountsQueryKeyFor, refreshAccountQueries } from "./account-queries";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -86,7 +88,7 @@ const CHAT_ROWS_DEFAULT_PAGE_SIZE = 30;
 // A remote stream also routes its own frames: the first one says whether the
 // host pushes chat rows (backend/internal/httpd/chat_rows.go), and every one
 // carries the event id a planned reopen resumes from.
-const REMOTE_EVENT_TYPES = [...CDC_EVENT_TYPES, "cursor", "heartbeat", "chat_rows_ready", "chat_rows"] as const;
+const REMOTE_EVENT_TYPES = [...CDC_EVENT_TYPES, "background_tasks_changed", "cursor", "heartbeat", "chat_rows_ready", "chat_rows"] as const;
 // The most chats one stream follows (the daemon's own cap), how long a closed
 // chat stays followed in case it opens again, and how long a change in the open
 // chats waits before the stream reopens to follow them. The local stream follows
@@ -458,6 +460,15 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					predicate: (query) => query.queryKey.length === queryKey.length || query.queryKey[queryKey.length] === "session",
 				});
 			};
+			const refreshRemoteControls = (hostId: string) => {
+				for (const { queryKey } of queryClient.getQueryCache().findAll({ queryKey: ["remote-conversation-config-options", hostId], type: "active" })) {
+					if (typeof queryKey[2] === "string" && readConversationConfigOptionsNow(queryClient, queryKey[2], hostId)) invalidate(queryKey);
+				}
+				const prefix = sessionUiKey("", hostId);
+				for (const { queryKey } of queryClient.getQueryCache().findAll({ queryKey: backgroundTasksQueryRoot, type: "active" })) {
+					if (typeof queryKey[1] === "string" && queryKey[1].startsWith(prefix)) invalidate(queryKey);
+				}
+			};
 			const refreshRemote = (hostId: string, reconnect = false, pushed?: ReadonlySet<string>) => {
 				const connection = remoteSources.get(hostId);
 				if (connection) {
@@ -568,6 +579,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					}, REMOTE_SYNC_DEADLINE_MS);
 				};
 				const openStream = (planned = false) => {
+					setRemoteEventsConnected(hostId, false);
 					const stream: RemoteStream = { requested: followedRemoteChats(hostId, connection), sawFirst: false, current: new Set(), lastFrameAt: performance.now() };
 					connection.stream = stream;
 					keepConversationRowsSentFor(queryClient, hostId, stream.requested);
@@ -577,25 +589,41 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					REMOTE_EVENT_TYPES,
 					(event) => {
 						if (disposed || remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
-						stream.lastFrameAt = performance.now();
+						const now = performance.now();
+						const resumed = stream.sawFirst && now - stream.lastFrameAt >= REMOTE_STREAM_QUIET_MS;
+						stream.lastFrameAt = now;
 						const lastEventId = (event as MessageEvent).lastEventId;
 						if (lastEventId) connection.lastEventId = lastEventId;
 						const first = !stream.sawFirst;
 						stream.sawFirst = true;
-						if (event.type === "chat_rows_ready") {
-							// Only a first frame says the host pushes rows; the chats it lists are the ones it accepted.
-							if (!first) return;
+						if (first && event.type === "chat_rows_ready") {
 							try {
-								const ready = JSON.parse(String((event as MessageEvent).data)) as { sessions?: unknown };
-								stream.pushed = new Set(Array.isArray(ready.sessions) ? ready.sessions.filter((id): id is string => typeof id === "string") : []);
+								const ready = JSON.parse(String((event as MessageEvent).data)) as { v?: unknown; sessions?: unknown };
+								if (ready.v === 1 && Array.isArray(ready.sessions)) stream.pushed = new Set(ready.sessions.filter((id): id is string => typeof id === "string"));
 							} catch {
 								// An unreadable ready frame pushes nothing.
 							}
-							catchUp(stream);
 							if (stream.pushed) connection.planFollow?.();
-							return;
 						}
 						if (first) catchUp(stream);
+						const recovering = stream.pushed && (resumed || !remoteEventsConnected(hostId));
+						if (!document.hidden && (first || recovering)) {
+							setRemoteEventsConnected(hostId, Boolean(stream.pushed));
+							refreshRemoteControls(hostId);
+							if (!first) invalidate(["session-scm-summary", hostId]);
+							if (resumed) requestRemoteHostCheck(hostId);
+						}
+						if (event.type === "chat_rows_ready") return;
+						if (event.type === "background_tasks_changed") {
+							if (document.hidden) {
+								setRemoteEventsConnected(hostId, false);
+								return;
+							}
+							let id: unknown;
+							try { id = JSON.parse((event as MessageEvent).data); } catch { return; }
+							if (typeof id === "string" && id) invalidate([...backgroundTasksQueryRoot, sessionUiKey(id, hostId)]);
+							return;
+						}
 						if (event.type === "chat_rows") {
 							let frame: ConversationRowsFrame | undefined;
 							try {
@@ -670,7 +698,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
-						if (connection.failures > 0) refreshAccounts(hostId);
+						if (connection.failures > 0) {
+							refreshAccounts(hostId);
+							if (!document.hidden) requestRemoteHostCheck(hostId);
+						}
 						connection.failures = 0;
 						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 						connection.pollTimer = undefined;
@@ -680,6 +711,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
+						setRemoteEventsConnected(hostId, false);
 						if (connection.pollTimer === undefined) connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
 						refreshRemote(hostId);
 						botRows.readAgain(hostId);
@@ -720,6 +752,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
 					stopRemoteTimers(connection);
 					keepConversationRowsSentFor(queryClient, hostId, []);
+					setRemoteEventsConnected(hostId, false);
 					remoteSources.delete(hostId);
 				}
 				for (const hostId of active) connectRemote(hostId);
@@ -1334,6 +1367,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// Its onopen refreshes every open chat, so a stalled turn catches up at once.
 			// A pending retry already owns the next attempt, and keeps its backoff.
 			const stallWatch = setInterval(() => {
+				for (const [hostId, { stream }] of remoteSources) {
+					if (stream && performance.now() - stream.lastFrameAt >= REMOTE_STREAM_QUIET_MS) setRemoteEventsConnected(hostId, false);
+				}
 				if (disposed || retryTimer || !source || heartbeatBaseUrl !== sourceBaseUrl) return;
 				if (performance.now() - lastFrameAt < EVENT_STREAM_STALL_MS) return;
 				source.close();
@@ -1367,7 +1403,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				removeWorkspaceWatch();
 				pendingPRSummarySessions.clear();
 				source?.close();
-				for (const connection of remoteSources.values()) {
+				for (const [hostId, connection] of remoteSources) {
+					setRemoteEventsConnected(hostId, false);
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);

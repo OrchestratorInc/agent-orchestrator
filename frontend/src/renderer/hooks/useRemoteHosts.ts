@@ -1,3 +1,4 @@
+import { remoteEventsConnected } from "../lib/events-connection";
 import { listRemoteHosts } from "../lib/remote-host-list";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fitHostLabel } from "../../../../packages/shared/hosts/host-label";
@@ -19,6 +20,7 @@ const HIDDEN_RETRY_MS = 30_000;
 const ACCOUNT_SYNC_MS = 30_000;
 const MISSED_CHECK_RETRY_MS = 3_000;
 const CONNECTED_CHECK_MS = 10_000;
+const STREAMING_CHECK_MS = 60_000;
 const NO_HOSTS: RemoteHost[] = [];
 
 function isOfflineError(error: unknown): boolean {
@@ -443,7 +445,10 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			for (const host of hostsRef.current) {
 				const retry = retries.current.get(host.hostId);
 				if (retry && retry.at <= now && (host.status === "offline" || host.missedCheck)) void attemptOnce(host);
-				else if (host.status === "connected" && !host.missedCheck && !document.hidden && now - (lastCheckedAt.current.get(host.hostId) ?? 0) >= CONNECTED_CHECK_MS) void attemptOnce(host);
+				else if (host.status === "connected" && !host.missedCheck && !document.hidden) {
+					const interval = remoteEventsConnected(host.hostId) ? STREAMING_CHECK_MS : CONNECTED_CHECK_MS;
+					if (now - (lastCheckedAt.current.get(host.hostId) ?? 0) >= interval) void attemptOnce(host);
+				}
 			}
 			const gone = (host: RemoteHost) => host.status === "offline" && !host.cantReach && checksSayUnreachable(failedChecks.current.get(host.hostId), now);
 			if (hostsRef.current.some(gone)) setHosts((list) => list.map((host) => gone(host) ? { ...host, cantReach: true } : host));

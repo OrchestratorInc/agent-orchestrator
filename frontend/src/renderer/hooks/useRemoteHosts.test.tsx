@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setRemoteEventsConnected } from "../lib/events-connection";
 import { useUiStore } from "../stores/ui-store";
 
 const remotes = vi.hoisted(() => ({
@@ -616,4 +617,25 @@ it("does not blame the host while Orchestrator on this computer is not ready, an
 	expect(result.current.hosts[0]).not.toHaveProperty("error");
 	await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
 	expect(result.current.hosts[0]?.status).toBe("connected");
+});
+
+it("still checks a streaming host every minute and resumes normal checks when it stops", async () => {
+	vi.useFakeTimers();
+	useUiStore.setState({ remoteHosts: true });
+	const view = renderHook(() => useRemoteHosts());
+	await pass(500);
+	setRemoteEventsConnected("box-a", true);
+	try {
+		remotes.connect.mockClear();
+		await pass(60_000);
+		const calls = (id: string) => remotes.connect.mock.calls.filter(([, host]) => host === id).length;
+		expect(calls("box-a")).toBe(1);
+		expect(calls("box-b")).toBe(6);
+		setRemoteEventsConnected("box-a", false);
+		await pass(10_000);
+		expect(calls("box-a")).toBe(2);
+	} finally {
+		setRemoteEventsConnected("box-a", false);
+		view.unmount();
+	}
 });
