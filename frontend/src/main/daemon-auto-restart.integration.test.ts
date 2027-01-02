@@ -7,16 +7,20 @@ import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { daemonExitWasUngraceful, planDaemonAutoRestart } from "./daemon-auto-restart";
 import { keepDaemonAlive } from "./daemon-owner";
+import { requestDesktopShutdown } from "./desktop-shutdown";
 import { createListenPortScanner, parseRunFile } from "../shared/daemon-discovery";
-import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../shared/daemon-attach";
+import { resolveDaemonFromPort, resolveDaemonFromRunFile, type DaemonProbe, type DaemonProber } from "../shared/daemon-attach";
 import { daemonExitReason } from "../shared/daemon-exit-reason";
-import { bundledDaemonMissingMessage } from "../shared/daemon-launch";
+import { bundledDaemonIdentityError, bundledDaemonMissingMessage } from "../shared/daemon-launch";
+import { canonicalPathInside, sameCanonicalPath } from "../shared/path-identity";
 import { childStdioDrained } from "./child-stdio-drained";
 import { finishUpdateQuit } from "./update-quit";
 import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAliveForReplacement, portHolderPidToReplace, shouldReplaceDaemonForStartup } from "../shared/daemon-takeover";
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 const functions = new Set([
+	"setDaemonStatus", "readDaemonRunFile", "dataDirRecordedPid", "processLiveness", "daemonConflict", "daemonIdentityError", "inspectExistingDaemon",
+	"gracefullyReplaceDaemonForBrowser", "shutdownDaemonForDesktopQuit",
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
 	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
@@ -53,10 +57,12 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-function setup(platform: "linux" | "win32" = "linux") {
+function setup(platform: "linux" | "win32" = "linux", launchSource = "dev") {
 	let shellEnvReady: Promise<void> = Promise.resolve();
 	let marker: string | Error = JSON.stringify({ pid: 42, port: 3001 });
-	const read = vi.fn(async () => {
+	let lockPid = "";
+	const read = vi.fn(async (file?: string) => {
+		if (file === path.join("/owned/data", "daemon.lock")) return lockPid;
 		if (marker instanceof Error) throw marker;
 		return marker;
 	});
@@ -79,6 +85,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 	const probe = vi.fn(async (_port: number, _endpoint: "healthz" | "readyz", _onTimeout?: () => void): Promise<DaemonProbe | null> => null);
 	const readProcessStartMs = vi.fn(async (_pid: number): Promise<number | null> => null);
 	const kill = vi.fn();
+	const processAlive = vi.fn((_pid: number) => true);
 	const supervisorDisposed = vi.fn();
 	const establishSupervisorLink = vi.fn();
 	const daemonEnv = vi.fn((keep: boolean) => ({ AO_OWNER: keep ? "persistent" : "app" }));
@@ -92,8 +99,12 @@ function setup(platform: "linux" | "win32" = "linux") {
 	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
 	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
 	const context = vm.createContext({
+		reportDaemonFailure: vi.fn(), clearSideStateBackstop: vi.fn(), onDaemonReady: vi.fn(),
+		telemetryIdentity: { flush: vi.fn(), invalidate: vi.fn() },
+		establishBrowserRuntimeLink: vi.fn(), establishBrowserStreamLink: vi.fn(),
+		sideLaunchRecovery: { setAttachment: vi.fn() }, sideCloseController: { setAttachment: vi.fn() },
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
-		console, Date, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
+		console, Date, AbortSignal, fetch, getShellWebContents: () => null, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
 		process: { env, platform, resourcesPath: "/owned/lab", kill },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
@@ -101,13 +112,13 @@ function setup(platform: "linux" | "win32" = "linux") {
 		browserRuntimeRecoveryDecision, browserRuntimeRecoveryAttempted: false,
 		forceReplaceAdoptedRequested: false, cachedShellEnv: {}, earlyShellEnvProbe: null,
 		repairDevAcpRuntime: async () => undefined, ensureShellEnv: () => shellEnvReady, retryFailedEarlyShellEnvProbe: async () => undefined,
-		resolveDaemonLaunch: () => ({ command: "/owned/ao", args: [], cwd: "/owned/data", source: "override", shell: false }),
-		daemonLaunchEnv: () => ({}), inspectExistingDaemon: inspect, browserDaemonOwnershipDecision,
-		shouldReplaceDaemonForStartup, keepAliveForReplacement, gracefullyReplaceDaemonForBrowser: replace,
+		resolveDaemonLaunch: () => ({ command: "/owned/ao", args: [], cwd: "/owned/app", source: launchSource, shell: launchSource === "configured" }),
+		daemonLaunchEnv: () => ({}), inspect, browserDaemonOwnershipDecision,
+		shouldReplaceDaemonForStartup, keepAliveForReplacement, replace,
 		shouldLinkOnAttach: () => false, establishSupervisorLink, resolveDaemonFromPort: direct,
-		resolvedDaemonPort: () => 3001, readDaemonProbe: probe, daemonIdentityError: () => null,
+		resolvedDaemonPort: () => 3001, readDaemonProbe: probe, resolveDaemonFromRunFile, sameCanonicalPath, canonicalPathInside, bundledDaemonIdentityError, desktopDataDir: "/owned/data",
 		runFilePath: () => "/owned/running.json", parseRunFile, readFile: read, rm: unlink,
-		portHolderPidToReplace, readProcessStartMs, processAlive: () => false,
+		portHolderPidToReplace, readProcessStartMs, processAlive,
 		existsSync: () => true, keepDaemonAlive,
 		waitForFile: async () => true, BUNDLED_DAEMON_WAIT_MS: 10_000, bundledDaemonMissingMessage, daemonExitReason,
 		childStdioDrained, DAEMON_EXIT_DRAIN_MS: 250,
@@ -117,7 +128,8 @@ function setup(platform: "linux" | "win32" = "linux") {
 		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
 		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftFlushGate: { intercept: () => false }, chatDraftRisks: [], chatDraftQuitConfirmed: false, browserCleanupComplete: true,
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
-		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, shutdownDaemonForDesktopQuit,
+		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, desktopAgentShutdownAccepted: false,
+		requestDesktopShutdown, quitShutdown: shutdownDaemonForDesktopQuit,
 		browserQuitCleanupPromise: null, sideLaunchState: undefined,
 		disposeAllBrowserViewHosts: async () => undefined,
 		remoteRegistry: { closeAll: async () => undefined }, cloudAgentProxy: { close: async () => undefined }, cloudDesktopProxy: { close: async () => undefined },
@@ -127,8 +139,24 @@ function setup(platform: "linux" | "win32" = "linux") {
 		isUpdateRestartRequested: () => updateRestart, preserveAgentsOnQuit: false, systemSessionEnding: false,
 		quitTelemetry,
 	});
-	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
+	vm.runInContext(controller, context);
+	const inspectRunFile = vm.runInContext("inspectExistingDaemon", context);
+	const retire = vm.runInContext("gracefullyReplaceDaemonForBrowser", context);
+	const shutdown = vm.runInContext("shutdownDaemonForDesktopQuit", context);
+	vm.runInContext("shutdownDaemonForDesktopQuit = quitShutdown", context);
+	vm.runInContext("gracefullyReplaceDaemonForBrowser = replace", context);
+	vm.runInContext("inspectExistingDaemon = inspect", context);
 	return {
+		useShutdownRequest() {
+			replace.mockImplementation(retire);
+			shutdownDaemonForDesktopQuit.mockImplementation(shutdown);
+		},
+		useDiscovery() {
+			inspect.mockImplementation(inspectRunFile);
+			direct.mockImplementation((deps) => resolveDaemonFromPort(deps!));
+		},
+		setLockPid(pid: number) { lockPid = String(pid); },
+		processAlive,
 		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
 		fetch, app,
 		enableQuitCleanup() {
@@ -143,6 +171,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		holdQuitEvent(promise: Promise<void>) { quitEventHeld = promise; },
 		start: () => ipc.get("daemon:start")!(), stop: () => ipc.get("daemon:stop")!(), restart: () => ipc.get("daemon:restart")!(),
 		status: () => vm.runInContext("daemonStatus", context),
+		attachmentGeneration: () => vm.runInContext("daemonAttachmentGeneration", context),
 		refresh: () => ipc.get("daemon:getStatus")!(),
 		markQuitPastPointOfNoReturn: () => vm.runInContext("browserQuitRequested = true", context),
 		scopeLaunchFailed: () => vm.runInContext("daemonScopeLaunchFailed", context),
@@ -314,6 +343,267 @@ describe("main.ts desktop quit daemon cleanup", () => {
 });
 
 describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
+	it.each(["absent", "stale", "matching"] as const)("leaves another data directory alone with a %s run file, including on retry", async (marker) => {
+		const h = setup();
+		h.useDiscovery();
+		h.setMarker(marker === "absent" ? new Error("missing") : JSON.stringify({
+			pid: marker === "matching" ? 42 : 99, port: 3001, owner: "app", appRunId: "test-app",
+		}));
+		h.probe.mockImplementation(async (_port, endpoint) => ({
+			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/other/data",
+		}));
+		for (const action of [h.start, h.refresh, h.restart]) {
+			await action();
+			expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch", message: expect.stringContaining("Another Orchestrator") });
+		}
+		expect(h.replace).not.toHaveBeenCalled();
+		expect(h.establishSupervisorLink).not.toHaveBeenCalled();
+		expect(h.spawn).not.toHaveBeenCalled();
+		expect(h.kill).not.toHaveBeenCalled();
+		expect(h.unlink).not.toHaveBeenCalled();
+	});
+
+	it("leaves a different bundled install in the same data folder running", async () => {
+		const h = setup("linux", "bundled");
+		h.useDiscovery();
+		h.probe.mockImplementation(async (_port, endpoint) => ({
+			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42,
+			workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app", executablePath: "/other/ao",
+		}));
+		await h.start();
+		expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch" });
+		expect(h.replace).not.toHaveBeenCalled();
+		expect(h.spawn).not.toHaveBeenCalled();
+	});
+
+	it("checks the checkout of a custom command even with shared data and run file", async () => {
+		const h = setup("linux", "configured");
+		h.useDiscovery();
+		h.probe.mockImplementation(async (_port, endpoint) => ({
+			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42,
+			workingDirectory: "/owned/data", startupWorkingDirectory: "/other/app",
+		}));
+		await h.start();
+		expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch" });
+		expect(h.status().details).toBe("AO_DAEMON_COMMAND");
+		expect(h.replace).not.toHaveBeenCalled();
+		expect(h.spawn).not.toHaveBeenCalled();
+	});
+
+	it("fills in a wrapped daemon's PID and IPv6 support after an early listen line", async () => {
+		const h = setup("linux", "configured");
+		await h.start();
+		h.children[0].stderr.emit("data", Buffer.from('msg="daemon listening" addr=127.0.0.1:3001\n'));
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001 });
+		const generation = h.attachmentGeneration();
+		expect(generation).toBeGreaterThan(0);
+		const marker = { pid: 73, port: 3001, startedAt: new Date().toISOString(), appRunId: "test-app" };
+		h.setMarker(JSON.stringify({ ...marker, port: 4000 }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status().pid).toBeUndefined();
+		h.probe.mockResolvedValue({ service: "agent-orchestrator-daemon", status: "ok", pid: 73, ipv6Loopback: true });
+		h.setMarker(JSON.stringify(marker));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001, pid: 73, ipv6Loopback: true });
+		expect(h.attachmentGeneration()).toBe(generation);
+		expect(h.establishSupervisorLink).toHaveBeenCalledOnce();
+	});
+
+	it("recovers a wrapped keep-alive daemon that crashes before the first run-file poll", async () => {
+		const h = setup("linux", "configured");
+		h.env.AO_KEEP_DAEMON = "1";
+		await h.start();
+		h.setMarker(JSON.stringify({ pid: 73, port: 3001, startedAt: new Date().toISOString(), appRunId: "test-app" }));
+		h.crash(1);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_spawn", expect.objectContaining({ crashedPid: 73 }));
+		expect(h.spawn).toHaveBeenCalledTimes(2);
+	});
+
+	it("identifies the daemon after a shell reports its port and ignores the crash marker on respawn", async () => {
+		const h = setup("linux", "configured");
+		await h.start();
+		h.children[0].stdout.emit("data", Buffer.from('msg="daemon listening" addr=127.0.0.1:3001\n'));
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001 });
+		const marker = { pid: 73, port: 3001, startedAt: new Date().toISOString(), appRunId: "test-app" };
+		h.setMarker(JSON.stringify(marker));
+		h.crash(null, "SIGKILL");
+		await vi.advanceTimersByTimeAsync(1100);
+		expect(h.spawn).toHaveBeenCalledTimes(2);
+		expect(h.lifecycleLog).toHaveBeenCalledWith("daemon_spawn", expect.objectContaining({ crashedPid: 73 }));
+		expect(h.status().state).toBe("starting");
+		h.setMarker(JSON.stringify({ ...marker, pid: 74, startedAt: new Date().toISOString() }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001, pid: 74 });
+		h.crash(null, "SIGKILL");
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(h.spawn).toHaveBeenCalledTimes(3);
+	});
+
+	it("ignores another daemon's fresh run file while waiting for the child to bind", async () => {
+		const h = setup();
+		await h.start();
+		const startedAt = new Date().toISOString();
+		h.setMarker(JSON.stringify({ pid: 99, port: 4000, startedAt }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status().state).toBe("starting");
+		expect(h.establishSupervisorLink).not.toHaveBeenCalled();
+		h.setMarker(JSON.stringify({ pid: h.children[0].pid, port: 3001, startedAt }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001 });
+	});
+
+	it("discovers the persistent daemon inside a scope by launch ID and tracks its PID across a crash", async () => {
+		const h = setup();
+		h.env.AO_KEEP_DAEMON = "1";
+		h.planDaemonSpawnIsolation.mockResolvedValueOnce({
+			kind: "scope", unit: "u", slice: "app-ao.slice",
+			launch: { command: "/usr/bin/systemd-run", args: ["--scope", "--", "/owned/ao"], cwd: "/owned/data", source: "dev", shell: false },
+		});
+		await h.start();
+		const info = { pid: 73, port: 3001, startedAt: new Date().toISOString(), owner: "persistent" };
+		h.setMarker(JSON.stringify({ ...info, appRunId: "another-app" }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status().state).toBe("starting");
+		h.setMarker(JSON.stringify({ ...info, appRunId: "test-app" }));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001, pid: 73 });
+		expect(h.establishSupervisorLink).not.toHaveBeenCalled();
+		h.crash(null, "SIGKILL");
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(h.spawn).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([true, false])("does not signal a successor after a graceful replacement (answering: %s)", async (answering) => {
+		const h = setup();
+		h.useDiscovery();
+		h.setMarker(JSON.stringify({ pid: 42, port: 3001, owner: "app", appRunId: "old-app" }));
+		h.probe.mockImplementation(async (_port, endpoint) => ({
+			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app",
+		}));
+		h.replace.mockImplementation(async () => {
+			h.setMarker(JSON.stringify({ pid: 73, port: 3001, owner: "persistent", startedAt: new Date().toISOString() }));
+			h.setLockPid(73);
+			h.readProcessStartMs.mockResolvedValue(Date.now());
+			h.probe.mockResolvedValue(answering ? {
+				status: "ok", service: "agent-orchestrator-daemon", pid: 73, workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app",
+			} : null);
+		});
+		await h.start();
+		expect(h.replace).toHaveBeenCalledOnce();
+		expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch" });
+		expect(h.kill).not.toHaveBeenCalled();
+		expect(h.unlink).not.toHaveBeenCalled();
+		expect(h.spawn).not.toHaveBeenCalled();
+	});
+
+	it("does not take over a process the desktop cannot signal even if the data folder matches", async () => {
+		const h = setup();
+		h.useDiscovery();
+		h.processAlive.mockReturnValue(false);
+		h.probe.mockImplementation(async (_port, endpoint) => ({
+			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app",
+		}));
+		await h.start();
+		expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch" });
+		expect(h.replace).not.toHaveBeenCalled();
+		expect(h.spawn).not.toHaveBeenCalled();
+	});
+
+	it("recovers its own daemon despite a stale run file without inheriting the stale launch ID", async () => {
+		const h = setup();
+		h.useDiscovery();
+		h.setMarker(JSON.stringify({ pid: 99, port: 3001, owner: "app", appRunId: "test-app" }));
+		h.setLockPid(42);
+		h.probe.mockImplementation(async (_port, endpoint) => ({
+			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app",
+		}));
+		h.replace.mockImplementation(async () => { h.probe.mockResolvedValue(null); });
+		await h.start();
+		expect(h.replace).toHaveBeenCalledWith(expect.objectContaining({ state: "ready", pid: 42 }));
+		expect(h.spawn).toHaveBeenCalledOnce();
+		expect(h.kill).not.toHaveBeenCalled();
+		expect(h.spawn.mock.calls[0][2].env.AO_OWNER).toBe("app");
+	});
+
+	it.each([false, true])("uses the retiring daemon's keepAlive=%s through update quit when only the lock identifies it", async (keepAlive) => {
+		const h = setup();
+		h.useShutdownRequest();
+		h.env.AO_KEEP_DAEMON = keepAlive ? "0" : "1";
+		h.setMarker(new Error("missing"));
+		h.setLockPid(73);
+		h.direct.mockResolvedValue({ state: "ready", pid: 73, port: 3001 });
+		h.fetch.mockResolvedValue(Response.json({ pid: 73, keepAlive }, { status: 202 }));
+		await h.start();
+		expect(JSON.parse(h.fetch.mock.calls[0][1].body as string)).toEqual({ expectedPid: 73 });
+		expect(h.spawn.mock.calls[0][2].env.AO_OWNER).toBe(keepAlive ? "persistent" : "app");
+
+		h.setMarker(JSON.stringify({
+			pid: h.children[0].pid, port: 3001, startedAt: new Date().toISOString(),
+			appRunId: "test-app", owner: keepAlive ? "persistent" : "app",
+		}));
+		await vi.advanceTimersByTimeAsync(100);
+		expect(h.status().state).toBe("ready");
+		h.fetch.mockReset();
+		h.setUpdateRestart(true);
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		const requests = h.fetch.mock.calls.filter(([url]) => url.endsWith("/shutdown"));
+		expect(requests.map(([, init]) => JSON.parse(init.body as string))).toEqual(
+			keepAlive ? [] : [{ stopAgents: false, appRunId: "test-app", expectedPid: h.children[0].pid }],
+		);
+	});
+
+	it("keeps a legacy daemon persistent when neither the marker nor the shutdown reply gives its lifetime", async () => {
+		const h = setup();
+		h.useShutdownRequest();
+		h.setMarker(new Error("missing"));
+		h.setLockPid(73);
+		h.direct.mockResolvedValue({ state: "ready", pid: 73, port: 3001 });
+		h.fetch.mockResolvedValue(Response.json({ pid: 73, status: "shutting_down" }, { status: 202 }));
+		await h.start();
+		expect(h.spawn.mock.calls[0][2].env.AO_OWNER).toBe("persistent");
+	});
+
+	it.each([
+		{ code: "ESRCH", successor: "none", starts: true },
+		{ code: "ESRCH", successor: "port", starts: false },
+		{ code: "ESRCH", successor: "run file", starts: false },
+		{ code: "EPERM", successor: "none", starts: false },
+	])("checks a silent lock holder after $code (successor: $successor)", async ({ code, successor, starts }) => {
+		const h = setup();
+		h.setLockPid(42);
+		h.setMarker(JSON.stringify({ pid: 42, port: 3001, startedAt: "2023-11-14T22:13:20.000Z" }));
+		h.readProcessStartMs.mockResolvedValue(1_699_999_992_000);
+		h.processAlive.mockReturnValue(false);
+		h.kill.mockImplementation(() => {
+			if (successor === "run file") h.setMarker(JSON.stringify({ pid: 73, port: 4000 }));
+			throw Object.assign(new Error(code), { code });
+		});
+		if (successor === "port") h.probe.mockResolvedValueOnce(null).mockResolvedValue({
+			status: "ok", service: "agent-orchestrator-daemon", pid: 73, workingDirectory: "/other/data",
+		});
+		await h.start();
+		expect(h.spawn).toHaveBeenCalledTimes(starts ? 1 : 0);
+		expect(h.status()).toMatchObject(starts ? { state: "starting" } : { code: "identity_mismatch" });
+		expect(h.kill.mock.calls).toEqual([[42, 0]]);
+		expect(h.unlink).not.toHaveBeenCalled();
+	});
+
+	it.each(["late response", "silent process"])("never signals a foreign orphan with a %s", async (kind) => {
+		const h = setup();
+		h.setMarker(JSON.stringify({ pid: 42, port: 3001, startedAt: "2023-11-14T22:13:20.000Z" }));
+		h.readProcessStartMs.mockResolvedValue(1_699_999_992_000);
+		if (kind === "late response") h.probe.mockResolvedValueOnce({
+			status: "ok", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/other/data",
+		});
+		await h.start();
+		expect(h.status()).toMatchObject({ state: "error", code: "identity_mismatch" });
+		expect(h.kill).not.toHaveBeenCalled();
+		expect(h.unlink).not.toHaveBeenCalled();
+		expect(h.spawn).not.toHaveBeenCalled();
+	});
+
 	it.each([false, true])("stops after one Windows stalled listener timeout (run-file probe: %s)", async (runFileProbe) => {
 		const h = setup("win32");
 		if (runFileProbe) h.inspect.mockImplementation(async (_launch, probe) => {
@@ -386,7 +676,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		h.setMarker(JSON.stringify({ pid: 42, port: 3001, owner: "app", appRunId: "test-app" }));
 		h.direct.mockImplementation((deps) => resolveDaemonFromPort(deps!));
 		h.probe.mockImplementation(async (_port, endpoint) => ({
-			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42,
+			status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app",
 		}));
 		await h.start();
 		expect(h.probe).toHaveBeenCalledTimes(2);
@@ -398,7 +688,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		const h = setup("win32");
 		h.direct.mockImplementation((deps) => resolveDaemonFromPort(deps!));
 		h.probe.mockImplementation((_port, endpoint, onTimeout) => endpoint === "healthz"
-			? Promise.resolve({ status: "ok", service: "agent-orchestrator-daemon", pid: 42 })
+			? Promise.resolve({ status: "ok", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app" })
 			: new Promise((resolve) => { setTimeout(() => { onTimeout?.(); resolve(null); }, 2_000); }));
 		const starting = h.start();
 		await vi.advanceTimersByTimeAsync(0);
@@ -419,7 +709,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		h.direct.mockImplementation((deps) => resolveDaemonFromPort(deps!));
 		h.probe.mockImplementation((port, endpoint, onTimeout) => port === 4000
 			? new Promise((resolve) => { setTimeout(() => { onTimeout?.(); resolve(null); }, 2_000); })
-			: Promise.resolve({ status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42 }));
+			: Promise.resolve({ status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app" }));
 		const starting = h.start();
 		await vi.advanceTimersByTimeAsync(0);
 		await vi.advanceTimersByTimeAsync(2_000);
@@ -454,6 +744,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 
 	it("retains non-Windows orphan replacement after the configured port changes", async () => {
 		const h = setup("linux");
+		h.setLockPid(42);
 		h.setMarker(JSON.stringify({ pid: 42, port: 4000, startedAt: "2023-11-14T22:13:20.000Z" }));
 		h.readProcessStartMs.mockResolvedValue(1_699_999_992_000);
 		await h.start();
@@ -475,7 +766,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		h.probe.mockImplementation((port, endpoint, onTimeout) => port === 4000
 			? new Promise((resolve) => { setTimeout(() => { onTimeout?.(); resolve(null); }, 2_000); })
 			: Promise.resolve(serving
-				? { status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42 }
+				? { status: endpoint === "healthz" ? "ok" : "ready", service: "agent-orchestrator-daemon", pid: 42, workingDirectory: "/owned/data", startupWorkingDirectory: "/owned/app" }
 				: null));
 		const starting = h.start();
 		await vi.advanceTimersByTimeAsync(0);

@@ -31,7 +31,9 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 	};
 	const copiedTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const slowStartup = isSlowDaemonStartupStatus(status);
-	const details = status.details?.trim();
+	const details = status.code === "identity_mismatch" && status.details === "AO_DAEMON_COMMAND"
+		? t("daemon.details.configuredCommand")
+		: status.details?.trim();
 	const hint = slowStartup ? "" : daemonFailureHint(status, t);
 	const title = slowStartup ? t("daemon.title.notReady") : daemonFailureTitle(status, t);
 	// Restarting the same build cannot open a database a newer one migrated.
@@ -75,7 +77,7 @@ function DaemonFailureContent({ status }: { status: DaemonStatus }) {
 		setRestartError(null);
 		try {
 			const nextStatus = await aoBridge.daemon.restart();
-			if (nextStatus.state === "error" || nextStatus.state === "stopped") {
+			if (nextStatus.code !== "identity_mismatch" && (nextStatus.state === "error" || nextStatus.state === "stopped")) {
 				setRestartError(daemonFailureMessage(nextStatus, t));
 			}
 		} catch (error) {

@@ -116,7 +116,7 @@ import { type DaemonLaunchSpec, bundledDaemonIdentityError, bundledDaemonMissing
 import { daemonExitReason } from "./shared/daemon-exit-reason";
 import { waitForFile } from "./main/wait-for-file";
 import { childStdioDrained } from "./main/child-stdio-drained";
-import { createListenPortScanner, defaultRunFilePath, parseRunFile } from "./shared/daemon-discovery";
+import { createListenPortScanner, defaultRunFilePath, parseRunFile, type RunFileInfo } from "./shared/daemon-discovery";
 import type { DaemonStatus } from "./shared/daemon-status";
 import { canonicalPathInside, sameCanonicalPath } from "./shared/path-identity";
 import {
@@ -311,7 +311,7 @@ import type { BrowserAutomationRuntime } from "./main/browser-host/engine-contra
 import { isBrowserEngineAvailable } from "./main/browser-host/repl-sessions";
 import { annotatePanelPng } from "./main/browser-panel-annotate";
 import { sameBrowserRuntimeIdentity, type BrowserRuntimeIdentity } from "./main/browser-runtime-identity";
-import { connectSupervisor, type SupervisorLinkHandle } from "./main/supervisor-link";
+import { connectSupervisor, supervisorPipeFromRunFile, type SupervisorLinkHandle } from "./main/supervisor-link";
 import {
 	BROWSER_RUNTIME_DISCONNECTED,
 	connectBrowserRuntime,
@@ -801,7 +801,7 @@ const isDev = !app.isPackaged;
 // Dev mode uses a separate port and state subdirectory so it never collides with
 // a concurrently running installed-app daemon. The subdir also isolates supervise.sock
 // on Unix (backend derives it as dir(RunFilePath)/supervise.sock) and the named pipe
-// on Windows (supervisorPipeFromRunFile derives it from the same dir basename).
+// on Windows (scoped to the full run-file path).
 const DEV_DAEMON_PORT = 3002;
 const DEV_STATE_SUBDIR = "dev"; // ~/.ao/dev/
 
@@ -2023,9 +2023,10 @@ const RUN_FILE_FRESHNESS_SKEW_MS = 2_000;
 const DAEMON_PROBE_TIMEOUT_MS = 2_000;
 
 function runFilePath(): string | null {
-	if (process.env.AO_RUN_FILE) return process.env.AO_RUN_FILE;
+	if (process.env.AO_RUN_FILE) return path.resolve(process.env.AO_RUN_FILE);
 	if (isDev) return path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "running.json");
-	return defaultRunFilePath(process.platform, process.env, os.homedir());
+	const file = defaultRunFilePath(process.platform, process.env, os.homedir());
+	return file ? path.resolve(file) : null;
 }
 
 function editorStateDir(): string {
@@ -2326,6 +2327,7 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	const ownerTag = {
 		AO_OWNER,
 		AO_DATA_DIR: desktopDataDir,
+		AO_RUN_FILE: runFilePath() ?? "",
 		AO_APP_RUN_ID: appRunId,
         ...(process.platform === "darwin" ? { AO_WAKE_HELPER: app.isPackaged
             ? path.join(process.resourcesPath, "wake-helper", "ao-wake")
@@ -2361,7 +2363,6 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	const devExtras: Record<string, string> = {};
 	if (isDev) {
 		if (!process.env.AO_PORT) devExtras.AO_PORT = String(DEV_DAEMON_PORT);
-		if (!process.env.AO_RUN_FILE) devExtras.AO_RUN_FILE = runFilePath() ?? "";
 		if (!process.env.AO_DATA_DIR) devExtras.AO_DATA_DIR = path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "data");
 		devExtras.AO_ALLOWED_ORIGINS = devDaemonAllowedOrigins(
 			process.env.AO_ALLOWED_ORIGINS,
@@ -2384,14 +2385,18 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	);
 }
 
-function processAlive(pid: number): boolean {
-	if (!pid) return false;
+function processLiveness(pid: number): "alive" | "gone" | "unknown" {
+	if (!pid) return "unknown";
 	try {
 		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
+		return "alive";
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown";
 	}
+}
+
+function processAlive(pid: number): boolean {
+	return processLiveness(pid) === "alive";
 }
 
 async function readDaemonProbe(port: number, endpoint: "healthz" | "readyz", onTimeout?: () => void): Promise<DaemonProbe | null> {
@@ -2412,46 +2417,27 @@ async function readDaemonProbe(port: number, endpoint: "healthz" | "readyz", onT
 	}
 }
 
-function daemonIdentityError(launch: DaemonLaunchSpec, probe: DaemonProbe): string | null {
-	if (launch.source === "dev") {
-		const cwdMatches = probe.workingDirectory ? sameCanonicalPath(probe.workingDirectory, launch.cwd) : false;
-		const startupCwdMatches = probe.startupWorkingDirectory
-			? sameCanonicalPath(probe.startupWorkingDirectory, launch.cwd)
-			: false;
-		const executableMatches = probe.executablePath ? canonicalPathInside(probe.executablePath, launch.cwd) : false;
-		if (!probe.workingDirectory && !probe.startupWorkingDirectory && !probe.executablePath) {
-			return "An older Orchestrator daemon is already running, but it does not report its checkout identity. Stop it and restart this app.";
-		}
-		if (!cwdMatches && !startupCwdMatches && !executableMatches) {
-			const actual =
-				probe.startupWorkingDirectory ?? probe.workingDirectory ?? probe.executablePath ?? "an unknown location";
-			return `Another Orchestrator daemon is already running from ${actual}; expected this checkout at ${launch.cwd}. Stop the other daemon before using this checkout.`;
-		}
-		return null;
-	}
+function daemonConflict(launch: DaemonLaunchSpec) {
+	return {
+		state: "error",
+		code: "identity_mismatch",
+		message: "Another Orchestrator is already running on this computer.",
+		details: launch.source === "configured" ? "AO_DAEMON_COMMAND" : undefined,
+	} as const;
+}
 
+function daemonIdentityError(launch: DaemonLaunchSpec, probe: DaemonProbe): string | null {
+	// The daemon changes into its data directory before serving either probe.
+	if (probe.pid <= 1 || !processAlive(probe.pid) || !probe.workingDirectory || !sameCanonicalPath(probe.workingDirectory, desktopDataDir)) {
+		return daemonConflict(launch).message;
+	}
 	if (launch.source === "bundled") {
 		return bundledDaemonIdentityError(probe, launch.command, process.env.APPIMAGE, sameCanonicalPath);
 	}
-	return null;
-}
-
-/**
- * Establish (or re-establish) the OS-native liveness link to the daemon's
- * supervisor socket. Holding this connection keeps the daemon alive: when
- * Electron exits completely (tray quit, crash, SIGKILL), the OS closes the fd
- * and the daemon detects EOF, then self-stops after its ~5s grace period.
- *
- * Called unconditionally on the spawn path (we always own that daemon).
- * Called on the attach path only when the daemon is app-owned (owner === "app");
- * headless `ao start` daemons stay unlinked so they remain persistent after
- * app quit.
- */
-function supervisorPipeFromRunFile(rfp: string | null): string {
-	if (!rfp) return "\\\\.\\pipe\\ao-supervise";
-	const dir = path.basename(path.dirname(rfp));
-	if (dir === ".ao" || dir === "." || dir === "") return "\\\\.\\pipe\\ao-supervise";
-	return "\\\\.\\pipe\\ao-supervise-" + dir.replace(/[^a-zA-Z0-9-]/g, "-");
+	// A custom shell command need not name the executable it ultimately runs.
+	if (probe.startupWorkingDirectory && sameCanonicalPath(probe.startupWorkingDirectory, launch.cwd)) return null;
+	if (launch.source === "dev" && probe.executablePath && canonicalPathInside(probe.executablePath, launch.cwd)) return null;
+	return daemonConflict(launch).message;
 }
 
 function dropBrowserRuntimeLink(): void {
@@ -2636,14 +2622,22 @@ function establishBrowserStreamLink(): void {
 	browserStreamLinkIdentity = identity;
 }
 
+/**
+ * Establish (or re-establish) the OS-native liveness link to the daemon's
+ * supervisor socket. Holding this connection keeps the daemon alive: when
+ * Electron exits completely (tray quit, crash, SIGKILL), the OS closes the fd
+ * and the daemon detects EOF, then self-stops after its ~5s grace period.
+ *
+ * Called unconditionally on the spawn path (we always own that daemon).
+ * Called on the attach path only when the daemon is app-owned (owner === "app");
+ * headless `ao start` daemons stay unlinked so they remain persistent after
+ * app quit.
+ */
 function establishSupervisorLink(): void {
 	const rfp = runFilePath();
-	const addr =
-		process.platform === "win32"
-			? supervisorPipeFromRunFile(rfp)
-			: rfp
-				? path.join(path.dirname(rfp), "supervise.sock")
-				: null;
+	const addr = !rfp ? null : process.platform === "win32"
+		? supervisorPipeFromRunFile(rfp)
+		: path.join(path.dirname(rfp), "supervise.sock");
 	if (addr) {
 		supervisorLink?.dispose();
 		supervisorLink = connectSupervisor(addr, {
@@ -2651,6 +2645,24 @@ function establishSupervisorLink(): void {
 		});
 	} else {
 		console.warn("AO: supervisor link skipped; run-file path unavailable");
+	}
+}
+
+async function readDaemonRunFile(): Promise<RunFileInfo | null> {
+	const file = runFilePath();
+	if (!file) return null;
+	try {
+		return parseRunFile(await readFile(file, "utf8"));
+	} catch {
+		return null;
+	}
+}
+
+async function dataDirRecordedPid(pid: number): Promise<boolean> {
+	try {
+		return (await readFile(path.join(desktopDataDir, "daemon.lock"), "utf8")).trim() === String(pid);
+	} catch {
+		return false;
 	}
 }
 
@@ -2675,17 +2687,27 @@ async function inspectExistingDaemon(
 	});
 	if (!status) return null;
 	const info = runFileContents ? parseRunFile(runFileContents) : null;
-	return { status, owner: info?.owner, appRunId: info?.appRunId };
+	return { status: status.code === "identity_mismatch" ? daemonConflict(launch) : status, owner: info?.owner, appRunId: info?.appRunId };
 }
 
-async function gracefullyReplaceDaemonForBrowser(status: DaemonStatus): Promise<void> {
-	if (!status.port) throw new Error("the running daemon did not report a port");
-	const response = await fetch(`http://127.0.0.1:${status.port}/shutdown`, { method: "POST" });
+async function gracefullyReplaceDaemonForBrowser(status: DaemonStatus): Promise<boolean | undefined> {
+	if (status.state !== "ready" || !status.port || !status.pid) throw new Error("Cannot identify the running daemon");
+	const response = await fetch(`http://127.0.0.1:${status.port}/shutdown`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ expectedPid: status.pid }),
+		redirect: "error",
+		signal: AbortSignal.timeout(3000),
+	});
 	if (!response.ok) throw new Error(`daemon shutdown returned HTTP ${response.status}`);
+	const reply = await response.json().catch(() => null);
+	// Older daemons return just their PID. Preserve the headless default unless
+	// the identified daemon explicitly reports an app-owned lifetime.
+	const keepAlive = reply?.pid === status.pid ? reply.keepAlive !== false : undefined;
 
 	const deadline = Date.now() + 8_000;
 	while (Date.now() < deadline) {
-		if (!(await readDaemonProbe(status.port, "healthz"))) return;
+		if (!(await readDaemonProbe(status.port, "healthz"))) return keepAlive;
 		await new Promise<void>((resolve) => setTimeout(resolve, 200));
 	}
 	throw new Error("the previous daemon did not stop within 8 seconds");
@@ -2706,7 +2728,7 @@ async function refreshDaemonStatus(): Promise<DaemonStatus> {
 	if (!launch) return daemonStatus;
 	const existing = await inspectExistingDaemon(launch);
 	if (existing) {
-		if (!daemonAutoRestartStandDown && browserDaemonOwnershipDecision(appRunId, existing).action === "replace") {
+		if (existing.status.state === "ready" && !daemonAutoRestartStandDown && browserDaemonOwnershipDecision(appRunId, existing).action === "replace") {
 			return startDaemon({ trigger: "renderer_status" });
 		}
 		setDaemonStatus(existing.status);
@@ -2890,126 +2912,57 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		return true;
 	};
 	const existing = await inspectExistingDaemon(launch, startupProbe);
-	if (startCancelled()) {
-		return daemonStatus;
-	}
-	if (existing) {
-		if (autoRestartIntent) return daemonStatus;
-		if (timedOutProbe && existing.status.state === "error") {
-			setDaemonStatus(existing.status);
-			return daemonStatus;
-		}
-		const ownership = browserDaemonOwnershipDecision(appRunId, existing);
-		if (shouldReplaceDaemonForStartup({ ownership, forceRequested: forceReplaceAdoptedRequested })) {
-			lifecycleLog("daemon_replace", {
-				trigger,
-				via: "run_file",
-				pid: existing.status.pid ?? null,
-				forced: forceReplaceAdoptedRequested,
-				ownership: ownership.action,
-				decision: "graceful_shutdown_then_spawn",
-			});
-			try {
-				await gracefullyReplaceDaemonForBrowser(existing.status);
-				replacementKeepAlive = keepAliveForReplacement({
-					ownership,
-					forceRequested: forceReplaceAdoptedRequested,
-				});
-			} catch (err) {
-				setDaemonStatus({
-					state: "error",
-					message: `Could not take ownership of the browser runtime: ${(err as Error).message}`,
-					code: "not_ready",
-				});
-				return daemonStatus;
-			}
-		} else {
-			setDaemonStatus(existing.status);
-			// Re-link the supervisor only when attaching to an app-owned daemon (one we
-			// previously spawned). Headless `ao start` daemons (owner unset) stay unlinked
-			// so they remain persistent after app quit.
-			if (shouldLinkOnAttach(existing.owner)) {
-				establishSupervisorLink();
-			}
-			return daemonStatus;
-		}
-	}
-
-	// Defensive: inspectExistingDaemon only attaches when the run-file agrees with
-	// a live daemon. Any divergence (missing/stale/unparseable run-file, dead PID,
-	// health.pid mismatch) makes it return null — yet a daemon may still be serving
-	// the port. Spawning then would just make the Go child refuse and exit 1. Probe
-	// the expected port directly, independent of the run-file, and attach if a
-	// daemon answers. The expected port (AO_PORT or the default) is exactly the
-	// port the Go child would bind and collide on — probing a hardcoded 3001 would
-	// miss an AO_PORT override.
-	const directDaemon = await resolveDaemonFromPort({
+	if (startCancelled()) return daemonStatus;
+	const candidate = existing?.status ?? await resolveDaemonFromPort({
 		expectedPort: resolvedDaemonPort(),
 		probe: startupProbe,
 		identityError: (probe) => daemonIdentityError(launch, probe),
 	});
-	if (startCancelled()) {
-		return daemonStatus;
-	}
-	if (directDaemon) {
+	if (startCancelled()) return daemonStatus;
+	if (candidate) {
 		if (autoRestartIntent) return daemonStatus;
-		if (timedOutProbe && directDaemon.state === "error") {
-			setDaemonStatus(directDaemon);
+		if (candidate.state !== "ready" || !candidate.pid) {
+			setDaemonStatus(candidate.code === "not_ready" ? candidate : daemonConflict(launch));
 			return daemonStatus;
 		}
-		let portAttachOwner: string | undefined;
-		let portAttachAppRunId: string | undefined;
-		// Re-link iff the daemon is app-owned. Read the run-file for the owner tag;
-		// if unavailable (run-file absent or unreadable), treat as headless and skip.
-		// ponytail: narrow TOCTOU here (the port was probed live, then the run-file
-		// is read separately), so in theory a headless daemon could have replaced an
-		// app-owned one in the gap. Acceptable: the window is tiny, the worst case is
-		// linking a headless daemon, and establishSupervisorLink disposes any prior
-		// link so nothing leaks.
-		const rfp = runFilePath();
-		if (rfp) {
-			try {
-				const info = parseRunFile(await readFile(rfp, "utf8"));
-				portAttachOwner = info?.owner;
-				portAttachAppRunId = info?.appRunId;
-			} catch {
-				// run-file absent or unreadable: treat as headless, skip link.
-			}
-		}
-		const ownership = browserDaemonOwnershipDecision(appRunId, {
-			owner: portAttachOwner,
-			appRunId: portAttachAppRunId,
-		});
-		if (shouldReplaceDaemonForStartup({ ownership, forceRequested: forceReplaceAdoptedRequested })) {
-			lifecycleLog("daemon_replace", {
-				trigger,
-				via: "port_probe",
-				pid: directDaemon.pid ?? null,
-				forced: forceReplaceAdoptedRequested,
-				ownership: ownership.action,
-				decision: "graceful_shutdown_then_spawn",
-			});
-			try {
-				await gracefullyReplaceDaemonForBrowser(directDaemon);
-				// The confirmed port holder has been retired. A timeout on a stale
-				// run-file port must not abort this already-authorized replacement.
-				timedOutProbe = null;
-				timedOutEndpoints.clear();
-				replacementKeepAlive = keepAliveForReplacement({
-					ownership,
-					forceRequested: forceReplaceAdoptedRequested,
-				});
-			} catch (err) {
-				setDaemonStatus({
-					state: "error",
-					message: `Could not take ownership of the browser runtime: ${(err as Error).message}`,
-					code: "not_ready",
-				});
+		let record: { owner?: string; appRunId?: string } | null = existing;
+		if (!record) {
+			const info = await readDaemonRunFile();
+			if (info?.pid === candidate.pid && info.port === candidate.port) record = info;
+			if (!record && !(await dataDirRecordedPid(candidate.pid))) {
+				if (!startCancelled()) setDaemonStatus(daemonConflict(launch));
 				return daemonStatus;
 			}
-		} else {
-			setDaemonStatus(directDaemon);
-			if (shouldLinkOnAttach(portAttachOwner)) establishSupervisorLink();
+			if (startCancelled()) return daemonStatus;
+		}
+		const ownership = browserDaemonOwnershipDecision(appRunId, record ?? {});
+		if (!shouldReplaceDaemonForStartup({ ownership, forceRequested: forceReplaceAdoptedRequested })) {
+			setDaemonStatus(candidate);
+			if (shouldLinkOnAttach(record?.owner)) establishSupervisorLink();
+			return daemonStatus;
+		}
+		lifecycleLog("daemon_replace", {
+			trigger,
+			via: existing ? "run_file" : "port_probe",
+			pid: candidate.pid,
+			forced: forceReplaceAdoptedRequested,
+			ownership: ownership.action,
+			decision: "graceful_shutdown_then_spawn",
+		});
+		try {
+			const retiredKeepAlive = await gracefullyReplaceDaemonForBrowser(candidate);
+			timedOutProbe = null;
+			timedOutEndpoints.clear();
+			replacementKeepAlive = record || forceReplaceAdoptedRequested
+				? keepAliveForReplacement({ ownership, forceRequested: forceReplaceAdoptedRequested })
+				: retiredKeepAlive;
+		} catch (err) {
+			if (startCancelled()) return daemonStatus;
+			setDaemonStatus({
+				state: "error",
+				message: `Could not take ownership of the browser runtime: ${(err as Error).message}`,
+				code: "not_ready",
+			});
 			return daemonStatus;
 		}
 	}
@@ -3025,34 +2978,23 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		return daemonStatus;
 	}
 
-	// Wedged-orphan kill+replace: both attach paths returned null, but a process
-	// may still be holding the port: a hung daemon that bound it and then stopped
-	// answering /healthz (e.g. one that deadlocked), or one that started answering
-	// since the checks above. A run-file PID that is merely alive is not enough to
-	// signal: after a crash or reboot the OS hands that PID to an unrelated
-	// process, so portHolderPidToReplace names only a daemon it can identify. Two
-	// cases are intentionally NOT handled: an identity-mismatched but healthy AO
-	// daemon is already surfaced as an error status upstream by
-	// resolveDaemonFromPort (not killed here), and a foreign non-AO process holding
-	// the port is not replaced (out of scope). When no holder is identified, skip
-	// straight to spawn (the new daemon overwrites a stale run-file itself); a live
-	// process that is left alone is logged below.
 	const configuredPort = resolvedDaemonPort();
 	const orphanProbe = await startupProbe(configuredPort, "healthz");
-	if (startCancelled()) return daemonStatus;
-	if (!orphanProbe && reportTimedOutProbe()) return daemonStatus;
-	const runFilePath_ = runFilePath();
-	let runFile: ReturnType<typeof parseRunFile> = null;
-	if (runFilePath_) {
-		try {
-			runFile = parseRunFile(await readFile(runFilePath_, "utf8"));
-		} catch {
-			// run-file absent or unreadable; proceed without a PID.
-		}
-	}
 	if (startCancelled() || (autoRestartIntent && orphanProbe)) return daemonStatus;
-	const holder = autoRestartIntent
-		? { pid: null, reason: "automatic recovery never signals a port holder" }
+	// The previous daemon's shutdown cannot authorize replacing a successor.
+	if (orphanProbe && (candidate || daemonIdentityError(launch, orphanProbe))) {
+		setDaemonStatus(daemonConflict(launch));
+		return daemonStatus;
+	}
+	if (!orphanProbe && reportTimedOutProbe()) return daemonStatus;
+	const runFile = await readDaemonRunFile();
+	if (startCancelled()) return daemonStatus;
+	if (candidate && runFile && runFile.pid !== candidate.pid && processAlive(runFile.pid) && await dataDirRecordedPid(runFile.pid)) {
+		if (!startCancelled()) setDaemonStatus(daemonConflict(launch));
+		return daemonStatus;
+	}
+	const holder = autoRestartIntent || candidate
+		? { pid: null, reason: autoRestartIntent ? "automatic recovery never signals a port holder" : "already requested graceful shutdown" }
 		: process.platform === "win32" && !orphanProbe && runFile && runFile.port !== configuredPort
 			? { pid: null, reason: `running.json names port ${runFile.port}, not configured port ${configuredPort}` }
 			: await portHolderPidToReplace({
@@ -3060,13 +3002,33 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 				runFile,
 				processStartMs: readProcessStartMs,
 			});
+	if (startCancelled()) return daemonStatus;
 	// Declining to signal is otherwise silent, so say why a live process named by
 	// running.json is left alone (a hung daemon that is not replaced shows up here).
 	if (holder.pid === null && runFile && processAlive(runFile.pid)) {
 		console.warn(`AO: not stopping process ${runFile.pid} named by running.json: ${holder.reason}`);
 		lifecycleLog("daemon_port_holder_left_alone", { trigger, pid: runFile.pid, healthz: orphanProbe ? "answering" : "silent", reason: holder.reason });
 	}
-	const holderPid = holder.pid;
+	let holderPid = holder.pid;
+	if (holderPid !== null) {
+		const owned = await dataDirRecordedPid(holderPid);
+		if (startCancelled()) return daemonStatus;
+		const liveness = owned ? processLiveness(holderPid) : "unknown";
+		if (liveness === "unknown") {
+			setDaemonStatus(daemonConflict(launch));
+			return daemonStatus;
+		}
+		if (liveness === "gone") {
+			const successor = await startupProbe(configuredPort, "healthz");
+			const latest = await readDaemonRunFile();
+			if (startCancelled() || reportTimedOutProbe()) return daemonStatus;
+			if (successor || (latest && latest.pid !== holderPid && latest.pid !== runFile?.pid)) {
+				setDaemonStatus(daemonConflict(launch));
+				return daemonStatus;
+			}
+			holderPid = null;
+		}
+	}
 	if (holderPid !== null) {
 		lifecycleLog("daemon_kill_unresponsive", {
 			trigger,
@@ -3094,8 +3056,9 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			await new Promise<void>((r) => setTimeout(r, TAKEOVER_POLL_MS));
 		}
 		// Remove the stale run-file so the new daemon can write a fresh one.
-		if (runFilePath_) {
-			await rm(runFilePath_, { force: true });
+		const file = runFilePath();
+		if (file && (await readDaemonRunFile())?.pid === holderPid) {
+			await rm(file, { force: true });
 		}
 	}
 
@@ -3166,6 +3129,9 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	// any forced replacement has been honored and must not leak into a later
 	// startup in this process.
 	forceReplaceAdoptedRequested = false;
+	if (!keep && process.platform === "win32" && (launch.source === "configured" || (launch.source === "dev" && process.env.AO_DEV_DAEMON_BINARY))) {
+		console.warn("AO: Windows stop-on-exit requires a custom daemon from this desktop build. Supervision starts only when the supervisor pipe connects.");
+	}
 	let keepDaemonLogFd: number | undefined;
 	let stdio: "pipe" | "ignore" | ["pipe", number | "ignore", number | "ignore"] = "pipe";
 	if (keep) {
@@ -3248,7 +3214,15 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	// confirmed sources race — the "daemon listening" slog line (stderr, but both
 	// streams are scanned) and the running.json handshake — first one wins.
 	const spawnedAtMs = Date.now();
-	let portConfirmed = false;
+	// A shell or systemd-run can remain the parent of the daemon. The app
+	// run ID spans automatic restarts, so also exclude the previous child.
+	const wrapped = launch.shell || isolation.kind === "scope";
+	const matchesSpawn = (info: RunFileInfo) =>
+		info.startedAtMs >= spawnedAtMs - RUN_FILE_FRESHNESS_SKEW_MS &&
+		info.pid !== autoRestartIntent?.crashedPid &&
+		(wrapped ? info.appRunId === appRunId : info.pid === child.pid);
+	let boundPort: number | undefined;
+	let boundPid: number | undefined;
 	// Set as soon as the child exits: its pipes can still deliver a listen line
 	// while the exit waits for them to drain, and a dead child is never ready.
 	let childExited = false;
@@ -3262,38 +3236,40 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		fallbackTimer = undefined;
 	};
 
-	const reportBoundPort = (port: number) => {
-		if (portConfirmed || childExited || daemonProcess !== child || daemonStoppingProcess === child) return;
-		portConfirmed = true;
-		stopDiscovery();
-		lifecycleLog("daemon_ready", { daemonPid: child.pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
-		setDaemonStatus({ state: "ready", port, pid: child.pid });
+	const reportBoundPort = (port: number, pid = wrapped ? undefined : child.pid) => {
+		if (childExited || daemonProcess !== child || daemonStoppingProcess === child) return;
+		const first = boundPort === undefined;
+		if (!first && (port !== boundPort || boundPid !== undefined || pid === undefined)) return;
+		boundPort = port;
+		boundPid = pid;
+		if (pid !== undefined) {
+			stopDiscovery();
+		} else {
+			// A wrapped listen line confirms the port only. Keep polling briefly
+			// for its matching PID without delaying readiness or relinking twice.
+			if (fallbackTimer) clearTimeout(fallbackTimer);
+			fallbackTimer = setTimeout(stopDiscovery, PORT_DISCOVERY_TIMEOUT_MS);
+		}
+		if (first) {
+			lifecycleLog("daemon_ready", { daemonPid: pid ?? null, port, startupMs: Date.now() - spawnedAtMs });
+			setDaemonStatus({ state: "ready", port, pid });
+			if (!keep) establishSupervisorLink();
+		} else {
+			// Completing the same attachment must not cancel in-flight side chats.
+			if (daemonStatus.state !== "ready" || daemonStatus.port !== port || daemonStatus.pid !== undefined) return;
+			daemonStatus = { ...daemonStatus, pid };
+			getShellWebContents()?.send("daemon:status", daemonStatus);
+		}
+		if (pid === undefined) return;
 		// The renderer opens event streams on a *.localhost name only while the
 		// daemon also serves [::1] at this port; its probe says whether it does.
 		void readDaemonProbe(port, "healthz").then((probe) => {
-			if (probe?.ipv6Loopback !== true || probe.pid !== child.pid) return;
-			if (daemonStatus.state !== "ready" || daemonStatus.port !== port || daemonStatus.pid !== child.pid) return;
+			if (probe?.ipv6Loopback !== true || probe.pid !== pid) return;
+			if (daemonStatus.state !== "ready" || daemonStatus.port !== port || daemonStatus.pid !== pid) return;
 			// The same attachment, so only the renderer's copy changes.
 			daemonStatus = { ...daemonStatus, ipv6Loopback: true };
 			getShellWebContents()?.send("daemon:status", daemonStatus);
 		});
-
-		// Establish the OS-native liveness link on the spawn path (we own this
-		// daemon). Holding the connection keeps the daemon alive; when Electron
-		// exits for any reason, the OS closes the fd and the daemon detects EOF,
-		// then self-stops after its ~5s grace period. The attach paths link only
-		// when the daemon is app-owned (see establishSupervisorLink +
-		// shouldLinkOnAttach); headless `ao start` daemons stay unlinked so they
-		// remain persistent across app quit.
-		//
-		// AO_KEEP_DAEMON opts out of the link entirely: the daemon is spawned but
-		// survives the window closing, stopping only on an explicit `ao stop`.
-		// Reuse the `keep` captured at spawn rather than re-reading process.env
-		// here: the flag is a property of this spawn, not a value that should be
-		// able to flip between spawn and port-confirmation.
-		if (!keep) {
-			establishSupervisorLink();
-		}
 	};
 
 	// One scanner per stream: each keeps its own partial-line buffer.
@@ -3324,11 +3300,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			readFile(handshakePath, "utf8")
 				.then((contents) => {
 					const info = parseRunFile(contents);
-					// Ignore a stale handshake left by a previous daemon: only trust a
-					// file written at/after this spawn.
-					if (info && info.startedAtMs >= spawnedAtMs - RUN_FILE_FRESHNESS_SKEW_MS) {
-						reportBoundPort(info.port);
-					}
+					if (info && matchesSpawn(info)) reportBoundPort(info.port, info.pid);
 				})
 				.catch(() => undefined); // absent until the daemon binds; keep polling
 		}, RUN_FILE_POLL_MS);
@@ -3339,7 +3311,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 	// than a failure. A later listen line or running.json handshake still moves
 	// the same launch to ready.
 	fallbackTimer = setTimeout(() => {
-		if (portConfirmed || daemonProcess !== child || daemonStoppingProcess === child) return;
+		if (boundPort || daemonProcess !== child || daemonStoppingProcess === child) return;
 		// Keep running.json polling alive after surfacing slow startup. In
 		// keep-daemon mode there are no stdout/stderr scanners, so the run file is
 		// the only way a slow-but-successful boot can still recover to ready.
@@ -3375,7 +3347,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			code,
 			signal,
 			uptimeMs: Date.now() - spawnedAtMs,
-			portConfirmed,
+			portConfirmed: boundPort !== undefined,
 			current: daemonProcess === child,
 			requestedStop: daemonStoppingProcess === child,
 			restartAfterStop: daemonRestartAfterExitProcess === child,
@@ -3411,7 +3383,7 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 		// A scoped launch that exits with a code before it is ready may be
 		// systemd-run failing (user manager gone, slice or property refused):
 		// stop using the scope for this run and retry once without it.
-		if (isolation.kind === "scope" && !portConfirmed && signal === null && !browserQuitRequested && !daemonScopeLaunchFailed) {
+		if (isolation.kind === "scope" && !boundPort && signal === null && !browserQuitRequested && !daemonScopeLaunchFailed) {
 			daemonScopeLaunchFailed = true;
 			lifecycleLog("daemon_restart_decision", {
 				daemonPid: child.pid ?? null,
@@ -3438,9 +3410,14 @@ async function startDaemonInner(startEpoch: number, autoRestartIntent: DaemonAut
 			signal,
 			exitReason: daemonExitReason(daemonOutput, code),
 		});
-		const exitedPid = child.pid ?? null;
 		const generation = daemonAutoRestartGeneration;
 		void readRunFileState().then((runFile) => {
+			// A listen line confirms the port before running.json can tell us
+			// which process behind the wrapper actually served it.
+			const info = runFile.info;
+			const exitedPid = boundPid ?? (wrapped && info && (boundPort === undefined || info.port === boundPort) && matchesSpawn(info)
+				? info.pid
+				: child.pid ?? null);
 			const observed = { daemonPid: exitedPid, code, signal, runFilePresent: runFile.present, runFilePid: runFile.pid };
 			if (generation !== daemonAutoRestartGeneration || browserQuitRequested || daemonProcess) {
 				lifecycleLog("daemon_restart_decision", {
@@ -3522,11 +3499,12 @@ function killDaemon(child: ChildProcess): void {
 	}
 }
 
-async function readRunFileState(): Promise<{ present: boolean; pid: number | null }> {
+async function readRunFileState(): Promise<{ present: boolean; pid: number | null; info?: RunFileInfo | null }> {
 	const rfp = runFilePath();
 	if (rfp === null) return { present: true, pid: null };
 	try {
-		return { present: true, pid: parseRunFile(await readFile(rfp, "utf8"))?.pid ?? null };
+		const info = parseRunFile(await readFile(rfp, "utf8"));
+		return { present: true, pid: info?.pid ?? null, info };
 	} catch (error) {
 		return { present: (error as NodeJS.ErrnoException).code !== "ENOENT", pid: null };
 	}
@@ -3600,15 +3578,11 @@ function shouldPreserveAgentsOnQuit(): boolean {
 
 async function shutdownDaemonForDesktopQuit(): Promise<void> {
 	const accepted = await requestDesktopShutdown({
-		keepAlive: keepDaemonAlive(process.env),
+		keepAlive: daemonProcess ? daemonProcessKeepAlive : keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,
 		preserveAgents: shouldPreserveAgentsOnQuit,
-		readRunInfo: async () => {
-			const handshakePath = runFilePath();
-			if (!handshakePath) throw new Error("Daemon ownership record is unavailable");
-			return parseRunFile(await readFile(handshakePath, "utf8"));
-		},
+		readRunInfo: readDaemonRunFile,
 		requestShutdown: (port, body) => fetch(`http://127.0.0.1:${port}/shutdown`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },

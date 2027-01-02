@@ -3,7 +3,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
-import { connectSupervisor, type SupervisorLinkHandle } from "./supervisor-link";
+import { connectSupervisor, supervisorPipeFromRunFile, type SupervisorLinkHandle } from "./supervisor-link";
 
 // Bounded wait: resolves when the promise resolves, rejects after timeoutMs.
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -32,6 +32,13 @@ function nextConnection(server: net.Server): Promise<net.Socket> {
 		server.once("connection", resolve);
 	});
 }
+
+it("names the Windows pipe by full run file, even for two default .ao folders", () => {
+	const alice = supervisorPipeFromRunFile(String.raw`C:\Users\Alice\.ao\running.json`);
+	expect(alice).toBe(String.raw`\\.\pipe\ao-supervise-121978bfa304c421563296969a770ad7751cfc950e9aa636e51e7d52165f9657`);
+	expect(supervisorPipeFromRunFile(String.raw`C:\Users\Alice\.ao\RUNNING.JSON`)).toBe(alice);
+	expect(supervisorPipeFromRunFile(String.raw`C:\Users\Bob\.ao\running.json`)).not.toBe(alice);
+});
 
 describe("supervisor-link", () => {
 	const handles: SupervisorLinkHandle[] = [];
