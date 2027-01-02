@@ -125,6 +125,7 @@ import { useSessionImportStore } from "../stores/session-import-store";
 import { runAppShortcut, useAppShortcut } from "../hooks/useAppShortcut";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { requestOpenShareLink } from "./OpenShareLinkDialog";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CommandDialog, CommandEmpty, CommandFooter, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "./ui/command";
@@ -590,8 +591,8 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const reviewStatesForCommands = isOpen && reviewActionsReady ? reviewStatesSnapshot : EMPTY_REVIEW_STATES;
 
 	const unpolledUrls = useStableArray(useMemo(
-		() => (isOpen && view.mode === "root" ? unpolledPullRequestUrls(workspaces, debouncedQuery) : []),
-		[debouncedQuery, isOpen, view.mode, workspaces],
+		() => (isOpen && view.mode === "root" ? unpolledPullRequestUrls([...workspaces, ...remoteWorkspaces], debouncedQuery) : []),
+		[debouncedQuery, isOpen, remoteWorkspaces, view.mode, workspaces],
 	));
 	const pullRequestStates = useQueries({
 		queries: unpolledUrls.map((url) => pullRequestPreviewQueryOptions(url)),
@@ -1895,7 +1896,7 @@ function PaletteRow({
 	const pathSubtitle = PATH_SUBTITLE_GROUPS.has(item.group);
 	// A row that leads to a list of choices rather than doing something.
 	const opensPicker = rowOpensList(item);
-	return (
+	const row = (
 		<CommandItem
 			value={item.id}
 			disabled={item.disabled || blocked}
@@ -1984,6 +1985,10 @@ function PaletteRow({
 			) : null}
 		</CommandItem>
 	);
+	if (!item.pullRequest || item.action?.kind !== "navigate") return row;
+	const { target } = item.action;
+	const owner: { sessionId: string; hostId?: string } | undefined = "params" in target && "sessionId" in target.params ? target.params : undefined;
+	return <PullRequestContextMenu hostId={owner?.hostId} onOpen={onSelect} ownerId={owner?.sessionId} url={item.pullRequest.url}>{row}</PullRequestContextMenu>;
 }
 
 /** The open session's actions the blank list shows; the others wait for a search. */

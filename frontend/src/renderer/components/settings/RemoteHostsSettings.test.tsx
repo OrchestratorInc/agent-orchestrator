@@ -17,6 +17,12 @@ const remotes = vi.hoisted(() => ({
 	remove: vi.fn(async () => undefined),
 	checkHostUpdate: vi.fn(async (_url: string) => "0.15.3"),
 	startHostUpdate: vi.fn(async (_url: string, _version?: string) => ({ version: "0.14.10", supported: true, method: "app" as const, state: "updating" as const })),
+	takePendingAddLink: vi.fn(async () => null as { label: string; url: string; code: string } | null),
+	addLinkListener: null as (() => void) | null,
+	onAddLink: vi.fn((listener: () => void) => {
+		remotes.addLinkListener = listener;
+		return () => { remotes.addLinkListener = null; };
+	}),
 	rename: vi.fn(async (url: string, label: string) => {
 		saved.entries = saved.entries.map((host) => host.url === url ? { ...host, label } : host);
 		return true;
@@ -99,6 +105,121 @@ afterEach(() => {
 	remotes.remove.mockClear();
 	remotes.checkHostUpdate.mockClear();
 	remotes.startHostUpdate.mockClear();
+	remotes.takePendingAddLink.mockReset();
+	remotes.takePendingAddLink.mockResolvedValue(null);
+	remotes.onAddLink.mockClear();
+});
+
+it("warns that a link's pairing code is readable on the network only for a plain HTTP address", async () => {
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "dev-box", url: "http://192.0.2.10:3011", code: "ABCD-1234" });
+	renderSettings();
+	expect(await screen.findByText(/uses plain HTTP/)).toBeVisible();
+	const address = screen.getByRole("textbox", { name: "Address" });
+	for (const safe of ["https://dev-box.example.dev", "http://127.0.0.1:3011"]) {
+		fireEvent.change(address, { target: { value: safe } });
+		expect(screen.queryByText(/uses plain HTTP/)).toBeNull();
+	}
+});
+
+it("fills in Add host from a link another app opened, and adds nothing until the user does", async () => {
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "dev-box", url: "https://3011-m1.example.dev", code: "ABCD-1234" });
+	renderSettings();
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("dev-box"));
+	expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("https://3011-m1.example.dev");
+	expect(screen.getByLabelText("Pairing code or password")).toHaveValue("ABCD-1234");
+	expect(screen.getByText(/Filled in from a link another app opened/)).toBeVisible();
+	expect(remotes.add).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "dev-box", url: "https://3011-m1.example.dev", password: "ABCD-1234" }));
+	await waitFor(() => expect(screen.queryByText(/Filled in from a link another app opened/)).toBeNull());
+});
+
+it("takes a link that arrives while Remote hosts is open", async () => {
+	renderSettings();
+	await waitFor(() => expect(remotes.addLinkListener).not.toBeNull());
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-2", url: "http://10.0.0.5:3011", code: "" });
+	act(() => remotes.addLinkListener?.());
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-2"));
+	expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("http://10.0.0.5:3011");
+});
+
+it("asks before a link replaces what is in the form", async () => {
+	renderSettings();
+	await waitFor(() => expect(remotes.addLinkListener).not.toBeNull());
+	expect(useUiStore.getState().remoteHostsPageOpen).toBe(true);
+	useAddressForm();
+	const name = screen.getByRole("textbox", { name: "Name" });
+	const address = screen.getByRole("textbox", { name: "Address" });
+	fireEvent.change(name, { target: { value: "mine" } });
+	fireEvent.change(address, { target: { value: "http://mine:3001" } });
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-2", url: "https://box-2.example", code: "NEW-2" });
+	act(() => remotes.addLinkListener?.());
+	expect(await screen.findByText(/box-2 at https:\/\/box-2\.example/)).toBeVisible();
+	expect(name).toHaveValue("mine");
+	expect(address).toHaveValue("http://mine:3001");
+	fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+	expect(name).toHaveValue("box-2");
+	expect(address).toHaveValue("https://box-2.example");
+	expect(screen.getByLabelText("Pairing code or password")).toHaveValue("NEW-2");
+	expect(remotes.add).not.toHaveBeenCalled();
+});
+
+it("keeps a link that arrives while another host is being saved", async () => {
+	let finishAdd: ((health: "online") => void) | undefined;
+	remotes.add.mockImplementationOnce(() => new Promise((resolve) => { finishAdd = resolve; }));
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-1", url: "https://box-1.example", code: "ONE" });
+	renderSettings();
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-1"));
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-2", url: "https://box-2.example", code: "TWO" });
+	act(() => remotes.addLinkListener?.());
+	expect(await screen.findByRole("button", { name: "Replace" })).toBeDisabled();
+	await act(async () => finishAdd?.("online"));
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(""));
+	fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-2");
+});
+
+const closeBeforeHandOver = async () => {
+	let handOver: ((link: { label: string; url: string; code: string }) => void) | undefined;
+	remotes.takePendingAddLink.mockImplementationOnce(() => new Promise((resolve) => { handOver = resolve; }));
+	renderSettings().unmount();
+	await act(async () => handOver?.({ label: "box-1", url: "https://box-1.example", code: "ONE" }));
+};
+
+it("keeps a link handed over after the page closed for the next time it opens", async () => {
+	await closeBeforeHandOver();
+	renderSettings();
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-1"));
+});
+
+it("fills in a link while signed out, and does not bring it back after sign-in", async () => {
+	account.status = "unauthenticated";
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-1", url: "https://box-1.example", code: "ONE" });
+	const view = renderSettings();
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-1"));
+	account.status = "authenticated";
+	view.rerender(<QueryClientProvider client={new QueryClient()}><TooltipProvider><RemoteHostsSettings /></TooltipProvider></QueryClientProvider>);
+	await waitFor(() => expect(remotes.takePendingAddLink).toHaveBeenCalledTimes(2));
+	await act(async () => undefined);
+	expect(screen.getByRole("textbox", { name: "Pairing link" })).toHaveValue("");
+	useAddressForm();
+	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("");
+});
+
+it("asks before a link replaces a pasted pairing link", async () => {
+	renderSettings();
+	await waitFor(() => expect(remotes.addLinkListener).not.toBeNull());
+	const pasted = screen.getByRole("textbox", { name: "Pairing link" });
+	fireEvent.change(pasted, { target: { value: "aomobile://pair#mine" } });
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-2", url: "https://box-2.example", code: "TWO" });
+	act(() => remotes.addLinkListener?.());
+	expect(await screen.findByText(/box-2 at https:\/\/box-2\.example/)).toBeVisible();
+	expect(pasted).toHaveValue("aomobile://pair#mine");
+	fireEvent.click(screen.getByRole("button", { name: "Replace" }));
+	expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-2");
+	fireEvent.click(screen.getByRole("button", { name: "Use a pairing link instead" }));
+	expect(screen.getByRole("textbox", { name: "Pairing link" })).toHaveValue("");
 });
 
 it("pairs a host signed out without calling Orchestrator Cloud", async () => {

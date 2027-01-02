@@ -15092,6 +15092,34 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	}
 }
 
+// An old single-repo session that never recorded its repo finds it from its
+// checkout's git link, even when every repo row was registered after it.
+func TestOldSingleRepoSessionFindsItsRepoFromItsCheckout(t *testing.T) {
+	ctx := context.Background()
+	source, landing, checkout := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(checkout, ".git"), []byte("gitdir: "+filepath.Join(source, ".git", "worktrees", "ao-orchestrator")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().Add(-48 * time.Hour)
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Path: "/data/projects/ao", Kind: domain.ProjectKindWorkspace, RootManaged: true}
+	st.workspaceRepo["ao"] = []domain.WorkspaceRepoRecord{
+		{Name: "landing", RelativePath: "landing", SourcePath: landing, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now().Add(-time.Hour)},
+		{Name: "ao", RelativePath: "ao", SourcePath: source, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+	}
+	m := &Manager{store: st, logger: slog.Default()}
+
+	rec := domain.SessionRecord{ID: "ao-48", ProjectID: "ao", CreatedAt: created, WorkspaceLayout: domain.SessionWorkspaceLayoutSingle,
+		Metadata: domain.SessionMetadata{WorkspacePath: checkout}}
+	got, err := m.loadSessionProject(ctx, rec)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Kind != domain.ProjectKindSingleRepo || got.Path != source {
+		t.Fatalf("project = %+v, want single-repo on %s", got, source)
+	}
+}
+
 // An old single-repo session restores from its own repo after the project moved
 // onto an owned root with no origin, even when it is too old to have recorded
 // that repo, and its folder is never taken for a stray path of the new root.
