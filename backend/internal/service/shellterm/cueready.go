@@ -14,6 +14,29 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+const cueBashRC = `if [ -f ~/.bashrc ]; then . ~/.bashrc; fi
+case "${PROMPT_COMMAND[*]-}" in
+*AO_CUE_READY_SENT*) ;;
+*) PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND
+}${AO_CUE_HOOK-}" ;;
+esac
+unset AO_CUE_HOOK
+`
+
+func writeCueBashRC(dir string) (string, error) {
+	f, err := os.CreateTemp(dir, "bashrc-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.Remove(f.Name()) }()
+	_, err = f.WriteString(cueBashRC)
+	if err := errors.Join(err, f.Close()); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "bashrc")
+	return path, os.Rename(f.Name(), path)
+}
+
 // cueShellReadiness installs a one-shot startup signal. It never sends input
 // before the shell itself has reached its first prompt.
 type cueShellReadiness struct {
@@ -92,13 +115,22 @@ func prepareCueShell(dataDir string, argv []string, env map[string]string, comma
 		result.argv = append(result.argv, "--init-command", script)
 	case "bash", "bash.exe":
 		// Bash runs PROMPT_COMMAND immediately before rendering the first prompt.
-		// A profile that replaces it will cause a safe timeout.
+		// The rcfile restores the hook when ~/.bashrc replaces it.
 		run := ""
 		if commandFile != "" && runtime.GOOS != "windows" {
 			run = " if [ -f " + shellSingleQuote(commandFile) + " ]; then . " + shellSingleQuote(commandFile) + "; fi;"
 			result.autorun = true
 		}
 		hook := "if [ -z \"$AO_CUE_READY_SENT\" ]; then printf ready > " + shellSingleQuote(result.file) + "; AO_CUE_READY_SENT=1;" + run + " fi"
+		if runtime.GOOS != "windows" {
+			rcfile, err := writeCueBashRC(dir)
+			if err != nil {
+				result.cleanup()
+				return cueShellReadiness{}, errors.Errorf("prepare cue shell readiness: %w", err)
+			}
+			result.argv = append([]string{argv[0], "--rcfile", rcfile}, argv[1:]...)
+			result.env["AO_CUE_HOOK"] = hook
+		}
 		if previous := getenv("PROMPT_COMMAND"); previous != "" {
 			hook = previous + "; " + hook
 		}
