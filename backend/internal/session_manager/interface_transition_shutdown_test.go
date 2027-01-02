@@ -76,7 +76,7 @@ func TestStartupReportsUnpersistedShutdownMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.ReconcileStartupSafety(context.Background()); !errors.Is(err, want) {
+	if err := m.ReconcileStartupSafety(t.Context()); !errors.Is(err, want) {
 		t.Fatalf("startup swallowed unpersisted recovery marker: %v", err)
 	}
 	if release, ok := m.AcquireSessionInput("session-1"); ok {

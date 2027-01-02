@@ -981,7 +981,7 @@ func TestStartupSafetyDefersInterruptedPreparationGitCleanup(t *testing.T) {
 		CreatedAt: time.Date(2026, time.September, 20, 12, 0, 0, 0, time.UTC),
 		Metadata:  domain.SessionMetadata{Branch: "ao/mer-1/root", WorkspacePath: "/ws/mer-1"},
 	}
-	if err := m.ReconcileStartupSafety(context.Background()); err != nil {
+	if err := m.ReconcileStartupSafety(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if ws.destroyed != 0 {
