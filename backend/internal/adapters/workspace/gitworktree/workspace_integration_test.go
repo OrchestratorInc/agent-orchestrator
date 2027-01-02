@@ -2731,12 +2731,15 @@ func TestWorkspaceIntegrationAddReturnsWhileHookHangs(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
 	repo := setupOriginClone(t, git, tmp)
-	started, release := filepath.Join(tmp, "started"), filepath.Join(tmp, "release")
-	hook := "#!/bin/sh\necho x >'" + filepath.ToSlash(started) + "'\nwhile [ ! -e '" + filepath.ToSlash(release) + "' ]; do sleep 0.1; done\n"
+	started := filepath.Join(tmp, "started")
+	hook := "#!/bin/sh\necho x >'" + filepath.ToSlash(started) + "'\nwhile [ -e '" + filepath.ToSlash(started) + "' ]; do sleep 0.1; done\n"
 	if err := os.WriteFile(filepath.Join(repo, ".git", "hooks", "post-checkout"), []byte(hook), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o644) })
+	t.Cleanup(func() {
+		_ = os.Remove(started)
+		time.Sleep(500 * time.Millisecond)
+	})
 	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
 	if err != nil {
 		t.Fatal(err)
