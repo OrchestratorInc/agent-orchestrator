@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,12 @@ func storedLoginContext(expiresAt time.Time, renewable bool, baseURL string) cla
 			ExpiresAt: expiresAt, Renewable: renewable,
 		},
 	}
+}
+
+func apiKeyContext(baseURL string) claudeProviderContext {
+	resolved := storedLoginContext(time.Time{}, false, baseURL)
+	resolved.credential.Kind = agentcreds.KindAPIKey
+	return resolved
 }
 
 // An access token past its recorded expiry is renewed by Claude Code on its
@@ -66,33 +73,6 @@ func TestExpiredRenewableLoginIsConfiguredNotSignedOut(t *testing.T) {
 	}
 }
 
-// Without a refresh token Claude Code cannot renew the login, so the provider
-// still decides — and a rejection is classified for the login shortcut while
-// keeping the provider's own words.
-func TestExpiredLoginWithoutRefreshTokenStillProbes(t *testing.T) {
-	InvalidateAuthCache()
-	t.Cleanup(InvalidateAuthCache)
-	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
-	pinClaudeNow(t, now)
-	requests := 0
-	server := withStubValidator(t, func(w http.ResponseWriter, _ *http.Request) {
-		requests++
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":{"message":"OAuth access token has expired."}}`))
-	})
-
-	_, err := providerModelsFor(context.Background(), storedLoginContext(now.Add(-time.Minute), false, server.URL))
-	if !errors.Is(err, ports.ErrAgentModelDiscoveryCredentialRejected) {
-		t.Fatalf("err = %v, want a rejected-credential classification", err)
-	}
-	if !strings.Contains(err.Error(), "OAuth access token has expired.") {
-		t.Fatalf("err = %q, want the provider's explanation kept", err)
-	}
-	if requests != 1 {
-		t.Fatalf("provider requests = %d, want one probe", requests)
-	}
-}
-
 // The catalog names the agent and the step when it wraps a discovery failure,
 // so the reason must not repeat them: the picker shows the warning verbatim.
 func TestModelDiscoveryWarningNamesDiscoveryOnce(t *testing.T) {
@@ -123,13 +103,13 @@ func TestModelDiscoveryWarningNamesDiscoveryOnce(t *testing.T) {
 		},
 		{
 			name:     "provider detail",
-			resolved: storedLoginContext(now.Add(time.Hour), true, server.URL),
+			resolved: apiKeyContext(server.URL),
 			status:   http.StatusInternalServerError,
 			want:     "claude-code model discovery: the configured gateway returned HTTP 500",
 		},
 		{
 			name:     "no models",
-			resolved: storedLoginContext(now.Add(time.Hour), true, server.URL),
+			resolved: apiKeyContext(server.URL),
 			status:   http.StatusOK,
 			want:     "claude-code model discovery: provider reported no Claude models",
 		},
@@ -163,36 +143,86 @@ func TestModelDiscoveryWarningNamesDiscoveryOnce(t *testing.T) {
 	}
 }
 
-// Once the refresh token has lapsed too, Claude Code cannot renew the login, so
-// the expired access token goes to the provider. The 401 must read as a
-// definite rejection: auth diagnostics report it rejected, and model discovery
-// fails with the credential-rejected error that the catalog service turns into
-// auth_required (the composer's Log in), not into a generic stale catalog.
-func TestExpiredLoginWithLapsedRefreshTokenIsRejectedByProvider(t *testing.T) {
-	InvalidateAuthCache()
-	t.Cleanup(InvalidateAuthCache)
+func TestExpiredLoginThatCannotRenewIsRejectedWithoutSendingIt(t *testing.T) {
 	now := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
 	pinClaudeNow(t, now)
-	requests := 0
-	server := withStubValidator(t, func(w http.ResponseWriter, _ *http.Request) {
-		requests++
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"error":{"message":"OAuth access token has expired."}}`))
+	server := withStubValidator(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("the plan login was sent to the provider")
 	})
-	resolved := storedLoginContext(now.Add(-time.Hour), true, server.URL)
-	resolved.credential.RefreshExpiresAt = now.Add(-time.Minute)
+	lapsed := storedLoginContext(now.Add(-time.Hour), true, server.URL)
+	lapsed.credential.RefreshExpiresAt = now.Add(-time.Minute)
+	for name, resolved := range map[string]claudeProviderContext{
+		"no refresh token":     storedLoginContext(now.Add(-time.Minute), false, server.URL),
+		"refresh token lapsed": lapsed,
+	} {
+		t.Run(name, func(t *testing.T) {
+			InvalidateAuthCache()
+			t.Cleanup(InvalidateAuthCache)
+			loggedIn := true
+			resolved.cliOK, resolved.report = true, claudeAuthReport{LoggedIn: &loggedIn}
+			status, ok, step := (&Plugin{}).probeResolvedAuthDiagnostics(context.Background(), resolved, true)
+			if !ok || status != ports.AgentAuthStatusUnauthorized || step.Code != "login_expired" {
+				t.Fatalf("status=%s ok=%v step=%+v", status, ok, step)
+			}
+			if _, err := providerModelsFor(context.Background(), resolved); !errors.Is(err, ports.ErrAgentModelDiscoveryCredentialRejected) {
+				t.Fatalf("discovery error = %v, want ErrAgentModelDiscoveryCredentialRejected", err)
+			}
+		})
+	}
+}
 
-	status, ok, step := (&Plugin{}).probeResolvedAuthDiagnostics(context.Background(), resolved, true)
-	if !ok || status != ports.AgentAuthStatusUnauthorized || step.Code != "provider_rejected" || step.HTTPStatus != http.StatusUnauthorized {
-		t.Fatalf("status=%s ok=%v step=%+v", status, ok, step)
-	}
+func TestPlanLoginIsNeverSentToTheProvider(t *testing.T) {
 	InvalidateAuthCache()
-	_, err := providerModelsFor(context.Background(), resolved)
-	if !errors.Is(err, ports.ErrAgentModelDiscoveryCredentialRejected) {
-		t.Fatalf("discovery error = %v, want ErrAgentModelDiscoveryCredentialRejected", err)
+	t.Cleanup(InvalidateAuthCache)
+	pinClaudeNow(t, time.Now())
+	server := withStubValidator(t, func(http.ResponseWriter, *http.Request) {
+		t.Error("the plan login was sent to the provider")
+	})
+	dir := storedLoginDir(t)
+	writeStoredLogin(t, dir, `{}`, "plan-token", time.Now().Add(time.Hour))
+	previousAuth, previousModels := claudeAuthCommand, claudePlanModels
+	t.Cleanup(func() { claudeAuthCommand, claudePlanModels = previousAuth, previousModels })
+	claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
+		return claudeCommandOutput{Stdout: []byte(`{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}`)}, nil
 	}
-	if requests == 0 {
-		t.Fatal("a login whose refresh token lapsed must be sent to the provider")
+	asked := 0
+	claudePlanModels = func(context.Context, string, map[string]string) ([]agentcreds.Model, error) {
+		asked++
+		return planModelsFromAnswer([]byte(`{"models":[
+			{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","supportedEffortLevels":["low","high"]},
+			{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus 5.6","supportedEffortLevels":["low","high"]},
+			{"value":"claude-haiku-4-5-20251001","resolvedModel":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5"},
+			{"value":"sonnet","displayName":"Sonnet"}]}`))
+	}
+	for name, env := range map[string]map[string]string{
+		"stored login": {"CLAUDE_CONFIG_DIR": dir},
+		"setup token":  {"CLAUDE_CONFIG_DIR": dir, "CLAUDE_CODE_OAUTH_TOKEN": testSetupToken},
+		"gateway":      {"CLAUDE_CONFIG_DIR": dir, "ANTHROPIC_BASE_URL": server.URL},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asked = 0
+			plugin := &Plugin{resolvedBinary: "/fixture/claude"}
+			if status, err := plugin.ValidateLaunchAuth(context.Background(), "", env); err != nil || status != ports.AgentAuthStatusAuthorized {
+				t.Fatalf("status = %q err = %v, want Claude Code's own signed-in answer", status, err)
+			}
+			for range 2 {
+				models, err := ProviderModels(context.Background(), "/fixture/claude", "", env)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := []ports.AgentModelInfo{
+					{ID: "claude-opus-5-6", Label: "Opus 5.6", Efforts: []string{"low", "high"}},
+					{ID: "claude-haiku-4-5-20251001", Label: "Haiku 4.5"},
+					{ID: "sonnet", Label: "Sonnet"},
+				}
+				if !reflect.DeepEqual(models, want) {
+					t.Fatalf("models = %+v, want %+v", models, want)
+				}
+			}
+			if asked != 1 {
+				t.Fatalf("Claude Code was asked for models %d times, want once", asked)
+			}
+		})
 	}
 }
 
@@ -214,7 +244,7 @@ func TestModelDiscoveryClassifiesAMissingListing(t *testing.T) {
 		server := withStubValidator(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(tc.status)
 		})
-		_, err := providerModelsFor(context.Background(), storedLoginContext(now.Add(time.Hour), true, server.URL))
+		_, err := providerModelsFor(context.Background(), apiKeyContext(server.URL))
 		if err == nil || errors.Is(err, ports.ErrAgentModelDiscoveryNoListing) != tc.noListing {
 			t.Fatalf("HTTP %d: discovery err = %v, want missing listing = %v", tc.status, err, tc.noListing)
 		}
@@ -336,5 +366,76 @@ func writeStoredLogin(t *testing.T, dir, config, token string, expiresAt time.Ti
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPlanLoginDueForRenewalDoesNotStartClaudeForModels(t *testing.T) {
+	InvalidateAuthCache()
+	t.Cleanup(InvalidateAuthCache)
+	now := time.Now()
+	pinClaudeNow(t, now)
+	previous := claudePlanModels
+	t.Cleanup(func() { claudePlanModels = previous })
+	claudePlanModels = func(context.Context, string, map[string]string) ([]agentcreds.Model, error) {
+		t.Error("Claude Code was started, and stopped again, while its login was due for renewal")
+		return nil, errors.New("unexpected")
+	}
+	for _, refreshExpiresAt := range []time.Time{{}, now.Add(5 * time.Minute)} {
+		resolved := storedLoginContext(now.Add(time.Minute), true, "")
+		resolved.credential.RefreshExpiresAt = refreshExpiresAt
+		_, err := providerModelsFor(context.Background(), resolved)
+		if !errors.Is(err, ports.ErrAgentModelDiscoveryCredentialExpired) {
+			t.Fatalf("refresh expiry %v: err = %v, want the renewal classification", refreshExpiresAt, err)
+		}
+	}
+}
+
+func TestPlanLoginModelsAreNotSharedAcrossModelOverrides(t *testing.T) {
+	InvalidateAuthCache()
+	t.Cleanup(InvalidateAuthCache)
+	now := time.Now()
+	pinClaudeNow(t, now)
+	previous := claudePlanModels
+	t.Cleanup(func() { claudePlanModels = previous })
+	asked := 0
+	claudePlanModels = func(_ context.Context, _ string, env map[string]string) ([]agentcreds.Model, error) {
+		asked++
+		return []agentcreds.Model{{ID: env["ANTHROPIC_DEFAULT_OPUS_MODEL"]}}, nil
+	}
+	for _, step := range []struct {
+		opus  string
+		asked int
+	}{{"claude-opus-5-6", 1}, {"claude-opus-5-6", 1}, {"claude-opus-4-8", 2}} {
+		resolved := storedLoginContext(now.Add(time.Hour), true, "")
+		resolved.cliOK, resolved.report = true, claudeAuthReport{LoggedIn: new(bool)}
+		*resolved.report.LoggedIn = true
+		resolved.opts.CommandEnv = map[string]string{"ANTHROPIC_DEFAULT_OPUS_MODEL": step.opus}
+		models, err := providerModelsFor(context.Background(), resolved)
+		if err != nil || len(models) != 1 || models[0].ID != step.opus || asked != step.asked {
+			t.Fatalf("%s: models = %v err = %v asked = %d, want %d", step.opus, models, err, asked, step.asked)
+		}
+	}
+}
+
+func TestSignedOutReportIsNotReusedAfterSigningIn(t *testing.T) {
+	InvalidateAuthCache()
+	t.Cleanup(InvalidateAuthCache)
+	pinClaudeNow(t, time.Now())
+	dir := storedLoginDir(t)
+	env := map[string]string{"CLAUDE_CONFIG_DIR": dir}
+	previous := claudeAuthCommand
+	t.Cleanup(func() { claudeAuthCommand = previous })
+	report := `{"loggedIn":false,"apiProvider":"firstParty"}`
+	claudeAuthCommand = func(context.Context, string, string, map[string]string) (claudeCommandOutput, error) {
+		return claudeCommandOutput{Stdout: []byte(report)}, nil
+	}
+	plugin := &Plugin{resolvedBinary: "/fixture/claude"}
+	if status, err := plugin.ValidateLaunchAuth(context.Background(), "", env); err != nil || status != ports.AgentAuthStatusUnauthorized {
+		t.Fatalf("signed out: status = %q err = %v", status, err)
+	}
+	report = `{"loggedIn":true,"apiProvider":"firstParty"}`
+	writeStoredLogin(t, dir, `{}`, "new-token", time.Now().Add(time.Hour))
+	if status, err := plugin.ValidateLaunchAuth(context.Background(), "", env); err != nil || status != ports.AgentAuthStatusAuthorized {
+		t.Fatalf("after signing in: status = %q err = %v, want authorized", status, err)
 	}
 }
