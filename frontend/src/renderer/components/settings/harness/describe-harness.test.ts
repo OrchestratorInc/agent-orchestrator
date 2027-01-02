@@ -82,13 +82,14 @@ describe("authorized harness whose login the CLI could not confirm", () => {
 	});
 });
 
-describe("failed npm install summary", () => {
+describe("failed install summary", () => {
 	it.each([
-		["network", "settings.harness.installFailure.network"],
-		["disk_full", "settings.harness.installFailure.diskFull"],
-		["permission_denied", "settings.harness.installFailure.permissionDenied"],
-	] as const)("names a recognized %s failure", (failureCause, key) => {
-		expect(failedInstall("npm", failureCause).rowError).toBe(key);
+		["npm", "network", "settings.harness.installFailure.network"],
+		["npm", "disk_full", "settings.harness.installFailure.diskFull"],
+		["npm", "permission_denied", "settings.harness.installFailure.permissionDenied"],
+		["official-installer", "disk_full", "settings.harness.installFailure.diskFull"],
+	] as const)("names a recognized %s %s failure", (method, failureCause, key) => {
+		expect(failedInstall(method, failureCause).rowError).toBe(key);
 	});
 
 	it.each([

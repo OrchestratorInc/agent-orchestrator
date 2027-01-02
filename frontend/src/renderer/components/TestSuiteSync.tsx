@@ -12,7 +12,7 @@ export function TestSuiteSync() {
 	useTestSuiteFollowsDeveloperMode();
 	const loaded = useSettings().settings !== undefined;
 	const enabled = useTestSuite();
-	const { client, ready, baseUrl, userId } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp(true, { bindAccount: true });
 	const hosts = useConnectedHosts().filter((id) => id !== LOCAL_HOST && cloudHostOrg(id) === undefined);
 	useEffect(() => {
 		if (loaded && ready) void tellTestSuite(`${baseUrl} ${userId}`, enabled, (on) => client.putTestSuite({ enabled: on }));

@@ -24,7 +24,7 @@ func (o *Options) openPorts(ctx context.Context) []string {
 	if slices.Contains(o.Recipe.AllNeeds(), Docker) {
 		ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
 		defer cancel()
-		out, _ := shell(ctx, "docker ps --filter label=com.docker.compose.project="+o.project+" --format '{{.Ports}}'").Output()
+		out, _ := dockerQuestion(ctx, "docker ps --filter label=com.docker.compose.project="+o.project+" --format '{{.Ports}}'").Output()
 		open = append(open, publishedToAll(string(out))...)
 	}
 	slices.Sort(open)

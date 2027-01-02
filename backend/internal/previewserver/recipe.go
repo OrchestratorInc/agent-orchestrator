@@ -149,6 +149,14 @@ func (m *Manager) startRecipe(ctx context.Context, sessionID domain.SessionID, r
 	if err := m.launch(ctx, sessionID, run); err != nil {
 		return m.statusFor(run), err
 	}
+	// Turned off since the check in Start, too early for StopRecipe to find this run.
+	if !m.recipesEnabled(ctx) {
+		stopped, err := m.stop(context.Background(), sessionID)
+		if err != nil {
+			return stopped, err
+		}
+		return stopped, serviceError("PREVIEW_START_CANCELED", "Test suite was turned off")
+	}
 	releaseOperation()
 	select {
 	case address := <-app.ready:
@@ -167,13 +175,16 @@ func (m *Manager) startRecipe(ctx context.Context, sessionID domain.SessionID, r
 // StopRecipe stops the session's preview when it is the app of its recipe, and
 // returns what it was.
 func (m *Manager) StopRecipe(ctx context.Context, sessionID domain.SessionID) (Status, error) {
+	// Held before the look, so that a server that replaces the app meanwhile is not the one stopped.
+	releaseOperation := m.acquireOperation(sessionID)
+	defer releaseOperation()
 	m.mu.Lock()
 	run := m.runs[sessionID]
 	m.mu.Unlock()
 	if run == nil || run.host == nil {
 		return stoppedStatus(sessionID), nil
 	}
-	return m.Stop(ctx, sessionID)
+	return m.stop(ctx, sessionID)
 }
 
 // stopUnfinished stops the apps that a restart of this machine cut off.
