@@ -292,7 +292,7 @@ func isDefaultBranchView(name, ref, defaultName, defaultRef string) bool {
 		return true
 	}
 	if defaultRef == defaultName || defaultRef == "refs/heads/"+defaultName {
-		return ref == "refs/remotes/origin/"+defaultName
+		return ref == "refs/remotes/origin/"+strings.TrimPrefix(defaultName, "refs/heads/")
 	}
 	return false
 }
