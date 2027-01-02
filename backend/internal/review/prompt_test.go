@@ -212,40 +212,60 @@ func TestOpenCodeV2SubmitsJSONWithShellSafeEscapes(t *testing.T) {
 
 func TestCodexReviewChecksRunBeforePosting(t *testing.T) {
 	for _, harness := range []domain.ReviewerHarness{domain.ReviewerCodex, domain.ReviewerAgy} {
-		t.Run(string(harness), func(t *testing.T) {
-			prompt, _ := reviewTexts(LaunchSpec{Harness: harness, WorkerID: "worker-1", RunID: "run-1"})
-			for _, want := range []string{
-				`"runId":"<run-id>"`,
-				" | ao review post-github --session worker-1",
-				"Use only ao review post-github for step 1, never gh api directly",
-				"the run is not active, skip that task without posting or recording",
-				"check review run before posting",
-			} {
-				if !strings.Contains(prompt, want) {
-					t.Errorf("%s review prompt missing %q", harness, want)
-				}
-			}
-			if harness == domain.ReviewerAgy {
+		for _, goos := range []string{"linux", "windows"} {
+			t.Run(string(harness)+"/"+goos, func(t *testing.T) {
+				prompt, _ := reviewTextsForOS(LaunchSpec{Harness: harness, WorkerID: "worker-1", RunID: "run-1"}, goos)
 				for _, want := range []string{
-					"Run each submission command alone as shown",
-					"temporarily unavailable, proceed to step 2 without --review-id",
+					`"runId":"<run-id>"`,
+					" | ao review post-github --session worker-1",
+					"Use only ao review post-github for step 1, never gh api directly",
+					"the run is not active, skip that task without posting or recording",
+					"check review run before posting",
 				} {
 					if !strings.Contains(prompt, want) {
-						t.Errorf("agy review prompt missing %q", want)
+						t.Errorf("%s review prompt missing %q", harness, want)
 					}
 				}
-			} else {
-				if strings.Contains(prompt, "temporarily unavailable") {
-					t.Fatalf("codex review prompt must not change unavailable fallback behavior:\n%s", prompt)
+				if harness == domain.ReviewerAgy {
+					for _, want := range []string{
+						"Run each submission command alone as shown",
+						"temporarily unavailable, proceed to step 2 without --review-id",
+					} {
+						if !strings.Contains(prompt, want) {
+							t.Errorf("agy review prompt missing %q", want)
+						}
+					}
+				} else {
+					if strings.Contains(prompt, "temporarily unavailable") {
+						t.Fatalf("codex review prompt must not change unavailable fallback behavior:\n%s", prompt)
+					}
+					if !strings.Contains(prompt, `For any other "check review run before posting" error, do not bypass the check or record this task; report the error.`) {
+						t.Fatalf("codex review prompt missing strict run-check error rule:\n%s", prompt)
+					}
 				}
-				if !strings.Contains(prompt, `For any other "check review run before posting" error, do not bypass the check or record this task; report the error.`) {
-					t.Fatalf("codex review prompt missing strict run-check error rule:\n%s", prompt)
+				if strings.Contains(prompt, " | gh api --method POST") {
+					t.Fatalf("%s review prompt bypasses the run check", harness)
 				}
-			}
-			if strings.Contains(prompt, " | gh api --method POST") {
-				t.Fatalf("%s review prompt bypasses the run check", harness)
-			}
-		})
+				if harness != domain.ReviewerCodex || goos != "windows" {
+					return
+				}
+				for _, want := range []string{
+					"~~~powershell\n& {\n    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n@'\n{",
+					"\n'@ | ao review post-github --session worker-1\n    if (-not $?) { throw ",
+					"\n@'\n<one-paragraph review Markdown>\n'@ | ao review submit --session worker-1 --run <run-id> --verdict <approved|changes_requested> --review-id <id-from-step-1> --body -\n    if (-not $?) { throw ",
+				} {
+					if !strings.Contains(prompt, want) {
+						t.Errorf("Windows review prompt missing %q", want)
+					}
+				}
+				if strings.Contains(prompt, "printf") || strings.Contains(prompt, "~~~sh\n") {
+					t.Error("Windows Codex review prompt contains POSIX instructions")
+				}
+				if strings.Count(prompt, "if (-not $?) { throw ") != 2 {
+					t.Error("both PowerShell blocks must surface native command failures")
+				}
+			})
+		}
 	}
 }
 

@@ -19,10 +19,18 @@ import (
 // The texts are self-contained — they carry the ids the reviewer needs to
 // submit — so no environment variables are required.
 func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
+	return reviewTextsForOS(spec, runtime.GOOS)
+}
+
+func reviewTextsForOS(spec LaunchSpec, goos string) (prompt, systemPrompt string) {
 	systemPrompt = reviewSystemPrompt()
 
 	queueText := reviewQueueText(spec)
-	post, record, rules := reviewSubmitExamples(spec)
+	post, record, rules := reviewSubmitExamplesFor(spec, goos)
+	shell := "sh"
+	if spec.Harness == domain.ReviewerCodex && goos == "windows" {
+		shell = "powershell"
+	}
 	prompt = fmt.Sprintf(`Review the requested implementation pull request(s) owned by worker session %[1]s.
 %[2]s
 
@@ -33,7 +41,7 @@ For each task, use its queued head commit as the review target. Read PR metadata
 Do these steps in order for each PR:
 1. Post a separate review on the pull request and capture its id in one call. Use the command below to attach inline comments and return the created GitHub review ID.
 
-~~~sh
+~~~%[7]s
 %[3]s
 ~~~
 
@@ -49,7 +57,7 @@ Do these steps in order for each PR:
    - The printed number is the review id. If the call fails on the provider, leave the id empty.
 2. Record Orchestrator's bookkeeping for that already-posted review. Send the review Markdown using the encoding shown below.
 
-~~~sh
+~~~%[7]s
 %[4]s
 ~~~
 
@@ -59,7 +67,7 @@ Do these steps in order for each PR:
 
 If step 2 reports that the run was superseded, skip it without retrying and continue with the next queued PR.
 Do not retry a failing submit command more than twice. If step 1 still fails, go on to step 2 without --review-id. If step 2 still fails, stop and report the command's error output in your final message instead of trying again.`,
-		spec.WorkerID, queueText, post, record, rules, reviewShellText(spec))
+		spec.WorkerID, queueText, post, record, rules, reviewShellText(spec), shell)
 	// A reused reviewer still remembers earlier passes, so every pass states its rules.
 	if rules := strings.TrimSpace(spec.ReviewerRules); rules == "" {
 		prompt += "\n\nNo reviewer rules are configured for this pass. Rules from earlier review tasks do not apply."
@@ -170,6 +178,18 @@ If a heredoc command fails because the shell cannot create a temp file for the h
 			return "'<review JSON>' | ao review post-github --session " + string(spec.WorkerID),
 				"'<review Markdown as one JSON string>' | " + record,
 				"Write each body as JSON on one line inside the single quotes (in POSIX shells, prefix with printf '%s' ). Step 1 is a JSON object shaped like " + body + ". Step 2 is the whole review Markdown as one JSON string in double quotes. In both, write each newline inside a string as \\n and each tab as \\t, escape double quotes and backslashes as usual, and wherever these characters appear write their JSON escapes instead: " + shellSafeJSONEscapes(agyWindowsDeniedBodyChars) + ".\n" + guardedRules
+		}
+		if spec.Harness == domain.ReviewerCodex && goos == "windows" {
+			const pipeline = `& {
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+@'
+%s
+'@ | %s
+    if (-not $?) { throw 'AO review command failed. See its error output.' }
+}`
+			post = fmt.Sprintf(pipeline, body, "ao review post-github --session "+string(spec.WorkerID))
+			record = fmt.Sprintf(pipeline, "<one-paragraph review Markdown>", ao)
+			return post, record, `Run each PowerShell block as shown, with the here-string delimiters starting at the first column. Leave the UTF-8 setting in each block. Paste the JSON and Markdown literally inside the here-strings. Do not shell-escape quotes, dollar signs, or backticks, and do not include a payload line starting with the closing delimiter '@. Encode newlines in JSON strings as \n.` + "\n" + guardedRules
 		}
 		post = "printf '%s' '" + body + "' | ao review post-github --session " + string(spec.WorkerID)
 		record = "printf '%s' '<one-paragraph review Markdown>' | " + ao
