@@ -8,6 +8,7 @@ import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForHost } from "../lib/host-clients";
+import { MAX_PROJECT_RULES_BYTES, utf8Bytes } from "../lib/cloud-project-repos";
 import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { markApiError } from "../lib/reported-errors";
 import type { ProjectSettingsSaveState } from "./ProjectSettingsForm";
@@ -20,12 +21,15 @@ type InstructionsInput = components["schemas"]["SetProjectInstructionsInput"];
 export type InstructionsDraft = {
 	agentRules: string;
 	orchestratorRules: string;
+	/** Absent where the project cannot hold reviewer instructions. */
+	reviewerRules?: string;
 };
 
 function draftFromProject(project: Project): InstructionsDraft {
 	return {
 		agentRules: project.config?.agentRules ?? "",
 		orchestratorRules: project.config?.orchestratorRules ?? "",
+		...(project.kind === "scratch" ? {} : { reviewerRules: project.config?.reviewerRules ?? "" }),
 	};
 }
 
@@ -33,11 +37,12 @@ function normalizeDraft(values: InstructionsDraft): InstructionsDraft {
 	return {
 		agentRules: values.agentRules.trim() === "" ? "" : values.agentRules,
 		orchestratorRules: values.orchestratorRules.trim() === "" ? "" : values.orchestratorRules,
+		...(values.reviewerRules === undefined ? {} : { reviewerRules: values.reviewerRules.trim() === "" ? "" : values.reviewerRules }),
 	};
 }
 
 function draftsEqual(a: InstructionsDraft, b: InstructionsDraft): boolean {
-	return a.agentRules === b.agentRules && a.orchestratorRules === b.orchestratorRules;
+	return a.agentRules === b.agentRules && a.orchestratorRules === b.orchestratorRules && a.reviewerRules === b.reviewerRules;
 }
 
 function useSaveProjectInstructions(projectId: string, hostId?: string) {
@@ -56,6 +61,8 @@ function useSaveProjectInstructions(projectId: string, hostId?: string) {
 			body,
 		});
 		if (hostId && apiErrorCode(error) === "ROUTE_NOT_FOUND") throw new AoError("PROJECT_INSTRUCTIONS_UNSUPPORTED", t("settings.project.instructionsHostTooOld"), { cause: error });
+		// An older host's strict decoder refuses the field it does not know.
+		if (hostId && body.reviewerRules !== undefined && apiErrorCode(error) === "INVALID_JSON") throw new AoError("PROJECT_INSTRUCTIONS_UNSUPPORTED", t("settings.project.reviewerInstructionsHostTooOld"), { cause: error });
 		if (error) throw apiErrorException(error);
 		const nextProject: Project = data?.project ?? {
 			...project,
@@ -63,6 +70,7 @@ function useSaveProjectInstructions(projectId: string, hostId?: string) {
 				...project.config,
 				...(body.agentRules !== undefined ? { agentRules: body.agentRules || undefined } : {}),
 				...(body.orchestratorRules !== undefined ? { orchestratorRules: body.orchestratorRules || undefined } : {}),
+				...(body.reviewerRules !== undefined ? { reviewerRules: body.reviewerRules || undefined } : {}),
 			},
 		};
 		await queryClient.cancelQueries({ queryKey, exact: true });
@@ -77,9 +85,10 @@ function useSaveProjectInstructions(projectId: string, hostId?: string) {
 	return { save, refresh };
 }
 
-type RulesField = "agentRules" | "orchestratorRules";
+type RulesField = "agentRules" | "orchestratorRules" | "reviewerRules";
+const RULES_FIELD_IDS: Record<RulesField, string> = { agentRules: "projectAgentRules", orchestratorRules: "projectOrchestratorRules", reviewerRules: "projectReviewerRules" };
 
-/** One of an orchestrator's two standing instructions: its own on General, its workers' in the Worker card on Agents. */
+/** One of an orchestrator's standing instructions: its own on General, its workers' and reviewer's in their cards on Agents. */
 export function OrchestratorInstructionsField({ field, draftKey, value, save, validate, readOnlyMessage }: {
 	field: RulesField;
 	draftKey: string;
@@ -89,29 +98,31 @@ export function OrchestratorInstructionsField({ field, draftKey, value, save, va
 	readOnlyMessage?: string;
 }) {
 	const { t } = useTranslation();
-	const forWorkers = field === "agentRules";
+	const own = field === "orchestratorRules";
 	return <AutosaveTextField
-		id={forWorkers ? "projectAgentRules" : "projectOrchestratorRules"}
+		id={RULES_FIELD_IDS[field]}
 		draftKey={`${draftKey}/${field}`}
-		label={t(forWorkers ? "settings.project.instructions" : "settings.orchestrator.yourInstructions")}
-		hint={forWorkers ? undefined : t("settings.orchestrator.yourInstructionsHint")}
-		placeholder={t(forWorkers ? "settings.orchestrator.workerInstructionsPlaceholder" : "settings.project.orchestratorInstructionsPlaceholder")}
+		label={t(own ? "settings.orchestrator.yourInstructions" : field === "agentRules" ? "settings.project.instructions" : "settings.project.reviewerInstructions")}
+		hint={own ? t("settings.orchestrator.yourInstructionsHint") : undefined}
+		placeholder={t(own ? "settings.project.orchestratorInstructionsPlaceholder" : field === "agentRules" ? "settings.orchestrator.workerInstructionsPlaceholder" : "settings.project.reviewerInstructionsPlaceholder")}
 		value={value}
 		normalize={(text) => text.trim() === "" ? "" : text}
 		validate={validate}
 		save={(text) => save({ [field]: text })}
 		readOnlyMessage={readOnlyMessage}
-		inCard={forWorkers}
+		inCard={!own}
 	/>;
 }
 
 /** The same field for an orchestrator on this computer or a remote host. */
 export function LocalOrchestratorInstructions({ field, project, hostId }: { field: RulesField; project: Project; hostId?: string }) {
+	const { t } = useTranslation();
 	const { save, refresh } = useSaveProjectInstructions(project.id, hostId);
 	return <OrchestratorInstructionsField
 		field={field}
 		draftKey={refKey({ host: hostId ?? LOCAL_HOST, id: project.id })}
 		value={project.config?.[field] ?? ""}
+		validate={field === "reviewerRules" ? (text) => utf8Bytes(text) > MAX_PROJECT_RULES_BYTES ? t("settings.cloudProject.instructionsTooLong") : undefined : undefined}
 		save={async (body) => {
 			const updated = await save(project, body);
 			refresh();
@@ -122,7 +133,7 @@ export function LocalOrchestratorInstructions({ field, project, hostId }: { fiel
 
 /**
  * A local or remote host project's standing instructions: text added to every worker's prompt
- * (agentRules) and to the orchestrator's prompt (orchestratorRules).
+ * (agentRules), to the orchestrator's (orchestratorRules) and to the reviewer's (reviewerRules).
  */
 export function ProjectInstructionsSettings({ projectId, hostId, onSaveState, asOrchestrator = false }: {
 	projectId: string;
@@ -166,10 +177,11 @@ export function ProjectInstructionsSettings({ projectId, hostId, onSaveState, as
 		if (values.orchestratorRules !== baseline.orchestratorRules) {
 			body.orchestratorRules = values.orchestratorRules;
 		}
-		if (body.agentRules === undefined && body.orchestratorRules === undefined) {
-			return baseline;
-		}
-		return draftFromProject(await saveInstructions(project, body));
+		let updated = project;
+		if (body.agentRules !== undefined || body.orchestratorRules !== undefined) updated = await saveInstructions(updated, body);
+		// On its own, so an older host that refuses it still saves the other two.
+		if (values.reviewerRules !== baseline.reviewerRules) updated = await saveInstructions(updated, { reviewerRules: values.reviewerRules });
+		return updated === project ? baseline : draftFromProject(updated);
 	};
 	return <InstructionsEditor
 		key={refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}
@@ -179,6 +191,7 @@ export function ProjectInstructionsSettings({ projectId, hostId, onSaveState, as
 		onRetryRefresh={retryLoad}
 		onSaveState={onSaveState}
 		onSaved={refresh}
+		validate={(value, field) => field === "reviewerRules" && utf8Bytes(value) > MAX_PROJECT_RULES_BYTES ? t("settings.cloudProject.instructionsTooLong") : undefined}
 	/>;
 }
 
@@ -202,7 +215,7 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 	onSaved: () => void;
 	readOnlyMessage?: string;
-	validate?: (value: string) => string | undefined;
+	validate?: (value: string, field: RulesField) => string | undefined;
 }) {
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState<InstructionsDraft>(initial);
@@ -213,8 +226,8 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 	const saving = useRef(false);
 
 	const dirty = !draftsEqual(normalizeDraft(draft), normalizeDraft(saved));
-	const errors = { agentRules: validate?.(draft.agentRules), orchestratorRules: validate?.(draft.orchestratorRules) };
-	const invalid = Boolean(errors.agentRules || errors.orchestratorRules);
+	const errors = { agentRules: validate?.(draft.agentRules, "agentRules"), orchestratorRules: validate?.(draft.orchestratorRules, "orchestratorRules"), reviewerRules: validate?.(draft.reviewerRules ?? "", "reviewerRules") };
+	const invalid = Boolean(errors.agentRules || errors.orchestratorRules || errors.reviewerRules);
 
 	const mutation = useMutation({
 		mutationFn: ({ values, baseline }: { values: InstructionsDraft; baseline: InstructionsDraft }) => persist(normalizeDraft(values), normalizeDraft(baseline)),
@@ -224,6 +237,7 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 			setDraft((current) => ({
 				agentRules: current.agentRules === submitted.agentRules ? nextSaved.agentRules : current.agentRules,
 				orchestratorRules: current.orchestratorRules === submitted.orchestratorRules ? nextSaved.orchestratorRules : current.orchestratorRules,
+				reviewerRules: current.reviewerRules === submitted.reviewerRules ? nextSaved.reviewerRules : current.reviewerRules,
 			}));
 			setSavedAt(true);
 			onSaved();
@@ -287,16 +301,17 @@ export function InstructionsEditor({ initial, persist, refreshError, onRetryRefr
 			</div>
 		) : null}
 		{([
-			["agentRules", "projectAgentRules", "worker"],
-			["orchestratorRules", "projectOrchestratorRules", "orchestrator"],
-		] as const).map(([field, id, role]) => <InstructionsField key={field}
+			["agentRules", "worker"],
+			["orchestratorRules", "orchestrator"],
+			["reviewerRules", "reviewer"],
+		] as const).filter(([field]) => draft[field] !== undefined).map(([field, role]) => <InstructionsField key={field}
 			asField
-			htmlFor={id}
+			htmlFor={RULES_FIELD_IDS[field]}
 			label={t(`settings.project.${role}Instructions`)}
 			hint={<><p>{t(`settings.project.${role}InstructionsHint`)}</p>{errors[field] ? <p role="alert" className="text-error">{errors[field]}</p> : null}</>}
 		>
 			<textarea
-				id={id}
+				id={RULES_FIELD_IDS[field]}
 				className="block max-h-80 min-h-36 w-full resize-none bg-transparent px-(--settings-row-inset) py-3 text-sm text-foreground outline-none field-sizing-content placeholder:text-muted-foreground disabled:opacity-50"
 				disabled={Boolean(readOnlyMessage)}
 				placeholder={t(`settings.project.${role}InstructionsPlaceholder`)}

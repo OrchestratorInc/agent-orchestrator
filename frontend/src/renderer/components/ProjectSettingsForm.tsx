@@ -294,6 +294,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		const latestConfig = queryClient.getQueryData<Project>(projectQueryKey(projectId, hostId))?.config ?? config;
 		next.agentRules = latestConfig.agentRules;
 		next.orchestratorRules = latestConfig.orchestratorRules;
+		next.reviewerRules = latestConfig.reviewerRules;
 		next.browserTemporary = values.browserTemporary || undefined;
 		if (asOrchestrator) next.reviewQuestionOff = values.reviewQuestion === false || undefined;
 		if (asOrchestrator) next.digest = blankToUndefined({ ...config.digest, enabled: values.digestEnabled || undefined });
@@ -373,6 +374,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		}} /> : undefined}
 		instructions={asOrchestrator ? <LocalOrchestratorInstructions field="orchestratorRules" project={project} hostId={hostId} /> : undefined}
 		workerInstructions={asOrchestrator ? <LocalOrchestratorInstructions field="agentRules" project={project} hostId={hostId} /> : undefined}
+		reviewerInstructions={asOrchestrator ? <LocalOrchestratorInstructions field="reviewerRules" project={project} hostId={hostId} /> : undefined}
 		repositories={asOrchestrator && workspace ? <OrchestratorReposSettings workspace={workspace} name={project.identity?.name ?? project.name} color={project.identity?.color} target={hostId ? { hostId } : {}} /> : undefined}
 		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>

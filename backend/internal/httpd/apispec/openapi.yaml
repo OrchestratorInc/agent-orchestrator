@@ -8870,7 +8870,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Atomically update a project's standing worker and/or orchestrator instructions
+      summary: Atomically update a project's standing worker, orchestrator and/or
+        reviewer instructions
       tags:
       - projects
   /api/v1/projects/{id}/move:
@@ -42522,6 +42523,10 @@ components:
           - "null"
           - string
         orchestratorRules:
+          type:
+          - "null"
+          - string
+        reviewerRules:
           type:
           - "null"
           - string

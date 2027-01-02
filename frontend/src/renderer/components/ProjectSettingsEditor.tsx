@@ -116,7 +116,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 
 // Both persistence adapters render this page. Drafts, validation, autosave and
 // common controls live here so a UI change applies to local and Cloud projects.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, instructions, workerInstructions, look, refreshOrchestratorDefaults = false }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelScope, modelHostId, defaultPermissions, cloudOrgId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, intakeWarning, generalExtra, orchestratorExtra, repositories, objective, instructions, workerInstructions, reviewerInstructions, look, refreshOrchestratorDefaults = false }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -156,6 +156,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	instructions?: ReactNode;
 	/** Orchestrator V2: the instructions every worker gets, last in the Worker card. */
 	workerInstructions?: ReactNode;
+	/** Orchestrator V2: the instructions the reviewer gets, last in the Reviewer card. */
+	reviewerInstructions?: ReactNode;
 	/** Orchestrator V2: the bot at the top of General, given its name field. */
 	look?: (nameField: ReactNode) => ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
@@ -353,7 +355,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const busy = disabled || mutation.isPending;
 	const pageClass = "flex min-w-0 flex-col gap-(--size-settings-section-gap)";
 	// A text field keeps what is typed while the page saves, so only the controls around it are disabled.
-	const hasTextField = (section === "general" && Boolean(objective || instructions)) || (section === "agents" && Boolean(workerInstructions));
+	const hasTextField = (section === "general" && Boolean(objective || instructions)) || (section === "agents" && Boolean(workerInstructions || reviewerInstructions));
 	const controls = (content: ReactNode, className?: string) => hasTextField ? <fieldset disabled={busy} className={cn("min-w-0", className)}>{content}</fieldset> : content;
 	const page = (content: ReactNode) => hasTextField ? <div className={pageClass}>{content}</div> : <fieldset disabled={busy} className={pageClass}>{content}</fieldset>;
 	return <ProjectSettingsFormView id="project-settings-form" className={`project-settings-form${capabilities.runtimeDefaults ? " cloud-project-settings-form" : ""}`} onSubmit={submitAll}>
@@ -443,7 +445,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						{/* Local reviewers run with a fixed approval mode chosen by each reviewer adapter, so a reviewer value would never apply. */}
 						{(role !== "reviewer" || capabilities.runtimeDefaults) && settingRow(`${role}-permissions`, [fields.permissions], <ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions] || (defaultPermissions?.(agent) ?? "")} runtimeDefaults={capabilities.runtimeDefaults} bypasses={role === "orchestrator" && capabilities.orchestratorBypasses} onChange={updatePermissions} /></div></ProjectSettingsRow>)}
 						</>)}
-						{role === "worker" ? workerInstructions : null}
+						{role === "worker" ? workerInstructions : role === "reviewer" ? reviewerInstructions : null}
 					</ProjectSettingsSection>;
 				})}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}

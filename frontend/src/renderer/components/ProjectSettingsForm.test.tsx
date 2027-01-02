@@ -549,6 +549,18 @@ describe("ProjectSettingsForm", () => {
 			queryClient.clear();
 		});
 
+		it("keeps a reviewer instructions edit, and the rules file, through a later settings save", async () => {
+			stored = { ...stored, config: { ...stored.config, reviewerRules: "Flag missing tests.", reviewerRulesFile: "docs/review.md" } };
+			renderSettings("shop", undefined, "agents", true);
+			await userEvent.type(await screen.findByRole("textbox", { name: "Reviewer instructions" }), " Be brief.");
+			await userEvent.click(document.body);
+			await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/projects/{id}/instructions", { params: { path: { id: "shop" } }, body: { reviewerRules: "Flag missing tests. Be brief." } }));
+			submitSettings();
+			await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/projects/{id}", expect.objectContaining({
+				body: expect.objectContaining({ config: expect.objectContaining({ reviewerRules: "Flag missing tests. Be brief.", reviewerRulesFile: "docs/review.md" }) }),
+			})));
+		});
+
 		it("edits the workers' instructions in the Worker card on Agents", async () => {
 			renderSettings("shop", undefined, "agents", true);
 			const instructions = await screen.findByRole("textbox", { name: "Instructions" });

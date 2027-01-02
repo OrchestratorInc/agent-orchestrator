@@ -20,7 +20,7 @@ type Store interface {
 	SetProjectPermissions(ctx context.Context, id string, permissions domain.PermissionMode) (domain.ProjectRecord, bool, error)
 	SetProjectReviews(ctx context.Context, id string, reviewer *domain.ReviewerConfig, ask bool, prURLs []string, now time.Time) (domain.ProjectRecord, bool, error)
 	HasWorkerReviewerPermissions(ctx context.Context, id domain.ProjectID, prURLs []string) (bool, error)
-	SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules *string) (domain.ProjectRecord, bool, error)
+	SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules, reviewerRules *string) (domain.ProjectRecord, bool, error)
 	ArchiveProject(ctx context.Context, id string, at time.Time) (bool, error)
 	OwnProjectRoot(ctx context.Context, change domain.OwnedRootChange) error
 	AddWorkspaceRepo(ctx context.Context, projectID string, repo domain.WorkspaceRepoRecord) error

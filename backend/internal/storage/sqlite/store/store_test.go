@@ -3327,7 +3327,7 @@ func TestOwnProjectRootMovesTheCurrentSetup(t *testing.T) {
 		Config: domain.ProjectConfig{PostCreate: []string{"npm ci"}, DefaultBranch: "main"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.SetProjectInstructions(ctx, "ao", ptrString("be brief"), nil); err != nil {
+	if _, _, err := s.SetProjectInstructions(ctx, "ao", ptrString("be brief"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	repos := []domain.WorkspaceRepoRecord{

@@ -289,4 +289,27 @@ describe("ProjectInstructionsSettings", () => {
 		expect(hostPatchMock).toHaveBeenCalledOnce();
 		expect(patchMock).not.toHaveBeenCalled();
 	});
+
+	it("still saves the other instructions on an older host that refuses reviewer instructions", async () => {
+		useUiStore.setState({ remoteHosts: true });
+		let config: Record<string, string> = { agentRules: "Host worker.", reviewerRules: "From the CLI." };
+		const project = () => ({ id: "p", name: "box", kind: "git", config });
+		hostGetMock.mockReset().mockImplementation(async () => ({ data: { status: "ok", project: project() } }));
+		hostPatchMock.mockReset().mockImplementation(async (_hostId: string, _path: string, { body }: { body: Record<string, string> }) => {
+			if ("reviewerRules" in body) return { error: { error: "bad_request", code: "INVALID_JSON", message: "Invalid JSON body" } };
+			config = { ...config, ...body };
+			return { data: { project: project() } };
+		});
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		render(<QueryClientProvider client={client}><ProjectInstructionsSettings projectId="p" hostId="box-a" /></QueryClientProvider>);
+
+		const reviewer = await screen.findByLabelText("Reviewer instructions");
+		await userEvent.type(reviewer, " Edited.");
+		await userEvent.tab();
+		expect(await screen.findByRole("alert")).toHaveTextContent("older Orchestrator that can't save reviewer instructions");
+		await userEvent.type(screen.getByLabelText("Worker instructions"), " Edited.");
+		await userEvent.tab();
+		await waitFor(() => expect(config.agentRules).toBe("Host worker. Edited."));
+		expect(reviewer).toHaveValue("From the CLI. Edited.");
+	});
 });
