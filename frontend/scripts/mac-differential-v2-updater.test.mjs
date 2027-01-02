@@ -108,7 +108,7 @@ async function runCase(fault = "none", { arch = "arm64", progress = true, disabl
   const requests = [], handoffs = [], observations = [];
   let rangeCount = 0, fullStarted = false, laterWork = 0;
   const token = new CancellationToken();
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const name = decodeURIComponent(req.url.split("/").at(-1));
     const record = { name, range: req.headers.range, afterFull: fullStarted, bytes: 0 };
     requests.push(record);
@@ -126,6 +126,7 @@ async function runCase(fault = "none", { arch = "arm64", progress = true, disabl
     if (req.headers.range) {
       rangeCount++;
       if (fault === "cancel") { token.cancel(); res.destroy(); return; }
+      if (fault === "slow-progress") await new Promise(resolve => setTimeout(resolve, 300));
       if (fault === "timeout") return; // Cancellation by the attempt timeout closes this socket.
       if (fault === "416-delayed") {
         res.writeHead(416, { "Content-Length": 20 }); res.flushHeaders();
@@ -156,7 +157,7 @@ async function runCase(fault = "none", { arch = "arm64", progress = true, disabl
   const base = `http://127.0.0.1:${server.address().port}`;
   const updater = new EventEmitter();
   Object.setPrototypeOf(updater, legacy ? MacUpdater.prototype : MacDifferentialV2Updater.prototype);
-  updater.v2 = { trustedKeys: fault === "unknown-key" ? {} : f.trustedKeys, timeoutMs: fault === "timeout" ? 50 : 2000,
+  updater.v2 = { trustedKeys: fault === "unknown-key" ? {} : f.trustedKeys, timeoutMs: fault === "timeout" ? 50 : fault === "slow-progress" ? 1000 : 2000,
     fetch: (url, init) => fetch(`${base}${new URL(url).pathname}`, init) };
   if (fault === "capability-missing" || fault === "capability-unknown") {
     Object.defineProperty(updater, "differentialCapability", { value: fault === "capability-missing" ? undefined : "mac-differential-v3" });
@@ -309,6 +310,13 @@ describe("real MacUpdater with isolated v2 transfer", () => {
     expect(result.handoffs[0].equals(result.target)).toBe(true);
   });
 
+  it("keeps a slow transfer going past the timeout while it makes progress", async () => {
+    const result = await runCase("slow-progress");
+    expect(result.error).toBeUndefined();
+    expect(result.rangeCount).toBeGreaterThan(1);
+    expect(fullGETs(result)).toHaveLength(0);
+    expect(result.handoffs[0].equals(result.target)).toBe(true);
+  });
   it("settles repeated HTTP 416 failures on the same updater without late work or FD errors", async () => {
     const result = await runCase("416-body", { attempts: 3 });
     expect(result.error).toBeUndefined();

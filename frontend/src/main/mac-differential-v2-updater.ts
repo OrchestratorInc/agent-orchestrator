@@ -149,6 +149,8 @@ export class MacDifferentialV2Updater extends MacUpdater {
       this._logger.info("Download block maps using isolated v2 resolver");
       const transfer = this.transferOptions(options, fileInfo, destination, controller.signal);
       transfer.baselinePath = path.join(this.downloadedUpdateHelper.cacheDir, oldInstallerFileName);
+      const reportProgress = transfer.onProgress;
+      transfer.onProgress = progress => { timeout.refresh(); return reportProgress(progress); };
       await reconstructMacV2(transfer);
       // Cancellation can arrive during the last digest read or handle close.
       controller.signal.throwIfAborted();

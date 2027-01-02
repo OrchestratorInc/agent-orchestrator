@@ -138,7 +138,7 @@ The CLI's hand-mirrored DTOs are a deliberate manual boundary and are not genera
 - **npm is frozen.** `0.10.3` is the final version of `@aoagents/ao`. It stays as a legacy on-ramp whose `ao start` fetches and opens the desktop build. Do not add features, docs, or flows that treat npm as the way to install AO.
 - **Exactly one publisher.** Only the designated release conductor runs a real publish, on any channel. Use the fork dev loop for test builds. See `frontend/docs/desktop-release.md`, "Hard rule: exactly one publisher".
 - **Verify macOS artifacts with `frontend/scripts/verify-mac-artifact.sh`, never by hand.** Plain `unzip` breaks the seal and yields a convincing false failure; `spctl` without `-vv` prints nothing on success.
-- **macOS ships both a `.zip` and a `.dmg`.** The dmg is for first install only. The zip and `latest-mac.yml` must keep publishing forever: electron-updater cannot install an update from a dmg. macOS differential updates are permanently disabled; see issues #3151 and #3267.
+- **macOS ships both a `.zip` and a `.dmg`.** The dmg is for first install only. The zip and `latest-mac.yml` must keep publishing forever: electron-updater cannot install an update from a dmg. macOS differential updates stay off until every gate in [frontend/docs/mac-differential-v2.md](frontend/docs/mac-differential-v2.md#gates-before-switching-on) passes. Never publish a conventional `.zip.blockmap` or `blockMapSize` for macOS: old clients would use it (#3151, #3267).
 
 ## PR hygiene
 
