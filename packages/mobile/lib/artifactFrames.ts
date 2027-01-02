@@ -403,3 +403,17 @@ export function refreshFrame(key: string, file: File, start: Start, options?: { 
 		pump();
 	};
 }
+
+if (typeof __DEV__ !== "undefined" && __DEV__) {
+	Object.assign(globalThis, {
+		inspectArtifactFrames() {
+			let consumers = 0;
+			let delayed = 0;
+			for (const display of displays.values()) {
+				consumers += display.mounted.size;
+				if (display.delay) delayed++;
+			}
+			return { consumers, delayed, running, retained, starts: nextAttempt, cached: frames.size, bytes };
+		},
+	});
+}
