@@ -143,16 +143,32 @@ func activityMeta(payload []byte) (toolName, toolUseID string) {
 	return p.ToolName, p.ToolUseID
 }
 
-// hookCommandMayChangePR reports whether a post-tool-use payload's shell
-// command (`tool_input.command`, left raw so a string or argv both work)
-// probably changed a pull request.
+func hookCommand(raw json.RawMessage) string {
+	var command string
+	if json.Unmarshal(raw, &command) == nil {
+		return command
+	}
+	var argv []string
+	if json.Unmarshal(raw, &argv) != nil || len(argv) == 0 {
+		return ""
+	}
+	if filepath.Base(argv[0]) == "git" {
+		for i, arg := range argv {
+			if arg == "" || strings.ContainsAny(arg, " \t") {
+				argv[i] = strconv.Quote(arg)
+			}
+		}
+	}
+	return strings.Join(argv, " ")
+}
+
 func hookCommandMayChangePR(payload []byte) bool {
 	var p struct {
 		ToolInput struct {
 			Command json.RawMessage `json:"command"`
 		} `json:"tool_input"`
 	}
-	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(string(p.ToolInput.Command))
+	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(hookCommand(p.ToolInput.Command))
 }
 
 func hookIsInterrupt(payload []byte) bool {
@@ -177,11 +193,7 @@ func hookCreatedPRURLs(payload []byte) []string {
 	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
 		return nil
 	}
-	var command string
-	var argv []string
-	if json.Unmarshal(p.ToolInput.Command, &command) != nil && json.Unmarshal(p.ToolInput.Command, &argv) == nil {
-		command = strings.Join(argv, " ")
-	}
+	command := hookCommand(p.ToolInput.Command)
 	var output strings.Builder
 	for _, raw := range []json.RawMessage{p.ToolResponse, p.ToolOutput} {
 		var result any

@@ -22,6 +22,9 @@ func TestPostToolUseHookFlagsPRChangingCommands(t *testing.T) {
 		{"post-tool-use-failure", `"gh pr merge --squash --delete-branch"`, "", true},
 		{"post-tool-use-failure", `"gh pr merge --squash"`, `,"is_interrupt":true`, false},
 		{"post-tool-use", `["bash","-lc","git push"]`, "", true},
+		{"post-tool-use", `"git -C \"/tmp/my worktree\" push origin HEAD"`, "", true},
+		{"post-tool-use", `["bash","-lc","git -C \"my repo\" push"]`, "", true},
+		{"post-tool-use", `["git","-C","my repo","push"]`, "", true},
 		{"post-tool-use", `"gh pr view 3"`, "", false},
 		{"pre-tool-use", `"gh pr merge --squash"`, "", false},
 	} {
