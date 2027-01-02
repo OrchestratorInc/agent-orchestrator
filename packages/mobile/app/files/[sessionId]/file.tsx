@@ -57,7 +57,7 @@ import { ReviewButton } from "../../../lib/files/ReviewButton";
 import { useFileActions } from "../../../lib/files/useFileActions";
 import { useReviewSender } from "../../../lib/files/useReviewSender";
 import { useLineDrag } from "../../../lib/files/useLineDrag";
-import { useWorkspaceManifest } from "../../../lib/files/useWorkspace";
+import { useWorkspaceFile, useWorkspaceManifest } from "../../../lib/files/useWorkspace";
 import { SegmentedChoice, type SegmentedChoiceOption } from "../../../lib/files/SegmentedChoice";
 import { annotationContext, branchLabel, changesLabel, fileRead, imageComparable, inPick, selectionParams, type SelectionParams } from "../../../lib/files/selection";
 import { useBranchBackend, useChangeList, useRouteSelection } from "../../../lib/files/useChangeList";
@@ -128,9 +128,6 @@ function SessionFileContent() {
 	const readKey = JSON.stringify(fileRead(pick, listed));
 	const read = useMemo(() => JSON.parse(readKey) as FileRead, [readKey]);
 
-	const [detail, setDetail] = useState<WorkspaceFileDetail | null>(null);
-	const [loading, setLoading] = useState(true);
-	const [loadError, setLoadError] = useState<string>();
 	const [mode, setMode] = useState<Mode>(params.mode === "file" ? "file" : "diff");
 	// A line a chat link cited (`file.ts:12`): the file opens there, and a
 	// markdown file shows its source, where that line is. It opens unwrapped:
@@ -151,7 +148,6 @@ function SessionFileContent() {
 	const glassInset = useGlassBarInset();
 	const { openReview } = useFileActions({ sessionId: id, hostId: params.hostId, toast });
 	const list = useRef<FlatList<DisplayRow>>(null);
-	const request = useRef(0);
 
 	const key = reviewKey(currentHostId, id);
 	const review = useReviewSender(backend, key, id);
@@ -160,45 +156,13 @@ function SessionFileContent() {
 	// whole workspace version for a file the manifest does not list.
 	// Another branch moves on its own, with nothing in the worktree's version to say so.
 	const fingerprint = listed?.fileFingerprint || (viewing ? "" : manifest?.workspaceVersion) || "";
-	// The read in flight, cancelled by the next one and when the page closes, so
-	// one still waiting for the connection is never sent for a page that has gone.
-	const reading = useRef<AbortController | null>(null);
-	useEffect(() => () => reading.current?.abort(), []);
-	const load = useCallback(async (quiet: boolean) => {
-		if (!branchBackend || !hostMatches || !path) return;
-		const ticket = ++request.current;
-		reading.current?.abort();
-		const controller = new AbortController();
-		reading.current = controller;
-		if (!quiet) setLoading(true);
-		try {
-			const next = await branchBackend.file(id, path, read, controller.signal);
-			if (ticket !== request.current) return;
-			setDetail(next);
-			setLoadError(undefined);
-		} catch (cause) {
-			if (ticket === request.current && !quiet) setLoadError(userFacingError(cause, "Couldn't open this file."));
-		} finally {
-			if (ticket === request.current) setLoading(false);
-		}
-	}, [branchBackend, hostMatches, id, path, read]);
+	const { detail, loading, error: loadError, load } = useWorkspaceFile(branchBackend, id, path, read, fingerprint);
 
-	// A new path starts from a clean slate; the same path reloads quietly when the
-	// agent edits it, keeping the reader's place.
 	useEffect(() => {
-		setDetail(null);
 		setRevealed({});
 		setSelection(null);
 		setActionError(undefined);
-		void load(false);
 	}, [load]);
-	const seenFingerprint = useRef(fingerprint);
-	useEffect(() => {
-		if (!fingerprint || seenFingerprint.current === fingerprint) return;
-		const first = !seenFingerprint.current;
-		seenFingerprint.current = fingerprint;
-		if (!first) void load(true);
-	}, [fingerprint, load]);
 
 	const changed = Boolean(detail ? detail.status !== "unmodified" || detail.diff : listed);
 	const effectiveMode: Mode = !changed ? "file" : detail?.deleted ? "diff" : mode;
@@ -525,7 +489,7 @@ function SessionFileContent() {
 	if (loading && !detail) {
 		body = <View style={styles.center}><EmptyState busy title={`Opening ${name}…`} /></View>;
 	} else if (loadError && !detail) {
-		body = <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't open this file" message={loadError} action={<Button title="Try again" icon="refresh-cw" onPress={() => void load(false)} />} /></View>;
+		body = <View style={styles.center}><EmptyState icon="alert-triangle" title="Couldn't open this file" message={loadError} action={<Button title="Try again" icon="refresh-cw" onPress={() => void load()} />} /></View>;
 	} else if (detail && image && !imageComparable(read)) {
 		// The machine can't read a worktree scope's image sides yet; showing the base and the worktree would contradict the diff.
 		body = <View style={styles.center}><EmptyState icon="image" title={`No image preview for ${changesLabel(pick.changes)}`} message="Images are compared in All changes, a single commit, or another branch." /></View>;
