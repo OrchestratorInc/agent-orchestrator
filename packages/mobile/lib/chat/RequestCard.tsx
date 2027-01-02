@@ -10,6 +10,7 @@ import { haptics } from "../haptics";
 import { usePressFeedback } from "../pressFeedback";
 import { Spinner } from "../Spinner";
 import { textSelectionColors } from "../textSelection";
+import { elicitationContent } from "../../../shared/chat/elicitation";
 import { withAlpha } from "../../../shared/theme/color";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -338,9 +339,11 @@ function FormRequest({ model, growth, glide, onResolveInput, onDismiss }: Reques
 	const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(fields.map(({ name, property }) => [name, initialInputValue(property)])));
 	const { busy, sending, error, setError, run, refuse } = useAnswer(model.busy);
 	const send = () => {
-		const problem = inputProblem(fields.map(({ name, property }) => [name, property]), fields.flatMap(({ name, required }) => required ? [name] : []), values);
+		const entries = fields.map(({ name, property }) => [name, property] as const);
+		const required = fields.flatMap(({ name, required }) => required ? [name] : []);
+		const problem = inputProblem(entries, required, values);
 		if (problem) refuse(problem);
-		else run("accept", onResolveInput(model.requestId ?? "", "accept", values));
+		else run("accept", onResolveInput(model.requestId ?? "", "accept", elicitationContent({ properties: Object.fromEntries(entries), required }, values)));
 	};
 	return (
 		<RequestCardFrame

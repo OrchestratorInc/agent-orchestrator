@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { elicitationPromptCopy, elicitationStepPresentation, groupedQuestionInputs, inputOptions, missingRequiredInputs, safeHttpURL, toggleInputValue, validateInput } from "./elicitationModel";
+import { elicitationContent } from "../../../shared/chat/elicitation";
+import type { InputProperty } from "./types";
+import { elicitationPromptCopy, elicitationStepPresentation, groupedQuestionInputs, initialInputValue, inputOptions, missingRequiredInputs, safeHttpURL, toggleInputValue, validateInput } from "./elicitationModel";
 
 describe("mobile Chat elicitation model", () => {
 	it("opens only explicit web URLs", () => {
@@ -16,6 +18,18 @@ describe("mobile Chat elicitation model", () => {
 		expect(validateInput({ type: "integer" }, 1.5)).toContain("whole number");
 		expect(validateInput({ type: "number", minimum: 2, maximum: 4 }, 1)).toContain("at least 2");
 		expect(validateInput({ type: "number", minimum: 2, maximum: 4 }, 5)).toContain("at most 4");
+	});
+
+	it("omits untouched optional numbers but keeps numeric defaults and an empty string choice", () => {
+		const properties = {
+			limit: { type: "integer" },
+			ratio: { type: "number" },
+			offset: { type: "integer", default: 0 },
+			scale: { type: "number", default: 0.5 },
+			mode: { type: "string", enum: ["", "fast"] },
+		} satisfies Record<string, InputProperty>;
+		const values = Object.fromEntries(Object.entries(properties).map(([name, property]) => [name, initialInputValue(property)]));
+		expect(elicitationContent({ properties }, values)).toStrictEqual({ offset: 0, scale: 0.5, mode: "" });
 	});
 
 	it("normalizes provider choices and multi-select toggles", () => {

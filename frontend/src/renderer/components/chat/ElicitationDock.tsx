@@ -1,6 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, CornerDownLeft, ExternalLink } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
+import { elicitationContent } from "../../../../../packages/shared/chat/elicitation";
 import { aoBridge } from "../../lib/bridge";
 import {
 	clearChatElicitationDraft,
@@ -673,7 +674,7 @@ function FormRequest({
 			setActiveQuestion((current) => current + 1);
 			return;
 		}
-		void onResolve("accept", values);
+		void onResolve("accept", elicitationContent(schema, values));
 	}
 
 	// On a form of several questions, Skip leaves only the shown question blank,
@@ -703,7 +704,7 @@ function FormRequest({
 		}
 		// With every question left blank, the whole form was skipped.
 		const answered = properties.some(([name]) => !isBlank(next[name]));
-		void (answered ? onResolve("accept", next) : onResolve("decline"));
+		void (answered ? onResolve("accept", elicitationContent(schema, next)) : onResolve("decline"));
 	}
 
 	return (

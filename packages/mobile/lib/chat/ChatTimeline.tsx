@@ -209,6 +209,7 @@ import { TurnArtifacts, useTurnArtifactSource } from "./TurnArtifacts";
 import { turnResults } from "./turnArtifactsModel";
 import { AutomationView, ConversationHarness, HostSenderMessage, LatestWorkerUpdates, OpeningBrief, OriginMessageView, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import { humanVisibleText, latestWorkerUpdateKeys, piggybackedUpdates, pullRequestFeedbackOf, samePullRequestLine, sharedFrom, steeredAutomationOf, stripSenderPrefix } from "./automationMessages";
+import { elicitationContent } from "../../../shared/chat/elicitation";
 import { isAutomationSteer, SteerNote } from "./SteerMessage";
 import { SessionStartupStatus } from "./SessionStartup";
 import type { SessionStartupView } from "../session/sessionStartup";
@@ -3070,7 +3071,7 @@ function UserInputCard({ activity, busy, onResolve, handledBelow }: { activity: 
 			setActiveQuestion((current) => current + 1);
 			return;
 		}
-		void resolve("accept", values);
+		void resolve("accept", elicitationContent(schema, values));
 	};
 	return <View style={styles.inputRequest}>
 		<View style={styles.inputRequestStatus}><View style={[styles.inputRequestDot, { backgroundColor: t.amber }]} /><Text style={styles.inputRequestStatusText}>{step.status}</Text></View>
