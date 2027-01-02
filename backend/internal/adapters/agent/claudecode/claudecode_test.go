@@ -31,15 +31,30 @@ func TestRootDowngradesFullAccessUnlessTheChildEnvIsASandbox(t *testing.T) {
 	for _, tt := range []struct {
 		name, daemon string
 		env          map[string]string
+		settings     string
 		want         string
 	}{
-		{"no sandbox", "", nil, "acceptEdits"},
-		{"project sandbox", "", map[string]string{"IS_SANDBOX": "1"}, "bypassPermissions"},
-		{"daemon sandbox", "1", nil, "bypassPermissions"},
-		{"project overrides daemon", "1", map[string]string{"IS_SANDBOX": "0"}, "acceptEdits"},
+		{"no sandbox", "", nil, "", "acceptEdits"},
+		{"project sandbox", "", map[string]string{"IS_SANDBOX": "1"}, "", "bypassPermissions"},
+		{"daemon sandbox", "1", nil, "", "bypassPermissions"},
+		{"project overrides daemon", "1", map[string]string{"IS_SANDBOX": "0"}, "", "acceptEdits"},
+		{"bubblewrap", "", map[string]string{"CLAUDE_CODE_BUBBLEWRAP": "true"}, "", "bypassPermissions"},
+		{"bubblewrap off", "", map[string]string{"CLAUDE_CODE_BUBBLEWRAP": "0"}, "", "acceptEdits"},
+		{"user settings sandbox", "", nil, `{"env":{"IS_SANDBOX":"1"}}`, "bypassPermissions"},
+		{"user settings number", "", nil, `{"env":{"IS_SANDBOX":1}}`, "bypassPermissions"},
+		{"user settings override the env", "1", nil, `{"env":{"IS_SANDBOX":"0"}}`, "acceptEdits"},
+		{"unreadable user settings", "", nil, `{`, "acceptEdits"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("IS_SANDBOX", tt.daemon)
+			t.Setenv("CLAUDE_CODE_BUBBLEWRAP", "")
+			configDir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+			if tt.settings != "" {
+				if err := os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(tt.settings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			launch, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{SessionID: "s-1", Permissions: ports.PermissionModeBypassPermissions, Env: tt.env})
 			if err != nil {
 				t.Fatal(err)

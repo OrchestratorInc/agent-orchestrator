@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -211,11 +212,14 @@ func (c *claudeRootConversation) ProviderModeFor(mode ports.PermissionMode) stri
 func (c *claudeRootConversation) ListConfigOptions(context.Context) ([]ports.ChatConfigOption, error) {
 	return []ports.ChatConfigOption{{
 		ID: "mode", Current: ports.ChatConfigOptionValue{Select: c.mode},
-		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}, {Value: "plan"}},
 	}}, nil
 }
 
-func (c *claudeRootConversation) SetConfigOption(ctx context.Context, _ string, _ ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+func (c *claudeRootConversation) SetConfigOption(ctx context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	if id == "mode" {
+		c.mode = value.Select
+	}
 	return c.ListConfigOptions(ctx)
 }
 
@@ -224,6 +228,10 @@ func TestSetConfigOptionKeepsFullAccessThatClaudeRunsAsAcceptEdits(t *testing.T)
 		name, configID, value, reported string
 		want                            domain.PermissionMode
 	}{
+		{"Plan keeps it", "mode", "plan", "acceptEdits", domain.PermissionModeBypassPermissions},
+		{"leaving Plan returns to it", "mode", "bypass-permissions", "plan", domain.PermissionModeBypassPermissions},
+		{"picked Manual in Plan", "mode", "default", "plan", domain.PermissionModeDefault},
+		{"picked accept-edits in Plan", "mode", "acceptEdits", "plan", domain.PermissionModeAcceptEdits},
 		{"model change", "model", "sonnet", "acceptEdits", domain.PermissionModeBypassPermissions},
 		{"picked accept-edits", "mode", "acceptEdits", "acceptEdits", domain.PermissionModeAcceptEdits},
 		{"provider left the mode", "model", "haiku", "default", domain.PermissionModeDefault},
@@ -251,8 +259,27 @@ func TestSetConfigOptionKeepsFullAccessThatClaudeRunsAsAcceptEdits(t *testing.T)
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.SetConfigOption(ctx, created.ID, tc.configID, ports.ChatConfigOptionValue{Select: tc.value}); err != nil {
+			offered := func(options []ports.ChatConfigOption) bool {
+				return slices.ContainsFunc(options[0].Choices, func(choice ports.ChatConfigOptionChoice) bool {
+					return choice.PermissionMode == domain.PermissionModeBypassPermissions
+				})
+			}
+			listed, err := svc.ConfigOptions(ctx, created.ID)
+			if err != nil {
 				t.Fatal(err)
+			}
+			if got := offered(listed); got != (tc.reported == "plan") {
+				t.Fatalf("Full access offered = %v in mode %q", got, tc.reported)
+			}
+			after, err := svc.SetConfigOption(ctx, created.ID, tc.configID, ports.ChatConfigOptionValue{Select: tc.value})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := offered(after); got != (tc.value == "plan") {
+				t.Fatalf("Full access offered = %v after picking %q", got, tc.value)
+			}
+			if tc.value == "bypass-permissions" && conv.mode != "acceptEdits" {
+				t.Fatalf("provider mode = %q, want acceptEdits", conv.mode)
 			}
 			stored, err := st.ConversationForSession(ctx, created.ID)
 			if err != nil {

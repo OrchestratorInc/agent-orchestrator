@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -188,8 +189,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if permissions == "" {
 		permissions = cfg.Config.Permissions
 	}
-	notice := RootPermissionNotice(permissions, cfg.Env)
-	permissions = EffectivePermissions(permissions, cfg.Env)
+	permissions, notice := terminalPermissions(permissions, cfg.Env, cfg.WorkspacePath)
 	nativeSessionID, err := p.freshLaunchNativeSessionID(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -215,23 +215,74 @@ var geteuid = os.Geteuid
 
 const rootPermissionNotice = "Full access is unavailable because Claude Code refuses it as root. This session uses accept edits instead."
 
-// RootPermissionNotice explains why Full access cannot be used, or is empty when it can: Claude Code
-// refuses it as root unless the process env (env over AO's own) has IS_SANDBOX=1.
+func rootFullAccess(permissions ports.PermissionMode) bool {
+	return ports.NormalizePermissionMode(permissions) == ports.PermissionModeBypassPermissions && geteuid() == 0
+}
+
+func launchEnvValue(env map[string]string, key string) string {
+	if value, ok := env[key]; ok {
+		return value
+	}
+	return os.Getenv(key)
+}
+
+// RootPermissionNotice explains why a chat cannot use Full access, or is empty when it can: the ACP
+// adapter refuses it as root unless the process env (env over AO's own) has IS_SANDBOX=1.
 func RootPermissionNotice(permissions ports.PermissionMode, env map[string]string) string {
-	if ports.NormalizePermissionMode(permissions) != ports.PermissionModeBypassPermissions || geteuid() != 0 {
-		return ""
-	}
-	sandbox, ok := env["IS_SANDBOX"]
-	if !ok {
-		sandbox = os.Getenv("IS_SANDBOX")
-	}
-	if sandbox == "1" {
+	if !rootFullAccess(permissions) || launchEnvValue(env, "IS_SANDBOX") == "1" {
 		return ""
 	}
 	return rootPermissionNotice
 }
 
-// EffectivePermissions downgrades Full access to accept-edits where Claude Code would refuse to start.
+// terminalPermissions downgrades Full access to accept-edits, with a notice, where the CLI would refuse to start.
+// Unlike the ACP adapter, the CLI applies the user settings' env over the process env and honors CLAUDE_CODE_BUBBLEWRAP.
+func terminalPermissions(permissions ports.PermissionMode, env map[string]string, workDir string) (mode ports.PermissionMode, notice string) {
+	if !rootFullAccess(permissions) {
+		return permissions, ""
+	}
+	settingsEnv := userSettingsEnv(env, workDir)
+	value := func(key string) string {
+		if set, ok := settingsEnv[key]; ok {
+			return fmt.Sprint(set)
+		}
+		return launchEnvValue(env, key)
+	}
+	if value("IS_SANDBOX") == "1" {
+		return permissions, ""
+	}
+	switch strings.ToLower(strings.TrimSpace(value("CLAUDE_CODE_BUBBLEWRAP"))) {
+	case "1", "true", "yes", "on":
+		return permissions, ""
+	}
+	slog.Warn(rootPermissionNotice)
+	return ports.PermissionModeAcceptEdits, rootPermissionNotice
+}
+
+func userSettingsEnv(env map[string]string, workDir string) map[string]any {
+	path, _, err := claudeLaunchConfigPaths(env, workDir)
+	if err != nil {
+		slog.Warn("claude-code: locate user settings", "err", err)
+		return nil
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // the user's own Claude settings path
+	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Warn("claude-code: read user settings", "err", err)
+		}
+		return nil
+	}
+	var settings struct {
+		Env map[string]any `json:"env"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		slog.Warn("claude-code: parse user settings", "err", err)
+		return nil
+	}
+	return settings.Env
+}
+
+// EffectivePermissions downgrades a chat's Full access to accept-edits where the ACP adapter would refuse it.
 func EffectivePermissions(permissions ports.PermissionMode, env map[string]string) ports.PermissionMode {
 	notice := RootPermissionNotice(permissions, env)
 	if notice == "" {
@@ -605,8 +656,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	notice := RootPermissionNotice(cfg.Permissions, cfg.Env)
-	permissions := EffectivePermissions(cfg.Permissions, cfg.Env)
+	permissions, notice := terminalPermissions(cfg.Permissions, cfg.Env, cfg.Session.WorkspacePath)
 	return agentruntime.BuildRestoreCommand(agentruntime.RestoreConfig{
 		Harness:          agentruntime.HarnessClaudeCode,
 		Binary:           binary,
