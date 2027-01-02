@@ -5717,7 +5717,6 @@
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Your draft stays in this thread. Try loading it again, or return to the main chat while the connection retries automatically.",
 	"sideChat.preparingThisSeparateThreadYouCanKeepWorkingInTheMainChat": "Preparing this separate thread. You can keep working in the main chat.",
 	"sideChat.retryLoading": "Retry loading",
-	"sideChat.sideChatsAreAvailableOnlyForLocalDesktopChatSessions": "Side chats are available only for local desktop chat sessions.",
 	"sideChat.opening": "Opening…",
 	"inspector.sideChat": "Side chat",
 	"inspector.subagents": "Subagentes",

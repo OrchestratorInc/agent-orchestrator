@@ -1,6 +1,6 @@
 import type { components } from "../../../api/schema";
 import type { SideCloseRequest, SideCloseState } from "../../../shared/side-close";
-import { apiClient, eventStreamBaseUrl } from "../../lib/api-client";
+import { apiClient, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { readSideChatDraft, saveSideChatDraft } from "./sideChatDraftWriter";
 
@@ -12,7 +12,13 @@ export type SideChatSendRequest = components["schemas"]["SendSideQuestionRequest
 export type SideChatCreateRequest = components["schemas"]["CreateConversationSideChatRequest"];
 
 /** What a side chat request answers: data, or an error and the response it came with. */
-export type SideChatResult<T> = { data?: T; error?: unknown; response?: { status: number } };
+export type SideChatResult<T> = {
+	data?: T;
+	error?: unknown;
+	response?: { status: number };
+	/** The session's machine did not answer: keep what is on screen and read again. */
+	unreachable?: boolean;
+};
 
 /** A live change feed for one side chat; absent when the backend only polls. */
 export interface SideChatWatch {
@@ -30,7 +36,7 @@ export interface SideChatsKept {
 
 /**
  * Where a session's side chats live: the local daemon (with Electron's close
- * coordinator and launch capture), or AO Cloud. The side chat UI reads and
+ * coordinator and launch capture), another machine's daemon, or AO Cloud. The side chat UI reads and
  * writes through this alone.
  */
 export interface SideChatBackend {
@@ -71,16 +77,62 @@ export interface SideChatBackend {
 	keep?(sessionId: string, sides: SideChatSide[], activeId: string | undefined): void;
 	/** The actions this backend offers besides create, send, stop, approve, rename and close. */
 	supports: { compact: boolean; retry: boolean; recover: boolean; editQueued: boolean };
+	/** Where the session's staged files are read from; absent when they cannot be read over HTTP. */
+	files?: { baseUrl(): string | undefined; subscribe(listener: () => void): () => void };
 	/** Most files one message may carry; unset when the backend sets no count limit. */
 	maxAttachments?: number;
 }
 
+/** The daemon requests a side chat makes, for this computer or another machine. */
+export function daemonSideChatRequests(client: () => typeof apiClient) {
+	return {
+		list: (sessionId) => client().GET("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId } } }),
+		snapshot: (sessionId, sideId, page) => client().GET(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}",
+			page ? { params: { path: { sessionId, sideId }, query: page } } : { params: { path: { sessionId, sideId } } },
+		),
+		create: (sessionId, body) => client().POST("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId } }, body }),
+		send: (sessionId, sideId, body) => client().POST(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/messages",
+			{ params: { path: { sessionId, sideId } }, body },
+		),
+		interrupt: (sessionId, sideId) => client().POST(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/interrupt", { params: { path: { sessionId, sideId } } },
+		),
+		compact: (sessionId, sideId) => client().POST(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/compact", { params: { path: { sessionId, sideId } } },
+		),
+		resolveApproval: (sessionId, sideId, requestId, decisionId) => client().POST(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/approvals/{requestId}/resolve", { params: { path: { sessionId, sideId, requestId } }, body: { decisionId } },
+		),
+		resolveInput: (sessionId, sideId, requestId, action, content) => client().POST(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/inputs/{requestId}/resolve", { params: { path: { sessionId, sideId, requestId } }, body: { action, content } },
+		),
+		settings: (sessionId, sideId, model, effort) => client().PATCH("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/settings", {
+			params: { path: { sessionId, sideId } }, body: { model, effort },
+		}),
+		retry: (sessionId, sideId, turnId) => client().POST(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}/retry", { params: { path: { sessionId, sideId, turnId } } },
+		),
+		recover: (sessionId, sideId) => client().POST(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/recover", { params: { path: { sessionId, sideId } } },
+		),
+		cancelTurn: (sessionId, sideId, turnId) => client().POST(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}/cancel", { params: { path: { sessionId, sideId, turnId } } },
+		),
+		editTurn: (sessionId, sideId, turnId, text) => client().PATCH(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}", { params: { path: { sessionId, sideId, turnId } }, body: { text, clientMessageId: "" } },
+		),
+		rename: (sessionId, sideId, label) => client().PATCH(
+			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/label",
+			{ params: { path: { sessionId, sideId } }, body: { label } },
+		),
+	} satisfies Partial<SideChatBackend>;
+}
+
 export const daemonSideChatBackend: SideChatBackend = {
-	list: (sessionId) => apiClient.GET("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId } } }),
-	snapshot: (sessionId, sideId, page) => apiClient.GET(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}",
-		page ? { params: { path: { sessionId, sideId }, query: page } } : { params: { path: { sessionId, sideId } } },
-	),
+	...daemonSideChatRequests(() => apiClient),
+	files: { baseUrl: () => getApiBaseUrl(), subscribe: (listener) => subscribeApiBaseUrl(listener) },
 	watch: (sessionId, sideId, baseUrl, onChange) => {
 		if (!baseUrl || typeof EventSource === "undefined") return undefined;
 		const stream = new EventSource(
@@ -91,42 +143,6 @@ export const daemonSideChatBackend: SideChatBackend = {
 		return stream;
 	},
 	pollMs: (live) => live ? 3000 : 500,
-	create: (sessionId, body) => apiClient.POST("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId } }, body }),
-	send: (sessionId, sideId, body) => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/messages",
-		{ params: { path: { sessionId, sideId } }, body },
-	),
-	interrupt: (sessionId, sideId) => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/interrupt", { params: { path: { sessionId, sideId } } },
-	),
-	compact: (sessionId, sideId) => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/compact", { params: { path: { sessionId, sideId } } },
-	),
-	resolveApproval: (sessionId, sideId, requestId, decisionId) => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/approvals/{requestId}/resolve", { params: { path: { sessionId, sideId, requestId } }, body: { decisionId } },
-	),
-	resolveInput: (sessionId, sideId, requestId, action, content) => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/inputs/{requestId}/resolve", { params: { path: { sessionId, sideId, requestId } }, body: { action, content } },
-	),
-	settings: (sessionId, sideId, model, effort) => apiClient.PATCH("/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/settings", {
-		params: { path: { sessionId, sideId } }, body: { model, effort },
-	}),
-	retry: (sessionId, sideId, turnId) => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}/retry", { params: { path: { sessionId, sideId, turnId } } },
-	),
-	recover: (sessionId, sideId) => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/recover", { params: { path: { sessionId, sideId } } },
-	),
-	cancelTurn: (sessionId, sideId, turnId) => apiClient.POST(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}/cancel", { params: { path: { sessionId, sideId, turnId } } },
-	),
-	editTurn: (sessionId, sideId, turnId, text) => apiClient.PATCH(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/turns/{turnId}", { params: { path: { sessionId, sideId, turnId } }, body: { text, clientMessageId: "" } },
-	),
-	rename: (sessionId, sideId, label) => apiClient.PATCH(
-		"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/label",
-		{ params: { path: { sessionId, sideId } }, body: { label } },
-	),
 	readDraft: readSideChatDraft,
 	saveDraft: saveSideChatDraft,
 	capture: () => aoBridge.sideChats.capture(),
