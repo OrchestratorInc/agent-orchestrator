@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "react-native-gesture-handler";
 import { AccountUsageAvatar } from "./AccountUsageAvatar";
 import { accountUsageAccessibilityLabel, agentAccountLabel, agentAccountOptions, oneRowPerLogin, type AgentAccount } from "./agentAccounts";
+import type { AgentLogin, AgentLogins } from "./agentLogins";
 import { AppSymbol } from "./AppSymbol";
 import { haptics } from "./haptics";
 import type { PickerOption } from "./NativePickerList";
@@ -23,9 +24,16 @@ export type WheelAccounts = {
 	onOpen?: () => void;
 };
 
+/** Who the agents the picker shows without `WheelAccounts` of their own are signed in as. */
+export type WheelLogins = {
+	of: (agent: string) => WheelAccounts | undefined;
+	/** The picker came up. */
+	read: () => void;
+};
+
 const ROW_AVATAR = 32;
 
-/** Undefined for an agent with one login or none: there is nothing to switch between. */
+/** Undefined for an agent with no signed-in account. */
 export function wheelAccounts({ agent, accounts, selected, onPick, onOpen }: {
 	agent: string;
 	accounts: readonly AgentAccount[];
@@ -34,7 +42,7 @@ export function wheelAccounts({ agent, accounts, selected, onPick, onOpen }: {
 	onOpen?: () => void;
 }): WheelAccounts | undefined {
 	const peers = oneRowPerLogin(accounts, selected);
-	if (peers.length < 2) return undefined;
+	if (peers.length < 2 && !peers[0]?.signedIn) return undefined;
 	const current = peers.find((account) => account.id === selected);
 	return {
 		agent,
@@ -43,6 +51,26 @@ export function wheelAccounts({ agent, accounts, selected, onPick, onOpen }: {
 		currentLabel: current ? agentAccountLabel(current, peers) : undefined,
 		onPick,
 		onOpen,
+	};
+}
+
+export function agentLoginOption({ account, title, detail }: AgentLogin, avatar: number): PickerOption {
+	return { id: account.id, title, detail, mark: <AccountUsageAvatar account={account} size={avatar} /> };
+}
+
+const nothingToPick = () => undefined;
+
+/** Several accounts are offered only on the agent in use: picking one there says what it is for. */
+export function wheelLogins({ accountsOf, loginOf, read }: AgentLogins): WheelLogins {
+	const shared = { onPick: nothingToPick, onOpen: () => read(true) };
+	return {
+		read,
+		of: (agent) => {
+			const login = loginOf(agent);
+			if (login) return { agent, options: [agentLoginOption(login, ROW_AVATAR)], current: login.account, currentLabel: login.title, ...shared };
+			const [only, ...others] = oneRowPerLogin(accountsOf(agent));
+			return only && !others.length ? wheelAccounts({ agent, accounts: [only], selected: only.id, ...shared }) : undefined;
+		},
 	};
 }
 

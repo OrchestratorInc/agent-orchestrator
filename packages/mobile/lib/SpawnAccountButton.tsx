@@ -20,10 +20,10 @@ const GLASS_CIRCLE_SIZE = touchTarget;
  * circle as the back button opposite (glass on iOS, the pill on Android),
  * holding the account's letter, with its usage traced around the edge. A tap
  * opens the machine's accounts to pick another. Nothing while the agent has
- * no signed-in account (cloud, other agents, older machines).
+ * no signed-in account (cloud, older machines).
  */
-export function SpawnAccountButton({ account, accounts, onPress }: { account?: AgentAccount; accounts: readonly AgentAccount[]; onPress(): void }) {
-	const label = accountUsageAccessibilityLabel(account ? agentAccountLabel(account, oneRowPerLogin(accounts, account.id)) : undefined, account);
+export function SpawnAccountButton({ account, accounts, name, onPress }: { account?: AgentAccount; accounts: readonly AgentAccount[]; name?: string; onPress(): void }) {
+	const label = accountUsageAccessibilityLabel(name ?? (account ? agentAccountLabel(account, oneRowPerLogin(accounts, account.id)) : undefined), account);
 	// Offered whenever a signed-in account can be picked, even while the one
 	// picked (a restored draft's, since removed) or a default is missing: the
 	// sheet is the only way to replace it. Not for a signed-out default alone,

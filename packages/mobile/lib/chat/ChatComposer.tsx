@@ -59,7 +59,7 @@ import { ComposerField } from "../composer-field";
 import { EffortSliderHost } from "../effort-slider-host";
 import { effortGaugeToggles } from "../effort-gauge";
 import { ModelWheelHost } from "../model-wheel";
-import type { WheelAccounts } from "../model-wheel-accounts";
+import type { WheelAccounts, WheelLogins } from "../model-wheel-accounts";
 import { PermissionPickerHost } from "../permission-picker";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
@@ -190,6 +190,7 @@ function Composer({
 	lockedPlaceholder,
 	settingsLocked,
 	accounts,
+	logins,
 	switchingAccount,
 	notice,
 	presence,
@@ -289,6 +290,8 @@ function Composer({
 	settingsLocked?: boolean;
 	/** The running agent's accounts, for the model picker. */
 	accounts?: WheelAccounts;
+	/** Who the other agents are signed in as, for the same picker. */
+	logins?: WheelLogins;
 	/** The account the chat is switching to, by name: the field says so, and the pill shimmers, until it is done. */
 	switchingAccount?: string;
 	/** Drawn above the field, attached to the composer: a shared session's who-is-writing strip. */
@@ -1635,6 +1638,7 @@ function Composer({
 					choose={modelWheel.choose}
 					toggleSetting={modelWheel.toggleSetting}
 					accounts={accounts}
+					logins={logins}
 				/>
 			</>}
 		</Animated.View>

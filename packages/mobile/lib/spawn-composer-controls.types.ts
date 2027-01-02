@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { ComposerImageAsset, PasteOverflow } from "./chat/composerImages";
 import type { ChatConfigOption, ChatSkill } from "./chat/types";
 import type { FastToggle } from "./effort-slider";
-import type { WheelAccounts } from "./model-wheel-accounts";
+import type { WheelAccounts, WheelLogins } from "./model-wheel-accounts";
 import type { EffortChoice } from "./modelEffort";
 import type { VoiceState } from "./voice/types";
 
@@ -94,6 +94,8 @@ export type SpawnComposerControlsProps = {
 	settingsTemplate?: readonly ChatConfigOption[];
 	/** The picked agent's accounts, for the model picker; absent on Cloud. */
 	accounts?: WheelAccounts;
+	/** Who the other agents are signed in as; nothing on Cloud. */
+	logins?: WheelLogins;
 	focused?: boolean;
 	/**
 	 * Claude Code's Ultracode, the switch at the slider's left: only for a

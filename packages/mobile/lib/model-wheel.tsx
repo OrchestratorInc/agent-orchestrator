@@ -8,7 +8,7 @@ import { COMPOSER_CONTROL_RISE, ComposerOverlay } from "./composer-overlay";
 import { useWarmAfterIdle } from "./effort-slider-host";
 import { haptics } from "./haptics";
 import { ModelSearchSheet } from "./model-search";
-import { WheelAccountButton, WheelAccountList, type WheelAccounts } from "./model-wheel-accounts";
+import { WheelAccountButton, WheelAccountList, type WheelAccounts, type WheelLogins } from "./model-wheel-accounts";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
 import { iconSize, radius, space, type } from "./tokens";
@@ -47,6 +47,7 @@ export type ModelWheelProps = {
 	toggleSetting: (id: string) => void;
 	onBrowse?: (agentId: string) => void;
 	accounts?: WheelAccounts;
+	logins?: WheelLogins;
 };
 
 export type WheelPosition = { agent: string; model: string };
@@ -160,7 +161,7 @@ function defaultModel(agent: WheelAgent): string | undefined {
 	return (agent.models.find((model) => model.starred && !model.unavailableReason) ?? agent.models.find((model) => !model.unavailableReason))?.key;
 }
 
-export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, runningModel, settings, toggleSetting, agentsLocked, accounts, visible = true, onMove, onEmptyTap, onSearch }: Omit<ModelWheelProps, "choose"> & {
+export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, runningModel, settings, toggleSetting, agentsLocked, accounts, logins, visible = true, onMove, onEmptyTap, onSearch }: Omit<ModelWheelProps, "choose"> & {
 	visible?: boolean;
 	onSearch?: () => void;
 	onMove: (at: WheelPosition) => void;
@@ -198,7 +199,11 @@ export function ModelWheel({ agents, chosenAgent, chosenModel, runningAgent, run
 	const modelIndex = found >= 0 ? found : Math.max(0, agent.models.findIndex((model) => model.key === defaultModel(agent)));
 	const [listing, setListing] = useState(false);
 	useEffect(() => { if (!visible) setListing(false); }, [visible]);
-	const ownAccounts = accounts?.agent === agent.id ? accounts : undefined;
+	const managedAccounts = accounts?.agent === agent.id ? accounts : undefined;
+	const ownAccounts = managedAccounts?.options.some((option) => !option.disabled) ? managedAccounts : logins?.of(agent.id) ?? managedAccounts;
+	const readLogins = logins?.read;
+	// Also as the picker is built ahead of its first open, so that it opens with every avatar in place.
+	useEffect(() => { readLogins?.(); }, [readLogins, visible]);
 	const showsAccounts = listing && Boolean(ownAccounts);
 	const ownSettings = runningAgent === undefined || agent.id === runningAgent;
 

@@ -33,6 +33,8 @@ export type AgentAccount = {
 	name?: string;
 	/** The subscription's usage meters, when the machine could read them. */
 	limits?: { windows?: AgentAccountLimitWindow[] };
+	/** The machine is reading the usage again; what is here is its last reading. */
+	refreshing?: boolean;
 };
 
 export type AgentAccountLimitWindow = {
@@ -147,13 +149,21 @@ export function accountUsageAccessibilityLabel(name: string | undefined, account
 // so its sessions read nothing, until the answer is older than the daemon's own
 // readings (it lists agy only once agy is installed, say).
 const HARNESS_MEMORY_MS = 5 * 60_000;
-const machineHarnesses = new Map<string, { at: number; providers: ReadonlyMap<string, AgentAccountProvider> }>();
+const machineHarnesses = new Map<string, { at: number; providers: ReadonlyMap<string, AgentAccountProvider>; accounts: readonly AgentAccount[] }>();
+const listing = new Map<string, Promise<AgentAccount[]>>();
 
 const machineKey = (cfg: ServerConfig) => JSON.stringify(cfg);
 
 /** Forgets what every machine listed. For tests. */
 export function forgetAgentAccountHarnesses(): void {
 	machineHarnesses.clear();
+	listing.clear();
+}
+
+/** What the machine's last account list said, while it is recent. */
+export function recentAgentAccounts(cfg: ServerConfig, nowMs = Date.now()): readonly AgentAccount[] | undefined {
+	const listed = machineHarnesses.get(machineKey(cfg));
+	return listed && nowMs - listed.at < HARNESS_MEMORY_MS ? listed.accounts : undefined;
 }
 
 /**
@@ -167,22 +177,37 @@ export function agentAccountProviderFor(cfg: ServerConfig, harness: string, nowM
 	return Object.keys(LEGACY_PROVIDER_HARNESS).find((provider) => LEGACY_PROVIDER_HARNESS[provider] === harness);
 }
 
-/** Every account on the machine. Remembers which harnesses they run (see `agentAccountProviderFor`). */
-export async function listAgentAccounts(cfg: ServerConfig): Promise<AgentAccount[]> {
-	const res = await apiRequest(cfg, API, undefined, READ_TIMEOUT_MS);
+const listingKey = (cfg: ServerConfig, known: boolean) => `${known}|${machineKey(cfg)}`;
+
+/** The account list being read right now, for a caller that needs none newer. */
+export function agentAccountsUnderWay(cfg: ServerConfig, known = false): Promise<AgentAccount[]> | undefined {
+	return listing.get(listingKey(cfg, known));
+}
+
+/** Every account on the machine. `known` answers at once with the usage the machine last read, where a plain read waits for it to ask each provider. */
+export function listAgentAccounts(cfg: ServerConfig, known = false): Promise<AgentAccount[]> {
+	const key = listingKey(cfg, known);
+	const read = readAgentAccounts(cfg, known).finally(() => { if (listing.get(key) === read) listing.delete(key); });
+	listing.set(key, read);
+	return read;
+}
+
+/** Remembers which harnesses the accounts run (see `agentAccountProviderFor`). */
+async function readAgentAccounts(cfg: ServerConfig, known: boolean): Promise<AgentAccount[]> {
+	const res = await apiRequest(cfg, known ? `${API}?cached=true` : API, undefined, READ_TIMEOUT_MS);
 	const accounts = ((await res.json())?.accounts ?? []) as AgentAccount[];
 	const providers = new Map<string, AgentAccountProvider>();
 	for (const account of accounts) {
 		const harness = agentAccountHarness(account);
 		if (harness && !providers.has(harness)) providers.set(harness, account.provider);
 	}
-	machineHarnesses.set(machineKey(cfg), { at: Date.now(), providers });
+	machineHarnesses.set(machineKey(cfg), { at: Date.now(), providers, accounts });
 	return accounts;
 }
 
 /** The accounts a harness runs on. */
-export async function getAgentAccounts(cfg: ServerConfig, harness: string): Promise<AgentAccount[]> {
-	return (await listAgentAccounts(cfg)).filter((account) => agentAccountHarness(account) === harness);
+export async function getAgentAccounts(cfg: ServerConfig, harness: string, known = false): Promise<AgentAccount[]> {
+	return (await listAgentAccounts(cfg, known)).filter((account) => agentAccountHarness(account) === harness);
 }
 
 export async function getSessionAgentAccount(cfg: ServerConfig, sessionId: string, provider: AgentAccountProvider): Promise<string | undefined> {
@@ -195,12 +220,12 @@ export async function getSessionAgentAccount(cfg: ServerConfig, sessionId: strin
  * account is read alongside the list when the provider is already known, and
  * after it otherwise.
  */
-async function readHarnessAccounts(cfg: ServerConfig, harness: string, sessionId?: string): Promise<{ accounts: AgentAccount[]; current?: string }> {
+async function readHarnessAccounts(cfg: ServerConfig, harness: string, sessionId?: string, known = false): Promise<{ accounts: AgentAccount[]; current?: string }> {
 	const expected = sessionId ? agentAccountProviderFor(cfg, harness) : undefined;
 	const early = sessionId && expected ? getSessionAgentAccount(cfg, sessionId, expected) : undefined;
 	// Awaited below, or not needed: a failure it meets then is not an unhandled one.
 	early?.catch(() => undefined);
-	const accounts = await getAgentAccounts(cfg, harness);
+	const accounts = await getAgentAccounts(cfg, harness, known);
 	const provider = accounts[0]?.provider;
 	if (!sessionId || !provider) return { accounts };
 	return { accounts, current: await (provider === expected && early ? early : getSessionAgentAccount(cfg, sessionId, provider)) };
@@ -280,14 +305,16 @@ export function useAgentAccounts(cfg: ServerConfig | null | undefined, harness: 
 		if (read.fresh(key) && loadedRef.current?.scope === scope) return;
 		let cancelled = false;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		const order = ++started.current;
-		readHarnessAccounts(cfg, harness, sessionId)
-			.then(({ accounts, current }) => {
-				if (cancelled) return;
-				failures.current = 0;
-				read.mark(key);
-				land(order, { scope, accounts, current });
-			})
+		const load = async (known: boolean): Promise<void> => {
+			const order = ++started.current;
+			const { accounts, current } = await readHarnessAccounts(cfg, harness, sessionId, known);
+			if (cancelled) return;
+			land(order, { scope, accounts, current });
+			if (known && accounts.some((account) => account.refreshing)) return load(false);
+			failures.current = 0;
+			read.mark(key);
+		};
+		load(true)
 			.catch((error) => {
 				if (cancelled || !accountReadRetryable(error)) return;
 				const delay = RETRY_MS[Math.min(failures.current++, RETRY_MS.length - 1)];
