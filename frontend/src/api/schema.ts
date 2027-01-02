@@ -8732,6 +8732,7 @@ export interface components {
             extraUsage?: components["schemas"]["AgentAccountExtraUsage"];
             /** Format: date-time */
             fetchedAt: string;
+            noPlanLimits?: boolean;
             resetCredits?: null | number;
             windows: components["schemas"]["AgentAccountLimitWindow"][];
         };
@@ -8758,7 +8759,7 @@ export interface components {
             /** @enum {string} */
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org" | "sign_in_expired" | "no_access" | "cli_outdated" | "renewal_pending";
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy" | "opencode" | "grok";
+            provider: "claude" | "codex" | "agy" | "opencode" | "grok" | "perplexity";
             refreshing?: boolean;
             sameLoginAs?: string;
             signedIn: boolean;
@@ -15926,7 +15927,7 @@ export interface components {
             organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy" | "opencode" | "grok";
+            provider: "claude" | "codex" | "agy" | "opencode" | "grok" | "perplexity";
             windows: components["schemas"]["UsageLimitSpan"][];
         };
         UsageLimitPoint: {

@@ -12,8 +12,8 @@ func TestAgentAccountProvidersMapToTheirHarness(t *testing.T) {
 		AgentAccountProviderAgy:      HarnessAgy,
 		AgentAccountProviderOpencode: HarnessOpenCode,
 	}
-	if len(AgentAccountProviders) != len(want)+1 {
-		t.Fatalf("providers = %v, want %d and Grok", AgentAccountProviders, len(want))
+	if len(AgentAccountProviders) != len(want)+2 {
+		t.Fatalf("providers = %v, want %d, Grok and Perplexity", AgentAccountProviders, len(want))
 	}
 	if harness, ok := AgentHarnessFor(AgentAccountProviderGrok); ok {
 		t.Fatalf("Grok accounts run %q, want no harness", harness)
@@ -21,8 +21,11 @@ func TestAgentAccountProvidersMapToTheirHarness(t *testing.T) {
 	if provider, ok := AgentAccountProviderFor(HarnessGrok); ok {
 		t.Fatalf("Grok sessions bind to %q accounts, want none", provider)
 	}
+	if harness, ok := AgentHarnessFor(AgentAccountProviderPerplexity); ok {
+		t.Fatalf("Perplexity accounts run %q, want no harness", harness)
+	}
 	for _, p := range AgentAccountProviders {
-		if p == AgentAccountProviderGrok {
+		if p == AgentAccountProviderGrok || p == AgentAccountProviderPerplexity {
 			continue
 		}
 		harness, ok := AgentHarnessFor(p)
@@ -35,6 +38,9 @@ func TestAgentAccountProvidersMapToTheirHarness(t *testing.T) {
 	}
 	if back, ok := AgentAccountProviderFor(HarnessOpenCodeV2); !ok || back != AgentAccountProviderOpencode {
 		t.Fatalf("AgentAccountProviderFor(%s) = %q, %v, want %q", HarnessOpenCodeV2, back, ok, AgentAccountProviderOpencode)
+	}
+	if _, ok := AgentAccountProviderFor(HarnessPerplexity); ok {
+		t.Fatal("the Perplexity harness has accounts")
 	}
 	if _, ok := AgentAccountProviderFor(HarnessGemini); ok {
 		t.Fatal("the Gemini CLI harness has accounts")

@@ -85,7 +85,7 @@ var accountSwitchPoll = time.Second
 func newAccountCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "account",
-		Short: "List Claude Code, Codex, Antigravity (agy), OpenCode and Grok subscription accounts, set the default, and move a session to another account",
+		Short: "List Claude Code, Codex, Antigravity (agy), OpenCode, Grok and Perplexity subscription accounts, set the default, and move a session to another account",
 	}
 	cmd.AddCommand(newAccountListCommand(ctx), newAccountDefaultCommand(ctx), newAccountShowCommand(ctx), newAccountSwitchCommand(ctx))
 	return cmd
@@ -106,8 +106,10 @@ func accountProvider(agent string) (string, error) {
 		return "opencode", nil
 	case "grok":
 		return "grok", nil
+	case "perplexity":
+		return "perplexity", nil
 	}
-	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, agy, opencode, or grok, got %q", agent)}
+	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, agy, opencode, grok, or perplexity, got %q", agent)}
 }
 
 func newAccountListCommand(ctx *commandContext) *cobra.Command {
@@ -143,7 +145,7 @@ func newAccountListCommand(ctx *commandContext) *cobra.Command {
 			return writeAccountList(cmd, accounts)
 		},
 	}
-	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, agy, opencode, or grok")
+	cmd.Flags().StringVar(&agent, "agent", "", "Only this agent's accounts: claude-code, codex, agy, opencode, grok, or perplexity")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Read each account's sign-in and limits again instead of using cached values")
 	ctx.bindJSON(cmd, &asJSON)
 	return cmd
