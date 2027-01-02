@@ -26,6 +26,7 @@ import { useLatestMessage } from "./orchestrator/useLatestMessages";
 import { orchestratorPresentation } from "./orchestrator/identity";
 import { ORCHESTRATOR_V2_EXPERIMENT, useOrchestratorPresentation, useShownOrchestratorModes } from "./orchestrator/useOrchestratorPresentation";
 import { WorkingOrchestratorFace } from "./orchestrator/WorkingOrchestratorFace";
+import { useForeground } from "./useForeground";
 
 /** Two-letter monogram from a project name: "docs-site" → "DS", "ao" → "AO". */
 export function projectMonogram(name: string): string {
@@ -109,7 +110,7 @@ type Drag = {
 	translation: SharedValue<number>;
 	finger: SharedValue<number>;
 	follow: () => void;
-	lift: () => void;
+	lift: (slots: Record<string, number>) => void;
 	drop: (keys: string[]) => void;
 };
 
@@ -197,7 +198,10 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const startScroll = useSharedValue(0);
 	const translation = useSharedValue(0);
 	const finger = useSharedValue(0);
-	const [dragging, setDragging] = useState(false);
+	// A poll can change the row indices mid-drag. Keep the slots at lift
+	// for visibility until drop. Other squares can move one slot either way.
+	const [dragSlots, setDragSlots] = useState<Record<string, number> | null>(null);
+	const dragging = dragSlots !== null;
 	// The one that needs the user, kept in view as squares load around it until the strip is touched.
 	const reveal = useRef<{ key?: string; needing: string }>({ needing: "" });
 	// The squares drawn with the strip don't fade in; only ones that come later
@@ -253,10 +257,10 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		follow();
 	}, false);
 
-	const lift = useCallback(() => {
+	const lift = useCallback((slots: Record<string, number>) => {
 		haptics.press();
 		reveal.current.key = undefined;
-		setDragging(true);
+		setDragSlots(slots);
 		edgeScroll.setActive(true);
 	}, [edgeScroll]);
 	const droppedAt = useRef(0);
@@ -267,7 +271,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 	const drop = useCallback((dropped: string[]) => {
 		droppedAt.current = Date.now();
 		edgeScroll.setActive(false);
-		setDragging(false);
+		setDragSlots(null);
 		// The projects may have changed under the drag (a poll): keep the dropped
 		// order for those still here, add new ones at the end, and slot them all
 		// again, as the slots' effect skipped them while the drag held them.
@@ -306,6 +310,13 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 		return v2 && row?.project.identity && orchestratorListState(row.link) === "needs-you";
 	}).join("\n");
 	const stripShown = loaded && rows.length > 0;
+	useLayoutEffect(() => {
+		if (stripShown) return;
+		// An empty scope unmounts the scroll view. Its replacement starts at
+		// zero without a scroll event to clear the previous viewport.
+		scrollX.value = 0;
+		lastScroll.current = 0;
+	}, [scrollX, stripShown]);
 	const showNeeding = useCallback((animated: boolean) => {
 		const index = reveal.current.key ? keys.indexOf(reveal.current.key) : -1;
 		if (index < 0) return;
@@ -336,6 +347,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 				key={key}
 				id={key}
 				index={index}
+				slot={dragSlots?.[key] ?? index}
 				drag={drag}
 				fade={drawn.current && !rescoped && !seenSquares.has(key)}
 				row={row}
@@ -381,7 +393,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 				// it to no list when two on screen want it.
 				scrollsToTop={false}
 			>
-				<View removeClippedSubviews={CLIP_OFFSCREEN} style={styles.scopes}>
+				<StripViewport enabled={v2 && Platform.OS === "android"} scroll={scrollX} width={viewWidth} initialWidth={windowWidth} held={dragKey}>
 					{/* The last scope's row over the new one, fading out where it
 					    was. Same key as when it was the current row: it stays mounted. */}
 					{leaving && !reduceMotion ? (
@@ -408,7 +420,7 @@ export const OrchestratorStrip = memo(function OrchestratorStrip({
 					>
 						{squares}
 					</ScopeRow>
-				</View>
+				</StripViewport>
 			</Animated.ScrollView>
 		</View>
 	);
@@ -563,7 +575,7 @@ const SortableSquare = memo(function SortableSquare({ id, index, drag, fade, mov
 			drag.startScroll.value = drag.scroll.value;
 			drag.translation.value = 0;
 			drag.finger.value = event.absoluteX;
-			scheduleOnRN(drag.lift);
+			scheduleOnRN(drag.lift, drag.positions.value);
 		})
 		.onUpdate((event) => {
 			if (drag.key.value !== id) return;
@@ -601,8 +613,59 @@ const SortableSquare = memo(function SortableSquare({ id, index, drag, fade, mov
 	);
 });
 
+type FaceWindow = { first: number; end: number; held: string | null };
+const FaceWindowContext = createContext<FaceWindow | null>(null);
+
+function faceWindow(scroll: number, width: number, held: string | null): FaceWindow {
+	"worklet";
+	const first = Math.floor((scroll - ROW_INSET) / SLOT);
+	const end = Math.ceil((scroll + width - ROW_INSET) / SLOT);
+	return { first: held ? first - 1 : first, end: held ? end + 1 : end, held };
+}
+
+const HIDDEN: FaceWindow = { first: 0, end: 0, held: null };
+
+function StripViewport({ enabled, scroll, width, initialWidth, held, children }: {
+	enabled: boolean;
+	scroll: SharedValue<number>;
+	width: SharedValue<number>;
+	initialWidth: number;
+	held: SharedValue<string | null>;
+	children: ReactNode;
+}) {
+	const styles = useThemedStyles(makeStyles);
+	const foreground = useForeground();
+	const track = enabled && !I18nManager.isRTL;
+	const [range, setRange] = useState(() => faceWindow(0, initialWidth, null));
+	useAnimatedReaction(
+		() => track ? faceWindow(scroll.value, width.value, held.value) : faceWindow(0, initialWidth, null),
+		(next, before) => {
+			const previous = before ?? faceWindow(0, initialWidth, null);
+			if (next.first !== previous.first || next.end !== previous.end || next.held !== previous.held) {
+				scheduleOnRN(setRange, next);
+			}
+		},
+	);
+	const shown = foreground ? range : HIDDEN;
+	return (
+		<FaceWindowContext.Provider value={track ? shown : null}>
+			<View removeClippedSubviews={CLIP_OFFSCREEN} style={styles.scopes}>{children}</View>
+		</FaceWindowContext.Provider>
+	);
+}
+
+function SquareFace({ slot, id, look, working }: { slot?: number; id: string; look: string; working: boolean }) {
+	const focused = useIsFocused();
+	const range = useContext(FaceWindowContext);
+	const leaving = useContext(LeavingRow);
+	if (!range || slot === undefined) return <WorkingOrchestratorFace look={look} size={SQUARE} working={focused && working} />;
+	const visible = id === range.held || (slot >= range.first && slot < range.end);
+	return <WorkingOrchestratorFace look={look} size={SQUARE} working={working} paused={!focused || leaving || !visible} />;
+}
+
 type OrchestratorSquareProps = {
 	row: HostedProjectRow;
+	slot?: number;
 	/** The machine's name, when another square shown has this project's name: it tells the two apart. */
 	machine?: string;
 	/** The owner picture's file once kept on disk, else its URL. */
@@ -617,10 +680,9 @@ type OrchestratorSquareProps = {
 	canMove?: { left: boolean; right: boolean };
 };
 
-export function OrchestratorSquare({ row, machine, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: OrchestratorSquareProps) {
+export function OrchestratorSquare({ row, slot, machine, picture, busy, selected, hint, onOpen, onMove, canMove = NO_MOVES }: OrchestratorSquareProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const focused = useIsFocused();
 	const status = orchestratorStatus(t, row.link);
 	const running = row.action === "open";
 	const cloud = isCloudHost(row.project.hostId);
@@ -670,7 +732,7 @@ export function OrchestratorSquare({ row, machine, picture, busy, selected, hint
 						) : face ? (
 							// A stopped or never-started orchestrator rests dimmed, as a logo does.
 							<View style={!running && !selected && styles.logoIdle}>
-								<WorkingOrchestratorFace look={face.look} size={SQUARE} working={focused && state === "working"} />
+								<SquareFace slot={slot} id={hostedProjectKey(row.project)} look={face.look} working={state === "working"} />
 							</View>
 						) : logo && loadedUri ? null : (
 							<Text
