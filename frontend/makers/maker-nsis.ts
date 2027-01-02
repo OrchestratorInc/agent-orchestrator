@@ -1,3 +1,5 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { MakerBase, type MakerOptions } from "@electron-forge/maker-base";
 import type { ForgePlatform } from "@electron-forge/shared-types";
@@ -120,6 +122,10 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 		// Mirror buildForge's own output layout (<dir>/../make) so artifacts land
 		// where Forge's publisher expects them.
 		const output = path.join(path.dirname(path.resolve(dir)), "make");
+		const configuredInclude = cfg.nsis?.include;
+		if (configuredInclude != null && typeof configuredInclude !== "string") {
+			throw new Error("MakerNSIS nsis.include must be a path string");
+		}
 		// electron-builder derives the Windows exe name — and thus the Start menu
 		// shortcut's target path and icon — from `win.executableName`, falling back
 		// to productName when it is unset. Forge's packager already named the binary
@@ -146,33 +152,82 @@ export default class MakerNSIS extends MakerBase<MakerNSISConfig> {
 			}
 			win.forceCodeSigning = true;
 		}
-		return buildForge(
-			{ dir },
-			{
-				win: [`nsis:${targetArch}`],
-				config: {
-					appId: cfg.appId,
-					productName: cfg.productName ?? appName,
-					directories: { output },
-					// Forge owns publishing (the workflow uploads via `gh release`).
-					// `null` stops electron-builder from inferring a GitHub publish
-					// target from package.json `repository` and trying to upload,
-					// which fails in CI with no GH_TOKEN set.
-					publish: null,
-					...(Object.keys(win).length ? { win } : {}),
-					nsis: {
-						// A real installer, not Squirrel's silent per-user drop.
-						oneClick: false,
-						perMachine: false,
-						allowToChangeInstallationDirectory: true,
-						createDesktopShortcut: true,
-						createStartMenuShortcut: true,
-						artifactName: `Agent Orchestrator Setup \${version}${archSuffix}.\${ext}`,
-						...cfg.nsis,
+		// electron-builder accepts one NSIS include. Stage an aggregator so the
+		// caller's hooks and shortcut recovery both reach the installer.
+		const staging = await mkdtemp(path.join(tmpdir(), "ao-nsis-shortcut-"));
+		try {
+			const includePath = path.join(staging, "include.nsh");
+			let callerIncludePath: string | undefined;
+			let hasCallerCustomInstall = false;
+			if (typeof configuredInclude === "string" && configuredInclude.length > 0) {
+				const buildResourcesInclude = path.resolve("build", configuredInclude);
+				callerIncludePath = path.isAbsolute(configuredInclude)
+					? configuredInclude
+					: buildResourcesInclude;
+				try {
+					await readFile(callerIncludePath);
+				} catch (error) {
+					if (path.isAbsolute(configuredInclude) || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					callerIncludePath = path.resolve(configuredInclude);
+				}
+				const callerSource = await readFile(callerIncludePath, "utf8");
+				hasCallerCustomInstall = /^[\t ]*!\s*macro\s+customInstall\b/m.test(callerSource);
+				const renamedCallerSource = callerSource.replace(
+					/(^[\t ]*!\s*(?:macro|ifmacrodef|ifmacrondef|insertmacro)\s+)customInstall\b/gm,
+					"$1AOUserCustomInstall",
+				);
+				if (hasCallerCustomInstall) {
+					const originalIncludeDirectory = path.dirname(callerIncludePath);
+					const originalIncludeFile = callerIncludePath;
+					const preservedFileContext = renamedCallerSource
+						.replaceAll("${__FILEDIR__}", originalIncludeDirectory)
+						.replaceAll("${__FILE__}", originalIncludeFile);
+					callerIncludePath = path.join(staging, "caller.nsh");
+					await writeFile(callerIncludePath, preservedFileContext);
+				}
+			}
+			const includeLines = [
+				...(callerIncludePath ? [`!include "${callerIncludePath}"`] : []),
+				`!include "${path.resolve("makers/nsis-shortcut-recovery.nsh")}"`,
+				"!ifndef BUILD_UNINSTALLER",
+				"!macro customInstall",
+				...(hasCallerCustomInstall ? ["  !insertmacro AOUserCustomInstall"] : []),
+				"  !insertmacro AOShortcutRecoveryInstall",
+				"!macroend",
+				"!endif",
+			];
+			await writeFile(includePath, includeLines.join("\n") + "\n");
+			return await buildForge(
+				{ dir },
+				{
+					win: [`nsis:${targetArch}`],
+					config: {
+						appId: cfg.appId,
+						productName: cfg.productName ?? appName,
+						directories: { output },
+						// Forge owns publishing (the workflow uploads via `gh release`).
+						// `null` stops electron-builder from inferring a GitHub publish
+						// target from package.json `repository` and trying to upload,
+						// which fails in CI with no GH_TOKEN set.
+						publish: null,
+						...(Object.keys(win).length ? { win } : {}),
+						nsis: {
+							// A real installer, not Squirrel's silent one-click per-user drop.
+							oneClick: false,
+							perMachine: false,
+							allowToChangeInstallationDirectory: true,
+							createDesktopShortcut: true,
+							createStartMenuShortcut: true,
+							artifactName: `Agent Orchestrator Setup \${version}${archSuffix}.\${ext}`,
+							...cfg.nsis,
+							include: includePath,
+						},
 					},
 				},
-			},
-		);
+			);
+		} finally {
+			await rm(staging, { recursive: true, force: true });
+		}
 	}
 }
 
