@@ -2,6 +2,7 @@ package claudecode
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -90,7 +91,7 @@ func TestRemoveLocalOAuthTokenForgetsSetupToken(t *testing.T) {
 	}
 }
 
-func TestAuthStatusForRuntimeProbesSavedSetupToken(t *testing.T) {
+func TestAuthStatusForRuntimeAsksClaudeCodeAboutTheSavedSetupToken(t *testing.T) {
 	dataDir := withSavedSetupToken(t)
 	InvalidateAuthCache()
 	t.Cleanup(InvalidateAuthCache)
@@ -102,29 +103,18 @@ func TestAuthStatusForRuntimeProbesSavedSetupToken(t *testing.T) {
 		return claudeCommandOutput{Stdout: []byte(`{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}`)}, nil
 	}
 	t.Cleanup(func() { claudeAuthCommand = previousCommand })
-	probed := false
 	previousValidator := claudeValidator
 	claudeValidator = func() *agentcreds.Validator {
-		return agentcreds.New(&http.Client{Transport: claudeTestTransport(func(req *http.Request) (*http.Response, error) {
-			probed = true
-			status := http.StatusUnauthorized
-			if req.Header.Get("authorization") == "Bearer "+testSetupToken {
-				status = http.StatusOK
-			}
-			return &http.Response{
-				StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}},
-				Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"claude-test"}]}`)), Request: req,
-			}, nil
+		return agentcreds.New(&http.Client{Transport: claudeTestTransport(func(*http.Request) (*http.Response, error) {
+			t.Error("the saved setup token was sent to the provider")
+			return nil, errors.New("unexpected provider request")
 		})})
 	}
 	t.Cleanup(func() { claudeValidator = previousValidator })
 
 	status, _, _, err := (&Plugin{resolvedBinary: "/fixture/claude"}).AuthStatusForRuntime(context.Background(), dataDir)
 	if err != nil || status != ports.AgentAuthStatusAuthorized {
-		t.Fatalf("AuthStatusForRuntime = %q, err = %v; want the saved token verified", status, err)
-	}
-	if !probed {
-		t.Fatal("the saved setup token was not sent to the provider probe")
+		t.Fatalf("AuthStatusForRuntime = %q, err = %v; want Claude Code's answer for the saved token", status, err)
 	}
 }
 

@@ -36,7 +36,7 @@ func TestClaudeAuthDiagnosticsKeepProviderEvidenceAndCacheAge(t *testing.T) {
 				w.WriteHeader(httpStatus)
 				_, _ = w.Write([]byte(`{"data":[{"id":"claude-test"}],"error":{"message":"secret-token"}}`))
 			})
-			resolved := storedLoginContext(time.Time{}, false, server.URL)
+			resolved := apiKeyContext(server.URL)
 			resolved.credential.Source = "ANTHROPIC_API_KEY"
 			status, _, step := (&Plugin{}).probeResolvedAuthDiagnostics(context.Background(), resolved, true)
 			want := map[int]string{200: "provider_accepted", 401: "provider_rejected", 503: "provider_inconclusive"}[httpStatus]

@@ -185,9 +185,7 @@ func config(plugin claudePlugin, log *slog.Logger, onAuthRejected func()) acpdri
 			modelsStarted := time.Now()
 			if _, preserve := claudeACPModelConfig(cfg.Env); !preserve {
 				var modelErr error
-				modelCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
-				models, modelErr = claudecode.ProviderModels(modelCtx, claudeBinary, cfg.WorkspacePath, cfg.Env)
-				cancel()
+				models, modelErr = claudecode.ProviderModels(ctx, claudeBinary, cfg.WorkspacePath, cfg.Env)
 				if errors.Is(modelErr, ports.ErrAgentModelDiscoveryNoListing) {
 					models = claudeConfiguredModels(ctx, cfg.WorkspacePath, cfg.Env)
 					configuredOnly = len(models) > 0
