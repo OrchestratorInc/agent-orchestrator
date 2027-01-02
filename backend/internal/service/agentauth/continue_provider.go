@@ -26,8 +26,9 @@ var continueProviders = map[string]string{
 // saveContinueProviderUndoable adds a model to Continue's native config and
 // stores the key in its global .env. Continue's IDE extension does not read
 // a shell env; both the CLI and IDE resolve ${{ secrets.NAME }} from this
-// file. The returned function restores Continue's .env and config.yaml as
-// they were, for a caller whose later step fails.
+// file. It also marks Continue's first run as done. The returned function
+// puts Continue's files back as they were, for a caller whose later step
+// fails.
 func saveContinueProviderUndoable(ctx context.Context, envName, modelID, secret string) (func(), error) {
 	provider, ok := continueProviders[envName]
 	if !ok {
@@ -166,7 +167,22 @@ func saveContinueProviderUndoable(ctx context.Context, envName, modelID, secret 
 		restore(envPath, envData)
 		return nil, err
 	}
+	// Without this marker Continue's terminal asks for an Anthropic key before
+	// it reads config.yaml.
+	markerPath := filepath.Join(dir, ".onboarding_complete")
+	markerData, err := readContinueFile(markerPath)
+	if err == nil && markerData == nil {
+		err = atomicConfigWrite(ctx, dir, markerPath, []byte(time.Now().UTC().Format(time.RFC3339)))
+	}
+	if err != nil {
+		restore(configPath, configData)
+		restore(envPath, envData)
+		return nil, err
+	}
 	return func() {
+		if markerData == nil {
+			restore(markerPath, nil)
+		}
 		restore(configPath, configData)
 		restore(envPath, envData)
 	}, nil

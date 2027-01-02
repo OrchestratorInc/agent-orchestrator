@@ -69,6 +69,9 @@ func TestContinueProviderLoginWritesNativeConfigAndGlobalEnv(t *testing.T) {
 	if err != nil || string(envData) != "EXISTING_KEY=keep\nANTHROPIC_API_KEY=test-secret\n" {
 		t.Fatalf("Continue global env = %q, %v", envData, err)
 	}
+	if _, err := os.Stat(filepath.Join(dir, ".onboarding_complete")); err != nil {
+		t.Fatalf("Continue's terminal would still ask for a key: %v", err)
+	}
 }
 
 func TestContinueProviderFollowsContinuesOwnConfigChoice(t *testing.T) {
