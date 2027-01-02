@@ -469,7 +469,7 @@ Motion is functional and modest.
 
 ## 11. Platform and responsive behavior
 
-- **macOS:** maintain traffic-light clearance and the fixed titlebar navigation cluster. Page and session headers are the drag region; controls inside them opt out.
+- **macOS:** maintain traffic-light clearance and the fixed titlebar navigation cluster. Page and session headers are the drag region; controls inside them opt out. In Left sidebar v2, the expanded sidebar's traffic-light row shows the brand (the mascot and Orchestrator wordmark of the V1 titlebar) after the traffic lights, with the sidebar toggle at its right end above Search; the wordmark truncates when the sidebar is too narrow for it. The brand hides while the window is maximized or in fullscreen, and the collapsed rail never shows it.
 - **Windows/Linux:** each page renders its own header inside the center panel; the app row above it holds, from a 10px left inset, the app menu, sidebar toggle, Back and Forward (28px buttons, 16px icons, 4px gaps, 8px after the menu). They keep their place whether the sidebar is open or closed, and an unavailable arrow dims but stays focusable. On Windows the row is the title bar: its empty space drags the window up to the native caption buttons. On Linux it sits under the system title bar and does not drag.
 - **Narrow center panels:** compact secondary actions, then inspector content, before hiding the task itself.
 - **Sidebar:** may collapse to its icon rail or an overlay; every icon must remain labeled through tooltip and accessible name.

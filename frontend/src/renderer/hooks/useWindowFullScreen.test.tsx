@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const isFullScreenMock = vi.fn();
 const onFullScreenMock = vi.fn();
+const isMaximizedMock = vi.fn();
+const onMaximizedMock = vi.fn();
 const isMacPlatformMock = vi.fn(() => true);
 
 vi.mock("../lib/bridge", () => ({
@@ -10,6 +12,8 @@ vi.mock("../lib/bridge", () => ({
 		window: {
 			isFullScreen: () => isFullScreenMock(),
 			onFullScreen: (listener: (value: boolean) => void) => onFullScreenMock(listener),
+			isMaximized: () => isMaximizedMock(),
+			onMaximized: (listener: (value: boolean) => void) => onMaximizedMock(listener),
 		},
 	},
 }));
@@ -18,12 +22,14 @@ vi.mock("../lib/platform", () => ({
 	isMacPlatform: () => isMacPlatformMock(),
 }));
 
-import { useWindowFullScreen } from "./useWindowFullScreen";
+import { useWindowFullScreen, useWindowMaximized } from "./useWindowFullScreen";
 
 beforeEach(() => {
 	isMacPlatformMock.mockReturnValue(true);
 	isFullScreenMock.mockReset().mockResolvedValue(false);
 	onFullScreenMock.mockReset().mockReturnValue(() => undefined);
+	isMaximizedMock.mockReset().mockResolvedValue(false);
+	onMaximizedMock.mockReset().mockReturnValue(() => undefined);
 });
 
 describe("useWindowFullScreen", () => {
@@ -74,5 +80,24 @@ describe("useWindowFullScreen", () => {
 			await Promise.resolve();
 		});
 		expect(result.current).toBe(true);
+	});
+});
+
+describe("useWindowMaximized", () => {
+	it("seeds from isMaximized and follows maximize events, not fullscreen ones", async () => {
+		isMaximizedMock.mockResolvedValue(true);
+		let push: ((value: boolean) => void) | undefined;
+		onMaximizedMock.mockImplementation((listener: (value: boolean) => void) => {
+			push = listener;
+			return () => undefined;
+		});
+
+		const { result } = renderHook(() => useWindowMaximized());
+		await waitFor(() => expect(result.current).toBe(true));
+		expect(isFullScreenMock).not.toHaveBeenCalled();
+		expect(onFullScreenMock).not.toHaveBeenCalled();
+
+		act(() => push?.(false));
+		expect(result.current).toBe(false);
 	});
 });
