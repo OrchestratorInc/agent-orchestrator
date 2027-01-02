@@ -10066,6 +10066,8 @@ export interface components {
             autoReviewEnabled: boolean;
             autoInjectCI: boolean;
             autoInjectReview: boolean;
+            /** @description Whether the session's agent is asked to fix merge conflicts. Absent from older control planes, where autoInjectCI decides it. */
+            autoInjectConflicts?: boolean;
             terminateOnPrMerge: boolean;
             displayName: string;
             branch: string;
@@ -11156,6 +11158,8 @@ export interface components {
             autoReviewEnabled?: boolean;
             autoInjectCI?: boolean;
             autoInjectReview?: boolean;
+            /** @description Whether the session's agent is asked to fix merge conflicts. A request with autoInjectCI and without this sets both. */
+            autoInjectConflicts?: boolean;
             terminateOnPrMerge?: boolean;
         };
         /** @enum {string} */

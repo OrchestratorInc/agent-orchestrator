@@ -59,6 +59,25 @@ describe("moveSession", () => {
 		expect(completeBody).toEqual({ moveId: "m-2", orgId: "org-1", sessionId: "cloud-9" });
 	});
 
+	it("carries automatic PR fixing that is off to the Cloud session, and says so when it could not", async () => {
+		const autoFix = { autoInjectCI: true, autoInjectReview: true, autoInjectConflicts: false };
+		const run = async (updateSessionPreferences: ReturnType<typeof vi.fn>, choices = autoFix) => {
+			const source = fakeDaemon({
+				"/api/v1/sessions/{sessionId}/exit-agent": ok(),
+				"/api/v1/sessions/{sessionId}/move/export": ok(exported),
+				"/api/v1/sessions/{sessionId}/move/complete": ok(),
+			}, []);
+			return moveSession({ sessionId: "app-1", moveId: "m-fix", target, autoFix: choices }, { source, cloud: Object.assign(cloud(), { updateSessionPreferences }) });
+		};
+		const saves = vi.fn(async () => ({}));
+		expect((await run(saves)).warnings).toBeUndefined();
+		expect(saves).toHaveBeenCalledWith("org-1", "cloud-9", autoFix, undefined);
+		expect((await run(vi.fn(async () => { throw new Error("down"); }))).warnings).toEqual([{ kind: "autoFix" }]);
+		saves.mockClear();
+		await run(saves, { ...autoFix, autoInjectConflicts: true });
+		expect(saves).not.toHaveBeenCalled();
+	});
+
 	it("caps the carried-over name at 100 code units without splitting an emoji", async () => {
 		const moveNamed = async (displayName: string) => {
 			const source = fakeDaemon({
@@ -828,7 +847,7 @@ describe("moveSessionHere", () => {
 		handoffNote: "moved",
 		transcript: { agentSessionId: "conv-1", projectDir: "/p", transcriptGzip: "H4sI" },
 	};
-	const settings = { autoReview: true, terminateOnPrMerge: false, autoInjectReview: true, autoInjectCI: false };
+	const settings = { autoReview: true, terminateOnPrMerge: false, autoInjectReview: true, autoInjectCI: false, autoInjectConflicts: true };
 	const input = { orgId: "org-1", cloudSessionId: "cloud-1", projectId: "proj-1", moveId: "m-1", settings, cloudKeepsArtifacts: false };
 	const cloudFake = (over: Partial<Record<"exportSessionMove" | "getSessionMoveExport" | "restartSessionAgent" | "deleteSession", () => Promise<unknown>>> = {}) => ({
 		exportSessionMove: vi.fn(over.exportSessionMove ?? (async () => cloudExport)),
