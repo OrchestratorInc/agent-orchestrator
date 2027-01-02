@@ -757,6 +757,9 @@ func (s *Service) observeHiddenLogin(ctx context.Context, terminal guidedAuthTer
 		if op.snapshot.Status == "running" && op.cancelInput == nil {
 			if link != "" {
 				op.snapshot.LoginURL, op.snapshot.DeviceCode = link, code
+				if op.plan.panelOpensLoginURL {
+					op.snapshot.PanelOpensLink = true
+				}
 			}
 			op.snapshot.NativePrompt, op.snapshot.SelectedOption, op.snapshot.NativeOptions = kind, selected, options
 			op.nativeDigits = digits

@@ -275,6 +275,36 @@ func TestAuggieBrowserLoginPublishesPrintedSignInURL(t *testing.T) {
 	}
 }
 
+func TestFreebuffNativeLoginPublishesAndOpensPrintedSignInURL(t *testing.T) {
+	valid := "https://freebuff.com/login?auth_code=test-auth-code&cli_flow=test-cli-flow"
+	for _, tc := range []struct {
+		url string
+		ok  bool
+	}{
+		{valid, true},
+		{"https://freebuff.com/login?auth_code=test-auth-code", false},
+		{"https://freebuff.com/login?cli_flow=test-cli-flow", false},
+		{"https://freebuff.com/other?auth_code=abc&cli_flow=def", false},
+		{"http://freebuff.com/login?auth_code=abc&cli_flow=def", false},
+		{"https://freebuff.com.evil.test/login?auth_code=abc&cli_flow=def", false},
+	} {
+		if got := safeLoginURL("freebuff", tc.url); got != tc.ok {
+			t.Errorf("safeLoginURL(freebuff, %s) = %v, want %v", tc.url, got, tc.ok)
+		}
+	}
+
+	screen := "\r\nFreebuff Login\r\n\r\nGenerating login URL...\r\n\r\nOpen this URL in your browser to log in:\r\n\r\n" + valid + "\r\n\r\nPlease open the URL above manually to complete login.\r\n\r\nWaiting for login...\r\n"
+	svc := New(nil, nil)
+	op := &loginOperation{
+		snapshot: LoginSnapshot{AgentID: "freebuff", Method: "native", Status: "running", NativePrompt: "waiting"},
+		plan:     planByAgentID["freebuff"],
+	}
+	status := svc.observeHiddenLogin(t.Context(), nil, op, screen)
+	if status != "running" || op.snapshot.LoginURL != valid || !op.snapshot.PanelOpensLink || op.snapshot.DeviceCode != "" || op.snapshot.NativePrompt != "waiting" {
+		t.Fatalf("observeHiddenLogin(freebuff) = status %q snapshot %+v", status, op.snapshot)
+	}
+}
+
 func TestNativePromptReadsOnlyTheLatestMenuWithItsDigits(t *testing.T) {
 	// An earlier menu in scrollback, then the current one with a cursor line.
 	output := "1) Anthropic\n2) OpenAI\nSaved.\nSelect a provider\n\u276f 1) OpenRouter\n  2) Anthropic\n"
