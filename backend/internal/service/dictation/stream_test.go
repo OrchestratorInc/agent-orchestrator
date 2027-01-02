@@ -42,6 +42,9 @@ func init() {
 			fmt.Println(`{"type":"listening"}`)
 		case strings.Contains(commands.Text(), "cancel"):
 			fmt.Println(`{"type":"cancelled"}`)
+		case strings.Contains(commands.Text(), "audio"):
+			fmt.Fprintln(os.Stderr, "silero_vad: weights memory-mapped")
+			os.Exit(1)
 		}
 	}
 	os.Exit(0)
@@ -115,6 +118,20 @@ func TestCancelledRequestsDoNotTakeTheWorkerFromTheNextRecording(t *testing.T) {
 	}
 	if event.Type != "listening" {
 		t.Fatalf("last recording got %s", data)
+	}
+
+	if err := last.Write(ctx, websocket.MessageBinary, make([]byte, 4)); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err = last.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Type != "error" || event.Message != "Local speech engine stopped. Try again." {
+		t.Fatalf("crashed engine sent %s", data)
 	}
 }
 

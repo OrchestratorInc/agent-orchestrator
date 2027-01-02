@@ -156,5 +156,4 @@ try:
             recording = None
             emit("error", message="Invalid dictation command")
 except Exception as error:
-    emit("error", message=str(error))
-    sys.exit(1)
+    sys.exit(str(error))
