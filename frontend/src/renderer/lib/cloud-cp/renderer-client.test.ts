@@ -1,13 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import { useUiStore } from "../../stores/ui-store";
-import { cloudMeQueryKey } from "../cloud-offering";
+import { cloudBillingSummaryKey, cloudMeQueryKey } from "../cloud-offering";
 import { freeCloudRefused, resetFreeCloudForTest } from "../cloud-free";
 import { takeUpgradeSource } from "../cloud-telemetry";
 import { queryClient } from "../query-client";
 import { cloudCpFetch, createRendererCloudCpClient, handlePlanRefusal, openUpgradeAfterPlanRefusal } from "./renderer-client";
 
+vi.mock("../cloud-session", () => ({ signedInCloudUserId: () => "user-1" }));
+
+function seedActiveOrg() {
+	queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp.test" });
+	queryClient.setQueryData(["cloud-org", "https://cp.test", "user-1"], { id: "org-1" });
+}
+
 function seedBillingMode(billingMode: "self_serve" | "contract" | "off") {
+	seedActiveOrg();
 	queryClient.setQueryData([...cloudMeQueryKey, "https://cp.test", "user-1"], {
 		user: { id: "user-1" },
 		organizations: [],
@@ -25,8 +33,10 @@ describe("openUpgradeAfterPlanRefusal", () => {
 		now += 10 * 60_000;
 	});
 
-	it("opens Upgrade for a self-serve org", () => {
-		seedBillingMode("self_serve");
+	it("opens Upgrade for the current self-serve org after switching users on an older server", () => {
+		seedActiveOrg();
+		queryClient.setQueryData(cloudBillingSummaryKey("https://cp.test", "old-user", "org-1"), { billingMode: "contract" });
+		queryClient.setQueryData(cloudBillingSummaryKey("https://cp.test", "user-1", "org-1"), { billingMode: "self_serve" });
 		expect(openUpgradeAfterPlanRefusal(now)).toBe(true);
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	});
@@ -78,11 +88,42 @@ describe("handlePlanRefusal", () => {
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 	});
 
-	it("opens Upgrade for a plan refusal and records where it came from", () => {
+	it.each(["/orgs/org-1/sessions", "/sessions"])("uses the signed-in user's offering for %s while the org is loading", (path) => {
+		queryClient.setQueryData([...cloudMeQueryKey, "https://cp.test", "old-user"], { offering: { billingMode: "contract" } });
 		seedBillingMode("self_serve");
-		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path: "/orgs/org-1/sessions" }, now);
+		queryClient.removeQueries({ queryKey: ["cloud-org"] });
+		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path }, now);
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "billing" });
 		expect(takeUpgradeSource(now)).toBe("plan_refusal");
+	});
+
+	it("uses the requested org's offering while the active org is loading", () => {
+		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp.test" });
+		queryClient.setQueryData([...cloudMeQueryKey, "https://cp.test", "user-1"], {
+			organizations: [
+				{ id: "other", offering: { billingMode: "contract" } },
+				{ id: "org-1", offering: { billingMode: "self_serve" } },
+			],
+		});
+		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path: "/orgs/org-1/sessions" }, now);
+		expect(useUiStore.getState().settingsModal).toMatchObject({ section: "billing" });
+	});
+
+	it("uses only the requested org's legacy summary while the active org is loading", () => {
+		queryClient.setQueryData(["settings"], { cloudControlPlaneUrl: "https://cp.test" });
+		queryClient.setQueryData(cloudBillingSummaryKey("https://cp.test", "user-1", "other"), { billingMode: "contract" });
+		queryClient.setQueryData(cloudBillingSummaryKey("https://cp.test", "user-1", "org-1"), { billingMode: "self_serve" });
+		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path: "/orgs/org-1/sessions" }, now);
+		expect(useUiStore.getState().settingsModal).toMatchObject({ section: "billing" });
+	});
+
+	it("keeps the active org when a refusal arrives for a different org", () => {
+		seedActiveOrg();
+		queryClient.setQueryData(cloudBillingSummaryKey("https://cp.test", "user-1", "org-1"), { billingMode: "contract" });
+		queryClient.setQueryData(cloudBillingSummaryKey("https://cp.test", "user-1", "other"), { billingMode: "self_serve" });
+		handlePlanRefusal("PLAN_REQUIRED", { method: "POST", path: "/orgs/other/sessions" }, now);
+		expect(useUiStore.getState().settingsModal).toBeNull();
+		expect(useUiStore.getState().globalToasts.at(-1)).toMatchObject({ title: "Plan limit reached" });
 	});
 
 	it("records a limit refusal apart from a plan refusal", () => {

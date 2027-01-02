@@ -7,7 +7,7 @@ import type { CloudCpBillingSummary, CloudCpPublicPlans } from "../lib/cloud-cp/
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudGate } from "./useCloudGate";
-import { cloudBillingQueryKey, cloudMeQueryKey } from "../lib/cloud-offering";
+import { cloudBillingQueryKey, cloudBillingSummaryKey, cloudMeQueryKey } from "../lib/cloud-offering";
 import { useCloudOffering } from "./useCloudOffering";
 import { orgCoderConfigQueryKey } from "./useOrgCoderConfig";
 import { refreshCloudSessionLifecycle } from "./useWorkspaceQuery";
@@ -25,11 +25,11 @@ export { cloudBillingQueryKey };
  */
 export function useCloudBilling(options: { pollUntil?: number; refreshMs?: number; refreshWhile?: (summary: CloudCpBillingSummary | undefined) => boolean } = {}) {
 	const { status } = useCloudSession();
-	const { client, ready } = useCloudCp();
+	const { client, ready, baseUrl, userId } = useCloudCp();
 	const offering = useCloudOffering();
 	const orgId = offering.org?.id ?? "";
 	const query = useQuery<CloudCpBillingSummary>({
-		queryKey: [...cloudBillingQueryKey, orgId],
+		queryKey: cloudBillingSummaryKey(baseUrl, userId, orgId),
 		enabled: ready && status === "authenticated" && orgId !== "" && offering.selfServeBilling,
 		queryFn: ({ signal }) => client.getBilling(orgId, { signal }),
 		staleTime: 30_000,

@@ -1750,11 +1750,11 @@ function ShellLayout() {
 		() => aoBridge.app.onOpenSettingsShortcut((section) => {
 			// Reopening Settings remounts its page and would drop what is typed in Add host.
 			if (section === "remoteHosts" && useUiStore.getState().remoteHostsPageOpen) return;
-			const billing = section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve";
+			const billing = section === "billing" && cachedCloudBillingMode(queryClient, cloudBaseUrl, cloudUserId, cloudOrg?.id) === "self_serve";
 			if (billing) noteUpgradeSource("checkout_return");
 			useUiStore.getState().openGlobalSettings(billing ? "billing" : section === "remoteHosts" ? "remoteHosts" : undefined);
 		}),
-		[queryClient],
+		[cloudBaseUrl, cloudUserId, cloudOrg?.id, queryClient],
 	);
 
 	// ao-app://sessions/… deep links from external tools. The raw URL is

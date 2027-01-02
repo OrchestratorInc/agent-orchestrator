@@ -154,6 +154,10 @@ function subscribe(listener: () => void): () => void {
 
 const getSnapshot = () => snapshot;
 
+export function signedInCloudUserId(): string | undefined {
+  return snapshot.session?.user.id;
+}
+
 /** Aborts once `accountId` is no longer the signed-in account, also after the caller unmounts. */
 export function watchSignedInAccount(accountId: string): { signal: AbortSignal; stop: () => void } {
   const controller = new AbortController();

@@ -84,7 +84,7 @@ import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
 import { CloudAgentLoginNotice, ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
-import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, cloudBillingSummaryKey, projectSandboxProvider } from "../lib/cloud-offering";
 import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
 import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
 import { openCloudUpgrade } from "../lib/cloud-upgrade";
@@ -425,7 +425,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// The org's billing as the app reads it, watched (not fetched) so the free
 	// hour's trial button follows a refetch.
 	const cloudBillingCache = useQuery<CloudCpBillingSummary>({
-		queryKey: [...cloudBillingQueryKey, cloudOrg?.id ?? ""],
+		queryKey: cloudBillingSummaryKey(cloudBaseUrl, cloudUserId, cloudOrg?.id ?? ""),
 		enabled: false,
 	});
 	// One Checkout at a time from the trial button.
@@ -2054,7 +2054,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setError(result.job?.error || result.error || t("settings.harness.updateFailed"));
 	};
 	const freeCloudTrialAction = (orgId: string): { label: string; onClick: () => void; input?: undefined } => {
-		const cached = orgId === cloudOrg?.id ? cloudBillingCache.data : queryClient.getQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId]);
+		const cached = orgId === cloudOrg?.id ? cloudBillingCache.data : queryClient.getQueryData<CloudCpBillingSummary>(cloudBillingSummaryKey(cloudBaseUrl, cloudUserId, orgId));
 		const trialDays = freeCloudTrialOffer(cached)?.trialDays ?? 0;
 		return {
 			label: trialDays > 0 ? t("settings.billing.startTrial", { count: trialDays }) : t("cloudFree.choosePlan"),

@@ -303,9 +303,17 @@ export function projectSandboxProvider(
 }
 
 export const cloudMeQueryKey = ["cloud-me"] as const;
-/** The billing summary's query key prefix; the org id follows it. */
 export const cloudBillingQueryKey = ["cloud-billing"] as const;
-const cloudBillingQueryPrefix = cloudBillingQueryKey;
+export function cloudBillingSummaryKey(baseUrl: string, userId: string, orgId: string) {
+	return [...cloudBillingQueryKey, baseUrl, userId, orgId] as const;
+}
+
+export function invalidateOrgBilling(client: QueryClient, baseUrl: string, orgId: string, exceptUserId?: string) {
+	return client.invalidateQueries({
+		queryKey: [...cloudBillingQueryKey, baseUrl],
+		predicate: ({ queryKey: [, , user, org] }) => org === orgId && user !== exceptUserId,
+	});
+}
 
 /**
  * The billing mode from the query cache, for code outside React (the plan
@@ -313,14 +321,18 @@ const cloudBillingQueryPrefix = cloudBillingQueryKey;
  * yet, which callers treat as "not self-serve" so a B2B user never lands on
  * plans.
  */
-export function cachedCloudBillingMode(queryClient: QueryClient): CloudCpBillingMode | undefined {
-	for (const [, me] of queryClient.getQueriesData<CloudCpMeResponse>({ queryKey: cloudMeQueryKey })) {
-		const resolved = resolveCloudOffering(me);
-		if (resolved?.source === "server" && resolved.billingMode) return resolved.billingMode;
-	}
-	for (const [, summary] of queryClient.getQueriesData<CloudCpBillingSummary>({ queryKey: cloudBillingQueryPrefix })) {
-		const mode = billingModeFromSummary(summary);
+export function cachedCloudBillingMode(
+	queryClient: QueryClient,
+	baseUrl: string | undefined,
+	userId: string | undefined,
+	orgId: string | undefined,
+): CloudCpBillingMode | undefined {
+	if (!baseUrl || !userId) return undefined;
+	const me = queryClient.getQueryData<CloudCpMeResponse>([...cloudMeQueryKey, baseUrl, userId]);
+	if (!orgId) return resolveCloudOffering(me)?.billingMode;
+	if (me && (!me.organizations?.length || me.organizations.some((org) => org.id === orgId))) {
+		const mode = resolveCloudOffering(me, undefined, false, orgId)?.billingMode;
 		if (mode) return mode;
 	}
-	return undefined;
+	return billingModeFromSummary(queryClient.getQueryData<CloudCpBillingSummary>(cloudBillingSummaryKey(baseUrl, userId, orgId)));
 }
