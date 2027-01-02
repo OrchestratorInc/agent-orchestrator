@@ -13,8 +13,8 @@ import { useCloudGate } from "./useCloudGate";
 import { useCloudOrg } from "./useCloudOrg";
 import { updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
 
-/** The harnesses whose release AO Cloud manages. */
-export const CLOUD_VERSIONED_HARNESSES: ReadonlySet<AgentId> = new Set<AgentId>(["claude-code", "codex", "cursor"]);
+/** Stands in for the harness-versions answer until one is loaded. */
+const CLOUD_VERSIONED_HARNESSES: ReadonlySet<AgentId> = new Set<AgentId>(["claude-code", "codex", "cursor"]);
 
 function cloudHarnessVersionsQueryKey(baseUrl: string, userId: string, orgId: string) {
 	return ["cloud-harness-versions", baseUrl, userId, orgId] as const;
@@ -56,6 +56,11 @@ export function useCloudHarnessVersions(): CloudHarnessVersions {
 	const enabled = cloudEnabled && ready && orgId !== "";
 	const query = useQuery(cloudHarnessVersionsQueryOptions({ client, baseUrl, userId, orgId, enabled }));
 	return { data: query.data, isPending: enabled && query.isPending };
+}
+
+/** AO Cloud manages this harness's release, so it has a version to show: a loaded answer decides by listing it. */
+export function isCloudVersionedHarness(data: CloudCpHarnessVersionsResponse | null | undefined, agentId: AgentId): boolean {
+	return data ? data.agents.some((candidate) => candidate.agentId === agentId) : CLOUD_VERSIONED_HARNESSES.has(agentId);
 }
 
 /** The release new Cloud sessions run of one harness. */

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import type { CloudHarnessVersions } from "../../hooks/useCloudHarnessVersions";
 import { apiClient } from "../../lib/api-client";
-import { CloudCpError } from "../../lib/cloud-cp";
+import { CloudCpError, type CloudCpManagedHarness } from "../../lib/cloud-cp";
 import { cloudHarnessEntry, cloudHarnessVersions } from "../../test/cloud-harness-fixtures";
 import { TooltipProvider } from "../ui/tooltip";
 import { HarnessSettingsSection } from "./HarnessSettingsSection";
@@ -367,7 +367,11 @@ describe("Cloud harness tab", () => {
 	});
 
 	it("shows Cloud's version in an Installation card, only for a harness whose release Cloud manages", async () => {
-		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.172.0", editable: true })] });
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [
+			cloudHarnessEntry("codex", { current: "0.172.0", editable: true }),
+			cloudHarnessEntry("claude-code", { current: "", editable: true }),
+			cloudHarnessEntry("opencode" as CloudCpManagedHarness, { current: "1.18.0", editable: true }),
+		] });
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
@@ -377,14 +381,17 @@ describe("Cloud harness tab", () => {
 		expect(within(codex).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
 		expect(within(codex).getByText("Installed version")).toBeInTheDocument();
 		expect(within(codex).getByText("v0.172.0")).toBeInTheDocument();
-		// Claude Code's release is Cloud's to manage, so a missing version is worth saying.
+		// Claude Code is listed without a version, which is worth saying.
 		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
 		expect(within(await openHarness("claude-code")).getByText("Version unavailable")).toBeInTheDocument();
-		// OpenCode runs whatever its image ships: no Installation card at all.
+		// OpenCode is not in the built-in set: being listed is what gives it a version.
 		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
-		const opencode = await openHarness("opencode");
-		expect(within(opencode).getByText("Not connected")).toBeInTheDocument();
-		expect(within(opencode).queryByRole("heading", { name: "Installation" })).toBeNull();
+		expect(within(await openHarness("opencode")).getByText("v1.18.0")).toBeInTheDocument();
+		// Cursor is not listed: no Installation card at all.
+		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+		const cursor = await openHarness("cursor");
+		expect(within(cursor).getByText("Not connected")).toBeInTheDocument();
+		expect(within(cursor).queryByRole("heading", { name: "Installation" })).toBeNull();
 	});
 
 	it("says Cloud's version is being checked, not unavailable, while the versions load", async () => {
