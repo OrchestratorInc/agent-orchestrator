@@ -6,6 +6,7 @@ import { CLOUD_HOST_ID } from "./cloud/mapping";
 import { hostMachineIdentity } from "./config";
 import { flushReviewPersistence } from "./files/reviewPersistence";
 import { forgetHostReviews } from "./files/reviewStore";
+import { forgetPendingShares } from "./incomingShare";
 import { LAST_ROUTE_KEY } from "./lastRoute";
 import { forgetMergeMethods } from "./prMergeMethod";
 import { forgetSentReviewComments } from "./reviewSent";
@@ -49,6 +50,7 @@ export async function forgetMachineState(hostId: string): Promise<void> {
 
 /** Forgets what was kept while an account was signed in, once it signed out or another signed in. Rejects if any of it is still on the phone. */
 export async function forgetAccountState(accountId: string): Promise<void> {
+	forgetPendingShares();
 	forgetHostReviews(CLOUD_HOST_ID);
 	await forgetAll("a signed-out account", [
 		() => forgetCloudBoard(accountId),

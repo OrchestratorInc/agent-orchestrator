@@ -8,7 +8,7 @@ import { cloudUploadDeps } from "../lib/cloud/attachmentFiles";
 import { useCloud } from "../lib/cloud/CloudProvider";
 import { isCloudHost } from "../lib/cloud/mapping";
 import { hostedProjectKey, hostedProjectSections, hostedRowKey, sessionHostId } from "../lib/hostedRows";
-import { carryShare, forgetSharedFiles, handOnShare, takeCarriedShare, takeIncomingShare, type IncomingShare, type SharePreview } from "../lib/incomingShare";
+import { carryShare, forgetSharedFiles, handOnShare, shareGeneration, takeCarriedShare, takeIncomingShare, type IncomingShare, type SharePreview } from "../lib/incomingShare";
 import { useOrchestratorNames } from "../lib/orchestrator/useOrchestratorPresentation";
 import { cloudLastReply, sendCloudShare } from "../lib/share/sendCloudShare";
 import { sendShare, type ShareSendMemo } from "../lib/share/sendShare";
@@ -36,12 +36,13 @@ export default function ShareScreen() {
 	const cloudOrg = cloud.status === "ready" ? cloud.org : null;
 	const cloudKnown = cloud.status !== "loading" && cloud.status !== "connecting";
 	const canShareInto = paired === true || Boolean(cloudOrg);
+	const [owner] = useState(shareGeneration);
 	const [share, setShare] = useState<IncomingShare | null>(null);
 	const [previews, setPreviews] = useState<SharePreview[]>([]);
 	const shareRef = useRef<IncomingShare | null>(null);
 	const [tried, setTried] = useState(false);
 	const left = useRef(false);
-	const owner = useRef<string | null | undefined>(undefined);
+	const accountOwner = useRef<string | null | undefined>(undefined);
 	const discarded = useRef(false);
 	// New arrivals during the close animation belong to the next sheet.
 	const closing = useRef<{ visible?: SharePreview[]; arrivals: IncomingShare[] } | null>(null);
@@ -51,14 +52,15 @@ export default function ShareScreen() {
 
 	// Shared once this sheet had left: kept outside it, for a sheet opened anew.
 	const reopenWith = useCallback((late: IncomingShare) => {
+		if (owner !== shareGeneration()) { forgetSharedFiles(late.files); return; }
 		carryShare(late);
 		if (reopening) return;
 		reopening = true;
 		setTimeout(() => {
 			reopening = false;
-			router.push("/share");
+			if (owner === shareGeneration()) router.push("/share");
 		}, 0);
-	}, [router]);
+	}, [owner, router]);
 
 	useEffect(() => {
 		const release = takeSharesHere();
@@ -66,6 +68,7 @@ export default function ShareScreen() {
 		// read starts while the first is still copying files and returns nothing.
 		// Only once every read is done does "nothing" mean nothing was shared.
 		const take = () => {
+			if (owner !== shareGeneration()) return;
 			reading.current += 1;
 			// A newer share may start reading before this promise settles.
 			let previewed: SharePreview[] | undefined;
@@ -75,7 +78,7 @@ export default function ShareScreen() {
 				setPreviews(images);
 			}).then((incoming) => {
 				if (!incoming) return;
-				if (discarded.current || (previewed && closing.current?.visible === previewed)) {
+				if (owner !== shareGeneration() || discarded.current || (previewed && closing.current?.visible === previewed)) {
 					forgetSharedFiles(incoming.files);
 					return;
 				}
@@ -126,12 +129,13 @@ export default function ShareScreen() {
 		else router.replace("/");
 	}, [router]);
 
+	const expired = owner !== shareGeneration();
 	// Never carry an open sheet or an unfinished copy into a new account.
 	const accountId = cloud.account?.id ?? null;
 	useLayoutEffect(() => {
-		if (!cloudKnown) return;
-		if (owner.current === undefined) owner.current = accountId;
-		if (owner.current === accountId || left.current) return;
+		if (!expired && !cloudKnown) return;
+		if (accountOwner.current === undefined) accountOwner.current = accountId;
+		if ((!expired && accountOwner.current === accountId) || left.current) return;
 		discarded.current = true;
 		for (const late of closing.current?.arrivals ?? []) forgetSharedFiles(late.files);
 		closing.current = null;
@@ -140,7 +144,7 @@ export default function ShareScreen() {
 		setShare(null);
 		setPreviews([]);
 		leave();
-	}, [cloudKnown, accountId, leave]);
+	}, [expired, cloudKnown, accountId, leave]);
 
 	const workers = useMemo(
 		() => allSessions.filter((session): session is typeof session & { hostId: string } => shareableWorker(session)),
@@ -189,13 +193,13 @@ export default function ShareScreen() {
 			const late = now && now !== seen ? shareTail(seen, now) : null;
 			handOnShare(late && (late.text || late.files.length)
 				? { text: [held.text, late.text].filter(Boolean).join("\n\n"), files: [...held.files, ...late.files] }
-				: held);
-			openNewTask();
+				: held, owner);
+			if (owner === shareGeneration()) openNewTask();
 		};
 		// A share still being read goes with it.
 		if (reading.current === 0) go();
 		else readsSettled.current.push(go);
-	}, [openNewTask]);
+	}, [openNewTask, owner]);
 
 	// With no machine paired and no Cloud to share into there is only New task.
 	// On a cold start both are still being read, so this waits until they are known.
@@ -240,7 +244,7 @@ export default function ShareScreen() {
 		else readsSettled.current.push(go);
 	}, [leave, reopenWith, router]);
 
-	if ((!share && !previews.length) || !canShareInto) return <View style={{ flex: 1 }} />;
+	if (expired || (!share && !previews.length) || !canShareInto) return <View style={{ flex: 1 }} />;
 	return (
 		<ShareSheet
 			share={share ?? emptyShare}

@@ -24,7 +24,7 @@ import { availableSpawnModel, claudeAliasModel, defaultEffortModel, defaultRowMo
 import { usePendingFiles } from "../lib/chat/usePendingFiles";
 import { pickWithPreviews } from "../lib/chat/pickedPhotos";
 import { trayFileKey, appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
-import { handOnShare, onShareHanded, takeHandedShare, type IncomingShare } from "../lib/incomingShare";
+import { appendTaskShare, handOnShare, onShareHanded, shareGeneration, takeHandedShare, type TaskShare } from "../lib/incomingShare";
 import { holdNewTaskPage } from "../lib/shareLink";
 import { offerPushAfterTask } from "../lib/pushAfterTask";
 import { InlineBanner } from "../lib/InlineBanner";
@@ -428,12 +428,11 @@ function SpawnPage() {
 	// account's own draft can come back.
 	const draftAccountSeen = useRef<string | null | undefined>(undefined);
 	// A share waiting to be applied; declared here so the next account's composer never takes it.
-	const [incomingShare, setIncomingShare] = useState<IncomingShare>();
+	const [incomingShare, setIncomingShare] = useState<TaskShare>();
 	// The same, for the page's last moment: a share still waiting then goes to the next New task.
-	const waitingShare = useRef<IncomingShare | undefined>(undefined);
-	waitingShare.current = incomingShare;
+	const waitingShare = useRef<TaskShare | undefined>(undefined);
 	// Their text is already in the prompt.
-	const readingShare = useRef<IncomingShare["files"]>([]);
+	const readingShare = useRef<TaskShare | undefined>(undefined);
 	// Bumped when a pick or attachment read ends, so a share held back for it is applied.
 	const [attachmentsSettled, setAttachmentsSettled] = useState(0);
 	useEffect(() => {
@@ -446,8 +445,11 @@ function SpawnPage() {
 		setPrompt("");
 		attachmentsRef.current = [];
 		setAttachments([]);
-		setIncomingShare(undefined);
-		readingShare.current = [];
+		if (waitingShare.current?.owner !== shareGeneration()) {
+			waitingShare.current = undefined;
+			setIncomingShare(undefined);
+		}
+		readingShare.current = undefined;
 		startedDraft.current = null;
 		requestRef.current = undefined;
 		setFast(false);
@@ -1056,10 +1058,11 @@ function SpawnPage() {
 		// The account the pick was made under: another signed in while it loaded
 		// emptied the composer, and the files are not the next account's.
 		const pickedFor = draftAccountRef.current;
+		const owner = shareGeneration();
 		const batch = pendingFiles.begin();
 		try {
 			const picked = await pick(batch.preview, batch.keep);
-			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
+			if (draftAccountRef.current !== pickedFor || owner !== shareGeneration() || !batch.current()) return 0;
 			if (!picked) { report(missed()); return 0; }
 			if (!anywhere && !destination.current.takesFiles) {
 				report("This destination cannot take the selected files.");
@@ -1071,7 +1074,7 @@ function SpawnPage() {
 			// Publish eligible local sources before the first potentially expensive read.
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			const next = await readSpawnAttachments(before, files, destination.current.fileLimit, batch.keep);
-			if (draftAccountRef.current !== pickedFor || !batch.current()) return 0;
+			if (draftAccountRef.current !== pickedFor || owner !== shareGeneration() || !batch.current()) return 0;
 			if (!anywhere && !destination.current.takesFiles) {
 				report("This destination cannot take the selected files.");
 				return 0;
@@ -1083,7 +1086,7 @@ function SpawnPage() {
 			report(joinAttachmentErrors(next.error ?? merged.error, typeof notice === "function" ? notice() : notice, missed()));
 			return added;
 		} catch (cause) {
-			if (!batch.current()) return 0;
+			if (owner !== shareGeneration() || !batch.current()) return 0;
 			report(joinAttachmentErrors(userFacingError(cause, fallback), missed()));
 			return 0;
 		} finally {
@@ -1154,7 +1157,9 @@ function SpawnPage() {
 		const release = holdNewTaskPage();
 		const take = () => {
 			const share = takeHandedShare();
-			if (share) setIncomingShare((held) => held ? { text: [held.text, share.text].filter(Boolean).join("\n\n"), files: [...held.files, ...share.files] } : share);
+			if (!share) return;
+			waitingShare.current = appendTaskShare(waitingShare.current, { ...share, owner: shareGeneration() });
+			setIncomingShare(waitingShare.current);
 		};
 		take();
 		const unsubscribe = onShareHanded(take);
@@ -1164,21 +1169,24 @@ function SpawnPage() {
 			// Started (the page is replaced) or left with a share not yet applied: it isn't lost.
 			const waiting = waitingShare.current;
 			const reading = readingShare.current;
-			if (waiting || reading.length) handOnShare({ text: waiting?.text ?? "", files: [...reading, ...(waiting?.files ?? [])] });
+			const remaining = waiting ? appendTaskShare(reading, waiting) : reading;
+			if (remaining && (remaining.text || remaining.files.length)) handOnShare({ text: remaining.text, files: remaining.files }, remaining.owner);
 		};
 	}, []);
 	useEffect(() => {
 		// Applied once the saved draft is in, and not while a Start runs (its
 		// request is already built) or another pick is reading (it would turn the
 		// files away): the share waits for either to end.
-		if (!incomingShare || !draftRestored || busy || pendingFiles.active.current) return;
+		if (!incomingShare || incomingShare !== waitingShare.current || incomingShare.owner !== shareGeneration() || !draftRestored || busy || pendingFiles.active.current) return;
 		const { text, files } = incomingShare;
 		if (text) setPrompt((old) => old.trim() ? `${old}\n\n${text}` : text);
+		waitingShare.current = undefined;
 		setIncomingShare(undefined);
 		if (!files.length) return;
-		readingShare.current = files;
+		const reading = { text: "", files, owner: incomingShare.owner };
+		readingShare.current = reading;
 		void addAttachments(async () => files, "Couldn't read what you shared.", undefined, { anywhere: true }).finally(() => {
-			readingShare.current = [];
+			if (readingShare.current === reading) readingShare.current = undefined;
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [incomingShare, draftRestored, busy, attachmentsSettled]);
@@ -1425,7 +1433,8 @@ function SpawnPage() {
 						items={trayItems}
 						onRemove={edited((key: string) => {
 							if (pendingFiles.active.current?.remove(key)) {
-								readingShare.current = readingShare.current.filter((file) => trayFileKey(file) !== key);
+								const reading = readingShare.current;
+								if (reading) reading.files = reading.files.filter((file) => trayFileKey(file) !== key);
 								return;
 							}
 							const item = attachments.find((candidate) => trayFileKey(candidate) === key);

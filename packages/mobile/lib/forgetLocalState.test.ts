@@ -22,10 +22,12 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
 	},
 } }));
 vi.mock("expo-file-system", () => {
-	class Directory { exists = false; delete() {} }
+	class Directory { uri = "file:///cache/shared-into-task"; exists = false; delete() {} }
 	return { Directory, File: class {}, Paths: { document: { path: "/docs" } } };
 });
 vi.mock("react-native", () => ({}));
+vi.mock("expo-application", () => ({}));
+vi.mock("expo-sharing", () => ({}));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("./account", () => ({ loadAccount: async () => null }));
 vi.mock("./hosts", () => ({ loadHosts: async () => [] }));
@@ -35,6 +37,7 @@ import { boardKey } from "./boardSnapshot";
 import { addReviewComment, reviewComments, reviewKey } from "./files/reviewStore";
 import { cloudBoardKey } from "./cloud/cloudBoard";
 import { forgetAccountState, forgetMachineState } from "./forgetLocalState";
+import { appendTaskShare, carryShare, handOnShare, shareGeneration, takeCarriedShare, takeHandedShare } from "./incomingShare";
 import { LAST_ROUTE_KEY } from "./lastRoute";
 import { SPAWN_DRAFT_KEY } from "./spawnDraft";
 
@@ -43,6 +46,28 @@ const draft = (owner: { hostId: string | null; accountId: string | null }) => JS
 
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => { store.items.clear(); store.failRemove.clear(); store.failGet.clear(); reviews.flush = null; vi.spyOn(console, "warn").mockImplementation(() => {}); });
+
+it("keeps an unfinished New task share across navigation but drops it on account change", async () => {
+	const file = { name: "private.txt", mimeType: "text/plain", readData: async () => "QUFB" };
+	const share = { text: "from A", files: [file] };
+	const owner = shareGeneration();
+	handOnShare(share, owner);
+	expect(takeHandedShare()).toBe(share);
+	expect(takeHandedShare()).toBeNull();
+	handOnShare(share, owner);
+	carryShare(share);
+	await forgetAccountState("A");
+	expect(takeHandedShare()).toBeNull();
+	expect(takeCarriedShare()).toBeNull();
+	const next = { text: "from B", files: [] };
+	handOnShare(next, shareGeneration());
+	handOnShare(share, owner);
+	expect(takeHandedShare()).toBe(next);
+	const waiting = { ...share, owner };
+	const fresh = { ...next, owner: shareGeneration() };
+	expect(appendTaskShare(waiting, fresh)).toEqual(fresh);
+	expect(appendTaskShare(fresh, { ...fresh, text: "also B" }).text).toBe("from B\n\nalso B");
+});
 
 describe("forgetting what the app kept across being closed", () => {
 	it("leaves nothing of a forgotten machine's: board, New task draft, review comments, last screen", async () => {

@@ -4,13 +4,13 @@ import type { IncomingShare } from "../incomingShare";
 import ShareScreen from "../../app/share";
 
 const mocks = vi.hoisted(() => ({
-	take: vi.fn(), carry: vi.fn(), forget: vi.fn(), push: vi.fn(), back: vi.fn(), waiting: () => {},
+	generation: 0, take: vi.fn(), carry: vi.fn(), forget: vi.fn(), push: vi.fn(), back: vi.fn(), waiting: () => {},
 }));
 vi.mock("expo-router", () => ({ useRouter: () => ({ push: mocks.push, back: mocks.back, canGoBack: () => true }), useNavigation: () => ({}) }));
 vi.mock("react-native", () => ({ View: "View", AppState: { addEventListener: () => ({ remove() {} }) } }));
 vi.mock("../store", () => ({ useApp: () => ({ paired: true, hostStates: [], allSessions: [], allProjects: [] }) }));
 vi.mock("../cloud/CloudProvider", () => ({ useCloud: () => ({ status: "offline" }) }));
-vi.mock("../incomingShare", () => ({ takeIncomingShare: mocks.take, takeCarriedShare: () => null, carryShare: mocks.carry, forgetSharedFiles: mocks.forget }));
+vi.mock("../incomingShare", () => ({ shareGeneration: () => mocks.generation, takeIncomingShare: mocks.take, takeCarriedShare: () => null, carryShare: mocks.carry, forgetSharedFiles: mocks.forget }));
 vi.mock("../shareLink", () => ({ takeSharesHere: () => () => {}, onShareWaiting: (take: () => void) => { mocks.waiting = take; return () => {}; } }));
 vi.mock("./ShareSheet", () => ({ ShareSheet: "ShareSheet", shareContextLoader: () => null }));
 vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ useOrchestratorNames: () => null }));
@@ -52,7 +52,7 @@ it.each(["during", "after"])("keeps a new Android share arriving %s dismissal of
 	}
 });
 
-it("keeps a second preview hidden behind the settled share being dismissed", async () => {
+it.each(["same", "changed"])("only reopens a hidden second share for its original account (%s account)", async (account) => {
 	vi.clearAllMocks();
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const first = Promise.withResolvers<IncomingShare>();
@@ -70,7 +70,14 @@ it("keeps a second preview hidden behind the settled share being dismissed", asy
 		expect(sheet.props.previews).toBeUndefined();
 		act(() => { sheet.props.onDismissStart(); sheet.props.onClosed(); });
 		const next = { text: "unseen", files: [] };
+		if (account === "changed") mocks.generation++;
 		await act(async () => second.resolve(next));
+		if (account === "changed") {
+			expect(mocks.forget).toHaveBeenCalledWith(next.files);
+			expect(mocks.carry).not.toHaveBeenCalled();
+			expect(mocks.push).not.toHaveBeenCalled();
+			return;
+		}
 		expect(mocks.carry.mock.calls).toEqual([[next]]);
 		await vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce());
 	} finally {
