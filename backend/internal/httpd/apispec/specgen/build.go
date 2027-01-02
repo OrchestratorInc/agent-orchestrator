@@ -3518,6 +3518,19 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/queue/images/{index}", id: "getQueuedSessionConversationImage", tag: "conversations",
+			summary:    "Serve an image a person's queued message carries, only while that turn is queued",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.ConversationTurnIDParam{}, controllers.ConversationContentIndexParam{}},
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "application/octet-stream"},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/queue/reorder", id: "reorderQueuedSessionConversationTurns", tag: "conversations",
 			summary:    "Rewrite the durable queue order for undispatched turns",
 			pathParams: []any{controllers.SessionIDParam{}},

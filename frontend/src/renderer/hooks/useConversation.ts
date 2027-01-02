@@ -5026,6 +5026,7 @@ function toMessage(wire: WireMessage): ConversationMessage {
 			mimeType: item.mimeType || undefined,
 			uri: item.uri || undefined,
 			name: item.name || undefined,
+			stagedPath: item.stagedPath || undefined,
 			text: item.text || undefined,
 			comment: item.comment || undefined,
 			fileReference: item.fileReference as ChatFileReference | undefined, annotationId: item.annotationId, annotationOrder: item.annotationOrder,

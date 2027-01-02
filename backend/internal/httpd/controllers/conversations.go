@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -189,6 +190,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/steer", c.promoteQueuedTurn)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/cancel", c.cancelQueuedTurn)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/queue/edit", c.editQueuedTurn)
+	r.Get("/sessions/{sessionId}/conversation/turns/{turnId}/queue/images/{index}", c.queuedTurnImage)
 	r.Post("/sessions/{sessionId}/conversation/queue/reorder", c.reorderQueuedTurns)
 	r.Post("/sessions/{sessionId}/conversation/compact", c.compact)
 	r.Post("/agents/{agent}/chat/prewarm", c.prewarmAgent)
@@ -1499,6 +1501,15 @@ func sendConversationMessageResponse(turn domain.ConversationTurn) SendConversat
 	}
 }
 
+var stagedAttachmentPath = regexp.MustCompile(`^\.ao/attachments/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func validStagedPath(path string) string {
+	if stagedAttachmentPath.MatchString(path) {
+		return path
+	}
+	return ""
+}
+
 func conversationContent(req SendConversationMessageRequest) ([]ports.ChatContent, *attachmentError) {
 	spawnInputs := make([]AttachmentInput, 0, len(req.Attachments))
 	for _, attachment := range req.Attachments {
@@ -1514,7 +1525,8 @@ func conversationContent(req SendConversationMessageRequest) ([]ports.ChatConten
 	for _, attachment := range req.Attachments {
 		content = append(content, ports.ChatContent{
 			Type: "image", Data: attachment.Data,
-			MIMEType: strings.ToLower(strings.TrimSpace(attachment.MIMEType)),
+			MIMEType:   strings.ToLower(strings.TrimSpace(attachment.MIMEType)),
+			StagedPath: validStagedPath(attachment.StagedPath),
 		})
 	}
 	for _, resource := range req.Resources {
@@ -2288,6 +2300,9 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 			name = block.Type
 		}
 		summary := ConversationContentSummaryResponse{Type: block.Type, MIMEType: block.MIMEType, Name: name}
+		if block.Type == "image" {
+			summary.StagedPath = validStagedPath(block.StagedPath)
+		}
 		if block.Type == "file_reference" && block.FileReference != nil {
 			ref := ConversationFileReferenceRequest(*block.FileReference)
 			summary.FileReference = &ref

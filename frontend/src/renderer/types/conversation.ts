@@ -278,6 +278,8 @@ export interface ConversationContentSummary {
 	mimeType?: string;
 	uri?: string;
 	name?: string;
+	/** The staged file an image block copies. */
+	stagedPath?: string;
 	text?: string;
 	comment?: string;
 	sourceConversationId?: string;

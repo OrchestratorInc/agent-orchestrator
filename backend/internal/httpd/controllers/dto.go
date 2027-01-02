@@ -4598,8 +4598,9 @@ type SubagentResultResponse struct {
 
 // ConversationImageContentRequest is a native raster image prompt block.
 type ConversationImageContentRequest struct {
-	MIMEType string `json:"mimeType"`
-	Data     string `json:"data"`
+	MIMEType   string `json:"mimeType"`
+	Data       string `json:"data"`
+	StagedPath string `json:"stagedPath,omitempty" description:"The staged workspace file (.ao/attachments/...) this image copies, when the message text also names it."`
 }
 
 // EditQueuedConversationMessageRequest changes an undispatched prompt. Omitted
@@ -4702,6 +4703,7 @@ type ConversationContentSummaryResponse struct {
 	MIMEType        string                            `json:"mimeType,omitempty"`
 	URI             string                            `json:"uri,omitempty"`
 	Name            string                            `json:"name,omitempty"`
+	StagedPath      string                            `json:"stagedPath,omitempty" description:"The staged workspace file this image block copies."`
 	// Text is the readable chat excerpt, separate from captured raw source.
 	Text    string `json:"text,omitempty"`
 	Comment string `json:"comment,omitempty"`
@@ -5441,6 +5443,11 @@ type ConversationConfigIDParam struct {
 // ConversationTurnIDParam names one turn in a session's conversation.
 type ConversationTurnIDParam struct {
 	TurnID string `path:"turnId" description:"AO conversation turn identifier, from the snapshot's turns array."`
+}
+
+// ConversationContentIndexParam is a position in a message's public content summary.
+type ConversationContentIndexParam struct {
+	Index int `path:"index" minimum:"0" description:"Position of the image in the queued message's content array."`
 }
 
 // PublishRenderRequest is a self-contained HTML page an agent shows inline in

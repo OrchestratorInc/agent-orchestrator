@@ -559,6 +559,8 @@ type ChatContent struct {
 	// snapshot reconstruction can hide only content AO actually synthesized.
 	Internal    bool `json:"internal,omitempty"`
 	StagedImage bool `json:"stagedImage,omitempty"`
+	// StagedPath names the staged workspace file an image block copies.
+	StagedPath string `json:"stagedPath,omitempty"`
 }
 
 // IsInternalReplayContent reports whether content is AO's reconstructed-history

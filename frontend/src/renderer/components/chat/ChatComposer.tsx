@@ -3481,8 +3481,8 @@ export const ChatComposer = memo(function ChatComposer({
 			nativeImageBytes += attachment.bytes;
 			return true;
 		});
-		let nativePayloads = nativeImageAttachments.flatMap(({ mimeType, data }) =>
-			data ? [{ mimeType, data }] : []);
+		let nativePayloads: FileAttachmentPayload[] = nativeImageAttachments.flatMap(({ mimeType, data, stagedPath }) =>
+			data ? [{ mimeType, data, ...(stagedPath ? { stagedPath } : {}) }] : []);
 		const needsRestoreNativePayloads =
 			Boolean(attachmentScope && sendNativeImages && recoveringDelivery?.kind !== "steer" && recoveringDelivery?.state !== "accepted") &&
 			nativeImageAttachments.some((attachment) => !attachment.data);
@@ -3492,7 +3492,7 @@ export const ChatComposer = memo(function ChatComposer({
 			try {
 				for (const attachment of nativeImageAttachments) {
 					if (attachment.data) {
-						restored.push({ mimeType: attachment.mimeType, data: attachment.data });
+						restored.push({ mimeType: attachment.mimeType, data: attachment.data, ...(attachment.stagedPath ? { stagedPath: attachment.stagedPath } : {}) });
 						continue;
 					}
 					if (!attachment.stagedPath) throw new Error("Missing staged attachment");
@@ -3509,7 +3509,7 @@ export const ChatComposer = memo(function ChatComposer({
 						reader.onerror = () => reject(new Error("Could not read staged attachment"));
 						reader.readAsDataURL(blob);
 					});
-					restored.push({ mimeType: attachment.mimeType, data });
+					restored.push({ mimeType: attachment.mimeType, data, stagedPath: attachment.stagedPath });
 				}
 				nativePayloads = restored;
 				return true;

@@ -208,3 +208,46 @@ func TestPromotedQueuedTurnKeepsItsSenderName(t *testing.T) {
 		t.Fatalf("the promoted steer lost its sender name: %+v", calls)
 	}
 }
+
+func TestQueuedTurnImageOnlyWhileQueued(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	shot := []byte("\x89PNG\r\n\x1a\nsynthetic")
+	image := ports.ChatContent{Type: "image", MIMEType: "image/png", Data: base64.StdEncoding.EncodeToString(shot)}
+	link := ports.ChatContent{Type: "resource_link", URI: "file:///notes.md", Name: "notes.md"}
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "look", ClientMessageID: "queued-image",
+		Origin: domain.MessageOriginHuman, Content: []ports.ChatContent{link, image}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.svc.QueuedTurnImage(ctx, testSession, turn.ID, 1)
+	if err != nil || string(got) != string(shot) {
+		t.Fatalf("image = %q, %v", got, err)
+	}
+	for _, index := range []int{0, 2} {
+		if _, err := h.svc.QueuedTurnImage(ctx, testSession, turn.ID, index); !errors.Is(err, chatsvc.ErrQueuedImageNotFound) {
+			t.Fatalf("index %d = %v, want not found", index, err)
+		}
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if calls := provider.steers(); len(calls) != 1 || len(calls[0].msg.Content) != 2 || calls[0].msg.Content[1].Data != image.Data {
+		t.Fatalf("provider content changed: %+v", calls)
+	}
+	if _, err := h.svc.QueuedTurnImage(ctx, testSession, turn.ID, 1); !errors.Is(err, domain.ErrQueuedTurnNotAvailable) {
+		t.Fatalf("after dispatch = %v, want not queued", err)
+	}
+
+	cancelled, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "later", ClientMessageID: "queued-image-2",
+		Origin: domain.MessageOriginHuman, Content: []ports.ChatContent{image}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.CancelQueuedTurn(ctx, testSession, cancelled.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.QueuedTurnImage(ctx, testSession, cancelled.ID, 0); !errors.Is(err, domain.ErrQueuedTurnNotAvailable) {
+		t.Fatalf("after cancel = %v, want not queued", err)
+	}
+}

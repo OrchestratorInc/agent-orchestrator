@@ -1731,7 +1731,7 @@ describe("send keys", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(onSend.mock.calls[0]?.[0]).toContain(".ao/attachments/accepted-once.png");
 		expect(onSend.mock.calls[0]?.[1]).toEqual([
-			{ mimeType: "image/png", data: expect.any(String) },
+			{ mimeType: "image/png", stagedPath: expect.stringMatching(/^\.ao\/attachments\//), data: expect.any(String) },
 		]);
 
 		view.rerender(surfaces(true, "hidden"));
@@ -3479,7 +3479,7 @@ describe("attachments", () => {
 		await screen.findByRole("button", { name: "Retry message safely" });
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		const first = onSend.mock.calls[0];
-		expect(first?.[1]).toEqual([{ mimeType: "image/png", data: "iVBORw==" }]);
+		expect(first?.[1]).toEqual([{ mimeType: "image/png", stagedPath: expect.stringMatching(/^\.ao\/attachments\//), data: "iVBORw==" }]);
 		expect(first?.[2]).toEqual(expect.any(String));
 		expect(getChatDraftBoundaries(sessionId)).toEqual([]);
 
@@ -3517,7 +3517,7 @@ describe("attachments", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(onSend.mock.calls[0]?.[0]).toContain(".ao/attachments/attachment-native.png");
 		expect(onSend.mock.calls[0]?.[1]).toEqual([
-			{ mimeType: "image/png", data: expect.any(String) },
+			{ mimeType: "image/png", stagedPath: expect.stringMatching(/^\.ao\/attachments\//), data: expect.any(String) },
 		]);
 	});
 
@@ -3565,7 +3565,7 @@ describe("attachments", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
 		expect(onSend.mock.calls[0]?.[0]).toContain(".ao/attachments/notes.txt");
 		expect(onSend.mock.calls[0]?.[1]).toEqual([
-			{ mimeType: "image/png", data: expect.any(String) },
+			{ mimeType: "image/png", stagedPath: expect.stringMatching(/^\.ao\/attachments\//), data: expect.any(String) },
 		]);
 	});
 
@@ -4291,7 +4291,7 @@ it("reserves a restored image send across remount and preserves typing during na
 		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 		expect(onSend).toHaveBeenCalledWith(
 			"inspect restored image\n\nAttached files (read these files in the workspace):\n- .ao/attachments/restored.png",
-			[{ mimeType: "image/png", data: "iVBORw==" }],
+			[{ mimeType: "image/png", stagedPath: expect.stringMatching(/^\.ao\/attachments\//), data: "iVBORw==" }],
 			delivery?.clientMessageId,
 		);
 		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.delivery).toBeUndefined());
