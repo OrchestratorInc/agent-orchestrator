@@ -67,4 +67,29 @@ describe("classifyRemoteHostLink", () => {
 	])("refuses a remote-hosts link with %s", (_case, raw) => {
 		expect(classifyRemoteHostLink(raw)).toEqual({ ok: false });
 	});
+
+	it.each([
+		["a soft hyphen", 0x00ad],
+		["a Hangul filler", 0x3164],
+		["a zero-width non-joiner", 0x200c],
+		["a zero-width joiner", 0x200d],
+		["a bidi isolate", 0x2066],
+		["a blank Braille cell", 0x2800],
+		["a variation selector", 0xfe0f],
+		["an interlinear annotation mark", 0xfff9],
+		["an object placeholder", 0xfffc],
+		["a blank hieroglyph", 0x13441],
+		["a Khitan filler", 0x16fe4],
+		["a blank notehead", 0x1d159],
+		["a tag character", 0xe0041],
+	])("refuses %s in the name", (_case, code) => {
+		expect(classifyRemoteHostLink(link({ address: "https://h.example", name: `a${String.fromCodePoint(code)}b` }))).toEqual({ ok: false });
+	});
+
+	it.each(["Sam’s Mac mini (2)", "Cafe\u0301", "開発用　サーバー", "개발 서버", "خادم التطوير", "विकास सर्वर", "dev 🚀👍🏽🇮🇳"])(
+		"keeps the ordinary name %s",
+		(name) => {
+			expect(classifyRemoteHostLink(link({ address: "https://h.example", name }))).toMatchObject({ ok: true, link: { label: name } });
+		},
+	);
 });

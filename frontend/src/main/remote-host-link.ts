@@ -8,9 +8,8 @@ const MAX_LINK = 4096;
 const MAX_ADDRESS = 2048;
 const MAX_LABEL = 64;
 const MAX_CODE = 256;
-// Control characters, plus the invisible and direction-changing ones that can disguise a name.
-// eslint-disable-next-line no-control-regex -- links from other apps may hold them
-const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+// Control characters, plus every character that shows nothing or changes direction and can disguise a name.
+const UNSAFE = /[\p{Cc}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufff9-\ufffc\u{13441}\u{13442}\u{16fe4}\u{1d159}]/u;
 
 // Later handlers log a link they cannot parse, and this one may hold a pairing code.
 const UNPARSABLE_REMOTE_HOSTS = /^[\u0000-\u0020]*ao-app:[\\/]*[^\\/?#]*remote-hosts/i;

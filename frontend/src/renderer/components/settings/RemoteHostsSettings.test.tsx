@@ -118,6 +118,7 @@ it("warns that a link's pairing code is readable on the network only for a plain
 	for (const safe of ["https://dev-box.example.dev", "http://127.0.0.1:3011"]) {
 		fireEvent.change(address, { target: { value: safe } });
 		expect(screen.queryByText(/uses plain HTTP/)).toBeNull();
+		expect(screen.getByText(`Connects to ${safe}`)).toBeVisible();
 	}
 });
 
