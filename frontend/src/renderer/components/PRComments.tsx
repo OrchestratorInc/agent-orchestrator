@@ -3,20 +3,22 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, FileCode2, MoreHorizontal, Reply } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { cloudPRDetailsRecovery } from "../hooks/useCloudPRDetails";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
+import { useCloudCp } from "../hooks/useCloudCp";
 import { usePRCommentWrites } from "../hooks/usePRCommentWrites";
 import { useAddTextToChat } from "../lib/chat-context-bus";
 import { formatTimeCompact } from "../lib/format-time";
 import { getGitHubStatus } from "../lib/github-daemon";
 import { clientForSessionHost } from "../lib/host-clients";
-import { prCheckedOut, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
-import { usePRViewEnabled } from "../lib/pr-view";
+import { prBrowserUrl, prCheckedOut, prCommentAnchor, prDetailsStatus, prDetailsStatusMessage, prThreadDiffUrl } from "../lib/pr-display";
 import { cn } from "../lib/utils";
-import { sanitizeWorkerMessagePart } from "../lib/worker-message";
+import { quoteForChat } from "../lib/worker-message";
 import type { WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PRCommentComposer } from "./PRCommentComposer";
-import { PRMarkdown } from "./PRMarkdown";
+import { pauseVideos, PRMarkdown } from "./PRMarkdown";
+import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Pressable } from "./ui/pressable";
@@ -25,11 +27,44 @@ type Thread = NonNullable<SessionPRSummary["threads"]>[number];
 type Comment = Thread["comments"][number];
 type Review = NonNullable<SessionPRSummary["review"]["reviews"]>[number];
 
+export function CloudDetailsNotice({ read, pr }: { read: ReturnType<typeof cloudPRDetailsRecovery>; pr: SessionPRSummary }) {
+	const { t, i18n } = useTranslation();
+	const labels = new Map([
+		["reviews", t("inspector.reviewTab")], ["threads", t("pr.details.threads")], ["conversation", t("pr.tab.comments")],
+		["checks", t("pr.tab.checks")], ["requestedReviewers", t("pr.tab.reviewers")], ["labels", t("pr.labels")], ["commits", t("files.commits")],
+	]);
+	const sections = (pr.unavailableSections ?? []).flatMap((key) => labels.get(key) ?? []);
+	const message = read.githubLimited ? t("pr.details.githubLimit")
+		: sections.length ? t("pr.details.partial", { sections: new Intl.ListFormat(i18n.language).format(sections) })
+			: t("pr.description.unavailable");
+	const time = read.retryAt && read.retryAt > Date.now() ? new Date(read.retryAt).toLocaleTimeString(i18n.language) : undefined;
+	return (
+		<div className="flex flex-wrap items-center gap-x-3 gap-y-2 pb-3 text-control text-muted-foreground" role="alert">
+			<span>{message}{time ? ` ${t("pr.details.retryAfter", { time })}` : null}</span>
+			<Button loading={read.retrying} loadingLabel={t("chat.startup.retrying")} onClick={read.retry} size="sm" variant="secondary">{t("inspector.review.retry")}</Button>
+			<ProductExternalLink className="underline underline-offset-2" href={prBrowserUrl(pr)}>{t("pr.comments.openOnProvider")}</ProductExternalLink>
+		</div>
+	);
+}
+
+export function prCommentsIncomplete(pr: SessionPRSummary): boolean {
+	return pr.unavailableSections?.some((key) => key === "threads" || key === "reviews" || key === "conversation") ?? false;
+}
+
 /** Everything the Comments section lists for a PR: top-level comments, reviews with a body, and review threads. */
 export function prCommentCount(pr: SessionPRSummary): number {
 	return (pr.conversation?.length ?? 0)
 		+ (pr.review.reviews ?? []).filter((review) => review.body?.trim()).length
 		+ (pr.threads ?? []).filter((thread) => thread.comments.length > 0).length;
+}
+
+/** Whether the Comments section shows the comment with this anchor. */
+export function prShowsComment(pr: SessionPRSummary, anchor: string): boolean {
+	return [
+		...(pr.conversation ?? []).map((comment) => comment.url),
+		...(pr.review.reviews ?? []).filter((review) => review.body?.trim()).map((review) => review.reviewUrl),
+		...(pr.threads ?? []).flatMap((thread) => thread.comments.map((comment) => comment.url)),
+	].some((url) => prCommentAnchor(url) === anchor);
 }
 
 type Item =
@@ -47,12 +82,6 @@ const time = (value?: string | null) => {
 // font (styles.css), so the containers carry the text size.
 const foldHeaderClass = "flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs font-medium leading-4 text-muted-foreground transition-colors hover:bg-interactive-hover/20 hover:text-foreground";
 const showMoreClass = "inline-flex items-center rounded-sm font-medium text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
-
-/** Quotes a comment as markdown for the chat: who, where, and what they wrote. */
-export function quoteForChat(author: string, body: string, where: string, url?: string): string {
-	const head = `**@${sanitizeWorkerMessagePart(author)}** ${sanitizeWorkerMessagePart(where)}${url ? ` (${sanitizeWorkerMessagePart(url)})` : ""}:`;
-	return [head, ...sanitizeWorkerMessagePart(body.trim()).split("\n")].map((line) => `> ${line}`).join("\n");
-}
 
 /** How long a comment's menu says "Added to chat" before offering it again. */
 export const ADDED_TO_CHAT_MS = 2500;
@@ -127,13 +156,27 @@ const isLong = (body: string) => body.length > 360 || body.split("\n").length > 
 const clampClass = "line-clamp-6 max-h-[6lh] overflow-hidden";
 const roomyTextClass = "text-sm leading-[1.6]";
 
-function useCommentFold(body: string) {
+/** Opens a fold once for each new `reveal`, so the reader can close it again. */
+function useReveal(reveal: number | undefined, open: () => void) {
+	const [revealed, setRevealed] = useState<number>();
+	if (reveal === undefined || reveal === revealed) return;
+	setRevealed(reveal);
+	open();
+}
+
+function useCommentFold(body: string, reveal?: number) {
 	const [expanded, setExpanded] = useState<boolean>();
-	const open = expanded ?? /<details[\s>]/i.test(body);
+	useReveal(reveal, () => setExpanded(true));
+	// Sections, media and diagrams start open: six lines would cut a picture in half.
+	const open = expanded ?? /<details[\s>]|<img[\s>]|!\[|<video[\s>]|user-attachments\/assets\/|(?:```|~~~)[ \t]*mermaid/i.test(body);
 	const long = isLong(body);
 	const id = useId();
 	return {
-		long, open, id, setOpen: setExpanded,
+		long, open, id,
+		setOpen: (next: boolean) => {
+			if (!next) pauseVideos(document.getElementById(id));
+			setExpanded(next);
+		},
 		contentProps: {
 			id,
 			className: cn("min-w-0", long && !open && clampClass),
@@ -144,9 +187,9 @@ function useCommentFold(body: string) {
 	};
 }
 
-export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }) {
+export function PRCommentBody({ body, reveal, roomy }: { body: string; reveal?: number; roomy?: boolean }) {
 	const { t } = useTranslation();
-	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body, reveal);
 	return (
 		<div className="flex min-w-0 flex-col gap-0.5">
 			<div {...contentProps}>
@@ -163,8 +206,9 @@ export function PRCommentBody({ body, roomy }: { body: string; roomy?: boolean }
 	);
 }
 
-function Fold({ children, count, defaultOpen, label, testId }: { children: ReactNode; count: number; defaultOpen: boolean; label: string; testId: string }) {
+function Fold({ children, count, defaultOpen, label, reveal, testId }: { children: ReactNode; count: number; defaultOpen: boolean; label: string; reveal?: number; testId: string }) {
 	const [open, setOpen] = useState(defaultOpen);
+	useReveal(reveal, () => setOpen(true));
 	const id = useId();
 	if (count === 0) return null;
 	return (
@@ -186,7 +230,9 @@ type FootAction = { label: string; icon?: ReactNode; onClick: () => void; disabl
  * Reply in plain sight, with Expand for long text across from it. Everything
  * else sits in its menu.
  */
-export function PRCommentCard({ author, at, body, bot, children, foot, label, location, menu, muted, note, reply, roomy, sent, status }: {
+export function PRCommentCard({ anchor, author, at, body, bot, children, foot, label, location, menu, muted, note, reply, reveal, roomy, sent, status }: {
+	/** Where a link to the comment lands. */
+	anchor?: string;
 	author: string;
 	at?: string | null;
 	body: string;
@@ -205,6 +251,8 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	note?: ReactNode;
 	/** The reply box, open in place under the card's actions. */
 	reply?: ReactNode;
+	/** A new value opens the card's long text. */
+	reveal?: number;
 	/** Reading size, for the PR's tab; the sidebar stays compact. */
 	roomy?: boolean;
 	sent?: boolean;
@@ -212,10 +260,10 @@ export function PRCommentCard({ author, at, body, bot, children, foot, label, lo
 	status?: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const { long, open, id, setOpen, contentProps } = useCommentFold(body);
+	const { long, open, id, setOpen, contentProps } = useCommentFold(body, reveal);
 	const menuItems = menu[0] === "separator" ? menu.slice(1) : menu;
 	return (
-		<article aria-label={label} className={cn("flex min-w-0 flex-col rounded-(--radius-control) border border-border", roomy ? "gap-3 px-4 pb-3 text-sm" : "gap-2.5 px-3 pb-2.5 text-control", muted ? "bg-(--color-bg-settings-input)" : "bg-background")}>
+		<article aria-label={label} data-pr-comment={anchor} className={cn("flex min-w-0 flex-col rounded-(--radius-control) border border-border", roomy ? "gap-3 px-4 pb-3 text-sm" : "gap-2.5 px-3 pb-2.5 text-control", muted ? "bg-(--color-bg-settings-input)" : "bg-background")}>
 			<div className={cn("flex min-w-0 items-center gap-2 rounded-t-(--radius-control) border-b border-border bg-card py-2", roomy ? "-mx-4 px-4" : "-mx-3 px-3")}>
 				<PRAvatar bot={bot} name={author} size={roomy ? "lg" : "md"} />
 				<span className="min-w-0 truncate font-medium text-foreground">{author}</span>
@@ -343,12 +391,15 @@ function useAttachmentConsent(location: string) {
 	return { confirm, dialog };
 }
 
-export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewInDiff, pr, session }: {
+export function PRComments({ detailsFailed, detailsUnsupported, hostId, incomplete, linked, onViewInDiff, pr, session }: {
 	/** The reads of a PR's missing details failed (see usePRDetailsLoad). */
 	detailsFailed?: boolean;
 	/** No details are read for this PR (an AO Cloud control plane without pull-request-actions). */
 	detailsUnsupported?: boolean;
+	incomplete?: boolean;
 	hostId?: string;
+	/** The comment a link asked for; a new key asks again. */
+	linked?: { anchor: string; key: number };
 	/** Opens a review thread's file in the diff at its line. */
 	onViewInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	pr: SessionPRSummary;
@@ -357,7 +408,6 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const { t } = useTranslation();
 	const detailsStatus = prDetailsStatus(pr, { failed: detailsFailed, unsupported: detailsUnsupported });
 	// Only the PR view's review draws threads on their lines; without it View in diff opens the file at the line.
-	const prView = usePRViewEnabled();
 	const [replying, setReplying] = useState<string | null>(null);
 	// Threads resolved from here, shown as resolved at once rather than after the next summary.
 	const [resolvedHere, setResolvedHere] = useState<ReadonlySet<string>>(() => new Set());
@@ -392,10 +442,28 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const addToChat = useAddTextToChat(session.id, hostId);
 	// Who AO posts as. Reply is for other people's comments, as on GitHub; until
 	// the login is known, every comment offers it.
-	// A Cloud session posts as the person's linked GitHub account, which the local daemon does not know.
-	const localLogin = useQuery({ queryKey: ["github-status"], queryFn: getGitHubStatus, staleTime: 5 * 60_000, enabled: canWrite && !session.cloud }).data?.login;
-	// The local GitHub account is not the person's on AO Cloud, even from a cached read.
-	const login = session.cloud ? undefined : localLogin;
+	// A Cloud session posts as the person's linked GitHub account; a remote one as its host's.
+	const { client: cloudClient, baseUrl: cloudBaseUrl, ready: cloudReady } = useCloudCp(Boolean(session.cloud));
+	const daemonLogin = useQuery({
+		queryKey: hostId ? ["github-status", hostId] : ["github-status"],
+		queryFn: hostId
+			? async () => {
+				const { data, error, response } = await clientForSessionHost(hostId).GET("/api/v1/github/status");
+				if (error) throw apiErrorException(error, `Failed to read GitHub status (${response.status})`);
+				return data;
+			}
+			: getGitHubStatus,
+		staleTime: 5 * 60_000,
+		enabled: canWrite && !session.cloud,
+	}).data?.login;
+	const cloudLogin = useQuery({
+		queryKey: ["cloud-github-user", cloudBaseUrl],
+		queryFn: ({ signal }) => cloudClient.getGitHubUser({ signal }),
+		staleTime: 5 * 60_000,
+		enabled: canWrite && Boolean(session.cloud) && cloudReady,
+	}).data?.login;
+	// This computer's GitHub account is not the person's on AO Cloud, even from a cached read.
+	const login = session.cloud ? cloudLogin : daemonLogin;
 	const viewer = login?.toLowerCase();
 	const mine = (author: string) => viewer !== undefined && author.replace(/^@/, "").toLowerCase() === viewer;
 	const post = useMutation({
@@ -472,7 +540,7 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	const viewInDiff = (thread: Thread, url?: string) => {
 		if (url && !prCheckedOut(pr, session.branchState)) window.open(prThreadDiffUrl(url), "_blank", "noopener,noreferrer");
 		// Only at the PR's own head can the session's diff draw the thread on its line.
-		else onViewInDiff?.({ path: thread.path ?? "", line: thread.line ?? undefined, threadId: prView && pr.provider === "github" && pr.headSha === session.branchState?.head && thread.line ? thread.id : undefined });
+		else onViewInDiff?.({ path: thread.path ?? "", line: thread.line ?? undefined, threadId: pr.provider === "github" && pr.headSha === session.branchState?.head && thread.line ? thread.id : undefined });
 	};
 	const linkActions = (url?: string): MenuAction[] => url ? [
 		"separator",
@@ -552,15 +620,19 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 		return quoteForChat(item.comment.author, item.comment.body, prWhere, item.comment.url);
 	};
 
+	const revealOf = (url?: string) => linked && prCommentAnchor(url) === linked.anchor ? linked.key : undefined;
+	const linkedMissing = !incomplete && linked && detailsStatus !== "pending" && !prShowsComment(pr, linked.anchor);
+	const revealResolved = resolved.some((item) => item.kind === "thread" && item.thread.comments.some((comment) => revealOf(comment.url))) ? linked?.key : undefined;
+
 	// A thread's replies as they are; a quote reply without the quote and the @mention of `answering`.
-	const replyList = (replies: { id: string; author: string; isBot: boolean; body: string; createdAt?: string | null }[], answering?: string) => replies.map((reply) => (
-		<div className="flex min-w-0 flex-col gap-1 border-l-2 border-border-strong pl-2.5" data-testid="pr-comment-reply" key={reply.id}>
+	const replyList = (replies: { id: string; author: string; isBot: boolean; body: string; createdAt?: string | null; url?: string }[], answering?: string) => replies.map((reply) => (
+		<div className="flex min-w-0 flex-col gap-1 border-l-2 border-border-strong pl-2.5" data-pr-comment={prCommentAnchor(reply.url)} data-testid="pr-comment-reply" key={reply.id}>
 			<span className="flex min-w-0 items-center gap-1.5 text-control">
 				<PRAvatar bot={reply.isBot} name={reply.author} size="sm" />
 				<span className="truncate font-semibold text-foreground">{reply.author}</span>
 				{reply.createdAt ? <span className="text-muted-foreground">{formatTimeCompact(reply.createdAt)}</span> : null}
 			</span>
-			<PRCommentBody body={answering ? ownWords(reply.body, answering) || reply.body : reply.body} roomy />
+			<PRCommentBody body={answering ? ownWords(reply.body, answering) || reply.body : reply.body} reveal={revealOf(reply.url)} roomy />
 		</div>
 	));
 	const card = (item: Item) => {
@@ -572,6 +644,8 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			return (
 				<div data-kind="thread" key={item.key}>
 					<PRCommentCard
+						anchor={prCommentAnchor(first?.url)}
+						reveal={revealOf(first?.url)}
 						at={first?.createdAt}
 						author={first?.author ?? ""}
 						body={first?.body ?? ""}
@@ -605,6 +679,8 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 			return (
 				<div data-kind="review" key={item.key}>
 					<PRCommentCard
+						anchor={prCommentAnchor(review.reviewUrl)}
+						reveal={revealOf(review.reviewUrl)}
 						at={review.submittedAt}
 						author={review.reviewerId}
 						body={review.body ?? ""}
@@ -636,6 +712,8 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 		return (
 			<div data-kind="comment" key={item.key}>
 				<PRCommentCard
+					anchor={prCommentAnchor(comment.url)}
+					reveal={revealOf(comment.url)}
 					at={comment.createdAt}
 					author={comment.author}
 					body={comment.body}
@@ -674,11 +752,19 @@ export function PRComments({ detailsFailed, detailsUnsupported, hostId, onViewIn
 	return (
 		<div className="flex min-w-0 flex-col gap-3 text-sm" data-testid="pr-comments">
 			{consent.dialog}
-			{items.length === 0 ? (
+			{linkedMissing ? (
+				<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-control text-muted-foreground" data-pr-comment={linked.anchor} data-testid="pr-comment-missing" role="status">
+					<span className="min-w-0">{t("pr.comments.linkedMissing")}</span>
+					<Button asChild size="xs" variant="secondary">
+						<ProductExternalLink href={`${prBrowserUrl(pr)}#${linked.anchor}`}>{t("pr.comments.openOnProvider")}</ProductExternalLink>
+					</Button>
+				</div>
+			) : null}
+			{!incomplete && items.length === 0 ? (
 				<p className="m-0 px-0.5 text-xs text-passive">{detailsStatus ? t(prDetailsStatusMessage[detailsStatus]) : t("pr.comments.none")}</p>
 			) : null}
 			{main.length > 0 ? <div className="flex min-w-0 flex-col gap-3" data-testid="pr-comments-main">{[...main].reverse().map(card)}</div> : null}
-			<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
+			<Fold count={resolved.length} defaultOpen={false} label={t("pr.comments.resolvedThreads")} reveal={revealResolved} testId="pr-comments-resolved">{resolved.map(card)}</Fold>
 			{canWrite ? newComment : null}
 		</div>
 	);

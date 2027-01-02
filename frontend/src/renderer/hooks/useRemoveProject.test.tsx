@@ -79,7 +79,7 @@ function setup({ viewing = false, cloud = { client: {} as CloudCpClient, orgId: 
 			...(queryClient.getQueryData<WorkspaceSummary[]>(remoteWorkspaceQueryKey("box-a")) ?? [])]
 			.find((item) => isRemoveTarget(item, projectId, hostId, cloud));
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-	const view = renderHook(() => useRemoveProject({ findWorkspace, isViewing, cloud }), { wrapper });
+	const view = renderHook(() => useRemoveProject({ findWorkspace, isViewing, cloud: { ...cloud, baseUrl: "https://cp.example", userId: "me" } }), { wrapper });
 	return { queryClient, remove: view.result.current, isViewing };
 }
 
@@ -381,16 +381,19 @@ describe("useRemoveProject", () => {
 		const deleteProject = vi.fn().mockRejectedValue(new Error("Not the project owner"));
 		const { queryClient, remove } = setup({ cloud: { client: { deleteProject } as unknown as CloudCpClient, orgId: "org-1" } });
 		const ownKey = [...cloudProjectsQueryKey, "https://cp.example", "org-1"];
-		const sharedKey = [...sharedCloudWorkspacesQueryKey, "https://cp.example"];
+		const sharedKey = [...sharedCloudWorkspacesQueryKey, "https://cp.example", "me"];
+		const otherKey = [...sharedCloudWorkspacesQueryKey, "https://cp.example", "other"];
 		queryClient.setQueryDefaults(cloudProjectsQueryKey, { queryFn: async () => [] });
 		queryClient.setQueryDefaults(sharedCloudWorkspacesQueryKey, { queryFn: async () => [shared] });
 		queryClient.setQueryData(ownKey, []);
 		queryClient.setQueryData(sharedKey, [shared]);
+		queryClient.setQueryData(otherKey, []);
 
 		act(() => remove("cloud-1"));
 
 		await waitFor(() => expect(toasts()[0]).toMatchObject({ title: "Could not remove theirs", body: "Not the project owner", tone: "error" }));
 		expect(isOptimisticallyRemovedProject("cloud-1", undefined, true)).toBe(false);
+		expect(queryClient.getQueryData(otherKey)).toEqual([]);
 		expect(toasts()[0]?.action?.label).toBe("Retry");
 	});
 

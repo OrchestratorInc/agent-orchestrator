@@ -22,6 +22,9 @@ func TestClassifyFailure(t *testing.T) {
 		{name: "version probe failed", message: "run opencode version probe: exit status 1", output: "npm warn ETIMEDOUT retrying", want: FailureVerifyFailed},
 		{name: "managed copy did not start", message: "The new Codex did not start.", want: FailureVerifyFailed},
 		{name: "managed version mismatch", message: "The new Codex reports 0.40.0, not 0.41.0.", want: FailureVerifyFailed},
+		{name: "another tool answers after the update", message: `The update finished, but Orchestrator could not read the new version. The updater said: "timed out after 5s"`, output: "grok 2.0.25 (abc, public 1.0.116) [unified]", want: FailureVersionUnreadable},
+		{name: "adapter refuses the new version", message: `resolve installed hermes binary: hermes: /Users/x/.local/bin/hermes: version banner "Hermes Agent v1.1.0" is not a Hermes release line Orchestrator has qualified: agent: binary identity unknown`, want: FailureVersionUnsupported},
+		{name: "saved login rejected", message: "Cursor's update service rejected the CLI's saved login. Log out of Cursor, update, then log in again. (exit status 1)", output: "Error: Update failed: [unauthenticated] Error", want: FailureLoginRejected},
 		{name: "node missing under npm", message: "exit status 127", output: "env: node: No such file or directory\n", want: FailureNodeMissing},
 		{name: "node missing linux env", message: "exit status 127", output: "/usr/bin/env: ‘node’: No such file or directory\n", want: FailureNodeMissing},
 		{name: "npm missing exec", message: `exec: "npm": executable file not found in $PATH`, want: FailureNPMMissing},
@@ -82,7 +85,8 @@ func TestClassifyFailureOnlyForFailedJobs(t *testing.T) {
 // so it must list exactly the causes classifyFailure can return.
 func TestFailureCauseEnumMatchesTheClosedList(t *testing.T) {
 	want := []FailureCause{
-		FailureTimeout, FailureNotFoundAfterInstall, FailureVerifyFailed, FailureNodeMissing, FailureNPMMissing,
+		FailureTimeout, FailureNotFoundAfterInstall, FailureVerifyFailed, FailureVersionUnreadable,
+		FailureVersionUnsupported, FailureLoginRejected, FailureNodeMissing, FailureNPMMissing,
 		FailureBrewMissing, FailureToolMissing, FailureXcodeToolsMissing, FailureDiskFull, FailurePermissionDenied,
 		FailureNetwork, FailureLocked, FailureExitNonzero, FailureOther,
 	}

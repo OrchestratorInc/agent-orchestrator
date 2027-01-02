@@ -222,34 +222,57 @@ func (a *Agy) Prepare(home string) error {
 	if home == "" {
 		return nil
 	}
-	err := a.prepare(home)
+	err := a.prepare(filepath.Clean(home))
 	if err == nil || errors.Is(err, ports.ErrAgentAccountUnshared) {
 		return err
 	}
 	return errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
 }
 
+func checkAgyPrivateDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return errors.Errorf("agy private folder %q is not a real directory", path)
+	}
+	return nil
+}
+
 func (a *Agy) prepare(home string) error {
+	if a.DeviceHome == "" {
+		return errors.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
+	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
 	}
-	if a.DeviceHome == "" {
-		return errors.Errorf("%w: the computer's own agy folder is unknown", ports.ErrAgentAccountUnshared)
+	if err := checkAgyPrivateDir(home); err != nil {
+		return err
+	}
+	for _, dir := range agyStorageDirs {
+		account := filepath.Join(home, dir)
+		if err := os.MkdirAll(account, 0o700); err != nil {
+			return err
+		}
+		if err := checkAgyPrivateDir(account); err != nil {
+			return err
+		}
+		if err := checkAgyPrivateDir(filepath.Join(account, "cache")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	errs := []error{
 		unlinkSharedMarker(home),
 		shareAgyEntries(home, a.DeviceHome, nil, func(name string, _ bool) bool {
-			return !slices.Contains(agyStorageDirs, name) && !agyTopPrivate[name] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
+			lower := strings.ToLower(name)
+			return !slices.Contains(agyStorageDirs, lower) && !agyTopPrivate[lower] && !agyCredentialName(name) && !strings.HasSuffix(name, ".tmp")
 		}),
 	}
 	for _, dir := range agyStorageDirs {
 		account, device := filepath.Join(home, dir), filepath.Join(a.DeviceHome, dir)
-		if err := os.MkdirAll(account, 0o700); err != nil {
-			errs = append(errs, err)
-			continue
-		}
 		errs = append(errs, shareAgyEntries(account, device, agyKnownShared, func(name string, dir bool) bool {
-			return !agyPrivate[name] && !agyCredentialName(name) && (dir || agySharedFiles[name])
+			return !agyPrivate[strings.ToLower(name)] && !agyCredentialName(name) && (dir || agySharedFiles[name])
 		}))
 		carryOnboarding(device, account)
 	}

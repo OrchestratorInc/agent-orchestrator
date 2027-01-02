@@ -20,6 +20,8 @@ func (s repliedStore) TurnStart(context.Context, string, string) (domain.TurnSta
 	return s.start, true, nil
 }
 
+func (s repliedStore) UserSteeredTurn(context.Context, string) (bool, error) { return false, nil }
+
 type oneSession struct{ rec domain.SessionRecord }
 
 func (s oneSession) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {

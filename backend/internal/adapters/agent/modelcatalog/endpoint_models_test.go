@@ -50,6 +50,9 @@ func TestCodexEndpointListsTheEndpointModels(t *testing.T) {
 	if catalog.Models[0].IsDefault || !catalog.Models[1].IsDefault {
 		t.Fatalf("models = %+v, want the saved endpoint model as the default", catalog.Models)
 	}
+	if !catalog.CustomEndpoint {
+		t.Fatal("want CustomEndpoint=true for a Codex custom endpoint catalog")
+	}
 }
 
 // A refused key or an endpoint without a listing fails discovery, so the
@@ -110,8 +113,8 @@ func TestCodexEndpointWithoutAListingOffersItsAddedModels(t *testing.T) {
 
 	// An empty listing is no listing: the endpoint's own models are offered.
 	status = http.StatusOK
-	if catalog, err := d.Discover(context.Background(), request); err != nil || len(catalog.Models) != 2 || catalog.Source != "configured" {
-		t.Fatalf("empty listing: catalog = %+v, err = %v; want the default then the added model", catalog, err)
+	if catalog, err := d.Discover(context.Background(), request); err != nil || len(catalog.Models) != 2 || catalog.Source != "configured" || !catalog.CustomEndpoint {
+		t.Fatalf("empty listing: catalog = %+v, err = %v; want the default then the added model with CustomEndpoint=true", catalog, err)
 	}
 	status = http.StatusNotFound
 

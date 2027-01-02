@@ -15,6 +15,7 @@ import {
 	useOnboardingActivation,
 } from "../../lib/onboarding-telemetry";
 import type { OnboardingProjectEntry } from "../../lib/onboarding-telemetry-schema";
+import { skipIntroScreens } from "../../lib/skip-intro-screens";
 import { useUiStore } from "../../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 
@@ -166,6 +167,7 @@ function expired(run: FunnelState) {
 
 /** Starts measuring from the first step. */
 export function startFirstTaskFunnel({ replay = false, addProjectOpen = false }: { replay?: boolean; addProjectOpen?: boolean } = {}) {
+	if (skipIntroScreens) return;
 	setState({
 		step: "project",
 		known: null,

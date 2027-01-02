@@ -19,7 +19,7 @@ import {
 	npmInvocation,
 	patchClaudeHibernationCheck,
 	patchClaudeHistoryReplay,
-	patchClaudePlaceholderTurn,
+	patchClaudeSteering,
 	patchClaudeDenyReason,
 	patchClaudePermissionFallback,
 	patchClaudeMcpServers,
@@ -52,8 +52,6 @@ describe("runtimeSourceFiles", () => {
 			"package.json",
 			"package-lock.json",
 			"claude-host.mjs",
-			"sandbox-launcher.mjs",
-			"sandbox-policy.mjs",
 		]);
 	});
 });
@@ -788,84 +786,43 @@ async function replay(current, detached) {
 	});
 });
 
-describe("patchClaudePlaceholderTurn", () => {
-	const source = `async function handle(message, session, asyncTasks, params) {
-                this.startAutonomousCycle(params.sessionId, session, message);
-                if (message.type === "result") {
-                        const isAutonomousResult = true;
-                        const endsOwnCycle = isAutonomousResult || noTurnOwnsCycle();
-                        if (endsOwnCycle && asyncTasks.autonomousTurnOpen && (message.num_turns > 0 || message.is_error)) {
-                            await asyncTasks.autonomousTurnEnded("completed");
-                        }
-                        session.owedTrailingIdles++;
-                }
-                if (message.type === "system") {
-                                if (message.state === "idle") {
-                                    if (session.owedTrailingIdles === 0 && asyncTasks.autonomousTurnOpen) await asyncTasks.autonomousTurnEnded("completed");
-                                    session.owedTrailingIdles = Math.max(0, session.owedTrailingIdles - 1);
-                                }
-                }
-}`;
-	const placeholder = { type: "result", num_turns: 0, is_error: false };
-	const reply = { type: "result", num_turns: 1, is_error: false };
-	const idle = { type: "system", state: "idle" };
-	const output = { type: "assistant", parent_tool_use_id: null };
-	const subagentOutput = { type: "assistant", parent_tool_use_id: "agent" };
-
-	function chat(text) {
-		const handle = new Function("noTurnOwnsCycle", `${text}\nreturn handle;`)(() => false);
-		const ended = [];
-		const asyncTasks = {
-			autonomousTurn: undefined,
-			get autonomousTurnOpen() { return this.autonomousTurn !== undefined; },
-			async autonomousTurnEnded(state) { ended.push([this.autonomousTurn, state]); this.autonomousTurn = undefined; },
+describe("patchClaudeSteering", () => {
+	it("interrupts generation but waits for all foreground tools and open requests", () => {
+		const path = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(path, `(params, session, options = {}) => {
+			const turnInFlight = (session.turnQueue ?? []).find((turn) => !turn.settled);
+			function blocksForeground(session, agentID) {
+				return !session.liveBackgroundTasks.get(agentID).backgrounded;
+			}
+			function recordForegroundToolCall(turn, id) {
+				if (session.emittedToolCalls.has(id)) turn.foregroundToolCallIds.add(id);
+			}
+			for (const id of session.emittedToolCalls) recordForegroundToolCall(turnInFlight, id);
+			const steeringPriority = (open, interrupt) => open ? "later" : interrupt ? "now" : "next";
+			const userMessage = {};
+			userMessage.priority = steeringPriority((session.openUserInputs?.size ?? 0) > 0, options.interrupt);
+			return userMessage.priority;
+		}`);
+		patchClaudeSteering(path);
+		const steer = new Function(`return ${readFileSync(path, "utf8")}`)();
+		const human = { _meta: { "orchestrator.inc/interrupt": true } };
+		const session = {
+			turnQueue: [{ foregroundToolCallIds: new Set() }],
+			emittedToolCalls: new Set(["question"]), liveBackgroundTasks: new Map(), openUserInputs: new Set(["question"]),
 		};
-		const session = { owedTrailingIdles: 0 };
-		const agent = { startAutonomousCycle() {} };
-		return { asyncTasks, ended, send: async (...messages) => {
-			for (const message of messages) await handle.call(agent, message, session, asyncTasks, { sessionId: "s" });
-		} };
-	}
-
-	const runtime = "    autonomousTurn;\n    async autonomousTurnEnded(state) {}";
-
-	function adapter(text, tasks = runtime) {
-		const directory = temporaryDirectory();
-		mkdirSync(join(directory, "v1"));
-		writeFileSync(join(directory, "async-tasks.js"), tasks);
-		const path = join(directory, "v1", "acp-agent.js");
-		writeFileSync(path, text);
-		return path;
-	}
-
-	function patched() {
-		const path = adapter(source);
-		patchClaudePlaceholderTurn(path);
-		return readFileSync(path, "utf8");
-	}
-
-	it("ends a turn that Claude Code closes without a reply once it goes idle", async () => {
-		const { asyncTasks, ended, send } = chat(patched());
-		asyncTasks.autonomousTurn = "notice";
-		await send(placeholder, subagentOutput, idle);
-		expect(ended).toEqual([["notice", "completed"]]);
-	});
-
-	it("keeps the turn open when the placeholder's idle comes after the reply starts", async () => {
-		const { asyncTasks, ended, send } = chat(patched());
-		asyncTasks.autonomousTurn = "notice";
-		await send(placeholder, output, idle);
-		expect(ended).toEqual([]);
-		await send(reply);
-		expect(ended).toEqual([["notice", "completed"]]);
-	});
-
-	it("fails packaging when the upstream turn handling changes", () => {
-		for (const [text, tasks] of [[source.replace("const endsOwnCycle", "const ownCycle"), runtime], [source, runtime.replace("autonomousTurn;", "currentTurn;")]]) {
-			const path = adapter(text, tasks);
-			expect(() => patchClaudePlaceholderTurn(path)).toThrow("placeholder turn patch");
-			expect(readFileSync(path, "utf8")).toBe(text);
-		}
+		expect(steer(human, session)).toBe("later");
+		session.openUserInputs.clear();
+		session.emittedToolCalls.delete("question");
+		expect(steer(human, session)).toBe("now");
+		expect(steer({}, session)).toBe("next");
+		session.emittedToolCalls.add("edit");
+		expect(steer(human, session)).toBe("next");
+		session.liveBackgroundTasks.set("bash", { backgrounded: false });
+		session.emittedToolCalls.delete("edit");
+		expect(steer(human, session)).toBe("next");
+		expect(steer({}, session, { interrupt: true })).toBe("now");
+		session.liveBackgroundTasks.delete("bash");
+		expect(steer(human, session)).toBe("now");
 	});
 });
 

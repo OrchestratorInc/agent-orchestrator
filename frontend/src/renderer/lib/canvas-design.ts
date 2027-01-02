@@ -3,8 +3,8 @@
 // by the app into the frame's source here, with no agent turn.
 import { DESIGN_PROPS, type DesignStyle } from "./canvas-comments";
 
-/** One element's edit: the styles to set ("" removes one) and, for an element holding text alone, its text. */
-export type DesignEdit = { path: string; tag: string; text?: string; style: DesignStyle };
+/** One element's edit: the styles to set ("" removes one), for an element holding text alone its text, and for an image its picture. */
+export type DesignEdit = { path: string; tag: string; text?: string; src?: string; style: DesignStyle };
 
 /** Font stacks the bar offers besides the page's own. */
 export const DESIGN_FONTS: readonly { label: string; value: string }[] = [
@@ -71,7 +71,7 @@ export function applyDesignEdit(html: string, edit: DesignEdit): { html: string 
 /** Two edits of one element as one: the later one's values win. */
 export function mergeDesignEdits(earlier: DesignEdit | null, later: DesignEdit): DesignEdit {
 	if (!earlier || earlier.path !== later.path) return later;
-	return { path: later.path, tag: later.tag, style: { ...earlier.style, ...later.style }, text: later.text ?? earlier.text };
+	return { path: later.path, tag: later.tag, style: { ...earlier.style, ...later.style }, text: later.text ?? earlier.text, src: later.src ?? earlier.src };
 }
 
 /** A computed colour as #rrggbb for a colour input, or null when it is (nearly) transparent. */

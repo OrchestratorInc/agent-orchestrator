@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 import { describe, expect, it } from "vitest";
 import { fileRoute } from "../files/navigation";
 import { chatFileReference, isAbsoluteFileReference, isBareFileReference, matchAbsoluteFile, matchBareFile } from "./fileLinks";
@@ -7,6 +9,8 @@ describe("chat file links", () => {
 		expect(chatFileReference("frontend/src/main/browser-view-host.ts:1748")).toEqual({ path: "frontend/src/main/browser-view-host.ts", line: 1748 });
 		expect(chatFileReference("frontend/src/renderer/hooks/useBrowserView.ts:1182:7")).toEqual({ path: "frontend/src/renderer/hooks/useBrowserView.ts", line: 1182 });
 		expect(chatFileReference("lib/api.ts#L12-L20")).toEqual({ path: "lib/api.ts", line: 12 });
+		expect(chatFileReference("src/a.ts:30:5#L10-L20")).toEqual({ path: "src/a.ts", line: 10 });
+		expect(chatFileReference("a.ts:30#L10")).toEqual({ path: "a.ts", line: 10 });
 		expect(chatFileReference("./README.md")).toEqual({ path: "README.md" });
 		expect(chatFileReference("README.md:12")).toEqual({ path: "README.md", line: 12 });
 	});
@@ -30,6 +34,7 @@ describe("chat file links", () => {
 
 	it("takes a known extensionless file at a line, but not a host and port", () => {
 		expect(chatFileReference("Dockerfile:12")).toEqual({ path: "Dockerfile", line: 12 });
+		expect(chatFileReference("Dockerfile:0")).toEqual({ path: "Dockerfile" });
 		expect(chatFileReference("Makefile:8")).toEqual({ path: "Makefile", line: 8 });
 		expect(chatFileReference("Dockerfile")).toBeUndefined();
 		expect(chatFileReference("localhost:3000")).toBeUndefined();

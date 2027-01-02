@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { WebView } from "react-native-webview";
+import type { Attempt } from "./artifactFrames";
 import { CARD_PAGE_LIMITS } from "./artifactPageInliner";
 import { artifactViewKind, isTextArtifact, looksBinary, type SessionArtifact } from "./artifacts";
 import { cachedThumbnailText, MAX_THUMBNAIL_TEXT_BYTES, THUMBNAIL_PAGE_WIDTH, THUMBNAIL_TEXT_CHARS, thumbnailPageHtml, thumbnailScale } from "./artifactThumbnailModel";
-import { ChatMarkdown } from "./chat/ChatMarkdown";
+import { ChatMarkdown, ThumbnailImages } from "./chat/ChatMarkdown";
 import { useRenderTheme } from "./chat/RenderFrame";
 import { renderThemeScript, withRenderTheme } from "./chat/renderFrameModel";
 import type { ArtifactsBackend } from "./artifactsBackend";
@@ -24,6 +25,8 @@ export function hasContentThumbnail(artifact: Pick<SessionArtifact, "path" | "ki
 	return kind === "html" || ((kind === "markdown" || kind === "text" || kind === "table" || kind === "diagram") && isTextArtifact(artifact) && artifact.size <= MAX_THUMBNAIL_TEXT_BYTES);
 }
 
+type Paint = { attempt?: Attempt; onPaint?(): void; onFailed(error?: unknown): void };
+
 /**
  * A peek at an artifact's contents on its gallery card, as the desktop gallery
  * shows it: an HTML page drawn small, a markdown document drawn small, or a
@@ -32,15 +35,13 @@ export function hasContentThumbnail(artifact: Pick<SessionArtifact, "path" | "ki
  * when it cannot, and takes no touches, so the card's own tap and long-press
  * still work.
  */
-export function ArtifactThumbnail({ backend, sessionId, artifact, visible, versionOf, onFailed }: {
+export function ArtifactThumbnail({ backend, sessionId, artifact, visible, versionOf, onFailed, attempt, onPaint }: Paint & {
 	backend: ArtifactsBackend;
 	sessionId: string;
 	artifact: SessionArtifact;
 	visible: boolean;
 	/** A listed file's modified time, for the images a markdown card shows. */
 	versionOf(path: string): string | undefined;
-	/** The preview cannot load; the card shows its icon instead. */
-	onFailed(): void;
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const [size, setSize] = useState({ width: 0, height: 0 });
@@ -52,20 +53,25 @@ export function ArtifactThumbnail({ backend, sessionId, artifact, visible, versi
 	const kind = artifactViewKind(artifact);
 	return (
 		<View pointerEvents="none" style={styles.fill} onLayout={onLayout} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-			{width > 0 && kind === "html" ? <PageThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} width={width} height={height} onFailed={onFailed} />
-				: width > 0 && (kind === "markdown" || kind === "text" || kind === "table" || kind === "diagram") ? <TextThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} width={width} markdown={kind === "markdown"} styles={styles} versionOf={versionOf} onFailed={onFailed} />
+			{width > 0 && kind === "html" ? <PageThumbnail versionOf={versionOf} backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} width={width} height={height} onFailed={onFailed} attempt={attempt} onPaint={onPaint} />
+				: width > 0 && (kind === "markdown" || kind === "text" || kind === "table" || kind === "diagram") ? <TextThumbnail backend={backend} sessionId={sessionId} artifact={artifact} visible={visible} width={width} markdown={kind === "markdown"} styles={styles} versionOf={versionOf} onFailed={onFailed} attempt={attempt} onPaint={onPaint} />
 				: null}
 		</View>
 	);
 }
 
-function PageThumbnail({ backend, sessionId, artifact, visible, width, height, onFailed }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; visible: boolean; width: number; height: number; onFailed(): void }) {
+function PageThumbnail({ versionOf, backend, sessionId, artifact, visible, width, height, onFailed, attempt, onPaint }: Paint & { versionOf(path: string): string | undefined; backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; visible: boolean; width: number; height: number; }) {
 	const styles = useThemedStyles(makeStyles);
 	const web = useRef<WebView>(null);
 	const theme = useRenderTheme();
 	const [loaded, setLoaded] = useState(false);
 	// Small images only: a dozen cards may load at once, and each is drawn small.
-	const inlined = useInlinedArtifactPage({ enabled: visible, backend, sessionId, path: artifact.path, version: artifact.updatedAt, limits: CARD_PAGE_LIMITS });
+	const versions = useRef(versionOf);
+	versions.current = versionOf;
+	const linked = useCallback((path: string) => {
+		return !attempt || attempt.dependOn(path, versions.current(path) !== undefined);
+	}, [attempt]);
+	const inlined = useInlinedArtifactPage({ linked, preservePreview: attempt?.hasPreview, enabled: visible, backend, sessionId, path: artifact.path, version: attempt ? undefined : artifact.updatedAt, signal: attempt?.signal, limits: CARD_PAGE_LIMITS });
 	// The app's theme is written in, so the card paints in it rather than the
 	// system's. Cloud's page has none to take: it is drawn on white, as the
 	// desktop draws it.
@@ -76,8 +82,8 @@ function PageThumbnail({ backend, sessionId, artifact, visible, width, height, o
 	const frame = { width: THUMBNAIL_PAGE_WIDTH, height: Math.ceil(height / scale), transform: [{ scale }] };
 	useEffect(() => setLoaded(false), [html]);
 	const failed = inlined.failed;
-	useEffect(() => { if (failed) onFailed(); }, [failed, onFailed]);
-	// Off screen, the page lets its WebView go; the inlined page stays cached.
+	useEffect(() => { if (failed) onFailed(inlined.error); }, [failed, inlined.error, onFailed]);
+	useEffect(() => { if (loaded && visible) onPaint?.(); }, [loaded, visible, onPaint]);
 	if (!visible || !html) return null;
 	return (
 		// No ARTIFACT_MEDIA_PLAYBACK: a card takes no touches, so it keeps the
@@ -97,44 +103,62 @@ function PageThumbnail({ backend, sessionId, artifact, visible, width, height, o
 			allowsLinkPreview={false}
 			// Only the page itself; a card never navigates.
 			onShouldStartLoadWithRequest={(request) => request.isTopFrame === false || /^(about:|data:)/.test(request.url)}
-			onLoadEnd={() => {
+			onLoad={() => {
 				if (!paper) web.current?.injectJavaScript(renderThemeScript(theme));
 				setLoaded(true);
 			}}
-			onError={onFailed}
+			onError={() => onFailed()}
+			onContentProcessDidTerminate={() => onFailed()}
+			onRenderProcessGone={() => onFailed()}
 		/>
 	);
 }
 
-function TextThumbnail({ backend, sessionId, artifact, visible, width, markdown, styles, versionOf, onFailed }: { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; visible: boolean; width: number; markdown: boolean; styles: ReturnType<typeof makeStyles>; versionOf(path: string): string | undefined; onFailed(): void }) {
+function TextThumbnail({ backend, sessionId, artifact, visible, width, markdown, styles, versionOf, onFailed, attempt, onPaint }: Paint & { backend: ArtifactsBackend; sessionId: string; artifact: SessionArtifact; visible: boolean; width: number; markdown: boolean; styles: ReturnType<typeof makeStyles>; versionOf(path: string): string | undefined; }) {
 	const key = `${backend.key}|${sessionId}|${artifact.path}|${artifact.updatedAt}`;
 	const [text, setText] = useState<{ key: string; value?: string }>();
 	useEffect(() => {
 		if (!visible || text?.key === key) return;
 		let live = true;
-		void cachedThumbnailText(key, async () => {
-			const body = await backend.text(sessionId, artifact.path);
+		const read = async () => {
+			const body = await backend.text(sessionId, artifact.path, attempt?.signal);
 			return looksBinary(body) ? undefined : body.slice(0, THUMBNAIL_TEXT_CHARS);
-		}).then((value) => { if (live) setText({ key, value }); });
+		};
+		void (attempt ? read() : cachedThumbnailText(key, read)).then((value) => { if (live) setText({ key, value }); }, (error) => { if (live) attempt?.finish(undefined, error); });
 		return () => { live = false; };
-	}, [artifact.path, backend, key, sessionId, text?.key, visible]);
+	}, [artifact.path, attempt, backend, key, sessionId, text?.key, visible]);
 	const value = text?.key === key ? text.value?.trim() : undefined;
 	// Read, and nothing to show: unreadable, binary, or empty.
 	const empty = text?.key === key && !value;
 	useEffect(() => { if (empty) onFailed(); }, [empty, onFailed]);
 	// The document's own images, as the viewer shows them.
-	const resolveImage = useCallback((url: string) => backend.markdownImageSource(sessionId, artifact.path, url, versionOf), [artifact.path, backend, sessionId, versionOf]);
+	const resolveImage = useCallback((url: string) => {
+		let allowed = true;
+		const source = backend.markdownImageSource(sessionId, artifact.path, url, (path) => {
+			const version = versionOf(path);
+			if (attempt) allowed = attempt.dependOn(path, version !== undefined);
+			return version;
+		});
+		return allowed ? source : undefined;
+	}, [artifact.path, attempt, backend, sessionId, versionOf]);
 	// Those images load with the credential, and the text may come from memory
 	// while the app reconnects: a document first drawn then waits for the machine
 	// to answer as itself (see heldBackend). One already drawn stays.
 	const drawable = useVerifiedFor(backend, markdown && value ? key : null);
+	const images = useMemo(() => attempt ? {
+		pending: 0,
+		ready() { if (this.pending === 0) onPaint?.(); },
+	} : null, [attempt, onPaint]);
+	useEffect(() => { if (value && (!markdown || drawable)) images?.ready(); }, [value, markdown, drawable, images]);
 	if (!value) return null;
 	if (markdown) {
 		if (!drawable) return null;
 		return (
 			<View style={styles.surface}>
 				<View style={[styles.markdown, { width: width / MARKDOWN_SCALE }]}>
-					<ChatMarkdown text={value} resolveImage={resolveImage} diagrams={false} />
+					<ThumbnailImages.Provider value={images}>
+						<ChatMarkdown text={value} resolveImage={resolveImage} diagrams={false} />
+					</ThumbnailImages.Provider>
 				</View>
 			</View>
 		);

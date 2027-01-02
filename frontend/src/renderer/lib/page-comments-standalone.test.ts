@@ -14,7 +14,10 @@ function bootCloudPage({ framed = true } = {}) {
 	const postMessage = vi.fn();
 	const host = { postMessage };
 	const view: Record<string, unknown> = {
-		addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
+		addEventListener: (name: string, callback: (event: unknown) => void) => {
+			const before = windowEvents.get(name);
+			windowEvents.set(name, before ? (event) => { before(event); callback(event); } : callback);
+		},
 		requestAnimationFrame: (callback: () => void) => callback(),
 		setTimeout: vi.fn(),
 		getComputedStyle: (element: Element) => page.defaultView!.getComputedStyle(element),
@@ -625,5 +628,35 @@ describe("comment mode on a cloud page (pagecomments.Script)", () => {
 		top = 140;
 		cloud.windowEvents.get("resize")?.({});
 		expect(cloud.postMessage).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/commentPickRect", params: { rect: { x: 10, y: 140, w: 200, h: 24 } } }, "*");
+	});
+
+	it("reports which match of the text its reader selected, and nothing before the host asks", () => {
+		const cloud = bootCloudPage();
+		cloud.page.body.innerHTML = "<p>Total 40</p><p>Order <b>total</b></p><p>Total 40</p>";
+		(cloud.view as { setTimeout: unknown }).setTimeout = (callback: () => void) => { callback(); return 1; };
+		const second = cloud.page.body.children[2]!.firstChild!;
+		const select = () => {
+			cloud.page.getSelection()!.setBaseAndExtent(second, 0, second, 8);
+			cloud.emitDocument("selectionchange", { target: cloud.page });
+		};
+		select();
+		expect(cloud.postMessage).not.toHaveBeenCalled();
+		cloud.context({ selections: { on: true, own: "rgb(1, 2, 3)", others: [] } });
+		expect(cloud.postMessage).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/selection", params: { quote: "Total 40", occurrence: 1 } }, "*");
+		cloud.context({ selections: { on: false } });
+		cloud.postMessage.mockClear();
+		cloud.context({ selections: { on: true, own: "rgb(1, 2, 3)", others: [] } });
+		expect(cloud.postMessage).toHaveBeenCalledWith({ jsonrpc: "2.0", method: "ao/selection", params: { quote: "Total 40", occurrence: 1 } }, "*");
+	});
+
+	it("says where the text someone else selected is, by the host's own id for them", () => {
+		const cloud = bootCloudPage();
+		cloud.page.body.innerHTML = "<p>Total 40</p>";
+		cloud.rangeBox(new DOMRect(4, 8, 60, 12));
+		cloud.context({ selections: { on: true, own: "rgb(1, 2, 3)", others: [
+			{ id: "0", color: "rgb(4, 5, 6)", quote: "Total 40", occurrence: 0 },
+			{ id: "1", color: "rgb(4, 5, 6)", quote: "Gone since", occurrence: 0 },
+		] } });
+		expect(cloud.postMessage).toHaveBeenLastCalledWith({ jsonrpc: "2.0", method: "ao/selectionRects", params: { rects: [{ id: "0", rect: { x: 4, y: 8, w: 60, h: 12 } }] } }, "*");
 	});
 });

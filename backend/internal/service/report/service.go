@@ -233,7 +233,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	return created, nil
 }
 
-// SubagentReport is what AO reports for a subagent.
+// SubagentReport is what AO reports for a subagent, or for a worker whose question its orchestrator sees first.
 type SubagentReport struct {
 	// ID is fixed per turn or question, so each is reported once.
 	ID    string
@@ -243,7 +243,7 @@ type SubagentReport struct {
 	Silent bool
 }
 
-// FileForSubagent reports for a subagent to the session that started it.
+// FileForSubagent reports for a subagent to the session that started it, and for a worker to its orchestrator.
 func (s *Service) FileForSubagent(ctx context.Context, subagent domain.SessionRecord, report SubagentReport) error {
 	if _, found, err := s.store.GetReport(ctx, report.ID); err != nil || found {
 		return err

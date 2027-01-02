@@ -87,16 +87,19 @@ describe("handing a follow-up from the new chat page to its session", () => {
 		expect(takeComposerHandoff(sessionId)).toBeUndefined();
 	});
 
-	it("waits for the session's composer to open before sending the follow-up", async () => {
-		const sessionId = "handoff-session-wait";
+	it.each([
+		["open", { disabled: true }, { disabled: false }],
+		["send again", { sendBlockedReason: "Loading" }, { sendBlockedReason: undefined }],
+	])("waits for the session's composer to %s before sending the follow-up", async (wait, blocked, ready) => {
+		const sessionId = `handoff-session-wait-${wait}`;
 		handOffComposerDraft(sessionId, { text: "Also add tests", send: true });
 		const onSend = vi.fn().mockResolvedValue(undefined);
-		const view = renderComposer({ draftSessionId: sessionId, onSend, disabled: true });
+		const view = renderComposer({ draftSessionId: sessionId, onSend, ...blocked });
 		await act(async () => {});
 		expect(onSend).not.toHaveBeenCalled();
 		expect(screen.getByLabelText("Message the agent")).toHaveTextContent("Also add tests");
 
-		view.update({ disabled: false, willQueue: true });
+		view.update({ ...ready, willQueue: true });
 
 		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
 		expect(onSend.mock.calls[0][0]).toBe("Also add tests");

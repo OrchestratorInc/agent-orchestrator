@@ -15,14 +15,14 @@ const inFlight = new Set<string>();
 
 type RemoteSessionPin = { id: string; isPinned?: boolean; pinnedAt?: string | null };
 
-function tellHost(queryClient: QueryClient, unpin: RemoteUnpin): void {
+function tellHost(queryClient: QueryClient, unpin: RemoteUnpin): Promise<void> | undefined {
 	const key = sessionUiKey(unpin.sessionId, unpin.hostId);
 	if (inFlight.has(key) || !connectedHost(unpin.hostId)) return;
 	const last = lastAttempt.get(key);
 	if (last !== undefined && Date.now() - last < RETRY_MS) return;
 	inFlight.add(key);
 	lastAttempt.set(key, Date.now());
-	void clientForHost(unpin.hostId)
+	return clientForHost(unpin.hostId)
 		.DELETE("/api/v1/sessions/{sessionId}/pin", { params: { path: { sessionId: unpin.sessionId } } })
 		.then(({ error, response }) => {
 			// 404: the host no longer has the session, so there is no pin left to drop.
@@ -34,12 +34,12 @@ function tellHost(queryClient: QueryClient, unpin: RemoteUnpin): void {
 		.finally(() => inFlight.delete(key));
 }
 
-/** Unpins a session that another host owns, without needing that host to answer. */
-export function unpinRemoteSession(queryClient: QueryClient, hostId: string, sessionId: string, pinnedAt?: string): void {
+/** Unpins a session that another host owns, without needing that host to answer. Resolves once a host told now has answered. */
+export function unpinRemoteSession(queryClient: QueryClient, hostId: string, sessionId: string, pinnedAt?: string): Promise<void> | undefined {
 	useRemoteUnpinStore.getState().add(hostId, sessionId, pinnedAt);
 	const unpin = useRemoteUnpinStore.getState().unpins[sessionUiKey(sessionId, hostId)];
 	lastAttempt.delete(sessionUiKey(sessionId, hostId));
-	if (unpin) tellHost(queryClient, unpin);
+	return unpin && tellHost(queryClient, unpin);
 }
 
 /** Pinning again replaces an unpin that the host has not seen yet. */
@@ -61,7 +61,7 @@ function reconcile(queryClient: QueryClient, hostId: string, state: QueryState<R
 		if (unpin.hostId !== hostId || state.dataUpdatedAt < unpin.at) continue;
 		const session = state.data.find((candidate) => candidate.id === unpin.sessionId);
 		if (!session?.isPinned || !isUnpinnedHere(unpin, session.pinnedAt)) settled.push(key);
-		else tellHost(queryClient, unpin);
+		else void tellHost(queryClient, unpin);
 	}
 	remove(settled);
 }

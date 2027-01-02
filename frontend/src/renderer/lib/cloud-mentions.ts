@@ -1,3 +1,4 @@
+export { parseEventMentions } from "../../../../packages/shared/cloud/conversation-content";
 import type {
 	CloudCpEventMention,
 	CloudCpMentionPerson,
@@ -25,6 +26,10 @@ export interface ComposerMention {
 	name: string;
 	/** A bot's avatar look. */
 	look?: string;
+	/** A bot on another of the user's machines: that machine's id and name. */
+	hostId?: string;
+	host?: string;
+	cloudOrgId?: string;
 	/** For a bot: which of the text's `@Name`s its chip is, counting from 0. */
 	at?: number;
 }
@@ -34,14 +39,20 @@ export type TimelineMention = CloudCpEventMention;
 
 /** The token a chip sends beside the text. */
 export function mentionToken(mention: Pick<ComposerMention, "kind" | "id">): CloudCpMentionToken {
+	if (mention.kind === "bot") return { kind: "orchestrator", projectId: mention.id };
 	return mention.kind === "person" ? { kind: "person", userId: mention.id } : { kind: "team", teamId: mention.id };
 }
 
+/** The chips as the message's event will record them, for the message shown while it is being sent. */
+export function eventMentions(mentions: readonly ComposerMention[]): CloudCpEventMention[] {
+	return mentions.map(({ kind, id, name }) => ({ kind: kind === "bot" ? "orchestrator" : kind, id, name }));
+}
+
 /** Each person or team once, in the order they were first mentioned. */
-export function uniqueMentions<T extends Pick<ComposerMention, "kind" | "id">>(mentions: readonly T[]): T[] {
+export function uniqueMentions<T extends Pick<ComposerMention, "kind" | "id" | "hostId">>(mentions: readonly T[]): T[] {
 	const seen = new Set<string>();
 	return mentions.filter((mention) => {
-		const key = `${mention.kind}:${mention.id}`;
+		const key = `${mention.kind}:${mention.hostId ?? ""}:${mention.id}`;
 		if (seen.has(key)) return false;
 		seen.add(key);
 		return true;
@@ -141,18 +152,7 @@ export function splitByMentions<T extends { name: string; kind?: string; at?: nu
 	return mentionSplitter(mentions)(text);
 }
 
-/** The mentions an event records, each with the name it had when sent; anything malformed is left out. */
-export function parseEventMentions(value: unknown): TimelineMention[] {
-	if (!Array.isArray(value)) return [];
-	return value.flatMap((entry): TimelineMention[] => {
-		if (!entry || typeof entry !== "object") return [];
-		const mention = entry as Record<string, unknown>;
-		if (mention.kind !== "person" && mention.kind !== "team") return [];
-		if (typeof mention.id !== "string" || mention.id === "") return [];
-		if (typeof mention.name !== "string" || mention.name === "") return [];
-		return [{ kind: mention.kind, id: mention.id, name: mention.name }];
-	});
-}
+
 
 /**
  * Whether a send was refused for a mention (422 validation_error on the
@@ -176,6 +176,11 @@ export function mentionRefusalKey(reason: string): MessageKey {
 		: reason === "no_access" ? "mention.refused.noAccess"
 		: reason === "outside_session" ? "mention.refused.outsideSession"
 		: reason === "team_too_large" ? "mention.refused.teamTooLarge"
+		: reason === "orchestrator_unavailable" ? "mention.refused.orchestratorUnavailable"
+		: reason === "orchestrator_paused" ? "mention.refused.orchestratorPaused"
+		: reason === "orchestrator_self" ? "mention.refused.orchestratorSelf"
+		: reason === "too_many_orchestrators" ? "mention.refused.tooManyOrchestrators"
+		: reason === "orchestrator_not_here" ? "mention.bot.notHere"
 		: "mention.refused.unknown";
 }
 
@@ -199,7 +204,7 @@ export function isPathQuery(query: string): boolean {
 }
 
 function nameMatch(name: string, query: string): number | null {
-	const needle = query.trim().toLowerCase();
+	const needle = query.trimStart().toLowerCase();
 	const haystack = name.toLowerCase();
 	if (needle === "") return 0;
 	if (haystack.startsWith(needle)) return 1;

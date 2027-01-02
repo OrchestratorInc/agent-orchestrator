@@ -1,17 +1,19 @@
+import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
+import { artifactTitle } from "../lib/artifacts";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
+import { beginTerminalTypeAhead, cancelUnboundTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { CloudDesktopRevealWatcher } from "./CloudDesktopRevealWatcher";
-import { useDevicesEnabled } from "../lib/devices-enabled";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { useTransferState } from "../hooks/useSessionMovedTo";
 import { isCancelledError, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icons";
-import { useBlocker } from "@tanstack/react-router";
+import { Loader2, PanelRight, SquareTerminal } from "@/components/app-icons";
+import { useBlocker, useRouterState } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import {
 	Activity,
@@ -22,6 +24,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 	type CSSProperties,
 	type ReactNode,
 	type RefObject,
@@ -43,24 +46,32 @@ import { SessionTabAgentMenuContext, SessionTabMenuButton, TabSplitMenuContext, 
 import { useSplitPanesEnabled } from "../lib/split-panes";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { useSessionSplitGroups, useSplitPanesStore } from "../stores/split-panes-store";
+import { SessionPane } from "./SessionPane";
+import { EarlyTypingSessionContext } from "./chat/ChatComposer";
+import { notifySessionPaneFocus, registerSessionPaneTarget } from "../lib/session-pane-target";
+import { isArchivedSession } from "../lib/standalone-archive";
 import { PANE_HEADER_PX, SplitDivider, SplitGroupTab, SplitJunction, SplitPaneHeader, SplitPaneTerminal, findJunctions, type SplitGroupMember } from "./SplitView";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
-import { registerPaneDropTarget, type PaneDropResolution } from "../lib/pane-drag";
+import { registerPaneDropTarget, tabDropLine, type PaneDropResolution } from "../lib/pane-drag";
 import {
 	containsPoint,
+	halfOf,
 	edgeAt,
 	expandGroupTabOrder,
+	evenOutAround,
 	GROUP_KEY_PREFIX,
 	groupContaining,
 	groupTabKey,
-	halfOf,
 	layoutBoxes,
 	layoutCss,
 	leafKeys,
+	MIN_PANE_PX,
 	newGroupId,
 	placeInGroup,
 	reconcileGroups,
 	SESSION_TAB_KEY,
+	sessionPaneId,
+	sessionPaneKey,
 	setRatioAt,
 	splitBeside,
 	toClientRect,
@@ -84,6 +95,7 @@ import { useShellAgentStore } from "../stores/shell-agent-store";
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import type { FileOpenOptions, FileViewMode } from "./FileContentPane";
 import { SessionChatSurface } from "./chat/SessionChatSurface";
+import { ComposerBrowserControl } from "./chat/ComposerBrowserControl";
 import { openingStartFor } from "./chat/LaunchSettingsBar";
 import { OrchestratorBotEra } from "./bots/OrchestratorBotEra";
 import { orchestratorChatItems } from "../lib/bot-chat";
@@ -92,18 +104,18 @@ import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, type InspectorSizing } from "./SessionInspectorRail";
-import { SessionFileExplorer } from "./SessionFileExplorer";
+import { SessionFiles } from "./SessionFiles";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
-import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
 import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
 import { planHoldsOpenWake } from "../lib/cloud-plan-pause";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import type { WorkspaceSession } from "../types/workspace";
-import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
+import { parseChatDraftBoundaryKinds, type ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
@@ -111,6 +123,10 @@ import { sessionPreviewUnavailable, warmSessionArtifactPreviews } from "../lib/a
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
+import { sessionTabId, sessionTabView } from "../lib/session-panel";
+import { openArtifactPath } from "../lib/open-artifact";
+import { CenterNewTabMenu, CHAT_ONLY_AGENTS } from "./CenterNewTabMenu";
+import { ComputerUsePreview } from "./ComputerUsePreview";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
 	QUICK_DETAILS_INSET_PX,
@@ -120,19 +136,23 @@ import {
 	SessionQuickDetailsTrigger,
 } from "./SessionQuickDetails";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
+import { useTabChats } from "../hooks/useTabChats";
 import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useLatestCallback } from "../hooks/useStable";
 import { useNavigate } from "@tanstack/react-router";
-import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { consumeInputReveal, projectNavigateTarget, sessionNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
+import { getSessionRowIndicator } from "../lib/session-presentation";
+import { SessionStatusDot } from "./Sidebar";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
-import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, prTabKey, prTabUrl, usePRTabs } from "../lib/pr-tabs";
+import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, openPRTab, prTabKey, prTabUrl, tabChatId, tabChatTab, usePRTabs } from "../lib/pr-tabs";
 import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
-import { closeSidebarTab, DOCKABLE_PANELS, panelTabId, panelTabView } from "../lib/dock-panels";
-import { DockedPanelChip, DockedPanelHost } from "./DockedPanel";
+import { closeSidebarTab, isDockableView, panelTabId, panelTabView } from "../lib/dock-panels";
+import { DockedPanelChip, DockedPanelHost, DockedSessionChip } from "./DockedPanel";
 import { samePRUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
-import type { ArtifactOpenRequest } from "./SessionArtifactsView";
+import { useFullscreenArtifact, type ArtifactOpenRequest } from "./SessionArtifactsView";
 import { SessionTopbarActions } from "./SessionTopbarActions";
+import { SessionOrchestratorProvider } from "./SessionOwnerCrumb";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { PageTopbar, PageTopbarTrailingAction } from "./PageTopbar";
 import { SessionTopbarHost, SessionTopbarScope } from "./SessionTopbarPortal";
@@ -141,6 +161,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
 import { cloudAgentAccountName, useCloudAgentAccounts } from "../hooks/useCloudAgentAccounts";
 import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
+import { useBrowserActivityReveal } from "../hooks/useBrowserActivityReveal";
 import { useBrowserView } from "../hooks/useBrowserView";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { AppBrowserLinkContext } from "./AppLink";
@@ -158,8 +179,8 @@ import { SESSION_WORKSPACE_ID } from "../hooks/useHeldSession";
 import { canResumeAgent, resumeAgentOnOpen, resumeMayRecover, resumeOpenElsewhere } from "../hooks/useCanResumeAgent";
 import { trackImportFirstOpen, useImportedAgentBlock } from "../lib/session-import";
 import { useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
-import { conversationQueryKey, conversationSettled } from "../hooks/useConversation";
-import { discardCapturedPendingFileAttachments } from "../hooks/useFileAttachments";
+import { conversationQueryKey } from "../hooks/useConversation";
+import { capturePendingFileAttachmentsForSession, discardCapturedPendingFileAttachments } from "../hooks/useFileAttachments";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { CloudCpError, type CloudCpAOReviewRun, type CloudCpClientEvent, type CloudCpSessionReviewState } from "../lib/cloud-cp";
@@ -171,7 +192,9 @@ import {
 	markSessionArchived,
 	toCloudWorkspaceSession,
 	useCloudSessionQuery,
+	useRemoteHostWorkspacesQuery,
 	useRemoteSessionProject,
+	useRemoteWorkspaces,
 	sameActivityIgnoringClock,
 	useWorkspaceQuery,
 	useWorkspaceSession,
@@ -189,11 +212,15 @@ import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cloudChatEventsQueryKey, recordCloudScriptStepEvents, useCachedQueryData, useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionSwitchStore } from "../stores/session-switch-store";
+import { sessionReadKey, useSessionReadStore } from "../stores/session-read-store";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
+import { useChatViewLease } from "../hooks/useChatViewLease";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
-import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
+import { useSavedRowState } from "../lib/sidebar-snapshot";
+import { SavedRowGone } from "./SavedRowGone";
+import { HOST_UNREACHABLE_CODES, sessionHostId, sessionUiKey } from "../lib/hosts";
 import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type FilesSource, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { isAbsoluteFileReference, matchWorkspaceFilePath, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
 import { isKnownTextFilePath, isUnpreviewableBinaryPath } from "../../shared/local-file";
@@ -204,8 +231,11 @@ import { filesProjectKind } from "../lib/files-review-selection";
 import { aoBridge } from "../lib/bridge";
 import {
 	chatDraftDialogCopy,
+	chatDraftDiscardWarning,
+	getChatDraftBoundaries,
 	getWindowChatDraftRisks,
 	setWindowChatDraftRisk,
+	subscribeChatDraftBoundaries,
 } from "../lib/chat-draft-boundary";
 import {
 	activateSessionFile,
@@ -216,10 +246,11 @@ import {
 	type SessionFileTabState,
 } from "../lib/session-file-tabs";
 import { isMacPlatform } from "../lib/platform";
-import { useShell } from "../lib/shell-context";
+import { useShell, useShellMaybe } from "../lib/shell-context";
+import { HostReconnectingEmpty } from "./HostOfflineStatus";
 import { cn } from "../lib/utils";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
-import { canArchiveWorkerSession, isOrchestratorSession, isWorkerTarget, isScratchpadWorkspace, resolveNextNavigationAfterSessionKill, sessionAgentExited, sessionIsActive, sessionWorkspaceReady, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
+import { canArchiveWorkerSession, isOrchestratorSession, isWorkerTarget, isScratchpadWorkspace, resolveNextNavigationAfterSessionKill, sessionAgentExited, sessionIsActive, STANDALONE_WORKSPACE_ID, type SessionArtifact, type WorkspaceSummary } from "../types/workspace";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { useCloudSessionPresence } from "../hooks/useCloudSessionPresence";
 import { CloudSessionNotificationReader } from "./CloudSessionNotificationReader";
@@ -234,7 +265,7 @@ import { tabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { queryShown } from "../lib/dom-selectors";
 import { KeepRecentAlive } from "./KeepRecentAlive";
 import { openComposerModelPicker, toggleComposerDictation } from "../lib/composer-shortcuts";
-import { inspectorIsOpen, isBrowserInspectorView, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
+import { inspectorIsOpen, isBrowserInspectorView, shownInspectorView, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
 import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
 import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
 import { useReportSessionRead } from "../hooks/useReportSessionRead";
@@ -285,12 +316,10 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 	return `url:${target}`;
 }
 
-const BROWSER_REVEAL_ACTIONS = new Set(["open", "tab-new"]);
-
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
 	const { inspectorSessions } = useUiStore.getState();
-	return inspectorIsOpen(inspectorSessions, sessionId) && isBrowserInspectorView(inspectorSessions[sessionId]?.view ?? "summary");
+	return inspectorIsOpen(inspectorSessions, sessionId) && isBrowserInspectorView(shownInspectorView(inspectorSessions, sessionId));
 }
 
 // workingReviewerSurface is the live reviewer to show when the selected one is
@@ -352,6 +381,7 @@ function SessionInspectorRailHost({
 	onPanelVisibleChange,
 	onRestoreSessionLayout,
 	renderQuickDetails,
+	floatingPreview,
 	sizing,
 	splitRef,
 	stopTerminalLiveResize,
@@ -364,6 +394,7 @@ function SessionInspectorRailHost({
 	onRestoreSessionLayout: () => void;
 	/** The floating Quick Details card, rendered under the rail, given whether the full inspector is open. */
 	renderQuickDetails?: (inspectorOpen: boolean) => ReactNode;
+	floatingPreview?: ReactNode;
 	sizing: InspectorSizing;
 	splitRef: RefObject<HTMLDivElement | null>;
 	stopTerminalLiveResize: () => void;
@@ -373,6 +404,12 @@ function SessionInspectorRailHost({
 	// Clear settledClosed during render on open so SessionInspector un-hides in
 	// the same commit instead of triggering a second render inside useEffect.
 	if (isOpen && settledClosed) setSettledClosed(false);
+	// A closed sidebar must not count as visible because the last session's was open.
+	const [settledKey, setSettledKey] = useState(uiSessionId);
+	if (settledKey !== uiSessionId) {
+		setSettledKey(uiSessionId);
+		setSettledClosed(!isOpen);
+	}
 	const panelVisible = isOpen || !settledClosed;
 	const [deferredReadyKey, setDeferredReadyKey] = useState<string | null>(null);
 	const [wasClosedKey, setWasClosedKey] = useState<string | null>(() => (isOpen ? null : uiSessionId));
@@ -441,6 +478,7 @@ function SessionInspectorRailHost({
 			isOpen={isOpen}
 			onCloseAnimationComplete={handleCloseAnimationComplete}
 			quickDetails={renderQuickDetails?.(isOpen)}
+			floatingPreview={floatingPreview}
 			sizing={sizing}
 			settledClosed={!isOpen && settledClosed}
 			splitRef={splitRef}
@@ -521,6 +559,7 @@ function InspectorToggleButton({ uiSessionId, showBrowserUnseen, onToggle }: { u
 }
 
 type SessionViewProps = {
+	linkScope?: "cloud" | "local";
 	sessionId: string;
 	cloudOrgId?: string;
 	projectId?: string;
@@ -552,8 +591,6 @@ function cloudStartupStage(observedState: string | undefined, workerConnected: b
 
 /** How often the startup screen reads the session's events while their stream is down or still opening. */
 const STARTUP_EVENTS_POLL_MS = 2_000;
-
-const CHAT_VIEW_RENEW_MS = 25_000;
 
 /**
  * The furthest startup step a session's events confirm, with when it was
@@ -765,7 +802,14 @@ type PendingFileClose =
 	| { kind: "close"; sessionId: string; path: string }
 	| { kind: "leave" | "quit"; sessionId: string; paths: readonly string[]; resolve: (proceed: boolean) => void };
 
-export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: SessionViewProps) {
+/** A session pane joins a split and the row (or column) it joins is evened out. */
+function splitSessionPaneBeside(groups: TabGroup[], anchor: string, key: string, side: SplitSide): TabGroup[] {
+	return splitBeside(groups, anchor, key, side).map((group) =>
+		leafKeys(group.root).includes(key) ? { ...group, root: evenOutAround(group.root, key) } : group,
+	);
+}
+
+export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScope }: SessionViewProps) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiSessionId = sessionUiKey(sessionId, hostId);
@@ -786,11 +830,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		? routedWorkspaces.find((workspace) => listedSession && workspace.sessions.includes(listedSession)) ??
 			(routedWorkspaces.length === 1 ? routedWorkspaces[0] : undefined)
 		: undefined;
-	const ambiguousRoute = listedMatches.length > 1 || Boolean(projectId && routedWorkspaces.length > 1 && !listedSession);
+	// A confirmation can outlive the listing used to resolve a link.
+	// Keep the chosen host even if only its same-ID twin is listed now.
 	const isCloudRoute = routedWorkspace?.kind === "cloud";
+	const ambiguousRoute = listedMatches.length > 1 || Boolean(projectId && routedWorkspaces.length > 1 && !listedSession)
+		|| Boolean(linkScope && routedWorkspace && (linkScope === "cloud") !== isCloudRoute);
 	// The unscoped /sessions/:id route is local; Cloud sessions have project routes.
 	// Newly-created Cloud sessions can be routed before the list cache refreshes.
-	const cloudLookupEnabled = Boolean(cloudOrgId && projectId && !ambiguousRoute && (isCloudRoute || (!routedWorkspace && !listedSession)));
+	const cloudLookupEnabled = Boolean(linkScope !== "local" && cloudOrgId && projectId && !ambiguousRoute && (isCloudRoute || (!routedWorkspace && !listedSession)));
 	// A project shared from another organization is looked up in that one.
 	const routeCloudOrgId = routedWorkspace?.cloudOrgId ?? cloudOrgId;
 	const cloudRouteSession = useCloudSessionQuery(
@@ -798,12 +845,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		sessionId,
 		cloudLookupEnabled,
 		!listedSession,
+		linkScope === "cloud",
 	);
 	// The person's own workspace: a missing session in another one was shared
 	// with them, so it is gone because it no longer is.
 	const { org: ownCloudOrg } = useCloudOrg(Boolean(routeCloudOrgId) && !hostId);
-	const localLookupEnabled = !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
-		!cloudOrgId || !projectId ||
+	const localLookupEnabled = linkScope !== "cloud" && !ambiguousRoute && !isCloudRoute && !(listedSession && !listedSession.cloud) && (
+		linkScope === "local" || !cloudOrgId || !projectId ||
 		Boolean(routedWorkspace) || cloudRouteSession.isError ||
 		Boolean(projectId && cloudRouteSession.data && cloudRouteSession.data.projectId !== projectId)
 	);
@@ -812,8 +860,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		? workspaces.find((workspace) => workspace.kind === "cloud" && workspace.id === cloudRouteSession.data?.projectId)
 		: undefined;
 	const cloudSessionWorkspace = directCloudWorkspace ?? (isCloudRoute ? routedWorkspace : undefined);
-	const directCloudSession = routeCloudOrgId && cloudRouteSession.data && (!routedWorkspace || isCloudRoute) &&
-		projectId === cloudRouteSession.data.projectId
+	const directCloudSession = linkScope !== "local" && routeCloudOrgId && cloudRouteSession.data && (!routedWorkspace || isCloudRoute) &&
+		projectId === cloudRouteSession.data.projectId &&
+		(linkScope !== "cloud" || (!cloudRouteSession.isError && cloudRouteSession.data.id === sessionId && cloudRouteSession.data.orgId === routeCloudOrgId))
 		? withOptimisticSessionTitle(toCloudWorkspaceSession(cloudRouteSession.data, {
 			id: cloudSessionWorkspace?.id ?? cloudRouteSession.data.projectId,
 			displayName: cloudSessionWorkspace?.name ?? "Cloud project",
@@ -822,7 +871,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		: undefined;
 	const fallbackSession = !projectId || workspaceSessionQuery.data?.workspaceId === projectId
 		? workspaceSessionQuery.data : undefined;
-	const scopedFallback = routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute
+	// useWorkspaceSession can return a Cloud result even without a listed project.
+	const scopedFallback = linkScope === "cloud"
+		|| (linkScope === "local" && fallbackSession?.cloud)
+		|| (routedWorkspace && fallbackSession && Boolean(fallbackSession.cloud) !== isCloudRoute)
 		? undefined : fallbackSession;
 	// What a host showed last stays until a read replaces it, also across a failed
 	// read or a reconnect; only a host that refuses this device takes it away.
@@ -836,6 +888,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const remoteSessionProject = useRemoteSessionProject(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);
 	const sessionWorkspaceKind = hostId ? remoteSessionProject?.kind : sessionWorkspace?.kind;
+	const filesHostId = sessionHostId(session, hostId);
 	const filesKind = session ? filesProjectKind(session, sessionWorkspaceKind) : undefined;
 	const interfaceContext = hostId ?? (session ? session.cloud ?? null : cloudOrgId && projectId ? { orgId: cloudOrgId } : undefined);
 	const interfaceUi = useSessionInterfaceSwitch(sessionId, session, interfaceContext);
@@ -858,24 +911,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const { draftBoundaries: chatDraftBoundaries, confirmUnsafeDraftLeave } = interfaceUi;
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const setRemoteHosts = useUiStore((state) => state.setRemoteHosts);
-	useBlocker({
-		disabled: chatDraftBoundaries.length === 0,
-		enableBeforeUnload: chatDraftBoundaries.length > 0,
-		shouldBlockFn: async () => {
-			const decision = await confirmUnsafeDraftLeave();
-			if (decision.kind === "cancelled") {
-				if (hostId && !remoteHostsEnabled) setRemoteHosts(true);
-				return true;
-			}
-			if (decision.kind === "confirmed") {
-				// Route navigation is the boundary itself, so confirmed in-flight file
-				// work can be invalidated now. Interface switches defer this until the
-				// exact durable transition reports completed.
-				discardCapturedPendingFileAttachments(decision.pendingAttachments);
-			}
-			return false;
-		},
-	});
 	useEffect(
 		() => () => {
 			const remaining = getWindowChatDraftRisks(uiSessionId);
@@ -884,7 +919,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 		[sessionId, uiSessionId],
 	);
-	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp();
+	const { client: cloudCpClient, ready: cloudCpReady, baseUrl: cloudCpBaseUrl, userId: cloudCpUserId } = useCloudCp(true, { bindAccount: true });
 	// The session's own organization decides whether it can be shared (feature=share).
 	const sessionOffering = useCloudOffering(Boolean(session?.cloud), session?.cloud?.orgId);
 	const theme = useResolvedTheme();
@@ -893,10 +928,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// native page follows the rail). Every other toggle stays inside the rail's
 	// host and the top bar button, so it never re-renders the chat beside it.
 	const browserInspectorOpen = useUiStore((state) =>
-		inspectorIsOpen(state.inspectorSessions, uiSessionId) && isBrowserInspectorView(state.inspectorSessions[uiSessionId]?.view ?? "summary"),
+		inspectorIsOpen(state.inspectorSessions, uiSessionId) && isBrowserInspectorView(shownInspectorView(state.inspectorSessions, uiSessionId)),
 	);
 	const computerUseInspectorOpen = useUiStore((state) =>
-		inspectorIsOpen(state.inspectorSessions, uiSessionId) && (state.inspectorSessions[uiSessionId]?.view ?? "summary") === "computerUse",
+		inspectorIsOpen(state.inspectorSessions, uiSessionId) && shownInspectorView(state.inspectorSessions, uiSessionId) === "computerUse",
 	);
 	// Quick Details shows only while the inspector is closed. One derived flag,
 	// so an inspector toggle without Quick Details never re-renders this view.
@@ -916,7 +951,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
 	// The chat reports this while it lists any subagents; it clears it when it unmounts.
 	const subagentsAvailable = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.subagentsAvailable));
-	const inspectorView = useUiStore((state) => state.inspectorSessions[uiSessionId]?.view ?? "summary");
+	const inspectorView = useUiStore((state) => shownInspectorView(state.inspectorSessions, uiSessionId));
+	const chosenInspectorView = useUiStore((state) => state.inspectorSessions[uiSessionId]?.view ?? "summary");
 	const browserUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.browserUnseen));
 	const setInspectorOpenForSession = useUiStore((state) => state.setInspectorOpen);
 	const toggleInspector = useUiStore((state) => state.toggleInspector);
@@ -924,7 +960,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const toggleQuickDetails = useUiStore((state) => state.toggleQuickDetails);
 	const setInspectorViewForSession = useUiStore((state) => state.setInspectorView);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const { showTab: showSideChatTab, onSideChatsChange } = useSideChatTab(uiSessionId, sideChatsAvailable);
+	const { showTab: showSideChatTab, sideChatTabs, onSideChatTabsChange, onSideChatsChange } = useSideChatTab(uiSessionId, sideChatsAvailable);
 	const setFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
 	const resetFilesSelection = useUiStore((state) => state.resetFilesSelection);
 	const workspaceFileOpenRequest = useUiStore((state) => state.workspaceFileOpenRequest);
@@ -934,7 +970,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const setBrowserUnseen = useUiStore((state) => state.setBrowserUnseen);
 	const setComputerUseUnseen = useUiStore((state) => state.setComputerUseUnseen);
 	const setArtifactsUnseen = useUiStore((state) => state.setArtifactsUnseen);
-	const { daemonStatus } = useShell();
+	const { daemonStatus, linkedTerminal } = useShell();
+	const refusingHost = useShellMaybe()?.remoteHosts?.some((host) => host.hostId === hostId && host.status === "offline" && host.failureReason);
 	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgent(session) ? session?.id : undefined, hostId);
 	const canResume = canResumeAgent(session, resumeStatus.transition) && !resumeStatus.isLoading && !resumeStatus.statusError;
 	const importBlock = useImportedAgentBlock(session, hostId);
@@ -946,6 +983,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			try {
 				await resumeAgentOnOpen(id, hostId);
 			} catch (error) {
+				if (apiErrorCode(error) === "AGENT_NOT_EXITED") return;
 				if (!resumeMayRecover(error)) throw error;
 				await new Promise((resolve) => setTimeout(resolve, 3_000));
 				if (openedSession.current !== opening) throw error;
@@ -958,10 +996,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		onSettled: async (_data, error, id) => {
 			const archived = apiErrorCode(error) === "SESSION_TERMINATED";
 			if (archived) await markSessionArchived(queryClient, id, hostId);
-			await Promise.all([
-				!archived && refreshWorkspaces(),
-				queryClient.invalidateQueries({ queryKey: conversationQueryKey(id, hostId) }),
-			]);
+			const chat = { queryKey: conversationQueryKey(id, hostId) };
+			const firstReadPredatesResume = queryClient.getQueryData(chat.queryKey) === undefined;
+			await Promise.all([!archived && refreshWorkspaces(), queryClient.invalidateQueries(chat)]);
+			if (firstReadPredatesResume) await queryClient.invalidateQueries(chat, { cancelRefetch: false });
 		},
 	});
 	// True while a background resume owns the chat surface: hide the stopped
@@ -1016,7 +1054,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		openedSession.current = { key: "", checked: true };
 	}, []);
 	const previewBaselineRef = useRef<{ sessionId: string; key: string } | null>(null);
-	const revealedBrowserCommandsRef = useRef<{ sessionId: string; commands: Set<string> }>({ sessionId: uiSessionId, commands: new Set() });
 	const sessionSplitRef = useRef<HTMLDivElement | null>(null);
 	const terminalLiveResizeTimerRef = useRef<number | null>(null);
 	const workspaceResizeTimerRef = useRef<number | null>(null);
@@ -1045,7 +1082,23 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
 	const fileTabs = fileTabsBySession[uiSessionId] ?? EMPTY_SESSION_FILE_TABS;
 	const prTabs = usePRTabs(uiSessionId);
-	const activePRUrl = prTabs.active ?? undefined;
+	// Split panes are a Developer mode preview; off, no split is shown and
+	// turning it off mid-split puts every tab back in the strip.
+	const splitPanes = useSplitPanesEnabled();
+	const storedGroups = useSessionSplitGroups(uiSessionId);
+	// Chats the user opened in tabs of this session. The daemon lists them, so
+	// they come back after a restart; one placed in a split leaves the strip.
+	const tabChatsOffered = Boolean(session && !session.cloud && !isOrchestratorSession(session));
+	const { chats: tabChats, open: openTabChat, close: endTabChat } = useTabChats(session, hostId, tabChatsOffered);
+	const tabChatsById = useMemo(() => new Map(tabChats?.map((chat) => [chat.id, chat])), [tabChats]);
+	const stripTabChats = useMemo(
+		() => (tabChats ?? []).filter((chat) => !splitPanes || !groupContaining(storedGroups, sessionPaneKey(chat.id))),
+		[splitPanes, storedGroups, tabChats],
+	);
+	const frontTabChatId = tabChatId(prTabs.active);
+	const activeTabChat = stripTabChats.find((chat) => chat.id === frontTabChatId);
+	// The PR, docked panel or tab chat whose tab is in front.
+	const activePRUrl = frontTabChatId && !activeTabChat ? undefined : prTabs.active ?? undefined;
 	// A PR that left the session (moved to another session) takes its tab with it.
 	// The PRs are the ones the inspector shows, its summary as well as the
 	// session's facts, so a PR the summary found first keeps the tab it opened.
@@ -1053,6 +1106,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// no PR tab is open.
 	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session), session?.cloud?.orgId, session?.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
+	const routedHostIds = useMemo(() => (hostId ? [hostId] : undefined), [hostId]);
+	const remoteWorkspaces = useRemoteWorkspaces({ enabled: false, cachedHostIds: routedHostIds }).data;
+	const remoteCachedWorkspaces = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: false }).data;
+	const remoteSessionWorkspace = hostId
+		? remoteWorkspaces?.find((workspace) => workspace.hostId === hostId && workspace.id === session?.workspaceId) ??
+			remoteCachedWorkspaces?.find((workspace) => workspace.id === session?.workspaceId)
+		: undefined;
+	const remoteListedSession = remoteSessionWorkspace?.sessions.find((candidate) => candidate.id === session?.id);
+	const claimantSession = remoteListedSession && session && Date.parse(remoteListedSession.updatedAt) > Date.parse(session.updatedAt) ? remoteListedSession : session;
+	const projectSessions = (routedWorkspace ?? sessionWorkspace ?? remoteSessionWorkspace)?.sessions;
+	const chatPROwners = useChatPROwners(claimantSession, projectSessions, prSummaries);
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
@@ -1211,7 +1275,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// "restoring_agent" while the sandbox is still running (a transient runtime
 	// relay drop mid-turn). A terminal re-mint (cloudReconnecting, covers a blank
 	// flash) and a genuine workspace restart still raise the loader.
-	const cloudSessionResolving = cloudLookupEnabled && cloudRouteSession.isLoading;
+	const savedRow = useSavedRowState("session", sessionId, hostId);
+	const cloudSessionResolving = (cloudLookupEnabled && cloudRouteSession.isLoading) || (!hostId && savedRow === "pending");
 	// A boat or Freestyle Chat session starting or waking stays on its conversation, not
 	// the startup screen: its composer shimmers and its messages queue until the
 	// worker connects (cloudChatStartingInPlace). Latched until it connects, so
@@ -1254,7 +1319,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const cloudResumeRef = useRef("");
 	const requestCloudResume = useCallback(async (prepareWorkspace: boolean) => {
 		if (!session?.cloud) return;
-		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id);
+		await resumeCloudSession(cloudCpClient, session.cloud.orgId, session.id, { baseUrl: cloudCpBaseUrl, userId: cloudCpUserId });
 		// A worker that just said it is still preparing the workspace is already
 		// doing what this asks; the request would only wait on it. A recorded
 		// startup failure (a checkout or conversation restore) is not being
@@ -1264,7 +1329,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			await requestCloudWorkspaceCheckout(cloudCpClient, session.cloud.orgId, session.id);
 		}
 		await refreshWorkspaces();
-	}, [cloudCpClient, refreshWorkspaces, session]);
+	}, [cloudCpBaseUrl, cloudCpClient, cloudCpUserId, refreshWorkspaces, session]);
 	useEffect(() => {
 		if (!session?.cloud || cloudResumeRef.current === session.id) return;
 		// The plan holds it paused for its usage window or week: a wake would only
@@ -1378,6 +1443,48 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => allShellTerminals.filter((shell) => shell.sessionId === sessionId),
 		[allShellTerminals, sessionId],
 	);
+
+	const openShellTerminal = useOpenShellTerminal(hostId);
+	// Tabs can be shown together: they merge into one group tab in the strip and
+	// the screen splits into one pane per member, where any pane can split
+	// again. Every view stays mounted where it is and is only placed into its
+	// pane, so terminals, chats and editors survive each move.
+	// Layouts live in the split panes store and are remembered across reloads;
+	// members that did not come back (a file tab, a closed shell) drop out
+	// when the tabs are reconciled (storedGroups, read further up).
+	// Other sessions on this computer can be shown in panes of this one's split,
+	// such as workers beside their orchestrator, to watch and answer them side
+	// by side. A remote or Cloud session's view takes none.
+	const sessionPanesAllowed = splitPanes && !hostId && Boolean(session) && !session?.cloud;
+	const localWorkspaces = workspaceQuery.data;
+	const localSessionsById = useMemo(() => {
+		const byId = new Map<string, WorkspaceSession>();
+		for (const workspace of localWorkspaces ?? []) for (const candidate of workspace.sessions) byId.set(candidate.id, candidate);
+		return byId;
+	}, [localWorkspaces]);
+	const paneSessionsById = useMemo(() => new Map([...localSessionsById, ...tabChatsById]), [localSessionsById, tabChatsById]);
+	// An orchestrator pane names its project too, so two projects' orchestrators side by side read apart.
+	const sessionPaneTitle = useCallback(
+		(shown: WorkspaceSession) => {
+			if (!isOrchestratorSession(shown)) return shown.title;
+			const project = localWorkspaces?.find((workspace) => workspace.id === shown.workspaceId)?.name;
+			return project ? `${t("shell.orchestrator")} · ${project}` : t("shell.orchestrator");
+		},
+		[localWorkspaces, t],
+	);
+	const canShowSessionPane = useCallback(
+		(id: string) => {
+			if (tabChatsById.has(id)) return splitPanes;
+			const candidate = localSessionsById.get(id);
+			// An archived or ended session leaves the split, as it leaves the sidebar.
+			return Boolean(sessionPanesAllowed && candidate && candidate.id !== sessionId && !candidate.cloud && !candidate.hostId && !isArchivedSession(candidate));
+		},
+		[localSessionsById, sessionId, sessionPanesAllowed, splitPanes, tabChatsById],
+	);
+	const navigateToSession = useNavigateToSession();
+	// Until this session and the session list load, a session pane is unknown
+	// rather than gone, so a saved split keeps it.
+	const sessionPanesKnown = localWorkspaces !== undefined && Boolean(session);
 	const resolvedAuxiliaryTabOrder = useMemo(() => {
 		const openFileKeys = fileTabs.openPaths.map((path) => `file:${path}`);
 		const openShellKeys = shellTerminals.map((shell) => shell.handleId);
@@ -1387,6 +1494,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			...prTabs.open.map(prTabKey),
 			...openFileKeys,
 			...openShellKeys,
+			...stripTabChats.map((chat) => prTabKey(tabChatTab(chat.id))),
 		];
 		const availableKeys = new Set(available);
 		// A pending shell tab keeps its place once it becomes its shell.
@@ -1397,7 +1505,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (!resolved.includes(key)) resolved.push(key);
 		}
 		return resolved;
-	}, [auxiliaryTabOrder, fileTabs.openPaths, prTabs.open, reviewerChat, reviewerTerminal, shellTerminals]);
+	}, [auxiliaryTabOrder, fileTabs.openPaths, prTabs.open, reviewerChat, reviewerTerminal, shellTerminals, stripTabChats]);
 	useEffect(() => {
 		setAuxiliaryTabOrderBySession((current) => {
 			const storedOrder = current[uiSessionId] ?? [];
@@ -1410,32 +1518,39 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return { ...current, [uiSessionId]: [...currentOrder, ...newKeys] };
 		});
 	}, [resolvedAuxiliaryTabOrder, uiSessionId]);
-
-	const openShellTerminal = useOpenShellTerminal(hostId);
-	// Split panes are a Developer mode preview; off, no split is shown and
-	// turning it off mid-split puts every tab back in the strip.
-	const splitPanes = useSplitPanesEnabled();
-	// Devices are a Developer mode preview: off, no Device tab opens on its own.
-	const devicesEnabled = useDevicesEnabled();
-	// Tabs can be shown together: they merge into one group tab in the strip and
-	// the screen splits into one pane per member, where any pane can split
-	// again. Every view stays mounted where it is and is only placed into its
-	// pane, so terminals, chats and editors survive each move.
-	// Layouts live in the split panes store and are remembered across reloads;
-	// members that did not come back (a file tab, a closed shell) drop out
-	// when the tabs are reconciled.
-	const storedGroups = useSessionSplitGroups(uiSessionId);
+	// Each pane chat's last unsafe draft state while its split is off screen (see below).
+	const heldPaneDraftRisksRef = useRef(new Map<string, string>());
+	const sessionPaneKeysSignature = storedGroups
+		.flatMap((group) => leafKeys(group.root))
+		.filter((key) => {
+			const id = sessionPaneId(key);
+			if (!id) return false;
+			if (!sessionPanesKnown || (!tabChats && !localSessionsById.has(id))) return id !== sessionId;
+			// A session that ended while its pane holds a draft that is not safely
+			// saved keeps the pane, so the text is not lost; its close asks first.
+			return canShowSessionPane(id) ||
+				(localSessionsById.has(id) && (getChatDraftBoundaries(id).length > 0 || Boolean(heldPaneDraftRisksRef.current.get(id))));
+		})
+		.join("\n");
 	// A Cloud session shows one file view at a time, so its files are never split.
 	// A PR's tab covers the whole center area, so it is never split either.
 	const splittableKeys = useMemo(
-		() => new Set([SESSION_TAB_KEY, ...resolvedAuxiliaryTabOrder.filter((key) => !prTabUrl(key) && !(session?.cloud && key.startsWith("file:")))]),
-		[resolvedAuxiliaryTabOrder, session?.cloud],
+		() => new Set([
+			SESSION_TAB_KEY,
+			...resolvedAuxiliaryTabOrder.filter((key) => !prTabUrl(key) && !(session?.cloud && key.startsWith("file:"))),
+			...(sessionPaneKeysSignature ? sessionPaneKeysSignature.split("\n") : []),
+		]),
+		[resolvedAuxiliaryTabOrder, session?.cloud, sessionPaneKeysSignature],
 	);
 	// Until the shell list loads, an absent shell is unknown rather than closed.
 	const shellListKnown = shellTerminalsQuery.data !== undefined;
 	// Placeholders of shells being opened that the shell list has shown.
 	const seenPendingShellsRef = useRef(new Set<string>());
 	for (const key of splittableKeys) if (key.startsWith(PENDING_SHELL_KEY_PREFIX)) seenPendingShellsRef.current.add(key);
+	// Until the session's reviews load, a saved reviewer pane is unknown rather than closed.
+	const reviewersKnown = Boolean(session) && !(session?.cloud
+		? !cloudCpReady || cloudReviewerQuery.isLoading || (cloudReviewerQuery.isError && !cloudReviewerQuery.data)
+		: (hostId && !remoteBase) || reviewerQuery.isLoading || (reviewerQuery.isError && !reviewerQuery.data));
 	const groups = useMemo(() => {
 		if (!splitPanes) return EMPTY_TAB_GROUPS;
 		if (!shellListKnown) return storedGroups;
@@ -1446,13 +1561,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		let available: ReadonlySet<string> = splittableKeys;
 		for (const group of storedGroups) {
 			for (const key of leafKeys(group.root)) {
-				if (!key.startsWith(PENDING_SHELL_KEY_PREFIX) || adoptedShellHandle(key) || available.has(key)) continue;
+				if (available.has(key)) continue;
+				if (!reviewersKnown && key.startsWith("reviewer")) {
+					available = new Set([...available, key]);
+					continue;
+				}
+				if (!key.startsWith(PENDING_SHELL_KEY_PREFIX) || adoptedShellHandle(key)) continue;
 				if (seenPendingShellsRef.current.has(key)) continue;
 				available = new Set([...available, key]);
 			}
 		}
 		return reconcileGroups(storedGroups, available, adoptedShellHandle);
-	}, [shellListKnown, splitPanes, splittableKeys, storedGroups]);
+	}, [reviewersKnown, shellListKnown, splitPanes, splittableKeys, storedGroups]);
 	const updateGroups = useCallback(
 		(update: (current: TabGroup[]) => TabGroup[]) => useSplitPanesStore.getState().updateGroups(uiSessionId, update),
 		[uiSessionId],
@@ -1479,6 +1599,99 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					? terminalTabKey(terminalTarget)
 					: SESSION_TAB_KEY;
 	const shownGroup = groupContaining(groups, selectedTabKey);
+	// Another session's pane is focused in place: it is never selected itself,
+	// so the tab selected under it (one of this session's own) keeps the split on
+	// screen. The focus lapses once that selection moves or the pane leaves.
+	// It belongs to one session's view: this view stays mounted across session
+	// switches, so focus kept from another session's split does not carry over.
+	const [sessionPaneFocus, setSessionPaneFocus] = useState<{ key: string; under: string; sessionId: string } | null>(null);
+	// The pane the person last pressed or put the caret in, if any: it wins, so
+	// the underline, Cmd-W and Cmd-Shift-M never point at one pane while the
+	// person works in another (an agent's `ao pane focus` brings a pane on
+	// screen without taking either).
+	const [caretPaneKey, setCaretPaneKey] = useState<string | null>(null);
+	const shownLeafKeys = shownGroup ? leafKeys(shownGroup.root) : [];
+	// Other sessions' chats mounted in this view's splits keep their own draft
+	// risks; quitting asks about them as it does about this session's. A pane
+	// in a split off screen sits in a hidden Activity, whose composer lets its
+	// boundary go while keeping the text, so its last risk is held until it is
+	// shown again (and reports afresh) or leaves the split.
+	// A tab chat in the strip counts too, shown while its tab is in front.
+	const paneSessionIdsSignature = [...[...groupedKeySet].flatMap((key) => sessionPaneId(key) ?? []), ...stripTabChats.map((chat) => chat.id)].join(" ");
+	const shownPaneSessionIdsSignature = [...shownLeafKeys.flatMap((key) => sessionPaneId(key) ?? []), ...(activeTabChat ? [activeTabChat.id] : [])].join(" ");
+	const livePaneDraftSignature = useSyncExternalStore(subscribeChatDraftBoundaries, () =>
+		(shownPaneSessionIdsSignature ? shownPaneSessionIdsSignature.split(" ") : [])
+			.map((id) => `${id}=${getChatDraftBoundaries(id).join("+")}`)
+			.join(" "),
+	);
+	// Session panes a layout change would unmount, while one of them holds a
+	// draft that is not safely saved: the change waits for the person's answer.
+	const [paneDraftClose, setPaneDraftClose] = useState<{
+		keys: string[];
+		boundaries: readonly ChatDraftBoundaryKind[];
+		/** The layout the change leads to, from whatever layout is current. */
+		next: (current: TabGroup[]) => TabGroup[];
+		proceed: () => void;
+	} | null>(null);
+	/** The unsafe draft state of the session a pane key shows, live or held while hidden. */
+	const paneDraftRisks = (key: string): readonly ChatDraftBoundaryKind[] => {
+		const id = sessionPaneId(key);
+		if (!id) return [];
+		const held = heldPaneDraftRisksRef.current.get(id);
+		return parseChatDraftBoundaryKinds([...getChatDraftBoundaries(id), ...(held ? held.split("+") : [])]) ?? [];
+	};
+	/** Moving a tab chat into a split mounts it anew, so an unsafe draft is asked about first. Says whether it asked. */
+	const askBeforeMovingTabChat = (id: string, proceed: () => void): boolean => {
+		const key = sessionPaneKey(id);
+		const boundaries = stripTabChats.some((chat) => chat.id === id) ? paneDraftRisks(key) : [];
+		if (boundaries.length === 0) return false;
+		setPaneDraftClose({ keys: [key], boundaries, next: (current) => current, proceed });
+		return true;
+	};
+	// An agent never discards a draft: closing that pane is left to the user.
+	const unsavedPaneDraft = (key: string) =>
+		new PaneCommandError("UNSAVED_DRAFT", `The chat in pane "${key}" has a draft that is not safely saved. Leave that pane for the user to close.`);
+	/** The session panes with an unsafe draft that going from this layout to `next` unmounts. */
+	const departingUnsafePanes = (next: readonly TabGroup[]): string[] => {
+		// Reconciling drops a group left with one pane or only other sessions' panes, so those leave too.
+		const kept = next.filter((group) => group.root.type !== "leaf" && !leafKeys(group.root).every((key) => sessionPaneId(key)));
+		const staying = new Set(kept.flatMap((group) => leafKeys(group.root)));
+		return groups.flatMap((group) => leafKeys(group.root)).filter((key) => !staying.has(key) && paneDraftRisks(key).length > 0);
+	};
+	/** Runs `proceed` now, or once the person agrees to drop the unsafe drafts the change to `next` takes away. */
+	const askBeforeDropping = (next: (current: TabGroup[]) => TabGroup[], proceed: () => void) => {
+		const departing = departingUnsafePanes(next(groups));
+		if (departing.length === 0) return proceed();
+		setPaneDraftClose({ keys: departing, boundaries: parseChatDraftBoundaryKinds(departing.flatMap(paneDraftRisks)) ?? [], next, proceed });
+	};
+	/** `updateGroups` for the person's own layout changes: one that unmounts an unsafe pane asks first. */
+	const changeLayout = (update: (current: TabGroup[]) => TabGroup[], then?: () => void) => askBeforeDropping(update, () => {
+		updateGroups(update);
+		then?.();
+	});
+	const changeLayoutRef = useRef(changeLayout);
+	changeLayoutRef.current = changeLayout;
+	const paneDraftSignature = useMemo(() => {
+		const held = heldPaneDraftRisksRef.current;
+		const mounted = new Set(paneSessionIdsSignature ? paneSessionIdsSignature.split(" ") : []);
+		for (const id of [...held.keys()]) if (!mounted.has(id)) held.delete(id);
+		for (const entry of livePaneDraftSignature ? livePaneDraftSignature.split(" ") : []) {
+			const at = entry.lastIndexOf("=");
+			held.set(entry.slice(0, at), entry.slice(at + 1));
+		}
+		return [...held.values()].flatMap((kinds) => (kinds ? kinds.split("+") : [])).join(",");
+	}, [livePaneDraftSignature, paneSessionIdsSignature]);
+	const quitDraftBoundaries = useMemo<readonly ChatDraftBoundaryKind[]>(
+		() => (paneDraftSignature
+			? (parseChatDraftBoundaryKinds([...chatDraftBoundaries, ...paneDraftSignature.split(",")]) ?? chatDraftBoundaries)
+			: chatDraftBoundaries),
+		[chatDraftBoundaries, paneDraftSignature],
+	);
+	const focusedPaneKey = caretPaneKey && shownLeafKeys.includes(caretPaneKey)
+		? caretPaneKey
+		: sessionPaneFocus && sessionPaneFocus.sessionId === sessionId && sessionPaneFocus.under === selectedTabKey && shownLeafKeys.includes(sessionPaneFocus.key)
+			? sessionPaneFocus.key
+			: selectedTabKey;
 	const singleAuxiliaryTabOrder = useMemo(
 		() => resolvedAuxiliaryTabOrder.filter((key) => !groupedKeySet.has(key)),
 		[groupedKeySet, resolvedAuxiliaryTabOrder],
@@ -1525,9 +1738,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Scoped to the session on screen so the daemon roots the shell in that
 	// session's worktree (the project id is only the fallback when the session's
 	// workspace can no longer be resolved).
-	const addShellTerminal = useCallback(() => {
-		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud });
+	const openShellTab = useCallback((agent?: string) => {
+		beginTerminalTypeAhead();
+		const shell = openShellTerminal.open({ projectId: session?.workspaceId, sessionId, cloud: session?.cloud, agent });
+		cancelUnboundTerminalTypeAhead();
 		if (!shell) return;
+		deactivatePRTab(uiSessionId);
 		setFileTabsBySession((current) => ({
 			...current,
 			[uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, null),
@@ -1548,6 +1764,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setActiveShellTerminal,
 		uiSessionId,
 	]);
+	const addShellTerminal = useCallback(() => openShellTab(), [openShellTab]);
+	useLayoutEffect(() => {
+		if (!linkedTerminal || linkScope !== "cloud" || !cloudCpReady || !projectId || !session?.cloud || listedSession) return;
+		const action = { projectId, sessionId, open: addShellTerminal };
+		linkedTerminal.current = action;
+		return () => {
+			if (linkedTerminal.current === action) linkedTerminal.current = null;
+		};
+	}, [linkedTerminal, linkScope, cloudCpReady, projectId, sessionId, session?.cloud, listedSession, addShellTerminal]);
 
 	const activateAuxiliaryTab = useCallback(
 		(key?: string) => {
@@ -1817,8 +2042,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Quitting, closing the window or reloading goes through the main process,
 	// which asks before it lets a renderer with unsafe state go.
 	const draftRisks = useMemo<readonly ChatDraftBoundaryKind[]>(
-		() => (cloudDirtyPaths.length > 0 ? [...chatDraftBoundaries, "unsaved-files"] : chatDraftBoundaries),
-		[chatDraftBoundaries, cloudDirtyPaths.length],
+		() => (cloudDirtyPaths.length > 0 ? [...quitDraftBoundaries, "unsaved-files"] : quitDraftBoundaries),
+		[quitDraftBoundaries, cloudDirtyPaths.length],
 	);
 	useEffect(() => {
 		setWindowChatDraftRisk("unsaved-files", cloudDirtyPaths.length > 0);
@@ -1829,6 +2054,33 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const published = windowRisks.length > 0 ? windowRisks : draftRisks;
 		aoBridge.app.setChatDraftRisk?.(published, chatDraftDialogCopy(published));
 	}, [draftRisks, t]);
+	// Leaving this session for another page, reloading or quitting asks about
+	// every chat mounted here: its own and its split panes'.
+	useBlocker({
+		disabled: quitDraftBoundaries.length === 0,
+		enableBeforeUnload: quitDraftBoundaries.length > 0,
+		shouldBlockFn: async () => {
+			// Leaving unmounts the panes too, and a draft whose save failed lives
+			// only in its composer, so their risks are asked about with this one's.
+			const decision = await confirmUnsafeDraftLeave(paneDraftSignature ? (parseChatDraftBoundaryKinds(paneDraftSignature.split(",")) ?? []) : []);
+			if (decision.kind === "cancelled") {
+				if (hostId && !remoteHostsEnabled) setRemoteHosts(true);
+				return true;
+			}
+			if (decision.kind === "confirmed") {
+				// Route navigation is the boundary itself, so confirmed in-flight file
+				// work can be invalidated now. Interface switches defer this until the
+				// exact durable transition reports completed.
+				discardCapturedPendingFileAttachments(decision.pendingAttachments);
+				// The split's panes leave with this view, and the dialog spoke for them too.
+				for (const key of [...groupedKeySet, ...stripTabChats.map((chat) => sessionPaneKey(chat.id))]) {
+					const id = sessionPaneId(key);
+					if (id && paneDraftRisks(key).length > 0) discardCapturedPendingFileAttachments(capturePendingFileAttachmentsForSession(id));
+				}
+			}
+			return false;
+		},
+	});
 	// Opens Save, Discard or Cancel for every edited Cloud file and resolves
 	// whether the person may go on (saved, or discarded on purpose).
 	const askAboutDirtyFiles = useCallback((intent: "leave" | "quit") => new Promise<boolean>((resolve) => {
@@ -1907,7 +2159,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// shell becomes active while a session is on screen, switch the pane to it —
 	// that is what makes the shortcut feel like it opened a terminal *here*.
 	useEffect(() => {
-		if (!activeShellTerminalHandleId) return;
+		// A chat that comes forward as it mounts has already put the shell away.
+		if (!activeShellTerminalHandleId || useUiStore.getState().activeShellTerminalHandleId !== activeShellTerminalHandleId) return;
 		const shell = shellTerminals.find((s) => s.handleId === activeShellTerminalHandleId);
 		if (!shell) return;
 		if (terminalTarget.kind === "shell" && terminalTarget.handleId === shell.handleId &&
@@ -1930,6 +2183,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			selectShellTerminal(adoptedTarget);
 		}
 	}, [activeShellTerminalHandleId, selectShellTerminal, setActiveShellTerminal, shellTerminals, terminalTarget]);
+
+	const inputNotification = useRouterState({
+		select: (state) => state.location?.state.inputNotification,
+	});
+	useEffect(() => {
+		if (inputNotification?.sessionId !== uiSessionId || !consumeInputReveal(inputNotification.nonce)) return;
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		selectSessionTerminal();
+	}, [inputNotification, selectSessionTerminal, sessionId, uiSessionId]);
 
 	// If the pane is pointed at a shell that is not in THIS session's strip — e.g.
 	// after navigating to a different session whose globally-active shell belongs
@@ -2054,13 +2317,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 
 	const transitionInspectorView = useCallback(
 		(next: InspectorView) => {
-			if (next === inspectorView) return;
+			if (next === chosenInspectorView) return;
 			const nextSizing = inspectorSizing(next);
 			if (!sizingGeometryEqual(sizing, nextSizing)) prepareWorkspaceProfile(nextSizing);
 			setInspectorViewForSession(uiSessionId, next);
 		},
 		[
-			inspectorView,
+			chosenInspectorView,
 			prepareWorkspaceProfile,
 			uiSessionId,
 			setInspectorViewForSession,
@@ -2069,34 +2332,66 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 
 	const newTerminalError = openShellTerminal.error ? apiErrorMessage(openShellTerminal.error) : undefined;
+	const openSessionInCenter = useCallback((picked: WorkspaceSession) => {
+		const view = sessionTabView(picked.id);
+		if (useUiStore.getState().inspectorSessions[uiSessionId]?.openTabs?.includes(view) && !closeSidebarTab(uiSessionId, view)) {
+			useUiStore.getState().closeInspectorTab(uiSessionId, view);
+		}
+		openPRTab(uiSessionId, panelTabId(view));
+	}, [uiSessionId]);
+	// ⌘D and ⌘⇧D open the new-tab menu; what is picked there opens in a split
+	// on that side of the focused pane (set further down), or as a tab while
+	// split panes are off.
+	const newTabMenuOpenerRef = useRef<((side: SplitSide) => void) | null>(null);
+	const openInSplitRef = useRef<{
+		terminal: (side: SplitSide, agent?: string) => boolean;
+		session: (picked: WorkspaceSession, side: SplitSide) => boolean;
+	}>({ terminal: () => false, session: () => false });
+	const openNewTabTerminal = useCallback((side?: SplitSide) => {
+		if (!side || !openInSplitRef.current.terminal(side)) addShellTerminal();
+	}, [addShellTerminal]);
+	const openNewTabAgent = useCallback((agent: string, side?: SplitSide) => {
+		if (!side || !openInSplitRef.current.terminal(side, agent)) openShellTab(agent);
+	}, [openShellTab]);
+	const openNewTabSession = useCallback((picked: WorkspaceSession, side?: SplitSide) => {
+		if (!side || !openInSplitRef.current.session(picked, side)) openSessionInCenter(picked);
+	}, [openSessionInCenter]);
+	const [tabChatSplit, setTabChatSplit] = useState<{ id: string; side: SplitSide } | null>(null);
+	// A chat the daemon refuses to start opens in a terminal, as an agent without one does.
+	const openNewTabChat = useLatestCallback(async (agent: { id: string; label: string }, terminal: boolean, side?: SplitSide) => {
+		try {
+			const id = await openTabChat(agent);
+			if (side && splitPanes) setTabChatSplit({ id, side });
+			else activatePRTab(uiSessionId, tabChatTab(id));
+		} catch (error) {
+			if (terminal) openNewTabAgent(agent.id, side);
+			else showGlobalToast(apiErrorMessage(error), undefined, { tone: "error" });
+		}
+	});
+	// Placed once the chat is listed, so its pane has something to show.
+	useEffect(() => {
+		const chat = tabChatSplit ? tabChatsById.get(tabChatSplit.id) : undefined;
+		if (!tabChatSplit || !chat) return;
+		setTabChatSplit(null);
+		if (!openInSplitRef.current.session(chat, tabChatSplit.side)) activatePRTab(uiSessionId, tabChatTab(chat.id));
+	}, [tabChatSplit, tabChatsById, uiSessionId]);
 	const newShellTerminalAction = useMemo(() =>
 		session && !isOrchestrator ? (
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button size="icon-sm"
-						data-telemetry-id="tab.new"
-						aria-label={t("shortcut.new-shell-terminal")}
-						data-terminal-focus-handoff="true"
-						onClick={addShellTerminal}
-						type="button"
-						variant="quiet"
-					>
-						<Plus aria-hidden="true" className="size-icon-sm" />
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent shortcut={newTerminalError ? undefined : "new-shell-terminal"} side="bottom">
-					{newTerminalError ?? t("terminal.new")}
-				</TooltipContent>
-			</Tooltip>
+			<CenterNewTabMenu
+				hostId={hostId}
+				offerAgents={!session.cloud}
+				onNewTerminal={openNewTabTerminal}
+				onOpenAgent={openNewTabAgent}
+				onOpenChat={openNewTabChat}
+				onOpenSession={openNewTabSession}
+				openerRef={newTabMenuOpenerRef}
+				sessionId={session.id}
+				terminalError={newTerminalError}
+			/>
 		) : null,
-		[addShellTerminal, isOrchestrator, newTerminalError, session, t],
+		[hostId, isOrchestrator, newTerminalError, openNewTabAgent, openNewTabChat, openNewTabSession, openNewTabTerminal, session],
 	);
-	const sendCloudFileAnnotation = useCallback(async (message: string) => {
-		const orgId = session?.cloud?.orgId;
-		if (!orgId) throw new Error(t("files.feedbackError"));
-		await cloudCpClient.sendSessionMessage(orgId, sessionId, { text: message });
-	}, [cloudCpClient, session?.cloud?.orgId, sessionId, t]);
-	const fileAnnotation = useFileAnnotation(sessionId, { hostId, sendMessage: session?.cloud ? sendCloudFileAnnotation : undefined });
+	const fileAnnotation = useFileAnnotation(sessionId, { hostId: filesHostId });
 	const centerFileTabs = useMemo(
 		() =>
 			fileTabs.openPaths.map((path) => ({
@@ -2137,11 +2432,52 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		closePRTab(uiSessionId, url);
 		removeAuxiliaryTab(prTabKey(url));
 	}, [activateAuxiliaryTab, activePRUrl, adjacentAuxiliaryTab, removeAuxiliaryTab, uiSessionId]);
+	const stopTabChat = useCallback((id: string) => {
+		endTabChat(id).catch((error: unknown) => showGlobalToast(apiErrorMessage(error), undefined, { tone: "error" }));
+	}, [endTabChat, showGlobalToast]);
+	const closeTabChat = useLatestCallback((id: string, discardDraft = false): void => {
+		const paneKey = sessionPaneKey(id);
+		const boundaries = discardDraft ? [] : paneDraftRisks(paneKey);
+		if (boundaries.length > 0) {
+			setPaneDraftClose({ keys: [paneKey], boundaries, next: (current) => current, proceed: () => closeTabChat(id, true) });
+			return;
+		}
+		const key = prTabKey(tabChatTab(id));
+		if (activePRUrl === tabChatTab(id)) activateAuxiliaryTab(adjacentAuxiliaryTab(key));
+		removeAuxiliaryTab(key);
+		stopTabChat(id);
+	});
 	const workspaceTabs = useMemo(
 		() => [
+			...stripTabChats.map((chat) => {
+				const key = prTabKey(tabChatTab(chat.id));
+				const onSelect = () => activateAuxiliaryTab(key);
+				const onClose = () => closeTabChat(chat.id);
+				return {
+					key,
+					content: (
+						<DockedPanelChip
+							active={activePRUrl === tabChatTab(chat.id)}
+							icon={<AgentAvatar className="size-icon-md" decorative provider={chat.provider} />}
+							label={chat.title}
+							onActivate={onSelect}
+							onClose={onClose}
+						/>
+					),
+					onSelect,
+					onClose,
+				};
+			}),
 			...prTabs.open.map((url) => ({
 				key: prTabKey(url),
-				content: panelTabView(url) ? (
+				content: sessionTabId(panelTabView(url)) ? (
+					<DockedSessionChip
+						active={activePRUrl === url}
+						onActivate={() => activateAuxiliaryTab(prTabKey(url))}
+						onClose={() => closeCenterPR(url)}
+						sessionId={sessionTabId(panelTabView(url))!}
+					/>
+				) : panelTabView(url) ? (
 					<DockedPanelChip
 						active={activePRUrl === url}
 						icon={inspectorPanelDef(panelTabView(url)!)?.icon}
@@ -2164,7 +2500,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			})),
 			...centerFileTabs,
 		],
-		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session, t],
+		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, closeTabChat, hostId, prTabs.open, session, stripTabChats, t],
 	);
 	// Opening a PR's tab from the card puts the file tab in front away, and
 	// lets go of a selected shell, which would take the view back when it changes.
@@ -2202,7 +2538,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// An agent's `ao device open` reveals the Device tab, as `ao preview` reveals
 	// Browser: a lease opened while this session is on screen opens the tab once;
 	// entering a session that already holds one does not.
-	const deviceAvailable = devicesEnabled && Boolean(session) && !session?.cloud && !hostId && !isOrchestrator;
+	const deviceAvailable = Boolean(session) && !session?.cloud && !hostId && !isOrchestrator;
 	// A maximized Files or Browser would cover the revealed tab, so both go back
 	// to the inspector first, as opening an artifact does.
 	const revealDevice = useCallback(() => {
@@ -2260,7 +2596,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const browserUrl = browserView.navState.url.trim();
 	const hasBrowserContent = Boolean((!previewUnavailable && previewUrl) || browserUrl);
 
-	// Entering a session for the first time ever always starts on Summary. This
+	// A session with no saved tabs starts on Summary; saved ones stay as they were. This
 	// must fire exactly once per session's *lifetime*, not once per "was this
 	// the last session I looked at" or "is this view currently mounted" — so
 	// the initialized flag lives in the ui-store (inspectorSessions[sessionId])
@@ -2288,6 +2624,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		session !== undefined &&
 		(renderedSessionMode === "chat" || session.needsResume || (session.cloud && session.isTerminated)) &&
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
+	// In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does.
+	const coveringFailure = startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? startupFailure : undefined;
 	const chatViewActive =
 		session?.mode === "chat" &&
 		!session.cloud &&
@@ -2301,16 +2639,39 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		!activePRUrl;
 
 	// Routes the selection to a tab; a grouped tab brings its group with it.
+	// Another session's pane is focused instead, over one of this session's own
+	// members of its split, which is selected if it is not already.
 	const selectTab = useCallback(
-		(key: string) => (key === SESSION_TAB_KEY ? selectSessionTerminal() : activateAuxiliaryTab(key)),
-		[activateAuxiliaryTab, selectSessionTerminal],
+		(key: string) => {
+			if (sessionPaneId(key)) {
+				const group = groupContaining(groups, key);
+				const members = group ? leafKeys(group.root) : [];
+				// A pane just placed is not in `groups` yet; it went beside the selection.
+				const under = !group || members.includes(selectedTabKey)
+					? selectedTabKey
+					: group.focus && members.includes(group.focus) && !sessionPaneId(group.focus)
+						? group.focus
+						: members.find((member) => !sessionPaneId(member));
+				if (!under) return;
+				if (under !== selectedTabKey) {
+					if (under === SESSION_TAB_KEY) selectSessionTerminal();
+					else activateAuxiliaryTab(under);
+				}
+				setSessionPaneFocus({ key, under, sessionId });
+				return;
+			}
+			setSessionPaneFocus(null);
+			if (key === SESSION_TAB_KEY) selectSessionTerminal();
+			else activateAuxiliaryTab(key);
+		},
+		[activateAuxiliaryTab, groups, selectSessionTerminal, selectedTabKey, sessionId],
 	);
-	// ⌘D's action, set further down; tab menus reuse it.
-	// An agent's `ao pane split terminal` uses it too, with its own anchor.
-	const splitNewTerminalRef = useRef<(side: SplitSide, anchorKey?: string, paneRequestId?: string) => string | undefined>(() => undefined);
+	// Opens a new terminal in a split, set further down; tab menus, ⌘D's menu
+	// and an agent's `ao pane split terminal` use it.
+	const splitNewTerminalRef = useRef<(side: SplitSide, anchorKey?: string, paneRequestId?: string, agent?: string) => string | undefined>(() => undefined);
 	// Tab menus split their tab beside the one on screen, as dropping it on
-	// that pane's edge does; the tab on screen splits off a new terminal, as
-	// ⌘D does. Only while split panes are on.
+	// that pane's edge does; the tab on screen splits off a new terminal. Only
+	// while split panes are on.
 	const splitTabMenu = useMemo(() => {
 		if (!splitPanes) return undefined;
 		return (key: string): TabSplitActions => {
@@ -2320,17 +2681,20 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return {
 					right: () => splitNewTerminalRef.current("right"),
 					down: () => splitNewTerminalRef.current("bottom"),
-					newTerminal: true,
 				};
 			}
+			const chatId = tabChatId(prTabUrl(key));
+			if (chatId) {
+				if (!splittableKeys.has(anchor)) return {};
+				const place = (side: SplitSide) => () => incomingSessionRef.current.place(anchor, sessionPaneKey(chatId), side);
+				return { right: place("right"), down: place("bottom") };
+			}
 			if (!splittableKeys.has(anchor) || !splittableKeys.has(key)) return {};
-			const split = (side: "right" | "bottom") => () => {
-				updateGroups((current) => splitBeside(current, anchor, key, side));
-				selectTab(key);
-			};
+			const split = (side: "right" | "bottom") => () =>
+				changeLayoutRef.current((current) => splitBeside(current, anchor, key, side), () => selectTab(key));
 			return { right: split("right"), down: split("bottom") };
 		};
-	}, [isOrchestrator, selectTab, selectedTabKey, session, splitPanes, splittableKeys, updateGroups]);
+	}, [isOrchestrator, selectTab, selectedTabKey, session, splitPanes, splittableKeys]);
 	const splitScreenRef = useRef<HTMLDivElement | null>(null);
 	// Clicking into a pane focuses its member, as clicking its name does. This
 	// listens natively: terminals are portaled from the shared cache, so React
@@ -2338,18 +2702,55 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// the other way) is outside this element and never counts.
 	const focusPaneRef = useRef<(key: string) => void>(() => undefined);
 	focusPaneRef.current = (key) => {
-		if (shownLayout?.leaves.has(key) && key !== selectedTabKey) selectTab(key);
+		if (shownLayout?.leaves.has(key) && key !== focusedPaneKey) selectTab(key);
 	};
+	// A press in a pane (its transcript too, which takes no focus) or the caret
+	// arriving in it (a Tab, a click on its composer) focuses it, so the
+	// underline and Cmd-W follow the person, not an agent's `ao pane focus`.
+	// The latest request to put the caret in a pane; a later press, or the caret
+	// arriving in another pane, drops it so a pane that loads late never takes
+	// the caret back.
+	const paneFocusRequestRef = useRef<{ key: string } | null>(null);
 	useEffect(() => {
-		const onPointerDown = (event: PointerEvent) => {
+		const onFocusMove = (event: Event) => {
 			const screen = splitScreenRef.current;
 			const pane = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-split-pane]") : null;
-			if (screen && pane?.dataset.splitPane && screen.contains(pane)) focusPaneRef.current(pane.dataset.splitPane);
+			const key = screen && pane?.dataset.splitPane && screen.contains(pane) ? pane.dataset.splitPane : null;
+			if (event.type === "pointerdown" || key !== paneFocusRequestRef.current?.key) paneFocusRequestRef.current = null;
+			if (event.type === "focusin" || key) setCaretPaneKey(key);
+			if (key) focusPaneRef.current(key);
 		};
-		document.addEventListener("pointerdown", onPointerDown, true);
-		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+		document.addEventListener("pointerdown", onFocusMove, true);
+		document.addEventListener("focusin", onFocusMove, true);
+		return () => {
+			document.removeEventListener("pointerdown", onFocusMove, true);
+			document.removeEventListener("focusin", onFocusMove, true);
+			paneFocusRequestRef.current = null;
+		};
+	}, []);
+	// Puts the caret in a pane's composer or terminal once it is on screen. A
+	// pane still loading its conversation shows only a loader, so the request
+	// waits for the input until a press elsewhere replaces it (or a minute passes).
+	const focusPaneInput = useCallback((key: string) => {
+		const request = { key };
+		paneFocusRequestRef.current = request;
+		const deadline = performance.now() + 60_000;
+		const attempt = () => {
+			if (paneFocusRequestRef.current !== request) return;
+			const pane = [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === key);
+			const input = pane ? queryShown<HTMLElement>(".xterm-helper-textarea, [contenteditable='true'][role='combobox']", pane) : null;
+			if (input) {
+				paneFocusRequestRef.current = null;
+				input.focus({ preventScroll: true });
+			} else if (performance.now() < deadline) requestAnimationFrame(attempt);
+			else paneFocusRequestRef.current = null;
+		};
+		requestAnimationFrame(attempt);
 	}, []);
 	const centerColumnRef = useRef<HTMLDivElement | null>(null);
+	// Another session dragged in from outside the split (its sidebar row), set
+	// further down beside Open to the side, which places it the same way.
+	const incomingSessionRef = useRef<SplitDropState["incomingSession"]>({ takes: () => false, place: () => undefined });
 	const splitDropStateRef = useRef<SplitDropState | null>(null);
 	splitDropStateRef.current = {
 		groups,
@@ -2357,8 +2758,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		selectedTabKey,
 		splittableKeys,
 		selectTab,
-		updateGroups,
-		labels: { split: t("splitPane.dropSplit"), join: t("splitPane.dropJoin"), unsplit: t("splitPane.dropUnsplit") },
+		incomingSession: {
+			takes: (key) => incomingSessionRef.current.takes(key),
+			place: (anchor, key, side) => incomingSessionRef.current.place(anchor, key, side),
+		},
+		// A drop that would unmount a pane with an unsafe draft asks first.
+		updateGroups: changeLayout,
 	};
 	useEffect(
 		() =>
@@ -2367,7 +2772,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				// member of the group on screen can still move within or out of it.
 				canDrag: (key) => {
 					const state = splitDropStateRef.current;
-					if (!splitScreenRef.current || !state?.splittableKeys.has(key)) return false;
+					if (!splitScreenRef.current || !(state?.splittableKeys.has(key) || state?.incomingSession.takes(key))) return false;
 					return key !== state.selectedTabKey || Boolean(state.shownGroup);
 				},
 				resolve: (key, x, y) => {
@@ -2385,20 +2790,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		order: mainAuxiliaryTabOrder,
 		setOrder: setMainAuxiliaryTabOrder,
 		closeCenterPR,
-		labels: { toSidebar: t("tabDock.toSidebar"), toCenter: t("tabDock.toCenter") },
 	};
 	useEffect(() => {
 		const removeTarget = registerPaneDropTarget(createDockDropTarget({
 			sidebarOpen: () => inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId),
-			labels: () => dockStateRef.current!.labels,
 		}));
 		// One mover for the tabs that live on either side. Beside the chat a PR's
 		// tab is `pr:<url>` and a docked panel's `pr:panel:<view>`; in the sidebar
 		// they are `pr:<url>` and the panel's own view.
 		const removeMover = registerDockMover({
 			canMove: (tabId, from) => from === "sidebar"
-				? Boolean(prTabUrl(tabId)) || DOCKABLE_PANELS.has(tabId)
-				: Boolean(prTabUrl(tabId)),
+				? Boolean(prTabUrl(tabId)) || isDockableView(tabId)
+				: Boolean(prTabUrl(tabId)) && !tabChatId(prTabUrl(tabId)),
 			move: ({ tabId, from, to, before }) => {
 				const state = dockStateRef.current;
 				if (!state) return;
@@ -2483,20 +2886,31 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// A group remembers the member last focused, so its tab names that member
 	// and selecting it returns there.
 	useEffect(() => {
-		if (!shownGroup || shownGroup.focus === selectedTabKey) return;
+		if (!shownGroup || shownGroup.focus === focusedPaneKey) return;
 		const id = shownGroup.id;
-		updateGroups((current) => current.map((group) => (group.id === id ? { ...group, focus: selectedTabKey } : group)));
-	}, [selectedTabKey, shownGroup, updateGroups]);
+		updateGroups((current) => current.map((group) => (group.id === id ? { ...group, focus: focusedPaneKey } : group)));
+	}, [focusedPaneKey, shownGroup, updateGroups]);
 	// Closing a pane (⌘W, or the ✕ on its group tab) keeps the rest of the
 	// split on screen. The session's own pane and reviewers are not closable,
 	// so they return to the strip as tabs of their own.
-	const closePaneRef = useRef<(key: string) => Promise<void>>(async () => undefined);
-	closePaneRef.current = async (key) => {
+	const closePaneRef = useRef<(key: string, discardDraft?: boolean) => Promise<void>>(async () => undefined);
+	closePaneRef.current = async (key, discardDraft = false) => {
 		const group = groupContaining(groups, key);
 		if (!group) return;
+		// Closing another session's pane unmounts its composer, and a draft whose
+		// save failed lives only there: ask first, as leaving the chat would.
+		// Closing one pane can dissolve the split and take the others with it.
+		if (!discardDraft) {
+			const next = (current: TabGroup[]) => withoutTab(current, key);
+			if (departingUnsafePanes(next(groups)).length > 0) {
+				askBeforeDropping(next, () => void closePaneRef.current(key, true).catch(() => undefined));
+				return;
+			}
+		}
 		const members = leafKeys(group.root);
 		const index = members.indexOf(key);
-		const sibling = selectedTabKey === key ? (members[index - 1] ?? members[index + 1]) : undefined;
+		// Closing the pane in use hands it to a neighbour, a session pane included.
+		const sibling = selectedTabKey === key || focusedPaneKey === key ? (members[index - 1] ?? members[index + 1]) : undefined;
 		if (key.startsWith("file:")) {
 			const path = key.slice("file:".length);
 			// An edited Cloud file asks first, whichever control closed it. Cloud
@@ -2527,14 +2941,30 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 			return;
 		} else {
-			updateGroups((current) => withoutTab(current, key));
+			updateGroups((current) => withoutTab(current, key, Boolean(sessionPaneId(key))));
+			const id = sessionPaneId(key);
+			if (id && tabChatsById.has(id)) stopTabChat(id);
 		}
-		if (sibling) selectTab(sibling);
+		if (sibling) {
+			selectTab(sibling);
+			focusPaneInput(sibling);
+		}
 	};
-	const selectedTabKeyRef = useRef(selectedTabKey);
-	selectedTabKeyRef.current = selectedTabKey;
+	const focusedPaneKeyRef = useRef(focusedPaneKey);
+	const hoveredPaneHeaderRef = useRef<HTMLElement | null>(null);
+	// A pane's title bar shows as hovered while the pointer is anywhere in the pane, set on the DOM so hovering re-renders nothing.
+	const markHoveredPane = (key: string | null) => {
+		const header = key ? splitScreenRef.current?.querySelector<HTMLElement>(`[data-split-pane-header="${CSS.escape(key)}"]`) ?? null : null;
+		if (header === hoveredPaneHeaderRef.current) return;
+		hoveredPaneHeaderRef.current?.removeAttribute("data-pane-hovered");
+		header?.setAttribute("data-pane-hovered", "");
+		hoveredPaneHeaderRef.current = header;
+	};
+	focusedPaneKeyRef.current = focusedPaneKey;
+	// Menu items that stand down while another session's pane has focus follow it.
+	useEffect(() => notifySessionPaneFocus(), [focusedPaneKey]);
 	const closePane = useCallback((key: string) => void closePaneRef.current(key).catch(() => undefined), []);
-	const closeFocusedPane = useCallback(() => void closePaneRef.current(selectedTabKeyRef.current).catch(() => undefined), []);
+	const closeFocusedPane = useCallback(() => void closePaneRef.current(focusedPaneKeyRef.current).catch(() => undefined), []);
 
 	// The group tabs only change with the groups, the selection and the
 	// members' names, so the strips do not redo their work on every render.
@@ -2544,6 +2974,29 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const groupMember = useCallback((key: string): SplitGroupMember => {
 			const onSelect = () => selectTab(key);
 			const onClose = () => closePane(key);
+			const paneSessionId = sessionPaneId(key);
+			if (paneSessionId) {
+				// Picked from the strip, as from its header: the caret goes in.
+				const onSelectPane = () => {
+					selectTab(key);
+					focusPaneInput(key);
+				};
+				const shown = paneSessionsById.get(paneSessionId);
+				if (!shown) return { key, onSelect: onSelectPane, onClose, label: paneSessionId, icon: null };
+				const paneIndicator = getSessionRowIndicator(shown);
+				return {
+					key,
+					onSelect: onSelectPane,
+					onClose,
+					onOpen: tabChatsById.has(shown.id) ? undefined : () => navigateToSession(shown.workspaceId, shown.id),
+					label: sessionPaneTitle(shown),
+					icon: <AgentAvatar className="size-icon-sm!" decorative provider={shown.provider} />,
+					// A working or flagged session shows its sidebar mark beside the logo,
+					// so a pane waiting on the user reads the same as its row. A quiet one
+					// shows nothing: being on screen keeps it read.
+					status: paneIndicator === null ? undefined : <SessionStatusDot indicator={paneIndicator} session={shown} />,
+				};
+			}
 			if (key === SESSION_TAB_KEY) {
 				return {
 					key,
@@ -2582,7 +3035,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				agentHandleId: tracksAgent ? key : undefined,
 				resumeHarness: shell?.resumeHarness,
 			};
-	}, [centerFileRequestsBySession, closePane, reviewerHarness, selectTab, sessionLabel, sessionProvider, shellTerminals, t, uiSessionId]);
+	}, [centerFileRequestsBySession, closePane, focusPaneInput, navigateToSession, paneSessionsById, reviewerHarness, sessionPaneTitle, selectTab, sessionLabel, sessionProvider, shellTerminals, t, tabChatsById, uiSessionId]);
 	// Pressing a file pane's title bar moves keyboard focus into that file.
 	const [paneFocusRequests, setPaneFocusRequests] = useState<Record<string, number>>({});
 	const groupWorkspaceTabs = useMemo(() => {
@@ -2611,12 +3064,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			content: (
 				<SplitGroupTab
 					active={group === shownGroup}
-					focusedKey={group === shownGroup ? selectedTabKey : groupFocus(group)}
+					focusedKey={group === shownGroup ? focusedPaneKey : groupFocus(group)}
 					members={leafKeys(group.root).map(groupMember)}
 					menu={{
 						kind: "group",
-						onUngroup: () => updateGroups((current) => ungroupById(current, group.id)),
-						member: memberMenu(group === shownGroup ? selectedTabKey : groupFocus(group), group === shownGroup),
+						onUngroup: () => changeLayoutRef.current((current) => ungroupById(current, group.id)),
+						member: memberMenu(group === shownGroup ? focusedPaneKey : groupFocus(group), group === shownGroup),
 					}}
 				/>
 			),
@@ -2625,13 +3078,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [
 		centerFileRequestsBySession,
 		closePane,
+		focusedPaneKey,
 		groupMember,
 		groups,
 		hostId,
 		isOrchestrator,
 		reviewerHarness,
 		selectTab,
-		selectedTabKey,
 		session,
 		sessionId,
 		sessionLabel,
@@ -2640,16 +3093,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		shownGroup,
 		t,
 		uiSessionId,
-		updateGroups,
 	]);
 
 
-	// ⌘D opens a new terminal to the right of the focused pane and ⌘⇧D one
-	// below it, splitting the tab on screen if it is not split yet.
-	splitNewTerminalRef.current = (side, anchorKey, paneRequestId) => {
+	// A new terminal beside the focused pane, splitting the tab on screen if it
+	// is not split yet.
+	splitNewTerminalRef.current = (side, anchorKey, paneRequestId, agent) => {
 		if (!session || isOrchestrator || !splitPanes) return undefined;
-		const anchor = anchorKey ?? (splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY);
-		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId, cloud: session.cloud, paneRequestId });
+		const anchor = anchorKey ?? (activeTabChat ? sessionPaneKey(activeTabChat.id) : splittableKeys.has(focusedPaneKey) ? focusedPaneKey : splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY);
+		if (!anchorKey && activeTabChat && askBeforeMovingTabChat(activeTabChat.id, () => void splitNewTerminalRef.current(side, anchor, paneRequestId, agent))) return undefined;
+		const shell = openShellTerminal.open({ projectId: session.workspaceId, sessionId, cloud: session.cloud, paneRequestId, agent });
 		if (!shell) return undefined;
 		const key = shell.handleId;
 		updateGroups((current) => splitBeside(current, anchor, key, side));
@@ -2663,8 +3116,156 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setTerminalTarget({ generation: shell.createdAt, kind: "shell", handleId: key, sessionId, title: shell.title });
 		return key;
 	};
-	useSessionShortcut("split-shell-terminal", () => splitNewTerminalRef.current("right"), splitPanes && Boolean(session) && !isOrchestrator);
-	useSessionShortcut("split-shell-terminal-down", () => splitNewTerminalRef.current("bottom"), splitPanes && Boolean(session) && !isOrchestrator);
+	// Another session opens beside the pane in focus, from its menu. One
+	// already in a split of this session is brought on screen there instead.
+	const openSessionPaneRef = useRef<(id: string, side: SplitSide) => void>(() => undefined);
+	openSessionPaneRef.current = (id, side) => {
+		if (id === sessionId) {
+			selectTab(SESSION_TAB_KEY);
+			focusPaneInput(SESSION_TAB_KEY);
+			return;
+		}
+		if (!canShowSessionPane(id)) return;
+		const key = sessionPaneKey(id);
+		if (groupContaining(groups, key)) {
+			selectTab(key);
+			focusPaneInput(key);
+			return;
+		}
+		const anchor = splittableKeys.has(focusedPaneKey) ? focusedPaneKey : splittableKeys.has(selectedTabKey) ? selectedTabKey : SESSION_TAB_KEY;
+		placeSessionPane(id, anchor, side);
+	};
+	// Puts another session's pane on `side` of `anchor`, as its menu's Open to
+	// the side does beside the focused pane and a dropped sidebar row does
+	// beside the pane it lands on.
+	const placeSessionPane = (id: string, anchor: string, side: SplitSide, discardDraft = false): void => {
+		const key = sessionPaneKey(id);
+		// With no room that way it stacks the other way. With none either, the
+		// view stays as it is and a toast offers to open the session on its own.
+		const fits = [side, side === "right" || side === "left" ? "bottom" : "right"].find((candidate) =>
+			sessionPaneFits(anchor, key, candidate as SplitSide),
+		) as SplitSide | undefined;
+		if (!fits && tabChatsById.has(id)) {
+			activatePRTab(uiSessionId, tabChatTab(id));
+			return;
+		}
+		if (!fits) {
+			const shown = localSessionsById.get(id);
+			showGlobalToast(t("splitPane.noRoom"), undefined, {
+				tone: "info",
+				dedupeKey: "session-pane-no-room",
+				action: shown ? { label: t("command.open"), run: () => navigateToSession(shown.workspaceId, shown.id) } : undefined,
+			});
+			return;
+		}
+		if (!discardDraft && askBeforeMovingTabChat(id, () => placeSessionPane(id, anchor, side, true))) return;
+		// The pane is focused over the anchor, or over the selection a focused session pane sits on.
+		const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
+		if (under !== selectedTabKey) selectTab(under);
+		updateGroups((current) => splitSessionPaneBeside(current, anchor, key, fits));
+		setSessionPaneFocus({ key, under, sessionId });
+		// Someone opened the pane to talk to it, so the caret follows.
+		focusPaneInput(key);
+	};
+	// Whether every pane of the split stays at least MIN_PANE_PX across and
+	// down once this session pane joins it, at the size the split has now.
+	const sessionPaneFits = (anchor: string, key: string, side: SplitSide) => {
+		const rect = (splitScreenRef.current ?? centerColumnRef.current)?.getBoundingClientRect();
+		const group = groupContaining(splitSessionPaneBeside(groups, anchor, key, side), key);
+		if (!rect?.width || !group) return true;
+		// A pane's height counts below its header.
+		return [...layoutBoxes(group.root).leaves.values()].every((box) => box.w * rect.width >= MIN_PANE_PX && box.h * rect.height - PANE_HEADER_PX >= MIN_PANE_PX);
+	};
+	const shownPaneKeysRef = useRef<string[]>([]);
+	shownPaneKeysRef.current = shownGroup ? leafKeys(shownGroup.root) : [];
+	const canShowSessionPaneRef = useRef(canShowSessionPane);
+	canShowSessionPaneRef.current = canShowSessionPane;
+	// Only the view in use takes panes: not one held while another session
+	// loads, nor one covered by a starting chat or Settings.
+	const routed = useRouterState({ select: (state) => (state.matches.at(-1)?.params as { sessionId?: string } | undefined)?.sessionId === sessionId });
+	const takesPanes = sessionPanesAllowed && routed && mainViewVisible;
+	incomingSessionRef.current = {
+		takes: (key) => {
+			const chatId = tabChatId(prTabUrl(key));
+			if (chatId) return splitPanes && routed && mainViewVisible && tabChatsById.has(chatId);
+			const id = sessionPaneId(key);
+			return Boolean(id && takesPanes && !groupContaining(groups, key) && canShowSessionPane(id));
+		},
+		place: (anchor, key, side) => {
+			const id = tabChatId(prTabUrl(key)) ?? sessionPaneId(key);
+			if (id) placeSessionPane(id, anchor, side);
+		},
+	};
+	useEffect(() => {
+		if (!takesPanes) return undefined;
+		return registerSessionPaneTarget({
+			sessionId,
+			canOpen: (id) => canShowSessionPaneRef.current(id),
+			open: (id, side) => openSessionPaneRef.current(id, side),
+			showing: (id) => shownPaneKeysRef.current.includes(sessionPaneKey(id)),
+			focusedPaneSessionId: () => sessionPaneId(focusedPaneKeyRef.current),
+			dropAt: (id, x, y) => {
+				const state = splitDropStateRef.current;
+				const key = sessionPaneKey(id);
+				if (!state?.incomingSession.takes(key)) return null;
+				return resolveSplitDrop(state, splitScreenRef.current, centerColumnRef.current, key, x, y);
+			},
+		});
+	}, [sessionId, takesPanes]);
+	// A session watched in a pane is being read, like the routed one: its
+	// finished turns don't pile up as unread in the sidebar.
+	const markRead = useSessionReadStore((state) => state.markRead);
+	// A watched worker that ends (merged, archived) drops out of the split. Say
+	// so, with a way back to its last reply, instead of the pane just vanishing.
+	const paneSessionIds = groups.flatMap((group) => leafKeys(group.root).flatMap((key) => sessionPaneId(key) ?? [])).join(" ");
+	const previousPaneSessionIdsRef = useRef(paneSessionIds);
+	useEffect(() => {
+		// While Settings or a loading session covers the view the baseline stays,
+		// so a pane that ended meanwhile is announced once the view is back.
+		if (!takesPanes) return;
+		const before = previousPaneSessionIdsRef.current;
+		previousPaneSessionIdsRef.current = paneSessionIds;
+		if (!before) return;
+		const now = new Set(paneSessionIds.split(" "));
+		for (const id of before.split(" ")) {
+			const ended = now.has(id) ? undefined : localSessionsById.get(id);
+			if (!ended || !isArchivedSession(ended)) continue;
+			showGlobalToast(t("splitPane.sessionEnded", { name: sessionPaneTitle(ended) }), undefined, {
+				tone: "info",
+				dedupeKey: `session-pane-ended:${id}`,
+				action: { label: t("command.open"), run: () => navigateToSession(ended.workspaceId, ended.id) },
+			});
+		}
+	}, [paneSessionIds, takesPanes]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change in the panes should toast
+	const watchedReadMarks = takesPanes
+		? shownPaneKeysRef.current.flatMap((key) => {
+			const shown = localSessionsById.get(sessionPaneId(key) ?? "");
+			return shown ? [`${sessionReadKey(shown)} ${shown.updatedAt}`] : [];
+		}).join("\n")
+		: "";
+	useEffect(() => {
+		for (const mark of watchedReadMarks ? watchedReadMarks.split("\n") : []) {
+			const at = mark.lastIndexOf(" ");
+			const updated = Date.parse(mark.slice(at + 1));
+			if (Number.isFinite(updated)) markRead(mark.slice(0, at), updated);
+		}
+	}, [markRead, watchedReadMarks]);
+	openInSplitRef.current = {
+		terminal: (side, agent) => {
+			const asks = Boolean(splitPanes && activeTabChat && paneDraftRisks(sessionPaneKey(activeTabChat.id)).length > 0);
+			beginTerminalTypeAhead();
+			const opened = Boolean(splitNewTerminalRef.current(side, undefined, undefined, agent));
+			cancelUnboundTerminalTypeAhead();
+			return opened || asks;
+		},
+		session: (picked, side) => {
+			if (!canShowSessionPane(picked.id)) return false;
+			openSessionPaneRef.current(picked.id, side);
+			return true;
+		},
+	};
+	useSessionShortcut("split-shell-terminal", () => newTabMenuOpenerRef.current?.("right"), Boolean(session) && !isOrchestrator);
+	useSessionShortcut("split-shell-terminal-down", () => newTabMenuOpenerRef.current?.("bottom"), Boolean(session) && !isOrchestrator);
 
 	const cloudSplitEnabled = Boolean(session?.cloud && cloudCreator && splitPanes && !isOrchestrator && !hostId);
 	const cloudSplitVisible = mainViewVisible && !browserPopOutMounted && !filesPoppedOut;
@@ -2702,6 +3303,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const paneRelayEnabled = splitPanes && Boolean(session) && !hostId && !session?.cloud;
 	const describePaneTab = (key: string): PaneTabDescription => {
 		if (key === SESSION_TAB_KEY) return { key, kind: "session", title: sessionLabel };
+		const paneSessionId = sessionPaneId(key);
+		if (paneSessionId) {
+			const shown = paneSessionsById.get(paneSessionId);
+			return { key, kind: "session", title: shown ? sessionPaneTitle(shown) : paneSessionId };
+		}
 		if (key.startsWith("file:")) {
 			const path = key.slice("file:".length);
 			return { key, kind: "file", title: centerFileRequestsBySession[uiSessionId]?.[path]?.path ?? path };
@@ -2788,22 +3394,52 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (paneRegistrationRef.current !== registration) {
 					throw new PaneCommandError("VIEW_CHANGED", "The AO window moved to another session before the file could be split.");
 				}
+				const [departing] = departingUnsafePanes(splitBeside(groups, anchor, `file:${path}`, side));
+				if (departing) throw unsavedPaneDraft(departing);
 				openCenterFile(path);
 				updateGroups((current) => splitBeside(current, anchor, `file:${path}`, side));
+			} else if (sessionPaneId(tab)) {
+				// Another session on this computer, such as an orchestrator's worker.
+				const id = sessionPaneId(tab)!;
+				if (id === sessionId) throw new PaneCommandError("INVALID_PANE_COMMAND", "A session cannot be split beside itself.");
+				if (!canShowSessionPane(id)) {
+					throw new PaneCommandError(
+						"TAB_NOT_FOUND",
+						`No session "${id}" on this computer can be shown here. Use another local, unarchived session's id (ao session ls).`,
+					);
+				}
+				if (tab === anchor) throw new PaneCommandError("INVALID_PANE_COMMAND", "A tab cannot be split beside itself.");
+				// The pane comes on screen, but focus and the caret stay with the
+				// person, so their next Cmd-W or keystroke goes where it did.
+				if (!sessionPaneFits(anchor, tab, side)) {
+					throw new PaneCommandError("NO_ROOM", `A pane there would be under ${MIN_PANE_PX}px. Close or remove a pane, or split the other way (--side).`);
+				}
+				if (stripTabChats.some((chat) => chat.id === id) && paneDraftRisks(tab).length > 0) throw unsavedPaneDraft(tab);
+				const [departing] = departingUnsafePanes(splitSessionPaneBeside(groups, anchor, tab, side));
+				if (departing) throw unsavedPaneDraft(departing);
+				const under = sessionPaneId(anchor) ? selectedTabKey : anchor;
+				if (under !== selectedTabKey) selectTab(under);
+				updateGroups((current) => splitSessionPaneBeside(current, anchor, tab, side));
 			} else {
 				requireTab(tab);
 				if (tab === anchor) throw new PaneCommandError("INVALID_PANE_COMMAND", "A tab cannot be split beside itself.");
+				const [departing] = departingUnsafePanes(splitBeside(groups, anchor, tab, side));
+				if (departing) throw unsavedPaneDraft(departing);
 				updateGroups((current) => splitBeside(current, anchor, tab, side));
 				selectTab(tab);
 			}
 		} else if (request.action === "remove") {
 			if (!groupContaining(groups, tab)) throw new PaneCommandError("NOT_IN_SPLIT", `"${tab}" is not in a split.`);
-			updateGroups((current) => withoutTab(current, tab));
+			const [departing] = departingUnsafePanes(withoutTab(groups, tab));
+			if (departing) throw unsavedPaneDraft(departing);
+			updateGroups((current) => withoutTab(current, tab, Boolean(sessionPaneId(tab))));
 		} else if (request.action === "ungroup") {
 			const groupId = request.group?.trim() || shownGroup?.id;
 			if (!groupId || !groups.some((group) => group.id === groupId)) {
 				throw new PaneCommandError("NO_SPLIT", groupId ? `This session has no split "${groupId}".` : "No split is on screen.");
 			}
+			const [departing] = departingUnsafePanes(ungroupById(groups, groupId));
+			if (departing) throw unsavedPaneDraft(departing);
 			updateGroups((current) => ungroupById(current, groupId));
 		} else if (request.action === "close") {
 			// Close a terminal as its tab's ✕ does, so the strip, the split and
@@ -2813,6 +3449,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}
 			// Wait for the daemon, so a refused close is the agent's error and the
 			// layout it gets back no longer lists the terminal.
+			const [departing] = departingUnsafePanes(withoutTab(groups, tab));
+			if (departing) throw unsavedPaneDraft(departing);
 			if (groupContaining(groups, tab)) await closePaneRef.current(tab);
 			else await closeShellTerminalAsync(tab);
 		} else if (request.action === "focus") {
@@ -2856,87 +3494,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => (groupWorkspaceTabs.length ? [...workspaceTabs, ...groupWorkspaceTabs] : workspaceTabs),
 		[groupWorkspaceTabs, workspaceTabs],
 	);
-	useEffect(() => {
-		if (!chatViewActive) return;
-		const viewId = crypto.randomUUID();
-		let left = false;
-		let activated = false;
-		let refreshed = false;
-		let renewedAt = 0;
-		let pending = Promise.resolve();
-		let renewal: number | undefined;
-		const setViewActive = async (active: boolean) => {
-			try {
-				const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/chat-view", {
-					params: { path: { sessionId } },
-					body: { viewId, active },
-				});
-				if (error) throw error;
-				if (active) renewedAt = Date.now();
-				// Remote conversations already refresh every two seconds. A ready or
-				// working chat hears every change through events, so only a chat still
-				// waking or stopped is refreshed here; refreshing a settled one reloaded
-				// every page it had on each return.
-				if (active && !left && !refreshed && !hostId) {
-					refreshed = true;
-					if (!conversationSettled(queryClient, sessionId)) {
-						void queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
-					}
-				}
-			} finally {
-				// Release a late registration too; leaving must not wait on wake.
-				if (active && left) void setViewActive(false).catch(() => {});
-			}
-		};
-		const renewView = () => {
-			activated = true;
-			pending = pending.catch(() => {}).then(() => {
-				return left ? undefined : setViewActive(true);
-			});
-			return pending;
-		};
-		const refreshAfterWakeError = () => {
-			if (left || hostId) return;
-			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) });
-		};
-		const stopRenewal = () => {
-			if (renewal !== undefined) {
-				window.clearInterval(renewal);
-				renewal = undefined;
-			}
-		};
-		const startRenewal = () => {
-			if (left || document.hidden || renewal !== undefined) return;
-			renewal = window.setInterval(() => {
-				if (document.hidden) {
-					stopRenewal();
-					return;
-				}
-				void renewView().catch(refreshAfterWakeError);
-			}, CHAT_VIEW_RENEW_MS);
-		};
-		const syncVisibility = () => {
-			if (document.hidden) {
-				stopRenewal();
-				return;
-			}
-			if (renewedAt === 0 || Date.now() - renewedAt >= CHAT_VIEW_RENEW_MS) {
-				void renewView().catch(refreshAfterWakeError);
-			}
-			startRenewal();
-		};
-		if (!document.hidden) {
-			void renewView().catch(refreshAfterWakeError);
-			startRenewal();
-		}
-		document.addEventListener("visibilitychange", syncVisibility);
-		return () => {
-			left = true;
-			stopRenewal();
-			document.removeEventListener("visibilitychange", syncVisibility);
-			if (activated) void setViewActive(false).catch(() => {});
-		};
-	}, [chatViewActive, hostId, queryClient, sessionId]);
+	useChatViewLease(sessionId, hostId, chatViewActive);
 	// A session's tab menus hold the interface switch and, in a terminal, its agent: a Cloud
 	// terminal's where its control plane can switch the session's agent.
 	const agentWorking = chatDraftBoundaries.length > 0 || session?.isTerminated === true ||
@@ -2994,7 +3552,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					viewOnly={Boolean(session.cloud.automationRunId)}
 				/>
 			) : null}
-			<SessionTopbarActions route={sessionTopbarRoute} />
+			<SessionTopbarActions route={sessionTopbarRoute} viewedSession={session} />
 		</div>
 	);
 
@@ -3020,7 +3578,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [browserOnly, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpenForSession, transitionInspectorView]);
 
 	const fetchWorkspaceFiles = useCallback(async () => {
-		const options = sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId);
+		const options = sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), filesHostId);
 		for (let attempt = 1; ; attempt++) {
 			try {
 				return await queryClient.fetchQuery(options);
@@ -3028,20 +3586,27 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (!isCancelledError(error) || attempt === 3) throw error;
 			}
 		}
-	}, [hostId, queryClient, sessionId, t]);
+	}, [filesHostId, queryClient, sessionId, t]);
 
+	const { fullscreenArtifact, openFullscreenArtifact } = useFullscreenArtifact(session, hostId);
+	const fullscreenArtifactOpen = fullscreenArtifact !== null;
 	const handleOpenArtifact = useCallback(
-		(target: { feedback?: boolean; path: string }) => {
+		(target: { feedback?: boolean; fullscreen?: boolean; path: string }) => {
+			if (target.fullscreen) {
+				openFullscreenArtifact(target.path);
+				return;
+			}
 			setBrowserPopOutState({ sessionId, phase: "docked" });
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
 			setInspectorOpenForSession(uiSessionId, true);
+			setArtifactsUnseen(uiSessionId, false);
 			setArtifactRequestsBySession((current) => ({
 				...current,
 				[uiSessionId]: { feedback: target.feedback, path: target.path, key: nextArtifactRequestKey() },
 			}));
 		},
-		[sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
+		[openFullscreenArtifact, sessionId, setArtifactsUnseen, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
 	);
 
 	// A deliverable the agent registers with `ao artifact add` while the user
@@ -3076,23 +3641,30 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			baseline.settled = !artifactListUnsettled;
 			return;
 		}
+		const openPath = openArtifactPath(uiSessionId);
 		// A rename keeps its id; a file without one counts as known under an old path.
 		const added = registered.filter(
-			(file) => !baseline.keys.has(keyOf(file)) && !(file.previousPaths ?? []).some((previous) => baseline.keys.has(previous)),
+			(file) => file.path !== openPath && !baseline.keys.has(keyOf(file)) && !(file.previousPaths ?? []).some((previous) => baseline.keys.has(previous)),
 		);
 		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
-		const inspector = useUiStore.getState().inspectorSessions[uiSessionId];
-		const busy = filesPoppedOut || (browserPoppedOut && hasBrowserContent)
-			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (isBrowserInspectorView(inspector.view) && hasBrowserContent)));
+		const { inspectorSessions } = useUiStore.getState();
+		const inspector = inspectorSessions[uiSessionId];
+		const view = shownInspectorView(inspectorSessions, uiSessionId);
+		const busy = fullscreenArtifactOpen || filesPoppedOut || (browserPoppedOut && hasBrowserContent)
+			|| Boolean(inspector?.isOpen && (view === "files" || (isBrowserInspectorView(view) && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
-		if (busy) {
+		// The panel keeps its view while closed, so one closed on anything but Summary stays closed.
+		const keptView = inspector?.isOpen ? view : inspector?.view ?? "summary";
+		const panelInUse = openPath !== undefined
+			|| (keptView === "artifacts" ? !inspector?.isOpen : isBrowserInspectorView(keptView) ? hasBrowserContent : keptView !== "summary");
+		if (busy || panelInUse) {
 			setArtifactsUnseen(uiSessionId, true);
 			// The badge sits on the rail, which a maximized Browser covers and a
 			// screen reader does not announce; the toast stays above overlays and
 			// is a polite status. One per session, so a burst of screenshots
 			// replaces it rather than stacking.
-			showGlobalToast(t("artifacts.newArtifact", { name: newest.name }), undefined, {
+			showGlobalToast(t("artifacts.newArtifact", { name: artifactTitle(newest.name) }), undefined, {
 				tone: "info",
 				dedupeKey: `artifact-registered:${uiSessionId}`,
 				action: { label: t("artifacts.openNew"), run: () => handleOpenArtifact({ path: newest.path }) },
@@ -3100,7 +3672,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return;
 		}
 		handleOpenArtifact({ path: newest.path });
-	}, [artifactFiles, browserPoppedOut, filesPoppedOut, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
+	}, [artifactFiles, browserPoppedOut, filesPoppedOut, fullscreenArtifactOpen, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
 
 	// The toast's Open writes this session's inspector state through its own
 	// closure, so it must not outlive the session it was raised for.
@@ -3235,7 +3807,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			if (activeSessionKeyRef.current !== originKey) return;
 			if (resolved?.kind === "workspace") {
 				const cachedFiles = queryClient.getQueryData<WorkspaceFilesResponse>(
-					sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId).queryKey,
+					sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), filesHostId).queryKey,
 				)?.files;
 				const manifestEntry = cachedFiles?.find((entry) => entry.path === resolved.path);
 				if (await maybeOpenWorkspaceBinaryInDefaultApp(resolved.path, manifestEntry?.binary, options, originKey)) return;
@@ -3282,8 +3854,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		// changes, or its commits when the worktree is clean.
 		resetFilesSelection(uiSessionId);
 		prepareFilesInspector();
-		void queryClient.prefetchQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId));
-	}, [hostId, prepareFilesInspector, queryClient, resetFilesSelection, sessionId, t, uiSessionId]);
+		void queryClient.prefetchQuery(sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), filesHostId));
+	}, [filesHostId, prepareFilesInspector, queryClient, resetFilesSelection, sessionId, t, uiSessionId]);
 
 	const handleOpenReviewFile = useCallback(
 		(target: { line?: number; path: string; source?: FilesSource }) => {
@@ -3332,6 +3904,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 		[revealResolvedWorkspaceFile],
 	);
+
+	const tabChatPaneProps = (chat: WorkspaceSession) => ({
+		tabChat: true,
+		assetBaseUrl: remoteBase,
+		onOpenFile: handleOpenFile,
+		onOpenLinkInBrowser: browserView.openLink,
+		onOpenTerminal: CHAT_ONLY_AGENTS.has(chat.provider) ? undefined : () => {
+			if (groupContaining(groups, sessionPaneKey(chat.id))) closePane(sessionPaneKey(chat.id));
+			else closeTabChat(chat.id);
+			openShellTab(chat.provider);
+		},
+	});
 
 	const handleArtifactRequestConsumed = useCallback((key: number) => {
 		setArtifactRequestsBySession((current) => {
@@ -3421,10 +4005,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		transitionInspectorView("subagents");
 		setInspectorOpenForSession(uiSessionId, true);
 	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
-	const reportSubagentsAvailable = useCallback(
-		(available: boolean) => useUiStore.getState().setSubagentsAvailable(uiSessionId, available),
-		[uiSessionId],
-	);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -3458,60 +4038,42 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		revealBrowserPanel,
 	]);
 
-	// Explicit open commands reveal once per command. A fast command's start
-	// and finish can share a React render, so either event can consume its ID.
-	// Later completion and UI changes must not override a user's close. Only a
-	// command whose start arrived while this session was on screen counts: one
-	// begun while the user was elsewhere would otherwise pop Browser open a
-	// moment after they switch in.
-	useEffect(() => {
-		if (revealedBrowserCommandsRef.current.sessionId !== uiSessionId) {
-			revealedBrowserCommandsRef.current = { sessionId: uiSessionId, commands: new Set() };
-		}
-		if (!hasInspector || terminated) return;
-		const activity = browserView.agentBrowserActivity;
-		if (activity && (BROWSER_REVEAL_ACTIONS.has(activity.action) || activity.reveal)) {
-			if (!activity.commandId || activity.viewId !== browserView.viewId || !activity.startObserved) {
-				if (browserView.agentBrowserActive && !browserIsVisible(uiSessionId, browserPoppedOut)) setBrowserUnseen(uiSessionId, true);
-				return;
-			}
-			const commands = revealedBrowserCommandsRef.current.commands;
-			if (commands.has(activity.commandId)) return;
-			commands.add(activity.commandId);
-			// Bound deduplication memory while retaining recent overlapping commands.
-			if (commands.size > 64) commands.delete(commands.values().next().value!);
-			revealBrowserPanel();
-			return;
-		}
-		if (!browserView.agentBrowserActive) return;
+	const isBrowserVisibleNow = useCallback(
+		() => browserIsVisible(uiSessionId, browserPoppedOut),
+		[browserPoppedOut, uiSessionId],
+	);
+	const handlePassiveBrowserActivity = useCallback(() => {
 		// Passive activity only badges Browser, including an orchestrator's.
 		if (browserOnly && !useUiStore.getState().inspectorSessions[uiSessionId]?.browserContentRevealed) {
 			setBrowserContentRevealed(uiSessionId, true);
 		}
-		if (!browserIsVisible(uiSessionId, browserPoppedOut)) setBrowserUnseen(uiSessionId, true);
-	}, [
-		browserPoppedOut,
-		browserView.agentBrowserActive,
-		browserView.agentBrowserActivity,
-		browserView.viewId,
-		hasInspector,
-		inspectorView,
-		browserInspectorOpen,
+	}, [browserOnly, setBrowserContentRevealed, uiSessionId]);
+	useBrowserActivityReveal({
+		enabled: hasInspector && !terminated,
+		clearUnseenOnVisible: hasInspector,
 		uiSessionId,
-		setBrowserUnseen,
-		terminated,
-		browserOnly,
-		setBrowserContentRevealed,
-		revealBrowserPanel,
-	]);
+		viewId: browserView.viewId,
+		agentBrowserActive: browserView.agentBrowserActive,
+		agentBrowserActivity: browserView.agentBrowserActivity,
+		lastUserMessageAt: session?.lastUserMessageAt,
+		browserVisible: browserPoppedOut || (browserInspectorOpen && isBrowserInspectorView(inspectorView)),
+		isBrowserVisible: isBrowserVisibleNow,
+		onReveal: revealBrowserPanel,
+		onPassiveActivity: handlePassiveBrowserActivity,
+	});
 
-	// Opening Browser consumes the pending activity indicator, including the
-	// case where the inspector was collapsed while already parked on Browser.
-	useEffect(() => {
-		if (hasInspector && browserIsVisible(uiSessionId, browserPoppedOut)) {
-			setBrowserUnseen(uiSessionId, false);
-		}
-	}, [browserPoppedOut, hasInspector, inspectorView, browserInspectorOpen, uiSessionId, setBrowserUnseen]);
+	// A cloud or remote-host session's browser is not this app's panel to hand over.
+	const browserHandoff = useMemo(
+		() =>
+			hasInspector && !terminated && !hostId && !session?.cloud ? (
+				<ComposerBrowserControl
+					viewId={browserView.viewId}
+					personControl={browserView.agentBrowserActivity?.personControl}
+					onReveal={revealBrowserPanel}
+				/>
+			) : null,
+		[hasInspector, terminated, hostId, session?.cloud, browserView.viewId, browserView.agentBrowserActivity?.personControl, revealBrowserPanel],
+	);
 
 	const navigate = useNavigate();
 	const terminateSession = useTerminateSession();
@@ -3593,7 +4155,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useEffect(() => {
 		if (floatingDetailsSession && (canDockQuickDetails || !quickDetailsShown || !floatingDetailsOpen)) setFloatingDetailsSession(undefined);
 	}, [canDockQuickDetails, floatingDetailsOpen, floatingDetailsSession, quickDetailsShown]);
-	const isQuickDetailsVisible = quickDetailsShown && (canDockQuickDetails || floatingDetailsOpen) && Boolean(session) && !quickDetailsEntering;
+	const quickDetailsOffered = Boolean(session) && !session?.cloudOrigin;
+	const isQuickDetailsVisible = quickDetailsOffered && quickDetailsShown && (canDockQuickDetails || floatingDetailsOpen) && !quickDetailsEntering;
 
 	const handleToggleQuickDetails = useCallback(() => {
 		if (canDockQuickDetails) toggleQuickDetails(uiSessionId, { closeInspector: true });
@@ -3654,18 +4217,24 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 
 	// Computer use: each run of calls that starts while this session is on
 	// screen (its first step, or one after COMPUTER_USE_RUN_GAP_MS of quiet)
-	// opens the inspector on its tab. Later steps of the same run only badge it
-	// while it is not visible, so a user who closed it mid-run stays closed.
+	// shows a live preview under Quick Details, until the run ends or the user
+	// dismisses it; it opens the tab. Every step badges the tab while it is not visible.
+	// quiet: the run had no step for COMPUTER_USE_RUN_GAP_MS; a late step of the same run clears it.
+	const [computerUsePreview, setComputerUsePreview] = useState<{ sessionId: string; dismissed: boolean; quiet: boolean } | null>(null);
 	const computerUseSessionId = localComputerUseSessionId(session, hostId);
+	const computerUsePreviewShown = hasInspector && computerUseSessionId !== undefined && mainViewVisible && !terminated &&
+		!computerUseInspectorOpen && panelTabView(activePRUrl) !== "computerUse" &&
+		computerUsePreview?.sessionId === uiSessionId && !computerUsePreview.dismissed && !computerUsePreview.quiet;
 	const { settings: computerUseSettings } = useSettings(undefined, computerUseSessionId !== undefined);
 	// Calls also come while computer use runs on another computer, even with it
 	// off here or no Cua Driver on this one.
 	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
 	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
 		live: pollsComputerUseTimeline(session, computerUseSettings?.computerUse === true || computerUseRunsElsewhere),
-		open: computerUseInspectorOpen,
+		open: computerUseInspectorOpen || computerUsePreviewShown,
 	});
 	const latestComputerUseStep = computerUseTimeline.data?.at(-1)?.id ?? null;
+	const latestComputerUseAt = computerUseTimeline.data?.at(-1)?.at;
 	// One visit to this session: steps made before it came on screen are
 	// history; steps made after are news, even when they land in the visit's
 	// first read. Reset on every session switch, before any read is checked.
@@ -3676,6 +4245,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 	useEffect(() => {
 		computerUseVisitRef.current = { sessionId: uiSessionId, enteredAt: Date.now(), seen: null, lastAt: null };
+		setComputerUsePreview(null);
 	}, [uiSessionId]);
 	useEffect(() => {
 		if (!hasInspector || !computerUseTimeline.isSuccess) return;
@@ -3700,17 +4270,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			const beforeAt = index > 0 ? Date.parse(entries[index - 1].at) : previousAt;
 			return beforeAt === null || Date.parse(entry.at) - beforeAt >= COMPUTER_USE_RUN_GAP_MS;
 		});
-		if (runStarted) {
-			setComputerUseUnseen(uiSessionId, false);
-			// A maximized Browser or Files would hide the tab it opens.
-			setBrowserPopOutState({ sessionId, phase: "docked" });
-			setFilesPoppedOut(false);
-			transitionInspectorView("computerUse");
-			setInspectorOpenForSession(uiSessionId, true);
-			return;
-		}
+		setComputerUsePreview((current) =>
+			runStarted ? { sessionId: uiSessionId, dismissed: false, quiet: false } : current?.quiet ? { ...current, quiet: false } : current,
+		);
 		const inspector = useUiStore.getState().inspectorSessions;
-		if (!(inspectorIsOpen(inspector, uiSessionId) && inspector[uiSessionId]?.view === "computerUse")) {
+		if (!(inspectorIsOpen(inspector, uiSessionId) && shownInspectorView(inspector, uiSessionId) === "computerUse")) {
 			setComputerUseUnseen(uiSessionId, true);
 		}
 	}, [
@@ -3718,13 +4282,29 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		computerUseTimeline.isSuccess,
 		hasInspector,
 		latestComputerUseStep,
-		sessionId,
 		setComputerUseUnseen,
-		setInspectorOpenForSession,
 		terminated,
-		transitionInspectorView,
 		uiSessionId,
 	]);
+	// The run ends after COMPUTER_USE_RUN_GAP_MS with no new step.
+	useEffect(() => {
+		if (!computerUsePreview || computerUsePreview.quiet || !latestComputerUseAt) return;
+		const timer = window.setTimeout(
+			() => setComputerUsePreview((current) => current && { ...current, quiet: true }),
+			Math.max(0, Date.parse(latestComputerUseAt) + COMPUTER_USE_RUN_GAP_MS - Date.now()),
+		);
+		return () => window.clearTimeout(timer);
+	}, [computerUsePreview, latestComputerUseAt]);
+	const handleOpenComputerUsePreview = useCallback(() => {
+		// A maximized Browser or Files would hide the tab it opens.
+		setBrowserPopOutState({ sessionId, phase: "docked" });
+		setFilesPoppedOut(false);
+		transitionInspectorView("computerUse");
+		setInspectorOpenForSession(uiSessionId, true);
+	}, [sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+	const handleDismissComputerUsePreview = useCallback(() => {
+		setComputerUsePreview((current) => current && { ...current, dismissed: true });
+	}, []);
 	// Reopening the inspector while parked on Computer Use also clears its badge.
 	useEffect(() => {
 		if (hasInspector && computerUseInspectorOpen) setComputerUseUnseen(uiSessionId, false);
@@ -3766,8 +4346,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return;
 			}
 			const shell = shellTerminals[shellTerminals.length - 1];
+			if (!shell && !isOrchestrator) {
+				addShellTerminal();
+				return;
+			}
 			if (shell) selectShellTerminal(shell.handleId);
-			else if (!isOrchestrator) addShellTerminal();
 			focusAfterPaint(".xterm-helper-textarea");
 		},
 		hasInspector,
@@ -3794,7 +4377,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		},
 		hasInspector,
 	);
-	useSessionShortcut("model-picker", () => { openComposerModelPicker(); }, hasInspector);
+	// In a split, the focused pane's composer: another session's pane has its own.
+	useSessionShortcut("model-picker", () => {
+		const split = shownPaneKeysRef.current.length > 0;
+		const pane = split ? [...(splitScreenRef.current?.querySelectorAll<HTMLElement>("[data-split-pane]") ?? [])].find((candidate) => candidate.dataset.splitPane === focusedPaneKeyRef.current) : undefined;
+		openComposerModelPicker(pane ?? document);
+	}, hasInspector);
 	useSessionShortcut("dictate", toggleComposerDictation, hasInspector);
 
 	// Leaving a session drops its in-flight width transition;
@@ -3832,6 +4420,14 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			});
 		},
 	);
+	if (!session && hostId && refusingHost) {
+		return (
+			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
+				<PageTopbar />
+				<HostReconnectingEmpty hostId={hostId} description={t("remote.chatOpensOnReconnect")} />
+			</div>
+		);
+	}
 	// A Cloud tab may arrive before the paginated workspace cache contains its
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
@@ -3842,7 +4438,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
 			: hostUnreachable
-				? "remote.hostOffline" : remoteSessionQuery.isError ? "remote.loadSessionFailed" : "session.notFound") : undefined;
+				? "remote.hostOffline" : remoteSessionQuery.isError ? "remote.loadSessionFailed" : "session.notFound")
+			: savedRow === "unreachable" ? t("cloudError.unreachable") : savedRow === "unread" ? t("shell.couldNotLoadProjects") : undefined;
 		// A shared session's route names no organization, and once its sharing
 		// ends it is gone from the shared list too: it reads as shared because
 		// the list showed it earlier in this run.
@@ -3854,6 +4451,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				(routeError instanceof CloudCpError && routeError.status === 403)
 			))
 		);
+		if (savedRow === "gone") return <SavedRowGone sessionId={sessionId} message={t(noLongerShared ? "session.noLongerShared" : "session.notFound")} />;
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
 				<PageTopbar />
@@ -3930,10 +4528,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
-						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
+						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body" style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}>
 						{session ? <MoveBanner session={session} /> : null}
 						{session?.cloudOrigin && sessionIsActive(session) ? (
-							<BannerRow icon={<CloudMark />} title={t(session.cloudOrigin.walled ? "session.cloudOrigin.walled" : "session.cloudOrigin.full", { project: session.cloudOrigin.projectName })}>
+							<BannerRow icon={<CloudMark />} title={t("session.cloudOrigin.startedBy", { name: session.cloudOrigin.name, project: session.cloudOrigin.projectName })}>
 								<Button size="sm" variant="secondary" onClick={() => terminateSession.mutate(session)}>{t("remote.stopSession")}</Button>
 							</BannerRow>
 						) : null}
@@ -3952,19 +4550,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							// Shown with the inspector closed, in the same commit as the rail, so a
 							// session switch never paints the room beside an open sidebar.
 							data-quick-details-shown={isQuickDetailsVisible ? "" : undefined}
-							style={{ "--quick-details-reserve": `${QUICK_DETAILS_RESERVE_PX}px` } as CSSProperties}
 						>
 							<div
 								className="relative min-h-0 min-w-0 flex-1"
 								data-split-group={shownGroup?.id}
 								data-testid="center-split-area"
+								onPointerLeave={() => markHoveredPane(null)}
+								onPointerOver={(event) => markHoveredPane(event.target instanceof Element ? event.target.closest<HTMLElement>("[data-split-pane]")?.dataset.splitPane ?? null : null)}
 								ref={splitScreenRef}
 								style={shownLayout?.vars as CSSProperties | undefined}
 							>
 							{freeCloudReason ? null : isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
-							{/* In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does. */}
-							{startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? (
-								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />
+							{coveringFailure && session?.cloud ? (
+								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={coveringFailure} sessionId={session.id} />
 							) : null}
 							{/* The committed mode owns the agent surface. Auxiliary shell and
 							    reviewer targets remain terminal surfaces in either mode. */}
@@ -3978,14 +4576,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								inert={mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl ? true : undefined}
 								style={paneStyle(SESSION_TAB_KEY)}
 							>
+							<EarlyTypingSessionContext.Provider value={mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl ? null : uiSessionId}>
 							{/* Every Cloud Chat target stays on the Cloud surface: the local one
 							    asks this machine's daemon, which has never heard of a Cloud
 							    session and answers "session not found". */}
 							{showChatSurface && session?.cloud ? (
-								<>
+								<ChatPROwners.Provider value={chatPROwners}>
 								<CloudSessionChatSurface
+									reportsRead={session.kind === "orchestrator" && !(sessionPaneHidden || activePRUrl || interfaceUi.cloudLoader || showLifecycleLoader || showCompletedLoader || coveringFailure)}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
+									onSideChatTabsChange={onSideChatTabsChange}
 									controllerTransitioning={interfaceUi.controllerTransitioning}
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}
@@ -4026,21 +4627,22 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenLinkInBrowser={browserView.openLink}
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
-									onSubagentsAvailableChange={reportSubagentsAvailable}
 								/>
-								</>
+								</ChatPROwners.Provider>
 							) : null}
 							{/* Recent chats stay mounted, hidden, so switching back shows them at once. Other
 							    sessions' chats stay kept while a terminal session is shown; this session's own
 							    chat is dropped when it leaves Chat. */}
 							<KeepRecentAlive activeKey={uiSessionId} show={Boolean(showChatSurface && !session?.cloud)}>
 							{showChatSurface && chatSession && !session?.cloud ? (
+								<ChatPROwners.Provider value={chatPROwners}>
 								<SessionTopbarScope>
 								<OrchestratorBotEra session={chatSession}>
 								<SessionChatSurface
 									itemFilter={isOrchestrator ? orchestratorChatItems : undefined}
 									sideChatContainer={sideChatContainer}
 									onSideChatsChange={onSideChatsChange}
+									onSideChatTabsChange={onSideChatTabsChange}
 									connectorsContainer={isQuickDetailsVisible || quickDetailsCardVisible ? connectorsContainer : null}
 									subagentContainer={subagentContainer}
 									onRevealSubagents={revealSubagentsPanel}
@@ -4096,9 +4698,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
 									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
+									browserHandoff={browserHandoff}
 								/>
 								</OrchestratorBotEra>
 								</SessionTopbarScope>
+								</ChatPROwners.Provider>
 							) : null}
 							</KeepRecentAlive>
 							{!showChatSurface ? (
@@ -4131,6 +4735,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onAuxiliaryTabOrderChange={setMainAuxiliaryTabOrder}
 								/>
 							) : null}
+							</EarlyTypingSessionContext.Provider>
 							</div>
 							</SessionTabAgentMenuContext.Provider>
 							</TabSplitMenuContext.Provider>
@@ -4138,7 +4743,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							</SplitCloseFocusedContext.Provider>
 							{shownGroup
 								? leafKeys(shownGroup.root)
-									.filter((key) => key !== SESSION_TAB_KEY && !key.startsWith("file:") && !key.startsWith("reviewer-chat:"))
+									.filter((key) => key !== SESSION_TAB_KEY && !key.startsWith("file:") && !key.startsWith("reviewer-chat:") && !sessionPaneId(key))
 									.map((key) => {
 										const target = paneTerminalTarget(key);
 										return (
@@ -4164,6 +4769,35 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										);
 									})
 								: null}
+							{/* Other sessions' panes stay mounted while they are in one of this
+							    session's splits, so their chat keeps its scroll and draft when
+							    another of its tabs is on screen. */}
+							{[...groupedKeySet].map((key) => {
+								const paneSession = paneSessionsById.get(sessionPaneId(key) ?? "");
+								if (!paneSession) return null;
+								const inPane = Boolean(shownLayout?.leaves.has(key));
+								const visible = inPane;
+								// The pane's box (below its title bar) as custom properties. Activity hides a hidden pane's content.
+								const box = inPane ? shownLayout?.leaves.get(key) : undefined;
+								return (
+									<div
+										className={cn("absolute top-(--pane-top) left-(--pane-left) h-(--pane-height) w-(--pane-width) min-h-0 min-w-0 overflow-hidden bg-background", !visible && "invisible pointer-events-none")}
+										data-split-pane={inPane ? key : undefined}
+										inert={!visible ? true : undefined}
+										key={key}
+										style={{
+											"--pane-left": box ? box.left : "0px",
+											"--pane-top": box ? `calc(${box.top} + ${PANE_HEADER_PX}px)` : "0px",
+											"--pane-width": box ? box.width : "100%",
+											"--pane-height": box ? `calc(${box.height} - ${PANE_HEADER_PX}px)` : "100%",
+										} as CSSProperties}
+									>
+										<Activity mode={visible ? "visible" : "hidden"}>
+											<SessionPane daemonReady={paneDaemonReady} focusRequested={focusedPaneKey === key && caretPaneKey === key} projectSessions={localWorkspaces?.find((workspace) => workspace.id === paneSession.workspaceId)?.sessions} session={paneSession} theme={theme} {...(tabChatsById.has(paneSession.id) ? tabChatPaneProps(paneSession) : {})} />
+										</Activity>
+									</div>
+								);
+							})}
 							{retainedReviewerChatId && reviewerPaneKey ? (
 								<div
 									className={cn("min-h-0 min-w-0 overflow-hidden bg-background", !reviewerVisible && "invisible pointer-events-none [content-visibility:hidden]")}
@@ -4173,7 +4807,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									style={{ ...(reviewerInPane ? paneStyle(reviewerPaneKey) : FULL_PANE_STYLE), visibility: reviewerVisible ? undefined : "hidden" }}
 								>
 									<Activity mode={reviewerVisible ? "visible" : "hidden"}>
-										{renderReviewerChat(retainedReviewerChatId)}
+										<EarlyTypingSessionContext.Provider value={uiSessionId}>{renderReviewerChat(retainedReviewerChatId)}</EarlyTypingSessionContext.Provider>
 									</Activity>
 								</div>
 							) : null}
@@ -4196,49 +4830,28 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 												inert={!visible ? true : undefined}
 												style={inPane ? paneStyle(paneKey) : FULL_PANE_STYLE}
 											>
-												{session?.cloud ? (
-													<CloudFileContentPane
-														active={visible && !filesPoppedOut}
-														annotation={fileAnnotation}
-														commitSha={request?.commitSha}
-														fileKey={fileKey}
-														initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
-														initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
-														initialMode={request?.mode ?? "file"}
-														initialRequestKey={request?.key ?? 0}
-														onDirtyChange={setCenterFileDirty}
-														onSaveReady={registerFileSave}
-														path={request?.path ?? fileKey}
-														source={request?.source}
-														annotationRange={request?.annotationRange}
-														// Uncommitted is local-only; a cloud review's nearest scope is combined.
-														scope={request?.scope === "uncommitted" ? "combined" : request?.scope}
-														session={session}
-														split={filesSplit}
-													/>
-												) : (
-													<SessionFileWorkspace
-														active={visible && !filesPoppedOut}
-														focusRequest={paneFocusRequests[paneKey] ?? 0}
-														fileKey={fileKey}
-														hostId={hostId}
-														source={request?.source} annotationRange={request?.annotationRange}
-														previousPath={request?.previousPath}
-														annotation={fileAnnotation}
-														commitSha={request?.commitSha}
-														initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
-														initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
-														initialMode={request?.mode ?? "file"}
-														initialRequestKey={request?.key ?? 0}
-														onDirtyChange={setCenterFileDirty}
-														onInitialEditingConsumed={markCenterFileEditingConsumed}
-														onInitialLineConsumed={markCenterFileLineConsumed}
-														path={request?.path ?? fileKey}
-														sessionId={sessionId}
-														split={filesSplit}
-														scope={request?.scope}
-													/>
-												)}
+												<SessionFileWorkspace
+													active={visible && !filesPoppedOut}
+													focusRequest={paneFocusRequests[paneKey] ?? 0}
+													fileKey={fileKey}
+													hostId={filesHostId}
+													source={request?.source} annotationRange={request?.annotationRange}
+													previousPath={request?.previousPath}
+													annotation={fileAnnotation}
+													commitSha={request?.commitSha}
+													initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
+													initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
+													initialMode={request?.mode ?? "file"}
+													initialRequestKey={request?.key ?? 0}
+													onDirtyChange={setCenterFileDirty}
+													onSaveReady={registerFileSave}
+													onInitialEditingConsumed={markCenterFileEditingConsumed}
+													onInitialLineConsumed={markCenterFileLineConsumed}
+													path={request?.path ?? fileKey}
+													sessionId={sessionId}
+													split={filesSplit}
+													scope={request?.scope}
+												/>
 											</div>
 										);
 									})}
@@ -4250,10 +4863,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								? [...shownLayout.leaves.entries()].map(([key, box]) => (
 									<SplitPaneHeader
 										closable={key !== SESSION_TAB_KEY && !key.startsWith("reviewer")}
-										focused={key === selectedTabKey}
+										focused={key === focusedPaneKey}
 										key={`header:${key}`}
 										member={groupMember(key)}
-										menu={{ kind: "group", onUngroup: () => updateGroups((current) => ungroupById(current, shownGroup.id)) }}
+										menu={{ kind: "group", onUngroup: () => changeLayout((current) => ungroupById(current, shownGroup.id)) }}
 										onPress={() => {
 											setPaneFocusRequests((current) => ({ ...current, [key]: (current[key] ?? 0) + 1 }));
 											// A terminal or chat composer only autofocuses when it becomes
@@ -4303,6 +4916,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									</Activity>
 								</div>
 							) : null)}
+							{/* A chat opened in a tab stays mounted behind the others too, keeping its scroll and draft. */}
+							{stripTabChats.map((chat) => (
+								<div className={cn("absolute inset-0 z-10 bg-background", chat !== activeTabChat && "invisible pointer-events-none")} data-tab-chat={chat.id} inert={chat !== activeTabChat ? true : undefined} key={chat.id}>
+									<Activity mode={chat === activeTabChat ? "visible" : "hidden"}>
+										<EarlyTypingSessionContext.Provider value={uiSessionId}>
+											<SessionPane daemonReady={paneDaemonReady} focusRequested={false} projectSessions={projectSessions} session={chat} takesFocus theme={theme} {...tabChatPaneProps(chat)} />
+										</EarlyTypingSessionContext.Provider>
+									</Activity>
+								</div>
+							))}
 							{shownGroup && shownLayout
 								? findJunctions(shownLayout.dividers).map(({ row, column }) => (
 									<SplitJunction
@@ -4328,7 +4951,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						onPanelVisibleChange={handleInspectorPanelVisibleChange}
 						onRestoreSessionLayout={resetInspectorWorkspaceResize}
 						renderQuickDetails={
-							session ? (inspectorOpen: boolean) => (
+							session && quickDetailsOffered ? (inspectorOpen: boolean) => (
 								<SessionQuickDetailsFloatingPanel
 									embedded
 									inspectorOpen={inspectorOpen}
@@ -4358,41 +4981,45 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								</SessionQuickDetailsFloatingPanel>
 							) : undefined
 						}
+						floatingPreview={computerUsePreviewShown && computerUseSessionId ? (
+							<ComputerUsePreview
+								avoidQuickDetails={isQuickDetailsVisible}
+								entries={computerUseTimeline.data ?? []}
+								onDismiss={handleDismissComputerUsePreview}
+								onOpen={handleOpenComputerUsePreview}
+								sessionId={computerUseSessionId}
+							/>
+						) : undefined}
 						sizing={sizing}
 						splitRef={sessionSplitRef}
 						stopTerminalLiveResize={stopTerminalLiveResize}
 					>
 						<SessionInspector
-							cloudDesktopOffered={cloudDesktopAvailable}
+							cloudDesktopOffered={cloudDesktopAvailable || (session?.cloud && !sessionOffering.loaded ? null : false)}
 							// Keyed per session: a kept, hidden chat still portals into the container it
 							// last had, so each chat needs its own or its panel shows over the next chat's.
+							sideChatTabs={sideChatTabs}
 							sideChatView={showSideChatTab ? <div key={uiSessionId} ref={setSideChatContainer} className="h-full min-h-0 flex-1" /> : undefined}
 							subagentsView={subagentsAvailable ? <div key={uiSessionId} ref={setSubagentContainer} className="h-full min-h-0 flex-1" /> : undefined}
 							hostId={hostId}
 							orchestrator={browserOnly}
 							browserAnnotationQueue={isBrowserInspectorView(inspectorView) ? browserAnnotationQueue : undefined}
 							browserPoppedOut={browserPoppedOut}
+							filesMaximized={filesPoppedOut}
 							filesView={
 								inspectorView === "files" && session ? (
-									session.cloud ? (
-										<CloudWorkspaceDiff annotation={fileAnnotation} onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
-									) : (
-										<SessionFileExplorer
-											hostId={hostId}
-											onOpenFile={openCenterFile}
-											onSplitChange={setFilesSplit}
-											onToggleMaximized={handleToggleFilesPopOut}
-											checkedOutBranch={session.branch}
-											projectKind={filesKind}
-											session={session}
-											sessionId={session.id}
-											split={filesSplit}
-											workspacePending={!sessionWorkspaceReady(session)}
-											threadRequest={shownThreadRequest}
-											onThreadRequestHandled={handleThreadRequestHandled}
-											onThreadRequestMissed={handleThreadRequestMissed}
-										/>
-									)
+									<SessionFiles
+										hostId={hostId}
+										onOpenFile={openCenterFile}
+										onSplitChange={setFilesSplit}
+										onToggleMaximized={handleToggleFilesPopOut}
+										projectKind={filesKind}
+										session={session}
+										split={filesSplit}
+										threadRequest={shownThreadRequest}
+										onThreadRequestHandled={handleThreadRequestHandled}
+										onThreadRequestMissed={handleThreadRequestMissed}
+									/>
 								) : null
 							}
 							artifactRequest={artifactRequestsBySession[uiSessionId] ?? null}
@@ -4406,7 +5033,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							onWorkerMessageSent={showChatSurface || reviewerChatId ? selectSessionTerminal : undefined}
 							onToggleBrowserPopOut={handleToggleBrowserPopOut}
 							onViewChange={transitionInspectorView}
-							view={inspectorView}
+							view={chosenInspectorView}
 							browserView={browserView}
 							session={session}
 							standaloneAgent={sessionWorkspace?.standaloneAgent === true}
@@ -4415,7 +5042,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				) : null}
 			</div>
 			<PageTopbarTrailingAction>
-				{hasInspector && session ? (
+				{quickDetailsOffered ? (
 					<QuickDetailsTriggerSlot
 						uiSessionId={uiSessionId}
 						isOpen={isQuickDetailsVisible}
@@ -4455,6 +5082,33 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						onArchive={session && !browserOnly && canArchiveWorkerSession(session) ? () => setQuickDetailsArchiveOpen(true) : undefined}
 					/>
 					: null}
+			<ConfirmDialog
+				open={paneDraftClose !== null}
+				title={t("chat.draftDiscard.title")}
+				description={<p className="whitespace-pre-line">{chatDraftDiscardWarning(paneDraftClose?.boundaries ?? [])}</p>}
+				confirmLabel={t("chat.draftDiscard.leave")}
+				destructive
+				onConfirm={() => {
+					const request = paneDraftClose;
+					setPaneDraftClose(null);
+					if (!request) return;
+					// The layout may have changed while the dialog was open (an agent
+					// moving a pane): a change that now takes another unsafe pane asks again.
+					const departing = departingUnsafePanes(request.next(groups));
+					if (departing.some((key) => !request.keys.includes(key))) {
+						askBeforeDropping(request.next, request.proceed);
+						return;
+					}
+					// The warning promises unfinished files are dropped, so their writes stop here.
+					for (const key of new Set([...departing, ...request.keys])) {
+						const id = sessionPaneId(key);
+						if (id) discardCapturedPendingFileAttachments(capturePendingFileAttachmentsForSession(id));
+					}
+					request.proceed();
+				}}
+				onOpenChange={(open) => { if (!open) setPaneDraftClose(null); }}
+			/>
+			{fullscreenArtifact}
 			{pendingFileClose?.sessionId === uiSessionId ? <DirtyFileCloseDialog
 				key={pendingFileClose.kind === "close" ? `${uiSessionId}:${pendingFileClose.path}` : `${uiSessionId}:${pendingFileClose.kind}`}
 				intent={pendingFileClose.kind}
@@ -4528,26 +5182,19 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				? createPortal(
 						<SessionFilesPopOut onClose={() => handleToggleFilesPopOut(false)}>{(topbarHost) =>
 							<FilesTopbarHostContext.Provider value={topbarHost}>
-								{session.cloud ? (
-									<CloudWorkspaceDiff annotation={fileAnnotation} isMaximized onOpenFile={openCenterFile} onSplitChange={setFilesSplit} onToggleMaximized={handleToggleFilesPopOut} session={session} split={filesSplit} />
-								) : (
-									<SessionFileExplorer
- onOpenFile={openCenterFile}
-										hostId={hostId}
-										isMaximized
-										onSplitChange={setFilesSplit}
-										onToggleMaximized={handleToggleFilesPopOut}
-										checkedOutBranch={session.branch}
-										projectKind={filesKind}
-										session={session}
-										sessionId={session.id}
-										split={filesSplit}
-										workspacePending={!sessionWorkspaceReady(session)}
-										threadRequest={shownThreadRequest}
-										onThreadRequestHandled={handleThreadRequestHandled}
-										onThreadRequestMissed={handleThreadRequestMissed}
-									/>
-								)}
+								<SessionFiles
+									hostId={hostId}
+									isMaximized
+									onOpenFile={openCenterFile}
+									onSplitChange={setFilesSplit}
+									onToggleMaximized={handleToggleFilesPopOut}
+									projectKind={filesKind}
+									session={session}
+									split={filesSplit}
+									threadRequest={shownThreadRequest}
+									onThreadRequestHandled={handleThreadRequestHandled}
+									onThreadRequestMissed={handleThreadRequestMissed}
+								/>
 							</FilesTopbarHostContext.Provider>
 						}</SessionFilesPopOut>,
 						document.body,
@@ -4582,9 +5229,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// own `active`, which also moves focus, so closing the Browser leaves focus
 	// where it was.
 	return (
-		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted}>
+		<MainViewVisibleContext.Provider value={mainViewVisible && !browserPopOutMounted && !fullscreenArtifact}>
 			<WorkerLabelContext.Provider value={workerLabels}>
-				<AppBrowserLinkContext.Provider value={browserLink}>{view}</AppBrowserLinkContext.Provider>
+				<AppBrowserLinkContext.Provider value={browserLink}>
+					<SessionOrchestratorProvider route={sessionTopbarRoute} session={session}>{view}</SessionOrchestratorProvider>
+				</AppBrowserLinkContext.Provider>
 			</WorkerLabelContext.Provider>
 		</MainViewVisibleContext.Provider>
 	);
@@ -4598,7 +5247,6 @@ function terminalTabKey(target: TerminalTarget): string {
 }
 
 const EMPTY_TAB_GROUPS: TabGroup[] = [];
-/** The PR tabs while the PR view is off: none. */
 const PENDING_SHELL_KEY_PREFIX = "pending-shell:";
 const FULL_PANE_STYLE: CSSProperties = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%" };
 
@@ -4609,10 +5257,12 @@ function showPanelInSidebar(sessionKey: string, view: InspectorView, before: str
 	if (before !== view) {
 		// An entry the sidebar still holds for the panel moves too: in front of
 		// `before`, or last for a drop on the sidebar's body.
-		const tabs = (useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? []).filter((tab) => tab !== view);
+		const open = useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? [];
+		const group = view === "sideChat" ? open.filter(tab => tab.startsWith("sideChat:")) : [];
+		const tabs = open.filter(tab => tab !== view && !group.includes(tab));
 		const at = before === null ? tabs.length : tabs.indexOf(before as InspectorView);
 		if (at !== -1) {
-			tabs.splice(at, 0, view);
+			tabs.splice(at, 0, ...group, view);
 			ui.reorderInspectorTabs(sessionKey, tabs);
 		}
 	}
@@ -4623,7 +5273,6 @@ type TabDockState = {
 	order: string[];
 	setOrder: (order: string[]) => void;
 	closeCenterPR: (url: string) => void;
-	labels: { toSidebar: string; toCenter: string };
 };
 
 type SplitDropState = {
@@ -4633,8 +5282,14 @@ type SplitDropState = {
 	splittableKeys: ReadonlySet<string>;
 	selectTab: (key: string) => void;
 	updateGroups: (update: (current: TabGroup[]) => TabGroup[]) => void;
-	/** What releasing says, named inside the drop preview. */
-	labels: { split: string; join: string; unsplit: string };
+	/**
+	 * Another session from outside this view's split (its sidebar row): whether
+	 * it can join, and placing it as a pane beside `anchor`.
+	 */
+	incomingSession: {
+		takes: (key: string) => boolean;
+		place: (anchor: string, key: string, side: SplitSide) => void;
+	};
 };
 
 /**
@@ -4652,26 +5307,26 @@ function resolveSplitDrop(
 	y: number,
 ): PaneDropResolution | null {
 	if (!screen) return null;
-	// A plain box: a DOMRect's fields are prototype getters, so spreading one
-	// (as halfOf does) would drop them.
 	const bounds = screen.getBoundingClientRect();
 	const rect: ClientRect = { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height };
-	if (y < rect.top) return resolveStripDrop(state, column, rect, key, x, y);
+	const incoming = state.incomingSession.takes(key);
+	if (y < rect.top) return incoming ? null : resolveStripDrop(state, column, key, x, y);
 	if (!containsPoint(rect, x, y)) return null;
+	const place = (anchor: string, edge: SplitSide) => () => {
+		if (incoming) {
+			state.incomingSession.place(anchor, key, edge);
+			return;
+		}
+		state.updateGroups((current) => splitBeside(current, anchor, key, edge));
+		state.selectTab(key);
+	};
 	const shown = state.shownGroup;
 	if (!shown) {
 		const target = state.selectedTabKey;
 		if (target === key || !state.splittableKeys.has(target)) return null;
 		const edge = edgeAt(rect, x, y);
 		if (!edge) return null;
-		return {
-			rect: halfOf(rect, edge),
-			label: state.labels.split,
-			commit: () => {
-				state.updateGroups((current) => splitBeside(current, target, key, edge));
-				state.selectTab(key);
-			},
-		};
+		return { area: { ...halfOf(rect, edge), within: screen }, commit: place(target, edge) };
 	}
 	for (const [paneKey, box] of layoutBoxes(shown.root).leaves) {
 		const paneRect = toClientRect(rect, box);
@@ -4679,14 +5334,7 @@ function resolveSplitDrop(
 		if (paneKey === key) return null;
 		const edge = edgeAt(paneRect, x, y);
 		if (!edge) return null;
-		return {
-			rect: halfOf(paneRect, edge),
-			label: state.labels.split,
-			commit: () => {
-				state.updateGroups((current) => splitBeside(current, paneKey, key, edge));
-				state.selectTab(key);
-			},
-		};
+		return { area: { ...halfOf(paneRect, edge), within: screen }, commit: place(paneKey, edge) };
 	}
 	return null;
 }
@@ -4694,17 +5342,18 @@ function resolveSplitDrop(
 function resolveStripDrop(
 	state: SplitDropState,
 	column: HTMLElement | null,
-	screen: ClientRect,
 	key: string,
 	x: number,
 	y: number,
 ): PaneDropResolution | null {
 	if (!column || !containsPoint(column.getBoundingClientRect(), x, y)) return null;
-	let over: { key: string; rect: ClientRect } | undefined;
+	let over: { key: string; element: HTMLElement } | undefined;
+	let last: HTMLElement | undefined;
 	column.querySelectorAll<HTMLElement>("[data-terminal-tab-key]").forEach((element) => {
 		const box = element.getBoundingClientRect();
-		if (!over && element.dataset.terminalTabKey && containsPoint(box, x, y)) {
-			over = { key: element.dataset.terminalTabKey, rect: { left: box.left, top: box.top, width: box.width, height: box.height } };
+		if (box.width > 0) last = element;
+		if (!over && element.dataset.terminalTabKey && containsPoint({ left: box.left, top: box.top, width: box.width, height: box.height }, x, y)) {
+			over = { key: element.dataset.terminalTabKey, element };
 		}
 	});
 	const sourceGroup = groupContaining(state.groups, key);
@@ -4713,11 +5362,13 @@ function resolveStripDrop(
 		: undefined;
 	if (sourceGroup && targetGroup === sourceGroup) return null;
 	if (sourceGroup && !over) {
+		// Another session's pane is never a tab of its own: its ✕ closes it instead.
+		if (sessionPaneId(key)) return null;
 		// Off its group: the tab stands alone again and the rest stays on screen.
 		const remaining = leafKeys(sourceGroup.root).find((candidate) => candidate !== key);
+		if (!last) return null;
 		return {
-			rect: screen,
-			label: state.labels.unsplit,
+			line: tabDropLine(last, "after"),
 			commit: () => {
 				state.updateGroups((current) => withoutTab(current, key));
 				if (remaining && state.selectedTabKey === key) state.selectTab(remaining);
@@ -4728,8 +5379,7 @@ function resolveStripDrop(
 	if (targetGroup) {
 		// Joining a group adds the tab as a new column beside its layout.
 		return {
-			rect: over.rect,
-			label: state.labels.join,
+			line: { target: over.element, edge: "after", axis: "x" },
 			commit: () => {
 				state.updateGroups((current) =>
 					placeInGroup(current, targetGroup, key, (root) => {
@@ -4744,8 +5394,7 @@ function resolveStripDrop(
 	const target = over.key;
 	if (!state.splittableKeys.has(target)) return null;
 	return {
-		rect: over.rect,
-		label: state.labels.join,
+		line: { target: over.element, edge: "after", axis: "x" },
 		commit: () => {
 			state.updateGroups((current) => [
 				...withoutTab(current, key),

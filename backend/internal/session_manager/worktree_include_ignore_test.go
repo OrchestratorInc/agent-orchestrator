@@ -10,7 +10,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	workspacerouter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/router"
-	"github.com/aoagents/agent-orchestrator/backend/internal/box"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -113,23 +112,31 @@ func TestWorktreeIncludeRoutesExclusionToProject(t *testing.T) {
 	}
 }
 
-func TestWalledWorkspaceGetsNoProjectSecrets(t *testing.T) {
+func TestRemovedCloudSandboxWorktreeRunsNoProjectScripts(t *testing.T) {
 	project := newManagerGitRepo(t)
 	writeTestFile(t, filepath.Join(project, ".gitignore"), ".env*\n")
 	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), ".env\n")
 	writeTestFile(t, filepath.Join(project, ".env"), "private")
 	writeTestFile(t, filepath.Join(project, ".env.local"), "private")
-	workspace := filepath.Join(t.TempDir(), box.Dir, "project", "project-1")
+	m, st, _, _ := newManager()
+	m.dataDir = t.TempDir()
+	workspace := filepath.Join(m.dataDir, "worktrees", ".orchestrator-sandbox", "mer", "mer-1")
 	if err := os.MkdirAll(workspace, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	record := domain.ProjectRecord{Path: project, Config: domain.ProjectConfig{Symlinks: []string{".env.local"}}}
-	if err := (&Manager{}).provisionWorkspace(context.Background(), record, "", workspace); err != nil {
+	record := st.projects["mer"]
+	record.Path = project
+	record.Config.Symlinks = []string{".env.local"}
+	record.Config.PostCreate = []string{"echo ran > setup-ran"}
+	record.Config.PreRemove = []string{"echo ran > cleanup-ran"}
+	st.projects["mer"] = record
+	if err := m.provisionWorkspace(context.Background(), record, "", workspace); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{".env", ".env.local"} {
-		if _, err := os.Lstat(filepath.Join(workspace, name)); !os.IsNotExist(err) {
-			t.Fatalf("%s reached the walled folder: %v", name, err)
-		}
+	if err := m.runPreRemoveContext(context.Background(), mkLive("mer-1"), workspace); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(workspace); err != nil || len(entries) != 0 {
+		t.Fatalf("files in the worktree = %v, err = %v", entries, err)
 	}
 }

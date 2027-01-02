@@ -1,3 +1,5 @@
+import { isExcerptSnapshot, isFlowchartOnlySnapshot } from "../../../packages/shared/cloud/conversation-content";
+export { isExcerptSnapshot, isFlowchartOnlySnapshot };
 import { formatCapturedFileReferences, type ChatFileReference } from "./chat-file-reference";
 
 /** Captured user context. Offsets are UTF-16 code units, end exclusive. */
@@ -46,32 +48,9 @@ export function truncateExcerptUtf8(text: string, bytes: number): string {
 	return result;
 }
 
-export function isExcerptSnapshot(value: unknown): value is ChatExcerptSnapshot {
-	if (!value || typeof value !== "object") return false;
-	const s = value as ChatExcerptSnapshot;
-	const validRange = (r: ChatExcerptRange | undefined) => r === undefined || (r !== null &&
-		r.offsetUnit === "utf-16" && Number.isSafeInteger(r.start) && Number.isSafeInteger(r.end) && r.start >= 0 && r.end > r.start);
-	return s.version === 1 && typeof s.rawText === "string" && ["exact", "block", "legacy"].includes(s.captureMode) &&
-		(s.referenceFormat === undefined || s.referenceFormat === "numbered-v1") &&
-		(s.containsFlowchart === undefined || typeof s.containsFlowchart === "boolean") &&
-		(s.sourceTurnId === undefined || typeof s.sourceTurnId === "string") &&
-		(s.contextOmitted === undefined || typeof s.contextOmitted === "boolean") &&
-		(s.badgeOnly === undefined || (typeof s.badgeOnly === "boolean" && (!s.badgeOnly || isFlowchartOnlySnapshot(s)))) &&
-		(s.rawText.length > 0 || s.captureMode === "legacy") && validRange(s.sourceRange) && validRange(s.renderedRange) && validRange(s.diagramRange) &&
-		(!s.diagramRange || (s.containsFlowchart === true && s.sourceRange !== undefined && s.diagramRange.start >= s.sourceRange.start && s.diagramRange.end <= s.sourceRange.end)) &&
-		(!s.sourceRange || s.sourceRange.end - s.sourceRange.start === s.rawText.length) &&
-		[s.prefix, s.suffix].every(text => text === undefined || (typeof text === "string" && Array.from(text).length <= 64)) &&
-		(s.turn === undefined || (s.turn !== null && typeof s.turn.id === "string" && s.turn.id.length > 0 && s.turn.id === s.sourceTurnId &&
-			(s.turn.truncated === undefined || typeof s.turn.truncated === "boolean") &&
-			Array.isArray(s.turn.messages) && s.turn.messages.length > 0 && s.turn.messages.length <= 128 &&
-			s.turn.messages.every(m => m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string") &&
-			["user", "assistant"].every(role => s.turn!.messages.filter(m => m.role === role).reduce((n, m) => n + utf8Bytes(m.text), 0) <= EXCERPT_TURN_BYTES + 12)));
-}
 
-/** Empty readable text is valid only for a captured diagram with raw context. */
-export function isFlowchartOnlySnapshot(snapshot: ChatExcerptSnapshot | undefined): boolean {
-	return snapshot?.badgeOnly === true && snapshot.containsFlowchart === true && snapshot.captureMode === "block" && typeof snapshot.rawText === "string" && snapshot.rawText.trim().length > 0;
-}
+
+
 
 export function excerptSizeError(refs: readonly { text: string; snapshot?: ChatExcerptSnapshot }[]): string | undefined {
 	if (refs.reduce((n, ref) => n + utf8Bytes(ref.text), 0) > EXCERPT_TEXT_BYTES) return "chat.draft.excerptTextLimit";

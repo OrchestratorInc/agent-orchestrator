@@ -4,8 +4,9 @@ import type { components } from "../../api/schema";
 import { aoBridge } from "./bridge";
 import { apiClient, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { computeSseRetryDelayMs } from "./sse-backoff";
-import { isShownInSession } from "./notification-preferences";
 import { captureRendererEvent } from "./telemetry";
+import { notificationsRevampEnabled } from "./notifications-revamp";
+import { useUiStore } from "../stores/ui-store";
 
 export type NotificationDTO = components["schemas"]["NotificationResponse"];
 export type NotificationsPage = components["schemas"]["ListNotificationsResponse"];
@@ -482,38 +483,23 @@ export function keepLatestNotificationsPage(
 }
 
 /**
- * Whether the user can already see a `needs_input` prompt. Main still plays
- * the sound for it (an agent asking is worth hearing even mid-glance) but
- * skips the toast, which would only repeat what is on screen.
- *
- * "Can see it" takes three things: the agent's terminal for that session is
- * the one on screen, this window is visible, and this window has focus.
- *
- * Each check covers a way "looks visible" lies. Visibility alone is not enough
- * — on Windows and Linux an unfocused or fully covered Electron window still
- * reports `visibilityState === "visible"`. The route alone is not enough
- * either: the session pane renders one terminal at a time, so an open shell or
- * reviewer tab hides the agent while the URL still names that session. The
- * caller resolves that, passing the session only while its agent pane shows.
- *
- * Only what the session itself shows counts (`isShownInSession`): the question
- * and the reply are in front of the person. PR outcomes (`ready_to_merge`, `pr_merged`,
- * `pr_closed_unmerged`) are not visible in the agent pane, so they still
- * deserve a toast even for the session in the foreground.
+ * Whether the person already has this notification's session open, so main
+ * skips its toast: the session is on screen, this window is visible, and this
+ * window has focus. Visibility alone is not enough: on Windows and Linux an
+ * unfocused or covered Electron window still reports "visible".
  */
 function isWatchingSession(
 	notification: NotificationDTO,
-	visibleAgentSessionId: string | undefined,
+	isSessionOpen: (sessionId: string) => boolean,
 ): boolean {
-	if (!isShownInSession(notification.type)) return false;
-	if (!notification.sessionId || notification.sessionId !== visibleAgentSessionId) return false;
+	if (!notification.sessionId || !isSessionOpen(notification.sessionId)) return false;
 	return document.visibilityState === "visible" && document.hasFocus();
 }
 
 export function createNotificationsTransport(
 	queryClient: QueryClient,
-	/** The session whose agent terminal is currently on screen, if any. */
-	getVisibleAgentSessionId: () => string | undefined = () => undefined,
+	/** Whether this session is the one open on screen. */
+	isSessionOpen: (sessionId: string) => boolean = () => false,
 	/** Whether the person's notification preferences let this one alert. */
 	shouldAlert: (notification: NotificationDTO) => boolean = () => true,
 	/** Called once per notification that arrives live, after the OS has been told about it. */
@@ -536,6 +522,8 @@ export function createNotificationsTransport(
 				| undefined;
 			let pendingLiveEvents: Promise<void> | undefined;
 
+			const stillUnread = (id: string) => getCachedNotifications(queryClient.getQueryData<NotificationsCache>(unreadNotificationsQueryKey))
+				.some((item) => item.id === id);
 			const applyLiveNotificationEvent = (event: LiveNotificationEvent): Promise<void> | void => {
 				if (event.kind === "cleared") {
 					return queryClient
@@ -570,14 +558,17 @@ export function createNotificationsTransport(
 						body: event.notification.body || undefined,
 						type,
 						watched: event.watched,
+						alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
 					}).then((shown) => {
 						// The daemon sends the in_app and mobile_push events; the OS
 						// toast is only known here.
 						if (shown?.toasted || shown?.heldOut) {
 							void captureRendererEvent("ao.notifications.sent", { type, channel: "desktop_os", notification_id: id, held_out: shown.heldOut });
 						}
-					}, () => undefined);
-					onArrived?.(event.notification, event.watched);
+						if (stillUnread(id)) onArrived?.(event.notification, event.watched || shown?.toasted === true);
+					}, () => {
+						if (stillUnread(id)) onArrived?.(event.notification, event.watched);
+					});
 				}
 			};
 
@@ -686,7 +677,7 @@ export function createNotificationsTransport(
 						receiveLiveNotificationEvent({
 							kind: "created",
 							notification,
-							watched: isWatchingSession(notification, getVisibleAgentSessionId()),
+							watched: isWatchingSession(notification, isSessionOpen),
 						});
 					});
 					// AO closed the underlying issue (the session got its input, the

@@ -62,7 +62,7 @@ func TestSessionArtifactVersionStoreAppendsListsAndPrunes(t *testing.T) {
 		t.Fatalf("count for other session = %d err=%v, want 0", n, err)
 	}
 
-	if err := s.DeleteSessionArtifactVersions(ctx, sess.ID); err != nil {
+	if err := s.ClearSessionArtifacts(ctx, sess.ID); err != nil {
 		t.Fatal(err)
 	}
 	if latest, err := s.ListLatestSessionArtifactVersions(ctx, sess.ID); err != nil || len(latest) != 0 {

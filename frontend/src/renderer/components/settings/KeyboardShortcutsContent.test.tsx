@@ -6,6 +6,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { KeyboardShortcutsContent } from "./KeyboardShortcutsContent";
 
 vi.mock("../../hooks/useOrchestratorMode", () => ({ useOrchestratorMode: () => "v2" }));
+vi.mock("../../lib/left-sidebar-v2", () => ({ useLeftSidebarV2Enabled: () => true }));
 
 const originalResetAll = useKeybindingsStore.getState().resetAll;
 

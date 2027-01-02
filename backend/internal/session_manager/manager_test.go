@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -70,6 +71,7 @@ func TestSeedRecordAutoInjectFollowsProjectDefaults(t *testing.T) {
 }
 
 type fakeStore struct {
+	deleteWorktreesErr                 error
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
@@ -578,6 +580,9 @@ func (f *fakeStore) DeleteSessionWorktrees(_ context.Context, id domain.SessionI
 	if f.sharedLog != nil {
 		*f.sharedLog = append(*f.sharedLog, "DeleteSessionWorktrees:"+string(id))
 	}
+	if f.deleteWorktreesErr != nil {
+		return f.deleteWorktreesErr
+	}
 	delete(f.worktrees, id)
 	return nil
 }
@@ -838,27 +843,20 @@ func (f *fakePreviewLifecycle) StopSession(_ context.Context, id domain.SessionI
 
 type fakeRestartRuntime struct {
 	*fakeRuntime
-	restarted     int
-	restartHandle ports.RuntimeHandle
-	restartErr    error
-	onRestart     func()
+	restarted  int
+	restartErr error
+	onRestart  func()
 }
 
-func (r *fakeRestartRuntime) Restart(_ context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
+func (r *fakeRestartRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	if r.onRestart != nil {
 		r.onRestart()
 	}
 	r.restarted++
-	r.restartHandle = handle
-	r.lastCfg = cfg
 	if r.restartErr != nil {
 		return ports.RuntimeHandle{}, r.restartErr
 	}
-	if r.aliveByHandle == nil {
-		r.aliveByHandle = map[string]bool{}
-	}
-	r.aliveByHandle[handle.ID] = true
-	return handle, nil
+	return r.fakeRuntime.Create(ctx, cfg)
 }
 
 func (r *fakeRestartRuntime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
@@ -892,13 +890,6 @@ func (r *blockingAliveRuntime) IsAlive(ctx context.Context, handle ports.Runtime
 	case <-ctx.Done():
 		return false, ctx.Err()
 	}
-}
-
-func (r *blockingRestartRuntime) Restart(_ context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
-	r.lastCfg = cfg
-	close(r.entered)
-	<-r.release
-	return handle, nil
 }
 
 func (r *blockingRestartRuntime) Destroy(ctx context.Context, handle ports.RuntimeHandle) error {
@@ -1888,24 +1879,64 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 	}
 }
 
-// A moved session's artifact files must be in place before its agent can look.
+// A moved session's artifact files must be in place before its agent can look,
+// and a move cancelled by then must not leave a session here.
+func TestSpawn_StopsWaitingForTheProjectAtItsDeadline(t *testing.T) {
+	m, st, _, _ := newManager()
+	release := m.acquireWorkspaceGate("mer")
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Prompt: "check"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Spawn = %v, want its deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Spawn still waits for the project after its deadline")
+	}
+	if len(st.sessions) != 0 {
+		t.Fatalf("sessions = %+v, want the waiting start rolled back", st.sessions)
+	}
+}
+
 func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
 	rt := &fakeRuntime{}
-	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	ws := &fakeWorkspace{}
+	m := New(Deps{Runtime: rt, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }})
 	var before domain.SessionRecord
-	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) {
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) error {
 		if rt.created != 0 {
 			t.Error("the agent started first")
 		}
 		before = rec
+		return nil
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if before.ID != rec.ID || before.Metadata.ArtifactDir == "" {
 		t.Fatalf("called with %q and artifact directory %q; want %q with one", before.ID, before.Metadata.ArtifactDir, rec.ID)
+	}
+
+	cancelled := errors.New("cancelled")
+	_, _, _, err = m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, BeforeStart: func(_ context.Context, rec domain.SessionRecord) error {
+		before = rec
+		return cancelled
+	}})
+	if !errors.Is(err, cancelled) || rt.created != 1 || ws.destroyed != 1 {
+		t.Fatalf("refused: %v, with %d agents started and %d worktrees removed; want the refusal, only the first agent and the second worktree", err, rt.created, ws.destroyed)
+	}
+	_, statErr := os.Stat(before.Metadata.ArtifactDir)
+	if _, kept := st.sessions[before.ID]; kept || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the refused session %s stayed (its artifact directory: %v)", before.ID, statErr)
 	}
 }
 
@@ -2935,12 +2966,12 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 		Metadata: domain.SessionMetadata{
 			WorkspacePath:   "/ws/mer-1",
 			Branch:          "ao/mer-1",
-			RuntimeHandleID: "tmux-mer-1",
+			RuntimeHandleID: "pane-mer-1",
 			RuntimeLaunchID: "launch-current",
 			AgentSessionID:  "native-thread-1",
 		},
 	}
-	runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+	runtime.aliveByHandle = map[string]bool{"pane-mer-1": true}
 	var releasedAtDestroy string
 	runtime.onDestroy = func(int, ports.RuntimeHandle) {
 		releasedAtDestroy = st.sessions["mer-1"].Metadata.RuntimeReleasedLaunchID
@@ -2950,13 +2981,13 @@ func TestExitAgentStopsOnlyControllerAndPreservesSessionIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExitAgent: %v", err)
 	}
-	if runtime.destroyed != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"tmux-mer-1"}) {
+	if runtime.destroyed != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"pane-mer-1"}) {
 		t.Fatalf("runtime teardown = %d %v", runtime.destroyed, runtime.destroyedIDs)
 	}
 	if got.IsTerminated || got.Activity.State != domain.ActivityExited {
 		t.Fatalf("exited session = %+v", got)
 	}
-	if got.Metadata.WorkspacePath != "/ws/mer-1" || got.Metadata.RuntimeHandleID != "tmux-mer-1" ||
+	if got.Metadata.WorkspacePath != "/ws/mer-1" || got.Metadata.RuntimeHandleID != "pane-mer-1" ||
 		got.Metadata.RuntimeLaunchID != "launch-current" || got.Metadata.AgentSessionID != "native-thread-1" {
 		t.Fatalf("exit changed resumable identity: %+v", got.Metadata)
 	}
@@ -2990,7 +3021,7 @@ func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent p
 		Metadata: domain.SessionMetadata{
 			WorkspacePath:   t.TempDir(),
 			Branch:          "ao/mer-1",
-			RuntimeHandleID: "tmux-mer-1",
+			RuntimeHandleID: "pane-mer-1",
 			RuntimeLaunchID: "launch-old",
 			AgentSessionID:  "agent-x",
 			Prompt:          "continue the task",
@@ -3016,7 +3047,7 @@ func newExitedResumeManagerWith(t *testing.T, runtime runtimeController, agent p
 }
 
 func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3031,11 +3062,8 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.restarted != 1 || runtime.restartHandle.ID != "tmux-mer-1" {
-		t.Fatalf("restart = %d handle=%+v", runtime.restarted, runtime.restartHandle)
-	}
-	if baseRuntime.created != 0 || baseRuntime.destroyed != 0 {
-		t.Fatalf("tmux restart should not recreate runtime: created=%d destroyed=%d", baseRuntime.created, baseRuntime.destroyed)
+	if baseRuntime.created != 1 || !reflect.DeepEqual(baseRuntime.destroyedIDs, []string{"pane-mer-1"}) {
+		t.Fatalf("resume runtime lifecycle: created=%d destroyed=%v", baseRuntime.created, baseRuntime.destroyedIDs)
 	}
 	if ws.lastCfg.SessionID != "" || len(ws.calls) != 0 {
 		t.Fatalf("resume should not restore or recreate workspace: cfg=%+v calls=%v", ws.lastCfg, ws.calls)
@@ -3051,7 +3079,7 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 	if got.IsTerminated || got.Activity.State != domain.ActivityIdle {
 		t.Fatalf("resumed session = %+v, want live idle", got)
 	}
-	if got.Metadata.RuntimeHandleID != "tmux-mer-1" || got.Metadata.RuntimeLaunchID != "launch-new" {
+	if got.Metadata.RuntimeHandleID != "h1" || got.Metadata.RuntimeLaunchID != "launch-new" {
 		t.Fatalf("resumed metadata = %+v", got.Metadata)
 	}
 	if got.Metadata.AgentSessionIDLaunchID != "launch-new" {
@@ -3067,7 +3095,7 @@ func TestResumeAgent_RestartsRuntimeWithManagedGeneration(t *testing.T) {
 
 func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	t.Run("recreates missing TUI workspace before relaunch", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3163,7 +3191,7 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 
 	t.Run("reruns owed setup when a prior resume recreated the workspace", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3189,7 +3217,7 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 
 	t.Run("aborts relaunch when workspace restore fails", func(t *testing.T) {
-		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+		baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 		runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 		agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 		m, st, ws := newExitedResumeManager(t, runtime, agent)
@@ -3208,24 +3236,8 @@ func TestResumeAgent_RestoresMissingWorkspace(t *testing.T) {
 	})
 }
 
-func TestResumeAgent_FallsBackToRuntimeRecreateWithoutRestartCapability(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
-	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
-	m, st, _ := newExitedResumeManager(t, runtime, agent)
-
-	if _, err := m.ResumeAgentWithMode(ctx, "mer-1"); err != nil {
-		t.Fatal(err)
-	}
-	if runtime.destroyed != 1 || runtime.created != 1 || !reflect.DeepEqual(runtime.destroyedIDs, []string{"tmux-mer-1"}) {
-		t.Fatalf("fallback runtime lifecycle: created=%d destroyed=%d ids=%v", runtime.created, runtime.destroyed, runtime.destroyedIDs)
-	}
-	if got := st.sessions["mer-1"].Metadata.RuntimeHandleID; got != "h1" {
-		t.Fatalf("fallback runtime handle = %q, want h1", got)
-	}
-}
-
 func TestResumeAgent_RequiresLiveExitedSession(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
 
@@ -3248,7 +3260,7 @@ func TestResumeAgent_RequiresLiveExitedSession(t *testing.T) {
 }
 
 func TestResumeAgent_RestartFailureLeavesSessionExited(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime, restartErr: errors.New("respawn failed")}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
@@ -3267,7 +3279,7 @@ func TestResumeAgent_RestartFailureLeavesSessionExited(t *testing.T) {
 }
 
 func TestResumeAgent_RefusesTUIWhoseLaunchedAgentIsStillAlive(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"claude", "--resume", "side-run"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
@@ -3295,7 +3307,7 @@ func TestResumeAgent_RefusesTUIWhoseLaunchedAgentIsStillAlive(t *testing.T) {
 }
 
 func TestResumeAgent_RejectsConcurrentRequest(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &blockingRestartRuntime{
 		fakeRuntime: baseRuntime,
 		entered:     make(chan struct{}),
@@ -3341,7 +3353,7 @@ func TestResumeAgent_ReleasesInputGateAfterInterfaceTransitionRejection(t *testi
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 			manager, store, _ := newExitedResumeManager(t, runtime, agent)
 			transitionStore := newTransitionStore()
@@ -4764,6 +4776,166 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 	}
 }
 
+func TestKillMergedReportsTerminationDespiteMarkerFailure(t *testing.T) {
+	m, st, _, _ := newManager()
+	rec := mkLive("mer-1")
+	rec.Activity.State = domain.ActivityIdle
+	st.sessions[rec.ID] = rec
+	st.deleteWorktreesErr = errors.New("marker cleanup failed")
+	terminated, err := m.KillMerged(ctx, rec.ID, rec.ControllerOwner())
+	if !terminated || !st.sessions[rec.ID].IsTerminated || !errors.Is(err, st.deleteWorktreesErr) {
+		t.Fatalf("terminated=%v err=%v", terminated, err)
+	}
+}
+
+func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
+	for _, scenario := range []string{"replacement terminal", "replacement chat", "chat still starting", "new turn"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, rt, ws := newManager()
+			rec := mkLive("mer-1")
+			rec.Activity.State = domain.ActivityIdle
+			if scenario != "replacement terminal" {
+				rec.Mode = domain.SessionModeChat
+				rec.Metadata.ControllerGeneration = "original"
+			}
+			owner := rec.ControllerOwner()
+			switch scenario {
+			case "replacement terminal":
+				rec.Metadata.RuntimeLaunchID = "replacement"
+			case "replacement chat":
+				rec.Metadata.ControllerGeneration = "replacement"
+			case "new turn":
+				rec.Activity.State = domain.ActivityActive
+			case "chat still starting":
+				m.asyncChatSpawns[rec.ID] = &asyncChatSpawnRun{}
+			}
+			st.sessions[rec.ID] = rec
+
+			terminated, err := m.KillMerged(ctx, rec.ID, owner)
+			if err != nil || terminated || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("stale merge teardown: terminated=%v runtime=%d workspace=%d err=%v", terminated, rt.destroyed, ws.destroyed, err)
+			}
+		})
+	}
+}
+
+type mergeFenceChat struct {
+	ChatLauncher
+	busy      bool
+	stops     int
+	released  int
+	onRelease func()
+}
+
+func (c *mergeFenceChat) BeginMergeArchive(ctx context.Context, _ domain.SessionID, check func(context.Context) (bool, error)) (func(), bool, error) {
+	if c.busy {
+		return func() {}, false, nil
+	}
+	if check != nil {
+		ok, err := check(ctx)
+		if err != nil || !ok {
+			return func() {}, false, err
+		}
+	}
+	return func() {
+		c.released++
+		if c.onRelease != nil {
+			c.onRelease()
+		}
+	}, true, nil
+}
+
+func (c *mergeFenceChat) StopChat(context.Context, domain.SessionID) error {
+	c.stops++
+	return nil
+}
+
+func TestKillMergedChecksUseHoldsAndFenceBeforeTeardown(t *testing.T) {
+	for _, scenario := range []string{"allow false", "allow flips false inside fence", "chat fence busy", "shell running", "awaits subagents"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, rt, ws := newManager()
+			preview := &fakePreviewLifecycle{}
+			browser := &fakeBrowserLifecycle{}
+			m.preview = preview
+			m.browser = browser
+			chat := &mergeFenceChat{busy: scenario == "chat fence busy"}
+			m.chat = chat
+			rec := mkLive("mer-1")
+			rec.Mode = domain.SessionModeChat
+			rec.Metadata.ControllerGeneration = "original"
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[rec.ID] = rec
+			if scenario == "shell running" {
+				m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: true})
+			}
+			if scenario == "awaits subagents" {
+				m.store = subagentStore{fakeStore: st, awaits: true}
+			}
+			checks := 0
+			allow := func(context.Context, domain.SessionRecord) (bool, error) {
+				checks++
+				if scenario == "allow false" {
+					return false, nil
+				}
+				if scenario == "allow flips false inside fence" {
+					return checks == 1, nil
+				}
+				return true, nil
+			}
+			terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), allow)
+			if err != nil || terminated || chat.stops != 0 || len(preview.stopped) != 0 || len(browser.destroyed) != 0 || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("unexpected teardown: terminated=%v stops=%d preview=%d browser=%d runtime=%d workspace=%d err=%v",
+					terminated, chat.stops, len(preview.stopped), len(browser.destroyed), rt.destroyed, ws.destroyed, err)
+			}
+		})
+	}
+	t.Run("releases fence after termination", func(t *testing.T) {
+		m, st, ws, rec := newCleanupFixture(t, "cleanup-marker")
+		rec.Mode = domain.SessionModeChat
+		rec.Metadata.ControllerGeneration = "original"
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions[rec.ID] = rec
+		terminatedAtRelease := false
+		releasedBeforePreRemove := false
+		releasedBeforeDestroy := false
+		preRemoveCalls := 0
+		chat := &mergeFenceChat{}
+		chat.onRelease = func() {
+			terminatedAtRelease = st.sessions[rec.ID].IsTerminated
+		}
+		origRunCleanupStep := runCleanupStep
+		runCleanupStep = func(context.Context, string, string, map[string]string, io.Writer) error {
+			preRemoveCalls++
+			releasedBeforePreRemove = chat.released == 1
+			return nil
+		}
+		t.Cleanup(func() { runCleanupStep = origRunCleanupStep })
+		ws.destroyHook = func() {
+			releasedBeforeDestroy = chat.released == 1
+		}
+		m.chat = chat
+		terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), func(context.Context, domain.SessionRecord) (bool, error) {
+			return true, nil
+		})
+		if err != nil || !terminated || chat.stops != 1 || chat.released != 1 || !terminatedAtRelease || preRemoveCalls != 1 || !releasedBeforePreRemove || ws.destroyed != 1 || !releasedBeforeDestroy {
+			t.Fatalf("terminated=%v stops=%d released=%d terminatedAtRelease=%v preRemoveCalls=%d releasedBeforePreRemove=%v destroyed=%d releasedBeforeDestroy=%v err=%v",
+				terminated, chat.stops, chat.released, terminatedAtRelease, preRemoveCalls, releasedBeforePreRemove, ws.destroyed, releasedBeforeDestroy, err)
+		}
+	})
+	t.Run("missing session skips teardown", func(t *testing.T) {
+		m, _, rt, ws := newManager()
+		preview := &fakePreviewLifecycle{}
+		browser := &fakeBrowserLifecycle{}
+		m.preview = preview
+		m.browser = browser
+		freed, err := m.Kill(ctx, "missing")
+		if err != nil || freed || len(preview.stopped) != 0 || len(browser.destroyed) != 0 || rt.destroyed != 0 || ws.destroyed != 0 {
+			t.Fatalf("unexpected missing-session teardown: freed=%v preview=%d browser=%d runtime=%d workspace=%d err=%v",
+				freed, len(preview.stopped), len(browser.destroyed), rt.destroyed, ws.destroyed, err)
+		}
+	})
+}
+
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}
@@ -5508,7 +5680,7 @@ func TestKill_WorkspaceProjectAlreadyAbsentStaysFreed(t *testing.T) {
 	}
 }
 
-func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
+func TestKill_WorkspaceProjectPreservesWorktreesOnUnregisteredChildRows(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
@@ -5525,17 +5697,17 @@ func TestKill_WorkspaceProjectFailsClosedOnUnregisteredChildRows(t *testing.T) {
 	}
 
 	freed, err := m.Kill(ctx, "mer-1")
-	if err == nil || !strings.Contains(err.Error(), "old-api") {
-		t.Fatalf("freed=%v err=%v, want unresolved historical row error", freed, err)
-	}
-	if freed {
-		t.Fatal("workspace must not be reported freed when historical rows are unresolved")
+	if err != nil || freed {
+		t.Fatalf("freed=%v err=%v, want the session archived with its workspace preserved", freed, err)
 	}
 	if len(ws.calls) != 0 {
 		t.Fatalf("destroy calls = %v, want none", ws.calls)
 	}
-	if st.sessions["mer-1"].IsTerminated {
-		t.Fatal("session must remain active when workspace rows cannot be resolved")
+	if !st.sessions["mer-1"].IsTerminated {
+		t.Fatal("session must be terminated when a repo was removed from its project")
+	}
+	if rows := st.worktrees["mer-1"]; len(rows) != 3 {
+		t.Fatalf("worktree rows = %+v, want all three kept for a later cleanup", rows)
 	}
 }
 
@@ -5605,7 +5777,7 @@ func TestKill_WorkspaceProjectDeferredRowDefersRemoval(t *testing.T) {
 
 func TestKill_RuntimeDestroyFailureLeavesSessionActive(t *testing.T) {
 	m, st, rt, ws := newManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	st.sessions["mer-1"] = mkLive("mer-1")
 
 	freed, err := m.Kill(ctx, "mer-1")
@@ -7058,6 +7230,38 @@ func TestSpawn_FetchesRequestedBranchBeforeCreatingWorktree(t *testing.T) {
 	}
 }
 
+func TestSpawn_RequestedBranchLookupFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fetchErr   error
+		requireNew bool
+		wantErr    error
+	}{
+		"unanswered lookup refuses the start":  {fetchErr: ports.ErrWorkspaceBranchNotFetched, wantErr: ports.ErrWorkspaceBranchNotFetched},
+		"a branch named as new still starts":   {fetchErr: ports.ErrWorkspaceBranchNotFetched, requireNew: true},
+		"any other fetch failure still starts": {fetchErr: errors.New("couldn't find remote ref")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _, ws := newManager()
+			cfg := testRoleAgents()
+			cfg.DefaultBranch = "main"
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Config: cfg}
+			ws.fetchFunc = func(_ context.Context, _ string, target ports.WorkspaceDefaultBranch) error {
+				if target.Branch == "feat/x" {
+					return tc.fetchErr
+				}
+				return nil
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "feat/x", RequireNewBranch: tc.requireNew})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Spawn = %v, want %v", err, tc.wantErr)
+			}
+			if created := ws.createCount > 0; created != (tc.wantErr == nil) {
+				t.Fatalf("worktree created = %v with err %v", created, err)
+			}
+		})
+	}
+}
+
 func TestSpawn_FetchesWorkspaceChildDefaultBranchesBeforeCreatingProject(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
@@ -7959,7 +8163,7 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "## Showing pages in chat") {
 		t.Fatalf("terminal session prompt names the chat-only html tools:\n%s", systemPrompt)
 	}
-	chatPointer := m.aoSkillPointer(true)
+	chatPointer := m.aoSkillPointer(true, true)
 	for _, want := range []string{
 		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
 			"call `html_preview` then `html_render` (search tools if hidden; else read `",
@@ -8322,7 +8526,7 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 			"Do not copy a worker's file into your own artifact directory",
 			"Only link a local artifact if a worker attached it to a report or `ao artifact ls <session> --json`",
 			"Link the worker's original deliverable when it exists locally",
-			"name the cloud session and file",
+			"link the cloud session and name the file",
 		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
@@ -8957,7 +9161,7 @@ func TestRestore_PromptlessOrchestratorResumesViaAdapter(t *testing.T) {
 // case: a promptless session whose adapter cannot resume (no native session id,
 // no captured AgentSessionID) must be relaunched fresh via GetLaunchCommand
 // in the SAME id. The orchestrator is the canonical example: after a reboot
-// where tmux is truly gone, RestoreAll must recover it in place rather than
+// where the runtime is truly gone, RestoreAll must recover it in place rather than
 // abandon it and mint a new one (which caused the id-increment bug).
 func TestRestore_PromptlessUnresumableRelaunchesFresh(t *testing.T) {
 	st := newFakeStore()
@@ -9253,7 +9457,7 @@ func TestRollbackSpawn_FallsBackToKillForLiveRow(t *testing.T) {
 
 // TestSpawn_RejectsMissingAgentBinary covers Bug 6: when the agent adapter
 // returns an argv whose binary is not on PATH, Manager.Spawn must abort BEFORE
-// runtime.Create rather than launching into an empty tmux pane that the
+// runtime.Create rather than launching into an empty pane that the
 // reaper later mistakes for a live session.
 func TestSpawn_RejectsMissingAgentBinary(t *testing.T) {
 	st := newFakeStore()
@@ -9262,9 +9466,6 @@ func TestSpawn_RejectsMissingAgentBinary(t *testing.T) {
 	ws := &fakeWorkspace{}
 	dataDir := t.TempDir()
 	notFound := func(name string) (string, error) {
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: dataDir, LookPath: notFound})
@@ -9298,9 +9499,6 @@ func TestSpawn_MissingBinaryPreservesNonEmptyScratchWorkspaceForRetry(t *testing
 		t.Fatal(err)
 	}
 	notFound := func(name string) (string, error) {
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	m := New(Deps{
@@ -9450,8 +9648,6 @@ func TestSpawn_ValidatesBinaryAfterEnvPrefix(t *testing.T) {
 	lookPath := func(name string) (string, error) {
 		lookedUp = append(lookedUp, name)
 		switch name {
-		case "tmux":
-			return "/bin/tmux", nil
 		case "opencode":
 			return "/usr/local/bin/opencode", nil
 		default:
@@ -9465,9 +9661,6 @@ func TestSpawn_ValidatesBinaryAfterEnvPrefix(t *testing.T) {
 		t.Fatalf("Spawn: %v", err)
 	}
 	wantLookups := []string{"opencode"}
-	if runtime.GOOS == "darwin" {
-		wantLookups = []string{"tmux", "opencode"}
-	}
 	if !reflect.DeepEqual(lookedUp, wantLookups) {
 		t.Fatalf("lookups = %#v, want %#v", lookedUp, wantLookups)
 	}
@@ -9487,9 +9680,6 @@ func TestSpawn_RejectsMissingBinaryAfterEnvPrefix(t *testing.T) {
 	lookedUp := []string{}
 	lookPath := func(name string) (string, error) {
 		lookedUp = append(lookedUp, name)
-		if name == "tmux" {
-			return "/bin/tmux", nil
-		}
 		return "", fmt.Errorf("exec: %q: not found", name)
 	}
 	agent := launchArgvAgent{argv: []string{"env", "OPENCODE_CONFIG=/tmp/ao/opencode.json", "opencode", "--agent", "ao-mer-1"}}
@@ -9500,9 +9690,6 @@ func TestSpawn_RejectsMissingBinaryAfterEnvPrefix(t *testing.T) {
 		t.Fatalf("err = %v, want ports.ErrAgentBinaryNotFound", err)
 	}
 	wantLookups := []string{"opencode"}
-	if runtime.GOOS == "darwin" {
-		wantLookups = []string{"tmux", "opencode"}
-	}
 	if !reflect.DeepEqual(lookedUp, wantLookups) {
 		t.Fatalf("lookups = %#v, want %#v", lookedUp, wantLookups)
 	}
@@ -9527,9 +9714,6 @@ func TestSpawn_RejectsEnvPrefixWithoutBinary(t *testing.T) {
 		Runtime: rt, Agents: singleAgent{agent: agent}, Workspace: ws, Store: st,
 		Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st},
 		LookPath: func(name string) (string, error) {
-			if name == "tmux" {
-				return "/bin/tmux", nil
-			}
 			return "/bin/" + name, nil
 		},
 	})
@@ -9543,89 +9727,6 @@ func TestSpawn_RejectsEnvPrefixWithoutBinary(t *testing.T) {
 	}
 	if ws.destroyed != 1 {
 		t.Fatal("workspace must be torn down when env-prefixed argv has no binary")
-	}
-}
-
-func TestSpawn_RejectsMissingTmuxBeforeSessionRow(t *testing.T) {
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		t.Skip("Windows and Linux use native PTY host, not tmux")
-	}
-	t.Setenv("AO_TMUX_BINARY", "")
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{}
-	lookPath := func(name string) (string, error) {
-		if filepath.Base(name) == "tmux" {
-			return "", fmt.Errorf("exec: %q: not found", name)
-		}
-		return "/bin/true", nil
-	}
-	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
-
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker})
-	if !errors.Is(err, ports.ErrRuntimePrerequisite) || !strings.Contains(err.Error(), "tmux required") {
-		t.Fatalf("err = %v, want missing tmux prerequisite", err)
-	}
-	if len(st.sessions) != 0 {
-		t.Fatalf("no session row should be created before runtime prerequisites pass, got %d", len(st.sessions))
-	}
-	if ws.lastCfg.SessionID != "" || ws.destroyed != 0 {
-		t.Fatal("workspace must not be created when tmux is missing")
-	}
-	if rt.created != 0 {
-		t.Fatal("runtime must not be created when tmux is missing")
-	}
-}
-
-func TestValidateRuntimePrerequisites_AllowsConfiguredBundledTmux(t *testing.T) {
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
-		t.Skip("Windows and Linux use native PTY host, not tmux")
-	}
-	bundled := filepath.Join(t.TempDir(), "resources", "tmux", "bin", "tmux")
-	t.Setenv("AO_TMUX_BINARY", bundled)
-	m := &Manager{
-		executable: func() (string, error) { return "", errors.New("unexpected executable lookup") },
-		lookPath: func(name string) (string, error) {
-			if name == bundled {
-				return bundled, nil
-			}
-			return "", fmt.Errorf("exec: %q: not found", name)
-		},
-	}
-	if err := m.validateRuntimePrerequisites(); err != nil {
-		t.Fatalf("validateRuntimePrerequisites() = %v, want configured bundled tmux accepted", err)
-	}
-}
-
-// A daemon started by launchd, cron, or a minimal-env shell inherits a PATH
-// without Homebrew's bin directory; the spawn must still find Homebrew tmux.
-func TestSpawn_FindsHomebrewTmuxMissingFromDaemonPATH(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("only macOS gates spawns on tmux")
-	}
-	t.Setenv("AO_TMUX_BINARY", "")
-	const homebrewTmux = "/opt/homebrew/bin/tmux"
-	st := newFakeStore()
-	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
-	rt := &fakeRuntime{}
-	ws := &fakeWorkspace{}
-	lookPath := func(name string) (string, error) {
-		if name == homebrewTmux {
-			return homebrewTmux, nil
-		}
-		if filepath.Base(name) == "tmux" {
-			return "", fmt.Errorf("exec: %q: not found", name)
-		}
-		return "/bin/true", nil
-	}
-	m := New(Deps{Runtime: rt, Agents: fakeAgents{}, Workspace: ws, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
-
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker}); err != nil {
-		t.Fatalf("Spawn() = %v, want Homebrew tmux accepted", err)
-	}
-	if rt.created != 1 {
-		t.Fatalf("runtime.Create calls = %d, want 1", rt.created)
 	}
 }
 
@@ -11281,7 +11382,7 @@ func TestRetireForReplacementWorkspaceProjectCapturesAndReleasesEveryRepo(t *tes
 
 func TestRetireForReplacementWorkspaceProjectRuntimeDestroyFailureKeepsRepoInventory(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	ws.stashRef = "refs/ao/preserved/mer-orch"
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repos/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{
@@ -11422,7 +11523,7 @@ func TestRetireForReplacementForceDestroyFailureTerminatesSession(t *testing.T) 
 
 func TestRetireForReplacementRuntimeDestroyFailureBlocksWorkspaceRelease(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
-	rt.destroyErr = errors.New("tmux transient")
+	rt.destroyErr = errors.New("destroy transient")
 	ws.stashRef = "refs/ao/preserved/mer-orch"
 	st.sessions["mer-orch"] = domain.SessionRecord{
 		ID:        "mer-orch",
@@ -11961,7 +12062,7 @@ func TestRestoreAll_ConflictLogsAndContinues(t *testing.T) {
 func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
-	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}, {Name: "empty", RelativePath: "empty"}}
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID:           "mer-1",
 		ProjectID:    "mer",
@@ -11974,6 +12075,7 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	st.worktrees["mer-1"] = []domain.SessionWorktreeRecord{
 		{SessionID: "mer-1", RepoName: domain.RootWorkspaceRepoName, Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/main", WorktreePath: "/ws/mer-1", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
 		{SessionID: "mer-1", RepoName: "api", Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/dev", WorktreePath: "/ws/mer-1/api", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
+		{SessionID: "mer-1", RepoName: "empty", Branch: "ao/mer-1", CreationSHA: ports.UnbornCreationSHA, RepoPath: "/repo/empty", WorktreePath: "/ws/mer-1/empty", State: "removed"},
 	}
 
 	if err := m.RestoreAll(ctx); err != nil {
@@ -11983,8 +12085,11 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	if got := ws.calls[:2]; strings.Join(got, ",") != strings.Join(wantPrefix, ",") {
 		t.Fatalf("restore prefix = %v, want %v; all calls %v", got, wantPrefix, ws.calls)
 	}
-	if len(ws.restoreConfigs) != 2 || ws.restoreConfigs[0].BaseRef != "refs/remotes/origin/main" || ws.restoreConfigs[1].BaseRef != "refs/remotes/origin/dev" {
+	if len(ws.restoreConfigs) != 3 || ws.restoreConfigs[0].BaseRef != "refs/remotes/origin/main" || ws.restoreConfigs[1].BaseRef != "refs/remotes/origin/dev" {
 		t.Fatalf("restore base refs = %#v, want root main and api dev", ws.restoreConfigs)
+	}
+	if !ws.restoreConfigs[2].RestoreUnborn || ws.restoreConfigs[1].RestoreUnborn {
+		t.Fatalf("restore picked the wrong unborn checkout: %#v", ws.restoreConfigs)
 	}
 	applied := strings.Join(ws.calls, ",")
 	if !strings.Contains(applied, "ApplyPreserved:__root__:refs/ao/preserved/mer-1") ||
@@ -11998,8 +12103,8 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("workspace project rows after RestoreAll = %v, want root and child inventory", rows)
+	if len(rows) != 3 {
+		t.Fatalf("workspace project rows after RestoreAll = %v, want root and two children", rows)
 	}
 	states := map[string]string{}
 	for _, row := range rows {
@@ -12042,6 +12147,9 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	if got := ws.calls[:2]; strings.Join(got, ",") != strings.Join(wantPrefix, ",") {
 		t.Fatalf("restore prefix = %v, want %v; all calls %v", got, wantPrefix, ws.calls)
 	}
+	if ws.restoreConfigs[1].RestoreUnborn {
+		t.Fatal("a missing child record is not proof of an unborn branch")
+	}
 	applied := strings.Join(ws.calls, ",")
 	if !strings.Contains(applied, "ApplyPreserved:__root__:refs/ao/preserved/root") {
 		t.Fatalf("root preserved ref was not applied; calls=%v", ws.calls)
@@ -12055,6 +12163,13 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	}
 	if len(rows) != 2 {
 		t.Fatalf("workspace project rows after RestoreAll = %v, want root and registered child", rows)
+	}
+	reloaded, err := m.workspaceProjectRestoreRows(ctx, st.projects["mer"], st.sessions["mer-1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.restoreWorkspaceProjectRows(ctx, reloaded); err != nil || ws.restoreConfigs[len(ws.restoreConfigs)-1].RestoreUnborn {
+		t.Fatalf("backfilled child lost its unknown base: %v", err)
 	}
 	states := map[string]string{}
 	for _, row := range rows {
@@ -12805,7 +12920,7 @@ func TestReconcile_AdoptAcrossDaemonRestart(t *testing.T) {
 	}
 }
 
-func TestReconcileReap_TerminatedButAliveTmuxDestroyed(t *testing.T) {
+func TestReconcileReap_TerminatedButAliveRuntimeDestroyed(t *testing.T) {
 	st := newFakeStore()
 	rt := &fakeRuntime{aliveByHandle: map[string]bool{"t1": true}}
 	ws := &fakeWorkspace{}
@@ -12826,7 +12941,7 @@ func TestReconcileReap_TerminatedButAliveTmuxDestroyed(t *testing.T) {
 	}
 }
 
-func TestReconcileReap_TerminatedAndDeadTmuxLeftAlone(t *testing.T) {
+func TestReconcileReap_TerminatedAndDeadRuntimeLeftAlone(t *testing.T) {
 	st := newFakeStore()
 	rt := &fakeRuntime{aliveByHandle: map[string]bool{}} // t2 not alive
 	ws := &fakeWorkspace{}
@@ -13046,6 +13161,23 @@ func TestSendSemanticTUIDoesNotAcceptPaneWrite(t *testing.T) {
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("pane writes = %d, want 1", len(msg.msgs))
+	}
+}
+
+func TestFileSendIgnoresUnrelatedTerminalAcknowledgement(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["s1"] = pastStartupGate(domain.SessionRecord{
+		ID: "s1", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch-1"},
+	})
+	receipts := newFakeSemanticReceiptStore(st)
+	receipts.accept("s1", "launch-1", "orbit")
+	msg := &fakeMessenger{}
+	m := New(Deps{Store: receipts, Messenger: msg, DataDir: t.TempDir(), Agents: singleAgent{fakeAgent{}}})
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "read the notes", nil, ports.MessageDeliveryOptions{ClientMessageID: "orbit"})
+	if err != nil || state != ports.MessageDeliveryAccepted || len(msg.msgs) != 1 {
+		t.Fatalf("delivery = %s, writes = %d, %v", state, len(msg.msgs), err)
 	}
 }
 
@@ -14571,7 +14703,7 @@ func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
 func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir, agentBrowserURL: "http://127.0.0.1:8080"}
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	for _, want := range []string{
 		"Remote Browser panel",
 		"`commands/browser-remote.md`",
@@ -14592,7 +14724,7 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 	m := &Manager{dataDir: dir}
 	skill := filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md"))
 	for _, chat := range []bool{false, true} {
-		pointer := m.aoSkillPointer(chat)
+		pointer := m.aoSkillPointer(chat, chat)
 		if !strings.Contains(pointer, "To report Orchestrator bugs, read `"+skill+"`.") {
 			t.Fatalf("chat=%v pointer does not lead to the skill:\n%s", chat, pointer)
 		}
@@ -14600,18 +14732,49 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 }
 
 func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
-	m := &Manager{dataDir: t.TempDir()}
-	pointer := m.aoSkillPointer(false)
+	dir := t.TempDir()
+	m := &Manager{dataDir: dir}
+	pointer := m.aoSkillPointer(false, false)
 	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
 		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
+	}
+	if !strings.Contains(pointer, "Use `ao browser` directly") {
+		t.Fatalf("terminal desktop pointer should still direct to ao browser:\n%s", pointer)
 	}
 	if strings.Contains(pointer, "browser-remote.md") {
 		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
 	}
+	if strings.Contains(pointer, "browser_run") {
+		t.Fatalf("terminal desktop pointer unexpectedly names chat-only browser_run:\n%s", pointer)
+	}
+
+	chatPointer := m.aoSkillPointer(true, true)
+	for _, want := range []string{
+		"call Orchestrator's `ao` tool `browser_run` directly",
+		"`display()` for screenshots",
+		"Read `commands/browser-run.md` first",
+		"Scope reads to the requested records",
+		"Never automatically repeat a write",
+		"if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE`",
+		"Do not use a Codex/host in-app browser connector",
+		"Network capture is off by default",
+	} {
+		if !strings.Contains(chatPointer, want) {
+			t.Fatalf("chat desktop pointer missing %q:\n%s", want, chatPointer)
+		}
+	}
+	if strings.Contains(chatPointer, "Use `ao browser` directly") {
+		t.Fatalf("chat desktop pointer should send chat agents to browser_run first:\n%s", chatPointer)
+	}
+
+	remoteChatPointer := (&Manager{dataDir: t.TempDir(), agentBrowserURL: "http://127.0.0.1:8080"}).aoSkillPointer(true, true)
+	if strings.Contains(remoteChatPointer, "browser_run") {
+		t.Fatalf("remote chat pointer unexpectedly names browser_run:\n%s", remoteChatPointer)
+	}
 }
 
 func TestResumeAgent_RuntimeFailureNamesRelaunchStep(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &fakeRestartRuntime{fakeRuntime: baseRuntime, restartErr: errors.New("respawn failed")}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, _, _ := newExitedResumeManager(t, runtime, agent)
@@ -14904,16 +15067,16 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir}
-	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present with no devices gate:\n%s", pointer)
 	}
 	offered := false
 	m.SetDevicesOffered(func() bool { return offered })
-	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present while devices are not offered:\n%s", pointer)
 	}
 	offered = true
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open", "ao device open --own"} {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)
@@ -14949,6 +15112,129 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
 	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
 		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
+	}
+}
+
+// An old single-repo session that never recorded its repo finds it from its
+// checkout's git link, even when every repo row was registered after it.
+func TestOldSingleRepoSessionFindsItsRepoFromItsCheckout(t *testing.T) {
+	ctx := context.Background()
+	source, landing, checkout := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(checkout, ".git"), []byte("gitdir: "+filepath.Join(source, ".git", "worktrees", "ao-orchestrator")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().Add(-48 * time.Hour)
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Path: "/data/projects/ao", Kind: domain.ProjectKindWorkspace, RootManaged: true}
+	st.workspaceRepo["ao"] = []domain.WorkspaceRepoRecord{
+		{Name: "landing", RelativePath: "landing", SourcePath: landing, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now().Add(-time.Hour)},
+		{Name: "ao", RelativePath: "ao", SourcePath: source, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+	}
+	m := &Manager{store: st, logger: slog.Default()}
+
+	rec := domain.SessionRecord{ID: "ao-48", ProjectID: "ao", CreatedAt: created, WorkspaceLayout: domain.SessionWorkspaceLayoutSingle,
+		Metadata: domain.SessionMetadata{WorkspacePath: checkout}}
+	got, err := m.loadSessionProject(ctx, rec)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Kind != domain.ProjectKindSingleRepo || got.Path != source {
+		t.Fatalf("project = %+v, want single-repo on %s", got, source)
+	}
+}
+
+// An old single-repo session restores from its own repo after the project moved
+// onto an owned root with no origin, even when it is too old to have recorded
+// that repo, and its folder is never taken for a stray path of the new root.
+func TestRestoresAnOldSingleRepoSessionFromItsOwnRepoAfterTheMove(t *testing.T) {
+	for name, tc := range map[string]struct {
+		recordRepo, keepWorktree bool
+	}{
+		"ended, repo recorded":        {recordRepo: true, keepWorktree: true},
+		"cleaned up, no repo on file": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			physical := func(dir string) string {
+				resolved, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return resolved
+			}
+			original, ownedRoot, managed := physical(newManagerGitRepo(t)), physical(newManagerGitRepo(t)), physical(t.TempDir())
+			runManagerGit(t, original, "update-ref", "refs/remotes/origin/main", "main")
+			gw, err := gitworktree.New(gitworktree.Options{ManagedRoot: managed, RepoResolver: gitworktree.StaticRepoResolver{"mer": ownedRoot}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := time.Now().Add(-time.Hour)
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: ownedRoot, Kind: domain.ProjectKindWorkspace, RootManaged: true, Config: testRoleAgents()}
+			st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{
+				{Name: "mer", RelativePath: "mer", SourcePath: original, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: created.Add(-time.Hour)},
+				{Name: "landing", RelativePath: "landing", SourcePath: newManagerGitRepo(t), Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+			}
+			path := filepath.Join(managed, "mer", "mer-1")
+			meta := domain.SessionMetadata{WorkspacePath: path, Branch: "ao/mer-1", DiffBaseRef: "refs/remotes/origin/main", AgentSessionID: "agent-x"}
+			if tc.recordRepo {
+				meta.WorkspaceRepoPath = original
+			}
+			marker := filepath.Join(path, "uncommitted.txt")
+			if tc.keepWorktree {
+				runManagerGit(t, original, "worktree", "add", "-b", meta.Branch, path, "main")
+				if err := os.WriteFile(marker, []byte("work\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", CreatedAt: created,
+				WorkspaceLayout: domain.SessionWorkspaceLayoutSingle, Metadata: meta, IsTerminated: true,
+				Activity: domain.Activity{State: domain.ActivityExited}}
+			m := New(Deps{Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: gw, Store: st, Messenger: &fakeMessenger{},
+				Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+			if _, err := m.RestoreWithMode(ctx, "mer-1"); err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			commonDir := strings.TrimSpace(runManagerGit(t, path, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+			if commonDir != filepath.Join(original, ".git") {
+				t.Fatalf("restored folder belongs to %s, want the session's own repo %s", commonDir, original)
+			}
+			if tc.keepWorktree {
+				if _, err := os.Stat(marker); err != nil {
+					t.Fatalf("uncommitted work left the restored folder: %v", err)
+				}
+			}
+			if list := runManagerGit(t, ownedRoot, "worktree", "list", "--porcelain"); strings.Contains(list, path) {
+				t.Fatalf("owned root registered the session's folder:\n%s", list)
+			}
+		})
+	}
+}
+
+// Killing an old single-repo session whose repo left the project still ends
+// it, and keeps its worktree instead of guessing another repo to remove it from.
+func TestKillEndsAnOldSingleRepoSessionWhoseRepoIsGone(t *testing.T) {
+	m, st, _, ws := newManager()
+	created := time.Now().Add(-time.Hour)
+	project := st.projects["mer"]
+	project.Path, project.Kind, project.RootManaged = "/data/projects/mer", domain.ProjectKindWorkspace, true
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{
+		{Name: "landing", RelativePath: "landing", SourcePath: "/code/landing", Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+	}
+	rec := mkLive("mer-1")
+	rec.CreatedAt, rec.WorkspaceLayout = created, domain.SessionWorkspaceLayoutSingle
+	rec.Metadata.Branch = "ao/mer-1"
+	st.sessions[rec.ID] = rec
+
+	if _, err := m.Kill(ctx, rec.ID); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if !st.sessions[rec.ID].IsTerminated {
+		t.Fatal("session is still live")
+	}
+	if ws.destroyed != 0 || slices.Contains(ws.calls, "ForceDestroy:mer-1") {
+		t.Fatalf("worktree was torn down without its repo: destroyed=%d calls=%v", ws.destroyed, ws.calls)
 	}
 }
 

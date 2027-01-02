@@ -27,6 +27,7 @@ import {
 	type AttachableTerminal,
 	type TerminalSessionState,
 } from "../hooks/useTerminalSession";
+import { useSavedTerminal } from "../hooks/useSavedTerminal";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { getApiBaseUrl } from "../lib/api-client";
@@ -60,6 +61,7 @@ import { LazyChunkBoundary } from "./LazyChunkBoundary";
 // static import here put xterm on every route. preloadXtermTerminal() warms the
 // chunk in idle time once the daemon is up.
 const loadXtermTerminal = () => import("./XtermTerminal");
+const SavedTerminalPane = lazy(() => import("./projectbots/SavedTerminalPane").then((module) => ({ default: module.SavedTerminalPane })));
 const XtermTerminal = lazy(() => loadXtermTerminal().then((module) => ({ default: module.XtermTerminal })));
 
 export function preloadXtermTerminal(): void {
@@ -69,6 +71,7 @@ import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
+import { claimTerminalTypeAhead } from "../lib/terminal-type-ahead";
 import { Button } from "./ui/button";
 import { EndedShellTerminal } from "./EndedShellTerminal";
 import { FailedShellTerminal } from "./FailedShellTerminal";
@@ -1134,7 +1137,7 @@ function reviewerPreviewLines(session: WorkspaceSession | undefined): string[] {
 // PageUp/PageDown for these (see XtermTerminal's paneScrollsByKeyboard).
 // kilocode and MiMo Code share opencode's TUI lineage; grok also uses a
 // full-screen keyboard-scroll TUI, so all scroll the same way. Muse Code uses
-// the normal terminal buffer instead and must keep the SGR -> tmux scroll path.
+// the normal terminal buffer instead and must keep the SGR scroll path.
 const KEYBOARD_SCROLL_PROVIDERS = new Set(["opencode", "opencode-v2", "kilocode", "grok", "mimo-code"]);
 
 // Whether the given provider's TUI is one of the keyboard-scroll agents above.
@@ -1216,7 +1219,10 @@ function AttachedTerminal({
 	const cloudOrgId = session?.cloud?.orgId;
 	const cloudAttachmentMaxBytes = useCloudOffering(Boolean(cloudSessionId), cloudOrgId).maxAttachmentBytes;
 	const cloudDropsAccepted = cloudAttachmentMaxBytes !== undefined;
+	const remoteSession = Boolean(session?.hostId) && session?.hostId !== LOCAL_HOST;
 	const saveCloudDrop = useMemo(() => {
+		// A path saved on this computer means nothing on another host's terminal.
+		if (remoteSession) return null;
 		if (!cloudSessionId || !cloudOrgId) return undefined;
 		if (!cloudDropsAccepted) return null;
 		return async (file: { name: string; bytes: Uint8Array }) => {
@@ -1224,7 +1230,7 @@ function AttachedTerminal({
 			const attachment = await uploadCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, file);
 			return placeCloudAttachment(baseUrl, cloudOrgId, cloudSessionId, attachment.id);
 		};
-	}, [cloudDropsAccepted, cloudOrgId, cloudSessionId]);
+	}, [cloudDropsAccepted, cloudOrgId, cloudSessionId, remoteSession]);
 	const attachSession =
 		terminalTarget?.kind === "shell"
 			? undefined
@@ -1388,6 +1394,14 @@ function AttachedTerminal({
 	useLayoutEffect(() => {
 		if (terminal) onTerminalReady?.(terminal);
 	}, [onTerminalReady, terminal]);
+	const typeAheadTabId = terminalTarget?.kind === "shell" ? shellTabIdentity(terminalTarget.handleId) : undefined;
+	useLayoutEffect(() => {
+		if (!terminal || !typeAheadTabId || !isVisible) return;
+		captureInput(terminal);
+		return claimTerminalTypeAhead(typeAheadTabId, (data, source) => {
+			terminal.sendUserInput(data, source);
+		});
+	}, [captureInput, isVisible, terminal, typeAheadTabId]);
 	const handleInitError = useCallback((err: unknown) => {
 		console.error("xterm failed to initialize", err);
 		void captureRendererException(err, { source: "terminal-init", operation: "xterm_init" });
@@ -1552,6 +1566,9 @@ function AttachedTerminal({
 	const cloudEnded = Boolean(session?.cloud) && terminalTarget?.kind !== "reviewer" && terminalTarget?.kind !== "shell" &&
 		(sessionAgentExited(session) || (!isSessionActive && !sharedCloudSession));
 	const showEndedState = showEndedStatePreview && (!session?.cloud || cloudEnded) && !isBoxComingUp && !booting && !coverLabel;
+	const savedChatId = showEndedState && canRestoreSession && session?.kind === "orchestrator" ? session.id : undefined;
+	const savedChatHost = { hostId: session?.hostId, cloudOrgId: session?.cloud?.orgId };
+	const showSavedChat = Boolean(useSavedTerminal(savedChatId, savedChatHost).data?.kept) && savedChatId !== undefined;
 
 	if (initFailed) {
 		return (
@@ -1621,6 +1638,15 @@ function AttachedTerminal({
 								<div className="mt-2 text-terminal-dim">{t("terminal.noSessionSelected")}</div>
 							</div>
 						)}
+					</div>
+				)}
+				{showSavedChat && (
+					<div className="absolute inset-0">
+						<LazyChunkBoundary>
+							<Suspense fallback={null}>
+								<SavedTerminalPane sessionId={savedChatId} {...savedChatHost} continued={false} />
+							</Suspense>
+						</LazyChunkBoundary>
 					</div>
 				)}
 				{isCloudConnecting && (

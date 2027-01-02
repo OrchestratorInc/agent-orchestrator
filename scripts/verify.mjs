@@ -10,9 +10,6 @@ import { pickLanes } from './ci-lanes.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const readScripts = dir => JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8')).scripts;
 
-// CI reports design lint without failing on it, so verify does the same.
-const LINT_FLAGS = { 'lint:design': ['--warn-only'] };
-
 function changedFiles(git, base) {
   const tracked = git('diff', '--name-status', '--no-renames', base).split('\n').filter(Boolean).map(line => {
     const [status, filename] = line.split('\t');
@@ -45,7 +42,7 @@ function planSteps({ pick, files, golangci, configTests, lintScripts, tests }) {
   if (has('frontend')) {
     add('frontend', 'npm', 'run', 'typecheck');
     add('frontend', 'npm', 'run', 'typecheck:e2e');
-    for (const script of lintScripts) add('frontend', 'npm', 'run', script, ...(LINT_FLAGS[script] ? ['--', ...LINT_FLAGS[script]] : []));
+    for (const script of lintScripts) add('frontend', 'npm', 'run', script);
     if (tests) {
       const related = pick.vitest === 'all' ? ['vitest', 'run'] : ['vitest', 'related', '--run', '--passWithNoTests', ...pick.vitest.split(' ')];
       add('frontend', 'npx', ...related);

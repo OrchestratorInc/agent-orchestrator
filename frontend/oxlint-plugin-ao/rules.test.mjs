@@ -2,8 +2,8 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { basename, join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseClass } from "./classes.mjs";
 import { motionTokenMessage } from "./rules/motion-tokens.mjs";
 import { gradientMessage } from "./rules/no-decorative-gradient.mjs";
@@ -12,6 +12,7 @@ import { chipAlignOverrideMessage, inlineBaselineAlignMessage } from "./rules/no
 import { declares, packageOf } from "./rules/no-undeclared-package.mjs";
 import { findUnscopedHasVariants } from "./rules/no-unscoped-has.mjs";
 import { uppercaseMessage } from "./rules/no-uppercase-labels.mjs";
+import { checkRowActionClasses, NAV_ROW_BUTTON_MESSAGE, SIDEBAR_ICON_ACTION_MESSAGE } from "./rules/require-concentric-row-action.mjs";
 import { suppressionMessage } from "./rules/require-suppression-reason.mjs";
 
 const check = (rule, token) => rule({ token, ...parseClass(token) });
@@ -101,6 +102,55 @@ describe("ao/no-misaligned-inline-chip", () => {
 	});
 });
 
+describe("ao/require-concentric-row-action", () => {
+	it.each([
+		{ size: "icon-xs", alwaysTokens: [] },
+		{ size: "icon-xs", alwaysTokens: ["shrink-0"] },
+		{ size: "icon-xs", alwaysTokens: ["hover:sidebar-icon-action"] },
+		{ size: ["icon-xs", "sm"], alwaysTokens: [] },
+		{ size: "none", alwaysTokens: ["size-5"] },
+		{ size: "none", alwaysTokens: ["size-6!"] },
+		{ size: "none", alwaysTokens: ["size-control-sm"] },
+	])("reports compact sidebar button without sidebar-icon-action (%j)", ({ size, alwaysTokens }) => {
+		expect(checkRowActionClasses({ alwaysTokens, isSidebar: true, size })).toBe(SIDEBAR_ICON_ACTION_MESSAGE);
+	});
+	it.each([
+		{ size: "icon-xs", alwaysTokens: ["sidebar-icon-action", "[&_svg]:size-icon-sm"] },
+		{ size: "none", alwaysTokens: ["size-5", "sidebar-icon-action"] },
+		{ size: "icon-sm", alwaysTokens: ["relative"] },
+		{ size: "none", alwaysTokens: ["size-control-board", "rounded-lg"] },
+		{ size: "none", alwaysTokens: ["size-7.5"] },
+	])("leaves valid sidebar button alone (%j)", ({ size, alwaysTokens }) => {
+		expect(checkRowActionClasses({ alwaysTokens, isSidebar: true, size })).toBeNull();
+	});
+	it.each([
+		{ alwaysTokens: [], size: "icon-xs" },
+		{ alwaysTokens: ["rounded-lg"], size: "sm" },
+		{ alwaysTokens: ["sidebar-icon-action"], size: "icon-xs" },
+		{ alwaysTokens: ["rounded-[calc(var(--radius-lg)+4px)]"], size: "icon-xs" },
+		{ alwaysTokens: ["rounded-[calc(var(--radius-control)-0px)]"], size: "icon-xs" },
+		{ alwaysTokens: ["rounded-sm", "rounded-full"], size: "icon-xs" },
+		{ alwaysTokens: ["rounded-full!", "rounded-sm"], size: "icon-xs" },
+	])("reports a Button inside a non-sidebar NavRowHighlight row without a concentric radius (%j)", ({ alwaysTokens, size }) => {
+		expect(checkRowActionClasses({ alwaysTokens, inNavRow: true, isSidebar: false, size })).toBe(NAV_ROW_BUTTON_MESSAGE);
+	});
+	it.each([
+		{ alwaysTokens: ["sidebar-icon-action"], isSidebar: true },
+		{ alwaysTokens: ["notification-row-clear"] },
+		{ alwaysTokens: ["rounded-sm"] },
+		{ alwaysTokens: ["rounded-md"] },
+		{ alwaysTokens: ["rounded-(--radius-control-nested)"] },
+		{ alwaysTokens: ["rounded-[calc(var(--radius-control)-4px)]"] },
+		{ alwaysTokens: ["rounded-[calc(var(--radius-lg)_-_var(--space-1))]"] },
+		{ alwaysTokens: ["rounded-full", "rounded-sm"] },
+		{ alwaysTokens: ["rounded-sm!", "rounded-full"] },
+		{ alwaysTokens: [], variant: "link" },
+		{ alwaysTokens: [], shape: "pill" },
+	])("accepts concentric or exempt NavRowHighlight Button (%j)", (options) => {
+		expect(checkRowActionClasses({ inNavRow: true, size: "icon-xs", ...options })).toBeNull();
+	});
+});
+
 describe("ao/require-suppression-reason", () => {
 	it.each([" oxlint-disable-next-line shadcn/no-restyle", " oxlint-disable ao/no-raw-button --  ", " @ts-expect-error", " @ts-ignore: ", " eslint-disable-next-line ao/no-raw-button", " eslint-disable", " eslint-disable-next-line eslint/no-restricted-imports", " eslint-disable-line react-hooks/exhaustive-deps, shadcn/no-restyle"])("reports %j", (comment) => {
 		expect(suppressionMessage(comment)).not.toBeNull();
@@ -142,7 +192,7 @@ describe("the plugin under Oxlint", () => {
 	const dir = mkdtempSync(join(tmpdir(), "oxlint-plugin-ao-"));
 	afterAll(() => rmSync(dir, { force: true, recursive: true }));
 
-	it("reports each rule on a fixture and honours a reasoned disable", () => {
+	beforeAll(() => {
 		writeFileSync(
 			join(dir, ".oxlintrc.json"),
 			JSON.stringify({
@@ -152,15 +202,20 @@ describe("the plugin under Oxlint", () => {
 					"ao/no-hover-motion": "error",
 					"ao/no-misaligned-inline-chip": "error",
 					"ao/no-decorative-gradient": "error",
+					"ao/no-ellipsis-copy": "error",
 					"ao/motion-tokens": "error",
 					"ao/no-uppercase-labels": "error",
 					"ao/no-raw-button": "error",
 					"ao/no-undeclared-package": "error",
 					"ao/no-unscoped-has": "error",
+					"ao/require-concentric-row-action": "error",
 					"ao/require-suppression-reason": "error",
 				},
 			}),
 		);
+	});
+
+	it("reports each rule on a fixture and honours a reasoned disable", () => {
 		writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { "@types/ws": "1" } }));
 		writeFileSync(
 			join(dir, "fixture.tsx"),
@@ -174,9 +229,13 @@ describe("the plugin under Oxlint", () => {
 				'const load = () => [import("ws"), require("ws")];',
 				'import legacy = require("ws");',
 				'import type legacyTypes = require("ws");',
+				"const ROW_ACTION_CLASS = \"sidebar-icon-action [&_svg]:size-icon-sm\";",
 				"export function Fixture() {",
 				"\treturn (",
 				'\t\t<div className="hover:scale-105 bg-linear-to-b duration-150 uppercase [body:has([data-open])_&]:hidden">',
+				'\t\t\t<div className={NAV_ROW_HIGHLIGHT_HOST_CLASS}><NavRowHighlight /><Button size="icon-xs" variant="quiet" /><Button className="rounded-sm" size="icon-xs" variant="quiet" /></div>',
+				'\t\t\t<Button data-telemetry-id="sidebar.folder_menu" size="icon-xs" variant="quiet" />',
+				'\t\t\t<Button className={ROW_ACTION_CLASS} data-telemetry-id="sidebar.folder_menu" size="icon-xs" variant="quiet" />',
 				'\t\t\t<span className="inline-flex h-5 items-baseline align-middle leading-5" />',
 				'\t\t\t<span className={`inline-flex items-baseline ${cond ? "align-middle" : ""}`} />',
 				'\t\t\t<span className={cn(["items-baseline", "align-middle"])} />',
@@ -187,6 +246,9 @@ describe("the plugin under Oxlint", () => {
 				'\t\t\t<MentionChip className={`align-middle${active ? " font-medium" : ""}`} />',
 				'\t\t\t<MentionChip className={`[&_${tag}]:align-middle`} />',
 				'\t\t\t<a className={cn([PULL_REQUEST_CHIP_CLASS, "mx-0.5 align-middle"])} />',
+				'\t\t\t<p title={busy ? "Saving…" : "Save"} className="[&>p]:after:content-[\'...\']">Loading...</p>',
+				"\t\t\t{/* oxlint-disable-next-line ao/no-ellipsis-copy -- fixture: a cut-off excerpt */}",
+				'\t\t\t<pre>{excerpt + "…"}</pre>',
 				"\t\t\t<button type=\"button\">x</button>",
 				"\t\t\t{/* oxlint-disable-next-line ao/no-raw-button -- fixture: a reasoned disable is honoured */}",
 				"\t\t\t<button type=\"button\">y</button>",
@@ -205,6 +267,8 @@ describe("the plugin under Oxlint", () => {
 		expect(codes).toEqual([
 			"ao(motion-tokens)",
 			"ao(no-decorative-gradient)",
+			"ao(no-ellipsis-copy)",
+			"ao(no-ellipsis-copy)",
 			"ao(no-hover-motion)",
 			"ao(no-misaligned-inline-chip)",
 			"ao(no-misaligned-inline-chip)",
@@ -221,8 +285,78 @@ describe("the plugin under Oxlint", () => {
 			"ao(no-undeclared-package)",
 			"ao(no-unscoped-has)",
 			"ao(no-uppercase-labels)",
+			"ao(require-concentric-row-action)",
+			"ao(require-concentric-row-action)",
 			"ao(require-suppression-reason)",
 			"ao(require-suppression-reason)",
 		]);
+	});
+
+	it("checks ao/require-concentric-row-action per isolated case", () => {
+		const cases = [
+			["cn-nested-then-full.tsx", 1, 'export const C = () => <div><NavRowHighlight /><Button className={cn("rounded-sm", "rounded-full")} size="icon-xs" variant="quiet" /></div>;'],
+			["cn-full-then-nested.tsx", 0, 'export const C = () => <div><NavRowHighlight /><Button className={cn("rounded-full", "rounded-sm")} size="icon-xs" variant="quiet" /></div>;'],
+			["cn-important-nested-then-full.tsx", 0, 'export const C = () => <div><NavRowHighlight /><Button className={cn("rounded-sm!", "rounded-full")} size="icon-xs" variant="quiet" /></div>;'],
+			["cn-important-full-then-nested.tsx", 1, 'export const C = () => <div><NavRowHighlight /><Button className={cn("rounded-full!", "rounded-sm")} size="icon-xs" variant="quiet" /></div>;'],
+			["str-important-nested-then-full.tsx", 0, 'export const C = () => <div><NavRowHighlight /><Button className="rounded-sm! rounded-full" size="icon-xs" variant="quiet" /></div>;'],
+			["str-important-full-then-nested.tsx", 1, 'export const C = () => <div><NavRowHighlight /><Button className="rounded-full! rounded-sm" size="icon-xs" variant="quiet" /></div>;'],
+			["non-sidebar-action-class.tsx", 1, 'export const C = () => <div><NavRowHighlight /><Button className="sidebar-icon-action" size="icon-xs" variant="quiet" /></div>;'],
+			["fragment-nav-row.tsx", 1, 'export const C = () => <div><><NavRowHighlight /></><Button size="icon-xs" variant="quiet" /></div>;'],
+			["calc-plus.tsx", 1, 'export const C = () => <div><NavRowHighlight /><Button className="rounded-[calc(var(--radius-lg)+4px)]" size="icon-xs" variant="quiet" /></div>;'],
+			["cond-size-only.tsx", 1, 'export const C = ({ cond }) => <Button data-telemetry-id="sidebar.a" size={cond ? "icon-xs" : "sm"} variant="quiet" />;'],
+			["cond-size-link-correlated-ok.tsx", 0, 'export const C = ({ cond }) => <Button data-telemetry-id="sidebar.a" size={cond ? "icon-xs" : "icon-sm"} variant={cond ? "link" : "quiet"} />;'],
+			["cond-size-link-correlated-bad.tsx", 1, 'export const C = ({ cond }) => <Button data-telemetry-id="sidebar.a" size={cond ? "icon-xs" : "icon-sm"} variant={cond ? "quiet" : "link"} />;'],
+			["concat-ok.tsx", 0, 'export const C = () => <Button className={"sidebar-icon-" + "action"} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["concat-bad.tsx", 1, 'export const C = () => <Button className={"sidebar-icon-action" + "-invalid"} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["concat-cond-boundary-ok.tsx", 0, 'export const C = ({ cond }) => <Button className={"sidebar-icon-action" + (cond ? " text-foreground" : "")} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["tpl-cond-boundary-ok.tsx", 0, 'export const C = ({ cond }) => <Button className={`sidebar-icon-action${cond ? " text-foreground" : ""}`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["tpl-bad.tsx", 1, 'export const C = () => <Button className={`${"sidebar-icon-action"}-invalid`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["tpl-cn-suffix-bad.tsx", 1, 'export const C = () => <Button className={`${cn("sidebar-icon-action")}-invalid`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["tpl-cn-inner-ok.tsx", 0, 'export const C = () => <Button className={`${cn("sidebar-icon-action", "text-foreground")}-invalid`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["obj-true-ok.tsx", 0, 'export const C = () => <Button className={cn({ "sidebar-icon-action": true })} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["obj-false-bad.tsx", 1, 'export const C = () => <Button className={cn({ "sidebar-icon-action": false })} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["cond-class-bad.tsx", 1, 'export const C = ({ cond }) => <Button className={cond ? "sidebar-icon-action" : ""} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["cond-class-both-ok.tsx", 0, 'export const C = ({ cond }) => <Button className={cond ? "sidebar-icon-action text-foreground" : "sidebar-icon-action text-muted-foreground"} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["lexical-siblings-ok.tsx", 0, 'export function A() { const c = "sidebar-icon-action"; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; } export function B() { const c = "sidebar-icon-action"; return <Button className={c} data-telemetry-id="sidebar.b" size="icon-xs" />; }'],
+			["lexical-shadow-bad.tsx", 1, 'const C_CLS = "sidebar-icon-action"; export function A() { const C_CLS = ""; return <Button className={C_CLS} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["var-hoist-block-ok.tsx", 0, 'export function A() { { var c = "sidebar-icon-action"; } return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["var-hoist-if-bad.tsx", 1, 'export function A({ cond }) { if (cond) { var c = "sidebar-icon-action"; } return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["var-redecl-bare-ok.tsx", 0, 'export function A() { var c = "sidebar-icon-action"; var c; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["var-redecl-same-ok.tsx", 0, 'export function A() { var c = "sidebar-icon-action"; var c = "sidebar-icon-action"; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["const-in-if-ok.tsx", 0, 'export function A({ ok }) { if (ok) { const c = "sidebar-icon-action"; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; } return null; }'],
+			["notif-clear-control-ok.tsx", 0, 'export const C = () => <div><NavRowHighlight /><Button className="notification-row-clear rounded-(--radius-control)" size="icon-xs" variant="quiet" /></div>;'],
+			["notif-clear-full-bad.tsx", 1, 'export const C = () => <div><NavRowHighlight /><Button className="notification-row-clear rounded-full" size="icon-xs" variant="quiet" /></div>;'],
+			["cond-important-or-normal-ok.tsx", 0, 'export const C = ({ cond }) => <div><NavRowHighlight /><Button className={cond ? "rounded-sm!" : "rounded-sm"} size="icon-xs" variant="quiet" /></div>;'],
+			["obj-multi-suffix-ok.tsx", 0, 'export const C = () => <Button className={`${cn({ "sidebar-icon-action": true, "text-foreground": true })}-invalid`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["obj-unresolved-suffix-bad.tsx", 1, 'export const C = ({ cond }) => <Button className={`${cn({ "sidebar-icon-action": true, [cond]: true })}-invalid`} data-telemetry-id="sidebar.a" size="icon-xs" variant="quiet" />;'],
+			["cond-literal-ws-bad.tsx", 1, 'export const C = ({ name }) => <Button data-telemetry-id="sidebar.a" size={name === "a b" ? "icon-xs" : "icon-sm"} variant={name === "a  b" ? "link" : "quiet"} />;'],
+			["cond-stateful-call-bad.tsx", 1, 'export const C = ({ next }) => <Button data-telemetry-id="sidebar.a" size={next() ? "icon-xs" : "icon-sm"} variant={next() ? "link" : "quiet"} />;'],
+			["let-reassigned-bad.tsx", 1, 'export function A({ ok }) { if (ok) { let c = "sidebar-icon-action"; c = ""; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; } return null; }'],
+			["var-reassigned-redecl-bad.tsx", 1, 'export function A() { var c = "sidebar-icon-action"; c = ""; var c; return <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; }'],
+			["cond-full-and-important-ok.tsx", 0, 'export const C = ({ cond }) => <div><NavRowHighlight /><Button className={cond ? "rounded-full rounded-sm!" : "rounded-sm"} size="icon-xs" variant="quiet" /></div>;'],
+			["id-bound-cond-size-bad.tsx", 1, 'export function A({ cond }) { const size = cond ? "icon-xs" : "icon-sm"; return <Button data-telemetry-id="sidebar.a" size={size} variant="quiet" />; }'],
+			["id-bound-literal-size-bad.tsx", 1, 'export function A() { const size = "icon-xs"; return <Button data-telemetry-id="sidebar.a" size={size} variant="quiet" />; }'],
+			["same-value-assign-size-bad.tsx", 1, 'export function A() { let size: "icon-xs" | "icon-sm" = "icon-xs"; size = "icon-xs"; return <Button data-telemetry-id="sidebar.a" size={size} />; }'],
+			["later-write-after-jsx-ok.tsx", 0, 'export function A() { let c = "sidebar-icon-action"; const btn = <Button className={c} data-telemetry-id="sidebar.a" size="icon-xs" />; c = ""; return btn; }'],
+			["cond-shadowed-id-bad.tsx", 1, 'const cond = false; const variant = cond ? "link" : "quiet"; export function A({ cond }: { cond: boolean }) { return <Button data-telemetry-id="sidebar.a" size={cond ? "icon-xs" : "icon-sm"} variant={variant} />; }'],
+			["cond-member-getter-bad.tsx", 1, 'export function A({ state }) { return <Button data-telemetry-id="sidebar.a" size={state.flag ? "icon-xs" : "icon-sm"} variant={state.flag ? "link" : "quiet"} />; }'],
+		];
+		for (const [name, , source] of cases) writeFileSync(join(dir, name), `${source}\n`);
+		const run = spawnSync(
+			process.execPath,
+			[join(frontend, "node_modules/oxlint/bin/oxlint"), "--format=json", ...cases.map(([name]) => name)],
+			{ cwd: dir, encoding: "utf8" },
+		);
+		const allDiagnostics = JSON.parse(run.stdout).diagnostics;
+		expect(allDiagnostics.filter((diagnostic) => diagnostic.code !== "ao(require-concentric-row-action)")).toEqual([]);
+		const diagnostics = allDiagnostics.filter((diagnostic) => diagnostic.code === "ao(require-concentric-row-action)");
+		const counts = new Map();
+		for (const diagnostic of diagnostics) {
+			const file = basename(diagnostic.filename);
+			counts.set(file, (counts.get(file) ?? 0) + 1);
+		}
+		for (const [name, expected] of cases) {
+			expect(counts.get(name) ?? 0, name).toBe(expected);
+		}
 	});
 });

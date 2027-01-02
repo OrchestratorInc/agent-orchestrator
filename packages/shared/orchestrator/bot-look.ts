@@ -6,9 +6,11 @@ import { mixColor, oklchToHex } from "../theme/color";
  * on both. The daemon keeps the look as one opaque token ("blue.tuner").
  */
 
-/** The account palette, in order. The backend validates the same ids. */
-export const BOT_COLORS = ["red", "orange", "amber", "green", "teal", "blue", "violet", "pink"] as const;
-export type BotColor = (typeof BOT_COLORS)[number];
+/** The colours a bot can be given, in order. */
+export const BOT_COLORS = ["red", "amber", "lime", "green", "teal", "blue", "violet", "pink"] as const;
+/** No longer offered; a bot that already wears one keeps it. */
+export const RETIRED_BOT_COLORS = ["orange"] as const;
+export type BotColor = (typeof BOT_COLORS)[number] | (typeof RETIRED_BOT_COLORS)[number];
 
 /**
  * The band: one body, each character holding a different instrument that says
@@ -40,7 +42,7 @@ export interface BotLook {
 }
 
 export function isBotColor(value: string): value is BotColor {
-	return (BOT_COLORS as readonly string[]).includes(value);
+	return ([...BOT_COLORS, ...RETIRED_BOT_COLORS] as readonly string[]).includes(value);
 }
 
 export function isBotCharacter(value: string): value is BotCharacter {
@@ -67,16 +69,38 @@ export function nextBotColor(used: readonly string[]): BotColor {
 	return free ?? BOT_COLORS[used.length % BOT_COLORS.length];
 }
 
-/** Each palette colour's hue; lightness and chroma are the theme's agent tone (the desktop's tokens.css). */
-const BOT_HUES: Record<BotColor, number> = { red: 25, orange: 55, amber: 85, green: 145, teal: 185, blue: 250, violet: 295, pink: 350 };
-const TONE = { dark: { l: 0.65, c: 0.15 }, light: { l: 0.6, c: 0.15 } } as const;
+/** Each palette colour as oklch [lightness, chroma, hue] per theme: the desktop's --account-color-* in tokens.css. */
+const PALETTE: Record<"dark" | "light", Record<BotColor, readonly [number, number, number]>> = {
+	dark: {
+		red: [0.69, 0.18, 25],
+		orange: [0.7, 0.17, 50],
+		amber: [0.69, 0.14, 76],
+		lime: [0.67, 0.165, 124],
+		green: [0.66, 0.18, 148],
+		teal: [0.67, 0.11, 188],
+		blue: [0.68, 0.16, 252],
+		violet: [0.69, 0.17, 295],
+		pink: [0.7, 0.19, 352],
+	},
+	light: {
+		red: [0.65, 0.18, 25],
+		orange: [0.66, 0.17, 50],
+		amber: [0.65, 0.135, 76],
+		lime: [0.64, 0.155, 124],
+		green: [0.62, 0.175, 148],
+		teal: [0.63, 0.105, 188],
+		blue: [0.64, 0.16, 252],
+		violet: [0.65, 0.17, 295],
+		pink: [0.66, 0.19, 352],
+	},
+};
 
-export type BotScheme = keyof typeof TONE;
+export type BotScheme = keyof typeof PALETTE;
 
 /** A palette colour as hex, for surfaces that cannot read the desktop's CSS variables. */
 export function botColorHex(color: BotColor, scheme: BotScheme): string {
-	const tone = TONE[scheme];
-	return oklchToHex(tone.l, tone.c, BOT_HUES[color]);
+	const [l, c, h] = PALETTE[scheme][color];
+	return oklchToHex(l, c, h);
 }
 
 /** The body's base, side, foot and top shades for a look, as the desktop mixes them. Undefined for an unknown colour. */
@@ -89,9 +113,8 @@ export function botShades(token: string, scheme: BotScheme): { base: string; sid
 
 /**
  * The person's bubble in a bot's chat: its colour darkened 18%, under white
- * text. The palette shares one lightness, so every colour gets the same
- * contrast (about 5:1). Undefined for an unknown colour, which keeps the
- * default bubble.
+ * text. Each colour's lightness is capped so that text holds at least
+ * 4.5:1. Undefined for an unknown colour, which keeps the default bubble.
  */
 export function botBubbleHex(token: string, scheme: BotScheme): string | undefined {
 	const { color } = parseBotLook(token);

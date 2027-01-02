@@ -31,7 +31,7 @@ func (l integrationChatLauncher) StartChat(ctx context.Context, cfg ChatStart) (
 	return l.service.StartChat(ctx, cfg)
 }
 
-func (l integrationChatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
+func (l integrationChatLauncher) StartChatTurn(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	return l.service.StartChatTurn(ctx, id, text, sender)
 }
 
@@ -63,7 +63,15 @@ func (l integrationChatLauncher) DrainChatQueue(ctx context.Context, id domain.S
 	return l.service.DrainQueued(ctx, id)
 }
 
-func (l integrationChatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender domain.SessionID) (string, error) {
+func (l integrationChatLauncher) BeginMergeArchive(
+	ctx context.Context,
+	id domain.SessionID,
+	check func(context.Context) (bool, error),
+) (func(), bool, error) {
+	return l.service.BeginMergeArchive(ctx, id, check)
+}
+
+func (l integrationChatLauncher) QueueChatPrompt(ctx context.Context, id domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	turn, err := l.service.QueueUserMessage(ctx, id, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman})
 	if err != nil {
 		return "", err

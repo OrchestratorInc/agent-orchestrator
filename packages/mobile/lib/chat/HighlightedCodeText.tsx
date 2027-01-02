@@ -3,6 +3,7 @@ import { memo, useMemo } from "react";
 import type { StyleProp, TextStyle } from "react-native";
 import { useTheme } from "../ThemeProvider";
 import { textSelectionColors } from "../textSelection";
+import { menuAccessibility, useBubbleText } from "./bubbleText";
 import { useAndroidResponseSelection } from "./useAndroidResponseSelection";
 import { highlightCode, type SyntaxTokenKind } from "./syntaxHighlight";
 
@@ -26,13 +27,14 @@ export const HighlightedCodeText = memo(function HighlightedCodeText({
 	onAddSelection?: (text: string) => void;
 }) {
 	const t = useTheme();
+	const { selectable, openMenu } = useBubbleText();
 	const onLayout = useAndroidResponseSelection(onAddSelection ?? null);
 	const tokens = useMemo(
 		() => streaming ? undefined : highlightCode(code, language),
 		[code, language, streaming],
 	);
 	return (
-		<Text selectable uiTextView selectionColor={textSelectionColors(t).selectionColor} style={style} onLayout={onAddSelection ? onLayout : undefined} addToChatEnabled={Boolean(onAddSelection)} onAddToChat={(event) => onAddSelection?.(event.nativeEvent.text)}>
+		<Text {...menuAccessibility(openMenu)} selectable={selectable} uiTextView={selectable} selectionColor={textSelectionColors(t).selectionColor} style={style} onLayout={onAddSelection ? onLayout : undefined} addToChatEnabled={Boolean(onAddSelection)} onAddToChat={(event) => onAddSelection?.(event.nativeEvent.text)}>
 			{tokens?.map((token, index) => (
 				<Text key={`${index}:${token.text.length}`} style={{ color: tokenColor(token.kind, t) }}>
 					{token.text}

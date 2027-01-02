@@ -431,3 +431,106 @@ func TestSwitchAndContinueRouteValidationAndResponse(t *testing.T) {
 		t.Fatalf("pending interaction = %d %s", status, body)
 	}
 }
+
+type usageLimitedChatService struct {
+	*fakeConversationService
+	limited bool
+}
+
+func (s usageLimitedChatService) UsageLimitedTurn(context.Context, domain.SessionID) (domain.ConversationTurn, error) {
+	if !s.limited {
+		return domain.ConversationTurn{}, chatsvc.ErrNoUsageLimitedTurn
+	}
+	return domain.ConversationTurn{ID: "turn-limited"}, nil
+}
+
+func (s usageLimitedChatService) ResumeUsageLimitedTurn(ctx context.Context, id domain.SessionID, want chatsvc.UsageLimitResume) (domain.ConversationTurn, error) {
+	if want == (chatsvc.UsageLimitResume{TurnID: "turn-1", AccountID: "acct-b", Harness: domain.HarnessCodex}) {
+		return domain.ConversationTurn{}, chatsvc.ErrResumeMoved
+	}
+	return s.UsageLimitedTurn(ctx, id)
+}
+
+func (s usageLimitedChatService) ResumeWithPicks(_ context.Context, _ domain.SessionID, request domain.ProviderSwitchRequest, _ []string) (domain.ProviderSwitchResult, bool, error) {
+	if request.TargetHarness != domain.HarnessClaudeCode {
+		return domain.ProviderSwitchResult{}, false, nil
+	}
+	if request.Model == "taken" {
+		return domain.ProviderSwitchResult{}, true, chatsvc.ErrNoUsageLimitedTurn
+	}
+	return domain.ProviderSwitchResult{SettingsUpdated: true}, true, nil
+}
+
+func (s usageLimitedChatService) ResumeOnAgent(_ context.Context, _ domain.SessionID, request domain.ProviderSwitchRequest) (chatsvc.ProviderSwitchSendResult, error) {
+	s.switchRequest = request
+	switch request.Model {
+	case "taken":
+		return chatsvc.ProviderSwitchSendResult{}, chatsvc.ErrNoUsageLimitedTurn
+	case "unsent":
+		return chatsvc.ProviderSwitchSendResult{Switched: true}, chatsvc.ErrResumeQueued
+	case "unclear":
+		return chatsvc.ProviderSwitchSendResult{Switched: true}, errors.New("bind turn: disk full")
+	}
+	return chatsvc.ProviderSwitchSendResult{Switched: true, Turn: domain.ConversationTurn{ID: "turn-retry", State: domain.TurnStateRunning}}, nil
+}
+
+func TestProviderSwitchResumesTheUsageLimitedRequest(t *testing.T) {
+	for _, tc := range []struct {
+		body    string
+		limited bool
+		status  int
+	}{
+		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true}`, true, http.StatusOK},
+		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true,"message":{"text":"Mind the schema.","clientMessageId":"m1"}}`, true, http.StatusBadRequest},
+		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true}`, false, http.StatusBadRequest},
+		{`{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true,"force":true}`, true, http.StatusBadRequest},
+	} {
+		svc := usageLimitedChatService{&fakeConversationService{}, tc.limited}
+		status, body := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/provider-switch", tc.body)
+		resumed := ""
+		if tc.status == http.StatusOK {
+			resumed = "turn-limited"
+		}
+		if status != tc.status || svc.sent.Text != "" || svc.switchRequest.ResumeTurnID != resumed {
+			t.Errorf("%s = %d %s, sent %q, request %+v", tc.body, status, body, svc.sent.Text, svc.switchRequest)
+		}
+	}
+	for model, want := range map[string]struct {
+		status   int
+		code     string
+		switched string
+	}{
+		"taken":   {http.StatusConflict, "CHAT_USAGE_LIMIT_NOT_HELD", ""},
+		"unsent":  {http.StatusConflict, "CHAT_RESUME_QUEUED", "1"},
+		"unclear": {http.StatusInternalServerError, "INTERNAL", "1"},
+	} {
+		body := `{"targetHarness":"codex","idempotencyKey":"k1","resumeUsageLimit":true,"model":"` + model + `"}`
+		recorder := serveConversations(usageLimitedChatService{&fakeConversationService{}, true}, httptest.NewRequest(http.MethodPost, "/sessions/p1-1/provider-switch", strings.NewReader(body)))
+		if recorder.Code != want.status || !strings.Contains(recorder.Body.String(), want.code) || recorder.Header().Get("X-AO-Provider-Switched") != want.switched {
+			t.Errorf("%s = %d %s, switched %q", model, recorder.Code, recorder.Body, recorder.Header().Get("X-AO-Provider-Switched"))
+		}
+	}
+	same := usageLimitedChatService{&fakeConversationService{}, true}
+	status, body := providerSwitchRouteRequest(t, same, http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"claude-code","idempotencyKey":"k1","model":"opus","resumeUsageLimit":true}`)
+	if status != http.StatusOK || !bytes.Contains(body, []byte(`"settingsUpdated":true,"resumed":true`)) || same.sent.Text != "" {
+		t.Errorf("same agent = %d %s, sent %q", status, body, same.sent.Text)
+	}
+	status, body = providerSwitchRouteRequest(t, same, http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"claude-code","idempotencyKey":"k1","model":"taken","resumeUsageLimit":true}`)
+	if status != http.StatusConflict || !bytes.Contains(body, []byte("CHAT_USAGE_LIMIT_NOT_HELD")) {
+		t.Errorf("same agent, resumed meanwhile = %d %s", status, body)
+	}
+	status, body = providerSwitchRouteRequest(t, usageLimitedChatService{&fakeConversationService{}, false}, http.MethodPost, "/sessions/p1-1/conversation/usage-limit/resume", "")
+	if status != http.StatusConflict || !bytes.Contains(body, []byte("CHAT_USAGE_LIMIT_NOT_HELD")) {
+		t.Errorf("resume with nothing limited = %d %s", status, body)
+	}
+	moved := `{"turnId":"turn-1","accountId":"acct-b","harness":"codex"}`
+	status, body = providerSwitchRouteRequest(t, same, http.MethodPost, "/sessions/p1-1/conversation/usage-limit/resume", moved)
+	if status != http.StatusConflict || !bytes.Contains(body, []byte("CHAT_RESUME_MOVED")) {
+		t.Errorf("resume after a later move = %d %s", status, body)
+	}
+	for body, want := range map[string]int{"": http.StatusAccepted, "{}": http.StatusAccepted, "{": http.StatusBadRequest} {
+		if status, _ := providerSwitchRouteRequest(t, same, http.MethodPost, "/sessions/p1-1/conversation/usage-limit/resume", body); status != want {
+			t.Errorf("resume with body %q = %d, want %d", body, status, want)
+		}
+	}
+}

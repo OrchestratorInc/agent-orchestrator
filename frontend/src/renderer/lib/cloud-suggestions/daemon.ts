@@ -13,10 +13,10 @@ export const agentRequestsQueryKey = ["cloud-suggestions", "requests"] as const;
 
 /** The `ao cloud suggest` requests waiting for the app. A daemon too old to have the route has none. */
 export async function fetchAgentRequests(): Promise<AgentSuggestionRequest[]> {
-	const { data, response } = await apiClient.GET("/api/v1/desktop/cloud-suggestions/requests");
+	const { data, error, response } = await apiClient.GET("/api/v1/desktop/cloud-suggestions/requests");
 	if (!data) {
 		if (response?.status === 404 || response?.status === 501) return [];
-		throw new AoError("CLOUD_SUGGESTION_REQUESTS_FAILED", "Could not read cloud suggestion requests");
+		throw new AoError("CLOUD_SUGGESTION_REQUESTS_FAILED", "Could not read cloud suggestion requests", { cause: error });
 	}
 	const requests: AgentSuggestionRequest[] = [];
 	for (const request of data.requests ?? []) {

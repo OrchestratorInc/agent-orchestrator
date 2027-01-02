@@ -11,13 +11,17 @@ The `ao` CLI talks to the local Orchestrator daemon. The desktop app runs that d
 
 There are two ways to get `ao`:
 
-- **CLI only.** The one-line installer downloads the headless host package for macOS or Linux (arm64 or x64) from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host` and writes `~/.local/bin/ao`. It needs no `sudo` and installs no desktop app. Run it again to update; add `--nightly` for the newest nightly or `--version X.Y.Z` for one release.
+- **CLI only.** The one-line installer downloads the headless host package for macOS, Linux or Windows (arm64 or x64) from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host` and writes the `ao` launcher (`~/.local/bin/ao`, or `ao.cmd` in `%USERPROFILE%\.local\bin` on Windows). It needs no `sudo` or administrator rights and installs no desktop app. Run it again to update; add `--nightly` for the newest nightly or `--version X.Y.Z` for one release.
 
   ```bash
   curl -fsSL https://orchestrator.inc/cli/install.sh | sh
   ```
 
-  Put `~/.local/bin` on your `PATH` if it isn't already (the installer prints the line to add), or set `AO_INSTALL_BIN_DIR` to write `ao` somewhere else. `ao update` updates this install later.
+  ```powershell
+  irm https://raw.githubusercontent.com/OrchestratorInc/agent-orchestrator/main/scripts/install.ps1 | iex
+  ```
+
+  Put `~/.local/bin` on your `PATH` if it isn't already (the installer prints the line to add), or set `AO_INSTALL_BIN_DIR` to write `ao` somewhere else. On Windows the installer adds its folder to your user `PATH` itself, and `-NoPath` leaves `PATH` alone. `ao update` updates this install later.
 
 - **With the desktop app.** The app bundles `ao` and links it onto your `PATH` on first launch when it can (see below). Until it is linked, run it by its full path. On macOS:
 
@@ -105,7 +109,7 @@ When you open the desktop app while this daemon runs, the app swaps in its own d
 
 With `--foreground`, `ao serve` stays running for as long as a daemon serves the data directory, following the app's swap. It exits 0 after a clean stop such as `ao stop`, and 1 when the daemon crashed or was the desktop app's own and quit with the app, so a service manager starts a new one.
 
-Usage analytics are on by default for release builds outside CI and containers. Source builds have no default PostHog key. Analytics stay off when you turn off **Share usage analytics** in the app or set `DO_NOT_TRACK=1` or `AO_TELEMETRY_REMOTE=off`. Local daemon events remain available. For deliberate export tests, `AO_TELEMETRY_REMOTE=posthog` requires a PostHog key and respects opt-outs.
+Usage analytics are on by default for release builds outside CI and containers. Source builds have no default PostHog key. Analytics stay off when you turn off **Share usage analytics** in the app or set `DO_NOT_TRACK=1` or `AO_TELEMETRY_REMOTE=off`. Local daemon events remain available. For deliberate export tests, `AO_TELEMETRY_REMOTE=posthog` requires a PostHog key and respects opt-outs. `ao serve --local-only` also limits Orchestrator's own traffic to your AI providers, your Git host and your devices over Tailscale; see [Local only](/configuration/remote-access#local-only).
 
 ### `ao service`
 
@@ -121,21 +125,21 @@ Keeps `ao serve` running across logins and reboots, as a user service that never
 | --- | --- |
 | macOS | launchd user agent `~/Library/LaunchAgents/dev.agent-orchestrator.serve.plist` |
 | Linux | systemd user unit `~/.config/systemd/user/agent-orchestrator-serve.service` |
-| Windows | Not supported yet. Run `ao serve` from a logon task instead. |
+| Windows | Task Scheduler task `agent-orchestrator-serve` (a custom `AO_DATA_DIR` or `AO_RUN_FILE` adds a suffix), which runs `%LOCALAPPDATA%\ao\service\agent-orchestrator-serve.cmd` at logon |
 
-The service runs `ao serve --foreground` with the `PATH`, `AO_DATA_DIR`, `AO_RUN_FILE`, `AO_PORT`, `DO_NOT_TRACK`, and `AO_TELEMETRY_*` values of the shell you install from, so the daemon finds the same agents and tools. Run `ao service install` again after changing them. A custom `AO_DATA_DIR` or `AO_RUN_FILE` gets its own service name, so it never replaces your main one. The service restarts the daemon if it crashes; `ao stop` stops it until the service next starts (next login; with Linux lingering, next reboot). When a daemon is already running for the same data directory (for example, the desktop app's), the service watches it instead of starting a second one, and starts its own if that daemon crashes or quits with the app. Because the service cannot tell `ao stop` from the app quitting, stopping the desktop app's own daemon also makes the service start one; run `ao service uninstall` first to keep Orchestrator stopped. `install` and `uninstall` only touch a file that `ao service install` wrote. If the self-hosted host setup script already installed its own service (`dev.aoagents.self-hosted` / `ao-self-hosted.service`) for the same data directory, `install` refuses and prints how to remove it, since that service already keeps the daemon running.
+The service runs `ao serve --foreground` with the `PATH`, `AO_DATA_DIR`, `AO_RUN_FILE`, `AO_PORT`, `DO_NOT_TRACK`, `AO_LOCAL_ONLY`, and `AO_TELEMETRY_*` values of the shell you install from, so the daemon finds the same agents and tools. Run `ao service install` again after changing them. A custom `AO_DATA_DIR` or `AO_RUN_FILE` gets its own service name, so it never replaces your main one. The service restarts the daemon if it crashes; `ao stop` stops it until the service next starts (next login; with Linux lingering, next reboot). When a daemon is already running for the same data directory (for example, the desktop app's), the service watches it instead of starting a second one, and starts its own if that daemon crashes or quits with the app. Because the service cannot tell `ao stop` from the app quitting, stopping the desktop app's own daemon also makes the service start one; run `ao service uninstall` first to keep Orchestrator stopped. `install` and `uninstall` only touch a file that `ao service install` wrote. If the self-hosted host setup script already installed its own service (`dev.aoagents.self-hosted` / `ao-self-hosted.service`) for the same data directory, `install` refuses and prints how to remove it, since that service already keeps the daemon running.
 
 `install` accepts `--port`, `--no-wait`, `--timeout`, and `--json`; `status` and `uninstall` accept `--json`. On Linux, a user service starts when you log in and stops when you log out unless lingering is on; `install` and `status` report it (`"linger"` in `--json`) with the command to turn it on, `loginctl enable-linger <user>`. On a headless server, turn it on so the service runs from boot. `journalctl --user -u agent-orchestrator-serve` shows early `ao serve` failures for the default service; for a custom `AO_DATA_DIR` or `AO_RUN_FILE`, use the name `ao service status` prints.
 
 ### `ao update`
 
-Updates an `ao` that was installed without the desktop app, on macOS or Linux:
+Updates an `ao` that was installed without the desktop app, on macOS, Linux or Windows:
 
 ```bash
 ao update
 ```
 
-It runs the CLI installer again, which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. It keeps your channel: a nightly install stays on nightly. To move back to stable or pin a release, run the installer yourself with no option or with `--version X.Y.Z`. In `~/.ao/host/releases` the installer keeps the new release, the previous one, any release still running and any release a launchd or systemd service file names, and deletes older ones. When it can't tell which release the running daemon uses, it deletes none. To roll back, reinstall with `--version`. A running daemon keeps its version until you restart it; the installer prints how. If you installed with `AO_INSTALL_BIN_DIR`, set it again for the update. On a [self-hosted host](/configuration/remote-access), it runs the same upgrade as the **Update** button in **Settings → Remote hosts** instead, which also restarts the service. An `ao` that comes with the desktop app updates with the app, so there `ao update` exits 1 and tells you to update the app.
+It runs the CLI installer again (`install.sh`, or `install.ps1` on Windows), which downloads the newest release (the newest nightly when your `ao` is a nightly), checks it, and switches `ao` to it. It keeps your channel: a nightly install stays on nightly. To move back to stable or pin a release, run the installer yourself with no option or with `--version X.Y.Z` (`-Version` on Windows). In `~/.ao/host/releases` the installer keeps the new release, the previous one, any release still running and any release a launchd or systemd service file names, and deletes older ones. When it can't tell which release the running daemon uses, it deletes none. To roll back, reinstall with `--version`. A running daemon keeps its version until you restart it; the installer prints how. If you installed with `AO_INSTALL_BIN_DIR`, set it again for the update. On a [self-hosted host](/configuration/remote-access), it runs the same upgrade as the **Update** button in **Settings → Remote hosts** instead, which also restarts the service. An `ao` that comes with the desktop app updates with the app, so there `ao update` exits 1 and tells you to update the app.
 
 ### `ao setup`
 
@@ -194,7 +198,7 @@ The `steps` list above is shortened. A daemon that `ao setup` starts follows the
 
 ### `ao doctor`
 
-Checks Orchestrator configuration, the data directory and database, daemon state, Git, which `ao` is on your `PATH`, each agent harness, GitHub and GitLab tokens, and the platform runtime (`tmux` on macOS/Linux; ConPTY is built into Windows). It works with the daemon stopped. Any `FAIL`, including a GitHub token that GitHub rejects, makes it exit 1.
+Checks Orchestrator configuration, the data directory and database, daemon state, Git, which `ao` is on your `PATH`, each agent harness, and GitHub and GitLab tokens. On Windows it also confirms the built-in ConPTY runtime. It works with the daemon stopped. Any `FAIL`, including a GitHub token that GitHub rejects, makes it exit 1.
 
 | Flag | Purpose |
 | --- | --- |
@@ -259,7 +263,7 @@ Important flags include:
 | `--review` | Claim the PR to review it, not work on it: automatic CI and review-comment fixing and native auto-review are turned off first. Implies `--no-takeover`. Requires `--claim-pr`. |
 | `--skip-agent-check` | Skip only the CLI-side install/auth preflight. |
 
-Orchestrator chooses a project in this order: `--project`, `AO_PROJECT_ID`, the project for `AO_SESSION_ID`, then the closest registered project containing the current directory. Before spawning, Orchestrator refreshes the selected agent's readiness unless you use `--skip-agent-check`. Readiness is advisory.
+Orchestrator chooses a project in this order: `--project`, `AO_PROJECT_ID`, the project for `AO_SESSION_ID`, then the closest registered project containing the current directory. A spawn with `--host` uses only `--project` or `AO_PROJECT_ID`, since this machine's folders and sessions name nothing on the other machine; without either it exits `2` unless `--standalone` is set. Before spawning, Orchestrator refreshes the selected agent's readiness unless you use `--skip-agent-check`. Readiness is advisory.
 
 ### `ao task`
 
@@ -338,7 +342,7 @@ Claiming a PR records ownership and starts observation. It does not check out th
 
 ### `ao subagent`
 
-A subagent is a helper a session starts. It can run any installed agent, works in that session's folder, and shows in that session's Subagents tab instead of the sidebar.
+A subagent is a helper a session starts. It can run any installed agent, works in that session's folder, and shows in that session's Subagents tab instead of the sidebar. An orchestrator's subagents are listed under its Workers in the right panel, and each opens in a tab of its own.
 
 | Command | Purpose |
 | --- | --- |
@@ -430,7 +434,7 @@ The limit covers calls to the daemon. It does not confine a process that runs as
 | --- | --- |
 | `ao pr merge <pr-number> --url <pr-url> --expected-head-sha <sha>` | Request a merge through the owning SCM provider. |
 | `ao pr resolve-comments <pr-number> [comment-id...]` | Resolve selected or eligible review comments. |
-| `ao review ls [worker-session-id]` | List review state for a worker. Defaults to the calling session. |
+| `ao review ls [worker-session-id]` | List review state for a worker. Defaults to the calling session. `--unsubmitted` adds the full last message of each Chat review that ended without submitting. |
 | `ao review trigger [worker-session-id]` | Start Orchestrator's reviewer on a worker's PR heads; defaults to the calling session. Fetches the PRs fresh from the provider first; `--pr <url>` reviews only that PR, attaching it if needed. Fails on a head that already has a review unless `--rerun`. `--agent`, `--model`, `--effort` pick the reviewer for one pass; `--no-inject` keeps auto-inject unchanged. Aliases: `execute`, `restart`. |
 | `ao review cancel [worker-session-id]` | Cancel every running reviewer. Defaults to the calling session. Alias: `stop`. |
 | `ao review submit [worker-session-id]` | Submit a reviewer verdict and results. |
@@ -475,8 +479,8 @@ Sign in to your Orchestrator account, run commands on any of its machines, and l
 | Command | Purpose |
 | --- | --- |
 | `ao login` | Sign in to your Orchestrator account from this machine: it prints a sign-in link and a QR code, and waits up to 5 minutes for you to sign in from any device. It does not add this machine to the account; `ao remote on` does. `--no-qr` prints only the link. |
-| `ao logout` | Forget this machine's sign-in. The machine stays on the account. |
-| `ao hosts` | List your account's machines and whether each is online. Add `--host NAME` to `task`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` or `search` to run it on one of them. |
+| `ao logout` | Forget this machine's sign-in and unlink it, so your account's other devices and Cloud agents can no longer open it. Devices paired with a code or link stay paired. It stays linked while the app on it is signed in to the same account, and when Orchestrator is not running; the command then says so. |
+| `ao hosts` | List your account's machines and whether each is online. Add `--host NAME` to `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` or `search` to run it on one of them. |
 | `ao remote` | Show the host ID, addresses, and whether the address is fixed. Add `--show-password` to also print the pairing password; treat that output as a credential. |
 | `ao remote on\|off` | Turn remote access on or off. `on` serves it through a Cloudflare tunnel, signs in first when needed, and adds this machine to your account, so it gets a fixed address and appears on every device signed in to it. `--lan` keeps a LAN listener too; `--lan-only` serves only the LAN and needs no account. `--label` sets its name (default: the name the account already has for it, else the hostname); `--no-qr` prints only the sign-in link. Turning it off keeps sessions running. |
 | `ao remote pair` | Print the address and a one-time pairing code. One device can use it, within 10 minutes, and gets its own token. |
@@ -507,7 +511,7 @@ Sign in to your Orchestrator account, run commands on any of its machines, and l
 | `AO_PERMISSION_MODE` | unset | The session's permission mode. |
 | `AO_TOKEN` | unset | The agent token the CLI presents. The caller is then held to that token's limit. |
 
-All current Orchestrator application state stays under `~/.ao` unless `AO_DATA_DIR` or `AO_RUN_FILE` overrides it. The one file outside it is the service definition that `ao service install` writes, which holds no state.
+All current Orchestrator application state stays under `~/.ao` unless `AO_DATA_DIR` or `AO_RUN_FILE` overrides it. The only files outside it hold no state: the service definition that `ao service install` writes, and on Windows the `ao.cmd` launcher, the user `PATH` entry that finds it and the task's definition files under `%LOCALAPPDATA%\ao\service`.
 
 ## Report a problem
 

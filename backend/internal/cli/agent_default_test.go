@@ -51,6 +51,9 @@ func TestAgentDefaultShowSetAndStandalone(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"agent", "default", "standalone"},
+		{"agent", "default", "standalone", "--agent", " "},
+		{"agent", "default", "standalone", "--clear", "--model", "opus"},
+		{"agent", "default", "standalone", "--clear", "--effort", "high"},
 		{"agent", "default", "set", "codex"},
 		{"agent", "default", "clear"},
 	} {

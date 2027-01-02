@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
@@ -395,7 +397,7 @@ func TestUnixNodeManagerBinCandidatesPreferNVMDefaultAlias(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("VOLTA_HOME", filepath.Join(home, ".volta"))
 	t.Setenv("FNM_DIR", filepath.Join(home, ".local", "share", "fnm"))
-	for _, version := range []string{"v22.23.1", "v20.11.1"} {
+	for _, version := range []string{"v22.23.1", "v20.9.0", "v20.11.1", "v2.0.0"} {
 		bin := filepath.Join(home, ".nvm", "versions", "node", version, "bin", "widget")
 		if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 			t.Fatal(err)
@@ -408,17 +410,24 @@ func TestUnixNodeManagerBinCandidatesPreferNVMDefaultAlias(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(alias), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(alias, []byte("v20.11.1\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := UnixNodeManagerBinCandidates(context.Background(), home, "widget")
-	if err != nil {
-		t.Fatalf("UnixNodeManagerBinCandidates: %v", err)
-	}
-	want := filepath.Join(home, ".nvm", "versions", "node", "v20.11.1", "bin", "widget")
-	if len(got) == 0 || got[0] != want {
-		t.Fatalf("first candidate = %#v, want %q first", got, want)
+	for _, tc := range []struct{ alias, want string }{
+		{"v20.11.1", "v20.11.1"},
+		{"20", "v20.11.1"},
+		{"v20.9", "v20.9.0"},
+		{"2", "v2.0.0"},
+		{"18", "v22.23.1"},
+	} {
+		if err := os.WriteFile(alias, []byte(tc.alias+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := UnixNodeManagerBinCandidates(context.Background(), home, "widget")
+		if err != nil {
+			t.Fatalf("UnixNodeManagerBinCandidates: %v", err)
+		}
+		want := filepath.Join(home, ".nvm", "versions", "node", tc.want, "bin", "widget")
+		if len(got) == 0 || got[0] != want {
+			t.Fatalf("alias %q: first candidate = %#v, want %q first", tc.alias, got, want)
+		}
 	}
 }
 
@@ -503,6 +512,59 @@ func TestResolveBinaryNotFound(t *testing.T) {
 	})
 	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
 		t.Fatalf("want ErrAgentBinaryNotFound, got %v", err)
+	}
+}
+
+func TestResolveBinaryMissSearchesPathOncePerName(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	names := []string{"widget-missing.cmd", "widget-missing.exe", "widget-missing"}
+	var searched []string
+	lookPath = func(name string) string {
+		searched = append(searched, name)
+		return searchPath(name)
+	}
+	t.Cleanup(func() { lookPath = searchPath })
+
+	_, err := ResolveBinary(context.Background(), BinarySpec{Label: "widget", Names: names, WinNames: names})
+	if !errors.Is(err, ports.ErrAgentBinaryNotFound) {
+		t.Fatalf("want ErrAgentBinaryNotFound, got %v", err)
+	}
+	if !slices.Equal(searched, names) {
+		t.Fatalf("searched PATH for %v, want each of %v once", searched, names)
+	}
+}
+
+func TestSearchPathOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PATHEXT applies only on windows")
+	}
+	first, second := t.TempDir(), t.TempDir()
+	t.Setenv("PATH", first+string(os.PathListSeparator)+second)
+	t.Setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	if err := os.Mkdir(filepath.Join(first, "widget.cmd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		filepath.Join(first, "suffixed.cmd.exe"),
+		filepath.Join(second, "widget.cmd"),
+		filepath.Join(second, "gadget.bat"),
+	} {
+		if err := os.WriteFile(path, nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	direct := filepath.Join(second, "widget.cmd")
+	for name, want := range map[string]string{
+		"widget.cmd":   filepath.Join(second, "widget.cmd"),
+		"widget.exe":   "",
+		"gadget":       filepath.Join(second, "gadget.bat"),
+		"suffixed.cmd": "",
+		direct:         direct,
+	} {
+		if got := searchPath(name); !strings.EqualFold(got, want) {
+			t.Errorf("searchPath(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 

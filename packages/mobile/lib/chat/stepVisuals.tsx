@@ -23,6 +23,8 @@ export const STEP_ICON = 14;
 export const STEP_ROW_HEIGHT = 32;
 /** The extra touch area above and below a step row, so it presses like a full row. */
 export const STEP_ROW_SLOP = { top: (touchTarget - STEP_ROW_HEIGHT) / 2, bottom: (touchTarget - STEP_ROW_HEIGHT) / 2 };
+/** iOS can measure a row thousands of points from where it is drawn, so a press has no vertical limit. A scroll still takes the touch. */
+export const STEP_ROW_HOLD = { top: 1_000_000, bottom: 1_000_000, left: 20, right: 20 };
 /** The rail's stroke. Drawn as a fill, so it holds its width at every scale. */
 const RAIL_STROKE = 1.5;
 /** The spine sits under the centre of the parent's mark. */

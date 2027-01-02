@@ -51,6 +51,18 @@ export function ProviderSwitchLine({ change, switching }: { change?: ProviderSwi
 	);
 }
 
+/** Where the person continued a stopped turn, in place of the message that did it. */
+export function ContinuedMarker() {
+	const styles = useThemedStyles(makeStyles);
+	return (
+		<View accessible accessibilityLabel="Continued" style={styles.row}>
+			<View style={styles.rule} />
+			<Text style={styles.text}>Continued</Text>
+			<View style={styles.rule} />
+		</View>
+	);
+}
+
 function Side({ side, bright }: { side: ProviderSwitchSide; bright?: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	const models = useRecordedModels(side.harness, Boolean(side.model));

@@ -74,7 +74,10 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	if err != nil {
 		return err
 	}
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return err
+	}
 	if err := preflightTUISwitchTarget(ctx, target, targetAgent, m.dataDir); err != nil {
 		return err
 	}

@@ -69,9 +69,7 @@ func (p *Provider) awaitLiveStream(ctx context.Context, device ports.DeviceInfo)
 	for {
 		n, readErr := res.Body.Read(buf)
 		if n > 0 {
-			chunk := make([]byte, 0, len(tail)+n)
-			chunk = append(chunk, tail...)
-			chunk = append(chunk, buf[:n]...)
+			chunk := append(bytes.Clone(tail), buf[:n]...)
 			now := time.Now()
 			for i := 0; ; {
 				j := bytes.Index(chunk[i:], mjpegBoundary)

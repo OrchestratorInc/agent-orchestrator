@@ -1,19 +1,27 @@
 import { createRef } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppLink } from "../components/AppLink";
 import { linkPreviewQueryKey } from "../hooks/useLinkPreview";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import { isPullRequestLink, observeLinkForPreload } from "./link-preload";
+import { observeLinkForPreload } from "./link-preload";
+import { isPullRequestLink } from "./pull-request-link";
 import { queryClient } from "./query-client";
 
 const { getMock, readArtifact } = vi.hoisted(() => ({ getMock: vi.fn(), readArtifact: vi.fn() }));
 
-vi.mock("./api-client", () => ({
+vi.mock("./api-client", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./api-client")>()),
 	apiClient: { GET: getMock },
 	apiErrorMessage: () => "request failed",
 }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({ workspaceQueryKey: ["workspaces"] }));
+vi.mock("../hooks/useWorkspaceQuery", () => ({
+	workspaceQueryKey: ["workspaces"],
+	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
+	useWorkspaceQuery: () => ({ data: [] }),
+	useRemoteWorkspaces: () => ({ data: [] }),
+}));
 vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	sessionArtifactFileQueryOptions: (sessionId: string, path: string, rawUrl: string) => ({
 		queryKey: ["session-artifact-file", rawUrl, sessionId, path],
@@ -21,7 +29,6 @@ vi.mock("../hooks/useSessionWorkspaceFiles", () => ({
 	}),
 }));
 
-/** The page-preview reads; a pull request link also reads its PR's state. */
 const linkPreviewCalls = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/link-preview");
 const prPreviewCalls = () => getMock.mock.calls.filter(([path]) => path === "/api/v1/pr-preview");
 
@@ -50,7 +57,7 @@ const pullRequest = (number: number) => `https://github.com/acme/widgets/pull/${
 
 function visibleLink(href: string) {
 	const element = document.createElement("a");
-	const stop = observeLinkForPreload(element, href);
+	const stop = observeLinkForPreload(element, href, true);
 	reportIntersection(element, true);
 	return { element, stop };
 }
@@ -70,12 +77,17 @@ describe("isPullRequestLink", () => {
 		"https://github.com/acme/widgets/pull/12",
 		"https://github.com/acme/widgets/pull/12/",
 		"https://GitHub.com/acme/widgets/pull/12#issuecomment-1",
+		"https://github.com/acme/widgets/pull/0012",
+		"https://github.com/acme/widgets/pull/9007199254740991",
 	])("accepts %s", (href) => expect(isPullRequestLink(href)).toBe(true));
 
 	it.each([
 		"http://github.com/acme/widgets/pull/12",
 		"https://github.com/acme/widgets/pull/12?token=secret",
 		"https://github.com/acme/widgets/pull/12/files",
+		"https://github.com/acme/widgets/pull/0",
+		"https://github.com/acme/widgets/pull/000",
+		"https://github.com/acme/widgets/pull/9007199254740993",
 		"https://github.com/acme/widgets/issues/12",
 		"https://github.com.evil.example/acme/widgets/pull/12",
 		"https://user:pass@github.com/acme/widgets/pull/12",
@@ -89,13 +101,22 @@ describe("observeLinkForPreload", () => {
 	it("does not watch or fetch arbitrary web links", async () => {
 		vi.useFakeTimers();
 		const element = document.createElement("a");
-		expect(observeLinkForPreload(element, "https://example.com/reset?token=secret")).toBeUndefined();
+		expect(observeLinkForPreload(element, "https://example.com/reset?token=secret", true)).toBeUndefined();
 		expect(observed.has(element)).toBe(false);
 		await vi.advanceTimersByTimeAsync(1_000);
 		expect(getMock).not.toHaveBeenCalled();
 	});
 
-	it("loads a pull request into the hover cache and warms its images like the card", async () => {
+	it("reads the PR for a page under it, never the page's own address", async () => {
+		vi.useFakeTimers();
+		getMock.mockResolvedValue({ data: { url: pullRequest(7) }, error: undefined });
+		visibleLink(`${pullRequest(7)}/files?token=secret`);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(linkPreviewCalls()).toHaveLength(0);
+		expect(prPreviewCalls()).toEqual([["/api/v1/pr-preview", { params: { query: { url: pullRequest(7) } }, signal: expect.any(AbortSignal) }]]);
+	});
+
+	it("loads only the PR, leaving the page fallback until a failed hover", async () => {
 		vi.useFakeTimers();
 		const url = pullRequest(1);
 		getMock.mockResolvedValue({
@@ -109,13 +130,9 @@ describe("observeLinkForPreload", () => {
 		await vi.advanceTimersByTimeAsync(1);
 		await vi.advanceTimersByTimeAsync(0);
 
-		expect(linkPreviewCalls()).toEqual([["/api/v1/link-preview", { params: { query: { url } }, signal: expect.any(AbortSignal) }]]);
+		expect(linkPreviewCalls()).toHaveLength(0);
 		expect(prPreviewCalls()).toEqual([["/api/v1/pr-preview", { params: { query: { url } }, signal: expect.any(AbortSignal) }]]);
-		expect(queryClient.getQueryData(linkPreviewQueryKey(url))).toMatchObject({ title: "A pull request" });
-		expect(warmedImages).toEqual([
-			{ src: "https://og.example/1.png", crossOrigin: null, referrerPolicy: "no-referrer" },
-			{ src: "https://github.example/favicon.svg", crossOrigin: "anonymous", referrerPolicy: "no-referrer" },
-		]);
+		expect(warmedImages).toHaveLength(0);
 	});
 
 	it("does not fetch a link scrolled past before the dwell ends", async () => {
@@ -147,7 +164,7 @@ describe("observeLinkForPreload", () => {
 		const queued = visibleLink(pullRequest(12));
 		visibleLink(pullRequest(13));
 		await vi.advanceTimersByTimeAsync(250);
-		expect(linkPreviewCalls()).toHaveLength(2);
+		expect(prPreviewCalls()).toHaveLength(2);
 
 		reportIntersection(queued.element, false);
 		while (pending.length) {
@@ -155,7 +172,7 @@ describe("observeLinkForPreload", () => {
 			await vi.advanceTimersByTimeAsync(0);
 		}
 
-		const urls = linkPreviewCalls().map(([, options]) => options.params.query.url);
+		const urls = prPreviewCalls().map(([, options]) => options.params.query.url);
 		expect(urls).toEqual([pullRequest(10), pullRequest(11), pullRequest(13)]);
 	});
 
@@ -164,13 +181,13 @@ describe("observeLinkForPreload", () => {
 		const url = pullRequest(20);
 		getMock.mockResolvedValue({ data: undefined, error: { message: "not found" } });
 		const first = visibleLink(url);
-		visibleLink(url);
+		visibleLink(url.replace("/20", "/020#comment"));
 		await vi.advanceTimersByTimeAsync(250);
 		await vi.advanceTimersByTimeAsync(0);
 		reportIntersection(first.element, false);
 		reportIntersection(first.element, true);
 		await vi.advanceTimersByTimeAsync(1_000);
-		expect(linkPreviewCalls()).toHaveLength(1);
+		expect(linkPreviewCalls()).toHaveLength(0);
 		expect(prPreviewCalls()).toHaveLength(1);
 	});
 
@@ -196,7 +213,7 @@ describe("observeLinkForPreload", () => {
 			readArtifact.mockResolvedValue({ content: "# Notes", binary: false });
 			await settleVisibleLink(artifactLink("notes.md"));
 			expect(readArtifact).toHaveBeenCalledExactlyOnceWith("notes.md");
-			expect(queryClient.getQueryData(["session-artifact-file", "http://127.0.0.1/raw/notes.md", "session", "notes.md"])).toMatchObject({ content: "# Notes" });
+			expect(queryClient.getQueryData(["session-artifact-file", "http://127.0.0.1/raw/notes.md", "session", "notes.md", artifactFile("notes.md").updatedAt])).toMatchObject({ content: "# Notes" });
 		});
 
 		it.each([
@@ -233,8 +250,8 @@ describe("observeLinkForPreload", () => {
 describe("AppLink preloading", () => {
 	it("opens a preloaded pull request card with its content and no second request", async () => {
 		const url = pullRequest(30);
-		getMock.mockResolvedValue(previewResponse(url));
-		render(<AppLink href={url}>pull request</AppLink>);
+		getMock.mockResolvedValue({ data: { ...previewResponse(url).data, imageUrl: "https://og.example/1.png", faviconUrl: "https://github.example/favicon.svg" } });
+		render(<QueryClientProvider client={queryClient}><AppLink href={url}>pull request</AppLink></QueryClientProvider>);
 		const link = screen.getByRole("link", { name: "pull request" });
 		expect(observed.has(link)).toBe(true);
 
@@ -245,6 +262,11 @@ describe("AppLink preloading", () => {
 		expect(await screen.findByTestId("link-preview-card")).toHaveTextContent("A pull request");
 		expect(screen.queryByTestId("link-preview-loading")).not.toBeInTheDocument();
 		expect(linkPreviewCalls()).toHaveLength(1);
+		expect(prPreviewCalls()).toHaveLength(0);
+		expect(warmedImages).toEqual([
+			{ src: "https://og.example/1.png", crossOrigin: null, referrerPolicy: "no-referrer" },
+			{ src: "https://github.example/favicon.svg", crossOrigin: "anonymous", referrerPolicy: "no-referrer" },
+		]);
 	});
 
 	it("forwards the caller's ref and stops watching on unmount", () => {

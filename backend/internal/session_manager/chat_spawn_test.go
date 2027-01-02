@@ -109,17 +109,19 @@ type recordingLauncher struct {
 
 	// The asynchronous spawn path records the opening prompt instead of sending
 	// it, then drains once the controller is live.
-	queued   []string
-	queueErr error
-	drainErr error
-	drained  []domain.SessionID
+	queued        []string
+	queuedSenders []ports.PromptSender
+	queueErr      error
+	drainErr      error
+	drained       []domain.SessionID
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, sender ports.PromptSender) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
 	l.queued = append(l.queued, text)
+	l.queuedSenders = append(l.queuedSenders, sender)
 	return "turn-1", nil
 }
 
@@ -229,7 +231,7 @@ func (l *recordingLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatS
 	return started, nil
 }
 
-func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
+func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	l.turns = append(l.turns, text)
 	return "turn-1", l.turnErr
 }
@@ -1798,7 +1800,7 @@ func TestChatStartsPassTheAOToolServerWithOnlyDaemonCoordinates(t *testing.T) {
 			t.Fatalf("start %d: MCPServers = %+v, want %+v", i, start.MCPServers, want)
 		}
 	}
-	if got := mgr.aoMCPServers(context.Background(), domain.HarnessUnreal, launcher.started[0].Env); got != nil {
+	if got := mgr.aoMCPServers(context.Background(), domain.HarnessUnreal, domain.KindWorker, launcher.started[0].Env); got != nil {
 		t.Fatalf("unreal agent got tool servers %+v; its driver refuses them", got)
 	}
 }
@@ -1808,7 +1810,6 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 	mgr, _, _ := newChatManager(t, launcher)
 	mgr.executable = func() (string, error) { return "/opt/ao/bin/ao", nil }
 	mgr.runFilePath = "/ao-test/running.json"
-	mgr.SetCanvasEnabled(func(context.Context) bool { return true })
 	var minted []string
 	mgr.SetAOMCP(func(sessionID, _ string) (ports.ChatMCPServerConfig, bool) {
 		minted = append(minted, sessionID)
@@ -1822,7 +1823,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 
 	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
 		env := map[string]string{EnvSessionID: "sess-" + string(harness), EnvDataDir: mgr.dataDir, EnvRunFile: "/ao-test/running.json"}
-		got := mgr.aoMCPServers(context.Background(), harness, env)
+		got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env)
 		if len(got) != 1 {
 			t.Fatalf("%s: servers = %+v", harness, got)
 		}
@@ -1831,7 +1832,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 			t.Fatalf("%s: http server = %+v", harness, got[0])
 		}
 		if got[0].Relay == nil || got[0].Relay.Type != "stdio" || got[0].Relay.Command != "/opt/ao/bin/ao" ||
-			got[0].Relay.Env[EnvSessionID] != env[EnvSessionID] || got[0].Relay.Env[envCanvas] != "1" ||
+			got[0].Relay.Env[EnvSessionID] != env[EnvSessionID] ||
 			got[0].Relay.Env[EnvBrowserCapability] != "" {
 			t.Fatalf("%s: relay = %+v", harness, got[0].Relay)
 		}
@@ -1839,7 +1840,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 
 	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCode, domain.HarnessGemini, domain.HarnessCursor} {
 		env := map[string]string{EnvSessionID: "sess-" + string(harness), EnvDataDir: mgr.dataDir}
-		got := mgr.aoMCPServers(context.Background(), harness, env)
+		got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env)
 		if len(got) != 1 || got[0].Type != "stdio" || got[0].Relay != nil {
 			t.Fatalf("%s: expected stdio ao-mcp without HTTP, got %+v", harness, got)
 		}
@@ -1847,6 +1848,14 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 
 	if len(minted) != 2 {
 		t.Fatalf("minted = %v, want only claude-code and codex", minted)
+	}
+
+	mgr.SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error) { return domain.OrchestratorModeV2, nil })
+	for kind, want := range map[domain.SessionKind]string{domain.KindOrchestrator: "1", domain.KindWorker: "", domain.KindSubagent: ""} {
+		got := mgr.aoMCPServers(context.Background(), domain.HarnessCursor, kind, map[string]string{EnvSessionID: "not-stored"})
+		if len(got) != 1 || got[0].Env[envQuickReplies] != want {
+			t.Fatalf("%s: quick replies in %+v, want %q", kind, got, want)
+		}
 	}
 
 	// Non-absolute or missing executable must not emit a relay-less HTTP config.
@@ -1857,7 +1866,7 @@ func TestChatSpawnHTTPMCPScopeAndRelayRequirement(t *testing.T) {
 		mgr.executable = execFn
 		for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
 			env := map[string]string{EnvSessionID: "no-exec-" + string(harness)}
-			if got := mgr.aoMCPServers(context.Background(), harness, env); got != nil {
+			if got := mgr.aoMCPServers(context.Background(), harness, domain.KindWorker, env); got != nil {
 				t.Fatalf("%s (%s): got %+v, want nil", name, harness, got)
 			}
 		}
@@ -2191,7 +2200,7 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 				t.Fatalf("sendChat: handled=%v err=%v", handled, err)
 			}
 			last := len(launcher.relayed) - 1
-			if launcher.relayIDs[last] != key || launcher.relayOptions[last] != options {
+			if launcher.relayIDs[last] != key || !reflect.DeepEqual(launcher.relayOptions[last], options) {
 				t.Fatalf("relay lost delivery key/options: %q %+v", launcher.relayIDs[last], launcher.relayOptions[last])
 			}
 		}
@@ -2274,7 +2283,7 @@ type deadlineConsumingChatLauncher struct {
 	cancel context.CancelFunc
 }
 
-func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ domain.SessionID) (string, error) {
+func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	l.turns = append(l.turns, text)
 	l.cancel()
 	return "", context.DeadlineExceeded
@@ -2320,7 +2329,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	}
 }
 
-func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ domain.SessionID) (string, error) {
+func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ ports.PromptSender) (string, error) {
 	return "", nil
 }
 

@@ -1,4 +1,4 @@
-import type { ArtifactRef, ConversationActivity, MediaRef, RenderRef } from "../types/conversation";
+import type { ArtifactRef, ConversationActivity, ConversationItem, MediaRef, RenderRef } from "../types/conversation";
 
 export const RENDER_MIN_HEIGHT = 80;
 export const RENDER_MAX_HEIGHT = 2000;
@@ -37,6 +37,10 @@ export function readRenderRef(detail: ConversationActivity["detail"], source: "d
 	if (isMeasuredHeights(render.heights)) ref.heights = render.heights;
 	return ref;
 }
+
+/** A photo, video or page the agent posted in the chat for the user to see. */
+export const isPosted = (item: ConversationItem) =>
+	item.kind === "activity" && item.activityKind === "system" && (item.detail?.event === "media" || item.detail?.event === "render");
 
 /** The photo or video a `media` activity points at, or undefined for anything malformed. */
 export function readMediaRef(detail: ConversationActivity["detail"]): MediaRef | undefined {

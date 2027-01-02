@@ -164,7 +164,9 @@ func TestOptionsRefusals(t *testing.T) {
 		CodeNotGit:           func(_ *domain.SessionRecord, s *Service) { s.deps.Seeds = fakeSeeds{err: ErrNotRepository} },
 		CodeAgentUnsupported: func(_ *domain.SessionRecord, s *Service) { s.deps.Sources = fakeSources{refusal: CodeAgentUnsupported} },
 		CodeNativeMissing:    func(_ *domain.SessionRecord, s *Service) { s.deps.Sources = fakeSources{refusal: CodeNativeMissing} },
-		CodeWalled:           func(r *domain.SessionRecord, _ *Service) { r.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/p-1" },
+		CodeSandboxRemoved: func(r *domain.SessionRecord, _ *Service) {
+			r.Metadata.WorkspacePath = "/m/.orchestrator-sandbox/p/p-1"
+		},
 	}
 	for code, mutate := range cases {
 		t.Run(code, func(t *testing.T) {
@@ -199,7 +201,9 @@ func TestForkDisplayName(t *testing.T) {
 }
 
 func TestForkCopiesAgentSettings(t *testing.T) {
-	s, sp, ln := newService(source())
+	original := source()
+	original.BrowserTemporary = true
+	s, sp, ln := newService(original)
 	rec, err := s.Fork(context.Background(), "p-1", "req-1")
 	if err != nil {
 		t.Fatal(err)
@@ -210,6 +214,9 @@ func TestForkCopiesAgentSettings(t *testing.T) {
 	}
 	if cfg.AgentConfig.Model != "gpt-6.1" || cfg.AgentConfig.Effort != "high" || cfg.AgentConfig.Permissions != "ask" {
 		t.Fatalf("agent config=%+v", cfg.AgentConfig)
+	}
+	if !cfg.BrowserTemporary {
+		t.Fatal("the fork opens the signed-in browser")
 	}
 	if cfg.DisplayName != "Fork of Retry failed webhook deliveries" || !cfg.KeepDisplayName || cfg.NameFromPrompt {
 		t.Fatalf("naming=%q keep=%v fromPrompt=%v", cfg.DisplayName, cfg.KeepDisplayName, cfg.NameFromPrompt)
@@ -493,5 +500,37 @@ func TestForkedFromShowsTheOriginalsCurrentName(t *testing.T) {
 	opts, _ = s.Options(context.Background(), "p-9")
 	if opts.ForkedFrom.Title != "Retry failed webhook deliveries" {
 		t.Fatalf("title = %q, want the stored name", opts.ForkedFrom.Title)
+	}
+}
+
+type interleavedSeeds struct {
+	fakeSeeds
+	beforeCapture func()
+}
+
+func (s interleavedSeeds) Capture(ctx context.Context, workspace, ref string) (string, error) {
+	s.beforeCapture()
+	return s.fakeSeeds.Capture(ctx, workspace, ref)
+}
+
+func TestForkNumberRefreshesAfterAnotherForkFinishes(t *testing.T) {
+	s, sp, ln := newService(source())
+	s.deps.Seeds = interleavedSeeds{beforeCapture: func() {
+		s.deps.Seeds = fakeSeeds{}
+		if _, err := s.Fork(context.Background(), "p-1", "fast"); err != nil {
+			t.Fatal(err)
+		}
+		if len(s.numbers) != 0 {
+			t.Fatal("the faster fork must have released its reservation")
+		}
+	}}
+	if _, err := s.Fork(context.Background(), "p-1", "slow"); err != nil {
+		t.Fatal(err)
+	}
+	if len(ln.rows) != 2 || ln.rows[0].ForkNumber != 1 || ln.rows[1].ForkNumber != 2 {
+		t.Fatalf("lineage = %+v", ln.rows)
+	}
+	if sp.got[0].DisplayName != "Fork of Retry failed webhook deliveries" || sp.got[1].DisplayName != "Fork 2 of Retry failed webhook deliveries" {
+		t.Fatalf("names = %q, %q", sp.got[0].DisplayName, sp.got[1].DisplayName)
 	}
 }

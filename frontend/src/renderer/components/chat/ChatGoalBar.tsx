@@ -1,5 +1,5 @@
-import { Target } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Target } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
 import type { useConversationGoal } from "../../hooks/useConversationGoal";
 import { Button } from "../ui/button";
@@ -53,7 +53,7 @@ export function ChatGoalBar({ goal }: { goal: Goal }) {
 			role="group"
 			aria-label={t("chat.goal.dock")}
 			data-chat-goal={current.status}
-			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-200 mb-2 flex flex-col gap-1 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface p-3 text-sm shadow-sm"
+			className="animate-in fade-in-0 slide-in-from-bottom-1 duration-moderate mb-2 flex flex-col gap-1 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface p-3 text-sm shadow-sm"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex min-w-0 flex-1 items-start gap-2">

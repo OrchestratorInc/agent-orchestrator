@@ -123,6 +123,55 @@ func TestAgyPrepareLetsACPFindTheSignIn(t *testing.T) {
 	absent(t, filepath.Join(device, "antigravity-cli", "antigravity-oauth-token"))
 }
 
+func TestAgyPrepareRejectsLinkedPrivateDirectoriesBeforeSharing(t *testing.T) {
+	for _, tc := range []struct{ name, storage, link string }{
+		{"home", "antigravity-cli", ""},
+		{"cli", "antigravity-cli", "antigravity-cli"},
+		{"acp", "antigravity-acp", "antigravity-acp"},
+		{"cli cache", "antigravity-cli", "antigravity-cli/cache"},
+		{"acp cache", "antigravity-acp", "antigravity-acp/cache"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			device, outside := t.TempDir(), t.TempDir()
+			home := filepath.Join(t.TempDir(), "acct")
+			link := filepath.Join(home, tc.link)
+			if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			onboarding := filepath.Join(tc.storage, "cache", "onboarding.json")
+			write(t, filepath.Join(device, onboarding), `{"onboardingComplete":true}`)
+			write(t, filepath.Join(home, onboarding), "preserve")
+			write(t, filepath.Join(device, "projects.json"), "{}")
+
+			err := (&Agy{DeviceHome: device}).Prepare(home)
+			if !errors.Is(err, ports.ErrAgentAccountUnshared) {
+				t.Errorf("Prepare = %v, want ErrAgentAccountUnshared", err)
+			}
+			linksTo(t, link, outside)
+			if data, err := os.ReadFile(filepath.Join(home, onboarding)); err != nil || string(data) != "preserve" {
+				t.Errorf("outside onboarding = %q, %v, want unchanged", data, err)
+			}
+			absent(t, filepath.Join(home, "projects.json"))
+			absent(t, filepath.Join(home, "antigravity-cli", "conversations"))
+		})
+	}
+}
+
+func TestAgyPrepareKeepsPrivateDirectoryNamesOutOfSharing(t *testing.T) {
+	device, home := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(device, "Antigravity-ACP", "private"), "device")
+	write(t, filepath.Join(device, "antigravity-cli", "Cache", "private"), "device")
+
+	if err := (&Agy{DeviceHome: device}).Prepare(home); err != nil {
+		t.Fatal(err)
+	}
+	absent(t, filepath.Join(home, "Antigravity-ACP", "private"))
+	absent(t, filepath.Join(home, "antigravity-cli", "Cache", "private"))
+}
+
 func TestAgyPrepareNeedsTheComputersFolder(t *testing.T) {
 	err := (&Agy{}).Prepare(filepath.Join(t.TempDir(), "acct"))
 	if !errors.Is(err, ports.ErrAgentAccountUnshared) {
@@ -388,4 +437,65 @@ func TestAgyShareSignInWithACPReturnsALinkItCannotMake(t *testing.T) {
 		t.Fatalf("retry after the folder was fixed = %v", err)
 	}
 	linksTo(t, filepath.Join(acp, "antigravity-oauth-token-unified"), filepath.Join(home, "antigravity-cli", "antigravity-oauth-token-unified"))
+}
+
+func TestAgyFolderUsageRejectsAnotherLogin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell CLI")
+	}
+	for _, tc := range []struct {
+		name, reported, after string
+		reject                bool
+	}{
+		{"same login", "A@example.com", "a@example.com", false},
+		{"legacy without log email", "", "a@example.com", false},
+		{"other login reported during round trip", "b@example.com", "a@example.com", true},
+		{"folder changed while reading", "c@example.com", "b@example.com", true},
+		{"signed out while reading", "", "", true},
+		{"malformed sign-in while reading", "", "invalid", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			path := filepath.Join(home, "antigravity-cli", agyTokenFile)
+			write(t, path, `{"token":{"access_token":"fake"},"id_token_email":"a@example.com"}`)
+			bin := filepath.Join(t.TempDir(), "agy")
+			next := `{"token":{"access_token":"fake-new"},"id_token_email":"` + tc.after + `"}`
+			switch tc.after {
+			case "":
+				next = "{}"
+			case "invalid":
+				next = "{"
+			}
+			write(t, bin, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.5.22"; exit 0; fi
+echo 'applyAuthResult: email=`+tc.reported+`, authMethod=consumer' > "$3"
+echo '`+next+`' > "`+path+`"
+echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"test","window":"5h","remaining_fraction":0.5}]}]}}}'
+`)
+			if err := os.Chmod(bin, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			agy := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+			got := agy.ReadAccount(t.Context(), home)
+			if tc.after == "invalid" {
+				if got.IdentityErr == nil || got.Identity.SignedIn || got.Limits != nil {
+					t.Fatalf("malformed identity = %+v", got)
+				}
+				return
+			}
+			if got.IdentityErr != nil || got.Identity.SignedIn != (tc.after != "") || got.Identity.Email != tc.after {
+				t.Fatalf("saved identity = %+v", got)
+			}
+			if tc.reject {
+				if !errors.Is(got.LimitsErr, ports.ErrAgentAccountChanged) || got.Limits != nil || got.Identity.Plan != "" {
+					t.Fatalf("misattributed usage: %+v", got)
+				}
+				if errors.Is(got.LimitsErr, ports.ErrAgentAccountLimitsUnverified) != (tc.after == "a@example.com") {
+					t.Fatalf("wrong conflict type: %v", got.LimitsErr)
+				}
+			} else if got.LimitsErr != nil || got.Limits == nil || len(got.Limits.Windows) != 1 {
+				t.Fatalf("valid reading lost: %+v", got)
+			}
+		})
+	}
 }

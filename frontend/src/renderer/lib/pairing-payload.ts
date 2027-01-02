@@ -63,7 +63,8 @@ export function buildPairingOffer(input: PairingOfferInput): PairingOffer {
 
 /** base64url, unpadded: shorter QR, and safe inside a URL fragment. */
 function toBase64Url(json: string): string {
-	return btoa(json).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+	const ascii = json.replace(/[\u0080-\uffff]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+	return btoa(ascii).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 /**
@@ -75,4 +76,27 @@ function toBase64Url(json: string): string {
  */
 export function pairingCodeUrl(offer: PairingOffer, base: string): string {
 	return `${base}#${toBase64Url(JSON.stringify(offer))}`;
+}
+
+export const PAIRING_LINK_BASE = "aomobile://pair";
+
+export function endpointUrl({ host, port, secure }: Pick<PairingEndpoint, "host" | "port" | "secure">): string {
+	return new URL(`${secure ? "https" : "http"}://${host}:${port}`).origin;
+}
+
+export function parsePairingLink(text: string): { hostId: string; name: string; url: string; code: string } | null {
+	const payload = text.trim().match(/^aomobile:\/\/pair#([\w-]+)$/i)?.[1];
+	if (!payload) return null;
+	try {
+		const offer = JSON.parse(atob(payload.replace(/-/g, "+").replace(/_/g, "/"))) as Partial<PairingOffer>;
+		const endpoint = offer.endpoints?.find((candidate) => candidate.secure) ?? offer.endpoints?.[0];
+		if (offer.v !== 2 || !endpoint || !offer.token) return null;
+		const { hostId = "", name = "", token } = offer;
+		if ([hostId, name, token, endpoint.host].some((value) => typeof value !== "string")) return null;
+		if (/[\s@/\\?#]/.test(endpoint.host)) return null;
+		if (!Number.isInteger(endpoint.port) || endpoint.port < 1 || endpoint.port > 65535) return null;
+		return { hostId, name: name || endpoint.host, url: endpointUrl(endpoint), code: token };
+	} catch {
+		return null;
+	}
 }

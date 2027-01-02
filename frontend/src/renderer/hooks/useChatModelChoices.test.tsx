@@ -7,6 +7,7 @@ import type { ChatConfigOption, ChatModel } from "../types/conversation";
 vi.mock("./useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agentId: string) => ({
 		queryKey: ["agent-models", agentId],
+		enabled: agentId !== "",
 		queryFn: async () => agentId === "claude-code"
 			? {
 				agentId,
@@ -15,7 +16,7 @@ vi.mock("./useAgentModelsQuery", () => ({
 					{ id: "claude-opus-5-5", label: "Opus 5.5", requiresVersion: "2.1.280", unavailableReason: "Requires Claude Code 2.1.280 or newer." },
 				],
 			}
-			: { agentId, models: [{ id: "saved-model", label: "Saved Model", isDefault: true }] },
+			: { agentId, source: agentId === "codex" ? "configured" : "provider", models: [{ id: "saved-model", label: "Saved Model", isDefault: true }] },
 	}),
 }));
 
@@ -55,10 +56,28 @@ describe("useChatModelChoices", () => {
 		expect(result.current.models.map((model) => model.id)).toEqual(["live-model"]);
 	});
 
+	it("drops device choices when switching to Cloud and restores them on return", async () => {
+		const { result, rerender } = renderHook((local: boolean) =>
+			useChatModelChoices("claude-code", [], undefined, undefined, undefined, false, local),
+		{ wrapper, initialProps: true });
+		await waitFor(() => expect(result.current.models).toHaveLength(2));
+		rerender(false);
+		expect(result.current.models).toEqual([]);
+		rerender(true);
+		expect(result.current.models).toHaveLength(2);
+	});
+
 	it("keeps an answered empty live list empty, so an agent without model choice hides its picker", async () => {
 		const { result } = renderHook(() => useChatModelChoices("codex", [], undefined, undefined, undefined, true), { wrapper });
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(result.current.models).toEqual([]);
+	});
+
+	it("loads catalog provenance for a listed live model without effort metadata", async () => {
+		const gateway: ChatModel[] = [{ id: "gateway-model", displayName: "Gateway model", default: true }];
+		const { result } = renderHook(() => useChatModelChoices("codex", gateway, undefined, "gateway-model", undefined, true), { wrapper });
+		await waitFor(() => expect(result.current.catalogSource).toBe("configured"));
+		expect(result.current.models).toEqual(gateway);
 	});
 
 	it("does not add the saved catalog beside a provider's own model option", async () => {
@@ -95,8 +114,7 @@ describe("useChatModelChoices", () => {
 		});
 
 		const cloud = renderHook(() => useChatModelChoices("claude-code", [], options, undefined, undefined, true, false), { wrapper });
-		await waitFor(() => expect(cloud.result.current.models.map((model) => model.id)).toContain("claude-opus-5-5"));
-		expect(cloud.result.current.models.every((model) => !model.unavailableReason)).toBe(true);
+		expect(cloud.result.current.models).toEqual([]);
 		expect(Object.values(reasons(cloud.result.current.configOptions)).every((reason) => !reason)).toBe(true);
 	});
 

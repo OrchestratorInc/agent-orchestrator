@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { Archive, RotateCcw } from "@/components/app-icons";
 import { useCloudSessionStartRequestInFlight } from "../hooks/useCloudWorkspaceReady";
 import { conversationQueryKey, refreshRemoteConversation } from "../hooks/useConversation";
+import { useTransferState } from "../hooks/useSessionMovedTo";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -51,15 +52,18 @@ export function SessionRestoreComposerRow({
 	const [restoreUnavailable, setRestoreUnavailable] = useState(false);
 
 	const contentExpired = useSessionContentExpired(session.cloud ? session.id : undefined);
-	const canRestore =
+	const sessionHostId = session.hostId ?? hostId;
+	const restorable =
 		!readOnly &&
 		!sessionIsActive(session) &&
 		session.cloud?.shared !== true &&
 		!contentExpired &&
 		!session.movedTo &&
 		!session.cloud?.movedAway;
+	// A session that continues on another computer cannot run here again; the chat says where it went.
+	const movedAway = Boolean(useTransferState(restorable && !session.cloud ? { ...session, hostId: sessionHostId } : undefined).data?.movedTo);
+	const canRestore = restorable && !movedAway;
 
-	const sessionHostId = session.hostId ?? hostId;
 	const mutationKey = restoreMutationKey(session, hostId);
 	const isRestoring = useSessionRestoreInFlight(session, hostId);
 

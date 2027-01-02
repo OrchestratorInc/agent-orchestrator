@@ -6,7 +6,7 @@ import { usePressFeedback } from "../pressFeedback";
 import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { iconSize, space, touchTarget, type } from "../tokens";
+import { font, iconSize, space, touchTarget, type } from "../tokens";
 import type { ArtifactRef } from "./renderFrameModel";
 
 /** The note a row shows when its session no longer lists the file; desktop shows the same. */
@@ -82,11 +82,11 @@ export function ReportedArtifactRow({ sessionId, artifact, reportedAt }: { sessi
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	row: { minHeight: touchTarget, flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs },
-	label: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	name: { flex: 1, fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	label: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	name: { flex: 1, fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	// Muted, not faint: the name and the note are what the reader needs here.
-	mutedLabel: { fontFamily: "Geist_500Medium", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	mutedLabel: { fontFamily: font.medium, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	mutedText: { flex: 1, minWidth: 0 },
-	mutedName: { fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
-	note: { fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
+	mutedName: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	note: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
 });

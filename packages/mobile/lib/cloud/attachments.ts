@@ -128,7 +128,10 @@ function imageExtension(mimeType: string): string {
 
 /** Bytes from base64, as the photo picker hands an image over. */
 export function base64Bytes(data: string): Uint8Array {
-	const binary = atob(data.replace(/\s/g, ""));
+	return binaryBytes(atob(data.replace(/\s/g, "")));
+}
+
+function binaryBytes(binary: string): Uint8Array {
 	const bytes = new Uint8Array(binary.length);
 	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
 	return bytes;
@@ -144,9 +147,15 @@ export function composerUploadSources(
 	resources: readonly ChatResource[] | undefined,
 	readBytes: CloudUploadDeps["readBytes"],
 ): CloudUploadSource[] {
-	const photos = (images ?? []).map((image, index): CloudUploadSource => {
-		const bytes = base64Bytes(image.data);
-		return { name: `photo-${index + 1}.${imageExtension(image.mimeType)}`, mimeType: image.mimeType, size: bytes.byteLength, read: async () => bytes };
+	const photos = (images ?? []).map(({ data, mimeType }, index) => {
+		let binary: string;
+		try {
+			binary = atob(data);
+		} catch (error) {
+			if (!/\s/.test(data)) throw error;
+			binary = atob(data.replace(/\s/g, ""));
+		}
+		return { name: `photo-${index + 1}.${imageExtension(mimeType)}`, mimeType, size: binary.length, read: async () => binaryBytes(binary) };
 	});
 	const files = (resources ?? []).map((resource): CloudUploadSource => {
 		if (resource.text !== undefined) {

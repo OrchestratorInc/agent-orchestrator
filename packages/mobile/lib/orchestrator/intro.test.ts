@@ -8,7 +8,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 	},
 }));
 
-import { claimOrchestratorIntro, resetOrchestratorIntroForTests } from "./intro";
+import { claimOrchestratorIntro, markOrchestratorIntroSeen, resetOrchestratorIntroForTests } from "./intro";
 
 describe("claimOrchestratorIntro", () => {
 	beforeEach(() => {
@@ -23,6 +23,15 @@ describe("claimOrchestratorIntro", () => {
 
 	it("stays false after a restart once shown", async () => {
 		await claimOrchestratorIntro();
+		resetOrchestratorIntroForTests();
+		await expect(claimOrchestratorIntro()).resolves.toBe(false);
+	});
+
+	it("stays false once opened from Settings while a claim was still pending", async () => {
+		const pending = claimOrchestratorIntro();
+		markOrchestratorIntroSeen();
+		await expect(pending).resolves.toBe(false);
+		await expect(claimOrchestratorIntro()).resolves.toBe(false);
 		resetOrchestratorIntroForTests();
 		await expect(claimOrchestratorIntro()).resolves.toBe(false);
 	});

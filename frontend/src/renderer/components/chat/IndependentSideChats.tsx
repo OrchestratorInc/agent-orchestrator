@@ -1,3 +1,5 @@
+import { useLatestCallback } from "../../hooks/useStable";
+import type { SideChatTabs } from "../../lib/side-chats";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
@@ -11,10 +13,13 @@ import type { components } from "../../../api/schema";
 import type { ChatDraftAttachment, ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import type { ChatSkill } from "../../types/conversation";
 import type { ChatConfigOption, ChatModel } from "../../types/conversation";
-import { apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { apiErrorException } from "../../lib/api-error-exception";
 import { ApprovalCard } from "./ChatTimelineItems";
+import { ElicitationDock, type InputAction } from "./ElicitationDock";
 import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
+import { AttachmentPreviewButton } from "./AttachmentPreviewButton";
 import { attachmentURL } from "./messageAttachments";
 import { sideConversationActivity, sideConversationSnapshot, sideQueue, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
@@ -23,7 +28,7 @@ import { useDictationHold } from "./useDictationHold";
 import { useDictationUpgrade } from "./DictationUpgradeDialog";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankFiles, rankSkills, moveHighlight } from "./composerSuggest";
-import { clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
+import { DEFAULT_CHAT_PLACEHOLDER, clipboardFiles, PASTED_TEXT_ATTACHMENT_CHARS, pastedTextFileName } from "./ChatComposer";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
 import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
@@ -36,13 +41,12 @@ import { TabCloseButton, TerminalTabFrame, terminalTabRenameInputClassName } fro
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "../ui/context-menu";
 import { handleTabListKeyDown } from "../../lib/terminal-tabs";
-import { daemonSideChatBackend, type SideChatBackend, type SideChatSnapshot } from "./sideChatBackend";
+import { daemonSideChatBackend, type SideChatBackend, type SideChatResult, type SideChatSnapshot } from "./sideChatBackend";
 import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
 import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
 import { appI18n } from "../../i18n";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
-import { ChatMarkdown } from "./ChatMarkdown";
 import { useUiStore } from "../../stores/ui-store";
 import { INLINE_ATTACHMENT_BYTES, readBlobAsBase64, type OutgoingAttachment } from "../../lib/attachment-uploads";
 
@@ -50,6 +54,11 @@ const sideChatRenameKey = (sessionId: string, sideId: string) => `side-chat:${se
 
 type Side = components["schemas"]["SideConversation"];
 type Snapshot = SideChatSnapshot;
+
+async function settleRequest(answer: Promise<SideChatResult<unknown>>): Promise<SideChatResult<unknown>> {
+	const result = await answer;
+	return result.error && apiErrorCode(result.error) === "CHAT_REQUEST_NOT_PENDING" ? {} : result;
+}
 
 export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptReference): { draft: SideChatDraft; error?: string } {
 	const duplicate = draft.references.find(ref => ref.conversationId === excerpt.conversationId &&
@@ -67,11 +76,12 @@ export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptR
 	return { draft: { ...draft, references: [...draft.references, { ...excerpt, order }] } };
 }
 
-/** What a surface adds to its side composer: `@` file completion, pasting files and the main composer's model picker. */
-export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps; configOptions?: ChatConfigOption[] };
+/** What a surface adds to its side composer: `@` file completion, pasting files, the main composer's model picker, and why sending waits. */
+export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps; configOptions?: ChatConfigOption[]; sendHeldReason?: string };
 const NO_COMPOSER_OPTIONS: SideComposerOptions = {};
 
 export function SideComposer({
+	attachmentSource,
 	draft,
 	onChange,
 	onSend,
@@ -81,6 +91,7 @@ export function SideComposer({
 	onRemoveFile,
 	ready,
 	running,
+	willQueue = false,
 	sending,
 	deliveryPending = false,
 	models,
@@ -100,7 +111,9 @@ export function SideComposer({
 	harness,
 	agentSwitch,
 	configOptions,
+	sendHeldReason,
 }: {
+	attachmentSource?: { sessionId: string; apiBaseUrl: string | null };
 	draft: SideChatDraft;
 	onChange: (text: string) => void;
 	onSend: (text: string) => void;
@@ -110,6 +123,7 @@ export function SideComposer({
 	onRemoveFile: (index: number) => void;
 	ready: boolean;
 	running: boolean;
+	willQueue?: boolean;
 	sending: boolean;
 	deliveryPending?: boolean;
 	models: ChatModel[];
@@ -132,6 +146,8 @@ export function SideComposer({
 	agentSwitch?: AgentSwitchProps;
 	/** The main composer's provider options, which hold Claude's models. */
 	configOptions?: ChatConfigOption[];
+	/** Why sending waits, such as a machine that is not connected; the draft stays. */
+	sendHeldReason?: string;
 }) {
 	const { t } = useTranslation();
 	const unified = Boolean(agentSwitch && models.length > 0);
@@ -152,15 +168,7 @@ export function SideComposer({
 	const dictating = dictation.phase !== "idle";
 	const hold = useDictationHold(dictation);
 	const holdStartedHere = useRef(false);
-	const [concealExpired, setConcealExpired] = useState(false);
-	useEffect(() => {
-		if (!sending) {
-			setConcealExpired(false);
-			return;
-		}
-		const timer = window.setTimeout(() => setConcealExpired(true), 3000);
-		return () => window.clearTimeout(timer);
-	}, [sending]);
+	const [submitted, setSubmitted] = useState<{ sideId: string; text: string }>();
 	const filePicker = useRef<HTMLInputElement>(null);
 	const compactHandled = useRef(false);
 	const [highlighted, setHighlighted] = useState(0);
@@ -196,21 +204,33 @@ export function SideComposer({
 		if (!liveMatch && !staleMatch) return;
 		editor.current?.insertToken(liveTrigger, value);
 	};
+	const submit = (text: string) => {
+		setSubmitted({ sideId: side.id, text });
+		setTrigger(undefined);
+		onSend(text);
+	};
+	const clearingSubmission = sending && submitted?.sideId === side.id && submitted.text === draft.text;
+	const editorText = clearingSubmission ? "" : draft.text;
+	const previousEditorText = useRef<{ sideId: string; text: string } | undefined>(undefined);
 	const typed = useRef<{ sideId: string; texts: string[] }>({ sideId: side.id, texts: [] });
 	useEffect(() => {
+		const previous = previousEditorText.current;
+		previousEditorText.current = { sideId: side.id, text: editorText };
+		if (!clearingSubmission && previous?.sideId === side.id && previous.text === editorText) return;
 		// A render behind the typing brings back what the editor itself reported; writing it would move the caret.
-		const echoed = typed.current.sideId === side.id ? typed.current.texts.indexOf(draft.text) : -1;
+		const echoed = !clearingSubmission && typed.current.sideId === side.id ? typed.current.texts.indexOf(editorText) : -1;
 		typed.current = { sideId: side.id, texts: echoed < 0 ? [] : typed.current.texts.slice(echoed) };
-		if (echoed >= 0 || editor.current?.getSnapshot().text === draft.text) return;
+		if (echoed >= 0 || editor.current?.getSnapshot().text === editorText) return;
 		// Loading a draft must not move keyboard focus out of the tab strip.
-		editor.current?.setText(draft.text, undefined, undefined, { preserveFocus: true });
+		editor.current?.setText(editorText, undefined, undefined, { preserveFocus: true });
 		// The composer is reused across sides: two equal drafts still need the destination's text.
-	}, [draft.text, side.id]);
+	}, [editorText, side.id, clearingSubmission]);
 	useEffect(() => {
 		if (focusKey && ready) editor.current?.focus();
 	}, [focusKey, ready]);
 	const canSend =
 		ready &&
+		!sendHeldReason &&
 		!sending &&
 		!deliveryPending &&
 		!dictating &&
@@ -228,7 +248,10 @@ export function SideComposer({
 							onCompact();
 							return;
 						}
-						if (canSend) onSend(text);
+						if (canSend) {
+							editor.current?.focus();
+							submit(text);
+						}
 					}}
 					onClick={(event) => {
 						if (event.target === event.currentTarget) editor.current?.focus();
@@ -259,7 +282,7 @@ export function SideComposer({
 											key={file.id}
 											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-caption"
 										>
-											{file.name}
+											<AttachmentPreviewButton path={file.path} name={file.name} mimeType={file.mimeType} source={attachmentSource} />
 											<Button
 												type="button"
 												variant="destructive-ghost"
@@ -305,22 +328,24 @@ export function SideComposer({
 						enterSends={enterSends}
 						disabled={dictating}
 						dictating={dictating}
-						finishing={dictation.phase === "finishing"}
-						concealed={sending && !concealExpired}
+						dictationStage={dictation.stage}
 						label="Side chat question"
 						placeholder={
-							ready
-								? running
+							sendHeldReason ? sendHeldReason : ready
+								? sending || running || willQueue
 									? t("sideChat.nextMessageQueued")
-									: t("sideChat.messageTheAgent")
+									: DEFAULT_CHAT_PLACEHOLDER
 								: t("sideChat.theControllerIsNotConnected")
 						}
 						menuOpen={suggestions.length > 0}
 						menuId="side-chat-completions"
 						activeIndex={Math.min(highlighted, suggestions.length - 1)}
 						onChange={(next) => {
-							typed.current.texts.push(next.text);
-							onChange(next.text);
+							if (next.text !== editorText) {
+								if (submitted) setSubmitted(undefined);
+								typed.current.texts.push(next.text);
+								onChange(next.text);
+							}
 							previousTriggerRef.current = next.trigger;
 							setTrigger(next.trigger);
 							onFileQuery?.(next.trigger?.kind === "file" ? next.trigger.query : undefined);
@@ -363,11 +388,12 @@ export function SideComposer({
 							}
 							if (
 								ready &&
+								!sendHeldReason &&
 								!sending &&
 								!deliveryPending &&
 								(next.text.trim() || files.length || draft.attachments.length || draft.references.length)
 							)
-								onSend(next.text);
+								submit(next.text);
 							return true;
 						}}
 						onCompositionChange={() => {}}
@@ -528,11 +554,12 @@ async function sideFilePayload(file: File): Promise<OutgoingAttachment> {
 	return { mimeType, data: await readBlobAsBase64(file) };
 }
 
-async function sideImagePayloads(sessionId: string, staged: ChatDraftAttachment[], files: { path: string; file: File }[]) {
+async function sideImagePayloads(baseUrl: string | undefined, sessionId: string, staged: ChatDraftAttachment[], files: { path: string; file: File }[]) {
 	const images = await Promise.all(staged.filter(file => /^image\/(png|jpeg|gif|webp)$/i.test(file.mimeType) && file.bytes <= INLINE_ATTACHMENT_BYTES).map(async saved => {
 		const live = files.find(file => file.path === saved.path)?.file;
 		if (live) return live.size <= INLINE_ATTACHMENT_BYTES ? sideFilePayload(live) : undefined;
-		const response = await fetch(attachmentURL(getApiBaseUrl(), sessionId, saved.path));
+		if (baseUrl === undefined) throw new AoError("SIDE_CHAT_IMAGE_UNAVAILABLE", `Could not load attached image: ${saved.name}`);
+		const response = await fetch(attachmentURL(baseUrl, sessionId, saved.path));
 		if (!response.ok) throw new Error(`Could not load attached image: ${saved.name}`);
 		const blob = await response.blob();
 		return blob.size <= INLINE_ATTACHMENT_BYTES ? sideFilePayload(new File([blob], saved.name, { type: saved.mimeType })) : undefined;
@@ -567,6 +594,9 @@ export function useIndependentSideChats(
 	mainSettings?: { model?: string; reasoningEffort?: string },
 	/** Whether the panel is on screen; the chat keeps it mounted behind a closed sidebar or another tab. */
 	panelShown = true,
+	onTabsChange?: (tabs: SideChatTabs) => void,
+	docked = false,
+	onOpenArtifact?: (target: { fullscreen?: boolean; path: string }) => void,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -614,7 +644,7 @@ export function useIndependentSideChats(
 	const mainSettingsRef = useRef(mainSettings);
 	mainSettingsRef.current = mainSettings;
 	const [chosenSettings, setChosenSettings] = useState<Record<string, { model: string; effort: string }>>({});
-	const updateSettingsRef = useRef<(sideId: string, model: string, effort: string) => Promise<void> | undefined>(() => undefined);
+	const updateSettingsRef = useRef<(sideId: string, model: string, effort: string) => Promise<unknown> | undefined>(() => undefined);
 	const refreshSnapshotRef = useRef<(sideId: string) => Promise<void>>(async () => undefined);
 	localEchosRef.current = localEchos;
 	useEffect(() => {
@@ -671,7 +701,6 @@ export function useIndependentSideChats(
 	const [queuedEditors, setQueuedEditors] = useState<Record<string, { turnId: string; text: string }>>({});
 	const editingTurnId = activeId ? queuedEditors[activeId]?.turnId : undefined;
 	const editingText = activeId ? queuedEditors[activeId]?.text ?? "" : "";
-	const [inputAnswers, setInputAnswers] = useState<Record<string, Record<string, Record<string, string>>>>({});
 	const activeIdRef = useRef(activeId);
 	activeIdRef.current = activeId;
 	// The open side's draft files are renewed whenever they change, so a draft
@@ -770,11 +799,13 @@ export function useIndependentSideChats(
 	useEffect(() => {
 		setLoadingOlder(false);
 	}, [sessionId, activeId, enabled]);
-	const baseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
+	const readBaseUrl = backend.files?.baseUrl ?? getApiBaseUrl;
+	const baseUrl = useSyncExternalStore(backend.files?.subscribe ?? subscribeApiBaseUrl, readBaseUrl, readBaseUrl);
+	const attachmentSource = backend.files ? { sessionId, apiBaseUrl: baseUrl ?? null } : undefined;
 	const [attachmentRevision, setAttachmentRevision] = useState(0);
 	const sessionRef = useRef(sessionId);
 	sessionRef.current = enabled ? sessionId : "";
-	const creationScope = useMemo(() => ({ active: true, pending: new Set<symbol>() }), [sessionId, enabled, baseUrl, attachmentRevision]);
+	const creationScope = useMemo(() => ({ active: true, pending: new Set<symbol>(), answers: new Map<string, Promise<unknown>>() }), [sessionId, enabled, baseUrl, attachmentRevision]);
 	const creationScopeRef = useRef(creationScope);
 	creationScopeRef.current = creationScope;
 	// Keep acknowledgements across receipt copies, within this controller generation.
@@ -831,7 +862,8 @@ export function useIndependentSideChats(
 		const { pendingDelivery: _, ...rest } = current;
 		const next: SideChatDraft = {
 			...rest,
-			text: current.text === receipt.submitted.text ? "" : current.text,
+			followUp: undefined,
+			text: !current.followUp && current.text === receipt.submitted.text ? "" : current.text,
 			attachments: current.attachments.filter(file => !receipt.submitted.attachments.some(sent => JSON.stringify(sent) === JSON.stringify(file))),
 			references: current.references.filter(ref => !receipt.submitted.references.some(sent => JSON.stringify(sent) === JSON.stringify(ref))),
 			openingDelivery: opening ? {
@@ -910,7 +942,6 @@ export function useIndependentSideChats(
 		setRenameText(undefined);
 		setConfirmClose(undefined);
 		setQueuedEditors({});
-		setInputAnswers({});
 		setError(undefined);
 		setListError(undefined);
 		setPending(false);
@@ -933,11 +964,6 @@ export function useIndependentSideChats(
 		retainedSnapshots.current.delete(sideId);
 		clearSideError(sideId);
 		setQueuedEditors(current => { const next = { ...current }; delete next[sideId]; return next; });
-		setInputAnswers(current => {
-			const next = { ...current };
-			delete next[sideId];
-			return next;
-		});
 		const current = sidesRef.current;
 		const targetFocused = document.activeElement?.closest("[data-side-id]")?.getAttribute("data-side-id") === sideId;
 		const scope = creationScopeRef.current;
@@ -990,10 +1016,11 @@ export function useIndependentSideChats(
 		// A rename confirmed while this read is out shows over what it returns.
 		const readStartedAt = renameReadStarted();
 		try {
-			const { data, error: requestError } = await backend.list(sessionId);
+			const { data, error: requestError, unreachable } = await backend.list(sessionId);
 			if (!current()) return;
 			appliedListRequest.current = request;
 			listLoadedAt.current = 0;
+			if (unreachable) return;
 			if (requestError) { if (reportErrors) setListError(apiErrorMessage(requestError)); return; }
 			if (!Array.isArray(data?.sides)) { if (reportErrors) setListError("Could not load side chats."); return; }
 			inventoryKnown.current = true;
@@ -1091,7 +1118,8 @@ export function useIndependentSideChats(
 		const refresh = async () => {
 			if (!alive || !available()) return;
 			const requestNumber = ++issued;
-			const { data, error: requestError } = await backend.snapshot(sessionId, activeId);
+			const { data, error: requestError, unreachable } = await backend.snapshot(sessionId, activeId);
+			if (unreachable) return;
 			if (!alive || !available() || requestNumber < lastApplied) return;
 			lastApplied = requestNumber;
 			if (requestError) {
@@ -1317,7 +1345,11 @@ export function useIndependentSideChats(
 		if (text !== (draftsRef.current[sideId]?.text ?? "")) editedDraftText.current.add(sideId);
 		setDrafts((current) => ({
 			...current,
-			[sideId]: { ...(current[sideId] ?? emptySideChatDraft()), text },
+			[sideId]: {
+				...(current[sideId] ?? emptySideChatDraft()),
+				text,
+				followUp: sendingRef.current.has(sideId) || Boolean(current[sideId]?.pendingDelivery || current[sideId]?.pendingCommand) || undefined,
+			},
 		}));
 	}, []);
 	const replaceDraft = useCallback(
@@ -1572,7 +1604,7 @@ export function useIndependentSideChats(
 						const parentId = sides.find((side) => side.id === sideId)?.mainConversationId;
 						if (submitted.references.some((ref) => ref.conversationId !== parentId))
 							throw new Error("References from another side cannot be transferred. Remove them before creating a new side.");
-						const images = nativeImages ? [...extraAttachments, ...await sideImagePayloads(sessionId, draft.attachments, attachments[sideId] ?? [])] : [];
+						const images = nativeImages ? [...extraAttachments, ...await sideImagePayloads(readBaseUrl(), sessionId, draft.attachments, attachments[sideId] ?? [])] : [];
 						if (!available()) return;
 						const staged = extraAttachments.length ? await stageAttachments(extraAttachments) : [];
 						if (staged.length !== extraAttachments.length) throw new Error("Could not stage every attached file.");
@@ -1612,7 +1644,8 @@ export function useIndependentSideChats(
 					const { pendingCommand: _, ...rest } = current;
 					const next = {
 						...rest,
-						text: current.text === original.text ? "" : current.text,
+						followUp: undefined,
+						text: !current.followUp && current.text === original.text ? "" : current.text,
 						attachments: current.attachments.filter((file) => !original.attachments.some((submitted) => JSON.stringify(submitted) === JSON.stringify(file))),
 						references: current.references.filter((reference) => !original.references.some((submitted) => JSON.stringify(submitted) === JSON.stringify(reference))),
 					};
@@ -1712,7 +1745,7 @@ export function useIndependentSideChats(
 					if (backend.maxAttachments !== undefined && draft.attachments.length + extraAttachments.length > backend.maxAttachments) throw tooManyAttachments(backend.maxAttachments);
 					const imagePayloads = [
 						...extraAttachments,
-						...nativeImages ? await sideImagePayloads(sessionId, draft.attachments, files) : [],
+						...nativeImages ? await sideImagePayloads(readBaseUrl(), sessionId, draft.attachments, files) : [],
 					];
 					if (!dispatchAvailable()) return;
 					const paths = extraAttachments.length ? await stageAttachments(extraAttachments) : [];
@@ -1820,8 +1853,12 @@ export function useIndependentSideChats(
 					if (retainedEcho && !retainedEcho.turnId) updateEcho({ delivery: failureKind === "rejected" ? "failed" : "uncertain" });
 					setSideError({ id: sideId, message, kind: "delivery" });
 					const current = draftsRef.current[sideId];
+					const failedText = receipt?.submitted.text ?? text;
 					if (current?.pendingDelivery?.clientMessageId === deliveryId) {
 						const next = { ...current, pendingDelivery: { ...current.pendingDelivery, failure: { kind: failureKind, message } } };
+						setDrafts(drafts => ({ ...drafts, [sideId]: next }));
+					} else if (failureKind === "rejected" && current?.followUp && !opening) {
+						const next = { ...current, followUp: undefined, failedQuestions: failedText ? [...(current.failedQuestions ?? []), failedText] : current.failedQuestions };
 						setDrafts(drafts => ({ ...drafts, [sideId]: next }));
 					}
 					const settled = draftsRef.current[sideId];
@@ -1900,9 +1937,9 @@ export function useIndependentSideChats(
 	}, [sessionId, refreshCloseState, projectClose, clearSideError, reconcileCloseSummary, setSideError, t, backend]);
 
 	const mutationTokens = useRef(new Map<string, symbol>());
-	const runSideMutation = useCallback(async (sideId: string, kind: string, action: () => Promise<{ error?: unknown }>, success?: () => void) => {
+	const runSideMutation = useCallback(async (sideId: string, kind: string, action: () => Promise<{ error?: unknown }>, success?: () => void): Promise<unknown> => {
 		const available = operationCurrent(sideId);
-		if (!available()) return;
+		if (!available()) return new Error("Side chat is no longer active.");
 		const key = JSON.stringify([sessionId, sideId, kind]);
 		const token = Symbol();
 		mutationTokens.current.set(key, token);
@@ -1910,19 +1947,37 @@ export function useIndependentSideChats(
 		clearSideError(sideId, kind);
 		try {
 			const response = await action();
-			if (!current()) return;
-			if (response.error) { setSideError({ id: sideId, message: apiErrorMessage(response.error), kind }); return; }
+			if (!current()) return response.error;
+			if (response.error) { setSideError({ id: sideId, message: apiErrorMessage(response.error), kind }); return response.error; }
 			success?.();
+			return undefined;
 		} catch (cause) {
 			if (current()) setSideError({ id: sideId, message: apiErrorMessage(cause), kind });
+			return cause;
 		} finally {
 			if (mutationTokens.current.get(key) === token) mutationTokens.current.delete(key);
 		}
 	}, [sessionId, operationCurrent, clearSideError, setSideError]);
 	const interrupt = useCallback((sideId: string) => runSideMutation(sideId, "interrupt", () => backend.interrupt(sessionId, sideId)), [sessionId, runSideMutation, backend]);
 	const compact = useCallback((sideId: string) => runSideMutation(sideId, "compact", () => backend.compact(sessionId, sideId), () => updateDraft(sideId, "")), [sessionId, runSideMutation, updateDraft, backend]);
-	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => runSideMutation(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, runSideMutation, backend]);
-	const resolveInput = useCallback((sideId: string, requestId: string, action: "accept" | "decline" | "cancel") => runSideMutation(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, action === "accept" ? inputAnswers[sideId]?.[requestId] ?? {} : {})), [sessionId, inputAnswers, runSideMutation, backend]);
+	const [, setAnswersRevision] = useState(0);
+	const answerRequest = useCallback((sideId: string, kind: string, send: () => Promise<SideChatResult<unknown>>) => {
+		const key = JSON.stringify([sideId, kind]);
+		const inFlight = creationScope.answers.get(key);
+		if (inFlight) return inFlight;
+		const answer = runSideMutation(sideId, kind, () => settleRequest(send())).finally(() => {
+			creationScope.answers.delete(key);
+			setAnswersRevision(value => value + 1);
+		});
+		creationScope.answers.set(key, answer);
+		setAnswersRevision(value => value + 1);
+		return answer;
+	}, [creationScope, runSideMutation]);
+	const resolveApproval = useCallback((sideId: string, requestId: string, decisionId: string) => answerRequest(sideId, "approval:" + requestId, () => backend.resolveApproval(sessionId, sideId, requestId, decisionId)), [sessionId, answerRequest, backend]);
+	const resolveInput = useCallback(async (sideId: string, requestId: string, action: InputAction, content: Record<string, unknown> = {}) => {
+		const failure = await answerRequest(sideId, "input:" + requestId, () => backend.resolveInput(sessionId, sideId, requestId, action, content));
+		if (failure) throw apiErrorException(failure);
+	}, [sessionId, answerRequest, backend]);
 	const updateSettings = useCallback((sideId: string, model: string, effort: string) => {
 		const available = operationCurrent(sideId);
 		if (!available()) return;
@@ -2024,7 +2079,15 @@ export function useIndependentSideChats(
 	const readOnly = Boolean(activeId && closingSidesRef.current.has(activeId));
 	const status = activeId ? closeStatus(closeProjection.current, activeId) : undefined;
 	const warning = activeId && status && !canMutateSide(closeProjection.current, activeId) && status !== "closing" ? (status === "cleanup_pending" ? "cleanup_pending" : "unconfirmed") : status === "rejected_open" ? "open" : undefined;
-	const activeError = error || listError || (activeId ? Object.values(sideErrors[activeId] ?? {}).at(-1) : undefined);
+	// Like the main chat, the transcript shows answered requests and the pending
+	// ones wait beside the composer, where the reader acts on them.
+	const pendingInteractions = (snapshot?.side.id === activeId ? snapshot?.activities ?? [] : []).filter(
+		(activity) =>
+			activity.status === "pending" &&
+			activity.requestId &&
+			(activity.kind === "approval" || ((activity.kind === "user_input" || activity.kind === "input") && activity.input)),
+	);
+	const activeError = error || listError || (activeId ? Object.entries(sideErrors[activeId] ?? {}).filter(([kind]) => !kind.startsWith("input:") && (!kind.startsWith("approval:") || pendingInteractions.some((activity) => kind.endsWith(`:${activity.requestId}`)))).at(-1)?.[1] : undefined);
 	const { next: nextTurn, busy } = useMemo(() => snapshot ? sideQueue(snapshot, backend.supports.retry) : { next: undefined, busy: false }, [snapshot, backend]);
 	const activeEchos = useMemo(() => {
 		const known = new Set(snapshot?.turns?.map(turn => turn.clientMessageId));
@@ -2133,7 +2196,126 @@ export function useIndependentSideChats(
 		void refreshList();
 	};
 
-	const tabBar = enabled ? (
+	const inlineTabs = !onTabsChange || docked;
+	const items = sides.filter(side => side.sessionId === sessionId).map((side) => {
+		const renaming = renameId === side.id;
+		const closingTab = isClosing(side.id);
+		const closeDisabled = renaming || closingTab || closeStatus(closeProjection.current, side.id) === "cleanup_pending";
+		const label = side.label?.trim() || t("sideChat.defaultLabel");
+		const requestClose = () => {
+			if (isClosing(side.id) || closeStatus(closeProjection.current, side.id) === "cleanup_pending") return;
+			setFocusKey(0);
+			setConfirmClose({ id: crypto.randomUUID(), sideId: side.id, requestId: crypto.randomUUID(), scope: creationScopeRef.current });
+		};
+		const select = () => {
+			setActiveId(side.id);
+			setFocusKey(0);
+		};
+		const render: SideChatTabs["items"][number]["render"] = (active, onSelect, navigate) => {
+			const tabClass = inlineTabs ? "browser-panel__tab" : "flex h-full [&>[data-terminal-tab-frame]]:max-w-shell-tab-min";
+			const frame = (
+				<TerminalTabFrame
+					action={
+						closeDisabled ? undefined : (
+							<TabCloseButton label={t("sideChat.closeNamed", { name: side.label })} onClose={requestClose} />
+						)
+					}
+					buttonRef={inlineTabs ? undefined : button => {
+						if (button) tabRowRef.current = button.closest<HTMLElement>('[role="tablist"]');
+					}}
+					actionPinned={inlineTabs}
+					active={active}
+					buttonProps={{
+						"aria-keyshortcuts": "F2",
+						"aria-selected": active,
+						"aria-busy": closingTab || undefined,
+						onFocus: () => setFocusKey(0),
+						onClick: (event) => {
+							if (event.detail <= 1) onSelect();
+						},
+						onDoubleClick: (event) => {
+							event.preventDefault();
+							if (!closingSidesRef.current.has(side.id)) beginRename(side);
+						},
+						onKeyDown: (event) => {
+							if (event.key !== "F2") return navigate(event);
+							event.preventDefault();
+							if (!closingSidesRef.current.has(side.id)) beginRename(side);
+						},
+						role: "tab",
+						tabIndex: active ? 0 : -1,
+						title: side.label,
+						type: "button",
+					}}
+					editingContent={
+						renaming ? (
+							<input
+								autoFocus
+								aria-label={t("sideChat.renameSideChat")}
+								data-field="inline"
+								className={terminalTabRenameInputClassName}
+								maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
+								onFocus={(event) => event.currentTarget.select()}
+								onBlur={() => void saveRename()}
+								value={renameText ?? ""}
+								onChange={(event) => setRenameText(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === "Enter") {
+										event.preventDefault();
+										event.currentTarget.blur();
+									}
+									if (event.key === "Escape") {
+										event.preventDefault();
+										renameCancelled.current = true;
+										setRenameId(undefined);
+										setRenameText(undefined);
+									}
+								}}
+							/>
+						) : undefined
+					}
+					editingValue={renameText}
+					icon={closingTab ? <><Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /><span role="status" className="sr-only">{t("sideChat.deleting")}</span></> : <MessageSquare aria-hidden="true" className="size-icon-sm" />}
+					label={label}
+					onClose={closeDisabled ? undefined : requestClose}
+				/>
+			);
+			if (renaming) {
+				return (
+					<div key={side.id} data-side-id={side.id} className={tabClass}>
+						{frame}
+					</div>
+				);
+			}
+			return (
+				<ContextMenu key={side.id}>
+					<ContextMenuTrigger asChild disabled={closingSidesRef.current.has(side.id)}>
+						<div data-side-id={side.id} className={tabClass}>{frame}</div>
+					</ContextMenuTrigger>
+					<ContextMenuContent className="min-w-44">
+						<ContextMenuItem disabled={closingSidesRef.current.has(side.id)} onSelect={() => beginRename(side)}>
+							<Pencil aria-hidden="true" />
+							{t("sideChat.rename")}
+						</ContextMenuItem>
+					</ContextMenuContent>
+				</ContextMenu>
+			);
+		};
+		return { id: side.id, label, select, close: closeDisabled ? undefined : requestClose, render };
+	});
+	const closeStates = items.map(item => closeStatus(closeProjection.current, item.id) + ":" + isClosing(item.id)).join(",");
+	const currentTabItems = useLatestCallback(() => items);
+	useLayoutEffect(() => () => onTabsChange?.({ items: [] }), [onTabsChange]);
+	useLayoutEffect(() => {
+		if (!onTabsChange) return;
+		onTabsChange(enabled ? {
+			items: currentTabItems(),
+			activeId: currentActiveId,
+			create: canCreate && !pending ? () => void create(undefined, true).catch(() => undefined) : undefined,
+		} : { items: [] });
+	}, [onTabsChange, currentTabItems, enabled, sessionId, sides, currentActiveId, canCreate, pending, create, closeStates, closeRevision, renameId, renameText, inlineTabs, t]);
+
+	const tabBar = enabled && inlineTabs ? (
 		<header ref={tabRowRef} tabIndex={-1} className="browser-panel__tab-row">
 			<div className="browser-panel__tab-bar">
 				<div className="browser-panel__tab-region">
@@ -2145,104 +2327,7 @@ export function useIndependentSideChats(
 						className="browser-panel__tab-strip edge-fade edge-fade-x"
 						data-tab-strip
 					>
-						{sides.map((side) => {
-							const active = side.id === currentActiveId;
-							const renaming = renameId === side.id;
-							const closingTab = isClosing(side.id);
-							const closeDisabled = renaming || closingTab || closeStatus(closeProjection.current, side.id) === "cleanup_pending";
-							const label = side.label?.trim() || t("sideChat.defaultLabel");
-							const requestClose = () => {
-								if (isClosing(side.id) || closeStatus(closeProjection.current, side.id) === "cleanup_pending") return;
-								setFocusKey(0);
-								setConfirmClose({ id: crypto.randomUUID(), sideId: side.id, requestId: crypto.randomUUID(), scope: creationScopeRef.current });
-							};
-							const frame = (
-								<TerminalTabFrame
-									action={
-										closeDisabled ? undefined : (
-											<TabCloseButton label={t("sideChat.closeNamed", { name: side.label })} onClose={requestClose} />
-										)
-									}
-									actionPinned
-									active={active}
-									buttonProps={{
-										"aria-keyshortcuts": "F2",
-										"aria-selected": active,
-										"aria-busy": closingTab || undefined,
-										onFocus: () => setFocusKey(0),
-										onClick: (event) => {
-											if (event.detail > 1) return;
-											setActiveId(side.id);
-											setFocusKey(0);
-										},
-										onDoubleClick: (event) => {
-											event.preventDefault();
-											if (!closingSidesRef.current.has(side.id)) beginRename(side);
-										},
-										onKeyDown: (event) => {
-											if (event.key !== "F2") return;
-											event.preventDefault();
-											if (!closingSidesRef.current.has(side.id)) beginRename(side);
-										},
-										role: "tab",
-										tabIndex: active ? 0 : -1,
-										title: side.label,
-										type: "button",
-									}}
-									editingContent={
-										renaming ? (
-											<input
-												autoFocus
-												aria-label={t("sideChat.renameSideChat")}
-												data-field="inline"
-												className={terminalTabRenameInputClassName}
-												maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
-												onFocus={(event) => event.currentTarget.select()}
-												onBlur={() => void saveRename()}
-												value={renameText ?? ""}
-												onChange={(event) => setRenameText(event.target.value)}
-												onKeyDown={(event) => {
-													if (event.key === "Enter") {
-														event.preventDefault();
-														event.currentTarget.blur();
-													}
-													if (event.key === "Escape") {
-														event.preventDefault();
-														renameCancelled.current = true;
-														setRenameId(undefined);
-														setRenameText(undefined);
-													}
-												}}
-											/>
-										) : undefined
-									}
-									editingValue={renameText}
-									icon={closingTab ? <><Loader2 aria-hidden="true" className="size-icon-sm animate-spin" /><span role="status" className="sr-only">{t("sideChat.deleting")}</span></> : <MessageSquare aria-hidden="true" className="size-icon-sm" />}
-									label={label}
-									onClose={closeDisabled ? undefined : requestClose}
-								/>
-							);
-							if (renaming) {
-								return (
-									<div key={side.id} data-side-id={side.id} className="browser-panel__tab">
-										{frame}
-									</div>
-								);
-							}
-							return (
-								<ContextMenu key={side.id}>
-									<ContextMenuTrigger asChild disabled={closingSidesRef.current.has(side.id)}>
-										<div data-side-id={side.id} className="browser-panel__tab">{frame}</div>
-									</ContextMenuTrigger>
-									<ContextMenuContent className="min-w-44">
-										<ContextMenuItem disabled={closingSidesRef.current.has(side.id)} onSelect={() => beginRename(side)}>
-											<Pencil aria-hidden="true" />
-											{t("sideChat.rename")}
-										</ContextMenuItem>
-									</ContextMenuContent>
-								</ContextMenu>
-							);
-						})}
+						{items.map(item => item.render(item.id === currentActiveId, item.select, () => undefined))}
 					</div>
 				</div>
 				{/* The session strip's New terminal button, in its action slot. */}
@@ -2298,61 +2383,26 @@ export function useIndependentSideChats(
 			}}
 		/>
 	);
-	// Like the main chat, the transcript shows answered requests and the pending
-	// ones wait beside the composer, where the reader acts on them.
-	const pendingInteractions = (snapshot?.side.id === activeId ? snapshot?.activities ?? [] : []).filter(
-		(activity) =>
-			activity.status === "pending" &&
-			activity.requestId &&
-			(activity.kind === "approval" || ((activity.kind === "user_input" || activity.kind === "input") && activity.input)),
-	);
 	const renderPendingInteraction = (activity: (typeof pendingInteractions)[number]) => {
 		if (!activeId) return null;
 		const requestId = activity.requestId!;
+		const answering = creationScope.answers.has(JSON.stringify([activeId, `${activity.kind === "approval" ? "approval" : "input"}:${requestId}`]));
 		if (activity.kind === "approval")
 			return (
 				<ApprovalCard
 					key={activity.id}
 					activity={sideConversationActivity(activity)}
+					busy={answering}
 					onDecide={(id, decisionId) => void resolveApproval(activeId, id, decisionId)}
 				/>
 			);
-		const input = activity.input!;
 		return (
-			<div key={activity.id} className="space-y-2 rounded-lg border border-border px-3 py-2 text-sm">
-				<ChatMarkdown safeOrigin text={input.message} className="whitespace-pre-wrap" />
-				{input.url && /^https?:\/\//i.test(input.url) ? (
-					<a className="underline" href={input.url} target="_blank" rel="noreferrer">
-						{t("sideChat.openRequestedUrl")}
-					</a>
-				) : null}
-				{Object.keys((input.schema?.properties ?? {}) as Record<string, unknown>).map((key) => (
-					<label key={key} className="block">
-						{key}
-						<input
-							data-field="compact"
-							className="ml-2 rounded border border-border bg-background p-1"
-							value={inputAnswers[activeId]?.[requestId]?.[key] ?? ""}
-							onChange={(event) => {
-								if (!operationCurrent(activeId)()) return;
-								const value = event.target.value;
-								setInputAnswers((current) => ({
-									...current,
-									[activeId]: { ...current[activeId], [requestId]: { ...current[activeId]?.[requestId], [key]: value } },
-								}));
-							}}
-						/>
-					</label>
-				))}
-				<div className="flex gap-2">
-					<Button type="button" size="sm" onClick={() => void resolveInput(activeId, requestId, "accept")}>
-						{t("sideChat.submit")}
-					</Button>
-					<Button type="button" size="sm" variant="secondary" onClick={() => void resolveInput(activeId, requestId, "decline")}>
-						{t("sideChat.decline")}
-					</Button>
-				</div>
-			</div>
+			<ElicitationDock
+				key={activity.id}
+				activity={sideConversationActivity(activity)}
+				harness={composerOptions.harness}
+				onResolve={answering ? undefined : (id, action, content) => resolveInput(activeId, id, action, content)}
+			/>
 		);
 	};
 	const chosen = activeId ? chosenSettings[activeId] : undefined;
@@ -2429,6 +2479,7 @@ export function useIndependentSideChats(
 										}));
 									}}
 									onForeignAnnotation={(annotation) => onNavigate?.(annotation)}
+									onOpenArtifact={onOpenArtifact}
 									onDecide={readOnly ? undefined : (requestId, decisionId) => void resolveApproval(activeId, requestId, decisionId)}
 									busy={!readOnly && conversation.controller.state === "busy"}
 									retryControl={readOnly || openingFailure || !backend.supports.retry ? undefined : { retry: (turnId) => retry(activeId, turnId) }}
@@ -2480,8 +2531,27 @@ export function useIndependentSideChats(
 								</> : null}
 							</div>
 						) : null}
+						{!readOnly && drafts[activeId]?.failedQuestions?.length ? (
+							<div className="max-h-32 shrink-0 overflow-y-auto px-4 py-2 text-xs">
+								{drafts[activeId].failedQuestions?.map((question, index) => (
+									<div key={index} className="flex items-start gap-2">
+										<p className="min-w-0 flex-1 select-text whitespace-pre-wrap break-words text-destructive">{question}</p>
+										<Button type="button" variant="destructive-ghost" size="icon-xs" aria-label={t("sideChat.remove", { value1: question })} onClick={() => {
+											if (!operationCurrent(activeId)()) return;
+											setDrafts(current => ({
+												...current,
+												[activeId]: { ...current[activeId], failedQuestions: current[activeId].failedQuestions?.filter((_, i) => i !== index) },
+											}));
+										}}>
+											<X className="size-icon-xs" />
+										</Button>
+									</div>
+								))}
+							</div>
+						) : null}
 						{!readOnly ? <SideComposer
 							{...composerOptions}
+							attachmentSource={attachmentSource}
 							onNavigate={navigateAnnotation}
 							draft={drafts[activeId] ?? emptySideChatDraft()}
 							onChange={(text) => updateDraft(activeId, text)}
@@ -2533,6 +2603,7 @@ export function useIndependentSideChats(
 									},
 								}))
 							}
+							willQueue={busy || snapshot.side.state === "opening" || activeEchos.some(echo => !echo.delivery)}
 							running={(snapshot.turns ?? []).some((turn) => turn.state === "running") || snapshot.waitingTurnId !== undefined}
 							sending={sending}
 							models={models}
@@ -2542,6 +2613,7 @@ export function useIndependentSideChats(
 								queuedMessages.length ? (
 									<>
 										<QueuedMessageDock
+											attachmentSource={attachmentSource}
 											messages={queuedMessages}
 											onCancelQueuedTurn={(turnId) => cancelQueuedTurn(activeId, turnId)}
 											onBeginQueuedEdit={backend.supports.editQueued ? (turnId, text) => {
@@ -2629,7 +2701,7 @@ export function useIndependentSideChats(
 				{closeDialog}
 				{pending ? transcriptSkeleton : <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-xs text-muted-foreground">
 					<p>
-						{!enabled ? t("sideChat.sideChatsAreAvailableOnlyForLocalDesktopChatSessions") : inventoryKnown.current && closeProjection.current.hydrated && closeProjection.current.recovery === "ready" ? t("sideChat.noneOpen") : t("sideChat.sideChatIsUnavailable")}
+						{enabled && inventoryKnown.current && closeProjection.current.hydrated && closeProjection.current.recovery === "ready" ? t("sideChat.noneOpen") : t("sideChat.sideChatIsUnavailable")}
 					</p>
 					{activeError ? <p role="alert">{translateDraft(activeError)}</p> : null}
 				</div>}
@@ -2639,6 +2711,7 @@ export function useIndependentSideChats(
 	return {
 		create,
 		panel,
+		closeDialog,
 		pending,
 		error: activeError,
 		send,

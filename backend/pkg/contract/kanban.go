@@ -47,11 +47,14 @@ type KanbanSessionFacts struct {
 	// interrupted, the same state the timeline shows. That is usually the
 	// person pressing Stop, but an account switch can settle a turn the same
 	// way. It only speaks while the worker is idle: a new turn supersedes it.
-	Interrupted       bool
-	HasArtifactOutput bool
-	AutoReview        bool
-	AutoInjectReview  bool
-	AutoInjectCI      bool
+	Interrupted bool
+	// OnlySubagentsActive reports that Activity is active because of the
+	// session's subagents while its own worker is idle.
+	OnlySubagentsActive bool
+	HasArtifactOutput   bool
+	AutoReview          bool
+	AutoInjectReview    bool
+	AutoInjectCI        bool
 	// HumanPromptAt is when a person last prompted the worker. Messages from
 	// other sessions (an orchestrator's wrap-up note, a report) and passive
 	// changes such as PR polls, CI results, previews and artifact writes never
@@ -504,10 +507,11 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 		return status
 	}
 	active := session.Activity == ActivityActive
+	workerActive := active && !session.OnlySubagentsActive
 	switch {
-	case pr.CI == CIFailing && session.AutoInjectCI && active:
+	case pr.CI == CIFailing && session.AutoInjectCI && workerActive:
 		return DisplayFixingCI
-	case changesRequestedOn(pr) && active:
+	case changesRequestedOn(pr) && workerActive:
 		return DisplayAddressingComments
 	case pr.ReviewRun.Running:
 		return DisplayReviewing
@@ -548,12 +552,13 @@ func inReviewDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now tim
 		return status
 	}
 	active := session.Activity == ActivityActive
+	workerActive := active && !session.OnlySubagentsActive
 	switch {
-	case pr.CI == CIFailing && session.AutoInjectCI && active:
+	case pr.CI == CIFailing && session.AutoInjectCI && workerActive:
 		return DisplayFixingCI
-	case changesRequestedOn(pr) && active:
+	case changesRequestedOn(pr) && workerActive:
 		return DisplayAddressingComments
-	case pr.ExternalReview.Comments && session.AutoInjectReview && active:
+	case pr.ExternalReview.Comments && session.AutoInjectReview && workerActive:
 		return DisplayAddressingComments
 	case active:
 		return DisplayWorking

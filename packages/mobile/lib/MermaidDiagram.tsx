@@ -1,5 +1,6 @@
+import { LoadingState } from "./LoadingState";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Linking, StyleSheet, View } from "react-native";
+import { Linking, StyleSheet, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import type { ShouldStartLoadRequest } from "react-native-webview/lib/WebViewTypes";
 import { isRenderableDiagram } from "../../shared/files/file-formats";
@@ -102,7 +103,7 @@ export function MermaidDiagram({ code, fallback }: { code: string; fallback: Rea
 					style={[styles.web, !rendered && styles.hidden]}
 				/>
 			) : null}
-			{!rendered ? <View style={styles.loading}><ActivityIndicator color={t.accent} /></View> : null}
+			{!rendered ? <View style={styles.loading}><LoadingState label="Rendering diagram" /></View> : null}
 		</View>
 	);
 }

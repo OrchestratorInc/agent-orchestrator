@@ -32,6 +32,8 @@ export type DaemonStatus = {
 	signal?: string | null;
 	// Why an `exited` daemon stopped, read from its last output line. Safe to report.
 	exitReason?: DaemonExitReason;
+	// A starting daemon is waiting for another one to release the data dir.
+	dataDirHeld?: boolean;
 	// The daemon also serves [::1] at its port (its probes' ipv6Loopback), so a
 	// *.localhost name, which Chromium resolves to ::1 first, reaches it.
 	ipv6Loopback?: boolean;

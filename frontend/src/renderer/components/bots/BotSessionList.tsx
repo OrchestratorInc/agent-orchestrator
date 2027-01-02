@@ -4,6 +4,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { OpenSessionInPanel, readBotSessionAhead } from "../../lib/bot-navigation";
+import { opensInMainView } from "../../lib/session-panel";
 import type { OrchestratorChildView } from "../../hooks/useOrchestratorChildren";
 import { useTerminateSession } from "../../hooks/useTerminateSession";
 import { useWorkerActions } from "../../hooks/useWorkerActions";
@@ -85,10 +86,10 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	// The bot stays on screen until a local session can draw its chat, then the session opens in its place.
 	// Only the last click opens, and only while the user is still where they clicked: a read that
 	// finishes after another click, or after they went to another bot or page, must not take them back.
-	const open = (session: WorkspaceSession) => {
+	const open = (session: WorkspaceSession, event?: { metaKey: boolean; ctrlKey: boolean }) => {
 		const click = ++latestClick.current;
-		if (openInPanel?.(session.id)) return;
-		const target = sessionNavigateTarget(undefined, session.id, session.hostId ?? LOCAL_HOST);
+		if (!opensInMainView(event) && openInPanel?.(session.id)) return;
+		const target = sessionNavigateTarget(session.cloud ? session.workspaceId : undefined, session.id, session.hostId ?? LOCAL_HOST);
 		if (session.hostId || session.cloud) {
 			void navigate(target);
 			return;
@@ -126,14 +127,14 @@ export function BotSessionList({ framed = true, filters = NO_WORKER_FILTERS, onF
 	return (
 		<ul className={framed ? "@container flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-card" : "@container -mx-1.5 flex flex-col"} aria-label={t("bots.sessions.title")}>
 			{(expanded ? rows : rows.slice(0, BOT_PANEL_LIST_LIMIT)).map(({ session, child }) => (
-				<SessionRow child={child} framed={framed} key={session.id} onOpen={() => open(session)} session={session} />
+				<SessionRow child={child} framed={framed} key={session.id} onOpen={(event) => open(session, event)} session={session} />
 			))}
 			{rows.length > BOT_PANEL_LIST_LIMIT ? <ShowMoreRow expanded={expanded} onToggle={() => setExpanded((open) => !open)} /> : null}
 		</ul>
 	);
 }
 
-function SessionRow({ session, child, framed, onOpen }: { session: WorkspaceSession; child: OrchestratorChildView; framed: boolean; onOpen: () => void }) {
+function SessionRow({ session, child, framed, onOpen }: { session: WorkspaceSession; child: OrchestratorChildView; framed: boolean; onOpen: (event?: { metaKey: boolean; ctrlKey: boolean }) => void }) {
 	const { t } = useTranslation();
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [composing, setComposing] = useState(false);

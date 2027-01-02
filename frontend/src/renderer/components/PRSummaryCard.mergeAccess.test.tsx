@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
-import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { PRSummaryCard } from "./SessionInspector";
 
@@ -35,13 +34,9 @@ function renderCard(pr: SessionPRSummary, cloudOrgId: string | undefined = "org-
 
 const ready: SessionPRSummary = { ...summary, headSha: "head-1", repo: "upstream/repo" };
 
-describe.each([
-	["classic card", { developerMode: false, prView: false }],
-	["PR view card", { developerMode: true, prView: true }],
-])("a Cloud pull request's merge control (%s)", (_name, uiState) => {
+describe("a Cloud pull request's merge control", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		useUiStore.setState(uiState);
 		client.listProjectMergeRequests.mockResolvedValue({ mergeRequests: [] });
 	});
 
@@ -77,6 +72,21 @@ describe.each([
 		expect(screen.getAllByText(/check/i).length).toBeGreaterThan(0);
 	});
 
+	it("shows an unknown review on the compact card only when submitted reviews are unavailable", () => {
+		const pr: SessionPRSummary = {
+			...ready, review: { ...ready.review, decision: "none", reviews: [] },
+			mergeability: { ...ready.mergeability, state: "unknown" },
+			mergeAccess: { permission: "unknown", via: "none" },
+		};
+		const { unmount } = renderCard(pr);
+		expect(screen.queryByText("Unknown")).toBeNull();
+		unmount();
+		renderCard({ ...pr, unavailableSections: ["reviews"] });
+		expect(screen.getByTestId("pr-readiness")).toHaveTextContent(/Review\s*Unknown/);
+		expect(screen.getByText("Unknown")).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Merge PR #7" })).toBeNull();
+	});
+
 	it("keeps today's Merge when the permission is unknown but AO can merge, or the control plane doesn't say", () => {
 		const { unmount } = renderCard({ ...ready, mergeAccess: { permission: "unknown", via: "ao" } });
 		expect(screen.getByRole("button", { name: "Merge PR #7" })).toBeTruthy();
@@ -97,9 +107,6 @@ describe.each([
 		client.mergePullRequest.mockRejectedValue(new Error("You don't have write access to upstream/repo; a maintainer has to merge it."));
 		renderCard({ ...ready, mergeAccess: { permission: "write", via: "ao" } }, "org-1", queryClient);
 		fireEvent.click(screen.getByRole("button", { name: "Merge PR #7" }));
-		// The classic card confirms first.
-		const confirm = screen.queryByRole("button", { name: "Merge" });
-		if (confirm) fireEvent.click(confirm);
 		await waitFor(() => expect(screen.getByText("You don't have write access to upstream/repo; a maintainer has to merge it.")).toBeTruthy());
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-session-scm-summary", "https://cp.test", "org-1", "s1"] });
 	});

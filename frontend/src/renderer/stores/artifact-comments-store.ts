@@ -48,6 +48,8 @@ export type LocalArtifactThread = {
 	waitsFor?: string;
 	/** The link its move was started to, while nothing but a comment's deletion changed it since: some of it may be there. */
 	movingTo?: string;
+	/** What the agent last got of it, and when. */
+	sent?: { at: string; text: string };
 	/** Oldest first; the first is the thread's own comment, which may be empty (the place alone). */
 	comments: LocalThreadComment[];
 };
@@ -115,6 +117,11 @@ function validComments(comments: unknown): PendingArtifactComment[] {
 		&& (comment.movedTo === undefined || typeof comment.movedTo === "string"));
 }
 
+function validSent(sent: unknown): LocalArtifactThread["sent"] {
+	const { at, text } = (sent ?? {}) as Record<string, unknown>;
+	return typeof at === "string" && !Number.isNaN(Date.parse(at)) && typeof text === "string" ? { at, text } : undefined;
+}
+
 function validThreads(threads: unknown): LocalArtifactThread[] {
 	if (!Array.isArray(threads)) return [];
 	return threads.flatMap((thread): LocalArtifactThread[] => {
@@ -124,12 +131,14 @@ function validThreads(threads: unknown): LocalArtifactThread[] {
 			return Boolean(item) && typeof item!.id === "string" && typeof item!.body === "string" && typeof item!.createdAt === "string";
 		}) : [];
 		if (comments.length === 0) return [];
+		const sent = validSent(thread.sent);
 		return [{
 			id: thread.id, place: thread.place, createdAt: thread.createdAt, comments,
 			...(typeof thread.stamp === "string" ? { stamp: thread.stamp } : {}),
 			...(typeof thread.resolvedAt === "string" ? { resolvedAt: thread.resolvedAt } : {}),
 			...(typeof thread.waitsFor === "string" ? { waitsFor: thread.waitsFor } : {}),
 			...(typeof thread.movingTo === "string" ? { movingTo: thread.movingTo } : {}),
+			...(sent ? { sent } : {}),
 		}];
 	});
 }
@@ -247,6 +256,7 @@ function readPending(): Record<string, PendingArtifact> {
 			savePending(pending);
 		}
 	} catch {}
+	for (const { threads = [] } of Object.values(pending)) for (const { id, sent } of threads) if (sent) deliveredThreads.set(id, sent.text);
 	// A thread edited or deleted while its note was on its way left the note's text as sent: nothing is on its way now.
 	return Object.fromEntries(Object.entries(pending).flatMap(([key, entry]) => {
 		const comments = freshNotes(entry.comments, entry.threads ?? [], []);
@@ -458,8 +468,18 @@ export function threadNoteText(thread: LocalArtifactThread, commentId?: string):
 		.join("\n\n");
 }
 
-/** Threads a Send N that did not finish got to the agent, with the text it has: the next one skips them. */
+/** The last text delivered for each thread: one kept here has it saved with it, a link's only during this app session. */
 export const deliveredThreads = new Map<string, string>();
+
+function saveSent(threadId: string, text: string): void {
+	deliveredThreads.set(threadId, text);
+	const { pending } = useArtifactCommentsStore.getState();
+	const found = Object.entries(pending).find(([, { threads }]) => threads?.some((thread) => thread.id === threadId));
+	if (!found) return;
+	const [key, artifact] = found;
+	const sent = { at: new Date().toISOString(), text };
+	useArtifactCommentsStore.setState({ pending: withComments(pending, key, artifact, artifact.comments, artifact.threads!.map((thread) => (thread.id === threadId ? { ...thread, sent } : thread))) });
+}
 
 /** Threads that moved to a link since the app started, by their id here: a message may have been taking one then. */
 const movedThreads = new Map<string, { id: string; from: string; text: string }>();
@@ -467,7 +487,7 @@ const movedThreads = new Map<string, { id: string; from: string; text: string }>
 /** The agent has a thread with this text; of one moved meanwhile, that is of the link's, unless it was changed before it moved. */
 export function markDelivered(threadId: string, text: string): void {
 	const moved = movedThreads.get(threadId);
-	if (!moved) deliveredThreads.set(threadId, text);
+	if (!moved) saveSent(threadId, text);
 	else if (moved.from === text) deliveredThreads.set(moved.id, moved.text);
 }
 
@@ -492,16 +512,15 @@ export function forgetLinkThreads(key: string): void {
 	linkThreadsByKey.delete(key);
 }
 
-/** Counts notes sent any way toward their file's unfinished Send N, which ends once every open thread went. */
+/** Only a whole, unchanged thread is covered by the accepted message. */
 function countDelivered(pending: Record<string, PendingArtifact>, ids: readonly string[]): void {
 	for (const [key, { comments, threads = [] }] of Object.entries(pending)) {
 		const open = [...(linkThreadsByKey.get(key)?.threads ?? []), ...threads].filter((thread) => !thread.resolvedAt);
 		const sent = comments.filter((note) => note.threadId && ids.includes(note.id));
-		if (sent.length === 0 || !open.some((thread) => deliveredThreads.has(thread.id))) continue;
+		if (sent.length === 0) continue;
 		for (const thread of open) {
-			if (sent.some((note) => note.threadId === thread.id && note.feedback === threadNoteText(thread))) deliveredThreads.set(thread.id, threadNoteText(thread));
+			if (sent.some((note) => note.threadId === thread.id && note.feedback === threadNoteText(thread))) saveSent(thread.id, threadNoteText(thread));
 		}
-		if (open.every((thread) => deliveredThreads.get(thread.id) === threadNoteText(thread))) for (const thread of open) deliveredThreads.delete(thread.id);
 	}
 }
 
@@ -613,6 +632,7 @@ function withoutComments(pending: Record<string, PendingArtifact>, ids: readonly
 function pruned(state: ArtifactCommentsState, gone: (entry: PendingArtifact) => boolean): ArtifactCommentsState | Partial<ArtifactCommentsState> {
 	const goneKeys = new Set(Object.entries(state.pending).filter(([, entry]) => gone(entry)).map(([key]) => key));
 	if (goneKeys.size === 0) return state;
+	for (const key of goneKeys) forgetDelivered((state.pending[key]!.threads ?? []).map((thread) => thread.id));
 	const goneIds = new Set([...goneKeys].flatMap((key) => state.pending[key]!.comments.map((comment) => comment.id)));
 	const pending = Object.fromEntries(Object.entries(state.pending).filter(([key]) => !goneKeys.has(key)));
 	savePending(pending);
@@ -766,6 +786,7 @@ export const useArtifactCommentsStore = create<ArtifactCommentsState>((set, get)
 		const thread = state.pending[key]?.threads?.find((item) => item.id === threadId);
 		if (!thread?.comments.some((comment) => comment.id === commentId)) return state;
 		const first = thread.comments[0]!.id === commentId;
+		if (first) deliveredThreads.delete(threadId);
 		return {
 			...changeThreads(state, key, (threads) => (first ? threads.filter((item) => item !== thread)
 				: threads.map((item) => (item === thread ? { ...item, comments: item.comments.filter((comment) => comment.id !== commentId) } : item)))),

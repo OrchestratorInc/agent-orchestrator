@@ -26,7 +26,7 @@ import { WebSocket, createWebSocketStream } from "ws";
 import { agentBrowserRunning, agentViewerUrl, HOP_BY_HOP_HEADERS, listenOnStablePort } from "./agent-viewer";
 import { isUnreachableFetchError } from "./network-unreachable";
 import { previewCertificate } from "./preview-certificate";
-import { IncompatibleRemoteVersionError, readRemoteIdentity } from "./remote-request";
+import { IncompatibleRemoteVersionError, readRemoteIdentity, remoteUrl } from "./remote-request";
 import type { RemoteEntry } from "./remotes-store";
 
 // Loopback proxy fronting one remote AO daemon. It exists because the renderer
@@ -68,6 +68,7 @@ type PreviewTarget = { sessionId: string; kind: "static" | "app" | "artifact" | 
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
 type ProxyRequest = Readable & { headers: IncomingHttpHeaders; url?: string; method?: string };
 type ProxyResponse = Writable & {
+	req: ProxyRequest;
 	headersSent: boolean;
 	writableFinished: boolean;
 	socket?: object | null;
@@ -187,16 +188,14 @@ function equalsToken(candidate: string, token: string): boolean {
 	return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING): Promise<ActiveProxy> {
+export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING, onHeard?: () => void): Promise<ActiveProxy> {
 	const token = randomBytes(16).toString("hex");
 	const corsHeaders: Record<string, string> = {
 		"access-control-allow-origin": rendererOrigin,
 		"access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 		vary: "origin",
 	};
-	const upstream = new URL(entry.url.includes("://") ? entry.url : `http://${entry.url}`);
-	if (!["http:", "https:"].includes(upstream.protocol) || upstream.username || upstream.password)
-		throw new Error("remote host must use an HTTP(S) URL without embedded credentials");
+	const upstream = remoteUrl(entry, "");
 	const secure = upstream.protocol === "https:";
 	// A preview's origin is stable per host, session and kind, and unguessable
 	// without the host's password: a dev-server restart or a reconnect keeps
@@ -417,6 +416,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			if (session.destroyed) return;
 			const quiet = session.socket.bytesRead === received;
 			received = session.socket.bytesRead;
+			if (!quiet && (tunneled.has(session) || !secure)) onHeard?.();
 			if (awaitingPong && quiet) return void session.destroy(new Error("upstream stopped answering pings"));
 			if (!awaitingPong) awaitingPong = session.ping(() => { awaitingPong = false; });
 		}, timing.pingMs);
@@ -545,7 +545,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 
 	const answerUpstreamFailure = (res: ProxyResponse, error: Error, method: string | undefined, path: string, kind?: PreviewTarget["kind"]): void => {
 		warn(`upstream ${upstream.host} failed on ${method} ${safeLogPath(path, kind)} (${failureText(error)}); answering 502`);
-		if (res.headersSent) {
+		// Chromium reads a video on after a dropped connection, but gives up on an error answer.
+		if (res.headersSent || /^bytes=[1-9]/.test(res.req.headers.range ?? "")) {
 			// With an error, as in relayResponse.
 			res.destroy(error);
 			return;
@@ -837,6 +838,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			} catch (error) {
 				if (closing || unreachable(error)) answerUpstreamFailure(res, error as Error, req.method, path, preview?.kind);
 				else answerIdentityFailure(res, error, req.method, path, preview?.kind);
+				releaseStream();
+				return;
 			}
 			// Only a request sent over the session keeps its slot.
 			if (!session || left || res.writableEnded) releaseStream();

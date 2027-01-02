@@ -1,0 +1,16 @@
+diff --git a/node_modules/react-native/Libraries/Components/ScrollView/ScrollView.js b/node_modules/react-native/Libraries/Components/ScrollView/ScrollView.js
+index 5c7974f..09ca69e 100644
+--- a/node_modules/react-native/Libraries/Components/ScrollView/ScrollView.js
++++ b/node_modules/react-native/Libraries/Components/ScrollView/ScrollView.js
+@@ -1864,6 +1864,11 @@ class ScrollView extends React.Component<ScrollViewProps, ScrollViewState> {
+       ...otherProps,
+       alwaysBounceHorizontal,
+       alwaysBounceVertical,
++      // Orchestrator hides scroll bars unless a screen asks for one.
++      showsHorizontalScrollIndicator:
++        this.props.showsHorizontalScrollIndicator ?? false,
++      showsVerticalScrollIndicator:
++        this.props.showsVerticalScrollIndicator ?? false,
+       style: StyleSheet.compose(baseStyle, this.props.style),
+       // Override the onContentSizeChange from props, since this event can
+       // bubble up from TextInputs

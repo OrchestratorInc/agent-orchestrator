@@ -7,6 +7,7 @@ package config
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -24,10 +25,17 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
-// EnvCanvas is set to "1" on a chat session's `ao mcp` server when the design
-// canvas (Developer mode) was on as the session started; the server then
-// offers the canvas tools.
-const EnvCanvas = "AO_CANVAS"
+// EnvBrowserScripts is set to "0" on a chat session's `ao mcp` server when
+// browser scripts are off, so browser_run is not offered.
+const EnvBrowserScripts = "AO_BROWSER_SCRIPTS"
+
+// EnvBackgroundCI is set to "1" on a chat session's `ao mcp` server when
+// Background CI was on as the session started; the server then offers pr_watch.
+const EnvBackgroundCI = "AO_BACKGROUND_CI"
+
+// EnvQuickReplies is set to "1" on an Orchestrator V2 orchestrator's `ao mcp`
+// server, which then offers suggest_replies.
+const EnvQuickReplies = "AO_QUICK_REPLIES"
 
 // EnvConnectorToken carries a session's connector token to an agent CLI and to the ao-mcp it starts.
 const EnvConnectorToken = "AO_CONNECTOR_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential.
@@ -255,6 +263,8 @@ type Config struct {
 	// (AO_CLOUD_CONTROL_PLANE_URL). When set it must be an http(s) URL; empty
 	// means no control plane is configured, which keeps the cloud offering off.
 	CloudControlPlaneURL string
+	LocalOnly            bool
+	LocalOnlyForced      bool
 	// AgentBrowserURL is the host's agent browser (AO_AGENT_BROWSER_URL): the
 	// Chromium its sessions' agents drive, which clients show as the agent's
 	// tab through /sessions/{id}/agent-browser. A loopback http URL; empty
@@ -616,7 +626,53 @@ func Load() (Config, error) {
 	}
 	cfg.StateDir, cfg.DataDir, cfg.RunFilePath = stateDir, dataDir, runFile
 
+	if raw := strings.TrimSpace(os.Getenv(EnvLocalOnly)); raw != "" {
+		if cfg.LocalOnlyForced, err = parseToggleEnv(EnvLocalOnly, raw); err != nil {
+			return Config{}, err
+		}
+	}
+	if cfg.LocalOnlyForced || LocalOnlySaved(dataDir) {
+		cfg.applyLocalOnly()
+	}
 	return cfg, nil
+}
+
+// EnvLocalOnly turns Local only on, whatever is saved.
+const EnvLocalOnly = "AO_LOCAL_ONLY"
+
+const localOnlyFile = "local_only"
+
+func (c *Config) applyLocalOnly() {
+	c.LocalOnly = true
+	c.Telemetry.Remote = TelemetryRemoteOff
+	c.Telemetry.SentryDSN = ""
+	c.CloudOffering = false
+	c.CloudControlPlaneURL = ""
+	c.HarnessUpdateChecks = false
+}
+
+// LocalOnlySaved reports the choice saved in dataDir; one that cannot be read counts as on.
+func LocalOnlySaved(dataDir string) bool {
+	_, err := os.Stat(filepath.Join(dataDir, localOnlyFile))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// SaveLocalOnly saves the choice; a daemon follows it from its next start.
+func SaveLocalOnly(dataDir string, on bool) error {
+	path := filepath.Join(dataDir, localOnlyFile)
+	if !on {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errors.Errorf("turn Local only off: %w", err)
+		}
+		return nil
+	}
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return errors.Errorf("turn Local only on: %w", err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return errors.Errorf("turn Local only on: %w", err)
+	}
+	return nil
 }
 
 // telemetryEnvKeys are the variables the desktop stamps on the daemon so it
@@ -635,7 +691,7 @@ var telemetryEnvKeys = []string{
 
 // ScrubTelemetryEnv removes the telemetry export variables from the process
 // environment after Load has consumed them. Every child the daemon starts
-// (tmux and pty shells, ACP agents, git) inherits os.Environ(), so without this
+// (terminal shells, ACP agents, git) inherits os.Environ(), so without this
 // an agent working on the AO repo that boots a test daemon with a scratch
 // AO_DATA_DIR inherits the export settings and the host app's version, mints a
 // fresh install id, and reports to the production PostHog project as a new

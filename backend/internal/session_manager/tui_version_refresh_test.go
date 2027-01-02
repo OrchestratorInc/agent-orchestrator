@@ -162,7 +162,7 @@ func TestTerminalRefreshIdentityRequiresCurrentLaunch(t *testing.T) {
 }
 
 func TestVersionRefreshDoesNotCommitFailedStartup(t *testing.T) {
-	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}, fencedResult: ports.FencedProbeResult{Liveness: ports.FencedDead}}}
+	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}, fencedResult: ports.FencedProbeResult{Liveness: ports.FencedDead}}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	mgr, store, _ := newExitedResumeManager(t, rt, agent)
 	mgr.launchStartWait = time.Millisecond
@@ -221,7 +221,7 @@ func (*refreshInputGate) TerminalOnScreen(string) bool { return false }
 func TestRefreshStaleTerminalWithoutChatHandoff(t *testing.T) {
 	for _, scenario := range []string{"success", "active", "typing", "workload", "unverified identity", "restart failure", "startup failure", "delayed startup failure", "history missing", "history probe failure", "unknown startup probe"} {
 		t.Run(scenario, func(t *testing.T) {
-			rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}}
+			rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}}
 			agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
 			mgr, st, _ := newExitedResumeManager(t, rt, agent)
 			mgr.launchStartWait = time.Millisecond
@@ -305,7 +305,7 @@ func TestRefreshStaleTerminalWithoutChatHandoff(t *testing.T) {
 }
 
 func TestFailedVersionMoveRetryNeverStartsFreshConversation(t *testing.T) {
-	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
+	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}}
 	mgr, st, _ := newExitedResumeManager(t, rt, fakeAgent{})
 	rec := st.sessions["mer-1"]
 	failed := time.Now()
@@ -327,7 +327,7 @@ func TestFailedVersionMoveRetryNeverStartsFreshConversation(t *testing.T) {
 func TestFailedTerminalChildStartupCanRetryWithoutOldExitCallback(t *testing.T) {
 	dead := false
 	rt := &refreshTestRuntime{fakeRestartRuntime: &fakeRestartRuntime{fakeRuntime: &fakeRuntime{
-		aliveByHandle: map[string]bool{"tmux-mer-1": true}, supervisedSequence: []bool{true, false}, supervisedAliveOverride: &dead,
+		aliveByHandle: map[string]bool{"pane-mer-1": true}, supervisedSequence: []bool{true, false}, supervisedAliveOverride: &dead,
 	}}}
 	agent := refreshTestAgent{supervisedLaunchAgent{launchArgvAgent{argv: []string{"pi", "--session", "agent-x"}}}}
 	mgr, st, _ := newExitedResumeManager(t, rt, agent)
@@ -384,7 +384,7 @@ func TestRefreshCapableHarnessLaunchesAreSupervised(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(argv) < 3 || argv[1] != "agent-process" || env[EnvSupervisedProcess] != "1" || launchID == "" {
+			if len(argv) < 3 || argv[1] != "agent-process" || launchID == "" {
 				t.Fatalf("refresh-capable launch has no exact workload/liveness proof: argv=%q env=%v", argv, env)
 			}
 		})

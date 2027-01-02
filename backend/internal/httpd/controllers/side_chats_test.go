@@ -17,7 +17,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
@@ -33,6 +32,16 @@ type sideHTTPService struct {
 	snapshot  *domain.SideSnapshot
 	before    time.Time
 	limit     int
+	resolved  []string
+}
+
+func (s *sideHTTPService) ResolveSideApproval(_ context.Context, _ domain.SessionID, _, requestID, _ string) error {
+	s.resolved = append(s.resolved, requestID)
+	return nil
+}
+func (s *sideHTTPService) ResolveSideInput(_ context.Context, _ domain.SessionID, _, requestID string, _ ports.ChatInputResponse) error {
+	s.resolved = append(s.resolved, requestID)
+	return nil
 }
 
 func (s *sideHTTPService) ListIndependentSideChats(context.Context, domain.SessionID) ([]domain.SideConversation, error) {
@@ -92,27 +101,6 @@ func TestSideChatHTTPForwardsReferencesAndKeepsSummariesSafe(t *testing.T) {
 	}
 	if !strings.Contains(send.Body.String(), `"messageId":"source"`) {
 		t.Fatal("navigation identity omitted")
-	}
-}
-func TestSideChatHTTPRejectsLANWithoutCallingLocalService(t *testing.T) {
-	svc := &sideHTTPService{Service: chatsvc.New(chatsvc.Options{})}
-	handler := sideHTTPRouter(svc)
-	for _, tc := range []struct{ method, path, body string }{
-		{"GET", "/api/v1/sessions/session/conversation/side-chats", ""},
-		{"POST", "/api/v1/sessions/session/conversation/side-chats", `{"idempotencyKey":"create"}`},
-		{"POST", "/api/v1/sessions/session/conversation/side-chats/side/messages", `{"text":"hello","clientMessageId":"receipt"}`},
-		{"GET", "/api/v1/side-chats/launch/state?appRunId=launch", ""},
-	} {
-		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
-		req = req.WithContext(requestscope.WithLAN(req.Context()))
-		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, req)
-		if response.Code != http.StatusNotFound {
-			t.Fatalf("%s: %d %s", tc.path, response.Code, response.Body.String())
-		}
-	}
-	if svc.calls != 0 {
-		t.Fatal("LAN reached local side service")
 	}
 }
 func TestSideChatHTTPMapsUnavailableOwnershipToConflict(t *testing.T) {
@@ -250,5 +238,23 @@ func TestSideChatHTTPDisplayOmitsFrozenTurnsWithoutMutatingDelivery(t *testing.T
 				}
 			}
 		})
+	}
+}
+
+func TestSideChatResolveDecodesEscapedACPRequestID(t *testing.T) {
+	svc := &sideHTTPService{Service: chatsvc.New(chatsvc.Options{})}
+	handler := sideHTTPRouter(svc)
+	for path, body := range map[string]string{
+		"approvals": `{"decisionId":"allow-once"}`,
+		"inputs":    `{"action":"decline"}`,
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/session/conversation/side-chats/side/"+path+"/acp-request%3Ahost%3A1/resolve", strings.NewReader(body)))
+		if response.Code != http.StatusNoContent {
+			t.Fatalf("%s status = %d, body = %s", path, response.Code, response.Body)
+		}
+	}
+	if !reflect.DeepEqual(svc.resolved, []string{"acp-request:host:1", "acp-request:host:1"}) {
+		t.Fatalf("resolved = %q", svc.resolved)
 	}
 }

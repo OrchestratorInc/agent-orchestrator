@@ -10,7 +10,11 @@ vi.mock("../../../lib/telemetry", async (importOriginal) => ({ ...(await importO
 vi.mock("../../../lib/cloud-suggestions/daemon", async (importOriginal) => ({ ...(await importOriginal<object>()), reportRequestOutcome: vi.fn(async () => undefined) }));
 
 // Each session's move is scripted: what its checks find and how its move ends.
-type Script = { unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean };
+type Script = {
+	unavailable?: string; access?: "sign_in" | "github"; completeError?: boolean; changes?: number; untracked?: boolean; withheld?: number; outcome: "moved" | "failed"; newProject?: boolean;
+	/** Moves until it is cancelled ("cancelled"), or finishes although a cancel came ("too-late"). */
+	cancel?: "cancelled" | "too-late" | "unsupported";
+};
 const scripts = vi.hoisted(() => new Map<string, Script>());
 const started = vi.hoisted(() => [] as string[]);
 // The Cloud project each start was told to move into ("" for none: it creates one when Cloud has none).
@@ -22,7 +26,15 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 		const [error, setError] = useState<Error>();
 		const [moving, setMoving] = useState(false);
 		const created = useRef<string>(undefined);
+		const ending = useRef<() => void>(undefined);
 		return {
+			canCancel: script.cancel !== "unsupported",
+			cancelTooLate: false,
+			cancel: async () => {
+				ending.current?.();
+				const move = { kind: "cancel", sessionId: session.id, moveId: "m", orgId: "org", title: session.title, agentWasRunning: true };
+				return script.cancel === "cancelled" ? { move, outcome: { agentStopped: false } } : undefined;
+			},
 			loading: false,
 			unavailable: script.unavailable,
 			access: script.access,
@@ -43,8 +55,9 @@ vi.mock("../../../hooks/useSessionMove", () => ({
 				started.push(session.id);
 				startedInto.push(options.projectId ?? "");
 				setMoving(true);
-				await Promise.resolve();
+				await (script.cancel ? new Promise<void>((resolve) => { ending.current = resolve; }) : Promise.resolve());
 				setMoving(false);
+				if (script.cancel === "cancelled") return undefined;
 				// With no Cloud project for the repository, the move creates one unless told which to use.
 				const projectId = script.newProject ? options.projectId ?? `created-by-${session.id}` : "cp";
 				if (script.newProject && !options.projectId) created.current = projectId;
@@ -118,6 +131,40 @@ describe("moving several sessions", () => {
 		expect(capture).toHaveBeenCalledWith("ao.renderer.cloud_suggestion_accepted", expect.objectContaining({ rule: "plan_workers_strain", result: "moved" }));
 		expect(useCloudSuggestionsStore.getState().history.open).toEqual({});
 		expect(useCloudSuggestionsStore.getState().visible).toEqual([]);
+	});
+
+	it("cancels the running move and starts none of the rest", async () => {
+		scripts.set("w2", { outcome: "moved", cancel: "cancelled" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(started).toEqual(["w1", "w2"]));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(await screen.findByText("Move cancelled · billing: w2 stays on this computer, as it was.")).toBeInTheDocument();
+		expect(started).toEqual(["w1", "w2"]);
+		const status = (id: string) => document.querySelector(`[data-move-row="${id}"]`)?.getAttribute("data-move-status");
+		expect(["w1", "w2", "w3"].map(status)).toEqual(["moved", "ready", "ready"]);
+		await userEvent.click(screen.getByRole("button", { name: "Close" }));
+		expect(screen.queryByTestId("move-sessions-dialog")).not.toBeInTheDocument();
+	});
+
+	it("lets a move too late to cancel finish, then stops", async () => {
+		scripts.set("w1", { outcome: "moved", cancel: "too-late" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(await screen.findByText("Moved to cloud")).toBeInTheDocument();
+		expect(started).toEqual(["w1"]);
+	});
+
+	it("hides Cancel while a session moves whose Orchestrator is too old to cancel", async () => {
+		scripts.set("w1", { outcome: "moved", cancel: "unsupported" });
+		renderWithApp(<MoveSessionsDialog />, sessions);
+		open();
+		await userEvent.click(screen.getByRole("button", { name: "Move to cloud" }));
+		await waitFor(() => expect(started).toEqual(["w1"]));
+		expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
 	});
 
 	it("creates a repository's Cloud project once and moves the rest into it", async () => {

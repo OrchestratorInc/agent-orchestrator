@@ -223,6 +223,30 @@ it("records immediately and drains cold-start audio before stop", async () => {
 	await socket.emit({ type: "listening" });
 	expect(socket.send.mock.calls.map((call) => call[0])).toEqual([audio.buffer, '{"type":"stop"}']);
 	expect(events.filter((event) => event.type === "listening")).toHaveLength(1);
+	expect(events.filter((event) => event.type === "engine")).toEqual([
+		{ type: "engine", ready: false },
+		{ type: "engine", ready: true },
+	]);
+	off();
+});
+it.each([
+	["off", 1],
+	["on", 0],
+])("with sounds %s, counts an early word towards stopping on silence %i times", async (sounds, stops) => {
+	localStorage.setItem("ao.dictation.sounds", sounds);
+	localStorage.setItem("ao.dictation.mode", "auto");
+	const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	await vi.waitFor(() => expect(events).toContainEqual({ type: "listening" }));
+	const socket = Socket.instances[0];
+	await socket.emit({ type: "listening" });
+	Worklet.instances[0].port.onmessage?.({ data: new Float32Array(800).fill(0.5) });
+	for (let i = 0; i < 45; i++) Worklet.instances[0].port.onmessage?.({ data: new Float32Array(800) });
+	await new Promise((resolve) => setTimeout(resolve));
+	clock.mockRestore();
+	expect(socket.send.mock.calls.filter(([data]) => data === '{"type":"stop"}')).toHaveLength(stops);
 	off();
 });
 it("discards queued audio and ignores engine readiness after cancellation", async () => {
@@ -257,6 +281,17 @@ it("reports permission failure and ignores native callbacks while using Phonon",
 	for (const listener of mocks.nativeListeners) listener({ type: "end", text: "stale" });
 	await Socket.instances[0].emit({ type: "listening" });
 	expect(events).toEqual([{ type: "error", message: "Microphone permission denied" }]);
+	off();
+});
+it("explains that the saved microphone is not connected, although the browser gives no message", async () => {
+	localStorage.setItem("ao.dictation.microphone", "unplugged-headset");
+	microphone.mockRejectedValue(Object.assign(new Error(""), { name: "OverconstrainedError" }));
+	const events: DictationEvent[] = [];
+	const off = dictationClient.onEvent((event) => events.push(event));
+	await dictationClient.start();
+	await vi.waitFor(() => expect(events).toHaveLength(1));
+	expect(microphone).toHaveBeenCalledWith(expect.objectContaining({ audio: expect.objectContaining({ deviceId: { exact: "unplugged-headset" } }) }));
+	expect(events).toEqual([{ type: "error", message: "Your selected microphone isn’t connected. Connect it, or choose another in Settings → Dictation." }]);
 	off();
 });
 it("uses the native helper only when native macOS is selected", async () => {

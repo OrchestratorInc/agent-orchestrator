@@ -3,10 +3,8 @@
 // ch-tagged wire protocol, alongside a session-state channel fed by the CDC
 // broadcaster.
 //
-// The runtime is selected by runtimeselect: tmux on Linux and for legacy macOS
-// handles, a detached native PTY host for new macOS handles, and ConPTY on
-// Windows. tmux spawns an attach CLI on a local PTY via ptyexec; detached hosts
-// use a loopback connection and framing protocol directly (no attach CLI).
+// Every session runs in a detached PTY host (ConPTY on Windows), reached over a
+// loopback connection and framing protocol.
 //
 // Per-client attach (no shared PTY, no replay buffer): the multiplexer owns the
 // session's screen state and scrollback, and answers every fresh attach with
@@ -15,8 +13,8 @@
 // ring to late subscribers loses exactly that handshake (it is emitted once, at
 // the head of the stream), which left clients without mouse reporting (wheel
 // scroll dead). Spawning a fresh attach per client makes the runtime re-send
-// it, every time, by construction. The cost is one client process (tmux) or one
-// loopback connection (conpty) per open pane per connection.
+// it, every time, by construction. The cost is one
+// loopback connection per open pane per connection.
 //
 // Boundaries (see docs/architecture.md):
 //

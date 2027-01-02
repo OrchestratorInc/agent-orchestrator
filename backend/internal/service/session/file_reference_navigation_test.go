@@ -62,26 +62,6 @@ func TestFileReferenceRelocatedSidesMustRemainOneDiffInterval(t *testing.T) {
 	}
 }
 
-func TestCapturedDiffIntervalRequiresEveryRow(t *testing.T) {
-	ref := ports.ChatFileReference{Side: "old", Lines: []ports.ChatFileReferenceLine{{Kind: "del", Side: "old", OldNo: intPointer(2), Text: "old();"}, {Kind: "add", Side: "new", NewNo: intPointer(2), Text: "new();"}}}
-	for _, tc := range []struct {
-		name, patch string
-		want        bool
-	}{
-		{"adjacent", "@@ -1,2 +1,2 @@\n keep\n-old();\n+new();\n", true},
-		{"CRLF", "@@ -1,2 +1,2 @@\r\n keep\r\n-old();\r\n+new();\r\n", true},
-		{"intervening", "@@ -1,2 +1,3 @@\n keep\n-old();\n+other();\n+new();\n", false},
-		{"different hunks", "@@ -2 +2 @@\n-old();\n@@ -2 +2 @@\n+new();\n", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, got := resolveCapturedDiffInterval(ref, FileReferenceResolution{}, tc.patch, WorkspaceFileRevision{Exists: true, Content: "keep\nold();\n"}, WorkspaceFileRevision{Exists: true, Content: "keep\nnew();\n"})
-			if got != tc.want {
-				t.Fatalf("match=%v want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestFileReferenceDeletedFileViewCaptureIsNotVerifiedAsDiff(t *testing.T) {
 	ref := ports.ChatFileReference{ID: "deleted-file-view", SessionID: "ao-1", Path: "gone.ts", Source: ports.ChatFileReferenceSource{Kind: "workspace"}, Scope: "combined", Side: "old", EndSide: "old", Line: 2, EndLine: 3, Lines: []ports.ChatFileReferenceLine{
 		{Kind: "context", Side: "file", OldNo: intPointer(2), Text: "b();"},

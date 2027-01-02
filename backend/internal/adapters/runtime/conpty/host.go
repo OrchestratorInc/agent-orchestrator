@@ -64,7 +64,7 @@ type ServeConfig struct {
 // invoked via the returned ShutdownFunc. It pumps PTY output into the ring
 // and broadcasts to all clients, accepts new clients (replaying ring snapshot),
 // and dispatches client messages. On PTY exit it broadcasts a status update
-// but stays alive (keep-alive, mirroring tmux behavior). Returns when shut down.
+// but stays alive (keep-alive). Returns when shut down.
 func Serve(ctx context.Context, cfg ServeConfig) error {
 	return newHost(cfg).run(ctx)
 }
@@ -233,6 +233,7 @@ func (h *host) run(ctx context.Context) error {
 	// runAcceptLoop accepts connections until the listener closes. A listener
 	// close is normal (shutdown or external) and is treated as success.
 	h.runAcceptLoop()
+	h.shutdown()
 	return nil
 }
 
@@ -592,8 +593,8 @@ func (h *host) handleConn(conn net.Conn) {
 	// alternate-screen / mouse / bracketed-paste handshake a full-screen
 	// program prints once at startup is the first thing it forgets; without
 	// the prefix a late attacher renders the replay in its normal buffer with
-	// mouse reporting off and cannot scroll the program (#5039). tmux re-sends
-	// these on every attach, and the mux layer relies on the runtime doing so
+	// mouse reporting off and cannot scroll the program (#5039). The mux
+	// layer relies on the runtime re-sending these on every attach
 	// (internal/terminal/attachment.go).
 	//
 	// Restore re-scans the snapshot under h.mu, so PTY output waits for it.
@@ -716,7 +717,10 @@ func (h *host) handleClientMsg(conn net.Conn, msgType byte, payload []byte) {
 		if exited {
 			codePtr = &code
 		}
-		h.sendTo(conn, statusFrame(alive, pid, codePtr))
+		h.mu.Lock()
+		cols, rows := h.curCols, h.curRows
+		h.mu.Unlock()
+		h.sendTo(conn, sizedStatusFrame(alive, pid, codePtr, cols, rows))
 
 	case MsgWatchForegroundReq:
 		// The watcher gets the current state at once, then each change.
@@ -754,9 +758,13 @@ var replayEndFrame, _ = EncodeMessage(MsgReplayEnd, nil)
 
 // statusFrame builds a MsgStatusRes frame.
 func statusFrame(alive bool, pid int, exitCode *int) []byte {
+	return sizedStatusFrame(alive, pid, exitCode, 0, 0)
+}
+
+func sizedStatusFrame(alive bool, pid int, exitCode *int, cols, rows int) []byte {
 	sp := StatusPayload{
 		Alive: alive, PID: pid, ExitCode: exitCode,
-		ProtocolVersion: conPTYHostProtocolVersion,
+		ProtocolVersion: conPTYHostProtocolVersion, Cols: cols, Rows: rows,
 	}
 	b, _ := json.Marshal(sp)
 	frame, _ := EncodeMessage(MsgStatusRes, b) // b is small JSON, never overflows uint32

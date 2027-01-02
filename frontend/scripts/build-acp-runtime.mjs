@@ -19,8 +19,8 @@ import {
 	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
 	patchClaudeHistoryReplay,
-	patchClaudePlaceholderTurn,
 	patchClaudeSharedHost,
+	patchClaudeSteering,
 	patchClaudeDenyReason,
 	patchClaudePermissionFallback,
 	pruneNodeDistribution,
@@ -94,8 +94,8 @@ patchClaudeHibernationCheck(claudeAdapter);
 patchClaudeMcpServers(claudeAdapter);
 patchClaudeBackgroundTasks(claudeAdapter);
 patchClaudeSharedHost(claudeAdapter);
+patchClaudeSteering(claudeAdapter);
 patchClaudeHistoryReplay(claudeAdapter);
-patchClaudePlaceholderTurn(claudeAdapter);
 patchClaudePermissionFallback(join(dirname(claudeAdapter), "..", "session-mode.js"), claudeAdapter);
 patchClaudeDenyReason(claudeAdapter);
 

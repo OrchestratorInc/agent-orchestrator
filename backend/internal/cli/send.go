@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,9 +16,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type sendOptions struct {
+	files           []string
 	session         string
 	message         string
 	steer           bool
@@ -53,20 +56,30 @@ type sendAPIResponse struct {
 // POST /api/v1/sessions/{id}/send. The CLI keeps its own copy so it need not
 // import httpd.
 type sendAPIRequest struct {
-	UserAuthored    bool   `json:"userAuthored,omitempty"`
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	SenderName      string `json:"senderName,omitempty"`
-	Message         string `json:"message"`
+	ClientMessageID string         `json:"clientMessageId,omitempty"`
+	UserAuthored    bool           `json:"userAuthored,omitempty"`
+	SenderSessionID string         `json:"senderSessionId,omitempty"`
+	SenderName      string         `json:"senderName,omitempty"`
+	SenderHost      *senderHostAPI `json:"senderHost,omitempty"`
+	Message         string         `json:"message"`
+}
+
+// senderHostAPI mirrors the daemon's MessageSenderHost: who sent a --host message, on its own machine.
+type senderHostAPI struct {
+	HostID    string `json:"hostId"`
+	SessionID string `json:"sessionId"`
+	ProjectID string `json:"projectId,omitempty"`
 }
 
 // The steering DTOs mirror the daemon conversation API without coupling the
 // thin CLI to the HTTP controller package.
 type conversationMessageAPIRequest struct {
-	Text            string `json:"text"`
-	ClientMessageID string `json:"clientMessageId"`
-	SenderSessionID string `json:"senderSessionId,omitempty"`
-	SenderName      string `json:"senderName,omitempty"`
-	RecoverOnly     bool   `json:"recoverOnly,omitempty"`
+	Text            string         `json:"text"`
+	ClientMessageID string         `json:"clientMessageId"`
+	SenderSessionID string         `json:"senderSessionId,omitempty"`
+	SenderName      string         `json:"senderName,omitempty"`
+	SenderHost      *senderHostAPI `json:"senderHost,omitempty"`
+	RecoverOnly     bool           `json:"recoverOnly,omitempty"`
 }
 
 type steerOrSendAPIResponse struct {
@@ -127,10 +140,11 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringArrayVar(&opts.files, "attach", nil, "File to send from this machine (repeat for more files)")
 	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required unless given as the first argument)")
-	cmd.Flags().StringVar(&opts.message, "message", "", "Message body (required unless given as an argument, or with --recover-only)")
+	cmd.Flags().StringVar(&opts.message, "message", "", "Message body (optional with --attach or --recover-only)")
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
-	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
+	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable delivery handle for --steer or --attach")
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
 	cmd.Flags().BoolVar(&opts.wait, "wait", false, "After sending, wait until the session finishes a turn or asks for an answer")
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", 10*time.Minute, "With --wait, give up after this long and exit 4")
@@ -141,6 +155,9 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error {
 	if opts.recoverOnly {
 		return usageError{errors.New("usage: --wait cannot be combined with --recover-only")}
+	}
+	if c.host != "" && c.daemonHosted() {
+		return usageError{errors.New("--host doesn't take --wait")}
 	}
 	if err := opts.usage(); err != nil {
 		return err
@@ -157,14 +174,23 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 		return err
 	}
 	if before.Session.Activity.State == "active" && !opts.steer {
-		return fmt.Errorf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
-			"run `ao session wait %[1]s` first, or add --steer. The message was not sent", session)
+		return errors.New(c.onHost(fmt.Sprintf("%[1]s is in the middle of a turn, so --wait would return when that turn ends, before this message is answered; "+
+			"run `ao session wait %[1]s` first, or add --steer. The message was not sent", session)))
 	}
 	delivery, err := c.sendMessage(cmd.Context(), opts)
 	if err != nil {
 		return err
 	}
 	c.printSendDelivery(opts, delivery)
+	if opts.steer && delivery == "queued" {
+		if opts.result != nil {
+			if err := writeJSON(cmd.OutOrStdout(), opts.result); err != nil {
+				return err
+			}
+		}
+		return errors.New(c.onHost(fmt.Sprintf("the message was sent, but the running turn of %[1]s did not take it, so it is queued behind that turn; do not send it again. "+
+			"Read the answer later with `ao session history %[1]s --limit 1`", session)))
+	}
 	var wait sessionWaitResult
 	waitOpts := sessionWaitOptions{
 		timeout: opts.timeout, interval: 2 * time.Second,
@@ -246,7 +272,10 @@ func (c *commandContext) printSendDelivery(opts sendOptions, delivery string) {
 	if opts.steer || opts.result != nil {
 		return
 	}
-	session := strings.TrimSpace(opts.session)
+	_ = writeSendDelivery(c.deps.Out, strings.TrimSpace(opts.session), delivery)
+}
+
+func writeSendDelivery(out io.Writer, session, delivery string) error {
 	var line string
 	switch delivery {
 	case "seen_active":
@@ -258,20 +287,24 @@ func (c *commandContext) printSendDelivery(opts sendOptions, delivery string) {
 	default:
 		line = "Orchestrator accepted the message for %s; delivery to the agent is not confirmed."
 	}
-	_, _ = fmt.Fprintf(c.deps.Out, line+"\n", session)
+	_, err := fmt.Fprintf(out, line+"\n", session)
+	return err
 }
 
 func (opts sendOptions) usage() error {
 	if opts.recoverOnly && !opts.steer {
 		return usageError{errors.New("usage: --recover-only requires --steer")}
 	}
-	if strings.TrimSpace(opts.clientMessageID) != "" && !opts.steer {
-		return usageError{errors.New("usage: --client-message-id requires --steer")}
+	if len(opts.files) > 0 && opts.recoverOnly {
+		return usageError{errors.New("usage: --attach cannot be combined with --recover-only")}
+	}
+	if strings.TrimSpace(opts.clientMessageID) != "" && !opts.steer && len(opts.files) == 0 {
+		return usageError{errors.New("usage: --client-message-id requires --steer or --attach")}
 	}
 	if opts.recoverOnly && strings.TrimSpace(opts.clientMessageID) == "" {
 		return usageError{errors.New("usage: --recover-only requires --client-message-id")}
 	}
-	if !opts.recoverOnly && strings.TrimSpace(opts.message) == "" {
+	if !opts.recoverOnly && len(opts.files) == 0 && strings.TrimSpace(opts.message) == "" {
 		return usageError{errors.New("usage: --message is required")}
 	}
 	return nil
@@ -279,7 +312,7 @@ func (opts sendOptions) usage() error {
 
 // sendMessage sends the message and, for a plain send, returns the daemon's
 // delivery state (empty from a daemon that does not report one). Steering
-// reports its own receipt and returns no state.
+// prints its own receipt and returns its outcome.
 func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (string, error) {
 	if err := opts.usage(); err != nil {
 		return "", err
@@ -291,12 +324,17 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 	if opts.result != nil {
 		opts.result.SessionID = session
 	}
-	message := opts.message
-	name, sender := c.sender(ctx)
+	handle := deliveryHandle(strings.TrimSpace(opts.clientMessageID), opts.files)
+	toCloud := c.onCloud() && !c.daemonHosted()
+	if toCloud && handle == "" {
+		handle = uuid.NewString()
+	}
+	name, sender, host := c.sender(ctx)
+	message := domain.WithoutSenderHeader(opts.message, name, c.fromSession)
 	prefix := "[from " + sender + "] "
 	if sender == "" {
 		prefix = "[via " + name + "] "
-		if strings.HasPrefix(strings.TrimSpace(opts.message), "/") {
+		if strings.HasPrefix(strings.TrimSpace(message), "/") {
 			prefix = ""
 		}
 	}
@@ -311,9 +349,14 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		// Read the receipt leniently: an older daemon or a 204 may carry less.
 		raw := &rawResponse{}
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, raw)
+			return c.postMessage(ctx, path+"/send", sendAPIRequest{ClientMessageID: handle, Message: message, SenderSessionID: sender, SenderName: name, SenderHost: host, UserAuthored: sender == ""}, raw, opts.files, handle)
 		})
 		if err != nil && !raw.succeeded {
+			var refused apiResponseError
+			var cut *json.SyntaxError
+			if toCloud && len(opts.files) == 0 && (errors.Is(err, errDaemonUnavailable) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &cut) || errors.As(err, &refused) && refused.StatusCode >= 500) {
+				return "", fmt.Errorf("%w; the message may have arrived; repeat the same command with --steer --client-message-id %s, which cannot deliver it twice", err, handle)
+			}
 			return "", err
 		}
 		var receipt sendAPIResponse
@@ -331,18 +374,19 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 			delivery = "accepted"
 		}
 		if opts.result != nil {
+			opts.result.ClientMessageID = handle
 			opts.result.URL = receipt.URL
 			opts.result.DeliveryState = delivery
 		}
 		return delivery, nil
 	}
-	return "", c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
+	return c.steerMessage(ctx, path, message, sender, name, host, handle, opts.recoverOnly, opts.result, opts.files)
 }
 
-func (c *commandContext) sender(ctx context.Context) (name, session string) {
+func (c *commandContext) sender(ctx context.Context) (name, session string, host *senderHostAPI) {
 	name = c.fromSession
 	if name != "" && c.host == "" {
-		return "", name
+		return "", name, nil
 	}
 	if name == "" {
 		name = "ao send"
@@ -351,7 +395,11 @@ func (c *commandContext) sender(ctx context.Context) (name, session string) {
 		}
 	}
 	if c.host != "" {
-		name += " on " + c.machineName(ctx)
+		label, hostID := c.localHost(ctx)
+		name += " on " + label
+		if hostID != "" && c.fromSession != "" {
+			host = &senderHostAPI{HostID: hostID, SessionID: c.fromSession, ProjectID: strings.TrimSpace(os.Getenv("AO_PROJECT_ID"))}
+		}
 	}
 	name = strings.Map(func(r rune) rune {
 		if r == ']' || r == '#' || r == '\n' {
@@ -362,62 +410,71 @@ func (c *commandContext) sender(ctx context.Context) (name, session string) {
 	if runes := []rune(name); len(runes) > 60 {
 		name = string(runes[:60])
 	}
-	return name, ""
+	return name, "", host
 }
 
-func (c *commandContext) machineName(ctx context.Context) string {
+// localHost is this machine's name on the account (its host name when the account has none) and its host id.
+func (c *commandContext) localHost(ctx context.Context) (label, hostID string) {
 	var status remoteHostStatus
 	local := &commandContext{deps: c.deps}
-	if login, err := readCLILogin(); err == nil && login != nil && local.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status) == nil {
-		for _, host := range login.Hosts {
-			if host.HostID == status.HostID && host.Label != "" {
-				return host.Label
+	if local.doJSON(ctx, http.MethodGet, "mobile/status", nil, &status) == nil {
+		hostID = status.HostID
+		if login, err := readCLILogin(); err == nil && login != nil {
+			for _, host := range login.Hosts {
+				if host.HostID == hostID && host.Label != "" {
+					return host.Label, hostID
+				}
 			}
 		}
 	}
 	name, _ := os.Hostname()
-	return fitHostLabel(name)
+	return fitHostLabel(name), hostID
 }
 
 func (c *commandContext) steerMessage(
 	ctx context.Context,
-	sessionPath, message, sender, senderName, clientMessageID string,
+	sessionPath, message, sender, senderName string,
+	senderHost *senderHostAPI,
+	clientMessageID string,
 	recoverOnly bool,
-	into *sendResult,
-) error {
+	into *sendResult, files []string,
+) (string, error) {
 	if clientMessageID == "" {
 		clientMessageID = uuid.NewString()
 	}
 	var result steerOrSendAPIResponse
-	err := c.postJSON(ctx, sessionPath+"/conversation/steer-or-send", conversationMessageAPIRequest{
-		Text: message, ClientMessageID: clientMessageID, SenderSessionID: sender, SenderName: senderName, RecoverOnly: recoverOnly,
-	}, &result)
+	err := c.postMessage(ctx, sessionPath+"/conversation/steer-or-send", conversationMessageAPIRequest{
+		Text: message, ClientMessageID: clientMessageID, SenderSessionID: sender, SenderName: senderName, SenderHost: senderHost, RecoverOnly: recoverOnly,
+	}, &result, files, clientMessageID)
 	if err != nil {
 		var responseErr apiResponseError
 		hasResponseErr := errors.As(err, &responseErr)
 		if recoverOnly && hasResponseErr && responseErr.ErrorBody.Code == "CHAT_MESSAGE_NOT_RECEIVED" {
-			return fmt.Errorf("%w; nothing was delivered under handle %s, so it is safe to send again with --client-message-id %s",
+			return "", fmt.Errorf("%w; nothing was delivered under handle %s, so it is safe to send again with --client-message-id %s",
 				err, clientMessageID, clientMessageID)
 		}
 		if hasResponseErr && responseErr.ErrorBody.Code == "CHAT_STEER_UNCERTAIN" {
 			if recoverOnly {
-				return fmt.Errorf("%w; delivery handle %s remains unresolved and was not resent", err, clientMessageID)
+				return "", fmt.Errorf("%w; delivery handle %s remains unresolved and was not resent", err, clientMessageID)
 			}
-			return fmt.Errorf("%w; recover this delivery without resending it: %s", err, c.onHost(fmt.Sprintf(
+			return "", fmt.Errorf("%w; recover this delivery without resending it: %s", err, c.onHost(fmt.Sprintf(
 				"`ao send --session %s --steer --recover-only --client-message-id %s`",
 				strings.TrimPrefix(sessionPath, "sessions/"), clientMessageID)))
 		}
+		if len(files) > 0 {
+			return "", err
+		}
 		if errors.Is(err, errDaemonUnavailable) || !hasResponseErr || responseErr.StatusCode >= 500 {
-			return fmt.Errorf(
+			return "", fmt.Errorf(
 				"%w; outcome is unknown for delivery handle %s; retry safely with --client-message-id %s",
 				err, clientMessageID, clientMessageID)
 		}
-		return err
+		return "", err
 	}
 	if into != nil {
 		into.ClientMessageID = clientMessageID
 		into.Delivery = &result
-		return nil
+		return result.Outcome, nil
 	}
 
 	if result.Outcome == "steered" {
@@ -425,19 +482,26 @@ func (c *commandContext) steerMessage(
 			_, _ = fmt.Fprintf(c.deps.Out,
 				"Recovered steering receipt for turn %s with delivery handle %s; agent action is not confirmed.\n",
 				result.ProviderTurnID, clientMessageID)
-			return nil
+			return result.Outcome, nil
 		}
 		_, _ = fmt.Fprintf(c.deps.Out,
 			"Steering accepted by provider for active turn %s with delivery handle %s; agent action is not confirmed.\n",
 			result.ProviderTurnID, clientMessageID)
-		return nil
+		return result.Outcome, nil
+	}
+	if result.Outcome == "queued" {
+		return result.Outcome, writeSendDelivery(c.deps.Out, strings.TrimPrefix(sessionPath, "sessions/"), result.Outcome)
+	}
+	if result.Outcome == "accepted" {
+		_, _ = fmt.Fprintf(c.deps.Out, "Orchestrator accepted the message for %s; delivery to the agent is not confirmed.\n", strings.TrimPrefix(sessionPath, "sessions/"))
+		return result.Outcome, nil
 	}
 	if result.Duplicate {
 		_, _ = fmt.Fprintln(c.deps.Out, "Message was already accepted; delivery state is unchanged.")
-		return nil
+		return result.Outcome, nil
 	}
 	_, _ = fmt.Fprintf(c.deps.Out,
 		"No active turn to steer. Message accepted as a normal Chat turn in %s state with delivery handle %s; provider delivery is not confirmed.\n",
 		result.State, clientMessageID)
-	return nil
+	return result.Outcome, nil
 }

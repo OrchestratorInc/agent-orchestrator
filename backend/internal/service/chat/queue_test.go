@@ -140,6 +140,9 @@ func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 	if _, err := h.svc.Send(ctx, testSession, mentioningMessage); !errors.Is(err, domain.ErrClientMessageConflict) {
 		t.Fatalf("retry that adds a mentioned orchestrator = %v, want conflict", err)
 	}
+	if delivered, found, err := h.svc.DeliveredTurnID(ctx, testSession, originalMessage.ClientMessageID); err != nil || !found || delivered != turn.ID {
+		t.Fatalf("delivered turn = %q, %v, %v; want %q", delivered, found, err, turn.ID)
+	}
 	// The renderer retries the identical request with its original revision.
 	if err := h.svc.EditQueuedTurn(ctx, testSession, turn.ID, edit); err != nil {
 		t.Fatalf("retry: %v", err)

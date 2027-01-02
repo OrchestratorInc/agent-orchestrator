@@ -22,7 +22,9 @@ export type OrchestratorState = "missing" | "stopped" | "running";
  */
 export function orchestratorState(link: OrchestratorLink | null | undefined): OrchestratorState {
 	if (!link?.id) return "missing";
-	if (link.hasRuntime === false || link.isTerminal === true) return "stopped";
+	if (link.isTerminal === true) return "stopped";
+	// Cloud clears "working" when a sandbox stops, so one at work without its link is starting, waking or reconnecting.
+	if (link.hasRuntime === false && link.status !== "working" && link.status !== "needs_input") return "stopped";
 	return "running";
 }
 
@@ -376,10 +378,14 @@ export function orchestratorProjectSections(
 	orchestrators: readonly OrchestratorLink[],
 ): OrchestratorProjectSection[] {
 	const links = new Map(orchestrators.map((orchestrator) => [orchestrator.projectId, orchestrator]));
+	if (!projects.length) return [];
+	const sessionsByProject = new Map<string, DashboardSession[]>();
+	for (const project of projects) sessionsByProject.set(project.id, []);
+	for (const session of sessions) sessionsByProject.get(session.projectId)?.push(session);
 	const rows = projects.map((project, index) => {
 		const link = links.get(project.id) ?? null;
 		const state = orchestratorState(link);
-		const workers = workersOf([...sessions], project.id, link).filter((worker) => !isArchived(worker));
+		const workers = workersOf(sessionsByProject.get(project.id) ?? [], project.id, link).filter((worker) => !isArchived(worker));
 		const zones = zoneCounts(workers);
 		const linkUrgency = orchestratorUrgency(link?.status);
 		const sessionUrgency = workerUrgency(zones);

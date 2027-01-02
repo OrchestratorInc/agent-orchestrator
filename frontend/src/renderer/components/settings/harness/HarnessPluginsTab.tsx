@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
@@ -16,28 +16,29 @@ type CodexPluginApp = components["schemas"]["ControllersCodexPluginAppDTO"];
 
 const overviewKey = ["codex-plugins", "overview"] as const;
 const searchKey = (query: string) => ["codex-plugins", "search", query] as const;
-/** Typing settles before the catalog is searched. */
 const SEARCH_DEBOUNCE_MS = 250;
-const SEARCH_LIMIT = 30;
+const SEARCH_LIMIT = 10;
+
+const pluginRef = ({ id, marketplacePath, remoteId }: CodexPlugin) => ({ id, marketplacePath, remoteId });
 
 export const codexPluginsApi = {
-	async overview(refresh: boolean) {
-		const { data, error } = await apiClient.GET("/api/v1/agents/codex/plugins", { params: { query: { refresh } } });
+	async overview() {
+		const { data, error } = await apiClient.GET("/api/v1/agents/codex/plugins");
 		if (error || !data) throw apiErrorException(error);
 		return data;
 	},
-	async search(q: string) {
-		const { data, error } = await apiClient.GET("/api/v1/agents/codex/plugins/search", { params: { query: { q, limit: SEARCH_LIMIT } } });
+	async search(q: string, cursor: string, signal: AbortSignal) {
+		const { data, error } = await apiClient.GET("/api/v1/agents/codex/plugins/search", { params: { query: { q, cursor: cursor || undefined, limit: SEARCH_LIMIT } }, signal });
 		if (error || !data) throw apiErrorException(error);
 		return data;
 	},
-	async install(id: string) {
-		const { data, error } = await apiClient.POST("/api/v1/agents/codex/plugins/install", { body: { id } });
+	async install(plugin: CodexPlugin) {
+		const { data, error } = await apiClient.POST("/api/v1/agents/codex/plugins/install", { body: pluginRef(plugin) });
 		if (error || !data) throw apiErrorException(error);
 		return data;
 	},
-	async uninstall(id: string) {
-		const { error } = await apiClient.POST("/api/v1/agents/codex/plugins/uninstall", { body: { id } });
+	async uninstall(plugin: CodexPlugin) {
+		const { error } = await apiClient.POST("/api/v1/agents/codex/plugins/uninstall", { body: pluginRef(plugin) });
 		if (error) throw apiErrorException(error);
 	},
 	async addMarketplace(source: string) {
@@ -76,11 +77,14 @@ function ErrorLine({ error }: { error: unknown }) {
 	return <p role="alert" className="px-1 text-xs leading-4 text-error">{apiErrorMessage(error)}</p>;
 }
 
-/**
- * Codex › Plugins: the plugins Codex loads into every chat on this computer,
- * OpenAI's catalog and any marketplace the user added, all through Codex's own
- * app-server so Codex's config stays the source of truth.
- */
+function PluginsLoading() {
+	const { t } = useTranslation();
+	return <span className="flex items-center gap-2 text-settings-muted" role="status">
+		<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
+		{t("settings.codexPlugins.loading")}
+	</span>;
+}
+
 export function HarnessPluginsTab() {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -94,56 +98,55 @@ export function HarnessPluginsTab() {
 		return () => clearTimeout(timer);
 	}, [typed]);
 
-	const overview = useQuery({ queryKey: overviewKey, queryFn: () => codexPluginsApi.overview(false) });
+	const overview = useQuery({ queryKey: overviewKey, queryFn: codexPluginsApi.overview, retry: false });
 	const connectors = useQuery({ queryKey: connectorsQueryKey, queryFn: connectorsApi.list });
-	const search = useQuery({ queryKey: searchKey(query), queryFn: () => codexPluginsApi.search(query), placeholderData: (previous) => previous });
-	const changed = () => void queryClient.invalidateQueries({ queryKey: ["codex-plugins"] });
-	const refresh = useMutation({
-		mutationFn: () => codexPluginsApi.overview(true),
-		onSuccess: (data) => {
-			queryClient.setQueryData(overviewKey, data);
-			void queryClient.invalidateQueries({ queryKey: ["codex-plugins", "search"] });
-		},
+	const search = useInfiniteQuery({
+		queryKey: searchKey(query),
+		queryFn: ({ pageParam, signal }) => codexPluginsApi.search(query, pageParam, signal),
+		initialPageParam: "",
+		getNextPageParam: (page) => page.nextCursor || undefined,
+		enabled: query !== "",
+		retry: false,
+		staleTime: Infinity,
 	});
+	const installedChanged = () => void queryClient.invalidateQueries({ queryKey: overviewKey });
+	const marketplacesChanged = () => void queryClient.invalidateQueries({ queryKey: ["codex-plugins"] });
 	const install = useMutation({
-		mutationFn: (plugin: CodexPlugin) => codexPluginsApi.install(plugin.id),
+		mutationFn: codexPluginsApi.install,
 		onSuccess: (data, plugin) => {
 			setNeedsSignIn(data.appsNeedingAuth.length ? { plugin: plugin.displayName, apps: data.appsNeedingAuth } : null);
-			changed();
+			installedChanged();
 		},
 	});
-	const uninstall = useMutation({ mutationFn: (plugin: CodexPlugin) => codexPluginsApi.uninstall(plugin.id), onSuccess: changed });
+	const uninstall = useMutation({ mutationFn: codexPluginsApi.uninstall, onSuccess: installedChanged });
 	const addMarketplace = useMutation({
 		mutationFn: (value: string) => codexPluginsApi.addMarketplace(value),
 		onSuccess: () => {
 			setSource("");
-			changed();
+			marketplacesChanged();
 		},
 	});
-	const removeMarketplace = useMutation({ mutationFn: (name: string) => codexPluginsApi.removeMarketplace(name), onSuccess: changed });
+	const removeMarketplace = useMutation({ mutationFn: (name: string) => codexPluginsApi.removeMarketplace(name), onSuccess: marketplacesChanged });
 	const upgrade = useMutation({
 		mutationFn: () => codexPluginsApi.upgradeMarketplaces(),
 		onSuccess: (data) => {
 			setUpgradeErrors(data.errors);
-			changed();
+			marketplacesChanged();
 		},
 	});
 	const busy = install.isPending || uninstall.isPending || addMarketplace.isPending || removeMarketplace.isPending || upgrade.isPending;
 
 	if (!overview.data) {
 		return <HarnessDetailGroup title={t("settings.codexPlugins.installed")}>
-			<HarnessDetailRow label={overview.error ? <span role="alert" className="text-error">{apiErrorMessage(overview.error)}</span> : (
-				<span className="flex items-center gap-2 text-settings-muted" role="status">
-					<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
-					{t("settings.codexPlugins.loading")}
-				</span>
-			)}>
+			<HarnessDetailRow label={overview.error ? <span role="alert" className="text-error">{apiErrorMessage(overview.error)}</span> : <PluginsLoading />}>
 				{overview.error ? <Button type="button" variant="secondary" size="sm" onClick={() => void overview.refetch()}>{t("settings.codexPlugins.retry")}</Button> : null}
 			</HarnessDetailRow>
 		</HarnessDetailGroup>;
 	}
 
 	const { installed, marketplaces, loadErrors } = overview.data;
+	const installedIds = new Set(installed.map((plugin) => plugin.id));
+	const found = search.data?.pages.flatMap((page) => page.plugins) ?? [];
 	const services = connectorServices(connectors.data ?? []);
 	const alsoConnector = (plugin: CodexPlugin) => services.has(serviceKey(plugin.name)) || services.has(serviceKey(plugin.displayName));
 	const pluginDescription = (plugin: CodexPlugin) =>
@@ -158,8 +161,8 @@ export function HarnessPluginsTab() {
 		<p className="px-1 text-xs leading-4 text-settings-muted">{t("settings.codexPlugins.codexOnly")}</p>
 		<HarnessDetailGroup
 			title={t("settings.codexPlugins.installed")}
-			action={<Button type="button" variant="quiet" size="sm" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
-				{t(refresh.isPending ? "settings.codexPlugins.refreshing" : "settings.codexPlugins.refresh")}
+			action={<Button type="button" variant="quiet" size="sm" disabled={overview.isFetching} onClick={() => void overview.refetch()}>
+				{t(overview.isFetching ? "settings.codexPlugins.refreshing" : "settings.codexPlugins.refresh")}
 			</Button>}
 		>
 			{installed.length === 0 ? <HarnessDetailRow label={<span className="text-settings-muted">{t("settings.codexPlugins.noneInstalled")}</span>} /> : null}
@@ -171,7 +174,7 @@ export function HarnessPluginsTab() {
 				</HarnessDetailRow>
 			))}
 		</HarnessDetailGroup>
-		<ErrorLine error={uninstall.error ?? refresh.error} />
+		<ErrorLine error={uninstall.error ?? overview.error} />
 
 		{needsSignIn ? <div role="status" className="flex flex-col gap-2 rounded-lg border border-border-strong bg-surface p-3 text-sm">
 			<p className="text-foreground">{t("settings.codexPlugins.signInNeeded", { plugin: needsSignIn.plugin })}</p>
@@ -195,9 +198,9 @@ export function HarnessPluginsTab() {
 					aria-label={t("settings.codexPlugins.searchPlaceholder")}
 				/>
 			</div>
-			{search.data?.plugins.map((plugin) => (
+			{found.map((plugin) => (
 				<HarnessDetailRow key={plugin.id} label={plugin.displayName} description={pluginDescription(plugin)}>
-					{plugin.installed ? (
+					{installedIds.has(plugin.id) ? (
 						<HarnessStateText tone="ok">{t("settings.codexPlugins.isInstalled")}</HarnessStateText>
 					) : plugin.installPolicy === "NOT_AVAILABLE" || plugin.availability === "DISABLED_BY_ADMIN" ? (
 						<span className="text-xs text-muted-foreground">{t("settings.codexPlugins.unavailable")}</span>
@@ -208,9 +211,12 @@ export function HarnessPluginsTab() {
 					)}
 				</HarnessDetailRow>
 			))}
-			{search.data && search.data.total === 0 ? <HarnessDetailRow label={<span className="text-settings-muted">{t("settings.codexPlugins.noMatches")}</span>} /> : null}
-			{search.data && search.data.total > search.data.plugins.length ? (
-				<HarnessDetailRow label={<span className="text-xs text-settings-muted">{t("settings.codexPlugins.more", { shown: search.data.plugins.length, total: search.data.total })}</span>} />
+			{search.isFetching ? <HarnessDetailRow label={<PluginsLoading />} /> : null}
+			{search.isSuccess && !search.isFetching && found.length === 0 ? <HarnessDetailRow label={<span className="text-settings-muted">{t("settings.codexPlugins.noMatches")}</span>} /> : null}
+			{search.hasNextPage && !search.isFetching ? (
+				<div className="px-3 py-2">
+					<Button type="button" variant="quiet" size="sm" onClick={() => void search.fetchNextPage()}>{t("settings.codexPlugins.showMore")}</Button>
+				</div>
 			) : null}
 		</HarnessDetailGroup>
 		<ErrorLine error={install.error ?? search.error} />
@@ -227,11 +233,9 @@ export function HarnessPluginsTab() {
 					label={marketplace.displayName || marketplace.name}
 					description={t("settings.codexPlugins.marketplaceCounts", { plugins: marketplace.pluginCount, installed: marketplace.installed })}
 				>
-					{marketplace.remote ? null : (
-						<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={() => removeMarketplace.mutate(marketplace.name)}>
-							{t("settings.codexPlugins.remove")}
-						</Button>
-					)}
+					<Button type="button" variant="quiet" size="sm" disabled={busy} onClick={() => removeMarketplace.mutate(marketplace.name)}>
+						{t("settings.codexPlugins.remove")}
+					</Button>
 				</HarnessDetailRow>
 			))}
 			<form

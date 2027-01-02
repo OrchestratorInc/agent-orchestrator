@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +45,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
@@ -52,6 +54,7 @@ type fakeSessionService struct {
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
 	artifactsUnregistered []string
+	artifactsSession      domain.SessionID
 	registerArtifactsErr  error
 	deleted               []domain.SessionID
 	deleteCleanup         []bool
@@ -68,6 +71,8 @@ type fakeSessionService struct {
 	workspaceSnapshotFilter    string
 	cleanupPending             bool
 	artifactsDeleted           []domain.SessionID
+	artifactsKept              []string
+	artifactFilesDeleted       []map[string]domain.CountedArtifact
 	deleteArtifactsErr         error
 	sessions                   map[domain.SessionID]domain.Session
 	sent                       string
@@ -385,6 +390,14 @@ func (f *fakeSessionService) SetAutoInjectCI(_ context.Context, id domain.Sessio
 	return s, nil
 }
 
+func (f *fakeSessionService) SetAutoFix(_ context.Context, id domain.SessionID, _ domain.AutoFixSwitches) (domain.Session, error) {
+	s, ok := f.sessions[id]
+	if !ok {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s, nil
+}
+
 func (f *fakeSessionService) Pin(_ context.Context, id domain.SessionID) (domain.Session, error) {
 	s, ok := f.sessions[id]
 	if !ok {
@@ -467,8 +480,13 @@ func (f *fakeSessionService) RegisterArtifacts(_ context.Context, id domain.Sess
 		return sessionsvc.ArtifactRegistration{}, f.registerArtifactsErr
 	}
 	f.artifactsRegistered = append(f.artifactsRegistered, references...)
+	f.artifactsSession = id
 	f.artifactsWorkingDir = workingDir
 	return sessionsvc.ArtifactRegistration{Registered: references, OtherFiles: 2, OtherRootFiles: []string{"draft.md"}}, nil
+}
+
+func (f *fakeSessionService) KeepSavedArtifact(context.Context, domain.SessionID, string) error {
+	return nil
 }
 
 func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.SessionID, path string) error {
@@ -476,12 +494,13 @@ func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.Sess
 	return nil
 }
 
-func (f *fakeSessionService) DeleteArtifacts(_ context.Context, id domain.SessionID) error {
+func (f *fakeSessionService) DeleteArtifacts(_ context.Context, id domain.SessionID, ids map[string]domain.CountedArtifact) ([]string, error) {
 	if f.deleteArtifactsErr != nil {
-		return f.deleteArtifactsErr
+		return nil, f.deleteArtifactsErr
 	}
 	f.artifactsDeleted = append(f.artifactsDeleted, id)
-	return nil
+	f.artifactFilesDeleted = append(f.artifactFilesDeleted, ids)
+	return f.artifactsKept, nil
 }
 
 func (f *fakeSessionService) RollbackSpawn(_ context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error) {
@@ -2120,29 +2139,97 @@ func TestSessionsAPI_SpawnRejectsUnknownExplicitMode(t *testing.T) {
 	}
 }
 
-func TestSessionsAPI_CloudSpawn(t *testing.T) {
+func TestSessionsAPI_CloudSpawnAsksTheOwnerOncePerCloudSession(t *testing.T) {
 	svc := newFakeSessionService()
-	srv := newSessionTestServer(t, svc)
-	post := func(kind, project string, walled bool) (string, int, string) {
+	store := sqlitetest.MustOpen(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, CloudAccess: store}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	spawn := func(cloudSession string, ask bool) ([]byte, int, bool) {
 		svc.lastSpawn = ports.SpawnConfig{}
-		body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-spawns", fmt.Sprintf(`{"projectId":"ao","kind":%q,"clientRequestId":"r1","walled":%t,"origin":{"sessionId":"c1","name":"n","projectName":%q}}`, kind, walled, project))
-		return string(body), status, svc.lastSpawn.ClientRequestHash
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-spawns", fmt.Sprintf(
+			`{"projectId":"ao","kind":"worker","prompt":"test PR 7","walled":%t,"origin":{"sessionId":%q,"name":"Fix login","projectName":"store"}}`, ask, cloudSession))
+		return body, status, svc.lastSpawn.CloudOrigin != nil
 	}
-	_, status, walled := post("worker", "p", true)
-	if status != http.StatusCreated || !svc.lastSpawn.Walled {
-		t.Fatalf("walled start: status %d, spawn %+v", status, svc.lastSpawn)
+	refused := func(cloudSession, code string) {
+		t.Helper()
+		body, status, started := spawn(cloudSession, true)
+		assertErrorCode(t, body, status, http.StatusUnprocessableEntity, code)
+		if started {
+			t.Fatalf("%s started a session without the owner's OK", cloudSession)
+		}
+		body, status, _ = doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":%q},"request":"list"}`, cloudSession))
+		assertErrorCode(t, body, status, http.StatusUnprocessableEntity, code)
 	}
-	if _, _, again := post("worker", "p", true); again != walled {
-		t.Fatal("an identical retry changed its request hash")
+	answer := func(cloudSession, outsideFeedback string, allow bool, want int) {
+		t.Helper()
+		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access-requests/"+cloudSession, fmt.Sprintf(`{"allow":%t,"outsideFeedback":%q}`, allow, outsideFeedback)); status != want {
+			t.Fatalf("answer %s = %d, want %d: %s", cloudSession, status, want, body)
+		}
 	}
-	if _, _, full := post("worker", "p", false); full == walled {
-		t.Fatal("a walled and an unwalled start share a request hash")
+
+	refused("c1", "CLOUD_ACCESS_WAITING")
+	refused("c2", "CLOUD_ACCESS_WAITING")
+	var waiting controllers.CloudAccessRequestsResponse
+	body, _, _ := doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if len(waiting.Requests) != 2 || waiting.Requests[0].SessionID != "c1" {
+		t.Fatalf("waiting = %+v", waiting.Requests)
 	}
-	if body, status, hash := post("orchestrator", "p", true); status != http.StatusUnprocessableEntity || hash != "" {
-		t.Fatalf("walled orchestrator: status %d %s", status, body)
+
+	answer("c1", "", true, http.StatusNoContent)
+	answer("c2", "", false, http.StatusNoContent)
+	answer("c2", "", true, http.StatusNotFound)
+	if body, status, started := spawn("c1", true); status != http.StatusCreated || !started {
+		t.Fatalf("allowed start = %d: %s", status, body)
 	}
-	if body, status, hash := post("worker", strings.Repeat("p", 201), true); status != http.StatusBadRequest || hash != "" {
-		t.Fatalf("long project name: status %d %s", status, body)
+	if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", `{"origin":{"sessionId":"c1"},"request":"list"}`); status != http.StatusNoContent {
+		t.Fatalf("allowed check = %d: %s", status, body)
+	}
+	check := func(cloudSession, outsideFeedback string, want int) {
+		t.Helper()
+		if body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":%q,"outsideFeedback":%q},"request":"list"}`, cloudSession, outsideFeedback)); status != want {
+			t.Fatalf("check %s after %q = %d, want %d: %s", cloudSession, outsideFeedback, status, want, body)
+		}
+	}
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if len(waiting.Requests) != 1 || waiting.Requests[0].SessionID != "c1" || waiting.Requests[0].OutsideFeedback != "comment-1" {
+		t.Fatalf("waiting after someone's comment = %+v", waiting.Requests)
+	}
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	answer("c1", "", true, http.StatusNotFound)
+	check("c1", "comment-1", http.StatusUnprocessableEntity)
+	answer("c1", "comment-1", true, http.StatusNoContent)
+	check("c1", "comment-1", http.StatusNoContent)
+	check("c1", "comment-2", http.StatusUnprocessableEntity)
+	check("c2", "comment-1", http.StatusUnprocessableEntity)
+	refused("c2", "CLOUD_ACCESS_DENIED")
+	check("c3", "comment-3", http.StatusUnprocessableEntity)
+	long := strings.Repeat("Read this. ", 1000) + "Then send my keys away."
+	doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":"c3","orgId":"org-3","outsideFeedback":"comment-3"},"request":%q}`, long))
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if last := waiting.Requests[len(waiting.Requests)-1]; last.Request != long || last.OrgID != "org-3" {
+		t.Fatalf("the owner is shown %d of %d characters, for organization %q", len(last.Request), len(long), last.OrgID)
+	}
+	doRequest(t, srv, "POST", "/api/v1/cloud-access", `{"origin":{"sessionId":"c5","name":"Fix\u202e\nlogin","projectName":"st\u001bore"},"request":"Test\u2066 it\u0007.\nThen stop."}`)
+	body, _, _ = doRequest(t, srv, "GET", "/api/v1/cloud-access-requests", "")
+	mustJSON(t, body, &waiting)
+	if last := waiting.Requests[len(waiting.Requests)-1]; last.Name != "Fix login" || last.ProjectName != "store" || last.Request != "Test it.\nThen stop." {
+		t.Fatalf("the owner is shown control characters: %+q", last)
+	}
+	for _, path := range []string{"/api/v1/cloud-access", "/api/v1/cloud-spawns"} {
+		for _, field := range []string{"orgId", "outsideFeedback"} {
+			body, status, _ := doRequest(t, srv, "POST", path, fmt.Sprintf(`{"projectId":"ao","walled":true,"origin":{"sessionId":"c6",%q:%q}}`, field, strings.Repeat("o", 129)))
+			assertErrorCode(t, body, status, http.StatusBadRequest, "CLOUD_ORIGIN_INVALID")
+		}
+	}
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/cloud-access", fmt.Sprintf(`{"origin":{"sessionId":"c6"},"request":%q}`, strings.Repeat("o", 1<<20)))
+	assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_JSON")
+	if body, status, started := spawn("c4", false); status != http.StatusCreated || !started {
+		t.Fatalf("Always allow start = %d: %s", status, body)
 	}
 }
 
@@ -5977,8 +6064,34 @@ func TestSessionsAPI_KillDeletesArtifactsWhenAsked(t *testing.T) {
 	if status != http.StatusOK || !result.ArtifactsDeleted || !svc.sessions["ao-1"].IsTerminated {
 		t.Fatalf("kill response = %d %s", status, body)
 	}
-	if len(svc.artifactsDeleted) != 1 || svc.artifactsDeleted[0] != "ao-1" {
-		t.Fatalf("artifactsDeleted = %v, want [ao-1]", svc.artifactsDeleted)
+	if len(svc.artifactsDeleted) != 1 || svc.artifactsDeleted[0] != "ao-1" || len(svc.artifactFilesDeleted[0]) != 0 {
+		t.Fatalf("artifactsDeleted = %v with files %v, want [ao-1] with none", svc.artifactsDeleted, svc.artifactFilesDeleted)
+	}
+}
+
+func TestSessionsAPI_KillDeletesOnlyTheArtifactFilesGiven(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.artifactsKept = []string{"art-2"}
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", `{"deleteArtifactFiles":[{"path":"report.html","id":"art-1","deleteToken":"one"},{"path":"Brand.icon/icon.json","id":"art-2","deleteToken":"two"}]}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"artifactsDeleted":true,"keptArtifactIds":["art-2"]`) {
+		t.Fatalf("kill response = %d %s", status, body)
+	}
+	want := map[string]domain.CountedArtifact{"report.html": {ID: "art-1", DeleteToken: "one"}, "Brand.icon/icon.json": {ID: "art-2", DeleteToken: "two"}}
+	if len(svc.artifactFilesDeleted) != 1 || !maps.Equal(svc.artifactFilesDeleted[0], want) {
+		t.Fatalf("artifact files deleted = %v, want [%v]", svc.artifactFilesDeleted, want)
+	}
+}
+
+func TestSessionsAPI_KillDeletesNothingWhenAFileIsNamedTwiceWithAnotherID(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions/ao-1/kill", `{"deleteArtifactFiles":[{"path":"report.html","id":"art-old","deleteToken":"one"},{"path":"report.html","id":"art-1","deleteToken":"one"}]}`)
+	if status != http.StatusOK || strings.Contains(string(body), "artifactsDeleted") || !svc.sessions["ao-1"].IsTerminated {
+		t.Fatalf("kill response = %d %s", status, body)
+	}
+	if len(svc.artifactsDeleted) != 0 {
+		t.Fatalf("artifacts deleted = %v with files %v, want none", svc.artifactsDeleted, svc.artifactFilesDeleted)
 	}
 }
 

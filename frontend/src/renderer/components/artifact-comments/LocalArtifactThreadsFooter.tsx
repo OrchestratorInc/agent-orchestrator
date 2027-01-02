@@ -5,7 +5,7 @@ import { Check, ChevronDown, ChevronUp, MessageSquare, RotateCcw, Send } from "@
 import { sendOutcomeKey, type ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { sendErrorMessage } from "./ArtifactChatDock";
 import { cn } from "../../lib/utils";
-import { useArtifactCommentsStore, type LocalArtifactThread } from "../../stores/artifact-comments-store";
+import { deliveredThreads, noteThreadId, threadNoteText, useArtifactCommentsStore, type LocalArtifactThread } from "../../stores/artifact-comments-store";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -19,10 +19,10 @@ const SENT_SHOWN_MS = 2500;
 const NO_IDS: readonly string[] = [];
 const PANEL = "rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover)";
 
-/** Send N in chat sends every open thread on this file to the session's agent now. */
+/** Send N in chat sends pending open threads on this file to the session's agent now. */
 export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQueue }) {
 	const { t } = useTranslation();
-	const { canSend, key, published, send, setResolved, threads } = queue;
+	const { canSend, key, published, publishedWithoutComments, send, setResolved, threads } = queue;
 	const placeLabel = useCommentPlaceLabel();
 	const setShown = useArtifactCommentsStore((state) => state.setShown);
 	const shownId = useArtifactCommentsStore((state) => (state.shown?.key === key ? state.shown.id : null));
@@ -92,6 +92,9 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		else if (markedId) rootRef.current?.querySelector("[data-marked-thread]")?.scrollIntoView?.({ block: "nearest" });
 	}, [markedId, open]);
 	const openThreads = useMemo(() => threads.filter((thread) => !thread.resolvedAt), [threads]);
+	const queued = useArtifactCommentsStore((state) => state.pending[key]?.comments);
+	const queuedIds = new Set(queued?.map(noteThreadId));
+	const pending = openThreads.filter((thread) => queuedIds.has(thread.id) || deliveredThreads.get(thread.id) !== threadNoteText(thread));
 	const resolved = useMemo(() => threads.filter((thread) => thread.resolvedAt), [threads]);
 	const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
 	useEffect(() => {
@@ -114,11 +117,11 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		].join(" "));
 	};
 	const sendAll = async () => {
-		if (status === "sending" || !canSend) return;
+		if (status === "sending" || !canSend || pending.length === 0) return;
 		setError("");
 		setStatus("sending");
 		try {
-			const outcome = await send();
+			const outcome = await send(pending.map((thread) => thread.id));
 			if (outcome === "sent") setStatus("sent");
 			else {
 				setError(t(sendOutcomeKey(outcome)));
@@ -134,7 +137,7 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 		const where = thread.place.kind === "selection" ? `“${thread.place.quote}”` : placeLabel(thread.place);
 		const replies = thread.comments.length - 1;
 		const stale = number !== null && outdated.includes(thread.id);
-		const onlyHere = Boolean(published?.onlyHere.has(thread.id));
+		const onlyHere = publishedWithoutComments || Boolean(published?.onlyHere.has(thread.id));
 		const body = (
 			<>
 				<span className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-full rounded-bl-none text-caption font-medium tabular-nums", thread.id === shownId ? "bg-logo-accent text-logo-accent-foreground" : "bg-primary text-primary-foreground", (number === null || stale) && "bg-interactive-active text-muted-foreground")}>
@@ -224,19 +227,19 @@ export function LocalArtifactThreadsFooter({ queue }: { queue: ArtifactCommentQu
 	);
 	const sending = (
 		<span className="contents" data-artifact-comment-ui="" data-artifact-threads-footer="" ref={endRef}>
-			{openThreads.length > 0 || status === "sent" ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" /> : null}
+			{pending.length > 0 || status === "sent" ? <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" /> : null}
 			<span aria-live="polite" className="contents" role="status">
-				{status === "sent" ? (
+				{status === "sent" && pending.length === 0 ? (
 					<span className="flex items-center gap-1.5 px-2 text-xs text-muted-foreground">
 						<Check aria-hidden="true" className="size-icon-sm text-success" />
 						{t("browser.sent")}
 					</span>
 				) : null}
 			</span>
-			{openThreads.length > 0 && status !== "sent" ? (
+			{pending.length > 0 ? (
 				<Button disabled={!canSend} loading={status === "sending"} onClick={() => void sendAll()} size="xs" type="button" variant="secondary">
 					<Send aria-hidden="true" className="size-icon-sm" />
-					{t("artifactComments.local.sendAllInChat", { count: openThreads.length })}
+					{t("artifactComments.local.sendAllInChat", { count: pending.length })}
 				</Button>
 			) : null}
 		</span>

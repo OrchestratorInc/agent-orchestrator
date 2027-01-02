@@ -65,6 +65,7 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	const snapshot = conversation.snapshot;
 	useSessionContentShown(Boolean(snapshot) && !holdArrivingSnapshot && timelineMounted && !conversation.unavailable);
 
+	const conversationRetry = useRefreshActions(conversation.refresh, { scope: session.id });
 	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
 		if (currentHostId) await getAppState().refreshHost(currentHostId);
 		await conversation.refresh();
@@ -169,13 +170,13 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 	} else if (!snapshot && connection !== "open" && linkHealth === "reconnecting") {
 		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." /></Centered>;
 	} else if (!snapshot && unreachable) {
-		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Centered>;
+		content = <Centered><EmptyState icon="offline" title="This machine is offline" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Centered>;
 	} else if ((conversation.loading && !snapshot) || holdArrivingSnapshot) {
 		content = <Centered alert={false}><EmptyState busy title="Loading conversation…" /></Centered>;
 	} else if (!snapshot && conversation.errorUnreachable) {
 		content = <Centered><EmptyState icon="refresh" title="Reconnecting…" message="This conversation loads once the app reconnects." action={<Button title="Retry" icon="refresh" loading={retryingMachine} onPress={() => void retryMachine()} />} /></Centered>;
 	} else if (!snapshot) {
-		content = <Centered><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error || "The machine didn't return this conversation. Try again."} action={<Button title="Retry" icon="refresh" onPress={() => void conversation.refresh()} />} /></Centered>;
+		content = <Centered><EmptyState icon="warning" iconColor={t.red} title="Couldn't load the conversation" message={conversation.error} action={<Button title="Retry" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} /></Centered>;
 	} else {
 		content = timelineMounted ? (
 			<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}>
@@ -198,12 +199,11 @@ export function ArchivedChatScreen({ session }: { session: DashboardSession }) {
 
 	return (
 		<View style={styles.screen} testID="archived-chat">
-			<FreshnessLine hostId={currentHostId ?? undefined} onRetry={retryMachine} />
+			<FreshnessLine hostId={currentHostId ?? undefined} retrying={retryingMachine} onRetry={retryMachine} />
 			{/* A refresh that failed over saved history, as the live chat shows it:
 			    the machine can answer the board and still fail this conversation. */}
 			{snapshot && loadError && dismissedError !== loadError.key ? (
-				<InlineBanner tone="danger" icon="offline" title={loadError.title} body={loadError.body} action="Retry"
-					onPress={() => void conversation.refresh()} onDismiss={() => setDismissedError(loadError.key)} />
+				<InlineBanner tone="danger" icon="offline" title={loadError.title} body={loadError.body} action="Retry" progress={conversationRetry.retrying ? "Refreshing conversation…" : undefined} onPress={conversationRetry.retrying ? undefined : conversationRetry.retry} onDismiss={() => setDismissedError(loadError.key)} />
 			) : null}
 			<View style={styles.conversation}>{content}</View>
 			{bar}

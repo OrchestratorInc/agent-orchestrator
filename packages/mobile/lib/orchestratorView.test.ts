@@ -214,6 +214,12 @@ describe("orchestratorState", () => {
 		expect(orchestratorState(link({ isTerminal: true }))).toBe("stopped");
 	});
 
+	it("goes by the work of a Cloud orchestrator that is starting, waking or reconnecting", () => {
+		for (const status of ["working", "needs_input"]) expect(orchestratorState(link({ hasRuntime: false, isTerminal: false, status }))).toBe("running");
+		expect(orchestratorState(link({ hasRuntime: false, isTerminal: false, status: "idle" }))).toBe("stopped");
+		expect(orchestratorState(link({ hasRuntime: false, isTerminal: true, status: "working" }))).toBe("stopped");
+	});
+
 	// The daemon derives both flags from one `isTerminated` boolean, and a build
 	// that omits them must not read as dead — that would show "Start" beside a
 	// running orchestrator and offer to replace it.

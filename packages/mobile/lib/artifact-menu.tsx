@@ -1,6 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useState, type ReactNode } from "react";
 import { ActionSheetIOS, Alert, Modal, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { removeArtifact } from "./artifactFrames";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { artifactMenuActions, looksBinary, type ArtifactMenuAction, type SessionArtifact } from "./artifacts";
 import { ArtifactSaveBusyError, canSaveArtifacts, saveArtifactToDevice } from "./artifactSave";
@@ -10,7 +11,7 @@ import { Feather, type FeatherIconName } from "./icons";
 import { useAppSnapshot } from "./store";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles } from "./ThemeProvider";
-import { space, type } from "./tokens";
+import { font, space, type } from "./tokens";
 import { useToast } from "./useToast";
 
 const LABELS: Record<ArtifactMenuAction, string> = {
@@ -128,7 +129,7 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 				style: "destructive",
 				onPress: () => {
 					if (!backend) return;
-					void backend.remove(sessionId, artifact.path)
+					void removeArtifact(backend, sessionId, artifact)
 						.then(() => {
 							haptics.success();
 							onDeleted?.(artifact);
@@ -244,13 +245,13 @@ const makeStyles = (t: Theme) =>
 	StyleSheet.create({
 		scrim: { flex: 1, alignItems: "center", justifyContent: "center", padding: space.xxl, backgroundColor: "rgba(0, 0, 0, 0.58)" },
 		menu: { width: "100%", maxWidth: 340, padding: space.xl, gap: space.sm, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault, backgroundColor: t.bgElevated, elevation: 12 },
-		title: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight, fontWeight: "600" },
-		link: { fontFamily: "Geist_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+		title: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.title3.fontSize, lineHeight: type.title3.lineHeight, fontWeight: "600" },
+		link: { fontFamily: font.regular, color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		list: { marginTop: space.xs, marginHorizontal: -8 },
 		row: { minHeight: 48, paddingHorizontal: space.sm, flexDirection: "row", alignItems: "center", gap: space.md, borderRadius: 8 },
-		rowText: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "500" },
+		rowText: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.callout.fontSize, lineHeight: type.callout.lineHeight, fontWeight: "500" },
 		destructive: { color: t.red },
 		cancel: { minHeight: 42, paddingHorizontal: space.lg, borderRadius: 20, alignItems: "center", justifyContent: "center", marginTop: space.sm, alignSelf: "flex-end", backgroundColor: t.bgElevatedHover, borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
-		cancelText: { fontFamily: "Geist_600SemiBold", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
+		cancelText: { fontFamily: font.semibold, color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
 		pressed: { opacity: 0.76 },
 	});

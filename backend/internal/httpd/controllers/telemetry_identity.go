@@ -23,6 +23,7 @@ type TelemetryIdentityController struct {
 	// DaemonVersion is this daemon's release. The phone tags its own error
 	// reports with it, because a paired daemon can be older than the app.
 	DaemonVersion string
+	LocalOnly     bool
 }
 
 // Register mounts the telemetry identity route on the supplied router.
@@ -31,6 +32,10 @@ func (c *TelemetryIdentityController) Register(r chi.Router) {
 }
 
 func (c *TelemetryIdentityController) get(w http.ResponseWriter, r *http.Request) {
+	if c.LocalOnly {
+		envelope.WriteJSON(w, http.StatusOK, TelemetryIdentityResponse{OptedOut: true, DaemonVersion: c.DaemonVersion})
+		return
+	}
 	if c.Source == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/telemetry/identity")
 		return

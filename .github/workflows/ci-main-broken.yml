@@ -1,0 +1,33 @@
+name: CI broke on main
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  start-fix:
+    if: >-
+      github.repository == 'OrchestratorInc/agent-orchestrator' &&
+      github.event.workflow_run.event == 'push' &&
+      contains(fromJSON('["failure","timed_out","startup_failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the CI fix automation
+        env:
+          HOOK_URL: ${{ secrets.CI_FIX_HOOK_URL }}
+          HOOK_SECRET: ${{ secrets.CI_FIX_HOOK_SECRET }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          body=$(jq -nc '{run_id: env.RUN_ID, attempt: env.ATTEMPT, conclusion: env.CONCLUSION, sha: env.SHA}')
+          signature=$(printf %s "$body" | openssl dgst -sha256 -hmac "$HOOK_SECRET" -r | cut -d' ' -f1)
+          curl -sS --fail-with-body --retry 5 --retry-all-errors --max-time 30 \
+            -H 'Content-Type: application/json' -H "X-Hub-Signature-256: sha256=$signature" \
+            --data "$body" "$HOOK_URL"

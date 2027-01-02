@@ -1,6 +1,8 @@
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { ChevronDown, ExternalLink, LoaderCircle } from "@/components/app-icons";
+import { useId, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../../lib/utils";
+import { Pressable } from "../../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 
 export type HarnessDetailTab = "account" | "models" | "health" | "abilities" | "plugins" | "connectors" | "import";
@@ -86,4 +88,28 @@ export function HarnessTimestamp({ value }: { value?: string | null }) {
 
 export function hasValidTimestamp(value?: string | null): value is string {
 	return Boolean(value && Number.isFinite(Date.parse(value)));
+}
+
+export function closeLoginMethodOnEscape(event: KeyboardEvent<HTMLElement>, close: () => void) {
+	if (event.key !== "Escape") return;
+	event.stopPropagation();
+	close();
+	event.currentTarget.parentElement?.querySelector<HTMLElement>("[data-login-method]")?.focus();
+}
+
+export function LoginMethodRow({ icon: MethodIcon, label, open, trailing, error = false, hint, secondary = false, busy = false, endIcon: EndIcon = ExternalLink, disabled, onClick }: {
+	icon: typeof ExternalLink; label: string; open?: boolean;
+	trailing?: string; error?: boolean; hint?: string;
+	secondary?: boolean; busy?: boolean; endIcon?: typeof ExternalLink; disabled?: boolean; onClick: () => void;
+}) {
+	const hintId = useId();
+	const description = trailing || hint;
+	return <Pressable type="button" data-login-method="" aria-label={description ? label : undefined} aria-expanded={open} aria-describedby={description ? hintId : undefined} disabled={disabled} onClick={onClick} className="group/method relative flex min-h-9 w-full items-center gap-2.5 px-3 py-2 text-left outline-none transition-colors hover:bg-(--color-interactive-hover) aria-expanded:hover:bg-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60">
+		<MethodIcon className="size-icon-sm shrink-0 text-settings-muted group-aria-expanded/method:text-settings-label" aria-hidden="true" />
+		<span className={cn("min-w-0 flex-1 truncate text-control leading-5", secondary ? "text-settings-muted group-hover/method:text-settings-label" : "text-settings-label")}>{label}</span>
+		{description ? <span id={hintId} className={trailing ? cn("shrink-0 truncate text-xs leading-4", error ? "text-error" : "text-settings-muted") : "sr-only"}>{description}</span> : null}
+		{busy ? <LoaderCircle className="size-icon-sm shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+			: open !== undefined ? <ChevronDown className="size-icon-sm shrink-0 text-settings-muted transition-transform group-aria-expanded/method:rotate-180" aria-hidden="true" />
+			: <EndIcon className="size-icon-sm shrink-0 text-settings-muted" aria-hidden="true" />}
+	</Pressable>;
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -23,8 +24,46 @@ func (s *Store) UpsertProject(ctx context.Context, r domain.ProjectRecord) error
 		if err != nil {
 			return err
 		}
-		return upsertProject(ctx, q, r, config)
+		if err := upsertProject(ctx, q, r, config); err != nil {
+			return err
+		}
+		return saveDefaultColorsWith(ctx, q, r)
 	})
+}
+
+// SaveProjectDefaultColors saves a default color for every active project that has neither a chosen nor a saved one,
+// so projects from before default colors were saved keep the color they showed.
+func (s *Store) SaveProjectDefaultColors(ctx context.Context) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "save project default colors", func(q *gen.Queries) error { return saveDefaultColors(ctx, q) })
+}
+
+// saveDefaultColorsWith keeps the default color r brings, as an imported project does, then saves the missing ones.
+func saveDefaultColorsWith(ctx context.Context, q *gen.Queries, r domain.ProjectRecord) error {
+	if r.DefaultColor != "" {
+		if err := q.SetProjectDefaultColorIfUnset(ctx, gen.SetProjectDefaultColorIfUnsetParams{DefaultColor: r.DefaultColor, ID: domain.ProjectID(r.ID)}); err != nil {
+			return err
+		}
+	}
+	return saveDefaultColors(ctx, q)
+}
+
+func saveDefaultColors(ctx context.Context, q *gen.Queries) error {
+	rows, err := q.ListProjects(ctx)
+	if err != nil {
+		return err
+	}
+	projects := make([]domain.ProjectRecord, 0, len(rows))
+	for _, row := range rows {
+		projects = append(projects, projectRowFromGen(row))
+	}
+	for id, color := range domain.NewOrchestratorDefaultColors(projects) {
+		if err := q.SetProjectDefaultColorIfUnset(ctx, gen.SetProjectDefaultColorIfUnsetParams{DefaultColor: color, ID: domain.ProjectID(id)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // configForUpsert encodes r's config for its row: over the stored one when the
@@ -81,7 +120,10 @@ func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domai
 				return err
 			}
 		}
-		return bumpIdentityRevisionIfReposChanged(ctx, q, id, before)
+		if err := bumpIdentityRevisionIfReposChanged(ctx, q, id, before); err != nil {
+			return err
+		}
+		return saveDefaultColorsWith(ctx, q, r)
 	})
 }
 
@@ -230,12 +272,28 @@ func (s *Store) FindProjectByPath(ctx context.Context, path string) (domain.Proj
 // ListProjects returns active projects ordered by id.
 func (s *Store) ListProjects(ctx context.Context) ([]domain.ProjectRecord, error) {
 	rows, err := s.qr.ListProjects(ctx)
+	if err != nil && strings.Contains(err.Error(), "no such column: default_color") {
+		rows, err = s.listProjectsBeforeDefaultColor(ctx)
+	}
 	if err != nil {
 		return nil, errors.Errorf("list projects: %w", err)
 	}
 	out := make([]domain.ProjectRecord, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, projectRowFromGen(p))
+	}
+	return out, nil
+}
+
+// listProjectsBeforeDefaultColor reads a source data dir an older AO migrated, as a developer import does.
+func (s *Store) listProjectsBeforeDefaultColor(ctx context.Context) ([]gen.Project, error) {
+	rows, err := s.qr.ListProjectsBeforeDefaultColor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gen.Project, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, gen.Project(row))
 	}
 	return out, nil
 }
@@ -278,6 +336,9 @@ func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName strin
 			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
 		}
 		config.Identity = storedConfig.Identity
+		// The objective's routines follow the stored identity: a save prepared before an objective change must not bring back the old ones.
+		config.Routines = append(slices.DeleteFunc(slices.Clone(config.Routines), func(r domain.OrchestratorRoutine) bool { return r.ObjectiveManaged }),
+			slices.DeleteFunc(slices.Clone(storedConfig.Routines), func(r domain.OrchestratorRoutine) bool { return !r.ObjectiveManaged })...)
 		encodedConfig, err := encodeConfigOver(stored.Config, config)
 		if err != nil {
 			return err
@@ -371,6 +432,7 @@ func projectRowFromGen(p gen.Project) domain.ProjectRecord {
 		RootManaged:      p.RootManaged != 0,
 		OrchestratorID:   p.OrchestratorID,
 		IdentityRevision: p.IdentityRevision,
+		DefaultColor:     p.DefaultColor,
 		Config:           unmarshalProjectConfig(p.Config),
 		ConfigRevision:   projectConfigRevision(p.Config),
 	}
@@ -412,6 +474,7 @@ func unmarshalProjectConfig(s sql.NullString) domain.ProjectConfig {
 	if err := json.Unmarshal([]byte(s.String), &cfg); err != nil {
 		return domain.ProjectConfig{}
 	}
+	cfg.UseCurrentObjectiveText()
 	return cfg
 }
 
@@ -425,6 +488,7 @@ func unmarshalProjectConfigStrict(s sql.NullString) (domain.ProjectConfig, error
 	if err := json.Unmarshal([]byte(s.String), &cfg); err != nil {
 		return domain.ProjectConfig{}, errors.Errorf("decode stored project config: %w", err)
 	}
+	cfg.UseCurrentObjectiveText()
 	return cfg, nil
 }
 
@@ -485,6 +549,69 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 		return err
 	})
 	return row, updated, err
+}
+
+// SetProjectReviews turns the project's review question on or off, or has reviewer review every pull request of its
+// current and future workers. A worker with an open pull request outside prURLs keeps its own settings.
+func (s *Store) SetProjectReviews(ctx context.Context, id string, reviewer *domain.ReviewerConfig, ask bool, prURLs []string, now time.Time) (domain.ProjectRecord, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	urls, err := encodePRURLs(prURLs)
+	if err != nil {
+		return domain.ProjectRecord{}, false, err
+	}
+	var row domain.ProjectRecord
+	var updated bool
+	err = s.inTx(ctx, "set project reviews", func(q *gen.Queries) error {
+		stored, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row = projectRowFromGen(stored)
+		if !row.ArchivedAt.IsZero() {
+			return nil
+		}
+		row.Config = row.Config.WithReviews(reviewer, ask)
+		if reviewer != nil {
+			if err := q.EnableProjectAutoReview(ctx, gen.EnableProjectAutoReviewParams{UpdatedAt: now, ProjectID: optionalProjectID(domain.ProjectID(id)), PRUrls: urls}); err != nil {
+				return err
+			}
+		}
+		config, err := encodeConfigOver(stored.Config, row.Config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{ID: domain.ProjectID(id), DisplayName: row.DisplayName, Config: config})
+		updated = rows > 0
+		row.ConfigRevision = projectConfigRevision(config)
+		return err
+	})
+	return row, updated, err
+}
+
+// HasWorkerReviewerPermissions reports whether a worker whose reviewer SetProjectReviews would replace has a permission
+// mode saved for it.
+func (s *Store) HasWorkerReviewerPermissions(ctx context.Context, id domain.ProjectID, prURLs []string) (bool, error) {
+	urls, err := encodePRURLs(prURLs)
+	if err != nil {
+		return false, err
+	}
+	saved, err := s.qr.HasWorkerReviewerPermissions(ctx, gen.HasWorkerReviewerPermissionsParams{ProjectID: optionalProjectID(id), PRUrls: urls})
+	if err != nil {
+		return false, errors.Errorf("read worker reviewer permissions in %s: %w", id, err)
+	}
+	return saved, nil
+}
+
+func encodePRURLs(urls []string) (string, error) {
+	encoded, err := json.Marshal(append([]string{}, urls...))
+	if err != nil {
+		return "", errors.Errorf("encode pull request urls: %w", err)
+	}
+	return string(encoded), nil
 }
 
 // SetProjectInstructions serializes a focused read-modify-write of worker
@@ -708,36 +835,10 @@ func (s *Store) UnmarkProjectOrchestratorV2(ctx context.Context, id string) (boo
 }
 
 func (s *Store) setProjectOrchestratorV2Marked(ctx context.Context, id string, marked bool) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	var updated bool
-	err := s.inTx(ctx, "mark project orchestrator v2", func(q *gen.Queries) error {
-		row, err := q.GetProject(ctx, domain.ProjectID(id))
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		config, err := unmarshalProjectConfigStrict(row.Config)
-		if err != nil {
-			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
-		}
-		identity := domain.OrchestratorIdentity{}
-		if config.Identity != nil {
-			identity = *config.Identity
-		}
-		identity.V2Marked = marked
-		config.Identity = &identity
-		encoded, err := encodeConfigOver(row.Config, config)
-		if err != nil {
-			return err
-		}
-		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
-		updated = rows > 0
-		return err
+	return s.updateProjectIdentity(ctx, id, "mark project orchestrator v2", func(config *domain.ProjectConfig) (bool, error) {
+		config.Identity.V2Marked = marked
+		return false, nil
 	})
-	return updated, err
 }
 
 // SetProjectOrchestratorAgent saves only a project's orchestrator agent,

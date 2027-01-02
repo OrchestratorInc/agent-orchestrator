@@ -16,10 +16,17 @@ import (
 )
 
 type usagePricingRuntimeConfig struct {
-	DataDir string
-	Store   *sqlite.Store
-	Fetcher pricing.CatalogFetcher
-	Logger  *slog.Logger
+	DataDir   string
+	Store     *sqlite.Store
+	Fetcher   pricing.CatalogFetcher
+	Logger    *slog.Logger
+	LocalOnly bool
+}
+
+type savedPricesOnly struct{}
+
+func (savedPricesOnly) Fetch(context.Context, string, bool) (pricing.FetchResult, error) {
+	return pricing.FetchResult{NotModified: true}, nil
 }
 
 type usagePricingRuntime struct {
@@ -42,6 +49,9 @@ func newUsagePricingRuntime(config usagePricingRuntimeConfig) (*usagePricingRunt
 		logger = slog.Default()
 	}
 	fetcher := config.Fetcher
+	if config.LocalOnly {
+		fetcher = savedPricesOnly{}
+	}
 	if fetcher == nil {
 		fetcher = catalogsync.NewFetcher(&http.Client{}, catalogsync.LiteLLMURL)
 	}

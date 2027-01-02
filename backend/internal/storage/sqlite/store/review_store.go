@@ -142,7 +142,7 @@ func (s *Store) ListLiveReviewerHandles(ctx context.Context) ([]domain.ReviewerH
 	out := make([]domain.ReviewerHandle, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, domain.ReviewerHandle{
-			ReviewID: row.ID, SessionID: row.SessionID, Harness: row.Harness, HandleID: row.ReviewerHandleID,
+			ReviewID: row.ID, SessionID: row.SessionID, Harness: row.Harness, HandleID: row.ReviewerHandleID, LaunchID: row.ReviewerLaunchID,
 		})
 	}
 	return out, nil
@@ -255,6 +255,8 @@ func (s *Store) InsertReviewRun(ctx context.Context, r domain.ReviewRun) error {
 		CreatedAt:          r.CreatedAt,
 		AutoInjectReview:   r.AutoInjectReview,
 		ReviewerModel:      r.ReviewerModel,
+		ReviewerEffort:     r.ReviewerEffort,
+		Instructions:       r.Instructions,
 	})
 	if isSQLiteUnique(err) {
 		return errors.Errorf("insert review run for session %s pr %s sha %s: %w", r.SessionID, r.PRURL, r.TargetSHA, domain.ErrDuplicateReviewRun)
@@ -280,6 +282,7 @@ func (s *Store) TransitionReviewRun(ctx context.Context, id string, from []domai
 		GithubReviewID:     p.githubReviewID,
 		AutoInjectReview:   p.autoInjectReview,
 		ReviewerModel:      p.reviewerModel,
+		ReviewerEffort:     p.reviewerEffort,
 		FailureReason:      p.failureReason,
 		CancelledBy:        p.cancelledBy,
 		LaunchID:           p.launchID,
@@ -392,6 +395,7 @@ type reviewRunPatchSQL struct {
 	githubReviewID     sql.NullString
 	autoInjectReview   sql.NullBool
 	reviewerModel      sql.NullString
+	reviewerEffort     sql.NullString
 	failureReason      string
 	cancelledBy        string
 	launchID           string
@@ -421,6 +425,9 @@ func reviewRunPatchParams(p domain.ReviewRunPatch) reviewRunPatchSQL {
 	}
 	if p.ReviewerModel != nil {
 		out.reviewerModel = sql.NullString{String: *p.ReviewerModel, Valid: true}
+	}
+	if p.ReviewerEffort != nil {
+		out.reviewerEffort = sql.NullString{String: *p.ReviewerEffort, Valid: true}
 	}
 	out.launchingAt = timePtrToNullTime(p.LaunchingAt)
 	out.startedAt = timePtrToNullTime(p.StartedAt)
@@ -491,6 +498,29 @@ func (s *Store) ListReviewRunsBySession(ctx context.Context, id domain.SessionID
 	out := make([]domain.ReviewRun, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, reviewRunFromRow(row))
+	}
+	return out, nil
+}
+
+// ListUnsubmittedReviewMessages returns unsubmitted Chat messages, newest first.
+func (s *Store) ListUnsubmittedReviewMessages(ctx context.Context, id domain.SessionID) ([]domain.UnsubmittedReviewMessage, error) {
+	rows, err := s.qr.ListUnsubmittedReviewTurnsBySession(ctx, id)
+	if err != nil {
+		return nil, errors.Errorf("list unsubmitted review turns for session %s: %w", id, err)
+	}
+	out := []domain.UnsubmittedReviewMessage{}
+	for _, row := range rows {
+		message, err := lastReviewerMessage(ctx, s.qr, row.TurnID, newestReviewerMessages, -1)
+		if err != nil {
+			return nil, errors.Errorf("read unsubmitted message of review run %s: %w", row.ID, err)
+		}
+		if message == "" {
+			continue
+		}
+		out = append(out, domain.UnsubmittedReviewMessage{
+			RunID: row.ID, PRURL: row.PRURL, TargetSHA: row.TargetSha,
+			Harness: row.Harness, CreatedAt: row.CreatedAt, Message: message,
+		})
 	}
 	return out, nil
 }
@@ -752,6 +782,8 @@ func reviewRunFromRow(r gen.ReviewRun) domain.ReviewRun {
 		DeliveredAt:             deliveredAt,
 		AutoInjectReview:        r.AutoInjectReview,
 		ReviewerModel:           r.ReviewerModel,
+		ReviewerEffort:          r.ReviewerEffort,
+		Instructions:            r.Instructions,
 		WorkerNotice:            reviewWorkerNotice(r.WorkerNotice, r.WorkerNoticeAttempts),
 		WorkerNoticeAttempts:    int(r.WorkerNoticeAttempts),
 		WorkerNoticeError:       r.WorkerNoticeError,
