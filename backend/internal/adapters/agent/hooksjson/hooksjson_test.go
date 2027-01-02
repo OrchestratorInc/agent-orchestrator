@@ -1,11 +1,13 @@
 package hooksjson
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
@@ -201,6 +203,79 @@ func assertUnknownUserHookFields(t *testing.T, hooksPath string) {
 	}
 	if !reflect.DeepEqual(userHook, want) {
 		t.Fatalf("user hook fields changed\nwant: %#v\n got: %#v", want, userHook)
+	}
+}
+
+func TestManagerInstallHandlesLeadingUTF8BOM(t *testing.T) {
+	const userFile = `{"customTop":{"keep":true},"hooks":{"Notification":[{"hooks":[{"type":"command","command":"user hook"}]}]}}`
+
+	tests := []struct {
+		name    string
+		content []byte
+		wantErr bool
+	}{
+		{name: "no BOM", content: []byte(userFile)},
+		{name: "BOM", content: append([]byte{0xEF, 0xBB, 0xBF}, userFile...)},
+		{name: "malformed with BOM", content: append([]byte{0xEF, 0xBB, 0xBF}, `{"hooks":`...), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workspace := t.TempDir()
+			hooksPath := filepath.Join(workspace, "hooks.json")
+			if err := os.WriteFile(hooksPath, tt.content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			manager := Manager{
+				Label:         "test",
+				CommandPrefix: "ao hooks test ",
+				Timeout:       30,
+				Path:          func(string) string { return hooksPath },
+				Managed: []HookSpec{
+					{Event: "Notification", Command: "ao hooks test notification"},
+				},
+			}
+
+			err := manager.Install(t.Context(), workspace)
+			got, readErr := os.ReadFile(hooksPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "parse") {
+					t.Fatalf("Install error = %v, want parse error", err)
+				}
+				if !bytes.Equal(got, tt.content) {
+					t.Fatalf("malformed file was rewritten:\n%s", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.HasPrefix(got, []byte{0xEF, 0xBB, 0xBF}) {
+				t.Fatal("rewritten file still starts with a BOM")
+			}
+			var parsed struct {
+				CustomTop map[string]bool           `json:"customTop"`
+				Hooks     map[string][]MatcherGroup `json:"hooks"`
+			}
+			if err := json.Unmarshal(got, &parsed); err != nil {
+				t.Fatalf("rewritten file is not valid JSON: %v\n%s", err, got)
+			}
+			if !parsed.CustomTop["keep"] {
+				t.Fatalf("top-level key lost:\n%s", got)
+			}
+			var commands []string
+			for _, group := range parsed.Hooks["Notification"] {
+				for _, hook := range group.Hooks {
+					commands = append(commands, hook.Command)
+				}
+			}
+			want := []string{"user hook", "ao hooks test notification"}
+			if !reflect.DeepEqual(commands, want) {
+				t.Fatalf("Notification commands = %q, want %q", commands, want)
+			}
+		})
 	}
 }
 
