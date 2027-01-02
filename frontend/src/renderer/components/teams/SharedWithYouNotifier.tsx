@@ -17,9 +17,11 @@ const SHARED_WORKSPACES_KEY = "cloud-shared-workspaces";
 const ANNOUNCED_FOR_MS = 60_000;
 const announcedAt = new Map<string, number>();
 
+const announcedKey = (baseUrl: string, userId: string, projectId: string, sessionId = "") => JSON.stringify([baseUrl, userId, projectId, sessionId]);
+
 /** Whether this person was just told here that the session, or its whole project, was shared with them. */
-export function shareJustAnnounced(projectId: string, sessionId: string): boolean {
-	return [sessionId, ""].some((id) => Date.now() - (announcedAt.get(`${projectId}:${id}`) ?? 0) < ANNOUNCED_FOR_MS);
+export function shareJustAnnounced(baseUrl: string, userId: string, projectId: string, sessionId: string): boolean {
+	return [sessionId, ""].some((id) => Date.now() - (announcedAt.get(announcedKey(baseUrl, userId, projectId, id)) ?? 0) < ANNOUNCED_FOR_MS);
 }
 
 type ShareArrival = { key: string; workspace: WorkspaceSummary; sessionId?: string; source: WorkspaceShareSource };
@@ -105,7 +107,7 @@ export function SharedWithYouNotifier() {
 				const title = arrival.source.viaTeamName
 					? t("teams.sharedToastViaTeam", { name, thing, team: arrival.source.viaTeamName })
 					: t("teams.sharedToastWithYou", { name, thing });
-				announcedAt.set(`${arrival.workspace.id}:${arrival.sessionId ?? ""}`, Date.now());
+				announcedAt.set(announcedKey(baseUrl, userId, arrival.workspace.id, arrival.sessionId), Date.now());
 				showGlobalToast(title, undefined, {
 					durationMs: 10_000,
 					dedupeKey: `shared-${arrival.key}`,

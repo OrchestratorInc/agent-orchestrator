@@ -428,7 +428,7 @@ export function NotificationRuntime() {
 	cloudItemsRef.current = cloudItems;
 	const markCloudReadRef = useRef(cloudAll.markRead);
 	markCloudReadRef.current = cloudAll.markRead;
-	const { userId: cloudUserId } = useCloudCp();
+	const { baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
 	const cloudScope = cloudAll.data ? `${cloudUserId}:${cloudOrg?.id ?? ""}` : undefined;
@@ -657,9 +657,13 @@ export function NotificationRuntime() {
 			const popUp = () => {
 				if (watched) return;
 				if (!saidByShare) return showPopup();
-				void queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey }).then(() => {
-					if (!shareJustAnnounced(cloudProjectId ?? "", cloudSessionId ?? "")) showPopup();
-				});
+				const sharedList = { queryKey: [...sharedCloudWorkspacesQueryKey, cloudBaseUrl, cloudUserId] };
+				void (async () => {
+					await queryClient.refetchQueries(sharedList);
+					// A refresh replaced by a newer one resolves before the list is read.
+					while (queryClient.isFetching(sharedList)) await new Promise((resolve) => setTimeout(resolve, 100));
+					if (!shareJustAnnounced(cloudBaseUrl, cloudUserId, cloudProjectId ?? "", cloudSessionId ?? "")) showPopup();
+				})();
 			};
 			void aoBridge.notifications.show({
 				id,
@@ -672,7 +676,7 @@ export function NotificationRuntime() {
 				if (!shown?.toasted) popUp();
 			}, popUp);
 		}
-	}, [cloudItems, cloudScope, queryClient, shouldAlert]);
+	}, [cloudBaseUrl, cloudItems, cloudScope, cloudUserId, queryClient, shouldAlert]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
