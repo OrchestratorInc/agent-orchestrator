@@ -127,6 +127,10 @@ type ciResendChecker interface {
 	AwaitsCIResend(ctx context.Context, prURL string) bool
 }
 
+type legacyConflictChecker interface {
+	HasLegacyConflictNudge(ctx context.Context, prURL string) (bool, error)
+}
+
 type credentialChecker interface {
 	SCMCredentialsAvailable(ctx context.Context) (bool, error)
 }
@@ -974,6 +978,14 @@ func (o *Observer) applyObservation(parentCtx, writeCtx, lifecycleCtx context.Co
 				return dispatchIncomplete
 			}
 			relay = relay || open
+		}
+		freshConflict := !opts.preserveLocalMetadataHash && prepared.Mergeability.State == string(domain.MergeConflicting)
+		if checker, ok := o.lifecycle.(legacyConflictChecker); ok && !relay && open && freshConflict && prepared.PR.HeadSHA != "" {
+			relay, err = checker.HasLegacyConflictNudge(writeCtx, local.URL)
+			if err != nil {
+				o.logger.Warn("scm observer: check legacy conflict nudge", "pr", local.URL, "err", err)
+				return dispatchIncomplete
+			}
 		}
 		if relay && o.lifecycle != nil {
 			if err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared); err != nil {
