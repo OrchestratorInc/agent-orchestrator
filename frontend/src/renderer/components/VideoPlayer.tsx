@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Keyb
 import { useTranslation } from "react-i18next";
 import { LoaderCircle, Play } from "@/components/app-icons";
 import { useMainViewVisible } from "../lib/main-view-visibility";
+import { DEFAULT_VOLUME, setMediaSound, useMediaSound } from "../lib/media-playback";
 import { cn } from "../lib/utils";
 import { bufferedRanges, FRAME_STEP_SECONDS, holdSeek, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
 import { FloatingVideoControls, VideoFrame, type PlaybackPress } from "./FloatingVideoControls";
@@ -13,8 +14,7 @@ import { VideoSeekBar } from "./VideoSeekBar";
 export const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 export const SKIP_SECONDS = 5;
 export const VOLUME_STEP = 0.05;
-/** Videos start at half volume, so one with loud audio does not blast when it autoplays. */
-export const DEFAULT_VOLUME = 0.5;
+export { DEFAULT_VOLUME };
 /**
  * How long playback may wait for data before the spinner shows. Resuming after
  * a pause, or a seek, often waits a moment while the decoder catches up from
@@ -131,8 +131,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	const [duration, setDuration] = useState(0);
 	const [ratio, setRatio] = useState(16 / 9);
 	const [buffered, setBuffered] = useState<readonly BufferedRange[]>([]);
-	const [muted, setMuted] = useState(false);
-	const [volume, setVolume] = useState(DEFAULT_VOLUME);
+	const { muted, volume } = useMediaSound();
 	const [loop, setLoop] = useState(false);
 	const [speed, setSpeed] = useState(1);
 	const [fullscreen, setFullscreen] = useState(false);
@@ -403,8 +402,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 						syncBuffered(event.currentTarget);
 					}}
 					onVolumeChange={(event) => {
-						setMuted(event.currentTarget.muted);
-						setVolume(event.currentTarget.volume);
+						setMediaSound({ muted: event.currentTarget.muted, volume: event.currentTarget.volume });
 					}}
 					onWaiting={(event) => {
 						if (!event.currentTarget.paused) setWaiting(true);
@@ -425,6 +423,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && !started && !(visible && autoplay)} waiting={waiting && waitShown} />
 			</div>
 			<FloatingVideoControls
+				docked={inline && !fullscreen}
 				fullscreen={fullscreen}
 				held={waiting}
 				level={level}

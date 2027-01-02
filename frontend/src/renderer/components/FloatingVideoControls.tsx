@@ -6,15 +6,12 @@ import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from
 import { TooltipProvider } from "./ui/tooltip";
 import { COMPACT_HIDDEN, ControlButton, MediaSlider, PLAYBACK_SPEEDS, STAGE_MARK_CLASS, VOLUME_STEP } from "./VideoPlayer";
 
-/**
- * Holds the picture and its floating bar as one block the size of the picture,
- * centred in its pane. `fit` is off where the page sizes the picture itself, as a chat does.
- */
+/** Centres the picture; left unpositioned so the bar sits at the player's bottom edge, not the picture's. */
 export function VideoFrame({ children, fit, ratio }: { children: ReactNode; fit: boolean; ratio: number }) {
 	return (
 		<div className={cn("flex min-h-0 min-w-0 flex-1 items-center justify-center", fit && "[container-type:size]")}>
 			<div
-				className={cn("@container relative flex min-h-0 flex-col", fit ? "max-h-full w-[max(min(100cqw,20rem),min(100cqw,100cqh*var(--video-ratio)))]" : "w-full")}
+				className={cn("flex min-h-0 flex-col", fit ? "max-h-full w-[max(min(100cqw,20rem),min(100cqw,100cqh*var(--video-ratio)))]" : "w-full")}
 				style={{ "--video-ratio": ratio } as CSSProperties}
 			>
 				{children}
@@ -74,8 +71,10 @@ function IconSwap({ off, on, showOn }: { off: ReactNode; on: ReactNode; showOn: 
 	);
 }
 
-/** The player's controls as one bar floating over the picture, in the artifact zoom toolbar's surface, spacing and timing. */
-export function FloatingVideoControls({ fullscreen, held, level, loop, onFullscreen, onLevel, onLoop, onMute, onPlay, onSpeed, playing, portal, press, rootRef, seekBar, speed, timeText }: {
+/** The player's controls as one translucent bar at its bottom edge, on the `media` button fill with no blur; its buttons' hover pills fill them 2px in, so their corner is the bar's less 2px. */
+export function FloatingVideoControls({ docked = false, fullscreen, held, level, loop, onFullscreen, onLevel, onLoop, onMute, onPlay, onSpeed, playing, portal, press, rootRef, seekBar, speed, timeText }: {
+	/** Flush along the player's bottom edge, full width and square, as a chat's framed video shows it. */
+	docked?: boolean;
 	fullscreen: boolean;
 	/** Keeps the bar showing, such as while a comment is open or the video waits for data. */
 	held: boolean;
@@ -110,9 +109,10 @@ export function FloatingVideoControls({ fullscreen, held, level, loop, onFullscr
 			) : null}
 			<div
 				className={cn(
-					"absolute inset-x-3 bottom-3 z-10 mx-auto flex max-w-2xl flex-wrap items-center gap-x-px rounded-lg border border-(--color-border-overlay) bg-overlay p-0.5 text-popover-foreground shadow-(--shadow-popover) @max-[26rem]:inset-x-2 @max-[26rem]:bottom-2",
-					"transition-[opacity,translate] duration-(--duration-normal) ease-out motion-reduce:transition-none",
-					!shown && "translate-y-1 opacity-0 motion-reduce:translate-y-0",
+					"absolute z-10 flex flex-wrap items-center gap-x-px p-0.5 text-foreground [--radius-control:calc(var(--radius-lg)_-_2px)] [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)]",
+					docked ? "inset-x-0 bottom-0" : "inset-x-3 bottom-3 mx-auto max-w-2xl rounded-lg @max-[26rem]:inset-x-2 @max-[26rem]:bottom-2",
+					"transition-opacity duration-(--duration-normal) ease-out motion-reduce:transition-none",
+					!shown && "opacity-0",
 				)}
 				data-state={shown ? "visible" : "hidden"}
 				data-video-controls=""

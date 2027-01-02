@@ -3,6 +3,7 @@ import { Activity, Profiler } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
+import { forgetMediaPlayback } from "../lib/media-playback";
 import { formatMediaTime, VideoPlayer, WAITING_SPINNER_DELAY_MS } from "./VideoPlayer";
 
 function renderPlayer(props: Partial<Parameters<typeof VideoPlayer>[0]> = {}) {
@@ -35,6 +36,7 @@ describe("VideoPlayer", () => {
 	let play: ReturnType<typeof vi.spyOn>;
 	let pause: ReturnType<typeof vi.spyOn>;
 	beforeEach(() => {
+		forgetMediaPlayback();
 		play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
 			this.dispatchEvent(new Event("play"));
 			return Promise.resolve();

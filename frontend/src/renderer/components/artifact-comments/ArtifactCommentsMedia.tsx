@@ -24,7 +24,7 @@ import {
 	type ArtifactCommentThread,
 	type CommentsSelectionRect,
 } from "../../../shared/artifact-comments";
-import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime } from "../../lib/media-playback";
+import { mediaPlayerState, mediaTime, rememberMediaPlayerState, rememberMediaTime, setMediaSound, useMediaSound } from "../../lib/media-playback";
 import { bufferedRanges, dropQueuedSeek, holdSeek, playbackUrl, releaseDetachedVideo, reloadVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../../lib/video-playback";
 import { artifactCommentAnchorText } from "./anchor-label";
 import { Pressable } from "../ui/pressable";
@@ -183,7 +183,6 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	// Until the first frame shows (for one about to autoplay, until it plays), and
 	// whenever playback waits for data: the mark in the middle is a spinner then.
 	const [loading, setLoading] = useState(kind === "video");
-	const [muted, setMuted] = useState(restored?.muted ?? false);
 	const [fullscreen, setFullscreen] = useState(false);
 	const seekTrackRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -232,9 +231,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		if (kind !== "video" || !video) return;
 		return () => releaseDetachedVideo(video);
 	}, [kind]);
-	// The app's VideoPlayer controls: half volume to start (loud audio doesn't
-	// blast when it autoplays), loop and playback speed.
-	const [volume, setVolume] = useState(restored?.volume ?? DEFAULT_VOLUME);
+	// The app's VideoPlayer controls: the shared volume and mute, and this file's loop and playback speed.
+	const { muted, volume } = useMediaSound();
 	const [loop, setLoop] = useState(restored?.loop ?? false);
 	const [speed, setSpeed] = useState(restored?.speed ?? 1);
 	useEffect(() => {
@@ -257,8 +255,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const builtFor = useRef(positionKey);
 	useEffect(() => {
 		if (kind !== "video" || !positionKey || positionKey !== builtFor.current) return;
-		rememberMediaPlayerState(positionKey, { speed, loop, volume, muted, ...(autoPlay ? { autoplay: mayAutoplay } : {}) });
-	}, [kind, positionKey, speed, loop, volume, muted, autoPlay, mayAutoplay]);
+		rememberMediaPlayerState(positionKey, { speed, loop, ...(autoPlay ? { autoplay: mayAutoplay } : {}) });
+	}, [kind, positionKey, speed, loop, autoPlay, mayAutoplay]);
 	// timeupdate fires a few times a second: enough for the time label, but the
 	// fill would step. While playing, move only the fill, straight in the DOM,
 	// every frame.
@@ -698,8 +696,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					}}
 					loop={loop}
 					onVolumeChange={(event) => {
-						setMuted(event.currentTarget.muted);
-						setVolume(event.currentTarget.volume);
+						setMediaSound({ muted: event.currentTarget.muted, volume: event.currentTarget.volume });
 					}}
 					playsInline
 					// Only a player that starts on its own loads the whole file ahead; the comment workspace reads what it shows.
