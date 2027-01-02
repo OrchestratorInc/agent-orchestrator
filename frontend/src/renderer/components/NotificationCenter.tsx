@@ -44,7 +44,7 @@ import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts"
 import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
-import { cachedRemoteWorkspaces, cloudSessionsQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cachedRemoteWorkspaces, cloudSessionsQueryKey, retainLinkedCloudSession, sharedCloudWorkspacesQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
@@ -226,6 +226,18 @@ function showAccessRequest(notification: Pick<CloudCpNotification, "type" | "ses
 	useAccessRequestStore.getState().show(notification.sessionId, typeof requestId === "string" ? requestId : undefined);
 }
 
+/** Lists a session someone was let into in an organization other than the one shown, so its notification can open it. */
+function useListGrantedSession(): (notification: CloudCpNotification) => void {
+	const { baseUrl, userId } = useCloudCp();
+	const { org } = useCloudOrg();
+	const queryClient = useQueryClient();
+	return useCallback(({ type, orgId, projectId, sessionId }) => {
+		if (type !== SESSION_ACCESS_GRANTED || !userId || !projectId || !sessionId || orgId === org?.id) return;
+		retainLinkedCloudSession(baseUrl, userId, { orgId, projectId, sessionId });
+		void queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+	}, [baseUrl, org?.id, queryClient, userId]);
+}
+
 type NotificationOpenChannel = "in_app" | "desktop_os";
 
 /**
@@ -397,6 +409,9 @@ export function NotificationRuntime() {
 	const navigateToSession = useNavigateToSession();
 	const navigateToSessionRef = useRef(navigateToSession);
 	navigateToSessionRef.current = navigateToSession;
+	const listGrantedSession = useListGrantedSession();
+	const listGrantedSessionRef = useRef(listGrantedSession);
+	listGrantedSessionRef.current = listGrantedSession;
 	const unreadQuery = useNotificationsQuery("unread");
 	const remoteUnread = useRemoteNotificationHosts("unread");
 	// CloudNotificationRuntime keeps the Cloud list live; this only reads it,
@@ -628,6 +643,7 @@ export function NotificationRuntime() {
 					!cloudItemsRef.current.some((item) => item.id === cloudNotificationId)) return;
 				showNotificationToast({ ...notification, id, provider }, opensSession(notification) && cloudSessionId && cloudProjectId ? () => {
 					showAccessRequest(notification);
+					listGrantedSessionRef.current(notification);
 					recordManualWorkerOpen(cloudSessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
 					navigateToSessionRef.current(cloudProjectId, cloudSessionId);
@@ -656,6 +672,7 @@ export function NotificationRuntime() {
 					cloudItemsRef.current.find((item) => item.id === notificationId);
 				if (notification?.sessionId && notification.projectId && opensSession(notification)) {
 					showAccessRequest(notification);
+					listGrantedSessionRef.current(notification);
 					recordManualWorkerOpen(notification.sessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
 					navigateToSession(notification.projectId, notification.sessionId);
@@ -972,17 +989,19 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// A mention or aside reply opens at its message, with the aside open, drawn
 	// from the cache its arrival filled.
 	const openMention = useOpenMention();
+	const listGrantedSession = useListGrantedSession();
 	const openSessionAndDismiss = useCallback((notification: RowNotification, place: string) => {
 		markNotificationPick();
 		if ("target" in notification) {
 			openSession(notification, place);
 		} else {
 			showAccessRequest(notification);
+			listGrantedSession(notification);
 			const mention = mentionOpenTarget(notification);
 			if (!mention || !openMention(mention, place)) openCloudSession(place, notification.sessionId ?? "");
 		}
 		setPanelOpen(false);
-	}, [markNotificationPick, openCloudSession, openMention, openSession, setPanelOpen]);
+	}, [listGrantedSession, markNotificationPick, openCloudSession, openMention, openSession, setPanelOpen]);
 
 	const restoreThenOpen = useCallback(async (
 		sessionId: string,

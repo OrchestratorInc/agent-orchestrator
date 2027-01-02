@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import type { NotificationDTO, NotificationsCache } from "../lib/notifications";
 import { useNotificationPreferencesStore } from "../stores/notification-preferences-store";
-import { NotificationRuntime } from "./NotificationCenter";
+import { useUiStore } from "../stores/ui-store";
+import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
+import { TooltipProvider } from "./ui/tooltip";
 
 const notifications: NotificationDTO[] = [
 	{
@@ -38,11 +40,12 @@ const unreadCache: NotificationsCache = {
 	pageParams: [""],
 };
 
-const { setBadge, show, clickListeners, navigateToSession, cloud } = vi.hoisted(() => ({
+const { setBadge, show, clickListeners, navigateToSession, retainLinkedCloudSession, cloud } = vi.hoisted(() => ({
 	setBadge: vi.fn(),
 	show: vi.fn(async (_notification: { type?: string }) => undefined),
 	clickListeners: new Set<(id: string) => void>(),
 	navigateToSession: vi.fn(),
+	retainLinkedCloudSession: vi.fn(),
 	// The Cloud inbox CloudNotificationRuntime keeps live; absent until a test loads one.
 	cloud: { data: undefined as { items: CloudCpNotification[]; unreadCount: number } | undefined, orgId: "org-1" },
 }));
@@ -52,16 +55,20 @@ vi.mock("../hooks/useDesktopAttentionReporter", () => ({ useDesktopAttentionRepo
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn(), useParams: () => ({}), useSearch: () => ({}) }));
 vi.mock("../lib/navigate-to-session", () => ({ useNavigateToSession: () => navigateToSession }));
 vi.mock("../hooks/useCloudNotifications", () => ({
-	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0 }),
+	useCloudNotifications: () => ({ data: cloud.data, items: cloud.data?.items, unreadCount: cloud.data?.unreadCount ?? 0, markRead: async () => undefined }),
 }));
 // The whole shape: the runtime also mounts CloudMentionRuntime, which reads the
 // base URL and client. Not ready, so it loads no notification settings.
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ userId: "user-1", baseUrl: "https://cloud.test", ready: false, client: {} }),
 }));
+vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => false }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: cloud.orgId } }) }));
 
-vi.mock("../hooks/useNotificationsQuery", () => ({
+vi.mock("../hooks/useWorkspaceQuery", async (importOriginal) => ({ ...((await importOriginal()) as object), retainLinkedCloudSession }));
+
+vi.mock("../hooks/useNotificationsQuery", async (importOriginal) => ({
+	...((await importOriginal()) as object),
 	useNotificationsQuery: () => ({ data: unreadCache, isError: false }),
 }));
 
@@ -82,6 +89,7 @@ vi.mock("../lib/bridge", () => ({
 			},
 		},
 		remotes: { list: async () => [], onLendChanged: () => () => undefined },
+		app: { onMenuAction: () => () => undefined, onScrollPhase: () => () => undefined },
 	},
 }));
 
@@ -212,6 +220,48 @@ describe("NotificationRuntime Cloud notifications", () => {
 			expect(navigateToSession).toHaveBeenCalledWith("cloud-proj", "cloud-sess");
 			view.unmount();
 		} finally {
+			cloud.data = undefined;
+		}
+	});
+
+	it("lists a session someone was let into in another organization before its row, popup or OS alert opens it", async () => {
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		show.mockClear();
+		cloud.data = { items: [], unreadCount: 0 };
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const tree = () => (
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider><NotificationRuntime /><NotificationCenter /></TooltipProvider>
+			</QueryClientProvider>
+		);
+		const view = render(tree());
+		const opened = (orgId: string, open: () => void) => {
+			for (const mock of [navigateToSession, retainLinkedCloudSession, invalidate]) mock.mockClear();
+			act(open);
+			const session = { orgId, projectId: "cloud-proj", sessionId: `sess-${orgId}` };
+			expect(navigateToSession).toHaveBeenCalledWith(session.projectId, session.sessionId);
+			if (orgId === "org-1") return expect(retainLinkedCloudSession).not.toHaveBeenCalled();
+			expect(retainLinkedCloudSession).toHaveBeenCalledWith("https://cloud.test", "user-1", session);
+			expect(retainLinkedCloudSession.mock.invocationCallOrder[0]).toBeLessThan(navigateToSession.mock.invocationCallOrder[0]!);
+			expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-shared-workspaces"] });
+		};
+		try {
+			const grants = ["org-1", "org-2"].map((orgId) => cloudNotification(orgId, { orgId, sessionId: `sess-${orgId}`, type: "session_access_granted" }));
+			cloud.data = { items: grants, unreadCount: 2 };
+			view.rerender(tree());
+			for (const { id, orgId } of grants) {
+				opened(orgId, () => { for (const listener of clickListeners) listener(`cloud-notification:${id}`); });
+				await waitFor(() => expect(useUiStore.getState().globalToasts.some((toast) => toast.title === `Cloud ${id}`)).toBe(true));
+				opened(orgId, () => useUiStore.getState().globalToasts.find((toast) => toast.title === `Cloud ${id}`)!.onOpen!());
+				fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
+				const row = await screen.findByText(`Cloud ${id}`);
+				opened(orgId, () => { fireEvent.click(row); });
+			}
+			view.unmount();
+		} finally {
+			useUiStore.getState().clearGlobalToast();
+			useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 			cloud.data = undefined;
 		}
 	});
