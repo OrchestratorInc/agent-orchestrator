@@ -44,13 +44,15 @@ func TestRecipeArgv(t *testing.T) {
 		{domain.HarnessTau, Turn{Prompt: "hi", Cwd: "/w", NativeID: "s"},
 			[]string{"--print", "--mode", "json", "--cwd", "/w", "--session", "s", "--no-approve"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "light"},
-			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--device", "here", "--no-project", "--cwd", "/w", "--model", "light", "-"}},
+			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--device", "here", "--no-project", "--cwd", "/w", "--model", "light", "-"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "light", NativeID: "p1", NativeModel: "light"},
-			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--resume", "p1", "-"}},
+			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--resume", "p1", "-"}},
+		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "glm", Effort: "high", NativeID: "p1", NativeModel: "glm"},
+			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--fork", "p1", "--model", "glm", "--effort", "high", "-"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "high", NativeID: "p1", NativeModel: "light"},
-			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--fork", "p1", "--model", "high", "-"}},
+			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--fork", "p1", "--model", "high", "-"}},
 		{domain.HarnessPerplexity, Turn{Prompt: "hi", Cwd: "/w", Model: "glm", Effort: "high", NativeID: "p1", NativeModel: "glm", NativeEffort: "low"},
-			[]string{"computer", "exec", "--json", "--on-interaction", "deny", "--fork", "p1", "--model", "glm", "--effort", "high", "-"}},
+			[]string{"computer", "exec", "--json", "--verbose=3", "--on-interaction", "deny", "--fork", "p1", "--model", "glm", "--effort", "high", "-"}},
 	} {
 		recipe, err := RecipeFor(tt.harness)
 		if err != nil {

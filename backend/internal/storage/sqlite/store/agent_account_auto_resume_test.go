@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 // failureStorePragmas opens a second connection the way the store does.
@@ -266,6 +268,84 @@ func TestSetTurnAutoResumeCannotRearmRetriedSource(t *testing.T) {
 	}
 }
 
+func TestAutoResumeProbeRegistrationHonorsCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := store.NewStore(nil, nil)
+		release := s.HoldWriterForTest()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, err := s.BeginAutoResumeProbe(ctx, "source", 1)
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("registration: %v", err)
+			}
+		default:
+			t.Error("registration still waiting for the writer")
+		}
+		release()
+	})
+}
+
+func TestAutoResumeProbeCleanupAfterCancellation(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	session, conversation := seedAccountAutoResume(t, s, domain.HarnessAgy)
+	id := "turn-" + string(session.ID)
+	source, err := s.TurnByID(ctx, id)
+	mustNoError(t, err)
+	read, cancel := context.WithCancel(ctx)
+	finish, err := s.BeginAutoResumeProbe(read, id, source.UsageLimit.ArmVersion)
+	mustNoError(t, err)
+	cancel()
+	finish()
+	mustNoError(t, s.SetTurnAutoResume(ctx, conversation.ID, id, nil, true, ""))
+	if _, err := s.BeginAutoResumeProbe(ctx, id, source.UsageLimit.ArmVersion); !errors.Is(err, domain.ErrConversationAutoResumeNotDue) {
+		t.Fatalf("registered superseded arm: %v", err)
+	}
+	current, err := s.TurnByID(ctx, id)
+	mustNoError(t, err)
+	if current.UsageLimit == nil || !current.UsageLimit.AutoResume || current.UsageLimit.RequiresVerification {
+		t.Fatalf("cancelled registration leaked: %+v", current.UsageLimit)
+	}
+}
+
+func TestTurnAutoResumeConsentCannotClearVerification(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	session, conversation := seedAccountAutoResume(t, s, domain.HarnessAgy)
+	id := "turn-" + string(session.ID)
+	source, err := s.TurnByID(ctx, id)
+	mustNoError(t, err)
+	limit := *source.UsageLimit
+	limit.RequiresVerification = true
+	updated, err := s.UpdateArmedTurn(ctx, conversation.ID, id, limit)
+	mustNoError(t, err)
+	if !updated {
+		t.Fatal("verification was not recorded")
+	}
+	for _, enabled := range []bool{true, false, true} {
+		mustNoError(t, s.SetTurnAutoResume(ctx, conversation.ID, id, nil, enabled, ""))
+		current, err := s.TurnByID(ctx, id)
+		mustNoError(t, err)
+		got := current.UsageLimit
+		if got == nil || got.AutoResume != enabled || !got.RequiresVerification || got.ArmVersion <= limit.ArmVersion {
+			t.Fatalf("enabled=%v limit=%+v", enabled, got)
+		}
+		limit.RequiresVerification = false
+		if changed, err := s.UpdateArmedTurn(ctx, conversation.ID, id, limit); err != nil || changed {
+			t.Fatalf("earlier probe cleared verification: %v %v", changed, err)
+		}
+		limit = *got
+	}
+}
+
 func TestPostponeTurnAutoResumeNeverRestoresConsumedIntent(t *testing.T) {
 	for _, state := range []string{"armed", "cancelled", "refused", "retried", "account round trip"} {
 		t.Run(state, func(t *testing.T) {
@@ -273,6 +353,8 @@ func TestPostponeTurnAutoResumeNeverRestoresConsumedIntent(t *testing.T) {
 			s := newTestStore(t)
 			session, conversation := seedAccountAutoResume(t, s, domain.HarnessClaudeCode)
 			turnID := "turn-" + string(session.ID)
+			armed, err := s.TurnByID(ctx, turnID)
+			mustNoError(t, err)
 			diagnostic := ""
 			switch state {
 			case "cancelled", "refused":
@@ -295,15 +377,16 @@ func TestPostponeTurnAutoResumeNeverRestoresConsumedIntent(t *testing.T) {
 				}
 			}
 			reset := testNow.Add(2 * time.Hour)
+			armed.UsageLimit.ResetsAt = &reset
 			before, err := s.LatestSeq(ctx)
 			mustNoError(t, err)
-			if moved, err := s.PostponeTurnAutoResume(ctx, "other-conversation", turnID, reset); err != nil || moved {
+			if moved, err := s.UpdateArmedTurn(ctx, "other-conversation", turnID, *armed.UsageLimit); err != nil || moved {
 				t.Fatalf("postpone wrong conversation = %v, %v", moved, err)
 			}
-			if moved, err := s.PostponeTurnAutoResume(ctx, conversation.ID, "missing", reset); err != nil || moved {
+			if moved, err := s.UpdateArmedTurn(ctx, conversation.ID, "missing", *armed.UsageLimit); err != nil || moved {
 				t.Fatalf("postpone missing turn = %v, %v", moved, err)
 			}
-			moved, err := s.PostponeTurnAutoResume(ctx, conversation.ID, turnID, reset)
+			moved, err := s.UpdateArmedTurn(ctx, conversation.ID, turnID, *armed.UsageLimit)
 			if err != nil || moved != (state == "armed") {
 				t.Fatalf("postpone %s = %v, %v", state, moved, err)
 			}

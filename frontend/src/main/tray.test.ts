@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TraySessionEntry } from "../shared/tray";
+import type { TrayOrchestratorEntry, TraySessionEntry } from "../shared/tray";
 
 type MenuItem = {
 	label?: string;
@@ -8,6 +8,10 @@ type MenuItem = {
 	enabled?: boolean;
 	type?: string;
 	role?: string;
+	accelerator?: string;
+	checked?: boolean;
+	registerAccelerator?: boolean;
+	icon?: { reps: { scaleFactor: number; dataURL: string }[]; setTemplateImage: ReturnType<typeof vi.fn> };
 	click?: () => void;
 	submenu?: MenuItem[];
 };
@@ -69,6 +73,7 @@ vi.mock("electron", () => ({
 			return {
 				reps,
 				addRepresentation: (rep: unknown) => reps.push(rep),
+				isEmpty: () => reps.length === 0,
 				setTemplateImage: vi.fn(),
 			};
 		},
@@ -88,23 +93,25 @@ function entry(overrides: Partial<TraySessionEntry> & { sessionId: string }): Tr
 	return { projectId: "proj-1", projectName: "note-tauri", title: overrides.sessionId, zone: "action", ...overrides };
 }
 
-function setup() {
-	const openSession = vi.fn();
-	const focusWindow = vi.fn();
-	const quitCompletely = vi.fn();
-	const controller = createTrayController({ focusWindow, openSession, quitCompletely, locale: "en" });
-	if (!controller) throw new Error("expected a tray controller");
-	const tray = trayInstances[trayInstances.length - 1];
-	return { controller, tray, openSession, focusWindow, quitCompletely };
+const PNG = "data:image/png;base64,iVBORw0KGgo=";
+
+function bot(name: string, overrides: Partial<TrayOrchestratorEntry> = {}): TrayOrchestratorEntry {
+	return { projectId: name, name, icon: { x1: `${PNG}1-${name}`, x2: `${PNG}2-${name}` }, ...overrides };
 }
 
-const sessionItems = (tray: { template: MenuItem[] }) =>
-	tray.template.filter(
-		(item) =>
-			typeof item.click === "function" &&
-			item.label !== "Show Orchestrator" &&
-			item.label !== "Quit Orchestrator Completely",
-	);
+function setup() {
+	const openOrchestrator = vi.fn();
+	const openSettings = vi.fn();
+	const focusWindow = vi.fn();
+	const quitCompletely = vi.fn();
+	const setStayAwake = vi.fn();
+	const controller = createTrayController({ focusWindow, openOrchestrator, openSettings, settingsAccelerator: () => "Command+,", setStayAwake, quitCompletely, locale: "en" });
+	if (!controller) throw new Error("expected a tray controller");
+	const tray = trayInstances[trayInstances.length - 1];
+	return { controller, tray, openOrchestrator, openSettings, setStayAwake, focusWindow, quitCompletely };
+}
+
+const labels = (tray: { template: MenuItem[] }) => tray.template.map((item) => item.label ?? item.type);
 
 afterEach(() => {
 	trayInstances.length = 0;
@@ -120,7 +127,6 @@ describe("createTrayController", () => {
 		expect(tray.title).toBe("");
 		expect(tray.icon).toMatchObject({ path: expect.stringContaining("trayAwakeIconTemplate.png") });
 		expect(tray.tooltip).toContain("keeping this Mac awake");
-		expect(tray.template.some((i) => i.label === "Stay Awake: keeping this Mac awake" && i.enabled === false)).toBe(true);
 		controller.setState({ sessions: [entry({ sessionId: "s1" })] });
 		expect(tray.title).toBe("");
 		expect(tray.icon).toMatchObject({ reps: expect.any(Array) });
@@ -137,11 +143,39 @@ describe("createTrayController", () => {
 		expect(tray.icon).toMatchObject({ path: expect.stringContaining("trayIconTemplate.png") });
 	});
 
-	it("renders an empty state with no title before any session needs attention", () => {
+	it("shows Open, Settings and Quit with no title before any orchestrator or attention", () => {
 		const { tray } = setup();
 		expect(tray.title).toBe("");
-		expect(tray.template.some((i) => i.label === "No sessions need attention" && i.enabled === false)).toBe(true);
-		expect(tray.template.some((i) => i.label === "Quit Orchestrator Completely")).toBe(true);
+		expect(labels(tray)).toEqual(["Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
+	});
+
+	it("opens Settings with the settings shortcut shown but not registered globally", () => {
+		const { tray, openSettings } = setup();
+		const settings = tray.template.find((item) => item.label === "Settings");
+		expect(settings).toMatchObject({ accelerator: "Command+,", registerAccelerator: false });
+		settings?.click?.();
+		expect(openSettings).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows Stay Awake with a coffee or check icon only where this Mac supports it", () => {
+		const { controller, tray, setStayAwake } = setup();
+		controller.setAwakeToggle({ supported: false, on: false });
+		expect(labels(tray)).not.toContain("Stay Awake");
+		controller.setAwakeToggle({ supported: true, on: true });
+		expect(tray.template.find((i) => i.label === "Stay Awake")).toMatchObject({ type: "checkbox", checked: true });
+		controller.setState({ sessions: [], stayAwakeIcons: { off: { x1: `${PNG}1-off`, x2: `${PNG}2-off` }, on: { x1: `${PNG}1-on`, x2: `${PNG}2-on` } } });
+		const item = tray.template.find((i) => i.label === "Stay Awake");
+		expect(item?.type).toBeUndefined();
+		expect(item?.icon?.reps.map((rep) => rep.dataURL)).toEqual([`${PNG}1-on`, `${PNG}2-on`]);
+		expect(labels(tray)).toEqual(["Stay Awake", "separator", "Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
+		item?.click?.();
+		expect(setStayAwake).toHaveBeenCalledWith(false);
+		const flipped = tray.template.find((i) => i.label === "Stay Awake");
+		expect(flipped?.icon?.reps.map((rep) => rep.dataURL)).toEqual([`${PNG}1-off`, `${PNG}2-off`]);
+		flipped?.click?.();
+		expect(setStayAwake).toHaveBeenLastCalledWith(true);
+		controller.setAwakeToggle(null);
+		expect(labels(tray)).not.toContain("Stay Awake");
 	});
 
 	it("hands the explicit quit action to the quitCompletely delegate", () => {
@@ -152,9 +186,9 @@ describe("createTrayController", () => {
 		expect(quitCompletely).toHaveBeenCalledTimes(1);
 	});
 
-	it("hands the show action to the focusWindow delegate", () => {
+	it("hands the open action to the focusWindow delegate", () => {
 		const { tray, focusWindow } = setup();
-		tray.template.find((item) => item.label === "Show Orchestrator")?.click?.();
+		tray.template.find((item) => item.label === "Open Orchestrator")?.click?.();
 		expect(focusWindow).toHaveBeenCalledTimes(1);
 	});
 
@@ -164,34 +198,28 @@ describe("createTrayController", () => {
 		expect(tray.tooltip).toBe("1 session needs attention");
 	});
 
-	it("shows the count and orders merge-ready sessions above needs-you", () => {
+	it("lists orchestrators in the given order above Open, each with its coloured mascot", () => {
 		const { controller, tray } = setup();
-		controller.setState({
-			sessions: [
-				entry({ sessionId: "needs", title: "needs you", zone: "action" }),
-				entry({ sessionId: "ready", title: "ready", zone: "merge" }),
-			],
-		});
-		expect(tray.title).toBe("");
+		controller.setState({ sessions: [entry({ sessionId: "s1" }), entry({ sessionId: "s2" })], orchestrators: [bot("rsrch"), bot("meow")] });
 		expect(tray.tooltip).toBe("2 sessions need attention");
-		const labels = tray.template.map((i) => i.label);
-		expect(labels).toContain("Ready to merge");
-		expect(labels).toContain("Needs you");
-		expect(labels.indexOf("Ready to merge")).toBeLessThan(labels.indexOf("Needs you"));
-		expect(sessionItems(tray).map((i) => i.label)).toEqual(["ready  ·  note-tauri", "needs you  ·  note-tauri"]);
+		expect(labels(tray)).toEqual(["rsrch", "meow", "separator", "Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
+		const icon = tray.template[0].icon;
+		expect(icon?.reps).toEqual([{ scaleFactor: 1, dataURL: `${PNG}1-rsrch` }, { scaleFactor: 2, dataURL: `${PNG}2-rsrch` }]);
+		expect(icon?.setTemplateImage).not.toHaveBeenCalled();
 	});
 
-	it("keeps a literal ampersand in session titles and project names", () => {
+	it("keeps a literal ampersand in orchestrator names and drops an icon that is not a PNG", () => {
 		const { controller, tray } = setup();
-		controller.setState({ sessions: [entry({ sessionId: "s1", title: "Fix R&D export", projectName: "Q&A" })] });
-		expect(sessionItems(tray).map((i) => i.label)).toEqual(["Fix R&&D export  ·  Q&&A"]);
+		controller.setState({ sessions: [], orchestrators: [bot("R&D", { icon: { x1: "javascript:alert(1)", x2: "file:///etc/passwd" } })] });
+		expect(tray.template[0].label).toBe("R&&D");
+		expect(tray.template[0].icon).toBeUndefined();
 	});
 
-	it("hands a session click to the openSession delegate", () => {
-		const { controller, tray, openSession } = setup();
-		controller.setState({ sessions: [entry({ sessionId: "s1", title: "one" })] });
-		sessionItems(tray)[0].click?.();
-		expect(openSession).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "s1" });
+	it("hands an orchestrator click to the openOrchestrator delegate", () => {
+		const { controller, tray, openOrchestrator } = setup();
+		controller.setState({ sessions: [], orchestrators: [bot("diet", { projectId: "proj-9", hostId: "host-2" })] });
+		tray.template[0].click?.();
+		expect(openOrchestrator).toHaveBeenCalledWith({ projectId: "proj-9", hostId: "host-2" });
 	});
 
 	it("marks the icon as a macOS template so the menu bar can tint it", () => {
@@ -199,22 +227,12 @@ describe("createTrayController", () => {
 		expect(setTemplateImage).toHaveBeenCalledWith(true);
 	});
 
-	it("caps the menu and notes the overflow", () => {
+	it("clears the orchestrators", () => {
 		const { controller, tray } = setup();
-		const many = Array.from({ length: 11 }, (_, i) => entry({ sessionId: `s${i}`, title: `s${i}` }));
-		controller.setState({ sessions: many });
-		expect(sessionItems(tray)).toHaveLength(8);
-		const more = tray.template.find((i) => i.label?.startsWith("More"));
-		expect(more?.submenu).toHaveLength(3);
-	});
-
-	it("clears back to the empty state", () => {
-		const { controller, tray } = setup();
-		controller.setState({ sessions: [entry({ sessionId: "s1" })] });
-		expect(tray.title).toBe("");
+		controller.setState({ sessions: [entry({ sessionId: "s1" })], orchestrators: [bot("meow")] });
 		controller.clear();
 		expect(tray.title).toBe("");
-		expect(tray.template.some((i) => i.label === "No sessions need attention")).toBe(true);
+		expect(labels(tray)).toEqual(["Open Orchestrator", "Settings", "separator", "Quit Orchestrator Completely"]);
 	});
 
 	it("keeps a readable text title for assistive tech instead of drawing the count", () => {
@@ -248,13 +266,9 @@ describe("createTrayController", () => {
 	it("relocalizes menu labels when setLocale is called", () => {
 		const { controller, tray } = setup();
 		controller.setState({ sessions: [entry({ sessionId: "s1", zone: "action" })] });
-		expect(tray.template.some((i) => i.label === "Needs you")).toBe(true);
-
 		controller.setLocale("zh-CN");
 		expect(tray.tooltip).toBe("1 个会话需要关注");
-		expect(tray.template.some((i) => i.label === "需要你处理")).toBe(true);
-		expect(tray.template.some((i) => i.label === "显示 Orchestrator")).toBe(true);
-		expect(tray.template.some((i) => i.label === "完全退出 Orchestrator")).toBe(true);
+		expect(labels(tray)).toEqual(["打开 Orchestrator", "设置", "separator", "完全退出 Orchestrator"]);
 	});
 
 	it("uses the Russian few and many plural forms in the tooltip", () => {

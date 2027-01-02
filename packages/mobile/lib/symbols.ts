@@ -56,6 +56,8 @@ export const symbols = {
 	unpin: { ios: "pin.slash", android: "keep_off" },
 	rename: { ios: "pencil", android: "edit" },
 	copy: { ios: "doc.on.doc", android: "content_copy" },
+	reply: { ios: "arrowshape.turn.up.left", android: "reply" },
+	selectText: { ios: "character.cursor.ibeam", android: "text_select_start" },
 	share: { ios: "square.and.arrow.up", android: "share" },
 	openExternal: { ios: "arrow.up.right.square", android: "open_in_new" },
 	refresh: { ios: "arrow.clockwise", android: "refresh" },
@@ -119,6 +121,8 @@ export const symbols = {
 	attach: { ios: "paperclip", android: "attach_file" },
 	photo: { ios: "photo", android: "photo" },
 	send: { ios: "arrow.up", android: "arrow_upward" },
+	jumpToLatest: { ios: "arrow.down", android: "arrow_downward" },
+	scrollToTop: { ios: "arrow.up.to.line", android: "vertical_align_top" },
 	next: { ios: "arrow.right", android: "arrow_forward" },
 	keyboardDismiss: { ios: "keyboard.chevron.compact.down", android: "keyboard_hide" },
 	/** Opens an agent's page from its preview in the conversation. */

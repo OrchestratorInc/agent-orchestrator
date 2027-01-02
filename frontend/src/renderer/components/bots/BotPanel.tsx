@@ -19,6 +19,8 @@ import { useBotRepoAdd } from "./BotRepoSetup";
 import { BotSessionList, matchingBotSessions } from "./BotSessionList";
 import { followUpCondition, followUpTimeText, isReminder } from "./OrchestratorFollowUpLine";
 import { BOT_PANEL_LIST_LIMIT, ShowMoreRow } from "./ShowMoreRow";
+import { BotSubagentList } from "./BotSubagentList";
+import type { SubagentEntry } from "../chat/subagent-team";
 import { type BotView, useBotOps } from "./bot-ops";
 
 function Section({ id, title, detail, action, hideTitle, children }: { id?: string; title: string; detail?: string; action?: ReactNode; hideTitle?: boolean; children: ReactNode }) {
@@ -195,7 +197,7 @@ function RoutinesSection() {
 							</span>
 							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 								<span className={cn("truncate text-sm font-medium", routine.paused ? "text-muted-foreground" : "text-foreground")}>{routine.name}</span>
-								<span className="truncate text-xs text-muted-foreground">
+								<span className="text-xs text-muted-foreground">
 									{routine.scheduleText}
 									{routine.paused ? ` · ${t("projectBots.routines.paused")}` : null}
 								</span>
@@ -297,12 +299,15 @@ function FollowUpsSection() {
  * A bot's details, in the same right rail as a session's: its look and name
  * at the top, with no character name under it (the look opens the character
  * and colour picker, which names it), then the
- * sessions it started, its routines, its reminders and watches, and its repos,
+ * sessions and subagents it started, its routines, its reminders and watches, and its repos,
  * each in a rounded box. The workers' PR
  * settings are in bot settings. Every field saves as it changes.
  */
-export function BotPanel({ bot, className, open = true }: {
+export function BotPanel({ bot, className, open = true, subagents, onOpenSubagent }: {
 	bot: BotView;
+	/** The subagents its chat started; each row opens one in a tab. */
+	subagents?: readonly SubagentEntry[];
+	onOpenSubagent?: (id: string) => void;
 	className?: string;
 	/** The panel stays mounted while closed; closing it drops the Sessions filter. */
 	open?: boolean;
@@ -348,6 +353,11 @@ export function BotPanel({ bot, className, open = true }: {
 					}
 				>
 					<BotSessionList filters={filters} onFilters={setFilters} />
+				</Section>
+			) : null}
+			{subagents?.length && onOpenSubagent ? (
+				<Section id="bot-panel-subagents" title={t("inspector.subagents")}>
+					<BotSubagentList subagents={subagents} onOpen={onOpenSubagent} />
 				</Section>
 			) : null}
 			<RoutinesSection />

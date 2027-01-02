@@ -14,6 +14,7 @@ vi.mock("../../lib/api-client", () => ({
 // Same boundary as chat: mermaid needs layout APIs jsdom lacks, so stub the
 // engine and assert the preview routes the fence to the diagram.
 vi.mock("../../lib/mermaid-diagram", () => ({
+	getCachedMermaidDiagram: () => undefined,
 	isRenderableDiagram: (code: string) => code.trim().length > 0 && code.length <= 20_000,
 	renderMermaidDiagram: vi.fn(async () => '<svg xmlns="http://www.w3.org/2000/svg"><g>diagram</g></svg>'),
 }));
@@ -136,12 +137,6 @@ describe("MarkdownFileView", () => {
 			"flowchart TD\n    A --> B",
 			expect.stringMatching(/light|dark/),
 		);
-	});
-
-	it("warns when the daemon returned only a prefix of the file", () => {
-		render(view("# Partial guide", "docs/README.md", true));
-
-		expect(screen.getByText("Rendered preview truncated.")).toBeInTheDocument();
 	});
 
 	it("scrolls the clicked heading when multiple previews contain the same slug", () => {

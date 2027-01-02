@@ -7,6 +7,15 @@ running turn, the message is queued and delivered as its own turn after the
 current turn ends; it does not reach the running turn. To correct or redirect
 an agent mid-turn, use `--steer`.
 
+A message the user sends to an orchestrator in Orchestrator V2 is the exception:
+it always reaches the running turn, or runs next.
+
+Use `ao send <id> "Check these" --attach screen.png --attach notes.txt`.
+To forward a file from this chat, give its `.ao/attachments/…` path.
+The text is optional with `--attach`. Send up to eight files. Retry the same
+files and text with the same `--client-message-id`. If a terminal still reports
+an unconfirmed send, check that session before sending anything else.
+
 ## Syntax
 
 ```
@@ -56,7 +65,7 @@ the JSON result.
 | `--message string` | Message body | Required unless given as an argument, or with `--recover-only` |
 | `--session string` | Session id | Required unless given as the first argument |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
-| `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
+| `--client-message-id string` | Stable handle for safe retries | Generated with `--steer` or `--attach` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |
 | `--wait` | After sending, block until the session next finishes a turn or asks for an answer | Optional; not with `--recover-only` |
 | `--timeout duration` | With `--wait`, give up after this long and exit 4 | `10m` |
@@ -86,7 +95,8 @@ left out. Without `--json` the reply is not printed; read it with
 Send to a session that is idle. If it is in the middle of a turn, a plain
 message would be queued behind that turn and the wait would end with the wrong
 turn, so `--wait` refuses with exit 1 and sends nothing: run
-`ao session wait <id>` first, or add `--steer`.
+`ao session wait <id>` first, or add `--steer`. On Orchestrator Cloud, when the
+message joins a running turn, `reply` holds everything the agent wrote in it.
 
 Exit 2 means nothing was sent. If the wait itself fails after delivery, the
 error starts with "the message was sent": do not send it again; check the
@@ -96,7 +106,31 @@ session with `ao session wait` or `ao session get`.
 
 Every message starts with a note that tells the receiving agent who sent it:
 `[from <session>]` from an Orchestrator session, `[via <agent>]` from another
-agent, and `[via ao send]` otherwise.
+agent, and `[via ao send]` otherwise. Do not write this header yourself.
+
+## On another machine
+
+`ao send --host <machine ID> --session <id> "<text>"` reaches a session on
+another of the user's machines (`ao hosts` lists them). It arrives there as
+`[via <your session> on <this machine>]`, with this machine's ID and your
+session's, so that chat shows it as from your session on this machine. Pass the
+machine's ID, not its name: two machines can share a name.
+To reach that machine's orchestrator, read its session from
+`ao orchestrator ls --host <machine ID>`; `ao session ls` leaves orchestrators
+out without `--all`. The `session_send` tool reaches only this machine.
+
+With `--host cloud`, a message to an orchestrator in the middle of a turn joins
+that turn. Any other session keeps a plain message queued until the turn ends:
+add `--steer` to put it in the running turn. If that turn cannot take it, the
+message stays queued and `ao send` says so; with `--wait` it then exits 1
+without waiting. If the connection drops during a send, the error gives a
+`--client-message-id`; the same command with it and `--steer` cannot deliver
+the message twice. With `--attach`, repeat the same files and
+`--client-message-id` without `--steer`. `--recover-only` is not available
+there. A question or permission request that a Cloud session put to its user
+stays open after a message; read or answer it with
+`ao session answer <id> --host cloud`. If the running turn waits for that
+answer, the message may be read only when the turn ends.
 
 ## Steering and recovery
 

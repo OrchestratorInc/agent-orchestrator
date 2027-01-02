@@ -14,6 +14,7 @@ import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useUiStore } from "../../stores/ui-store";
 import { FileAnnotationComposer, LineFeedbackButtonControl, RetryButton, type FileAnnotationModel } from "../WorkspaceDiffView";
 import { useDiffViewOptions } from "../../lib/diff-view-options";
+import { prepareFoldedLineButtons } from "./foldedLineButtons";
 import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER, pierreCalmCSS } from "./pierreTheme";
 import { SelectionAskButton } from "./SelectionAskButton";
 import { endsAtLastHunk, hydratedCopy, patchIdentity } from "./trailingContext";
@@ -158,17 +159,17 @@ export function AoDiffFile({
  const annotationReveal=useFileAnnotationReveal(containerRef,annotationRange,{ready:annotationReady && (!annotationRange || !metadata || (endOfFileContents.isSuccess && !endOfFileContents.isFetching)),contentKey:fileDiff});
 	const beginLineAnnotation = useCallback((side: "deletions" | "additions", lineNumber: number) => {
 		const { row, rowIndex } = rowForLine(rows, side, lineNumber);
-		if (!row || row.kind === "hunk") return;
+		if (row?.kind === "hunk") return;
 		annotation.begin({
 			path: detail.path,
 			previousPath: detail.previousPath,
 			side: side === "deletions" ? "old" : "new",
 			line: lineNumber,
-			oldLine: row.oldNo ?? undefined,
-			newLine: row.newNo ?? undefined,
-			lineKind: row.kind,
-			lineText: row.text,
-			rowIndex,
+			oldLine: row ? row.oldNo ?? undefined : side === "deletions" ? lineNumber : undefined,
+			newLine: row ? row.newNo ?? undefined : side === "additions" ? lineNumber : undefined,
+			lineKind: row?.kind,
+			lineText: row?.text,
+			rowIndex: row ? rowIndex : undefined,
 			scope,
 			surface: "focused",
 			workspaceVersion: detail.workspaceVersion,
@@ -180,9 +181,9 @@ export function AoDiffFile({
 	// session has a Chat composer.
 	const askInChat = useAskInChat(sessionId, hostId);
 	const captureSource = fileReferenceSource(source, commitSha);
-	const codeSelection = useCodeSelection(containerRef, (selection) => captureSource ? askInChat?.({ ...codeReference(detail.path, selection, true), ...captureSource, scope: source.kind === "snapshot" ? "committed" : scope, previousPath: detail.previousPath, fileFingerprint: detail.fileFingerprint, workspaceVersion: detail.workspaceVersion }) ?? false : false, askInChat !== undefined && captureSource !== undefined);
+	const codeSelection = useCodeSelection(containerRef, (selection) => captureSource ? askInChat?.({ ...codeReference(detail.path, selection, true), ...captureSource, scope: source.kind === "snapshot" ? "committed" : scope, previousPath: detail.previousPath, fileFingerprint: detail.fileFingerprint, workspaceVersion: detail.workspaceVersion }) ?? false : false, askInChat !== undefined && captureSource !== undefined && !detail.path.startsWith("../"));
 
-	const onPostRender = useLatestCallback(() => { gutterHover.restoreAfterRender(); annotationReveal.reveal(); });
+	const onPostRender = useLatestCallback((host: HTMLElement) => { prepareFoldedLineButtons(host, t("files.showFoldedLines")); gutterHover.restoreAfterRender(); annotationReveal.reveal(); });
 	const currentLoadDiffFiles = useLatestCallback(loadDiffFiles);
 	if (!metadata) return <>{fallback}</>;
 

@@ -1,13 +1,14 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation } from "expo-router";
 import { useEffect, useLayoutEffect } from "react";
 import { AppState, View } from "react-native";
+import { useRefreshActions } from "../../lib/useRefreshActions";
 import { shouldPoll } from "../../lib/appStatePoll";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
 import { CloudTerminalView } from "../../lib/cloud/CloudTerminalView";
 import { CloudSignIn } from "../../lib/cloud/components";
 import type { CloudTerminalKind } from "../../lib/cloud/types";
-import { Spinner } from "../../lib/Spinner";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
@@ -29,6 +30,7 @@ export default function CloudTerminalRoute() {
 	const t = useTheme();
 	const glassInset = useGlassBarInset();
 	const { client, status, error, sessions, refresh } = useCloud();
+	const { retry, retrying } = useRefreshActions(() => refresh().catch(() => {}));
 	// The session's own organization: one shared from another lives there.
 	const where = useCloudSessionOrg(sessionId);
 	const session = sessions.find((item) => item.id === sessionId) ?? where.sharedProject?.sessions.find((item) => item.id === sessionId);
@@ -57,10 +59,10 @@ export default function CloudTerminalRoute() {
 						icon="offline"
 						title="Can't reach Orchestrator Cloud"
 						message={error ?? undefined}
-						action={<Button title="Try again" icon="refresh" onPress={() => void refresh().catch(() => {})} />}
+						action={<Button title="Try again" icon="refresh" loading={retrying} onPress={retry} />}
 					/>
 				) : (
-					<Spinner accessibilityLabel="Loading" />
+					<LoadingState label="Opening terminal" />
 				)}
 			</View>
 		);

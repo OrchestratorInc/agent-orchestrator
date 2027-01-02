@@ -88,6 +88,59 @@ func TestPRConflictFilesIsUnknownWhenACommitIsNotAvailableLocally(t *testing.T) 
 	}
 }
 
+// bloblessConflictClone returns a blobless clone of conflictRepo's x.txt
+// conflict, whose remote still serves the missing blobs, and the head commit.
+func bloblessConflictClone(t *testing.T) (clone, headSHA string) {
+	t.Helper()
+	repo, head := conflictRepo(t, "x.txt")
+	runGit(t, repo, "push", "origin", "feat/x")
+	remote := strings.TrimSpace(runGit(t, repo, "remote", "get-url", "origin"))
+	runGit(t, remote, "config", "uploadpack.allowFilter", "true")
+	url := filepath.ToSlash(remote)
+	if !strings.HasPrefix(url, "/") {
+		url = "/" + url
+	}
+	clone = filepath.Join(t.TempDir(), "clone")
+	runGit(t, filepath.Dir(clone), "clone", "--quiet", "--filter=blob:none", "--no-checkout", "file://"+url, clone)
+	if missingObjects(t, clone) == 0 {
+		t.Fatal("the blobless clone has every object; the scenario needs missing blobs")
+	}
+	return clone, head
+}
+
+func missingObjects(t *testing.T, repo string) int {
+	t.Helper()
+	return strings.Count("\n"+runGit(t, repo, "rev-list", "--objects", "--missing=print", "--all"), "\n?")
+}
+
+// The preview is a local read: a partial clone's missing blobs stay missing
+// rather than waiting on its remote, and the answer is unknown until they exist.
+func TestPRConflictFilesNeverFetchesAPartialClonesMissingObjects(t *testing.T) {
+	clone, head := bloblessConflictClone(t)
+	missing := func() int { return missingObjects(t, clone) }
+	before := missing()
+
+	ctx := context.Background()
+	svc := &Service{}
+	pr := domain.PullRequest{HeadSHA: head, TargetBranch: "main"}
+	if got := svc.prConflictFiles(ctx, clone, pr); got != nil {
+		t.Fatalf("conflict files = %v, want nil (unknown) while blobs are missing", got)
+	}
+	if after := missing(); after != before {
+		t.Fatalf("the preview fetched %d missing objects from the promisor remote", before-after)
+	}
+
+	if _, err := gitWorkspaceOutput(ctx, clone, "log", "--patch", "--all"); err != nil {
+		t.Fatalf("an ordinary read should still fetch on demand: %v", err)
+	}
+	if n := missing(); n != 0 {
+		t.Fatalf("%d objects still missing after an ordinary read", n)
+	}
+	if got, want := svc.prConflictFiles(ctx, clone, pr), []string{"x.txt"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("conflict files = %v, want %v once the objects are local", got, want)
+	}
+}
+
 func TestPRConflictFilesMergesOnlyOncePerPairOfCommits(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("counts git through a shell wrapper")

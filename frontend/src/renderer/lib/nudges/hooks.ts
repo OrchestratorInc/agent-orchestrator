@@ -15,6 +15,7 @@ import { CLOUD_PROJECT_KIND } from "../../types/workspace";
 import { usePublicFreeCloud } from "../cloud-free";
 import { useCloudSession } from "../cloud-session";
 import { useCloudSuggestionsStore } from "../cloud-suggestions/store";
+import { skipIntroScreens } from "../skip-intro-screens";
 import { nudgesConfig, type NudgesConfig } from "./config";
 import { mayShow, useNudgeLedger } from "./ledger";
 import { nearLimitNudge, paysSelfServe, planPausedNudge, shownPlanPause, tryCloudNudge, upgradeNudge, type NearLimitNudge, type NearLimitScope, type Nudge } from "./rules";
@@ -155,7 +156,7 @@ export function usePlanPausedNudge<P extends { scope: NearLimitScope; resetsAt?:
 /** The next plan for the signed-in person whose account keeps reaching its limits (Usage page, Settings > Plans). */
 export function useUpgradeNudge(surface: NudgeSurface): ShownNudge<NonNullable<ReturnType<typeof upgradeNudge>>> | null {
 	const { config, billing } = useNudgesConfig();
-	const tips = useNudgeLedger((state) => state.tipsEnabled);
+	const tips = useNudgeLedger((state) => state.tipsEnabled) && !skipIntroScreens;
 	const suggestionOnScreen = useSuggestionOnScreen();
 	const nudge = upgradeNudge(billing.data, config);
 	const id = nudge ? `upgrade:${billing.orgId}:${nudge.key}` : "";
@@ -182,7 +183,7 @@ export function useTryCloudNudge(): ShownNudge<NonNullable<ReturnType<typeof try
 	const { status } = useCloudSession();
 	const signedIn = status === "authenticated";
 	const publicFree = usePublicFreeCloud();
-	const tips = useNudgeLedger((state) => state.tipsEnabled);
+	const tips = useNudgeLedger((state) => state.tipsEnabled) && !skipIntroScreens;
 	const suggestionOnScreen = useSuggestionOnScreen();
 	const entry = useNudgeLedger((state) => state.entries.try_cloud);
 	// Local tasks this install has, archived ones included: Try Cloud waits for a few.

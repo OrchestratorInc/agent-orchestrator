@@ -72,6 +72,7 @@ func Write(path string, info Info) error {
 		_ = tmp.Close()
 		return errors.Errorf("write temp run-file: %w", err)
 	}
+	_ = tmp.Sync() // best effort: a disk that cannot flush must not stop the daemon
 	if err := tmp.Close(); err != nil {
 		return errors.Errorf("close temp run-file: %w", err)
 	}
@@ -82,7 +83,9 @@ func Write(path string, info Info) error {
 }
 
 // Read loads running.json. A missing file returns (nil, nil) — that is the
-// normal "no daemon recorded" state, not an error. On Windows a file being
+// normal "no daemon recorded" state, not an error. So does a file that is not
+// valid JSON: a power loss can leave it empty, and no daemon runs after that,
+// so an error would only stop the next one from starting. On Windows a file being
 // deleted by another process cannot be opened for a moment (sharing
 // violation) before it disappears, so a failed read is retried briefly.
 func Read(path string) (*Info, error) {
@@ -103,7 +106,7 @@ func Read(path string) (*Info, error) {
 	}
 	var info Info
 	if err := json.Unmarshal(data, &info); err != nil {
-		return nil, errors.Errorf("parse run-file: %w", err)
+		return nil, nil //nolint:nilerr // unreadable content means no daemon
 	}
 	return &info, nil
 }

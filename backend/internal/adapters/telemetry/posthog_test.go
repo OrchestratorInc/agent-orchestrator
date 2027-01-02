@@ -574,7 +574,7 @@ func TestReviewPayloadAllowlistRejectsIdentifyingKeys(t *testing.T) {
 // would export stripped.
 func TestHarnessUpdatePayloadAllowlistCoversTheRolloutMetrics(t *testing.T) {
 	want := map[string][]string{
-		"ao.harnesses.updated":          {"harness", "level", "live_sessions", "result"},
+		"ao.harnesses.updated":          {"failure_cause", "harness", "level", "live_sessions", "result"},
 		"ao.harness.update_idle_wait":   {"harness", "sessions", "wait_ms"},
 		"ao.harnesses.version_switched": {"harness", "latency_ms", "mode", "result"},
 	}
@@ -772,6 +772,13 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	if len(got) != 4 || got["source"] != "artifacts_tab" || got["content_category"] != "html" || got["size_bucket"] != "s" || got["count"] != int64(2) {
 		t.Fatalf("registered payload = %#v", got)
 	}
+	bands := domain.NewArtifactVideoBands(500<<20, 1800, 1920)
+	video := map[string]any{"video_size": bands.Size, "video_length": bands.Length, "video_side": bands.Side, "video_bitrate": bands.Bitrate}
+	maps.Copy(video, leaks)
+	got = sanitizeRemotePayload("ao.artifacts.registered", video)
+	if len(got) != 4 || got["video_size"] != "500mb_1gb" || got["video_length"] != "30_60m" || got["video_side"] != "1281_1920" || got["video_bitrate"] != "2_4mbps" {
+		t.Fatalf("video payload = %#v", got)
+	}
 	failed := map[string]any{"source": "worker", "reason": "outside_dir"}
 	maps.Copy(failed, leaks)
 	got = sanitizeRemotePayload("ao.artifacts.register_failed", failed)
@@ -780,6 +787,7 @@ func TestArtifactRegistrationPayloadsAreClosedVocabulary(t *testing.T) {
 	}
 	for key, hostile := range map[string]any{
 		"source": "mer-1", "content_category": "/Users/alice/a.html", "size_bucket": "2048", "count": "/Users/alice/report.html",
+		"video_size": "524288001", "video_length": "1801.5",
 	} {
 		if got := sanitizeRemotePayload("ao.artifacts.registered", map[string]any{key: hostile}); len(got) != 0 {
 			t.Fatalf("accepted %s %#v: %#v", key, hostile, got)
