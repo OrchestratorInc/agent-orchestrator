@@ -1,8 +1,9 @@
-import { deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
+import { bundleDirectory, deliverableArtifacts, type Deliverable } from "../../../../packages/shared/artifacts/deliverables";
 import { attentionZone as presentationAttentionZone } from "../lib/session-presentation";
 import {
 	AGENT_OPTIONS,
 	agentLabel,
+	otherOpenCode,
 	toKanbanColumn,
 	toSessionActivity,
 	toSessionStatus,
@@ -59,7 +60,16 @@ export type PullRequestFacts = {
 	updatedAt: string;
 	/** The open PR whose branch this PR targets; absent when its base has no open PR. */
 	stackParent?: number;
+	/** Absent, like the totals and counts below, until the provider reported it or from an older daemon. */
+	title?: string;
+	additions?: number;
+	deletions?: number;
+	changedFiles?: number;
+	/** An open PR's checks by where they stand; running includes queued ones. */
+	checks?: PRCheckCounts;
 };
+
+export type PRCheckCounts = { passed: number; failed: number; running: number; skipped: number; cancelled: number };
 
 /** What kind of durable output a session has produced, when known. */
 export type SessionOutputType = "none" | "pr" | "artifact" | "pr_artifact";
@@ -79,6 +89,7 @@ export type ArtifactKind = "html" | "markdown" | "file";
 export type SessionArtifact = {
 	/** The artifact's identity, kept when its file is renamed. */
 	id?: string;
+	deleteToken?: string;
 	kind: ArtifactKind;
 	name: string;
 	path: string;
@@ -166,6 +177,8 @@ export type WorkspaceSession = {
 	 * sessions from before the daemon recorded it.
 	 */
 	roleAgent?: AgentProvider;
+	model?: string;
+	effort?: string;
 	/** Reviewer selected for this session; absent means use the project default. */
 	reviewerHarness?: ReviewerHarnessId;
 	/** Per-session reviewer override, including hidden fields preserved across saves. */
@@ -253,6 +266,8 @@ export type WorkspaceSession = {
 	autoInjectReview?: boolean;
 	/** Whether CI failures are automatically injected into the worker. */
 	autoInjectCI?: boolean;
+	/** Whether merge conflicts are automatically injected into the worker. Absent where they follow autoInjectCI: an older daemon, and Cloud. */
+	autoInjectConflicts?: boolean;
 	/** The Orchestrator Cloud session this session moved to; it is archived here and continues there. */
 	movedTo?: { orgId: string; sessionId: string; at?: string };
 	/** The move to Orchestrator Cloud whose export pushed this session and did not finish. */
@@ -260,7 +275,7 @@ export type WorkspaceSession = {
 	/** The outside bot that drives this session through its Cloud key. */
 	ownerName?: string;
 	/** The Cloud session that started this one on this computer. */
-	cloudOrigin?: { sessionId: string; name: string; projectName: string; walled: boolean };
+	cloudOrigin?: { sessionId: string; name: string; projectName: string };
 	/** The session that started this one, if any. */
 	parentSessionId?: string;
 	/** ISO timestamp from the daemon — used for relative time in the inspector. */
@@ -272,6 +287,8 @@ export type WorkspaceSession = {
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
 	replyAt?: string;
+	/** The reply position any of the person's devices last read up to. */
+	readAt?: string;
 	unread?: boolean;
 	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
 	latestMessage?: string;
@@ -309,6 +326,8 @@ export type WorkspaceSession = {
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.
 	 */
 	artifactFiles?: SessionArtifact[];
+	/** Archiving with its artifacts deleted keeps the files the lists leave out; see {@link sessionArchiveDeletedFiles}. */
+	artifactDeleteKeepsOtherFiles?: boolean;
 	/** A cloud session counts artifacts whose list has not loaded yet. */
 	artifactFilesPending?: boolean;
 	/**
@@ -334,6 +353,8 @@ export type WorkspaceSession = {
 		agentUsageLimit?: CloudCpSessionAgentUsageLimit;
 		/** Maximum permission mode for Cloud turns in this session. */
 		permissionMode?: "read-only" | "standard" | "trusted";
+		/** The approval mode a turn sent without one runs with, from its project's settings; absent when permissionMode decides it. */
+		currentApprovalMode?: string;
 		sandboxProvider?: string;
 		desiredState?: string;
 		observedState?: string;
@@ -519,8 +540,25 @@ export function sessionDeliverables(session: WorkspaceSession): Deliverable<Sess
 	return deliverableArtifacts(sessionArtifacts(session));
 }
 
+/**
+ * The files archiving deletes when asked to delete the artifacts: those the
+ * lists show, or every file when the session's daemon deletes the whole folder,
+ * as an older one and Orchestrator Cloud do.
+ */
+export function sessionArchiveDeletedFiles(session: WorkspaceSession): SessionArtifact[] {
+	const files = sessionArtifacts(session);
+	if (!session.artifactDeleteKeepsOtherFiles) return files;
+	const listed = new Set(deliverableArtifacts(files).map((artifact) => artifact.bundle?.path ?? artifact.path));
+	return files.filter((file) => listed.has(bundleDirectory(file.path) ?? file.path));
+}
+
 export function isOrchestratorSession(session: Pick<WorkspaceSession, "id" | "kind">): boolean {
 	return session.kind === "orchestrator" || session.id.endsWith("-orchestrator");
+}
+
+/** An orchestrator in Orchestrator V2 works out of sight: nothing says it is working, only that it is typing in its chat. */
+export function worksOutOfSight(session: Pick<WorkspaceSession, "id" | "kind" | "cloud">, v2: boolean): boolean {
+	return isOrchestratorSession(session) && (session.cloud ? session.cloud.orchestratorV2 === true : v2);
 }
 
 /**
@@ -545,6 +583,20 @@ export function newestActiveOrchestrator(sessions: WorkspaceSession[]): Workspac
 		(newest, session) => (!newest || sessionNewer(session, newest) ? session : newest),
 		undefined,
 	);
+}
+
+/** The terminal orchestrator that a Chat one took over from, kept so its conversation can still be opened. */
+export function earlierTerminalOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
+	if (!isOrchestratorSession(current) || current.mode !== "chat") return undefined;
+	return sessions
+		.filter((session) => isOrchestratorSession(session) && session.mode === "tui" && sessionNewer(current, session))
+		.reduce<WorkspaceSession | undefined>((newest, session) => (!newest || sessionNewer(session, newest) ? session : newest), undefined);
+}
+
+/** The Chat orchestrator that took over from this terminal one. */
+export function newerChatOrchestrator(sessions: WorkspaceSession[], current: WorkspaceSession): WorkspaceSession | undefined {
+	if (!isOrchestratorSession(current) || current.mode !== "tui") return undefined;
+	return sessions.find((session) => earlierTerminalOrchestrator(sessions, session)?.id === current.id);
 }
 
 function sessionNewer(a: WorkspaceSession, b: WorkspaceSession): boolean {
@@ -638,7 +690,7 @@ export function sessionNeedsAttention(session: WorkspaceSession): boolean {
 	return presentationAttentionZone(session) === "action";
 }
 
-export { attentionZone, attentionZoneLabel, attentionZoneOrder } from "../lib/session-presentation";
+export { attentionZone, attentionZoneOrder } from "../lib/session-presentation";
 export type { AttentionZone } from "../lib/session-presentation";
 
 /**
@@ -647,7 +699,7 @@ export type { AttentionZone } from "../lib/session-presentation";
  * share, or a team (absent from a control plane from before teams, which
  * had only links).
  */
-export type WorkspaceShareSource = { byName?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
+export type WorkspaceShareSource = { byName?: string; byAvatarUrl?: string; viaTeamName?: string; grantId?: string; source?: "link" | "direct" | "team" };
 
 /**
  * A cloud project someone in another organization shared with this person:
@@ -705,6 +757,10 @@ export type WorkspaceSummary = {
 	identity?: import("../../api/schema").components["schemas"]["OrchestratorIdentityView"];
 	/** A Cloud project's own mode, the same for everyone in it; absent from control planes without one. */
 	cloudOrchestratorMode?: "v1" | "v2";
+	/** Who made a Cloud project (a control-plane user id); absent from control planes that do not say. */
+	cloudCreatedByUserId?: string;
+	/** A Cloud orchestrator only its owner lists, so it is the signed-in person's. */
+	cloudPrivateOrchestrator?: boolean;
 	/** The project's folder is one Orchestrator owns (a V2-made orchestrator's): it holds only Orchestrator's own files, never a repo. */
 	rootManaged?: boolean;
 	workspaceRepos?: WorkspaceRepoSummary[];
@@ -725,6 +781,52 @@ export type WorkspaceSummary = {
  */
 export function isScratchpadWorkspace(workspace: Pick<WorkspaceSummary, "kind" | "standaloneAgent"> | undefined): boolean {
 	return workspace?.kind === STANDALONE_PROJECT_KIND || workspace?.standaloneAgent === true;
+}
+
+/**
+ * A project V2 shows as a bot: a local or self-hosted one whose daemon knows
+ * bots, or a cloud one whose control plane offers orchestrators, as long as
+ * its orchestrator agent can run in Chat. A project on an agent with no Chat
+ * UI, a standalone agent and a project shared from another organization stay
+ * as they are.
+ */
+export function isProjectBotWorkspace(workspace: Pick<WorkspaceSummary, "identity" | "kind" | "standaloneAgent" | "shared" | "cloudOrchestratorMode">): boolean {
+	return Boolean(workspace.identity) && workspace.identity?.chatUnsupported !== true && !isScratchpadWorkspace(workspace) && !workspace.standaloneAgent
+		&& (!workspace.shared || isGuestOrchestrator(workspace));
+}
+
+export function isWorkerTarget(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): boolean {
+	if (!session || isOrchestratorSession(session) || session.workspaceId === STANDALONE_WORKSPACE_ID) return false;
+	const project = sessionProject(session, projects);
+	if (isScratchpadWorkspace(project)) return false;
+	if (project && isProjectBotWorkspace(project)) return true;
+	return parentOrchestratorProject(session, projects) !== undefined;
+}
+
+export function sessionProject(session: WorkspaceSession, projects: readonly WorkspaceSummary[]): WorkspaceSummary | undefined {
+	return projects.find((candidate) => candidate.id === session.workspaceId && sameSource(session, candidate));
+}
+
+function sameSource(session: WorkspaceSession, project: WorkspaceSummary): boolean {
+	return (project.kind === CLOUD_PROJECT_KIND) === Boolean(session.cloud) && project.hostId === session.hostId;
+}
+
+/** The project whose orchestrator started this session, which can be another than the session's own. */
+export function parentOrchestratorProject(session: WorkspaceSession | undefined, projects: readonly WorkspaceSummary[]): WorkspaceSummary | undefined {
+	if (!session?.parentSessionId || isOrchestratorSession(session)) return undefined;
+	const candidates = projects.filter((project) => sameSource(session, project) && isProjectBotWorkspace(project));
+	const listed = candidates.find((project) => project.sessions.some((parent) => parent.id === session.parentSessionId && isOrchestratorSession(parent)));
+	// Cloud lists only its newest sessions, but keeps a parent in its worker's project.
+	return listed ?? (session.cloud ? candidates.find((project) => project.id === session.workspaceId) : undefined);
+}
+
+/**
+ * A whole Cloud project shared from another organization that its creator
+ * switched to V2: the guest sees that orchestrator and talks to it, but can't
+ * start or change it. Single shared sessions stay in their project's list.
+ */
+export function isGuestOrchestrator(workspace: Pick<WorkspaceSummary, "shared" | "cloudOrchestratorMode">): boolean {
+	return Boolean(workspace.shared?.wholeProject) && workspace.cloudOrchestratorMode === "v2";
 }
 
 /**
@@ -757,7 +859,7 @@ export function orchestratorAgentSettingChanged(
 ): boolean {
 	const configured = workspace.orchestratorAgent;
 	if (!orchestrator?.roleAgent || !configured) return false;
-	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured;
+	return orchestrator.roleAgent !== configured && orchestrator.provider !== configured && otherOpenCode(orchestrator.provider) !== configured;
 }
 
 export type OrchestratorHealth =

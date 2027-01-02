@@ -290,7 +290,7 @@ describe("CreateProjectAgentSheet", () => {
 		renderSheet();
 		// The compact setup control uses the shared switch styling; descriptive prose is not shown.
 		expect(screen.getByLabelText("Automatically work on assigned issues")).toBeInTheDocument();
-		expect(screen.queryByText(/Auto-spawn worker sessions from matching tracker issues/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Auto-spawn workers from matching tracker issues/)).not.toBeInTheDocument();
 
 		await userEvent.click(screen.getByLabelText("Automatically work on assigned issues"));
 		expect(screen.queryByText("Repository")).not.toBeInTheDocument();

@@ -17,6 +17,7 @@ import { ConfirmDialog } from "../ConfirmDialog";
 import { DesktopReleaseNotes } from "../DesktopReleaseNotes";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
+import { isLocalOnly } from "../../lib/local-only";
 import { SettingsSection } from "./SettingsSection";
 import { captureRendererEvent, releaseChannelFrom, setReleaseChannelContext } from "../../lib/telemetry";
 
@@ -270,6 +271,7 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 
 				{featurePr != null && (
 					<SettingsRow
+						activatesControl={false}
 						label={activeBuild
 							? t("settings.updates.onFeatureBuild", { pr: featurePr })
 							: t("settings.updates.featurePinned", { pr: featurePr })}
@@ -287,13 +289,13 @@ export function UpdatesSection({ titleHidden }: { titleHidden?: boolean } = {}) 
 			<SettingsSection title={t("settings.updates.preferencesSection")} grouped groupClassName="settings-even-rows">
 				<SettingsRow
 					label={t("settings.updates.automatic")}
-					description={t("settings.updates.automaticHelp")}
+					description={t(isLocalOnly() ? "settings.localOnly.offWhileOn" : "settings.updates.automaticHelp")}
 				>
 					<Switch
 						aria-label={t("settings.updates.automatic")}
-						checked={form.enabled}
+						checked={!isLocalOnly() && form.enabled}
 						onCheckedChange={setEnabled}
-						disabled={savingField === "automatic"}
+						disabled={isLocalOnly() || savingField === "automatic"}
 					/>
 				</SettingsRow>
 

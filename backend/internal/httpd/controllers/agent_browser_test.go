@@ -145,6 +145,15 @@ func TestSessionsAPI_AgentBrowserKeepsItsTokenOnTheHost(t *testing.T) {
 		return res, string(body)
 	}
 
+	spawn, err := http.Post(srv.URL+"/api/v1/sessions", "application/json", strings.NewReader(`{"projectId":"ao","harness":"codex","browserTemporary":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = spawn.Body.Close() }()
+	if body, _ := io.ReadAll(spawn.Body); spawn.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "TEMPORARY_BROWSER_UNSUPPORTED") {
+		t.Fatalf("temporary browser on a shared remote browser: %d %s", spawn.StatusCode, body)
+	}
+
 	for _, guid := range []string{"..", ".", "%2e%2e", "%2E%2E", "a.b", "a_b", strings.Repeat("a", 65)} {
 		if res, _ := get("download/" + guid); res.StatusCode != http.StatusNotFound {
 			t.Errorf("download/%s status = %d, want 404", guid, res.StatusCode)

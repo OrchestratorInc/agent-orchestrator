@@ -21,6 +21,7 @@ const { get, post, put, remove, patch, closeProtocol } = vi.hoisted(() => ({
 }));
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: get, POST: post, PUT: put, DELETE: remove, PATCH: patch },
+	apiErrorCode: (error?: { code?: string }) => error?.code,
 	apiErrorMessage: () => "Send failed",
 	getApiBaseUrl: () => "",
 	subscribeApiBaseUrl: () => () => {},
@@ -43,7 +44,7 @@ beforeEach(() => {
 });
 
 describe("side delivery draft ownership", () => {
-	let accept: (value: { error?: object }) => void;
+	let accept: (value: { error?: object; response?: { status: number } }) => void;
 	let reject: (error: Error) => void;
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -209,6 +210,29 @@ describe("side delivery draft ownership", () => {
 		expect(delivery?.[1].params.path.sideId).toBe("new-side");
 		expect(delivery?.[1].body.text).toBe("first");
 	});
+	it("keeps an identical follow-up when the first question is accepted", async () => {
+		const hook = await beginSend("again");
+		act(() => hook.result.current.setQuestionDraft("side", "again"));
+		await act(async () => { accept({}); await hook.sending; });
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson).text).toBe("again");
+	});
+
+	it.each([false, true])("retains a rejected question separately from the next draft (retry %s)", async (retry) => {
+		const hook = await beginSend("original");
+		act(() => hook.result.current.setQuestionDraft("side", "next"));
+		let sending = hook.sending;
+		if (retry) {
+			await act(async () => { reject(new Error("response lost")); await sending; });
+			act(() => { sending = hook.result.current.send("side", ""); });
+			await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+		}
+		await act(async () => {
+			accept({ error: {}, response: { status: 400 } });
+			await sending;
+		});
+		expect(JSON.parse(put.mock.calls.at(-1)![1].body.contentJson)).toMatchObject({ text: "next", failedQuestions: ["original"] });
+	});
+
 	it("reuses an uncertain receipt and preserves a newer draft", async () => {
 		const hook = await beginSend("original");
 		const original = post.mock.calls[0][1].body;
@@ -567,6 +591,36 @@ describe("side panel navigation and recovery", () => {
 			expect(screen.queryByText("latest answer side")).not.toBeInTheDocument();
 			expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
 		}
+	});
+	it("sends the choice picked for an agent question, kept across side chats and a failed send", async () => {
+		const normalGet = get.getMockImplementation()!;
+		get.mockImplementation(async (path, options) => {
+			const response = await normalGet(path, options);
+			if (path.endsWith("/{sideId}") && options.params.path.sideId === "side") response.data.snapshot.activities = [{
+				id: "question", turnId: "turn", kind: "user_input", status: "pending", summary: "", requestId: "request", createdAt: "2026-01-01T00:00:00Z",
+				input: { mode: "form", message: "Where should it go?", schema: { type: "object", properties: { question_0: { type: "string", oneOf: [{ const: "csv", title: "Downloads" }, { const: "clip", title: "Clipboard" }] } } } },
+			}];
+			return response;
+		});
+		await act(async () => { render(<SidePanelHarness />); });
+		await userEvent.click(await screen.findByRole("radio", { name: /Clipboard/ }));
+		await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+		await waitFor(() => expect(screen.queryByRole("radio")).not.toBeInTheDocument());
+		await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		expect(await screen.findByRole("radio", { name: /Clipboard/ })).toBeChecked();
+		post.mockResolvedValueOnce({ error: { code: "CHAT_SIDE_CLOSED" } });
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await waitFor(() => expect(screen.getAllByText("Send failed")).toHaveLength(1));
+		await userEvent.click(screen.getByRole("tab", { name: "Second question" }));
+		await waitFor(() => expect(screen.queryByRole("radio")).not.toBeInTheDocument());
+		await userEvent.click(screen.getByRole("tab", { name: "First question" }));
+		expect(await screen.findByRole("radio", { name: /Clipboard/ })).toBeChecked();
+		post.mockClear();
+		await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+		await waitFor(() => expect(post.mock.calls.find(([path]) => path.endsWith("/inputs/{requestId}/resolve"))?.[1]).toEqual({
+			params: { path: { sessionId: "session", sideId: "side", requestId: "request" } },
+			body: { action: "accept", content: { question_0: "clip" } },
+		}));
 	});
 	it("ignores older-page results from a tab that is no longer active", async () => {
 		const normalGet = get.getMockImplementation()!;
@@ -1075,8 +1129,12 @@ describe("side panel navigation and recovery", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
 		await waitFor(() => expect(post).toHaveBeenCalledOnce());
 		expect(screen.queryByText(/Delivery is unconfirmed/)).not.toBeInTheDocument();
+		expect(field).toHaveFocus();
+		expect(lexicalEditorText(field)).toBe("");
+		expect(field).toHaveAttribute("aria-description", "Next message you send will be queued");
 		await act(async () => fail(new Error("Connection lost")));
 		expect(await screen.findByText(/Delivery is unconfirmed/)).toBeInTheDocument();
+		await waitFor(() => expect(lexicalEditorText(field)).toBe("First draft"));
 	});
 
 	it("explicit New requests a separate side chat", async () => {

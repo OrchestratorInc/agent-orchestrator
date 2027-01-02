@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { FileCodeReference } from "../../shared/file-annotations";
 import { captureFileReference, isSupportedFileReference, type ChatFileReference } from "../../shared/chat-file-reference";
-import { sessionUiKey } from "./hosts";
+import { cloudHostOrg, sessionUiKey } from "./hosts";
 
 // Lets a file or diff view hand a code reference, or the PR card a quoted
 // comment, to the session's Chat composer without threading callbacks through
@@ -217,7 +217,7 @@ export function useAskInChat(sessionId: string, hostId?: string): ((reference: F
 	const available = useHasChatComposer(key);
 	return useMemo(
 		() => (available ? (reference: FileCodeReference) => {
-			const captured = captureFileReference(reference, sessionId, hostId);
+			const captured = captureFileReference(reference, sessionId, cloudHostOrg(hostId) ? undefined : hostId);
 			return isSupportedFileReference(captured) && sendReferenceToChat(key, captured);
 		} : undefined),
 		[available, key, sessionId, hostId],

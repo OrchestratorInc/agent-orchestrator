@@ -182,15 +182,70 @@ func (s *Store) EnsureProjectOrchestratorID(ctx context.Context, id string) (str
 	return orchestratorID, err
 }
 
-// SetProjectIdentity updates the identity and its objective schedules, against
-// the config stored at the time of the write, and bumps its identity revision
-// when the name, objective, its rules or PR watch changed. Turning PR Watch off or changing the objective cancels the
-// orchestrator's open PR watches.
-func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity domain.OrchestratorIdentity, morningBrief *bool) (bool, error) {
+// SetProjectIdentity edits the identity and its objective's schedules against the config stored at the time of the write,
+// and bumps its identity revision when the prompt changed with it.
+func (s *Store) SetProjectIdentity(ctx context.Context, id string, edit domain.OrchestratorIdentityEdit) (bool, error) {
+	now := time.Now()
+	var effect domain.ObjectiveEffect
+	noColor := false
+	return s.updateProjectIdentityThen(ctx, id, "set project identity", func(config *domain.ProjectConfig) (bool, error) {
+		before := *config.Identity
+		effect = config.EditIdentity(edit, now)
+		after := *config.Identity
+		noColor = after.Color == ""
+		return before.Name != after.Name || before.Objective != after.Objective || before.ObjectiveRules != after.ObjectiveRules ||
+			before.ObjectiveRulesFor != after.ObjectiveRulesFor || before.PRWatch != after.PRWatch, nil
+	}, func(q *gen.Queries) error {
+		if err := applyObjectiveEffect(ctx, q, id, effect, now); err != nil || !noColor {
+			return err
+		}
+		return saveDefaultColors(ctx, q)
+	})
+}
+
+// applyObjectiveEffect ends or brings back the PR watches the orchestrator set for itself. The user's stay as they are.
+func applyObjectiveEffect(ctx context.Context, q *gen.Queries, id string, effect domain.ObjectiveEffect, now time.Time) error {
+	if effect.EndWatches {
+		_, err := q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(now.UTC()), ProjectID: id})
+		return err
+	}
+	if effect.ReopenCanceledAt.IsZero() {
+		return nil
+	}
+	_, err := q.ReopenOrchestratorPRWatchesCanceledAt(ctx, gen.ReopenOrchestratorPRWatchesCanceledAtParams{ProjectID: id, CanceledAt: nullTime(effect.ReopenCanceledAt.UTC())})
+	return err
+}
+
+// ObjectiveReviewTold records that the orchestrator was told of an objective, in the note about the change made at at. An edit made since then stays pending.
+func (s *Store) ObjectiveReviewTold(ctx context.Context, id, objective string, at time.Time) error {
+	_, err := s.updateProjectIdentity(ctx, id, "record objective review", func(config *domain.ProjectConfig) (bool, error) {
+		config.Identity.ObjectiveReviewTold(objective, at, time.Now())
+		return false, nil
+	})
+	return err
+}
+
+// ObjectiveReviewSettled records how the turn of the note about a change of objective ended.
+func (s *Store) ObjectiveReviewSettled(ctx context.Context, id string, at time.Time, failed bool) error {
+	_, err := s.updateProjectIdentity(ctx, id, "settle objective review", func(config *domain.ProjectConfig) (bool, error) {
+		config.Identity.ObjectiveReviewSettled(at, failed)
+		return false, nil
+	})
+	return err
+}
+
+// updateProjectIdentity edits a project's config, with its identity never nil, against the one stored at the time of the
+// write. edit reports whether the orchestrator's prompt changed, which bumps its identity revision.
+func (s *Store) updateProjectIdentity(ctx context.Context, id, what string, edit func(*domain.ProjectConfig) (bool, error)) (bool, error) {
+	return s.updateProjectIdentityThen(ctx, id, what, edit, nil)
+}
+
+// updateProjectIdentityThen also runs then, when not nil, in the same transaction once the edit is saved.
+func (s *Store) updateProjectIdentityThen(ctx context.Context, id, what string, edit func(*domain.ProjectConfig) (bool, error), then func(*gen.Queries) error) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var updated bool
-	err := s.inTx(ctx, "set project identity", func(q *gen.Queries) error {
+	err := s.inTx(ctx, what, func(q *gen.Queries) error {
 		row, err := q.GetProject(ctx, domain.ProjectID(id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -202,32 +257,165 @@ func (s *Store) SetProjectIdentity(ctx context.Context, id string, identity doma
 		if err != nil {
 			return errors.Errorf("%w: %v", domain.ErrProjectConfigUnreadable, err)
 		}
-		before := domain.OrchestratorIdentity{}
+		identity := domain.OrchestratorIdentity{}
 		if config.Identity != nil {
-			before = *config.Identity
+			identity = *config.Identity
 		}
 		config.Identity = &identity
-		now := time.Now()
-		if !before.SetUp && identity.SetUp {
-			config.SeedObjectiveRoutines(identity.ObjectiveTemplate, now)
+		bump, err := edit(&config)
+		if err != nil {
+			return err
 		}
-		config.UpdateObjectiveRoutines(before.Objective != identity.Objective, morningBrief, now)
 		encoded, err := encodeConfigOver(row.Config, config)
 		if err != nil {
 			return err
 		}
 		rows, err := q.SetProjectConfig(ctx, gen.SetProjectConfigParams{Config: encoded, ID: domain.ProjectID(id)})
 		updated = rows > 0
-		if err == nil && updated && before.PRWatch && (!identity.PRWatch || before.Objective != identity.Objective) {
-			// Without PR Watch nothing may keep polling or waking it for a PR, and a new objective starts with no watches
-			// of the old one.
-			_, err = q.CancelOpenOrchestratorPRWatchesByProject(ctx, gen.CancelOpenOrchestratorPRWatchesByProjectParams{ClosedAt: nullTime(now.UTC()), ProjectID: id})
+		if err == nil && updated && then != nil {
+			err = then(q)
 		}
-		if err != nil || !updated || (before.Name == identity.Name && before.Objective == identity.Objective && before.ObjectiveRules == identity.ObjectiveRules && before.PRWatch == identity.PRWatch && before.PRWatchLimit == identity.PRWatchLimit) {
+		if err != nil || !updated || !bump {
 			return err
 		}
 		_, err = q.BumpProjectIdentityRevision(ctx, domain.ProjectID(id))
 		return err
 	})
 	return updated, err
+}
+
+// SetProjectStoppedWork records the orchestrator that is stopped in the middle of a request to be replaced.
+func (s *Store) SetProjectStoppedWork(ctx context.Context, id string, work domain.StoppedOrchestratorWork) error {
+	_, err := s.updateProjectIdentity(ctx, id, "set stopped orchestrator work", func(config *domain.ProjectConfig) (bool, error) {
+		config.Identity.StoppedWork = &work
+		return false, nil
+	})
+	return err
+}
+
+// ClearProjectStoppedWork records that the request the stopped session left is taken care of.
+func (s *Store) ClearProjectStoppedWork(ctx context.Context, id string, stopped domain.SessionID) error {
+	_, err := s.updateProjectIdentity(ctx, id, "clear stopped orchestrator work", func(config *domain.ProjectConfig) (bool, error) {
+		if work := config.Identity.StoppedWork; work != nil && work.SessionID == stopped {
+			config.Identity.StoppedWork = nil
+		}
+		return false, nil
+	})
+	return err
+}
+
+// MarkFirstFocusAsked records that a converted orchestrator asked what to focus on, so it never asks again.
+func (s *Store) MarkFirstFocusAsked(ctx context.Context, id string) error {
+	_, err := s.updateProjectIdentity(ctx, id, "mark first focus asked", func(config *domain.ProjectConfig) (bool, error) {
+		if config.Identity.FirstFocus == domain.FirstFocusAsk {
+			config.Identity.FirstFocus = domain.FirstFocusAsked
+		}
+		return false, nil
+	})
+	return err
+}
+
+// AskFirstFocusAgain records that a converted orchestrator's first question never reached the user.
+func (s *Store) AskFirstFocusAgain(ctx context.Context, id string) error {
+	_, err := s.updateProjectIdentity(ctx, id, "ask first focus again", func(config *domain.ProjectConfig) (bool, error) {
+		if config.Identity.FirstFocus == domain.FirstFocusAsked && config.Identity.Objective == "" {
+			config.Identity.FirstFocus = domain.FirstFocusAsk
+		}
+		return false, nil
+	})
+	return err
+}
+
+// OpeningQuestion finds the note sent under clientMessageID that asks the user something. A note whose turn failed, as
+// when the app restarts, before it asked anything counts as not sent unless the user went on without it; its next id
+// comes from that turn, so it too is sent once.
+func (s *Store) OpeningQuestion(ctx context.Context, conversationID, clientMessageID string) (domain.OpeningQuestion, error) {
+	question := domain.OpeningQuestion{MessageID: clientMessageID}
+	for {
+		note, found, err := s.ConversationMessageByClientID(ctx, conversationID, question.MessageID)
+		if err != nil || !found {
+			return question, err
+		}
+		turn, err := s.qr.SelectConversationTurnByID(ctx, note.TurnID)
+		if err != nil {
+			return question, errors.Errorf("read the turn of %s: %w", question.MessageID, err)
+		}
+		if turn.State.Terminal() && turn.State != domain.TurnStateFailed {
+			question.Sent = true
+			return question, nil
+		}
+		activities, err := s.ConversationActivities(ctx, conversationID)
+		if err != nil {
+			return question, err
+		}
+		messages, err := s.ConversationMessages(ctx, conversationID)
+		if err != nil {
+			return question, err
+		}
+		if slices.ContainsFunc(activities, func(a domain.ConversationActivity) bool {
+			return a.TurnID == note.TurnID && a.Kind == domain.ActivityKindUserInput
+		}) || slices.ContainsFunc(messages, func(m domain.ConversationMessage) bool {
+			return m.Sequence > note.Sequence && m.Origin == domain.MessageOriginHuman
+		}) {
+			question.Sent = true
+			return question, nil
+		}
+		if !turn.State.Terminal() {
+			question.Sent, question.Running = true, true
+			return question, nil
+		}
+		question.MessageID, question.Lost = clientMessageID+":"+note.TurnID, true
+	}
+}
+
+// TakeObjectiveSuggestion uses up a converted orchestrator's one objective suggestion. It returns
+// domain.ErrNoObjectiveSuggestion when there is none left to make.
+func (s *Store) TakeObjectiveSuggestion(ctx context.Context, id string) error {
+	return s.editObjectiveSuggestion(ctx, id, func(config *domain.ProjectConfig) (bool, error) {
+		if config.Identity.FirstFocus == "" || config.Identity.Objective != "" {
+			return false, domain.ErrNoObjectiveSuggestion
+		}
+		config.Identity.FirstFocus = ""
+		return false, nil
+	})
+}
+
+// ReturnObjectiveSuggestion gives the one suggestion back when the user never saw it.
+func (s *Store) ReturnObjectiveSuggestion(ctx context.Context, id string) error {
+	return s.editObjectiveSuggestion(ctx, id, func(config *domain.ProjectConfig) (bool, error) {
+		if config.Identity.Objective == "" {
+			config.Identity.FirstFocus = domain.FirstFocusAsked
+		}
+		return false, nil
+	})
+}
+
+// AcceptObjectiveSuggestion saves the objective the user agreed to. One they set elsewhere meanwhile stays, and is
+// reported as domain.ErrNoObjectiveSuggestion; accepting the same one twice is fine.
+func (s *Store) AcceptObjectiveSuggestion(ctx context.Context, id, objective string, prWatch bool) error {
+	now := time.Now()
+	var effect domain.ObjectiveEffect
+	found, err := s.updateProjectIdentityThen(ctx, id, "objective suggestion", func(config *domain.ProjectConfig) (bool, error) {
+		switch config.Identity.Objective {
+		case objective:
+			return false, nil
+		case "":
+			effect = config.AcceptObjective(objective, prWatch, now)
+			return true, nil
+		default:
+			return false, domain.ErrNoObjectiveSuggestion
+		}
+	}, func(q *gen.Queries) error { return applyObjectiveEffect(ctx, q, id, effect, now) })
+	if err == nil && !found {
+		return domain.ErrNoObjectiveSuggestion
+	}
+	return err
+}
+
+func (s *Store) editObjectiveSuggestion(ctx context.Context, id string, edit func(*domain.ProjectConfig) (bool, error)) error {
+	found, err := s.updateProjectIdentity(ctx, id, "objective suggestion", edit)
+	if err == nil && !found {
+		return domain.ErrNoObjectiveSuggestion
+	}
+	return err
 }

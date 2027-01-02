@@ -1,5 +1,5 @@
 import { MacUpdater, type Provider, type ResolvedUpdateFileInfo } from "electron-updater";
-import type { DownloadExecutorTask, DownloadUpdateOptions } from "electron-updater/out/AppUpdater";
+import type { DownloadExecutorResult, DownloadExecutorTask, DownloadUpdateOptions } from "electron-updater/out/AppUpdater";
 import { CancellationError, type UpdateInfo } from "builder-util-runtime";
 import { net } from "electron";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -42,13 +42,13 @@ export class MacDifferentialV2Updater extends MacUpdater {
     super.dispatchUpdateDownloaded(event);
   }
 
-  protected override async doDownloadUpdate(options: DownloadUpdateOptions): Promise<string[]> {
+  protected override async doDownloadUpdate(options: DownloadUpdateOptions): Promise<DownloadExecutorResult> {
     const autoInstallOnAppQuit = this.autoInstallOnAppQuit;
     this.activeV2Cancellation = options.cancellationToken;
     this.cancelledBeforeNativeHandoff = false;
     this.cancelledCandidatePath = undefined;
     try {
-      let result: string[];
+      let result: DownloadExecutorResult;
       try {
         result = await super.doDownloadUpdate(options);
       } catch (error) {
@@ -71,7 +71,7 @@ export class MacDifferentialV2Updater extends MacUpdater {
     }
   }
 
-  protected override async executeDownload(task: DownloadExecutorTask): Promise<string[]> {
+  protected override async executeDownload(task: DownloadExecutorTask): Promise<DownloadExecutorResult> {
     const done = task.done;
     return super.executeDownload({
       ...task,

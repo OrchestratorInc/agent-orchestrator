@@ -59,6 +59,35 @@ describe("cloud session event stream", () => {
 		stop();
 	});
 
+	it("delivers after idle without a batch delay, coalesces a burst and drops queued events on stop", async () => {
+		vi.useFakeTimers();
+		const delivered: number[][] = [];
+		let send!: (sequence: number) => void;
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				send = (sequence) => controller.enqueue(new TextEncoder().encode(frame(event(sequence))));
+			},
+		});
+		const client = { openEventStream: async () => new Response(stream) };
+		const stop = followCloudSessionEvents({ client, orgId: "o", sessionId: "s1", resumeAfter: () => 0, onEvents: (events) => delivered.push(events.map((e) => e.sequence)), onOpenChange: vi.fn() });
+		send(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(delivered).toEqual([[1]]);
+		send(2);
+		send(3);
+		await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS - 2);
+		expect(delivered).toEqual([[1]]);
+		await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS * 3);
+		send(4);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(delivered).toEqual([[1], [2, 3], [4]]);
+		send(5);
+		await vi.advanceTimersByTimeAsync(1);
+		stop();
+		await vi.advanceTimersByTimeAsync(STREAM_FLUSH_MS);
+		expect(delivered).toEqual([[1], [2, 3], [4]]);
+	});
+
 	it("reconnects from what the chat holds when the stream ends", async () => {
 		vi.useFakeTimers();
 		let held = 5;

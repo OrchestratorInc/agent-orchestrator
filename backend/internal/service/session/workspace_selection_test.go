@@ -233,6 +233,13 @@ func TestCommitSelectionReplayIgnoresDiffConfig(t *testing.T) {
 	if got := strings.TrimSpace(runGit(t, repo, "rev-parse", selection.after+":sub")); got != newLink {
 		t.Fatalf("combined sub = %s, want the bumped gitlink %s", got, newLink)
 	}
+	// Neither submodule commit exists here, so both sides come from the trees.
+	for side, link := range map[WorkspaceFileBlobSide]string{WorkspaceBlobBefore: oldLink, WorkspaceBlobAfter: newLink} {
+		sub, err := svc.GetWorkspaceSelectionFileRevision(ctx, "ao-1", WorkspaceSelectionRevisionInput{Path: "sub", Side: side, Scope: WorkspaceDiffCommitted, CommitSHAs: []string{first, last}})
+		if err != nil || !sub.Exists || sub.Content != "Subproject commit "+link+"\n" {
+			t.Fatalf("sub %s = %#v, %v; want the gitlink %s", side, sub, err, link)
+		}
+	}
 }
 
 func TestCommitSelectionMergedSideBranchIsOneRange(t *testing.T) {
@@ -279,7 +286,7 @@ func TestCommitSelectionRootCommitUsesEmptyTree(t *testing.T) {
 	repo := newWorkspaceRepo(t)
 	runGit(t, repo, "branch", "-M", "main")
 	root := gitHead(t, repo)
-	second := commitWorkspaceFile(t, repo, "later.txt", "later\n", "later")
+	commitWorkspaceFile(t, repo, "later.txt", "later\n", "later")
 	svc := branchViewService(repo)
 	ctx := context.Background()
 	// main is the default branch, so its view lists its recent commits back
@@ -303,15 +310,6 @@ func TestCommitSelectionRootCommitUsesEmptyTree(t *testing.T) {
 	}
 	if before.Exists || after.Content != "hello\n" {
 		t.Fatalf("revisions = before %+v, after %+v", before, after)
-	}
-
-	// A later run without a parent has nothing to replay onto earlier ones.
-	_, conflict, err := replayCommitRuns(ctx, repo, []commitRun{{first: second, last: second, base: root}, {first: root, last: root}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if conflict == nil || conflict.Reason != WorkspaceCommitUnsupportedHistory || conflict.CommitSHA != root {
-		t.Fatalf("conflict = %+v, want unsupported history at the root commit", conflict)
 	}
 }
 

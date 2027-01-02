@@ -78,6 +78,9 @@ export function createDictationController(transport: DictationTransport, surface
 			case "superseded":
 				end();
 				break;
+			case "engine":
+			case "levels":
+				break;
 		}
 	};
 

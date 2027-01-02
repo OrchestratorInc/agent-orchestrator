@@ -165,3 +165,36 @@ func TestRestoreAppliesServeToStartReturnedPort(t *testing.T) {
 		t.Fatalf("expected ApplyServe called with Start's returned port 54014, got %d (state.LastPort was 3011)", appliedPort)
 	}
 }
+
+func TestRestoreInLocalOnlyKeepsOnlyTailscale(t *testing.T) {
+	path := mobilebridge.Path(t.TempDir())
+	if err := mobilebridge.Save(path, mobilebridge.State{
+		Enabled: true, Password: "secret12", LastPort: 3011,
+		AccountTokenHash: "hash", AccountToken: "token", AccountTokenOwner: "user",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bs := &controllers.BridgeService{
+		LAN: &fakeLAN{}, ConfigPath: path, LocalOnly: true,
+		QueryTS:        func() mobilebridge.TailscaleInfo { return mobilebridge.TailscaleInfo{} },
+		ServeTarget:    func() int { return 0 },
+		ApplyServe:     func(int) error { return nil },
+		ProbeTailscale: func(string) error { return nil },
+	}
+	if err := restoreMobileOnBoot(path, bs); err != nil {
+		t.Fatal(err)
+	}
+	got, err := mobilebridge.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.UseTailscale || !got.NoPublicTunnel || !got.BindsLoopback() || got.AccountToken != "" || got.AccountTokenHash != "" {
+		t.Fatalf("saved state = %+v, want Tailscale only and no account link", got)
+	}
+	if _, err := bs.SetUseTailscale(false); err == nil {
+		t.Fatal("Use Tailscale could be turned off")
+	}
+	if _, err := bs.IssueAccountTokenForDevice("user"); err == nil {
+		t.Fatal("an account could link this computer")
+	}
+}

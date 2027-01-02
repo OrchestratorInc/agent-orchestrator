@@ -1,7 +1,7 @@
 import { UITextView as Text } from "@bsky.app/react-native-uitextview";
 import * as Clipboard from "expo-clipboard";
 import { Image } from "expo-image";
-import { createContext, Fragment, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, isValidElement, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, View, type StyleProp, type TextStyle } from "react-native";
 import { AppSymbol } from "../AppSymbol";
 import { rowDividerWidth } from "../divider";
@@ -18,6 +18,7 @@ import { isMermaidFence } from "./mermaidFence";
 import { allowsUnderscoreEmphasis } from "./inlineEmphasis";
 import { parseBlocks, repairStreamingInline, type MarkdownBlock, type MarkdownListItem, type TableAlign } from "./markdownBlocks";
 import { iconSize, prose, radius, space, touchTarget, type } from "../tokens";
+import { menuAccessibility, useBubbleText } from "./bubbleText";
 import type { ChatExcerpt } from "./types";
 import { sessionLink } from "./automationMessages";
 import { chatFileReference, isBareFileReference } from "./fileLinks";
@@ -57,6 +58,11 @@ const SessionNameOf = createContext<SessionNames | null>(null);
  * that happens to contain a URL, which is both intermittent and invisible to
  * tsc. A default that still keeps the user inside the app is the safer contract.
  */
+/** Opens a link as this chat's own links do. */
+export function useOpenChatLink(): (url: string) => void {
+	return useContext(OpenChatLink) ?? defaultOpenChatLink;
+}
+
 function defaultOpenChatLink(url: string): void {
 	void openGitHub(url);
 }
@@ -72,6 +78,8 @@ export function ChatLinkProvider({ onLinkOpen, onAddToChat, sessionName, onSessi
 	return <OpenChatLink.Provider value={onLinkOpen}><AddResponseToChat.Provider value={onAddToChat ?? null}><SessionNameOf.Provider value={names}>{children}</SessionNameOf.Provider></AddResponseToChat.Provider></OpenChatLink.Provider>;
 }
 
+export const ThumbnailImages = createContext<null | { pending: number; ready(): void }>(null);
+
 /**
  * Small native CommonMark renderer for the conversation surface.
  *
@@ -80,10 +88,12 @@ export function ChatLinkProvider({ onLinkOpen, onAddToChat, sessionName, onSessi
  * readable text; the renderer never hides content because a provider used
  * syntax it does not know.
  */
-export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false, continuousSelection = false, selectionSource, onAddSelection, resolveImage, imagesInPlace = false, nestedScroll = false, diagrams = true }: {
+export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false, continuousSelection = false, fitsText = false, selectionSource, onAddSelection, resolveImage, imagesInPlace = false, nestedScroll = false, diagrams = true, quiet = false }: {
 	text: string;
 	streaming?: boolean;
 	continuousSelection?: boolean;
+	/** The box is as wide as its text. iOS's selectable text view cuts off new words when its size changes (table cells too), so it waits for the last one. */
+	fitsText?: boolean;
 	selectionSource?: Omit<ChatExcerpt, "text">;
 	/**
 	 * Offers the text-selection menu's "Add to chat" outside a conversation (an
@@ -110,13 +120,16 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	 * passive preview (a gallery card), where a fence stays code.
 	 */
 	diagrams?: boolean;
+	/** Smaller and dimmer: background beside the text that matters. Not for `continuousSelection`. */
+	quiet?: boolean;
 }) {
 	const t = useTheme();
-	const styles = useThemedStyles(makeStyles);
+	const styles = useThemedStyles<MarkdownStyles>(quiet ? makeQuietStyles : makeStyles);
 	const selectionColor = textSelectionColors(t).selectionColor;
 	// While a reply streams, an unfinished `**bold` reads as bold rather than as asterisks.
 	const shown = streaming ? repairStreamingInline(text) : text;
-	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage), cache: !streaming }));
+	const thumbnail = useContext(ThumbnailImages);
+	const blocks = useStableBlocks(parseBlocks(shown, { relativeImages: Boolean(resolveImage), cache: !streaming && !thumbnail }));
 	const openFiles = Boolean(useFilesNavigation());
 	const selectCode = useResponseSelection(selectionSource, onAddSelection);
 	if (continuousSelection) {
@@ -128,15 +141,15 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 		const images = imagesInPlace ? [] : blocks.filter((block): block is Extract<MarkdownBlock, { kind: "image" }> => block.kind === "image");
 		return <View style={styles.root}>
 			{splitRuns(blocks, imagesInPlace).map((run, index) => {
-				if (Array.isArray(run)) return <SelectableResponseText key={index} blocks={run} source={selectionSource} onSelect={onAddSelection} />;
+				if (Array.isArray(run)) return <SelectableResponseText key={index} blocks={run} growing={fitsText && streaming} source={selectionSource} onSelect={onAddSelection} />;
 				if (run.kind === "code") {
 					const codeBlock = <CodeBlock key={index} {...run} streaming={streaming} nestedScroll={nestedScroll} onAddSelection={selectCode} />;
 					return diagrams && !streaming && isMermaidFence(run.language) ? <DiagramFence key={index} code={run.text} codeBlock={codeBlock} /> : codeBlock;
 				}
-				if (run.kind === "quote") return <View key={index} style={styles.quote}><SelectableResponseText blocks={[run]} source={selectionSource} onSelect={onAddSelection} /></View>;
+				if (run.kind === "quote") return <View key={index} style={styles.quote}><SelectableResponseText blocks={[run]} growing={fitsText && streaming} source={selectionSource} onSelect={onAddSelection} /></View>;
 				if (run.kind === "rule") return <View key={index} style={styles.rule} />;
 				if (run.kind === "image") return <MarkdownImage key={index} alt={run.alt} url={run.url} selectionColor={selectionColor} resolve={resolveImage} />;
-				return <MarkdownTable key={index} headers={run.headers} align={run.align} rows={run.rows} selectionColor={selectionColor} nestedScroll={nestedScroll} />;
+				return <MarkdownTable key={index} headers={run.headers} align={run.align} rows={run.rows} growing={streaming} selectionColor={selectionColor} nestedScroll={nestedScroll} />;
 			})}
 			{images.map((image, index) => <MarkdownImage key={`${image.url}-${index}`} alt={image.alt} url={image.url} selectionColor={selectionColor} showCaption={false} resolve={resolveImage} />)}
 		</View>;
@@ -162,7 +175,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 		if (block.kind === "code" && diagrams && isMermaidFence(block.language)) content.push(<DiagramFence key={index} code={block.text} streaming={streaming} codeBlock={<CodeBlock {...block} streaming={streaming} nestedScroll={nestedScroll} />} />);
 		else if (block.kind === "code") content.push(<CodeBlock key={index} {...block} streaming={streaming} nestedScroll={nestedScroll} />);
 		else if (block.kind === "image") content.push(<MarkdownImage key={index} alt={block.alt} url={block.url} selectionColor={selectionColor} resolve={resolveImage} />);
-		else if (block.kind === "table") content.push(<MarkdownTable key={index} headers={block.headers} align={block.align} rows={block.rows} selectionColor={selectionColor} nestedScroll={nestedScroll} />);
+		else if (block.kind === "table") content.push(<MarkdownTable key={index} headers={block.headers} align={block.align} rows={block.rows} growing={streaming} selectionColor={selectionColor} nestedScroll={nestedScroll} />);
 		else if (block.kind === "rule") content.push(<View key={index} style={styles.rule} />);
 		else if (block.kind === "quote") content.push(<View key={index} style={styles.quote}><SelectableInlineText value={block.text} selectionColor={selectionColor} style={styles.quoteText} styles={styles} /></View>);
 		else content.push(<View key={index} style={styles.list}>{block.items.map((item, itemIndex) => <View key={itemIndex} style={[styles.listRow, item.depth > 0 && { paddingLeft: item.depth * LIST_INDENT }]}><ListMarker checked={item.checked} number={item.number} depth={item.depth} styles={styles} /><SelectableInlineText value={item.text} selectionColor={selectionColor} style={[styles.body, styles.listBody, item.checked && styles.taskDone]} styles={styles} /></View>)}</View>);
@@ -173,6 +186,12 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, streaming = false
 	);
 });
 
+/** Quiet Markdown cut to a few lines. Its links are words, a session's its name, since what holds the line takes the tap. */
+export function ChatMarkdownLine({ text, lines, onLineCount }: { text: string; lines?: number; onLineCount?: (count: number) => void }) {
+	const styles = useThemedStyles(makeQuietStyles);
+	return <Text numberOfLines={lines} style={styles.body} onTextLayout={onLineCount ? (event) => onLineCount(event.nativeEvent.lines.length) : undefined}>{inline(text, styles, false)}</Text>;
+}
+
 // A task's box, in each platform's own checkbox glyph.
 const TASK_DONE = { ios: "checkmark.square", android: "check_box" } as const;
 const TASK_OPEN = { ios: "square", android: "check_box_outline_blank" } as const;
@@ -182,7 +201,7 @@ const TASK_OPEN = { ios: "square", android: "check_box_outline_blank" } as const
  * or the item's number. The continuous selection surface keeps the characters
  * instead, since they are part of the text a reader copies from there.
  */
-function ListMarker({ checked, number, depth, styles }: { checked?: boolean; number?: number; depth: number; styles: ReturnType<typeof makeStyles> }) {
+function ListMarker({ checked, number, depth, styles }: { checked?: boolean; number?: number; depth: number; styles: MarkdownStyles }) {
 	const t = useTheme();
 	if (checked !== undefined) return <FirstLineMarker lineStyle={styles.body} style={styles.markerBox}><AppSymbol name={checked ? TASK_DONE : TASK_OPEN} size={iconSize.md} color={t.textTertiary} accessibilityLabel={checked ? "Done" : "Not done"} /></FirstLineMarker>;
 	if (number !== undefined) return <Text style={styles.marker}>{`${number}.`}</Text>;
@@ -204,7 +223,7 @@ function listMarkerText(item: MarkdownListItem): string {
  * Headings step down in size but stay in the conversation's voice, as on the
  * desktop: an agent's "## Findings" is a paragraph label, not a page title.
  */
-function headingStyle(level: number, styles: ReturnType<typeof makeStyles>): StyleProp<TextStyle> {
+function headingStyle(level: number, styles: MarkdownStyles): StyleProp<TextStyle> {
 	return level <= 1 ? styles.heading : level <= 3 ? [styles.heading, styles.subheading] : [styles.heading, styles.minorHeading];
 }
 
@@ -237,7 +256,7 @@ export function splitRuns(blocks: MarkdownBlock[], splitImages: boolean): Array<
 	return runs;
 }
 
-function hasInlineLink(value: string, styles: ReturnType<typeof makeStyles>, openFiles: boolean): boolean {
+function hasInlineLink(value: string, styles: MarkdownStyles, openFiles: boolean): boolean {
 	return containsLink(inline(value, styles, true, undefined, openFiles));
 }
 
@@ -259,11 +278,11 @@ function containsLink(nodes: ReactNode[]): boolean {
  * 255 spans, so in a long reply the opening paragraphs measured at the gap's
  * height but drew at their own, and the reply's end was cut off.
  */
-function blockGap(block: { kind: string }, index: number, styles: ReturnType<typeof makeStyles>) {
+function blockGap(block: { kind: string }, index: number, styles: MarkdownStyles) {
 	return index > 0 ? <Text style={block.kind === "heading" ? styles.headingGap : styles.proseGap}>{"\n"}</Text> : null;
 }
 
-function SelectableProseGroup({ blocks, selectionColor, styles }: { blocks: Array<Extract<MarkdownBlock, { kind: "paragraph" | "heading" }>>; selectionColor: string; styles: ReturnType<typeof makeStyles> }) {
+function SelectableProseGroup({ blocks, selectionColor, styles }: { blocks: Array<Extract<MarkdownBlock, { kind: "paragraph" | "heading" }>>; selectionColor: string; styles: MarkdownStyles }) {
 	const openFiles = Boolean(useFilesNavigation());
 	return <Text selectable uiTextView selectionColor={selectionColor} style={styles.body}>
 		{blocks.map((block, index) => <Fragment key={index}>
@@ -286,7 +305,7 @@ function useResponseSelection(source: Omit<ChatExcerpt, "text"> | undefined, onS
 }
 
 /** One native text surface for selecting across a run of response blocks. */
-export const SelectableResponseText = memo(function SelectableResponseText({ blocks, source, onSelect }: { blocks: TextRunBlock[]; source?: Omit<ChatExcerpt, "text">; onSelect?: (text: string) => void }) {
+export const SelectableResponseText = memo(function SelectableResponseText({ blocks, source, onSelect, growing = false }: { blocks: TextRunBlock[]; growing?: boolean; source?: Omit<ChatExcerpt, "text">; onSelect?: (text: string) => void }) {
 	const t = useTheme();
 	const select = useResponseSelection(source, onSelect);
 	const onLayout = useAndroidResponseSelection(select ?? null);
@@ -294,10 +313,11 @@ export const SelectableResponseText = memo(function SelectableResponseText({ blo
 	const openFiles = Boolean(useFilesNavigation());
 	const selectionColor = textSelectionColors(t).selectionColor;
 	const quoted = blocks.length === 1 && blocks[0].kind === "quote";
-	return <Text selectable uiTextView selectionColor={selectionColor} style={quoted ? styles.quoteText : styles.body} onLayout={onLayout} addToChatEnabled={Boolean(select)} onAddToChat={(event) => select?.(event.nativeEvent.text)}>
+	const { selectable, openMenu } = useBubbleText();
+	return <Text {...menuAccessibility(openMenu)} selectable={selectable} uiTextView={selectable && !growing} selectionColor={selectionColor} style={quoted ? styles.quoteText : styles.body} onLayout={onLayout} addToChatEnabled={Boolean(select)} onAddToChat={(event) => select?.(event.nativeEvent.text)}>
 		{blocks.map((block, index) => <ResponseTextBlock key={index} block={block} index={index} last={index === blocks.length - 1} styles={styles} openFiles={openFiles} />)}
 	</Text>;
-}, (before, after) => before.source === after.source && before.onSelect === after.onSelect && sameItems(before.blocks, after.blocks));
+}, (before, after) => before.growing === after.growing && before.source === after.source && before.onSelect === after.onSelect && sameItems(before.blocks, after.blocks));
 
 /**
  * One block of a response's text surface. Memoized on the block, which keeps its
@@ -305,7 +325,7 @@ export const SelectableResponseText = memo(function SelectableResponseText({ blo
  * only the block that grew, not every span of every paragraph above it, each
  * time the paced text moves on.
  */
-const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, last, styles, openFiles }: { block: TextRunBlock; index: number; last: boolean; styles: ReturnType<typeof makeStyles>; openFiles: boolean }) {
+const ResponseTextBlock = memo(function ResponseTextBlock({ block, index, last, styles, openFiles }: { block: TextRunBlock; index: number; last: boolean; styles: MarkdownStyles; openFiles: boolean }) {
 	const text = (value: string) => inline(value, styles, true, undefined, openFiles);
 	const gap = blockGap(block, index, styles);
 	const end = last ? "" : "\n";
@@ -339,27 +359,42 @@ function useStableBlocks(blocks: MarkdownBlock[]): MarkdownBlock[] {
 	return stable;
 }
 
-function SelectableInlineText({ value, selectionColor, style, styles, codeStyle }: { value: string; selectionColor: string; style: StyleProp<TextStyle>; styles: ReturnType<typeof makeStyles>; codeStyle?: StyleProp<TextStyle> }) {
+function SelectableInlineText({ value, selectionColor, style, styles, codeStyle, growing = false }: { value: string; growing?: boolean; selectionColor: string; style: StyleProp<TextStyle>; styles: MarkdownStyles; codeStyle?: StyleProp<TextStyle> }) {
 	const openFiles = Boolean(useFilesNavigation());
 	const content = inline(value, styles, true, codeStyle, openFiles);
 	// The native UITextView flattens inline children into one accessibility node.
 	// Keep links on RN Text on iOS so VoiceOver can focus their link role.
 	const hasLink = containsLink(content);
-	return <Text selectable uiTextView={Platform.OS !== "ios" || !hasLink} selectionColor={selectionColor} style={style}>{content}</Text>;
+	const { selectable, openMenu } = useBubbleText();
+	return <Text {...menuAccessibility(openMenu)} selectable={selectable} uiTextView={selectable && !growing && (Platform.OS !== "ios" || !hasLink)} selectionColor={selectionColor} style={style}>{content}</Text>;
 }
 
 let preferredCodeWrap = false;
 
 const MarkdownImage = memo(function MarkdownImage({ alt, url, selectionColor, showCaption = true, resolve }: { alt: string; url: string; selectionColor: string; showCaption?: boolean; resolve?: (url: string) => MarkdownImageSource | undefined }) {
 	const styles = useThemedStyles(makeStyles);
-	const [failed, setFailed] = useState(false);
+	const { selectable, openMenu } = useBubbleText();
 	const source = resolve ? resolve(url) : { uri: url };
-	if (failed || !source) return <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageFallback}>Image unavailable: {alt || url}</Text>;
+	const uri = source?.uri;
+	const thumbnail = useContext(ThumbnailImages);
+	const [failedUri, setFailedUri] = useState<string>();
+	const [displayed, setDisplayed] = useState<string>();
+	const failed = !!uri && failedUri === uri;
+	const pending = !!uri && !failed && displayed !== uri;
+	useLayoutEffect(() => {
+		if (!thumbnail || !pending) return;
+		thumbnail.pending++;
+		return () => { thumbnail.pending--; };
+	}, [thumbnail, pending]);
+	useEffect(() => {
+		if (!pending) thumbnail?.ready();
+	}, [thumbnail, pending]);
+	if (failed || !source) return <Text {...menuAccessibility(openMenu)} selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageFallback}>Image unavailable: {alt || url}</Text>;
 	const trimmedUrl = url.trim();
-	const cachePolicy = /^data:/i.test(trimmedUrl) ? "memory"
+	const cachePolicy = thumbnail ? "none" : /^data:/i.test(trimmedUrl) ? "memory"
 		: !/^https?:/i.test(trimmedUrl) && /[?&]v=/.test(source.uri) ? "memory-disk"
 		: "none";
-	return <View style={styles.imageCard}><Image accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy={cachePolicy} recyclingKey={source.uri} onError={() => setFailed(true)} style={styles.image} />{alt && showCaption ? <Text selectable uiTextView selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
+	return <View style={styles.imageCard}><Image {...menuAccessibility(openMenu)} accessibilityLabel={alt || "Conversation image"} accessibilityIgnoresInvertColors source={source} contentFit="contain" cachePolicy={cachePolicy} onDisplay={thumbnail ? () => setDisplayed(uri) : undefined} recyclingKey={source.uri} onError={() => setFailedUri(uri)} style={styles.image} />{alt && showCaption ? <Text selectable={selectable} uiTextView={selectable} selectionColor={selectionColor} style={styles.imageCaption}>{alt}</Text> : null}</View>;
 });
 
 // React Native has no grid layout, so a column's width is estimated from its
@@ -377,16 +412,23 @@ function tableColumnWidth(cells: string[]): number {
 	return Math.min(TABLE_COLUMN_MAX, Math.max(TABLE_COLUMN_MIN, Math.ceil(chars * TABLE_CHAR_WIDTH) + space.sm * 2));
 }
 
-const MarkdownTable = memo(function MarkdownTable({ headers, align, rows, selectionColor, nestedScroll }: { headers: string[]; align: TableAlign[]; rows: string[][]; selectionColor: string; nestedScroll: boolean }) {
+const MarkdownTableRow = memo(function MarkdownTableRow({ cells, widths, align, header, growing, selectionColor }: { cells: string[]; widths: number[]; align: TableAlign[]; header: boolean; growing: boolean; selectionColor: string }) {
+	const styles = useThemedStyles(makeStyles);
+	return <View style={header ? [styles.tableRow, styles.tableHeader] : styles.tableRow}>
+		{widths.map((width, column) => <View key={column} style={[styles.tableCell, column === 0 && styles.tableFirstCell, { width, flexGrow: width }]}>
+			<SelectableInlineText value={cells[column] ?? ""} growing={growing} selectionColor={selectionColor} style={[header ? styles.tableHeaderText : styles.tableText, align[column] && { textAlign: align[column] }]} styles={styles} codeStyle={styles.tableCode} />
+		</View>)}
+	</View>;
+}, sameJson);
+
+const MarkdownTable = memo(function MarkdownTable({ headers, align, rows, growing, selectionColor, nestedScroll }: { headers: string[]; align: TableAlign[]; rows: string[][]; growing: boolean; selectionColor: string; nestedScroll: boolean }) {
 	const styles = useThemedStyles(makeStyles);
 	const widths = headers.map((header, column) => tableColumnWidth([header, ...rows.map((row) => row[column] ?? "")]));
-	const row = (cells: string[], header: boolean) => headers.map((_, column) => <View key={column} style={[styles.tableCell, column === 0 && styles.tableFirstCell, { width: widths[column], flexGrow: widths[column] }]}>
-		<SelectableInlineText value={cells[column] ?? ""} selectionColor={selectionColor} style={[header ? styles.tableHeaderText : styles.tableText, align[column] && { textAlign: align[column] }]} styles={styles} codeStyle={styles.tableCode} />
-	</View>);
-	return <ScrollView horizontal nestedScrollEnabled={nestedScroll} showsHorizontalScrollIndicator contentContainerStyle={styles.tableScroll}>
+	const columns = { widths, align, growing, selectionColor };
+	return <ScrollView horizontal nestedScrollEnabled={nestedScroll} contentContainerStyle={styles.tableScroll}>
 		<View style={styles.table}>
-			<View style={[styles.tableRow, styles.tableHeader]}>{row(headers, true)}</View>
-			{rows.map((cells, index) => <View key={index} style={styles.tableRow}>{row(cells, false)}</View>)}
+			<MarkdownTableRow cells={headers} header {...columns} />
+			{rows.map((cells, index) => <MarkdownTableRow key={index} cells={cells} header={false} {...columns} />)}
 		</View>
 	</ScrollView>;
 });
@@ -437,24 +479,33 @@ const CodeBlock = memo(function CodeBlock({ text, language, streaming, nestedScr
 					<AppSymbol name={copied ? "checkmark" : "copy"} size={iconSize.md} color={copied ? t.green : t.textTertiary} />
 				</Pressable>
 			</View>
-			<ScrollView horizontal={!wrap} nestedScrollEnabled={nestedScroll && !wrap} showsHorizontalScrollIndicator={!wrap} contentContainerStyle={wrap ? styles.codeWrap : undefined}>
+			<ScrollView horizontal={!wrap} nestedScrollEnabled={nestedScroll && !wrap} contentContainerStyle={wrap ? styles.codeWrap : undefined}>
 				<HighlightedCodeText code={text} language={language} streaming={streaming} style={[styles.codeText, wrap && styles.codeTextWrap]} onAddSelection={onAddSelection} />
 			</ScrollView>
 		</View>
 	);
 });
 
-function MarkdownLink({ url, label, style }: { url: string; label: string; style: StyleProp<TextStyle> }) {
-	const provided = useContext(OpenChatLink);
-	const files = useFilesNavigation();
+/** The words a link reads as: a bare session link is the session's name, asked for once when the surface does not know it. */
+function useLinkWords(url: string, label: string): string {
 	const names = useContext(SessionNameOf);
-	const session = sessionLink(url);
-	// A bare link reads as the session it names, asked for once when the surface does not know it; an authored label is kept.
-	const bareSessionId = session && label === url ? session.sessionId : undefined;
+	const bareSessionId = label === url ? sessionLink(url)?.sessionId : undefined;
 	const known = bareSessionId ? names?.name?.(bareSessionId) : undefined;
 	useEffect(() => {
 		if (bareSessionId && !known) names?.want?.(bareSessionId);
 	}, [bareSessionId, known, names]);
+	return bareSessionId ? known || bareSessionId : label;
+}
+
+function LinkWords({ url, label }: { url: string; label: string }) {
+	return <Text>{useLinkWords(url, label)}</Text>;
+}
+
+function MarkdownLink({ url, label, style }: { url: string; label: string; style: StyleProp<TextStyle> }) {
+	const provided = useContext(OpenChatLink);
+	const files = useFilesNavigation();
+	const session = sessionLink(url);
+	const text = useLinkWords(url, label);
 	const file = session || WEB_OR_AO_LINK.test(url) ? undefined : chatFileReference(url);
 	const bare = Boolean(file && isBareFileReference(file.path));
 	const bareTarget = bare && file ? files?.bareFile?.(file.path) : undefined;
@@ -463,7 +514,6 @@ function MarkdownLink({ url, label, style }: { url: string; label: string; style
 		if (bareName && bareTarget === undefined) files?.wantBareFile?.(bareName);
 	}, [bareName, bareTarget, files]);
 	if (session) {
-		const text = bareSessionId ? known || bareSessionId : label;
 		// Without a provider nothing knows which machine the session is on, so it stays words.
 		if (!provided) return <Text>{text}</Text>;
 		return <Text accessibilityRole="link" accessibilityHint="Opens this session's chat" style={style} onPress={() => provided(url)}>{text}</Text>;
@@ -486,7 +536,7 @@ const WEB_OR_AO_LINK = /^(?:https?|ao):\/\//i;
  * a file link is its label as plain words, not a link that does nothing, so a
  * paragraph of them stays one native text (iOS draws a link-holding block apart).
  */
-function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressable = true, codeStyle?: StyleProp<TextStyle>, openFiles = true): ReactNode[] {
+function inline(text: string, styles: MarkdownStyles, linksPressable = true, codeStyle?: StyleProp<TextStyle>, openFiles = true): ReactNode[] {
 	// Web links, AO's own `ao://` links, and file links (`[a.ts:12](src/a.ts:12)`); a bare session link stops before prose punctuation.
 	// A destination may hold balanced parentheses, as a route group does: `app/(tabs)/index.tsx`.
 	// Bold runs may hold a single `*` or `_` (italic, say) but not a closing pair.
@@ -521,7 +571,7 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 			const url = g.href ?? g.angle ?? g.session ?? trimBareUrl(g.bare!);
 			if (g.bare) end = match.index + url.length;
 			const label = g.label ?? url;
-			nodes.push(linksPressable ? <MarkdownLink key={`${match.index}-link`} url={url} label={label} style={styles.link} /> : <Text key={`${match.index}-link`} style={styles.link}>{label}</Text>);
+			nodes.push(linksPressable ? <MarkdownLink key={`${match.index}-link`} url={url} label={label} style={styles.link} /> : <LinkWords key={`${match.index}-link`} url={url} label={label} />);
 		} else if (g.code) {
 			nodes.push(<Text key={`${match.index}-code`} style={codeStyle ? [styles.inlineCode, codeStyle] : styles.inlineCode}>{g.code}</Text>);
 		} else if (g.strongEm) {
@@ -621,3 +671,22 @@ const makeStyles = (t: Theme) =>
 		tableHeaderText: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, fontWeight: "600" },
 		tableCode: { fontSize: type.caption1.fontSize },
 	});
+
+type ProseStyles = ReturnType<typeof makeStyles>;
+/** The same styles at any size: the token sizes are typed as exact numbers, which the quiet variant changes. */
+type MarkdownStyles = { [Name in keyof ProseStyles]: { [Key in keyof ProseStyles[Name]]: ProseStyles[Name][Key] extends number ? number : ProseStyles[Name][Key] } };
+
+const makeQuietStyles = (t: Theme): MarkdownStyles => {
+	const styles = makeStyles(t);
+	const quiet = { color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight } as const;
+	return {
+		...styles,
+		body: { ...styles.body, ...quiet },
+		heading: { ...styles.heading, ...quiet },
+		subheading: quiet,
+		minorHeading: quiet,
+		quoteText: { ...styles.quoteText, ...quiet },
+		marker: { ...styles.marker, fontSize: quiet.fontSize, lineHeight: quiet.lineHeight },
+		inlineCode: { ...styles.inlineCode, fontSize: type.caption1.fontSize },
+	};
+};

@@ -71,6 +71,8 @@ type OpenShellTerminalInput struct {
 	// StartOnAttach waits for (saving that round trip before the first prompt).
 	Cols int `json:"cols,omitempty"`
 	Rows int `json:"rows,omitempty"`
+	// Agent is typed at the new shell's first prompt; quitting it leaves the shell open.
+	Agent domain.AgentHarness `json:"agent,omitempty"`
 }
 
 // InitialInputReadyState describes a terminal state relevant to the command's

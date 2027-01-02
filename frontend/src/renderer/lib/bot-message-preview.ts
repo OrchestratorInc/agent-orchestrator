@@ -1,27 +1,30 @@
 /**
  * The last-message preview of a bot's sidebar row: the newest message of its
- * home chat that the bot chat itself shows, which is the user's own messages
- * (origin `human`, or `automation` the user authored) and the bot's replies.
- * Anything else a session receives (worker reports, daemon notes, messages
- * other sessions send) is skipped, so the preview never shows a line the
- * chat hides. The rule matches `isBotChatItemVisible`.
- *
- * The text is the message as the chat displays it, reduced to one plain
- * line the way a messaging app previews a chat: no routing marker, no
- * Markdown, HTML or link targets, only its first sentence.
+ * home chat that is the user's own or the bot's. Anything else a session
+ * receives (worker reports, daemon notes, messages other sessions send from
+ * any machine) is skipped. Which messages those are and what each one says
+ * come from `chatMessageWords`, which reads them as the chat draws them; this
+ * file only turns those words into one plain line, the way a messaging app
+ * previews a chat: no Markdown, HTML or link targets, only its first sentence.
  */
-import { daemonTurnIds, isOrchestratorMessage, shownWakeItems } from "../components/chat/background-turns";
-import { stagedAttachmentParts } from "../components/chat/messageAttachments";
-import { orchestratorMessageText, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
+import { withoutWakeTag } from "../../../../packages/shared/chat/wake-tags";
+import { daemonTurnIds, hidesReply, isPlaceholderTell, replacedBotNotices, shownWakeItems, turnFacts } from "../components/chat/background-turns";
+import { remarkUserSubset } from "../components/chat/ChatMarkdown";
+import { hiddenTimelineTurnIds, orchestratorModeMarker, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
+import { botEras, withoutTag } from "./bot-chat";
 import { findBlocks } from "./chat-find";
+import type { BotRowWork } from "./bot-row-work";
+import { chatMessageWords } from "./chat-message-words";
+import { markSessionLinks, type SessionLinkTarget } from "./session-links";
+
+export type SessionTitleOf = (target: SessionLinkTarget) => string | undefined;
 
 export type PreviewableMessage = {
 	role: "user" | "assistant";
-	origin: "human" | "automation" | "daemon" | "provider";
-	authoredByUser?: boolean;
 	text: string;
-	/** Attachments the user sent with the message; the daemon leaves its text parts out. */
-	content?: readonly unknown[];
+	headline?: string;
+	/** The user sent files, photos or quotes with it. */
+	attachments?: boolean;
 	createdAt: string;
 	sequence: number;
 };
@@ -30,68 +33,52 @@ export type BotMessagePreview = {
 	text: string;
 	at: string;
 	fromUser: boolean;
-	/** The message has attachments but no words to show; `text` is empty. */
+	/** The message is only files, photos or a diagram; `text` is empty. */
 	attachmentsOnly?: boolean;
 	assistantMessageTimes?: readonly number[];
 	truncated?: boolean;
+	work?: BotRowWork;
 };
 
 /**
- * A local chat's messages as its chat draws them: a tell or digest reads as a
- * reply, and with `hideWakes` (an orchestrator in Orchestrator V2) a turn AO
- * opened keeps only those, as `shownWakeItems` does, so a reply the chat hides
- * is neither the preview nor unread.
+ * A local chat's messages as its chat draws them: a tell, digest or mentioned
+ * bot's answer reads as a reply, and in Orchestrator V2 (its stretches of the
+ * chat, or all of one with no switch line when `hideWakes`) a turn AO
+ * opened keeps only those, and no turn keeps a reply marked for the digest, as
+ * `shownWakeItems` does, so a reply the chat hides is neither the preview nor unread.
  */
 export function shownChatMessages(snapshot: Pick<ConversationSnapshot, "items" | "turns">, hideWakes: boolean): PreviewableMessage[] {
-	const daemonTurns = hideWakes ? daemonTurnIds(snapshot.items) : new Set<string>();
+	const daemonTurns = daemonTurnIds(snapshot, hideWakes);
+	const eras = botEras(snapshot.items, orchestratorModeMarker, hideWakes);
 	const wakes = new Map<string, ConversationItem[]>();
 	for (const item of snapshot.items) {
 		if (item.turnId && daemonTurns.has(item.turnId)) wakes.set(item.turnId, [...(wakes.get(item.turnId) ?? []), item]);
 	}
 	const shownInWakes = new Map<string, ConversationItem>();
 	for (const [turnId, items] of wakes) {
-		for (const item of shownWakeItems(items, snapshot.turns.find((turn) => turn.id === turnId), daemonTurns)) shownInWakes.set(item.id, item);
+		const ended = snapshot.turns.find((turn) => turn.id === turnId && turn.state !== "running" && turn.state !== "queued");
+		for (const item of shownWakeItems(items, ended, daemonTurns)) shownInWakes.set(item.id, item);
 	}
+	const replaced = replacedBotNotices(snapshot.items);
+	const hidden = hidesReply(snapshot.items, daemonTurns, turnFacts(snapshot.turns));
+	// The chat's own hidden turns, less the queued ones: their messages wait above its chat box.
+	const undrawn = hiddenTimelineTurnIds(snapshot);
+	const dropped = new Set(snapshot.turns.flatMap((turn) => (turn.rolledBack || (turn.state !== "queued" && undrawn.has(turn.id)) ? [turn.id] : [])));
 	const messages: PreviewableMessage[] = [];
-	for (const recorded of snapshot.items) {
-		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : recorded;
-		if (!item) continue;
-		if (item.kind === "message") messages.push(item);
-		else if (isOrchestratorMessage(item) && item.detail?.orchestratorMessage) {
-			messages.push({ role: "assistant", origin: "provider", text: orchestratorMessageText(item.detail.orchestratorMessage), createdAt: item.createdAt, sequence: item.sequence });
-		}
+	for (const [index, recorded] of snapshot.items.entries()) {
+		if (replaced.has(recorded.id) || (recorded.turnId && dropped.has(recorded.turnId))) continue;
+		const item = recorded.turnId && wakes.has(recorded.turnId) ? shownInWakes.get(recorded.id) : eras[index] ? recorded : withoutTag(recorded);
+		if (!item || (eras[index] && (hidden(item) || isPlaceholderTell(item)))) continue;
+		const words = chatMessageWords(item);
+		if (words) messages.push({ ...words, createdAt: item.createdAt, sequence: item.sequence });
 	}
 	return messages;
-}
-
-function shownInBotChat(message: PreviewableMessage): boolean {
-	if (message.role === "assistant") return true;
-	return message.origin === "human" || (message.origin === "automation" && message.authoredByUser === true);
 }
 
 /** One line of text: runs of whitespace (newlines included) become one space. */
 function oneLine(text: string): string {
 	return text.replace(/\s+/g, " ").trim();
 }
-
-/**
- * The orchestrator starts a reply with this to send it to the user's digest
- * (the daemon's `orchestratorevent.DigestMarker`, matched in any case).
- */
-const DIGEST_MARKER = "[digest]";
-
-/** The text after a leading digest marker, without the gap after it, which four spaces would make a code block. */
-function withoutDigestMarker(text: string): string {
-	const trimmed = text.trimStart();
-	return trimmed.slice(0, DIGEST_MARKER.length).toLowerCase() === DIGEST_MARKER ? trimmed.slice(DIGEST_MARKER.length).trimStart() : text;
-}
-
-/**
- * The text the daemon stores for a send that had attachments and no words
- * (`chatUserMessage` in the conversations controller). Only read as such
- * when the message does carry attachments.
- */
-const GENERATED_ATTACHMENT_TEXT = /^(?:Attached \d+ item\(s\) for context|Use the attached \d+ (?:annotation|chat excerpt)\(s\) as context)$/;
 
 /** Enough of the source for a one-line preview; it bounds the parse and cleanup of a very long message. */
 const PREVIEW_SOURCE_LIMIT = 2000;
@@ -112,12 +99,10 @@ function shortUrl(url: string): string {
 	}
 }
 
-/** One displayed block as plain words: no HTML, no addresses, one line. */
-function plainBlock(block: string): string {
+/** One displayed block as plain words: no HTML (the chat keeps the user's own as typed), no addresses, one line. */
+function plainBlock(block: string, typed: boolean): string {
 	return oneLine(
-		block
-			.replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
-			.replace(/<\/?[a-z][^>]*>/gi, " ")
+		(typed ? block : block.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/<\/?[a-z][^>]*>/gi, " "))
 			.replace(URL_PATTERN, shortUrl)
 			.replace(/\(\s*\)/g, " "),
 	).replace(/\s+([,.;:!?])/g, "$1");
@@ -132,43 +117,41 @@ function firstSentence(text: string): string {
  * A message's preview line: its displayed text (the chat's own Markdown
  * reading, so a link shows its label and images, emphasis and list marks are
  * gone) without the digest marker, HTML or addresses, cut to the first
- * sentence. A lead-in ending in ":" runs on into what follows it.
+ * sentence. A lead-in ending in ":" runs on into what follows it. A bare
+ * session link reads as the title `titleOf` gives it, a table as its first row.
+ * `typed`: the user's own message, with the Markdown their bubble draws.
  */
-export function messagePreviewText(text: string): string {
+export function messagePreviewText(text: string, titleOf: SessionTitleOf = () => undefined, typed = false): string {
 	const blocks: string[] = [];
-	for (const block of findBlocks(withoutDigestMarker(text).slice(0, PREVIEW_SOURCE_LIMIT), true)) {
-		const plain = plainBlock(block);
-		if (!HAS_WORDS.test(plain)) continue;
+	let wordless = "";
+	const marked = markSessionLinks(typed ? text : withoutWakeTag(text), titleOf);
+	for (const block of findBlocks(marked.text.slice(0, PREVIEW_SOURCE_LIMIT), true, false, { plugins: typed ? [remarkUserSubset] : [], joinCells: true })) {
+		const plain = marked.restore(plainBlock(block, typed));
+		if (!HAS_WORDS.test(plain)) {
+			wordless ||= plain;
+			continue;
+		}
 		blocks.push(plain);
 		if (blocks.length === 2) break;
 	}
-	if (blocks.length === 0) return "";
+	if (blocks.length === 0) return wordless;
 	const first = firstSentence(blocks[0]);
 	return first === blocks[0] && first.endsWith(":") && blocks.length > 1 ? firstSentence(`${first} ${blocks[1]}`) : first;
 }
 
-/** A message's own words: no attachment list AO appended, and nothing for the daemon's stand-in for a wordless send. */
-function authoredText(message: PreviewableMessage): { text: string; attachments: boolean } {
-	const { body, attachments } = stagedAttachmentParts(message.text);
-	const hasContent = Boolean(message.content?.length);
-	const text = hasContent && GENERATED_ATTACHMENT_TEXT.test(body.trim()) ? "" : body;
-	return { text, attachments: hasContent || attachments.length > 0 };
-}
-
-export function latestBotMessagePreview(messages: readonly PreviewableMessage[]): BotMessagePreview | undefined {
+export function latestBotMessagePreview(messages: readonly PreviewableMessage[], titleOf?: SessionTitleOf): BotMessagePreview | undefined {
 	let latest: PreviewableMessage | undefined;
 	for (const message of messages) {
-		if (!shownInBotChat(message) || (oneLine(message.text) === "" && !message.content?.length)) continue;
+		if (oneLine(message.text) === "" && !message.attachments) continue;
 		if (!latest || message.sequence > latest.sequence) latest = message;
 	}
 	if (!latest) return undefined;
-	const authored = authoredText(latest);
-	const text = messagePreviewText(authored.text);
+	const text = messagePreviewText(latest.headline ?? latest.text, titleOf, latest.role === "user");
 	return {
 		text,
 		at: latest.createdAt,
 		fromUser: latest.role === "user",
-		...(text === "" && authored.attachments ? { attachmentsOnly: true } : {}),
+		...(text === "" ? { attachmentsOnly: true } : {}),
 	};
 }
 

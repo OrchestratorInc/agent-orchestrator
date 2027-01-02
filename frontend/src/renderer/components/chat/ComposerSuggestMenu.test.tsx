@@ -43,4 +43,24 @@ describe("ComposerSuggestMenu", () => {
 		expect(group.querySelectorAll("svg")).toHaveLength(2);
 		expect(skill.querySelectorAll("svg")).toHaveLength(1);
 	});
+
+	it("draws an orchestrator's session as its bot, in the bot's colour, like a picked bot", () => {
+		render(
+			<ComposerSuggestMenu
+				id="mention"
+				kind="file"
+				highlighted={0}
+				onPick={() => {}}
+				items={[
+					{ value: "ao://sessions/web/orch-1", label: "Bo", reference: { kind: "session", href: "ao://sessions/web/orch-1", title: "Bo", provider: "claude-code", look: "green" } },
+					{ value: "bot:docs", label: "Dee", mention: { kind: "bot", id: "docs", name: "Dee", look: "green" } },
+					{ value: "ao://sessions/web/w-1", label: "Fix login", reference: { kind: "session", href: "ao://sessions/web/w-1", title: "Fix login", provider: "codex" } },
+				]}
+			/>,
+		);
+		const [orchestrator, bot, worker] = screen.getAllByRole("option").map((row) => row.querySelector("[data-bot-color]")?.getAttribute("data-bot-color"));
+		expect(orchestrator).toBe("green");
+		expect(orchestrator).toBe(bot);
+		expect(worker).toBeUndefined();
+	});
 });

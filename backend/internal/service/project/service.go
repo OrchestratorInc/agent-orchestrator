@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -58,6 +59,7 @@ type Manager interface {
 	// and per-project config, returning the updated read-model.
 	UpdateSettings(ctx context.Context, id domain.ProjectID, in UpdateSettingsInput) (Project, error)
 	SetPermissions(ctx context.Context, id domain.ProjectID, in SetPermissionsInput) (Project, error)
+	SetReviews(ctx context.Context, id domain.ProjectID, in SetReviewsInput) (Project, error)
 	// ForgetPermissions clears the remembered policy, so new sessions use the agent's own default.
 	ForgetPermissions(ctx context.Context, id domain.ProjectID) (Project, error)
 	// SetInstructions atomically updates standing worker and/or orchestrator
@@ -107,18 +109,27 @@ type Service struct {
 	githubRepos    ports.GitHubRepositoryResolver
 	dataDir        string
 	projectFiles   FilesWriter
-	supportsChat   func(domain.AgentHarness) bool
-	mode           func(context.Context) (domain.OrchestratorMode, error)
+	greeter        OrchestratorGreeter
+	// objectiveChanged has the health loop look for orchestrators to tell of a new objective.
+	objectiveChanged atomic.Pointer[func()]
+	supportsChat     func(domain.AgentHarness) bool
+	mode             func(context.Context) (domain.OrchestratorMode, error)
 	// addMu serialises the whole body of Add. Workspace registration performs
 	// filesystem mutations (git init, .gitignore writes, commits) that are not
 	// covered by the store's own writeMu, so path/id conflict checks plus the
 	// subsequent mutation must be atomic from the perspective of concurrent callers.
-	addMu sync.Mutex
+	addMu           sync.Mutex
+	workspaceClones sync.Map // *workspaceClone by folder
 }
 
 const maxDisplayNameLen = 100
 
 var _ Manager = (*Service)(nil)
+
+// OrchestratorGreeter has a running orchestrator open its chat.
+type OrchestratorGreeter interface {
+	GreetSetUpOrchestrator(ctx context.Context, id domain.ProjectID)
+}
 
 // Deps captures optional collaborators for project use-cases.
 type Deps struct {
@@ -151,6 +162,8 @@ type Deps struct {
 	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
 	// orchestrator folders. Left nil, only the owned root's copy is written.
 	ProjectFiles FilesWriter
+	// Greeter greets for an orchestrator once its first-open setup is done. Left nil, none does.
+	Greeter OrchestratorGreeter
 	// SupportsChat reports whether an agent has a Chat driver, so a project
 	// whose orchestrator agent has none is not shown as an Orchestrator V2
 	// orchestrator. Left nil, every agent counts as supported.
@@ -183,6 +196,7 @@ func NewWithDeps(d Deps) *Service {
 		dataDir:        d.DataDir,
 		supportsChat:   d.SupportsChat,
 		projectFiles:   d.ProjectFiles,
+		greeter:        d.Greeter,
 		mode:           d.OrchestratorMode,
 	}
 	if s.clock == nil {
@@ -378,29 +392,8 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		name = string(runes[:maxDisplayNameLen])
 	}
 
-	existing, registered, err := m.store.FindProjectByPath(ctx, path)
-	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
-	}
-	if !registered {
-		// Existing records retain the user's chosen path. Compare directory
-		// identity as well, so aliases (including macOS /tmp and /private/tmp)
-		// cannot register the same repository under a second project ID.
-		if selectedInfo, statErr := os.Stat(path); statErr == nil && selectedInfo.IsDir() {
-			for _, candidate := range activeProjects {
-				registeredInfo, statErr := os.Stat(candidate.Path)
-				if statErr == nil && os.SameFile(selectedInfo, registeredInfo) {
-					existing, registered = candidate, true
-					break
-				}
-			}
-		}
-	}
-	if registered {
-		return Project{}, apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
-			"existingProjectId":  existing.ID,
-			"suggestedProjectId": string(m.suggestID(ctx, id)),
-		})
+	if err := m.refuseRegisteredPath(ctx, path, id, activeProjects); err != nil {
+		return Project{}, err
 	}
 
 	if in.ClonePreparationID != "" {
@@ -490,6 +483,10 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		}
 		if err := m.store.UpsertWorkspaceProject(ctx, row, repos); err != nil {
 			return Project{}, configWriteError(err, "PROJECT_ADD_FAILED", "Failed to register workspace project")
+		}
+		// Under addMu, so cancelling an unfinished clone cannot remove a repository registered here.
+		for _, repo := range repos {
+			removeClonePreparationMarker(filepath.Join(path, repo.RelativePath))
 		}
 		if in.ClonePreparationID != "" {
 			removeClonePreparationMarker(path)
@@ -633,7 +630,7 @@ func (m *Service) InitializeRepository(ctx context.Context, in InitializeReposit
 	if _, err := gitOutput(ctx, path, "add", "-A"); err != nil {
 		return InitializeRepositoryResult{}, apierr.Invalid("GIT_ADD_FAILED", "Could not stage files for the initial commit.", map[string]any{"error": err.Error()})
 	}
-	if _, err := gitOutput(ctx, path, "-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com", "commit", "--allow-empty", "-m", "initial commit"); err != nil {
+	if _, err := gitOutput(ctx, path, slices.Concat(fallbackCommitIdentity, []string{"commit", "--allow-empty", "-m", "initial commit"})...); err != nil {
 		return InitializeRepositoryResult{}, apierr.Invalid("INITIAL_COMMIT_FAILED", "Could not create the initial commit.", map[string]any{"error": err.Error()})
 	}
 	return InitializeRepositoryResult{Path: path}, nil
@@ -1046,6 +1043,7 @@ func (m *Service) SetConfig(ctx context.Context, id domain.ProjectID, in SetConf
 		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
 	}
 	m.refreshProjectFiles(ctx, fresh)
+	m.tellObjective(fresh)
 	return m.projectFromRow(ctx, fresh), nil
 }
 
@@ -1143,6 +1141,39 @@ func (m *Service) Remove(ctx context.Context, id domain.ProjectID) (RemoveResult
 	return RemoveResult{ProjectID: id, RemovedStorageDir: false}, nil
 }
 
+func (m *Service) refuseRegisteredPath(ctx context.Context, path string, id domain.ProjectID, activeProjects []domain.ProjectRecord) error {
+	existing, registered, err := m.registeredProject(ctx, path, activeProjects)
+	if err != nil || !registered {
+		return err
+	}
+	return apierr.Conflict("PATH_ALREADY_REGISTERED", "A project at this path is already registered", map[string]any{
+		"existingProjectId":  existing.ID,
+		"suggestedProjectId": string(m.suggestID(ctx, id)),
+	})
+}
+
+func (m *Service) registeredProject(ctx context.Context, path string, activeProjects []domain.ProjectRecord) (domain.ProjectRecord, bool, error) {
+	existing, registered, err := m.store.FindProjectByPath(ctx, path)
+	if err != nil {
+		return domain.ProjectRecord{}, false, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if !registered {
+		// Existing records retain the user's chosen path. Compare directory
+		// identity as well, so aliases (including macOS /tmp and /private/tmp)
+		// cannot register the same repository under a second project ID.
+		if selectedInfo, statErr := os.Stat(path); statErr == nil && selectedInfo.IsDir() {
+			for _, candidate := range activeProjects {
+				registeredInfo, statErr := os.Stat(candidate.Path)
+				if statErr == nil && os.SameFile(selectedInfo, registeredInfo) {
+					existing, registered = candidate, true
+					break
+				}
+			}
+		}
+	}
+	return existing, registered, nil
+}
+
 func (m *Service) suggestID(ctx context.Context, base domain.ProjectID) domain.ProjectID {
 	for i := 1; ; i++ {
 		candidate := domain.ProjectID(string(base) + strconv.Itoa(i))
@@ -1178,7 +1209,7 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 		Name:          projectDisplayName(row),
 		Kind:          kind,
 		Path:          row.Path,
-		Repo:          row.RepoOriginURL,
+		Repo:          domain.CloneURL(row.RepoOriginURL),
 		DefaultBranch: defaultBranch,
 		Agent:         string(m.defaultHarness),
 		FolderMissing: folderMissing,
@@ -1527,6 +1558,42 @@ func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, per
 	row, ok, err := m.store.SetProjectPermissions(ctx, string(id), permissions)
 	if err != nil {
 		return Project{}, configWriteError(err, "PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
+	}
+	if !ok {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	m.refreshProjectFiles(ctx, row)
+	return m.projectFromRow(ctx, row), nil
+}
+
+// SetReviews has one reviewer review all of the project's pull requests, or turns the question about them on or off.
+func (m *Service) SetReviews(ctx context.Context, id domain.ProjectID, in SetReviewsInput) (Project, error) {
+	if err := validateProjectID(id); err != nil {
+		return Project{}, err
+	}
+	if in.Reviewer != nil {
+		if err := (domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{*in.Reviewer}}).Validate(); err != nil {
+			return Project{}, apierr.Invalid("INVALID_REVIEWER", err.Error(), nil)
+		}
+	}
+	ask := in.Ask || in.Reviewer != nil
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	current, _, err := m.store.GetProject(ctx, string(id))
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if err := m.refuseAgentAccessChange(ctx, string(id), current.Config.WithReviews(in.Reviewer, ask)); err != nil {
+		return Project{}, err
+	}
+	if in.Reviewer != nil {
+		if err := m.refuseAgentReviewerReplacement(ctx, id, in.PRURLs); err != nil {
+			return Project{}, err
+		}
+	}
+	row, ok, err := m.store.SetProjectReviews(ctx, string(id), in.Reviewer, ask, in.PRURLs, m.clock())
+	if err != nil {
+		return Project{}, configWriteError(err, "PROJECT_REVIEWS_UPDATE_FAILED", "Failed to update project reviews")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")

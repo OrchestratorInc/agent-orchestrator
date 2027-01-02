@@ -8,6 +8,11 @@ export function isConcreteModelID(id: string): boolean {
 	return id !== "" && id.toLowerCase() !== "default";
 }
 
+/** Whether a Cloud session of this agent can name the model: Grok's Auto is a model of its own, whose id is "default". */
+export function namesCloudModel(agent: string | undefined, id: string): boolean {
+	return isConcreteModelID(id) || (agent === "grok" && id === "default");
+}
+
 /**
  * Whether a local New Task may take a typed model ID. Mastra Code lists no
  * models and selects its native model by ID; other harnesses keep their catalog.

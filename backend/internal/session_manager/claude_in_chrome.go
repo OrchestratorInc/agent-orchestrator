@@ -88,7 +88,7 @@ func (m *Manager) RefreshClaudeInChrome(ctx context.Context) {
 		m.claudeInChrome.mu.Unlock()
 		return
 	}
-	sessions, err := m.store.ListAllSessions(readCtx)
+	sessions, err := m.store.ListLiveSessions(readCtx)
 	if err != nil {
 		// Nothing is recorded, so the next check compares from the same point.
 		m.logger.Warn("could not list chats to apply Claude in Chrome", "error", err)

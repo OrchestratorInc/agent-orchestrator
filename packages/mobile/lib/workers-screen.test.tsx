@@ -60,12 +60,16 @@ vi.mock("expo-router", async () => {
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => fixtures.headerHeight }));
 vi.mock("react-native", () => ({
 	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
+	useWindowDimensions: () => ({ fontScale: 1 }),
 	Keyboard: { dismiss: vi.fn(), isVisible: () => fixtures.keyboardUp }, StyleSheet: { create: (styles: object) => styles },
 	BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { fixtures.back.add(handler); return { remove: () => fixtures.back.delete(handler) }; } },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 // The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
 vi.mock("./AccountExpiredBanner", () => ({ AccountExpiredBanner: "AccountExpiredBanner" }));
+vi.mock("./orchestrator/v2Setting", () => ({ useOrchestratorV2: () => false }));
+vi.mock("./orchestrator/useLatestMessages", () => ({ useReadLatestMessages: () => {} }));
+vi.mock("./orchestrator/useOrchestratorPresentation", () => { const nameOf = (project: { name: string }) => project.name; return { useOrchestratorNames: () => nameOf }; });
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: fixtures.select } }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Rect: "Rect" }));
@@ -614,6 +618,23 @@ describe("Workers spawn action", () => {
 		expect(strip().selectedProjectKey).toBe(hostedProjectKey({ id: "game", hostId: "windows" }));
 		choose(filterMenu(), "All projects");
 		expect(strip().rows).toHaveLength(3);
+	});
+
+	it("redraws the strip when only an orchestrator's name or look changes", () => {
+		const identity = { name: "Release Captain", nameSet: true, color: "teal.trumpeter", setUp: true, chatUnsupported: false };
+		const look = () => (renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { identity?: { color: string } } }[] }).rows[0].project.identity?.color;
+		const show = (value?: typeof identity) => {
+			fixtures.hostStates = [snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO", ...(value ? { identity: value } : {}) }] as never })];
+		};
+		show();
+		act(() => { renderer = create(<FleetScreen />); });
+		expect(look()).toBeUndefined();
+		show(identity);
+		act(() => renderer.update(<FleetScreen />));
+		expect(look()).toBe("teal.trumpeter");
+		show({ ...identity, color: "blue" });
+		act(() => renderer.update(<FleetScreen />));
+		expect(look()).toBe("blue");
 	});
 
 	it("shows the strip for a Cloud user's one project, keeping the title until it can draw", () => {

@@ -69,7 +69,3 @@ export const useLocaleStore = create<LocaleState>((set, get) => ({
 		}
 	},
 }));
-
-export function useLocale(): AppLocale {
-	return useLocaleStore((state) => state.locale);
-}

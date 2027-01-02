@@ -1,4 +1,5 @@
 import { CLOUD_PROJECT_KIND, isOrchestratorSession, sessionAgentExited, sessionIsActive, type WorkspaceSession } from "../../../types/workspace";
+import { midTurn } from "../../move-runner";
 import type { SessionFact } from "../types";
 import { defineSignal } from "./environment";
 
@@ -7,9 +8,8 @@ function startedAt(session: WorkspaceSession): number | undefined {
 	return Number.isFinite(time) ? time : undefined;
 }
 
-/** A session as the engine sees it. A turn is in progress while the agent works or waits on a permission mid-turn. */
+/** A session as the engine sees it. A turn is in progress while the agent works or waits on an answer (midTurn). */
 export function sessionFact(session: WorkspaceSession, projectId: string, movingSessionIds: ReadonlySet<string>): SessionFact {
-	const state = session.activity?.state;
 	return {
 		id: session.id,
 		projectId,
@@ -17,7 +17,7 @@ export function sessionFact(session: WorkspaceSession, projectId: string, moving
 		// Its agent is alive: not archived, not moved away, and not an exited
 		// agent or an imported chat that has not started one.
 		running: sessionIsActive(session) && !session.movedTo && !session.needsResume && !sessionAgentExited(session),
-		turnInProgress: state === "active" || state === "blocked",
+		turnInProgress: midTurn(session),
 		startedAt: startedAt(session),
 		inCloud: Boolean(session.cloud || session.movedTo),
 		moving: Boolean(session.moveStarted) || movingSessionIds.has(session.id),

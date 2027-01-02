@@ -3,11 +3,13 @@ import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import { AoError } from "../../shared/telemetry/ao-error";
 import { clearSharedPayloads, getResolvedSharedPayloadsAsync, getSharedPayloads, type ResolvedSharePayload, type SharePayload } from "expo-sharing";
+import { localPreview } from "./chat/localPreview";
 import { shareWaiting } from "./shareLink";
-import { MAX_FILE_BYTES, type PickedSpawnAttachment } from "./spawn-attachments";
+import { MAX_FILE_BYTES, trayFileKey, type PickedSpawnAttachment } from "./spawn-attachments";
 
 const KEPT_FOR_MS = 24 * 60 * 60 * 1000;
 
+export type SharePreview = { key: string; previewUri: string; mimeType: string; name: string };
 export type IncomingShare = { text: string; files: PickedSpawnAttachment[] };
 
 export type SharedFile = { name: string; mimeType: string; bytes: number; uri?: string; read?: () => Promise<string> };
@@ -247,7 +249,7 @@ function shareIdentity(payloads: readonly SharePayload[]): string {
  * Reads what was last shared into the app, once: the files are copied out of
  * the share's own cache first, which clearing it empties.
  */
-export async function takeIncomingShare(): Promise<IncomingShare | null> {
+export async function takeIncomingShare(preview?: (images: SharePreview[]) => void): Promise<IncomingShare | null> {
 	if (taking) return null;
 	const raw = getSharedPayloads();
 	if (raw.length === 0) return null;
@@ -255,12 +257,39 @@ export async function takeIncomingShare(): Promise<IncomingShare | null> {
 	const read = shareIdentity(raw);
 	try {
 		const allowed = raw.filter(allowedPayload);
+		const keys = new Map<string, string[]>();
+		if (preview) {
+			const images = allowed.slice(0, 8).flatMap((payload) => {
+				const { value, mimeType, shareType } = payload;
+				if (shareType === "text" || shareType === "url" || (Platform.OS === "android" && !value.startsWith("content://"))) return [];
+				const uri = localPreview(value, mimeType, Platform.OS === "android");
+				if (!uri || !mimeType) return [];
+				if (Platform.OS === "ios") {
+					try {
+						const size = new File(uri).size;
+						if (!size || size > MAX_FILE_BYTES) return [];
+					} catch { return []; }
+				}
+				const key = trayFileKey(payload);
+				keys.set(value, [...(keys.get(value) ?? []), key]);
+				return [{ key, name: "Shared image", previewUri: uri, mimeType }];
+			});
+			if (images.length) {
+				preview(images);
+				if (Platform.OS === "ios") await new Promise((resolve) => setTimeout(resolve, 0));
+			}
+		}
 		// Resolving fetches links: Android only without a file, iOS always.
 		const payloads = Platform.OS === "android" && holdsFiles(allowed)
 			? (await getResolvedSharedPayloadsAsync().catch(() => unresolvedPayloads(allowed))).filter(allowedPayload)
 			: unresolvedPayloads(allowed);
 		let folder: Directory | undefined;
 		const share = sharedTask(payloads, keepSharedFile(() => (folder ??= keptFolder())));
+		// Only carry a view across the copy when the native source still matches.
+		payloads.filter((payload) => !isText(payload)).forEach((payload, index) => {
+			const key = keys.get(payload.value)?.shift();
+			if (key) trayFileKey(share.files[index], key);
+		});
 		return share.text || share.files.length ? share : null;
 	} finally {
 		// Clearing empties whatever is shared now, so a share that arrived during

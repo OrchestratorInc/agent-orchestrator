@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mobile development"
+  short_description: "Build, test and record mobile app changes on iOS and Android"
+  default_prompt: "Use $mobile-dev to make this mobile app change, test it on iOS and Android, and show me the recordings."

@@ -211,3 +211,27 @@ func newRemoteHostRequireCredentialsCommand(ctx *commandContext) *cobra.Command 
 		},
 	})
 }
+
+func newRemoteViewOnlyCommand(ctx *commandContext) *cobra.Command {
+	return markJSON(&cobra.Command{
+		Use:       "view-only on|off",
+		Short:     "Let your devices see this machine but not change anything, or give them full access again",
+		Args:      usageArgs(cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs)),
+		ValidArgs: []string{"on", "off"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var status remoteHostStatus
+			body := map[string]bool{"enabled": args[0] == "on"}
+			if err := ctx.doJSON(cmd.Context(), http.MethodPost, "mobile/view-only", body, &status); err != nil {
+				return remoteHostDaemonError(err)
+			}
+			message := "Full access: your devices can start, stop and type into anything on this machine."
+			if status.ViewOnly {
+				message = "View only: your devices can see projects, sessions and terminals here but cannot send, start or stop anything."
+			}
+			if !status.Enabled {
+				message = "Remote access is off; this is saved for when you turn it on with `ao remote on`. " + message
+			}
+			return ctx.printResult(cmd.OutOrStdout(), map[string]bool{"viewOnly": status.ViewOnly}, message)
+		},
+	})
+}

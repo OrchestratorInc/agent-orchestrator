@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -32,6 +33,9 @@ func fakeBinary(t *testing.T, version string) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	// Resolve only this fake: a real OpenCode on PATH or in a well-known
+	// install location must not satisfy the version probe (#9601).
+	t.Cleanup(opencode.SetBinaryCandidatesForTest(binary))
 	return binary
 }
 
@@ -414,12 +418,12 @@ func TestSemanticMessageAcceptanceIsNotAdvertised(t *testing.T) {
 	}
 }
 
-// withoutDataHome drops the XDG_DATA_HOME isolation entry (covered in
+// withoutDataHome drops the OPENCODE_DB isolation entry (covered in
 // datahome_test.go) so these tests can assert the rest of the launch argv.
 func withoutDataHome(cmd []string) []string {
 	out := make([]string, 0, len(cmd))
 	for _, arg := range cmd {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && arg != "OPENCODE_DB=opencode.db" {
+		if !strings.HasPrefix(arg, "OPENCODE_DB=") {
 			out = append(out, arg)
 		}
 	}

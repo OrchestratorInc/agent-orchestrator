@@ -1,12 +1,13 @@
 import { linkOrigin, linkPreviewQueryKey, preloadLinkPreview } from "../hooks/useLinkPreview";
-import { preloadPullRequestPreview } from "../hooks/usePullRequestPreview";
+import { preloadPullRequestPreview, pullRequestPreviewQueryKey } from "../hooks/usePullRequestPreview";
 import { useUiStore } from "../stores/ui-store";
-import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
-import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import { isInlineArtifactUrl } from "../../shared/agent-page-url";
+import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import type { WorkspaceSummary } from "../types/workspace";
+import { warmArtifactHoverPreview } from "./artifact-preview";
+import { sessionArtifactRow, type ArtifactRow } from "./artifacts";
 import { LOCAL_HOST } from "./hosts";
-import { isRasterImagePath, isSvgPath } from "./image-files";
+import { isRasterImagePath } from "./image-files";
+import { isPullRequestLink, readPullRequestLink } from "./pull-request-link";
 import { queryClient } from "./query-client";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink, type ArtifactLinkTarget } from "./session-links";
@@ -19,28 +20,6 @@ const MAX_CONCURRENT = 2;
 const RETRY_AFTER_MS = 5 * 60_000;
 const MAX_REMEMBERED = 500;
 
-const PULL_REQUEST_PATH = /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/;
-
-/**
- * Whether a link is a plain GitHub pull request URL. Preloading contacts the
- * target without a hover, so it must not reach arbitrary URLs an agent wrote:
- * those can carry data in a query string, or act on a GET.
- */
-export function isPullRequestLink(href: string): boolean {
-	let url: URL;
-	try {
-		url = new URL(href);
-	} catch {
-		return false;
-	}
-	return url.protocol === "https:"
-		&& url.host === "github.com"
-		&& !url.username
-		&& !url.password
-		&& !url.search
-		&& PULL_REQUEST_PATH.test(url.pathname);
-}
-
 function warmImage(src: string, crossOrigin?: "anonymous") {
 	const image = new Image();
 	image.referrerPolicy = "no-referrer";
@@ -48,43 +27,48 @@ function warmImage(src: string, crossOrigin?: "anonymous") {
 	image.src = src;
 }
 
-async function preloadPullRequest(href: string) {
-	// The PR's own state colours its chip; the page preview is the card's
-	// fallback when the daemon cannot read the PR.
-	const [preview] = await Promise.all([preloadLinkPreview(href), preloadPullRequestPreview(href)]);
+async function preloadPage(href: string) {
+	const preview = await preloadLinkPreview(href);
 	// Same request modes as the card, so its images come from the HTTP cache.
 	if (preview?.imageUrl) warmImage(preview.imageUrl);
 	if (preview?.faviconUrl) warmImage(preview.faviconUrl, "anonymous");
 }
 
-function findLocalArtifact(target: ArtifactLinkTarget) {
-	const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey);
-	const workspace = workspaces?.find((candidate) => candidate.id === target.projectId);
+/** The artifact a link names in its chat's own list, or in the list of the machine it names. */
+export function linkedArtifactRow(target: ArtifactLinkTarget, sourceHostId?: string): ArtifactRow | undefined {
+	const place = target.hostId ?? sourceHostId;
+	const hostId = place && place !== LOCAL_HOST ? place : undefined;
+	const workspace = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId))?.find((candidate) => candidate.id === target.projectId);
 	const session = workspace?.sessions.find((candidate) => candidate.id === target.sessionId);
-	if (!session || session.cloud || (session.hostId && session.hostId !== LOCAL_HOST)) return undefined;
-	const artifact = artifactAtPath(session.artifactFiles, target.path);
-	return artifact ? { artifact, session } : undefined;
+	const artifact = artifactAtPath(session?.artifactFiles, target.path);
+	return session && artifact ? sessionArtifactRow(session, artifact, hostId) : undefined;
+}
+
+/** Reads an artifact link's card before it opens, once the pointer rests on the link. */
+export function warmArtifactLink(href: string, sourceHostId?: string) {
+	const target = parseArtifactLink(href);
+	const row = target ? linkedArtifactRow(target, sourceHostId) : undefined;
+	if (row) warmArtifactHoverPreview(row, queryClient);
 }
 
 async function preloadArtifact(href: string, target: ArtifactLinkTarget) {
-	const found = findLocalArtifact(target);
-	if (!found) {
+	const row = linkedArtifactRow(target);
+	if (!row || row.cloud || (row.hostId && row.hostId !== LOCAL_HOST)) {
 		// The artifact can reach the workspace list after the message linking it.
 		attempted.delete(href);
 		return;
 	}
-	const { artifact, session } = found;
-	// The card loads images and pages from the local daemon and revalidates
-	// them, so warming would save only a local read.
-	if (!artifact.rawUrl || isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) return;
-	if (artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl)) return;
-	await queryClient.prefetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl));
+	// A picture is decoded in full to be shrunk, so it waits for the pointer.
+	if (!isRasterImagePath(row.path)) warmArtifactHoverPreview(row, queryClient);
 }
 
-function preloadTask(href: string): (() => Promise<void>) | undefined {
-	if (isPullRequestLink(href)) return () => preloadPullRequest(href);
+function preloadTask(href: string, prCard: boolean): Watcher | undefined {
+	// A page under a pull request reads the pull request; the page itself is never contacted.
+	const pullRequest = prCard ? readPullRequestLink(href)?.url : undefined;
+	if (pullRequest) return { href: `pr:${pullRequestPreviewQueryKey(pullRequest)[1]}`, run: () => preloadPullRequestPreview(pullRequest) };
+	if (isPullRequestLink(href)) return { href, run: () => preloadPage(href) };
 	const artifact = parseArtifactLink(href);
-	return artifact ? () => preloadArtifact(href, artifact) : undefined;
+	return artifact ? { href, run: () => preloadArtifact(href, artifact) } : undefined;
 }
 
 type Watcher = { href: string; run: () => Promise<void>; dwell?: number };
@@ -244,11 +228,10 @@ export function createDraftFaviconWarmer() {
  * opens with its content. Any other link keeps loading on hover and costs
  * nothing here. Returns the function that stops watching the element.
  */
-export function observeLinkForPreload(element: Element | null, href: string | undefined): (() => void) | undefined {
+export function observeLinkForPreload(element: Element | null, href: string | undefined, prCard: boolean): (() => void) | undefined {
 	if (!element || !href || typeof IntersectionObserver === "undefined") return undefined;
-	const run = preloadTask(href);
-	if (!run) return undefined;
-	const watcher: Watcher = { href, run };
+	const watcher = preloadTask(href, prCard);
+	if (!watcher) return undefined;
 	watchers.set(element, watcher);
 	observer ??= new IntersectionObserver(onIntersection);
 	observer.observe(element);

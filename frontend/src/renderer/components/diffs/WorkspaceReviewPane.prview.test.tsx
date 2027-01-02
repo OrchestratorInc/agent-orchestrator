@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewTarget, WorkspaceFileSummary } from "../../hooks/useSessionWorkspaceFiles";
 import { subscribeChatComposerText } from "../../lib/chat-context-bus";
 import { resetDiffViewOptionsForTests, setDiffViewOption } from "../../lib/diff-view-options";
-import { useUiStore } from "../../stores/ui-store";
 import type { WorkspaceSession } from "../../types/workspace";
 import type { FileAnnotationModel } from "../WorkspaceDiffView";
 import { TooltipProvider } from "../ui/tooltip";
@@ -82,16 +81,15 @@ function show(props: Partial<Parameters<typeof WorkspaceReviewPane>[0]> = {}) {
 }
 const posts = (path: string) => postMock.mock.calls.filter(([called]) => called === path).map(([, options]) => options);
 
-describe("WorkspaceReviewPane with the PR view on", () => {
+describe("WorkspaceReviewPane PR threads and view options", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
 		resetDiffViewOptionsForTests();
-		useUiStore.setState({ developerMode: true, prView: true });
 		headSha = "head";
 		patch = "diff --git a/main.go b/main.go\n";
 		scrollToMock.mockReset();
 		getMock.mockReset().mockImplementation(async (path: string) => path.endsWith("/pr")
-			? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads: THREADS }] } }
+			? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, mergeability: {}, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads: THREADS }] } }
 			: { data: {} });
 		postMock.mockReset().mockImplementation(async (path: string) => path.endsWith("/workspace/diffs")
 			? { data: { sessionId: "sess-1", workspaceVersion: "v1", groups: [{ repository: "", patch, truncated: false, includedPaths: ["main.go"], deferred: [] }] } }
@@ -110,7 +108,7 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 
 	it("shows only its own PR's threads when it reviews one PR that shares its head with another", async () => {
 		const other = "https://github.com/o/r/pull/2";
-		const pr = (url: string, number: number, threads: unknown[]) => ({ url, number, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads });
+		const pr = (url: string, number: number, threads: unknown[]) => ({ url, number, provider: "github", state: "open", headSha, mergeability: {}, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads });
 		getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
 			? { data: { sessionId: "sess-1", prs: [pr(PR_URL, 1, THREADS), pr(other, 2, [{ id: "OTHER", path: "main.go", line: 15, resolved: false, comments: [comment("9", "From the other PR")] }])] } }
 			: { data: {} });
@@ -183,7 +181,7 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
 			getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
-				? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "0001-01-01T00:00:00Z", threads: [] }] } }
+				? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, mergeability: {}, review: {}, reviewObservedAt: "0001-01-01T00:00:00Z", threads: [] }] } }
 				: { data: {} });
 			const onThreadRequestHandled = vi.fn();
 			const onThreadRequestMissed = vi.fn();
@@ -198,14 +196,6 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		} finally {
 			vi.useRealTimers();
 		}
-	});
-
-	it("hands every View in diff request back with the PR view off", async () => {
-		useUiStore.setState({ developerMode: true, prView: false });
-		const onThreadRequestMissed = vi.fn();
-		show({ onThreadRequestMissed, threadRequest: { threadId: "NEW", key: 7 } });
-		await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(7));
-		expect(scrollToMock).not.toHaveBeenCalledWith(expect.objectContaining({ type: "line", lineNumber: 13 }));
 	});
 
 	it("keeps an in-flight reply disabled across filtering, then allows a failed reply to be retried", async () => {
@@ -319,17 +309,5 @@ describe("WorkspaceReviewPane with the PR view on", () => {
 		show({ onOpenFile });
 		await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Edit file", "Open full file", "Open diff in center", "Add feedback"]);
-	});
-
-	it("is the classic review with the PR view off", async () => {
-		useUiStore.setState({ prView: false });
-		act(() => { setDiffViewOption("ignoreWhitespace", true); setDiffViewOption("words", false); });
-		show();
-		const view = await screen.findByTestId("code-view");
-		expect([view.dataset.indicators, view.dataset.overflow, view.dataset.words]).toEqual(["classic", "wrap", "word-alt"]);
-		expect(posts("/api/v1/sessions/{sessionId}/workspace/diffs")[0].body.ignoreWhitespace).toBe(false);
-		expect(screen.queryByTestId("review-summary")).toBeNull();
-		expect(screen.queryByTestId("diff-thread")).toBeNull();
-		expect(getMock.mock.calls.some(([path]) => String(path).endsWith("/pr"))).toBe(false);
 	});
 });

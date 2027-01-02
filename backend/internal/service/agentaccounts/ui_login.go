@@ -3,12 +3,9 @@ package agentaccounts
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-
-	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -124,8 +121,7 @@ func (s *Service) startUILogin(ctx context.Context, p domain.AgentAccountProvide
 	if ui == nil {
 		return LoginStart{}, ports.ErrAgentAccountSignInUnavailable
 	}
-	id := uuid.NewString()
-	home := filepath.Join(s.root, string(p), id)
+	id, home := s.newAccountPath(provider)
 	if account != nil {
 		home = account.Home
 	}
@@ -205,6 +201,16 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 			}
 			return LoginStart{}, err
 		}
+		if previousErr != nil || previous != strings.TrimSpace(req.Secret) {
+			s.mu.Lock()
+			s.cancelRefreshLocked(account.ID)
+			delete(s.readings, account.ID)
+			if s.setupTokenReplaced == nil {
+				s.setupTokenReplaced = make(map[string]uint64)
+			}
+			s.setupTokenReplaced[account.ID] = s.readSeq
+			s.mu.Unlock()
+		}
 		updated := *account
 		updated.KeyHint = apiKeyHint(req.Secret)
 		if err := s.store.UpdateAgentAccountKeyHint(ctx, account.ID, updated.KeyHint); err != nil {
@@ -212,8 +218,7 @@ func (s *Service) saveSetupToken(ctx context.Context, p domain.AgentAccountProvi
 		}
 		return s.finishSetupToken(ctx, updated)
 	}
-	id := uuid.NewString()
-	home := filepath.Join(s.root, string(p), id)
+	id, home := s.newAccountPath(provider)
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return LoginStart{}, errors.Errorf("create account folder: %w", err)
 	}

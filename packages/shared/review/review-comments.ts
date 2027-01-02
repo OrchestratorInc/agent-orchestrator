@@ -336,7 +336,7 @@ export function buildReviewBlocks<P extends ReviewPRFacts, S extends ReviewState
 }: {
 	/** The session's open and draft PRs, in display order. */
 	openPRs: ReviewOpenPR[];
-	/** The provider's PR summaries (threads, reviews, comments). Empty for Cloud. */
+	/** The provider's PR summaries (threads, reviews, comments). */
 	providerPRs: readonly P[];
 	reviewStates: readonly S[];
 	runs: readonly ReviewRunFacts[];

@@ -37,7 +37,11 @@ const chatAttachmentCleanupTimeout = 30 * time.Second
 // only after a successful claim, so a file named by accepted history is never
 // deleted before its session.
 type chatAttachmentLeaseStore interface {
+	HoldChatAttachmentLeases(ctx context.Context, id domain.SessionID, texts []string) ([]string, error)
+	SettleChatAttachmentHolds(ctx context.Context, id domain.SessionID, names []string, accepted bool) error
 	LeaseChatAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
+	ReviveDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
+	LeaseDeliveryAttachment(ctx context.Context, id domain.SessionID, name string, now time.Time) error
 	ReleaseChatAttachmentLeases(ctx context.Context, id domain.SessionID, names []string, now time.Time) error
 	RenewChatAttachmentLeases(ctx context.Context, id domain.SessionID, names []string, now time.Time) ([]string, error)
 	ExpireChatAttachmentLeases(ctx context.Context, id domain.SessionID, cutoff, now time.Time) error
@@ -133,6 +137,10 @@ func (m *Manager) ReclaimChatAttachments(ctx context.Context) error {
 // reclaimChatAttachments is ReclaimChatAttachments for one session, or every
 // session when id is empty.
 func (m *Manager) reclaimChatAttachments(ctx context.Context, id domain.SessionID) error {
+	// Recovery may resume a claim left by the previous daemon. Serialize the
+	// claim/remove/mark cycle so no second live reclaimer can delete a re-upload.
+	m.attachmentReclaimMu.Lock()
+	defer m.attachmentReclaimMu.Unlock()
 	leases, ok := m.chatAttachmentLeases()
 	if !ok {
 		return nil
@@ -155,6 +163,14 @@ func (m *Manager) reclaimChatAttachments(ctx context.Context, id domain.SessionI
 		workspacePath := ""
 		if found {
 			workspacePath = rec.Metadata.WorkspacePath
+			if rec.BorrowsWorkspace() {
+				ws, err := m.sessionWorkspace(ctx, rec)
+				if err != nil && !errors.Is(err, ErrSubagentInvalid) {
+					errs = append(errs, errors.Errorf("find the folder of %s: %w", session, err))
+					continue
+				}
+				workspacePath = ws.Path
+			}
 		}
 		for _, name := range names {
 			// The claim is what makes deletion safe: an acceptance that commits

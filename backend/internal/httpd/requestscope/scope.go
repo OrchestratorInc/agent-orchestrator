@@ -32,11 +32,12 @@ const (
 )
 
 // Credential is what the LAN listener accepted. DeviceID is set for
-// CredentialDevice and TokenID for CredentialAgent.
+// CredentialDevice and TokenID for CredentialAgent. ViewOnly means it may only read.
 type Credential struct {
 	Kind     CredentialKind
 	DeviceID string
 	TokenID  string
+	ViewOnly bool
 }
 
 type credentialKey struct{}
@@ -50,4 +51,19 @@ func WithCredential(ctx context.Context, credential Credential) context.Context 
 func CredentialFrom(ctx context.Context) Credential {
 	credential, _ := ctx.Value(credentialKey{}).(Credential)
 	return credential
+}
+
+type credentialCheckKey struct{}
+
+// WithCredentialCheck records how to ask, later in a long-lived request, whether
+// the listener would still accept the credential the request opened with.
+func WithCredentialCheck(ctx context.Context, stillAccepted func() bool) context.Context {
+	return context.WithValue(ctx, credentialCheckKey{}, stillAccepted)
+}
+
+// CredentialStillAccepted reports whether the request's credential would still
+// be accepted. A request with no recorded check (loopback) always is.
+func CredentialStillAccepted(ctx context.Context) bool {
+	check, _ := ctx.Value(credentialCheckKey{}).(func() bool)
+	return check == nil || check()
 }

@@ -98,7 +98,7 @@ func TestFindExcludesHiddenMessageBodies(t *testing.T) {
 		{ID: "automation", Role: domain.MessageRoleUser, Origin: domain.MessageOriginAutomation, Text: "needle secret"},
 		{ID: "daemon", Role: domain.MessageRoleAssistant, Origin: domain.MessageOriginDaemon, Text: "needle secret"},
 		{ID: "continue", Role: domain.MessageRoleUser, Continuation: true, Text: "needle secret"},
-		{ID: "attachment", Role: domain.MessageRoleUser, Text: "hi\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-secret.png"},
+		{ID: "attachment", Role: domain.MessageRoleUser, Text: "hi\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-secret.png\n- .ao/attachments/attachment-1.txt (name \"secret.txt\")"},
 	}
 	for _, query := range []string{"secret", "needle"} {
 		result, err := findMessages(context.Background(), domain.ConversationRecord{}, messages, query, "")
@@ -255,5 +255,14 @@ func TestFindSkipsRemoteControlNoticeOnlyReplies(t *testing.T) {
 	}
 	if blocks := findMessageBlocks(domain.ConversationMessage{Role: domain.MessageRoleUser, Text: notice}); len(blocks) == 0 {
 		t.Fatal("a person's message quoting the notice must stay searchable")
+	}
+}
+
+func TestFindPreservesInvalidAttachmentLabels(t *testing.T) {
+	for _, label := range []string{`"../other"`, `"line\tbreak"`, `"\u002e\u002e"`, `false`, `"unclosed`} {
+		text := "Read\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-1.txt (name " + label + ")"
+		if got := findMessageText(domain.ConversationMessage{Role: domain.MessageRoleUser, Text: text}); got != text {
+			t.Errorf("hidden prose for %s: %q", label, got)
+		}
 	}
 }

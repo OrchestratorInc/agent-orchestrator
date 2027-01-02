@@ -11,7 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
-func newSkillsCommand() *cobra.Command {
+func newSkillsCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "skills",
 		Short: "Give an agent started outside the app the guide to the ao commands",
@@ -67,5 +67,6 @@ that this command did not write is never replaced.`,
 	markJSON(install)
 	install.Flags().StringVar(&dir, "dir", "", "Install into this skills folder only")
 	cmd.AddCommand(install)
+	addPersonalSkillCommands(ctx, cmd)
 	return cmd
 }

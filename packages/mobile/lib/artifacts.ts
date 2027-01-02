@@ -4,6 +4,7 @@
  * Artifacts inspector (frontend SessionArtifactsView) for the phone.
  */
 
+import { artifactExtensionWord, artifactFileType, type ArtifactFileType } from "../../shared/artifacts/artifact-names";
 import { deliverableArtifacts, type ArtifactFacts } from "../../shared/artifacts/deliverables";
 import type { FileAnnotationTarget } from "../../shared/files/file-annotations";
 import { fileMediaKind, isDelimitedTextPath, isMermaidPath, isRasterImagePath, isSvgPath } from "../../shared/files/file-formats";
@@ -73,13 +74,13 @@ const MARKDOWN = /\.(md|markdown)$/i;
 // unless it reads as binary, as desktop does.
 const BINARY_EXTENSION = /\.(zip|gz|tgz|tar|bz2|xz|zst|7z|rar|jar|war|apk|aab|ipa|dmg|iso|exe|dll|so|dylib|bin|o|a|class|wasm|pyc|doc|docx|xls|xlsx|ppt|pptx|odt|ods|odp|pages|numbers|key|epub|sqlite|sqlite3|db|parquet|avro|orc|feather|arrow|npy|npz|pkl|pickle|h5|hdf5|onnx|pt|pth|safetensors|ckpt|woff|woff2|ttf|otf|eot|psd|ai|sketch|fig|blend|glb|fbx)$/i;
 
-/** Reads the wire `artifactFiles`, dropping anything malformed. A machine's link stays a claim (reportedShareUrl) until verified; `verifiedLinks` is for links read from the person's own Cloud list. */
-export function parseArtifacts(raw: unknown, { verifiedLinks = false }: { verifiedLinks?: boolean } = {}): SessionArtifact[] {
+/** Reads the wire `artifactFiles`, dropping anything malformed. A machine's link stays a claim (reportedShareUrl) until verified. */
+export function parseArtifacts(raw: unknown): SessionArtifact[] {
 	if (!Array.isArray(raw)) return [];
 	const out: SessionArtifact[] = [];
 	for (const item of raw) {
 		if (!item || typeof item !== "object") continue;
-		const { path, name, kind, size, updatedAt, shareUrl, shareAccess, registered, previousPaths } = item as Record<string, unknown>;
+		const { path, name, kind, size, updatedAt, shareUrl, registered, previousPaths } = item as Record<string, unknown>;
 		if (typeof path !== "string" || !isSafeArtifactPath(path)) continue;
 		const link = artifactShareUrl(shareUrl);
 		out.push({
@@ -88,7 +89,7 @@ export function parseArtifacts(raw: unknown, { verifiedLinks = false }: { verifi
 			kind: kind === "html" || kind === "markdown" ? kind : "file",
 			size: typeof size === "number" && size >= 0 ? size : 0,
 			updatedAt: typeof updatedAt === "string" ? updatedAt : "",
-			...(link ? (verifiedLinks ? { shareUrl: link, ...(shareAccess === "anyone" || shareAccess === "restricted" ? { shareAccess } : {}) } : { reportedShareUrl: link }) : {}),
+			...(link ? { reportedShareUrl: link } : {}),
 			...(registered === true ? { registered } : {}),
 			...(Array.isArray(previousPaths) ? { previousPaths: previousPaths.filter((entry): entry is string => typeof entry === "string") } : {}),
 		});
@@ -265,6 +266,30 @@ export function looksBinary(text: string): boolean {
 export function artifactLanguage(path: string): string | undefined {
 	const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase();
 	return ext || undefined;
+}
+
+export { artifactTitle } from "../../shared/artifacts/artifact-names";
+
+const TYPE_WORDS: Record<ArtifactFileType, string> = {
+	slide: "Slide",
+	page: "Page",
+	document: "Document",
+	image: "Image",
+	video: "Video",
+	audio: "Audio",
+	diagram: "Diagram",
+	spreadsheet: "Spreadsheet",
+	archive: "Archive",
+	data: "Data",
+	code: "Code",
+	pdf: "PDF",
+	file: "File",
+};
+
+/** What an artifact is, shown beside its name as on the desktop: "Image", "Slide", or "ICNS" for a type without a word. */
+export function artifactTypeWord(artifact: Pick<SessionArtifact, "path" | "kind">): string {
+	const type = artifactFileType(artifact);
+	return type === "file" ? artifactExtensionWord(artifact.path) ?? TYPE_WORDS.file : TYPE_WORDS[type];
 }
 
 /** "1.2 MB", "340 KB", "12 B". */

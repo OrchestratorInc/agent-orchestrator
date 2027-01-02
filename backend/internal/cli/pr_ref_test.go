@@ -17,6 +17,7 @@ func TestCLIParsePRURL(t *testing.T) {
 		wantErr   bool
 	}{
 		{"github", "https://github.com/owner/repo/pull/42", "github.com", "owner", "repo", 42, false},
+		{"github files changed", "https://github.com/owner/repo/pull/42/changes", "github.com", "owner", "repo", 42, false},
 		{"gitlab", "https://gitlab.com/castai/ctxd/-/merge_requests/9", "gitlab.com", "castai", "ctxd", 9, false},
 		{"gitlab nested namespace", "https://gitlab.com/group/subgroup/repo/-/merge_requests/5", "gitlab.com", "group/subgroup", "repo", 5, false},
 		{"gitlab deep nested namespace", "https://gitlab.com/group/sub1/sub2/repo/-/merge_requests/3", "gitlab.com", "group/sub1/sub2", "repo", 3, false},
@@ -129,5 +130,21 @@ func TestNumericPRRefOnAnotherMachineNeedsTheURL(t *testing.T) {
 	_, err := (&commandContext{host: "h_b"}).resolvePRRef(context.Background(), "12", projectDetails{Path: "/remote/checkout"})
 	if err == nil || !strings.Contains(err.Error(), "full PR URL") {
 		t.Fatalf("err = %v, want a request for the full PR URL", err)
+	}
+}
+
+func TestNumericPRRefUsesTheSessionRepositoryCheckedOutHere(t *testing.T) {
+	t.Setenv("AO_SESSION_REPOSITORIES", "o/r,o/sibling")
+	project := projectDetails{Repo: "https://github.com/o/r"}
+	for origin, want := range map[string]string{
+		"git@github.com:o/sibling.git": "https://github.com/o/sibling/pull/9",
+		"https://github.com/me/r.git":  "https://github.com/o/r/pull/9",
+	} {
+		c := &commandContext{deps: Deps{CommandOutputInDir: func(context.Context, string, string, ...string) ([]byte, error) {
+			return []byte(origin + "\n"), nil
+		}}}
+		if got, err := c.resolvePRRef(context.Background(), "9", project); err != nil || got != want {
+			t.Errorf("origin %s: got %q, %v; want %q", origin, got, err, want)
+		}
 	}
 }

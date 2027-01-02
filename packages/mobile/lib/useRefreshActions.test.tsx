@@ -20,7 +20,6 @@ function deferredRefreshes() {
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-// The stale banner's Retry stays tappable while a retry runs, so two can overlap.
 it("keeps retrying until every overlapping retry has answered", async () => {
 	const { refresh, answers } = deferredRefreshes();
 	act(() => { renderer = create(<Probe refresh={refresh} />); });

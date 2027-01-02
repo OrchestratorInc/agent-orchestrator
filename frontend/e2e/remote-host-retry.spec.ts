@@ -63,7 +63,7 @@ test("Retry on an unreachable account host shows it tried and why it failed @T0"
 	await expect(sidebar.getByRole("button", { name: /Connecting/ })).toBeVisible();
 	await page.screenshot({ path: testInfo.outputPath("2-connecting.png") });
 
-	await expect(page.getByTestId("remote-host-failure")).toHaveText(`Couldn't reach ${DEAD.label}. It isn't answering at its address. Check that the machine is on and Orchestrator is running there.`);
+	await expect(page.getByTestId("remote-host-failure")).toHaveText(`Couldn't reach ${DEAD.label}. It may be asleep or off the network. Orchestrator is still trying.`);
 	await expect(page.getByRole("button", { name: `Retry ${DEAD.label}` })).toBeEnabled();
 	expect((await lab(page)).connects).toBeGreaterThan(before);
 	await page.screenshot({ path: testInfo.outputPath("3-failure-reason.png") });

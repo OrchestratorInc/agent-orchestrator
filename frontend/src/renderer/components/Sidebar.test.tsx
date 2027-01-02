@@ -47,6 +47,7 @@ import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { useLeaveShareSupportStore } from "../lib/leave-share";
+import { publishSavedRows } from "../lib/sidebar-snapshot";
 
 type DragOverTestEvent = {
 	active: {
@@ -65,6 +66,7 @@ const {
 	dragEnds,
 	dragOvers,
 	dragStarts,
+	deleteMock,
 	downloadUpdateMock,
 	getMock,
 	navigateMock,
@@ -82,7 +84,7 @@ const {
 		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
 		cloudSessionState: {
 			configured: false,
-			session: null as null | { user: { email: string; displayName?: string; avatarUrl?: string } },
+			session: null as null | { user: { id?: string; email: string; displayName?: string; avatarUrl?: string } },
 			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
 			signIn: vi.fn(),
 			signOut: vi.fn().mockResolvedValue(undefined),
@@ -91,6 +93,7 @@ const {
 		dragOvers: new Map<string, (event: DragOverTestEvent) => void>(),
 		dragStarts: new Map<string, (event: { active: { id: string } }) => void>(),
 		getMock: vi.fn(),
+		deleteMock: vi.fn(),
 		postMock: vi.fn(),
 		navigateMock: vi.fn(),
 		mockLocation: { pathname: "/" },
@@ -133,6 +136,11 @@ vi.mock("../lib/rename-session", () => ({ renameSession: renameSessionMock }));
 vi.mock("../lib/spawn-orchestrator", () => ({
 	spawnOrchestrator: spawnMock,
 	resumeOrchestrator: resumeOrchestratorMock,
+}));
+const spawnCloudOrchestratorMock = vi.hoisted(() => vi.fn());
+vi.mock("../lib/cloud-orchestrator", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/cloud-orchestrator")>(),
+	spawnCloudOrchestrator: spawnCloudOrchestratorMock,
 }));
 // Counts session-row renders by id; every SessionRow calls this hook once.
 const sessionRowRenders = vi.hoisted(() => new Map<string, number>());
@@ -236,7 +244,7 @@ vi.mock("../hooks/useSettings", () => ({
 }));
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock },
+	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
 	hasTrustedApiBaseUrl: () => trustedApi.current,
 	apiErrorCode: (error: unknown) =>
 		typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string"
@@ -545,7 +553,7 @@ async function openLocalProjectSources(user: ReturnType<typeof userEvent.setup>)
 }
 
 function fireDrag(
-	type: "dragStart" | "dragOver" | "drop",
+	type: "dragStart" | "dragOver" | "drop" | "dragEnd",
 	element: Element,
 	props: { clientY?: number },
 ) {
@@ -579,7 +587,6 @@ beforeEach(() => {
 	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
-		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -588,6 +595,7 @@ beforeEach(() => {
 		updateInstallPromptOpen: false,
 	});
 	resetPRTabs();
+	deleteMock.mockReset().mockResolvedValue({});
 	getMock.mockReset();
 	getMock.mockResolvedValue({
 		data: {
@@ -796,7 +804,7 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows only the avatar in the footer row, and the first name in the account menu, which opens the profile", async () => {
+	it("shows only the avatar in the footer row and the name and email in the account menu", async () => {
 		const user = userEvent.setup();
 		cloudSessionState.configured = true;
 		cloudSessionState.status = "authenticated";
@@ -810,14 +818,9 @@ describe("Sidebar", () => {
 
 		await user.click(account);
 		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByText("Ada")).toBeVisible();
-		expect(menu).not.toHaveTextContent("Ada Park");
-		expect(menu).not.toHaveTextContent("ada@example.com");
-		await user.click(within(menu).getByRole("menuitem", { name: "Open profile" }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/profile" });
-
-		await user.click(account);
-		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
+		expect(within(menu).getByText("Ada Park")).toBeVisible();
+		expect(within(menu).getByText("ada@example.com")).toBeVisible();
+		await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
 		// Signing out asks first, like logging out of an agent.
 		expect(await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" })).toBeVisible();
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
@@ -873,21 +876,50 @@ describe("Sidebar", () => {
 		expect(cloudSessionState.signOut).not.toHaveBeenCalled();
 	});
 
-	it("signs out once the sign-out is confirmed", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park" } };
-		renderSidebar();
+	describe("confirming the Cloud sign-out", () => {
+		const linked = "Devices on your account can't open this computer until you sign in again.";
+		const requestSignOut = async (mobile: object) => {
+			const user = userEvent.setup();
+			cloudSessionState.configured = true;
+			cloudSessionState.status = "authenticated";
+			cloudSessionState.session = { user: { id: "user_01", email: "ada@example.com", displayName: "Ada Park" } };
+			const get = getMock.getMockImplementation();
+			getMock.mockImplementation(async (path: string, ...rest: unknown[]) => path === "/api/v1/mobile/status" ? { data: { enabled: true, ...mobile } } : get?.(path, ...rest));
+			renderSidebar();
+			await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
+			await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
+			const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
+			return { dialog, confirm: () => user.click(within(dialog).getByRole("button", { name: "Sign out" })) };
+		};
 
-		await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
-		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
-		const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
-		expect(dialog).toHaveTextContent("Cached cloud previews on this computer will be cleared");
-		await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
+		it("unlinks this computer from the account, then signs out", async () => {
+			deleteMock.mockImplementation(async () => {
+				expect(cloudSessionState.signOut).not.toHaveBeenCalled();
+				return {};
+			});
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_01" });
+			await waitFor(() => expect(dialog).toHaveTextContent(linked));
+			await confirm();
+			await waitFor(() => expect(cloudSessionState.signOut).toHaveBeenCalledOnce());
+			expect(deleteMock).toHaveBeenCalledWith("/api/v1/mobile/devices/{id}", { params: { path: { id: "account" } } });
+			await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		});
 
-		expect(cloudSessionState.signOut).toHaveBeenCalledOnce();
-		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		it("leaves another account's link alone", async () => {
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_other" });
+			await confirm();
+			await waitFor(() => expect(cloudSessionState.signOut).toHaveBeenCalledOnce());
+			expect(dialog).not.toHaveTextContent(linked);
+			expect(deleteMock).not.toHaveBeenCalled();
+		});
+
+		it("stays signed in when this computer cannot be unlinked", async () => {
+			deleteMock.mockResolvedValue({ error: { message: "disk full" } });
+			const { dialog, confirm } = await requestSignOut({ accountLinked: true, accountOwner: "user_01" });
+			await confirm();
+			await waitFor(() => expect(dialog).toHaveTextContent("disk full"));
+			expect(cloudSessionState.signOut).not.toHaveBeenCalled();
+		});
 	});
 
 	it("asks before signing out from the collapsed rail's account menu too", async () => {
@@ -1122,6 +1154,27 @@ describe("Sidebar", () => {
 
 		await waitFor(() => expect(resumeOrchestratorMock).toHaveBeenCalledWith("proj-1-orch"));
 		expect(spawnMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ name: "a local project", saved: workspace, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "a Cloud project", saved: { ...workspace, kind: "cloud" as const }, opens: { to: "/projects/$projectId", params: { projectId: "proj-1" } } },
+		{ name: "an exited orchestrator", saved: { ...workspace, sessions: [exitedOrchestrator] }, opens: { to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "proj-1-orch" } } },
+	])("only opens the page of $name while its row is a saved one", async ({ saved, opens }) => {
+		const user = userEvent.setup();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false });
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", { workspaces: [saved], remoteWorkspaces: [], hosts: [] }, none, () => "pending");
+		try {
+			renderSidebar({ workspaces: [saved] });
+			await user.click(screen.getByRole("button", { name: /Project One orchestrator$/ }));
+			expect(navigateMock).toHaveBeenCalledWith(opens);
+			expect(spawnMock).not.toHaveBeenCalled();
+			expect(spawnCloudOrchestratorMock).not.toHaveBeenCalled();
+			expect(resumeOrchestratorMock).not.toHaveBeenCalled();
+		} finally {
+			publishSavedRows(undefined, undefined, none, () => "ready");
+		}
 	});
 
 	it("opens an exited orchestrator at once and reports a failed resume", async () => {
@@ -5146,28 +5199,22 @@ describe("Sidebar", () => {
 		]);
 	});
 
-	it.each(["light", "dark"] as const)("uses a visible project drop indicator in the %s theme", (theme) => {
-		document.documentElement.classList.toggle("dark", theme === "dark");
-		try {
-			renderSidebar({
-				workspaces: [
-					{ ...workspace, id: "alpha", name: "Alpha" },
-					{ ...workspace, id: "bravo", name: "Bravo" },
-				],
-			});
+	it("shows the shared drop line over a project drop target until the drag ends", () => {
+		renderSidebar({
+			workspaces: [
+				{ ...workspace, id: "alpha", name: "Alpha" },
+				{ ...workspace, id: "bravo", name: "Bravo" },
+			],
+		});
 
-			const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
-			const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
-			fireDrag("dragStart", bravoRow, {});
-			fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
+		const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
+		fireDrag("dragStart", bravoRow, {});
+		fireDrag("dragOver", alphaTarget, { clientY: 0 });
+		expect(document.querySelector(".drop-line")).not.toBeNull();
 
-			const indicator = document.querySelector("[data-project-drop-line]");
-			expect(indicator).not.toBeNull();
-			expect(indicator).toHaveClass("bg-foreground");
-			expect(indicator).not.toHaveClass("bg-white");
-		} finally {
-			document.documentElement.classList.remove("dark");
-		}
+		fireDrag("dragEnd", bravoRow, {});
+		expect(document.querySelector(".drop-line")).toBeNull();
 	});
 });
 

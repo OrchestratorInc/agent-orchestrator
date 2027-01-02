@@ -30,10 +30,12 @@ const RIM = composerGlassSupported ? 0 : rowDividerWidth;
  * that answers it. The row at the foot never moves. The content is as tall as
  * the page it shows, up to the card's cap, and scrolls past that.
  */
-export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, forward = true, growth, glide, error, footer, children }: {
+export function RequestCardFrame({ eyebrow, title, context, pager, trailing, page = 0, forward = true, growth, glide, error, footer, children }: {
 	/** Names the request while a long question scrolls away from the header. */
 	eyebrow: string;
 	title: string;
+	/** Background to the question, quieter under it. */
+	context?: string;
 	pager?: ReactNode;
 	trailing?: ReactNode;
 	page?: number;
@@ -141,7 +143,10 @@ export function RequestCardFrame({ eyebrow, title, pager, trailing, page = 0, fo
 	useLayoutEffect(() => {
 		if (titleTooLong) setLongTitles((old) => ({ ...old, [titleKey]: true }));
 	}, [titleKey, titleTooLong]);
-	const heading = title ? <Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.title} style={[styles.title, headShown && styles.titleUnderHead]}>{title}</Text> : null;
+	const heading = title ? <View style={styles.heading}>
+		<Text accessibilityRole="header" maxFontSizeMultiplier={fontScaleCap.title} style={[styles.title, headShown && styles.titleUnderHead, context ? styles.titleOverContext : null]}>{title}</Text>
+		{context ? <Text maxFontSizeMultiplier={fontScaleCap.body} style={styles.context}>{context}</Text> : null}
+	</View> : null;
 
 	return (
 		<Animated.View style={[styles.card, { maxHeight }, sized]}>
@@ -206,8 +211,11 @@ const makeStyles = (t: Theme) =>
 		titleRow: { flexDirection: "row", alignItems: "flex-start", paddingLeft: space.lg, paddingRight: space.xxs, paddingTop: space.xxs },
 		titleRowUnderHead: { paddingRight: space.lg, paddingTop: 0 },
 		titleInScroll: { flexDirection: "row", paddingHorizontal: space.lg },
-		title: { flex: 1, fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", paddingVertical: TITLE_INSET },
+		heading: { flex: 1 },
+		title: { fontFamily: "DMSans_600SemiBold", color: t.textPrimary, fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", paddingVertical: TITLE_INSET },
 		titleUnderHead: { paddingTop: 0 },
+		titleOverContext: { paddingBottom: space.xxs },
+		context: { fontFamily: "DMSans_400Regular", color: t.textSecondary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight, paddingBottom: TITLE_INSET },
 		body: { flexGrow: 0, flexShrink: 1 },
 		foot: { borderTopWidth: rowDividerWidth, borderTopColor: "transparent" },
 		footEdge: { borderTopColor: t.borderDefault },

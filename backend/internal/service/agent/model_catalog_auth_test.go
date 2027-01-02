@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -245,6 +248,204 @@ func TestClaudeDiscoveryFailureUsesCachedModelsWithoutStaticFallback(t *testing.
 	got, err := emptyService.Models(context.Background(), "claude-code", "", true)
 	if err != nil || len(got.Models) != 0 || !got.AllowCustom || got.WarningCode != ports.ModelCatalogWarningAuthExpired {
 		t.Fatalf("uncached catalog = %#v, %v; want manual entry with the auth warning", got, err)
+	}
+}
+
+// Claude Code replaces its access token every few hours. With the production
+// fingerprint, the saved list must outlive expiry and a renewal AO saw, and must
+// never be shown for a token AO cannot tie to it.
+func TestExpiredClaudeLoginKeepsOnlyItsOwnSavedModels(t *testing.T) {
+	const accountA = `{"oauthAccount":{"accountUuid":"account-a"}}`
+	for _, tc := range []struct {
+		name, config, token string
+		seenWhileValid      bool
+		wantModel           string
+	}{
+		{"token expired", accountA, "token-1", false, "model-token-1"},
+		{"renewed token expired", accountA, "token-2", true, "model-token-2"},
+		{"login replaced, config names the old account", accountA, "token-b", false, ""},
+		{"login replaced, config unreadable", `{"oauthAcc`, "token-b", false, ""},
+		{"login replaced and seen, config names the old account", accountA, "token-b", true, "model-token-b"},
+		{"another login seen in between", accountA, "token-1", true, "model-token-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			dir := filepath.Join(home, ".claude")
+			for name, value := range map[string]string{
+				"HOME": home, "USERPROFILE": home, "CLAUDE_CONFIG_DIR": dir, "CLAUDE_SECURESTORAGE_CONFIG_DIR": dir,
+				"CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_BASE_URL": "",
+				"CLAUDE_CODE_USE_BEDROCK": "", "CLAUDE_CODE_USE_VERTEX": "", "CLAUDE_CODE_USE_FOUNDRY": "", "ANTHROPIC_MODEL": "",
+			} {
+				t.Setenv(name, value)
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			var listed atomic.Value
+			signIn := func(config, token string, expiresAt time.Time) {
+				t.Helper()
+				for name, content := range map[string]string{
+					".claude.json":      config,
+					".credentials.json": fmt.Sprintf(`{"claudeAiOauth":{"accessToken":%q,"refreshToken":"refresh","expiresAt":%d}}`, token, expiresAt.UnixMilli()),
+				} {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				model := ""
+				if time.Now().Before(expiresAt) {
+					model = "model-" + token
+				}
+				listed.Store(model)
+			}
+			binary := filepath.Join(home, "claude")
+			writeExecutable(t, binary, "#!/bin/sh\necho '{\"loggedIn\":true,\"apiProvider\":\"firstParty\"}'\n")
+			discoverer := modelcatalog.Discoverer{
+				ClaudeModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+					model := listed.Load().(string)
+					if model == "" {
+						return nil, wrapAuthError(ports.ErrAgentModelDiscoveryCredentialExpired, "login token expired")
+					}
+					return []ports.AgentModelInfo{{ID: model, Label: model}}, nil
+				},
+				ClaudeFingerprint: func(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+					return claudecode.ProviderCatalogFingerprint(ctx, request.Binary, request.WorkingDir, request.Env)
+				},
+				ClaudeCurrentLogin: func(ctx context.Context, request ports.AgentModelDiscoveryRequest) (string, bool) {
+					return claudecode.CurrentStoredLogin(ctx, request.WorkingDir, request.Env)
+				},
+			}
+			svc := newService([]agentregistry.HarnessAgent{{
+				Harness:  domain.HarnessClaudeCode,
+				Manifest: adapters.Manifest{ID: "claude-code", Name: "Claude Code"},
+				Agent:    executableAgent{path: binary},
+			}}, &fakeModelCache{}, discoverer)
+
+			signIn(accountA, "token-1", time.Now().Add(time.Hour))
+			fresh, err := svc.Models(context.Background(), "claude-code", "", true)
+			if err != nil || len(fresh.Models) != 1 {
+				t.Fatalf("initial discovery = %#v, %v", fresh, err)
+			}
+			if tc.name == "another login seen in between" {
+				svc.listModelsForRenewedClaudeLogin(context.Background())
+				signIn(accountA, "token-b", time.Now().Add(time.Hour))
+				svc.listModelsForRenewedClaudeLogin(context.Background())
+			}
+			if tc.seenWhileValid {
+				signIn(tc.config, tc.token, time.Now().Add(time.Hour))
+				svc.listModelsForRenewedClaudeLogin(context.Background())
+			}
+			signIn(tc.config, tc.token, time.Now().Add(-time.Hour))
+			got, err := svc.Models(context.Background(), "claude-code", "", true)
+			if err != nil || got.WarningCode != ports.ModelCatalogWarningAuthExpired {
+				t.Fatalf("after expiry = %#v, %v; want the expired-login code", got, err)
+			}
+			model := ""
+			if len(got.Models) > 0 {
+				model = got.Models[0].ID
+			}
+			if model != tc.wantModel {
+				t.Fatalf("models after expiry = %#v, want %q", got.Models, tc.wantModel)
+			}
+		})
+	}
+}
+
+// Choosing an account while the default is signed out can run the Claude CLI on
+// a login about to expire, so the periodic look must stop before it.
+func TestRenewedLoginCheckSkipsASignedOutDefault(t *testing.T) {
+	looks := 0
+	discoverer := modelcatalog.Discoverer{
+		ClaudeModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+			return []ports.AgentModelInfo{{ID: "model", Label: "model"}}, nil
+		},
+		ClaudeCurrentLogin: func(context.Context, ports.AgentModelDiscoveryRequest) (string, bool) {
+			looks++
+			return "", false
+		},
+	}
+	binary := filepath.Join(t.TempDir(), "claude")
+	writeExecutable(t, binary, "#!/bin/sh\n")
+	svc := newService([]agentregistry.HarnessAgent{{
+		Harness:  domain.HarnessClaudeCode,
+		Manifest: adapters.Manifest{ID: "claude-code", Name: "Claude Code"},
+		Agent:    executableAgent{path: binary},
+	}}, &fakeModelCache{}, discoverer)
+	if fresh, err := svc.Models(context.Background(), "claude-code", "", true); err != nil || len(fresh.Models) != 1 {
+		t.Fatalf("initial discovery = %#v, %v", fresh, err)
+	}
+	for _, signedOut := range []bool{false, true} {
+		choices := 0
+		looks = 0
+		svc.SetSavedDefaultLaunchEnv(func(context.Context, domain.AgentHarness) (map[string]string, error) {
+			choices++
+			return nil, nil
+		})
+		svc.SetSavedDefaultUnusable(func(context.Context, domain.AgentHarness) bool { return signedOut })
+		svc.listModelsForRenewedClaudeLogin(context.Background())
+		if ran := choices != 0 || looks != 0; ran == signedOut {
+			t.Fatalf("default signed out = %v: account choices = %d, login reads = %d", signedOut, choices, looks)
+		}
+	}
+}
+
+// A failed listing is retried on a timer for up to 21 minutes. A retry that
+// falls due close to the token's renewal could run the Claude CLI and race a
+// session for the refresh token, so it must not start.
+func TestClaudeRetryTimerStaysClearOfARenewal(t *testing.T) {
+	previousDelay := modelCatalogRetryDelays[0]
+	modelCatalogRetryDelays[0] = 50 * time.Millisecond
+	t.Cleanup(func() { modelCatalogRetryDelays[0] = previousDelay })
+	for _, renewalDue := range []bool{false, true} {
+		t.Run(fmt.Sprintf("renewal due %v", renewalDue), func(t *testing.T) {
+			var listings atomic.Int32
+			looked, retried := make(chan struct{}, 1), make(chan struct{}, 1)
+			discoverer := modelcatalog.Discoverer{
+				ClaudeModels: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.AgentModelInfo, error) {
+					if listings.Add(1) == 1 {
+						return nil, errors.New("the provider returned HTTP 500")
+					}
+					retried <- struct{}{}
+					return []ports.AgentModelInfo{{ID: "model", Label: "model"}}, nil
+				},
+				ClaudeCurrentLogin: func(context.Context, ports.AgentModelDiscoveryRequest) (string, bool) {
+					looked <- struct{}{}
+					return "", renewalDue
+				},
+			}
+			binary := filepath.Join(t.TempDir(), "claude")
+			writeExecutable(t, binary, "#!/bin/sh\n")
+			svc := newService([]agentregistry.HarnessAgent{{
+				Harness:  domain.HarnessClaudeCode,
+				Manifest: adapters.Manifest{ID: "claude-code", Name: "Claude Code"},
+				Agent:    executableAgent{path: binary},
+			}}, &fakeModelCache{}, discoverer)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			svc.ctx = ctx
+			if _, err := svc.Models(context.Background(), "claude-code", "", true); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-looked:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the retry timer did not look at the login")
+			}
+			wait := 5 * time.Second
+			if renewalDue {
+				wait = 200 * time.Millisecond
+			}
+			select {
+			case <-retried:
+				if renewalDue {
+					t.Fatal("the retry ran while a renewal was due")
+				}
+			case <-time.After(wait):
+				if !renewalDue {
+					t.Fatal("the retry did not run")
+				}
+			}
+		})
 	}
 }
 

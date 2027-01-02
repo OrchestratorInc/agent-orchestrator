@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ReviewBranchMenuProps, ReviewBranchRow, ReviewBranchTrigger } from "../components/diffs/ReviewBranchMenu";
 import type { ReviewChangeStats, ReviewChangesMenuProps, ReviewChangesScope, ReviewChangesScopeOption, ReviewCommitRow } from "../components/diffs/ReviewChangesMenu";
@@ -36,11 +36,7 @@ import {
 	type FilesChanges,
 	type FilesSelection,
 	type ReviewTarget,
-	type WorkspaceBranches,
-	type WorkspaceCommitSelection,
 	type WorkspaceFilesResponse,
-	type WorkspaceHistoryResponse,
-	type WorkspaceViewParams,
 } from "./useSessionWorkspaceFiles";
 
 /** Ticks reach the queries this long after the last one, so a run of ticks sends one request. */
@@ -50,47 +46,6 @@ const OTHER_BRANCH_REFRESH_MS = 30_000;
 const LEGACY_SCOPES: readonly ReviewChangesScope[] = ["combined", "staged", "unstaged"];
 const WORKING_SCOPES: readonly ReviewChangesScope[] = ["uncommitted", "staged", "unstaged"];
 const UNCOMMITTED_SCOPES: readonly ReviewChangesScope[] = ["uncommitted"];
-
-type ReviewQueryOptions<T> = {
-	queryKey: readonly unknown[];
-	queryFn: () => Promise<T>;
-	staleTime?: number;
-	retry?: (failureCount: number, error: Error) => boolean;
-};
-
-/**
- * Where the review reads branches, histories and commit selections: the local
- * daemon, or a Cloud session's control plane. Failures that the selection acts
- * on (a moved tip, a gone branch, a missing route) are WorkspaceRequestErrors
- * carrying the server's status and code.
- */
-export type FilesReviewDataSource = {
-	branches: (errorMessage: string) => ReviewQueryOptions<WorkspaceBranches>;
-	history: (errorMessage: string, branch: FilesBranchTarget) => ReviewQueryOptions<WorkspaceHistoryResponse>;
-	commitSelection: (request: { commitShas: readonly string[]; errorMessage: string; selectionKey: string; view?: WorkspaceViewParams; workspaceVersion?: string }) => ReviewQueryOptions<WorkspaceCommitSelection>;
-	/** A moved tip or base: read the branch list and the views' histories again. */
-	invalidateViews: (queryClient: QueryClient) => void;
-	/** False where nothing lists the checked-out branch's commits here (a Cloud review lists them itself). */
-	checkedOutHistory?: boolean;
-};
-
-export function daemonFilesReviewDataSource(sessionId: string, hostId?: string): FilesReviewDataSource {
-	return {
-		branches: (errorMessage) => sessionWorkspaceBranchesQueryOptions(sessionId, errorMessage, hostId),
-		history: (errorMessage, branch) => sessionWorkspaceHistoryQueryOptions(sessionId, errorMessage, hostId, branch),
-		commitSelection: (request) => sessionWorkspaceCommitSelectionQueryOptions({ ...request, hostId, sessionId }),
-		invalidateViews: (queryClient) => invalidateWorkspaceViews(queryClient, sessionId, hostId),
-	};
-}
-
-/** Where the pick is kept, when not the inspector's Files selection (a Cloud review keeps one per repository). */
-export type FilesSelectionStore = {
-	/** Names the pick: a notice and settled ticks belong to it. */
-	key: string;
-	stored: FilesSelection | undefined;
-	set: (next: FilesSelection) => void;
-	reset: () => void;
-};
 
 export type FilesReviewSelection = {
 	changesMenu: ReviewChangesMenuProps;
@@ -122,8 +77,6 @@ export function useFilesReviewSelection({
 	projectKind,
 	checkedOutBranch,
 	onBranchChange,
-	dataSource,
-	selectionStore,
 }: {
 	sessionId: string;
 	hostId?: string;
@@ -135,23 +88,15 @@ export function useFilesReviewSelection({
 	projectKind?: ProjectKind;
 	/** Called after the branch changes (picked, or gone), e.g. to drop a preview of the old one. */
 	onBranchChange?: () => void;
-	/** Defaults to the session's daemon. */
-	dataSource?: FilesReviewDataSource;
-	/** Defaults to the inspector's Files selection of the session. */
-	selectionStore?: FilesSelectionStore;
 }): FilesReviewSelection {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const source = dataSource ?? daemonFilesReviewDataSource(sessionId, hostId);
-	const uiKey = selectionStore?.key ?? sessionUiKey(sessionId, hostId);
-	const storedInUi = useUiStore((state) => state.inspectorSessions[uiKey]?.filesSelection);
-	const stored = (selectionStore ? selectionStore.stored : storedInUi) ?? DEFAULT_FILES_SELECTION;
-	const setUiFilesSelection = useUiStore((state) => state.setFilesSelection);
-	const resetUiFilesSelection = useUiStore((state) => state.resetFilesSelection);
+	const uiKey = sessionUiKey(sessionId, hostId);
+	const stored = useUiStore((state) => state.inspectorSessions[uiKey]?.filesSelection) ?? DEFAULT_FILES_SELECTION;
+	const setFilesSelection = useUiStore((state) => state.setFilesSelection);
+	const resetFilesSelection = useUiStore((state) => state.resetFilesSelection);
 	const setFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
-	const setFilesSelection = useLatestCallback((key: string, next: FilesSelection) => (selectionStore ? selectionStore.set(next) : setUiFilesSelection(key, next)));
-	const resetFilesSelection = useLatestCallback((key: string) => (selectionStore ? selectionStore.reset() : resetUiFilesSelection(key)));
-	const invalidateViews = useLatestCallback(() => source.invalidateViews(queryClient));
+	const invalidateViews = useLatestCallback(() => invalidateWorkspaceViews(queryClient, sessionId, hostId));
 	const branchChanged = useLatestCallback(() => onBranchChange?.());
 	const [notice, setNotice] = useState({ uiKey, text: "" });
 
@@ -170,12 +115,13 @@ export function useFilesReviewSelection({
 	// keys a new history read, so the review follows it.
 	const viewingOtherBranch = branch.kind !== "checked_out";
 	const branchesQuery = useQuery({
-		...source.branches(t("files.branches.error")),
+		...sessionWorkspaceBranchesQueryOptions(sessionId, t("files.branches.error"), hostId),
 		enabled: Boolean(manifest) && !legacy && !scratch,
 		refetchInterval: viewingOtherBranch ? OTHER_BRANCH_REFRESH_MS : false,
 		// "always": the list counts as fresh for 15s, which would skip a focus read.
 		refetchOnWindowFocus: viewingOtherBranch ? "always" : false,
 	});
+	const selectionSupported = branchesQuery.data?.supported === true;
 	const branchRows = branchesQuery.data?.branches;
 	const selectedRow = branchRows ? findBranchRow(branchRows, branch) : undefined;
 	// The PR's branch became local, and the local row carries the PR now.
@@ -183,17 +129,19 @@ export function useFilesReviewSelection({
 	// Key another branch's history by the tip the list shows now, so a moved tip reads anew.
 	const historyBranch: FilesBranchTarget = branch.kind === "checked_out" || !selectedRow?.tipSha || prBranchRow ? branch : { ...branch, tipSha: selectedRow.tipSha };
 	const historyQuery = useQuery({
-		...source.history(t("files.error.loadWorkspace"), historyBranch),
-		enabled: Boolean(manifest) && !(uncommittedOnly && branch.kind === "checked_out") && (branch.kind !== "checked_out" || source.checkedOutHistory !== false),
+		...sessionWorkspaceHistoryQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId, historyBranch),
+		enabled: Boolean(manifest) && !(uncommittedOnly && branch.kind === "checked_out"),
 	});
 	const history = historyQuery.data;
 
 	const changes = uncommittedOnly && branch.kind === "checked_out" ? scopeChanges("uncommitted") : normalizeChanges(selection, manifest, legacy, history);
 	// Keyed by session too: the explorer stays mounted across a session switch, which is no tick.
 	const settledChanges = useSettledChanges(changes, `${uiKey}|${branchKey(branch)}`);
-	const request = commitSelectionRequest(branch, settledChanges, manifest, history);
+	const request = commitSelectionRequest(branch, settledChanges, manifest, history, selectionSupported);
 	const selectionQuery = useQuery({
-		...source.commitSelection({
+		...sessionWorkspaceCommitSelectionQueryOptions({
+			hostId,
+			sessionId,
 			commitShas: request?.commitShas ?? [],
 			errorMessage: t("files.error.loadWorkspace"),
 			selectionKey: request?.selectionKey ?? "",
@@ -215,6 +163,7 @@ export function useFilesReviewSelection({
 				changes: settledChanges,
 				manifest,
 				legacy,
+				selectionSupported,
 				history,
 				historyError: historyQuery.error,
 				selection: request ? { data: selectionQuery.data, error: selectionQuery.error, pending: selectionQuery.isPending } : undefined,
@@ -225,7 +174,7 @@ export function useFilesReviewSelection({
 			return built.source && !history ? { ...built, openable: false } : built;
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- settledChanges and branch are read through their keys: normalizing rebuilds equal values on every render.
-		[branchKey(branch), settledKey, manifest, legacy, history, historyQuery.error, request?.selectionKey, selectionQuery.data, selectionQuery.error, selectionQuery.isPending],
+		[branchKey(branch), settledKey, manifest, legacy, selectionSupported, history, historyQuery.error, request?.selectionKey, selectionQuery.data, selectionQuery.error, selectionQuery.isPending],
 	);
 
 	// A moved tip or base fails the read it fenced; the new one arrives under new keys.
@@ -265,12 +214,14 @@ export function useFilesReviewSelection({
 	// Any pick in the changes menu is something to review, so it also leaves the All files view.
 	const pickChanges = (next: FilesChanges) => {
 		pick({ branch, changes: next });
-		if (!selectionStore) setFilesChangedOnly(uiKey, true);
+		setFilesChangedOnly(uiKey, true);
 	};
 
+	const selectedSummary = request?.commitShas.length === 1 && selectionQuery.data?.combinable ? selectionQuery.data.summary : undefined;
+	const selectedSha = selectedSummary ? request?.commitShas[0] : undefined;
 	const commitRows = useMemo<ReviewCommitRow[]>(
-		() => history?.commits.map((commit) => ({ sha: commit.sha, subject: commit.subject, timestamp: commit.timestamp, ...sumChanges(commit.files) })) ?? [],
-		[history],
+		() => history?.commits.map((commit) => ({ sha: commit.sha, subject: commit.subject, timestamp: commit.timestamp, ...(commit.sha === selectedSha && selectedSummary ? { additions: selectedSummary.additions, deletions: selectedSummary.deletions } : sumChanges(commit.files)) })) ?? [],
+		[history, selectedSha, selectedSummary],
 	);
 	const scopes = useMemo<ReviewChangesScopeOption[]>(
 		() => (legacy ? LEGACY_SCOPES : uncommittedOnly ? UNCOMMITTED_SCOPES : WORKING_SCOPES).map((scope) => {
@@ -287,7 +238,7 @@ export function useFilesReviewSelection({
 	function triggerStats(): ReviewChangeStats | undefined {
 		if (changes.kind !== "commits") return scopes.find((option) => option.scope === changes.kind)?.stats;
 		if (changes.shas.length === 0) return allStats;
-		if (changes.shas.length === 1) return sumChanges(commitRows.filter((row) => row.sha === changes.shas[0]));
+		if (changes.shas.length === 1 && !commitSelectionRequest(branch, changes, manifest, history, selectionSupported)) return sumChanges(commitRows.filter((row) => row.sha === changes.shas[0]));
 		// Several commits only have totals once they combine; the rows' sum would
 		// count a line changed twice, and commits that can't combine have none.
 		const selection = selectionQuery.data;

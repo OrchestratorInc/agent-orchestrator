@@ -23,7 +23,11 @@ func RequireOriginStack(t testing.TB, err error, pkg string) {
 		t.Fatalf("%T carries no creation stack", err)
 	}
 	frame, _ := runtime.CallersFrames(stacked.StackTrace()).Next()
-	if want := modulePrefix + pkg + "."; !strings.HasPrefix(frame.Function, want) {
+	want := modulePrefix + pkg + "."
+	if strings.HasPrefix(pkg, "pkg/") {
+		want = strings.TrimSuffix(modulePrefix, "internal/") + pkg + "."
+	}
+	if !strings.HasPrefix(frame.Function, want) {
 		t.Fatalf("stack starts in %s, want a %s function", frame.Function, want)
 	}
 }

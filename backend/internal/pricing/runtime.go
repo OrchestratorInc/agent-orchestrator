@@ -389,7 +389,7 @@ type cacheWriteSplit struct {
 // Estimate prices one normalized usage event against this immutable snapshot, at the rates of the service tier that served it.
 func (s *Snapshot) Estimate(event domain.ModelUsageEvent) (Estimate, error) {
 	providerID := CanonicalProviderID(event.BillingProviderID)
-	modelID := CanonicalModelID(providerID, event.ModelID)
+	modelID := catalogModelID(providerID, event.ModelID)
 	var override modelOverride
 	if s != nil {
 		override = s.overrides[event.ModelID]

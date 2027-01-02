@@ -5,7 +5,7 @@
 //     Google answers with its cookie error page;
 //   - imports copied anti-bot cookies, which only work in the browser that
 //     earned them, so sites keep challenging.
-import Database from "better-sqlite3";
+import { SqliteDatabase as Database } from "./sqlite";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isAntiBotCookie } from "./browser-profile-import";

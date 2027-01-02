@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/freebuff"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/tmux"
 	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -87,7 +87,6 @@ func TestInstalledAgentHarnessMapsManagedHarnessInstalls(t *testing.T) {
 		{target: systeminstall.TargetKiro, harness: "kiro", ok: true},
 		{target: systeminstall.TargetPi, harness: "pi", ok: true},
 		{target: systeminstall.TargetVibe, harness: "vibe", ok: true},
-		{target: systeminstall.TargetTmux},
 		{target: systeminstall.TargetGH},
 	} {
 		got, ok := installedAgentHarness(test.target)
@@ -247,6 +246,8 @@ func TestWiring_AgentResolverResolvesRealAdapters(t *testing.T) {
 		{domain.HarnessOpenInterpreter, "open-interpreter"},
 		{domain.HarnessMemcode, "memcode"},
 		{domain.HarnessStakpak, "stakpak"},
+		{domain.HarnessPerplexity, "perplexity"},
+		{domain.HarnessFreebuff, "freebuff"},
 	} {
 		agent, ok := resolver.Agent(tc.harness)
 		if !ok {
@@ -371,7 +372,7 @@ func TestWiring_StartSessionBuildsSessionService(t *testing.T) {
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
 
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, err := buildAgentResolver(config.DefaultAgent, log)
 	if err != nil {
@@ -403,8 +404,6 @@ func TestWiring_StartSessionSpawnsScratchWithoutGitRepo(t *testing.T) {
 	binDir := t.TempDir()
 	writeFakeExecutable(t, filepath.Join(binDir, "claude"))
 	writeFakeExecutable(t, filepath.Join(binDir, "claude.cmd"))
-	writeFakeExecutable(t, filepath.Join(binDir, "tmux"))
-	writeFakeExecutable(t, filepath.Join(binDir, "tmux.cmd"))
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	homeDir := t.TempDir()
@@ -489,7 +488,7 @@ func TestStartSession_SpawnDoesNotPanicWhenNoTrackerToken(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, agentsErr := buildAgentResolver(config.DefaultAgent, log)
 	if agentsErr != nil {
@@ -523,7 +522,7 @@ func TestStartTrackerIntake_RunsEvenWithoutEnabledProjects(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, agentsErr := buildAgentResolver(config.DefaultAgent, log)
 	if agentsErr != nil {
@@ -748,7 +747,8 @@ func TestWiring_SessionMessengerRejectsTerminatedSession(t *testing.T) {
 }
 
 type captureMessenger struct {
-	msgs []capturedMessage
+	msgs   []capturedMessage
+	target ports.AgentMessenger
 }
 
 type capturedMessage struct {
@@ -756,8 +756,11 @@ type capturedMessage struct {
 	msg string
 }
 
-func (c *captureMessenger) Send(_ context.Context, id domain.SessionID, msg string) error {
+func (c *captureMessenger) Send(ctx context.Context, id domain.SessionID, msg string) error {
 	c.msgs = append(c.msgs, capturedMessage{id: id, msg: msg})
+	if c.target != nil {
+		return c.target.Send(ctx, id, msg)
+	}
 	return nil
 }
 
@@ -779,10 +782,11 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, err := store.CreateSession(ctx, domain.SessionRecord{
-		ProjectID:    "p",
-		Kind:         domain.KindWorker,
-		Activity:     domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
-		AutoInjectCI: true,
+		ProjectID:           "p",
+		Kind:                domain.KindWorker,
+		Activity:            domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
+		AutoInjectCI:        true,
+		AutoInjectConflicts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -790,7 +794,7 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, nil, log, nil)
+	stack := startLifecycle(ctx, t.TempDir(), store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), messenger, nil, nil, nil, nil, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -823,6 +827,71 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 	}
 }
 
+func TestWiring_FreebuffLifecycleNudgeUsesOneNativePaste(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: "/repo/p", RegisteredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}, AutoInjectCI: true, AutoInjectConflicts: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	agents := cachedBinaryAgents{domain.HarnessFreebuff: freebuff.New()}
+	raw := &captureMessenger{}
+	routed := newModeAwareMessenger()
+	semantic := &captureMessenger{target: routed}
+	stack := startLifecycle(ctx, t.TempDir(), store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), semantic, nil, nil, nil, agents, log, nil)
+	t.Cleanup(stack.Stop)
+	t.Cleanup(cancel)
+	mgr := sessionmanager.New(sessionmanager.Deps{
+		Store: store, Messenger: raw, Agents: agents, Logger: log,
+		NewLaunchID: func() string { return "lifecycle-nudge" },
+	})
+	routed.Bind(sessionLifecycleMessenger{mgr})
+
+	const tail = "START_6553\nA harmless failing check with 中文 and 🚀.\nEND_6553"
+	obs := ports.SCMObservation{
+		Fetched: true,
+		PR:      ports.SCMPRObservation{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "c1"},
+		CI: ports.SCMCIObservation{
+			Summary: string(domain.CIFailing), HeadSHA: "c1",
+			FailedChecks: []ports.SCMCheckObservation{{Name: "build", Status: string(domain.PRCheckFailed), LogTail: tail}},
+		},
+	}
+	if err := store.WriteSCMObservation(ctx, domain.PullRequest{
+		URL: obs.PR.URL, SessionID: rec.ID, Number: 1, HeadSHA: "c1", UpdatedAt: time.Now(),
+	}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	if err := stack.LCM.ApplySCMObservation(ctx, rec.ID, obs); err != nil {
+		t.Fatalf("ApplySCMObservation: %v", err)
+	}
+	if len(semantic.msgs) != 1 || len(raw.msgs) != 1 {
+		t.Fatalf("semantic/raw deliveries = %d/%d, want one each", len(semantic.msgs), len(raw.msgs))
+	}
+	if semantic.msgs[0].id != rec.ID || raw.msgs[0].id != rec.ID {
+		t.Fatal("lifecycle nudge reached another session")
+	}
+	if !strings.Contains(semantic.msgs[0].msg, tail) || strings.ContainsRune(semantic.msgs[0].msg, '\x1b') {
+		t.Fatal("outer lifecycle guard changed the multiline semantic nudge")
+	}
+	got := raw.msgs[0].msg
+	if !strings.HasPrefix(got, "\x1b[200~<ao-session-delivery ") || !strings.HasSuffix(got, "\x1b[201~") ||
+		strings.Count(got, "\x1b") != 2 || !strings.Contains(got, semantic.msgs[0].msg) {
+		t.Fatalf("lifecycle nudge did not retain its complete semantic body inside exactly one native paste: %q", got)
+	}
+}
+
 // TestWiring_MergeConflictNudgeReArmsAfterConflictClears is the end-to-end
 // counterpart to the lifecycle unit tests for #4528, over the real sqlite store
 // the daemon runs on: it drives the SCM observer's entrypoint
@@ -845,9 +914,8 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 		ProjectID: "p",
 		Kind:      domain.KindWorker,
 		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
-		// Spawned sessions start with automatic CI fixing on; that switch also
-		// gates the merge-conflict nudge.
-		AutoInjectCI: true,
+		// Spawned sessions start with automatic merge-conflict fixing on.
+		AutoInjectConflicts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -865,37 +933,52 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, nil, log, nil)
+	stack := startLifecycle(ctx, t.TempDir(), store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), messenger, nil, nil, nil, nil, log, nil)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
-	observe := func(state domain.Mergeability) {
+	observe := func(state domain.Mergeability, providerMergeable, providerMergeState string) {
 		t.Helper()
 		if err := stack.LCM.ApplySCMObservation(ctx, rec.ID, ports.SCMObservation{
-			Fetched:      true,
-			PR:           ports.SCMPRObservation{URL: prURL, Number: 1},
+			Fetched: true,
+			PR: ports.SCMPRObservation{
+				URL:                      prURL,
+				Number:                   1,
+				ProviderMergeable:        providerMergeable,
+				ProviderMergeStateStatus: providerMergeState,
+			},
 			Mergeability: ports.SCMMergeabilityObservation{State: string(state), Conflict: state == domain.MergeConflicting},
 		}); err != nil {
 			t.Fatalf("ApplySCMObservation(%s): %v", state, err)
 		}
 	}
 
-	observe(domain.MergeMergeable)
-	observe(domain.MergeConflicting)
+	observe(domain.MergeMergeable, "", "")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 1 {
 		t.Fatalf("first conflict should nudge once, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
-	observe(domain.MergeConflicting)
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 1 {
 		t.Fatalf("an unchanged conflict must stay deduplicated, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
-	observe(domain.MergeMergeable)
-	observe(domain.MergeConflicting)
+	observe(domain.MergeMergeable, "", "")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
 	if len(messenger.msgs) != 2 {
 		t.Fatalf("a conflict returning after the PR went mergeable should nudge again, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
 	if messenger.msgs[1].id != rec.ID || !strings.Contains(messenger.msgs[1].msg, "merge conflicts") {
 		t.Fatalf("second nudge is not the merge-conflict nudge for this session: %+v", messenger.msgs[1])
+	}
+	observe(domain.MergeBlocked, "UNKNOWN", "BLOCKED")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
+	if len(messenger.msgs) != 2 {
+		t.Fatalf("blocked with UNKNOWN mergeability must not re-arm, got %d: %v", len(messenger.msgs), messenger.msgs)
+	}
+	observe(domain.MergeBlocked, "MERGEABLE", "BLOCKED")
+	observe(domain.MergeConflicting, "CONFLICTING", "DIRTY")
+	if len(messenger.msgs) != 3 {
+		t.Fatalf("a conflict returning after blocked+MERGEABLE should nudge again, got %d: %v", len(messenger.msgs), messenger.msgs)
 	}
 
 	// A daemon restart rebuilds the lifecycle manager with empty in-memory dedup
@@ -970,7 +1053,7 @@ func (f *fakeSessionLifecycle) Send(_ context.Context, _ domain.SessionID, messa
 	return nil
 }
 
-func (f *fakeSessionLifecycle) SendBotAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _ string) error {
+func (f *fakeSessionLifecycle) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _, _ string) error {
 	return f.SendWithClientMessageID(ctx, id, message, clientMessageID)
 }
 
@@ -997,6 +1080,10 @@ func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
 }
 
 func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
+func (f *fakeSessionLifecycle) KillMerged(ctx context.Context, id domain.SessionID, _ domain.SessionControllerOwner) (bool, error) {
+	return f.Kill(ctx, id)
+}
 
 func (f *fakeSessionLifecycle) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
 	return false, nil
@@ -1049,6 +1136,9 @@ func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)  
 func (*fakeSessionLifecycle) SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error)) {
 }
 func (*fakeSessionLifecycle) MoveTerminalOrchestratorsToChat(context.Context) error { return nil }
+func (*fakeSessionLifecycle) RefreshOrchestratorPromptsAfterStart(context.Context) error {
+	return nil
+}
 
 func (*fakeSessionLifecycle) RefreshOrchestratorPrompts(context.Context, domain.ProjectID) error {
 	return nil
@@ -1063,11 +1153,16 @@ func (*fakeSessionLifecycle) SetAOMCP(func(string, string) (ports.ChatMCPServerC
 }
 func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
 func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
+func (*fakeSessionLifecycle) SetMoreArtifactsEnabled(func(context.Context) bool)     {}
 func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
-func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)            {}
+func (*fakeSessionLifecycle) SetBackgroundCIEnabled(func(context.Context) bool)      {}
+func (*fakeSessionLifecycle) SetSlackOffered(func() bool)                            {}
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+
+func (*fakeSessionLifecycle) SetBrowserScripts(func(context.Context) bool, func() bool) {}
+
 func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
 	return domain.ClaudeInChromeProgress{}
 }
@@ -1087,9 +1182,16 @@ func (f *fakeSessionLifecycle) RestoreAll(_ context.Context) error {
 	return f.restoreErr
 }
 
-func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error { return nil }
-func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error  { return nil }
-func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error      { return nil }
+func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error   { return nil }
+func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error    { return nil }
+func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) StopOrchestratorsForQuit(context.Context) error { return nil }
+func (*fakeSessionLifecycle) ActiveWorkerIDs(context.Context) ([]domain.SessionID, error) {
+	return nil, nil
+}
+func (*fakeSessionLifecycle) ForceStopWorkersForShutdown(context.Context, string, func(domain.SessionID) (ports.ProcessRoot, bool)) ([]sessionmanager.TerminationReceipt, error) {
+	return nil, nil
+}
 
 func (f *fakeSessionLifecycle) SetShellTerminalCloser(sessionmanager.ShellTerminalCloser) {}
 func (f *fakeSessionLifecycle) SetTerminalInputGate(sessionmanager.TerminalInputGate)     {}
@@ -1168,10 +1270,6 @@ func (r *selectableRuntime) GetOutput(context.Context, ports.RuntimeHandle, int)
 	return "", nil
 }
 
-func (r *selectableRuntime) ServerPID(context.Context) (int, bool) {
-	return 0, false
-}
-
 func (r *selectableRuntime) IsAlive(context.Context, ports.RuntimeHandle) (bool, error) {
 	return true, nil
 }
@@ -1212,8 +1310,7 @@ func (r *selectableRuntime) SendMessage(context.Context, ports.RuntimeHandle, st
 // interface wrapping a nil pointer), which would bypass the session service's
 // `tracker == nil` guard and panic on first call.
 func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
-	t.Setenv("AO_GITHUB_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+	isolateForgeCLIs(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tracker := newMultiTracker(config.GitLabConfig{}, log)
@@ -1324,5 +1421,51 @@ func TestNewAOMCPServiceDistinguishesBtwPrefixedSessionFromSideHost(t *testing.T
 	svc.ServeSide(fakeW, fakeReq, "btw-1")
 	if fakeW.Code != http.StatusUnauthorized {
 		t.Fatalf("non-side btw-1 on side endpoint = %d, want 401", fakeW.Code)
+	}
+}
+
+func TestAOMCPServiceOffersQuickRepliesOnlyToV2Orchestrators(t *testing.T) {
+	v2 := true
+	svc := newAOMCPService(config.Config{Port: 3011, DataDir: t.TempDir()}, "test", aoMCPDeps{
+		getSession: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+			kind := domain.KindWorker
+			if id == "orch-1" {
+				kind = domain.KindOrchestrator
+			}
+			return domain.SessionRecord{ID: id, Kind: kind}, true, nil
+		},
+		sideByHostID: func(hostID string) (domain.SideConversation, bool) {
+			return domain.SideConversation{ID: "side-1", SessionID: "orch-1", ProviderHostID: hostID}, true
+		},
+		v2: func(context.Context) bool { return v2 },
+	})
+	defer svc.Wait()
+	offers := func(url string, headers map[string]string, serve func(http.ResponseWriter, *http.Request)) bool {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", headers["Authorization"])
+		w := httptest.NewRecorder()
+		serve(w, req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"name":"html_render"`) {
+			t.Fatalf("%s = %d %s", url, w.Code, w.Body.String())
+		}
+		return strings.Contains(w.Body.String(), `"name":"suggest_replies"`)
+	}
+	session := func(id string) bool {
+		url, headers, _ := svc.ForSession(id)
+		return offers(url, headers, func(w http.ResponseWriter, r *http.Request) { svc.ServeSession(w, r, id) })
+	}
+	if !session("orch-1") || session("worker-1") {
+		t.Fatal("want quick replies for the orchestrator and not for its worker")
+	}
+	sideURL, sideHeaders, _ := svc.ForSide("btw-run1-side-1")
+	if offers(sideURL, sideHeaders, func(w http.ResponseWriter, r *http.Request) { svc.ServeSide(w, r, "btw-run1-side-1") }) {
+		t.Fatal("a side chat was offered quick replies")
+	}
+	v2 = false
+	if session("orch-1") {
+		t.Fatal("a V1 orchestrator was offered quick replies")
 	}
 }

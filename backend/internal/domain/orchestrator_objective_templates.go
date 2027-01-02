@@ -28,21 +28,14 @@ const MorningBriefRoutineName = orchestratorv2.MorningBriefRoutineName
 
 const dailyProgressName = orchestratorv2.DailyProgressRoutineName
 
-// UpdateObjectiveRoutines reconciles only schedules added by the objective.
-// A nil brief leaves the current choice alone unless the objective changed.
-func (cfg *ProjectConfig) UpdateObjectiveRoutines(changed bool, brief *bool, now time.Time) {
-	if changed {
-		cfg.Routines = slices.DeleteFunc(cfg.Routines, func(r OrchestratorRoutine) bool { return r.ObjectiveManaged })
-	}
-	if changed && cfg.Identity != nil && cfg.Identity.SetUp {
-		cfg.SeedObjectiveRoutines(cfg.Identity.ObjectiveTemplate, now)
-	}
+// setMorningBrief turns the objective's daily brief on or off; nil leaves it.
+func (cfg *ProjectConfig) setMorningBrief(brief *bool, now time.Time) {
 	if brief == nil {
 		return
 	}
 	if !*brief {
 		before := len(cfg.Routines)
-		cfg.Routines = slices.DeleteFunc(cfg.Routines, func(r OrchestratorRoutine) bool { return r.ObjectiveManaged && r.DeliversDigest })
+		cfg.Routines = slices.DeleteFunc(slices.Clone(cfg.Routines), func(r OrchestratorRoutine) bool { return r.ObjectiveManaged && r.DeliversDigest })
 		if before > 0 && len(cfg.Routines) == 0 && cfg.Identity != nil && cfg.Identity.SetUp && cfg.Identity.ObjectiveTemplate == "" {
 			cfg.SeedObjectiveRoutines("", now)
 		}
@@ -53,15 +46,25 @@ func (cfg *ProjectConfig) UpdateObjectiveRoutines(changed bool, brief *bool, now
 			return
 		}
 	}
-	// A custom objective uses either the starter daily check or a daily brief.
-	cfg.Routines = slices.DeleteFunc(cfg.Routines, func(r OrchestratorRoutine) bool { return r.ObjectiveManaged && r.Name == dailyProgressName })
-	cfg.Routines = append(cfg.Routines, objectiveRoutine(now, MorningBriefRoutineName, orchestratorv2.ObjectiveRoutineSchedule, orchestratorv2.MorningBriefInstruction, true))
+	// A custom objective uses either the starter daily check or a daily brief, at the same time and as paused as it was.
+	routine := objectiveRoutine(now, MorningBriefRoutineName, orchestratorv2.ObjectiveRoutineSchedule, orchestratorv2.MorningBriefInstruction, true)
+	for _, r := range cfg.objectiveRoutines() {
+		r.Name, r.Instruction, r.DeliversDigest = routine.Name, routine.Instruction, true
+		routine = r
+	}
+	cfg.setObjectiveRoutines([]OrchestratorRoutine{routine})
 }
 
 // SeedObjectiveRoutines applies defaults once at creation, or when the objective changes. Respect supplied schedules.
 // Without an objective there is nothing to check on, so it adds nothing.
 func (cfg *ProjectConfig) SeedObjectiveRoutines(template string, now time.Time) {
-	if len(cfg.Routines) != 0 || cfg.Identity == nil || strings.TrimSpace(cfg.Identity.Objective) == "" {
+	if len(cfg.Routines) == 0 {
+		cfg.addObjectiveRoutine(template, now)
+	}
+}
+
+func (cfg *ProjectConfig) addObjectiveRoutine(template string, now time.Time) {
+	if cfg.Identity == nil || strings.TrimSpace(cfg.Identity.Objective) == "" {
 		return
 	}
 	if brief, ok := orchestratorv2.TemplateBrief(template); ok {
@@ -69,6 +72,17 @@ func (cfg *ProjectConfig) SeedObjectiveRoutines(template string, now time.Time) 
 		return
 	}
 	cfg.Routines = append(cfg.Routines, objectiveRoutine(now, dailyProgressName, orchestratorv2.ObjectiveRoutineSchedule, orchestratorv2.DailyProgressInstruction, false))
+}
+
+// AcceptObjective makes an objective the user agreed to in chat the orchestrator's own, with the daily check and PR watch
+// it was offered with. The check is added next to schedules the project already has.
+func (cfg *ProjectConfig) AcceptObjective(objective string, prWatch bool, now time.Time) ObjectiveEffect {
+	effect := cfg.EditIdentity(OrchestratorIdentityEdit{Objective: &objective}, now)
+	cfg.Identity.PRWatch = cfg.Identity.PRWatch || prWatch
+	if len(cfg.objectiveRoutines()) == 0 {
+		cfg.addObjectiveRoutine("", now)
+	}
+	return effect
 }
 
 func objectiveRoutine(now time.Time, name, schedule, instruction string, digest bool) OrchestratorRoutine {

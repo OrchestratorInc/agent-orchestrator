@@ -1,4 +1,5 @@
 import { Platform, StyleSheet, Text } from "react-native";
+import { canStartSessions } from "../../shared/session/session-unavailable-agents";
 import { AgentLogo } from "./AgentLogo";
 import type { RankedAgent } from "./agentPicker";
 import { haptics } from "./haptics";
@@ -53,7 +54,7 @@ export function AgentPickerSheet({
 				detail: agent.status || undefined,
 				// Amber for something you can act on, muted for a missing install —
 				// desktop's tone split.
-				warn: agent.availability === "auth-unknown" || agent.availability === "needs-auth",
+				warn: canStartSessions(agent.id) && (agent.availability === "auth-unknown" || agent.availability === "needs-auth"),
 				// Genuinely disabled, not just ignored on press. The previous picker
 				// let you tap an unusable agent and silently did nothing.
 				disabled: !agent.selectable,

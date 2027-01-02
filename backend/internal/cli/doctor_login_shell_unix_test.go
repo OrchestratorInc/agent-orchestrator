@@ -264,7 +264,7 @@ func TestDoctorLoginShellPassesWhereAORepins(t *testing.T) {
 func TestDoctorLoginShellPinsWhatSessionsPin(t *testing.T) {
 	root := t.TempDir()
 	app := writeLoginShellFixture(t, filepath.Join(root, "app", "ao"))
-	writeLoginShellFixture(t, filepath.Join(root, "app", "tmux"))
+	writeLoginShellFixture(t, filepath.Join(root, "app", "gh"))
 	dataDir := filepath.Join(root, "data")
 	t.Setenv("SHELL", "/bin/zsh")
 	t.Setenv("PATH", "/usr/bin:/bin")

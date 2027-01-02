@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudGitHubAppRepositories } from "../hooks/useCloudGitHubAppRepositories";
+import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCoderTemplates } from "../hooks/useCoderTemplates";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
@@ -81,7 +82,8 @@ export function CloudAgentSetupStep({
 	const { t } = useTranslation();
 	const connections = useProviderConnections();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data), [connections.data]);
+	const { chatHarnesses } = useCloudOffering();
+	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data, undefined, chatHarnesses), [connections.data, chatHarnesses]);
 	const readyAgentId = cloudAgents.find((agent) => agent.authentication.state === "authorized")?.id ?? "";
 	const [workerAgent, setWorkerAgent] = useState(readyAgentId);
 	const [orchestratorAgent, setOrchestratorAgent] = useState(readyAgentId);
@@ -90,10 +92,11 @@ export function CloudAgentSetupStep({
 	// once the connections list refetches — fill the still-empty selects with it
 	// rather than forcing the user to reopen this step.
 	useEffect(() => {
-		if (readyAgentId === "") return;
-		setWorkerAgent((current) => (current === "" ? readyAgentId : current));
-		setOrchestratorAgent((current) => (current === "" ? readyAgentId : current));
-	}, [readyAgentId]);
+		// Also replaces a choice Cloud has stopped offering while this step was open.
+		const offered = (current: string) => cloudAgents.some((agent) => agent.id === current) ? current : readyAgentId;
+		setWorkerAgent(offered);
+		setOrchestratorAgent(offered);
+	}, [cloudAgents, readyAgentId]);
 
 	const anyAgentReady = cloudAgents.some((agent) => agent.authentication.state === "authorized");
 	const canCreate = !isCreating && workerAgent !== "" && orchestratorAgent !== "" && !templateMissing && !createBlocked;

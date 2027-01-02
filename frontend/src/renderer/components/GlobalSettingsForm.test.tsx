@@ -4,8 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
 import { GlobalSettingsForm, type GlobalSettingsSection } from "./GlobalSettingsForm";
+import { apiClient } from "../lib/api-client";
 import { newChatDraftScope, readChatSessionDraft } from "../lib/chat-drafts";
+import { buildSettingsCommands } from "../lib/palette-registry";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
+import { findSettingsTarget } from "../lib/settings-focus";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
 import { useTerminalShellStore } from "../stores/terminal-shell-store";
@@ -24,7 +27,7 @@ vi.mock("../lib/telemetry", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../lib/telemetry")>()),
 	captureRendererEvent: captureRendererEventMock,
 }));
-vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }) }));
+vi.mock("../lib/shell-context", () => ({ useShell: () => ({ daemonStatus: { state: "ready" } }), useShellMaybe: () => null }));
 
 vi.mock("./settings/HarnessSettingsSection", () => ({
 	HarnessSettingsSection: (props: { focusAgentId?: string; hostId?: string; titleHidden?: boolean }) => {
@@ -131,7 +134,7 @@ vi.mock("../lib/bridge", () => ({
 		triage: { launch: triageLaunch },
 		clipboard: { writeText },
 		daemon: { getStatus: getDaemonStatus },
-		remotes: { list: vi.fn(async () => []), setLend: vi.fn(), onLendChanged: () => () => undefined },
+		remotes: { list: vi.fn(async () => []), setLend: vi.fn(), onLendChanged: () => () => undefined, takePendingAddLink: vi.fn(async () => null), onAddLink: vi.fn(() => () => undefined) },
 		cliLink: {
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
@@ -397,6 +400,18 @@ describe("GlobalSettingsForm", () => {
 		renderForm("general");
 		expect(await screen.findByRole("switch", { name: "Developer mode" })).toHaveAttribute("aria-checked", "false");
 		expect(screen.getByTestId("default-cloud-sandbox-section")).toBeInTheDocument();
+	});
+
+	it("shows Orchestrator V2 right after Appearance without Developer mode, off by default", async () => {
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) =>
+			(path === "/api/v1/settings" ? { data: { orchestratorMode: "v1" } } : { data: undefined }) as never);
+		renderForm("general");
+		const toggle = await screen.findByRole("switch", { name: "Orchestrator V2" });
+		get.mockRestore();
+		expect(toggle).not.toBeChecked();
+		expect(screen.getByRole("switch", { name: "Developer mode" })).not.toBeChecked();
+		const section = toggle.closest("section");
+		expect(section?.previousElementSibling).toContainElement(screen.getByRole("heading", { name: "Appearance" }));
 	});
 
 	it("reveals the Orchestrator attribution beta switch only in Developer mode", async () => {
@@ -1128,4 +1143,43 @@ it("keeps running version separate while live download progress becomes install 
 	act(() => emit({ state: "downloaded", version: "2.0.0" }));
 	expect(screen.getByRole("button", { name: "Restart & install" })).toBeEnabled();
 	expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0");
+});
+
+// Every state-dependent row is on screen here, so a miss means the palette entry
+// names a label its page never shows.
+describe("command palette settings entries", () => {
+	const rows = buildSettingsCommands(appI18n.t.bind(appI18n), { developerMode: true, diagnostics: true, mac: true })
+		.flatMap(({ id, action }) => (action?.kind === "open-settings-section" && action.focus ? [{ id, section: action.section, label: action.focus }] : []));
+
+	it.each([...new Set(rows.map((row) => row.section))])("each land on a row of the %s page", async (section) => {
+		isMacPlatform.mockReturnValue(true);
+		isWindowsPlatform.mockReturnValue(false);
+		useUiStore.setState({ developerMode: true });
+		getUpdate.mockResolvedValue({ enabled: true, channel: "latest", nightlyAck: false, feature: { pr: 7, title: "Example" } });
+		featListBuilds.mockResolvedValue([{ pr: 7, title: "Example" }]);
+		const get = vi.spyOn(apiClient, "GET").mockImplementation(async (path) => {
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], cloudEnabled: false, localEnabled: true, localOnly: false, sessionRetentionDays: 30, orchestratorMode: "v1" } } as never;
+			if (path === "/api/v1/mobile/devices") return { data: { devices: [{ id: "phone", kind: "device", deviceName: "Phone", platform: "ios", live: true }] } } as never;
+			if (path === "/api/v1/mobile/status") {
+				return { data: {
+					enabled: true, host: "192.168.1.42", port: 3011, password: "fake-password-for-testing", requireDeviceCredentials: true, hostId: "h_fixture", warning: "",
+					endpoints: [{ kind: "lan", host: "192.168.1.42", port: 3011, secure: false }],
+					securePairing: { enabled: false, available: false, active: false, host: "", port: 0, reason: "" },
+					keepAwake: { supported: true, enabled: false, active: false, hasBattery: true, lidSupported: true },
+				} } as never;
+			}
+			return { error: { message: `Unexpected GET ${path}` } } as never;
+		});
+		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: { code: "Code1234", expiresAt: new Date(Date.now() + 600_000).toISOString() } } as never);
+		try {
+			renderForm(section);
+			await waitFor(() => {
+				const page = screen.getByLabelText("Settings");
+				expect(rows.filter((row) => row.section === section && !findSettingsTarget(page, row.label)).map((row) => row.id)).toEqual([]);
+			}, { timeout: 3_000 });
+		} finally {
+			get.mockRestore();
+			post.mockRestore();
+		}
+	});
 });

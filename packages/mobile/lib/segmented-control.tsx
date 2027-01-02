@@ -1,5 +1,5 @@
 import { Picker, Text } from "@expo/ui/swift-ui";
-import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
+import { disabled as disabledModifier, pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { haptics } from "./haptics";
 import type { SegmentedControlProps } from "./segmented-control.types";
 import { useThemeState } from "./ThemeProvider";
@@ -11,7 +11,7 @@ export type { SegmentedControlProps } from "./segmented-control.types";
  * A few mutually exclusive choices as a SwiftUI segmented Picker; Material 3
  * segmented buttons in ./segmented-control.android.
  */
-export function SegmentedControl<T extends string>({ options, value, onChange, label, testID, width }: SegmentedControlProps<T>) {
+export function SegmentedControl<T extends string>({ options, value, onChange, label, testID, width, disabled = false }: SegmentedControlProps<T>) {
 	const { scheme } = useThemeState();
 	return (
 		<InlineHost matchContents={{ vertical: true }} colorScheme={scheme} style={{ width }}>
@@ -23,7 +23,7 @@ export function SegmentedControl<T extends string>({ options, value, onChange, l
 					haptics.select();
 					onChange(next);
 				}}
-				modifiers={[pickerStyle("segmented")]}
+				modifiers={[pickerStyle("segmented"), disabledModifier(disabled)]}
 				testID={testID}
 			>
 				{options.map((option) => (

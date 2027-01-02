@@ -28,7 +28,7 @@ func TestConfigEditRetriesOnAFreshReadWhenAnotherEditWon(t *testing.T) {
 			gets++
 			_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "project": map[string]any{"id": "demo", "config": stored, "configRevision": rev()}})
 			if gets == 1 {
-				stored = map[string]any{"paused": true}
+				stored = map[string]any{"paused": true, "routines": []any{map[string]any{"id": "rt_other", "name": "Other", "schedule": "0 8 * * *", "instruction": "Other"}}}
 				revision++
 			}
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/projects/demo/config":
@@ -53,8 +53,9 @@ func TestConfigEditRetriesOnAFreshReadWhenAnotherEditWon(t *testing.T) {
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
 
-	if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"orchestrator", "routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "Summarize"); err != nil {
+	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+		"orchestrator", "routine", "add", "demo", "--name", "Morning brief", "--schedule", "0 9 * * *", "Summarize")
+	if err != nil {
 		t.Fatalf("routine add failed: %v\nstderr=%s", err, errOut)
 	}
 	mu.Lock()
@@ -63,8 +64,16 @@ func TestConfigEditRetriesOnAFreshReadWhenAnotherEditWon(t *testing.T) {
 		t.Fatalf("PUT base revisions = %q, want a stale write then a retry on the fresh read", puts)
 	}
 	routines, _ := stored["routines"].([]any)
-	if stored["paused"] != true || len(routines) != 1 {
-		t.Fatalf("stored config = %+v, want the pause kept and the routine added", stored)
+	if stored["paused"] != true || len(routines) != 2 {
+		t.Fatalf("stored config = %+v, want the other edit kept and the routine added", stored)
+	}
+	other, _ := routines[0].(map[string]any)
+	added, _ := routines[1].(map[string]any)
+	if other["id"] != "rt_other" || other["schedule"] != "0 8 * * *" || other["instruction"] != "Other" {
+		t.Fatalf("other routine = %+v, want it unchanged", other)
+	}
+	if id, _ := added["id"].(string); id == "" || !strings.Contains(out, "added routine "+id) {
+		t.Fatalf("output = %q, want the saved routine's id %v", out, added["id"])
 	}
 }
 

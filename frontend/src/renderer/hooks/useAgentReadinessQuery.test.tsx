@@ -119,6 +119,28 @@ describe("agent readiness query", () => {
 			unmount();
 		} finally { vi.useRealTimers(); }
 	});
+
+	it("keeps reading after a first check fails, until the daemon's retry answers", async () => {
+		vi.useFakeTimers();
+		try {
+			const ready = agentReadiness("codex", "Codex");
+			const failed = { ...ready, installation: { ...ready.installation, state: "unknown", checkedAt: null }, authentication: { ...ready.authentication, state: "unknown", attemptedAt: null, checkedAt: null } };
+			getMock.mockResolvedValue({ data: { agents: [failed] } });
+			const { result, unmount } = renderHook(() => useAgentReadinessQuery(true, undefined, { followFirstChecks: true }), { wrapper: wrapper(new QueryClient()) });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			expect(result.current.data?.agents[0]?.installation.state).toBe("unknown");
+			getMock.mockResolvedValue({ data: { agents: [ready] } });
+			await act(async () => { await vi.advanceTimersByTimeAsync(29_000); });
+			expect(getMock).toHaveBeenCalledTimes(1);
+			await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+			expect(getMock).toHaveBeenCalledTimes(2);
+			expect(result.current.data?.agents[0]?.installation.state).toBe("installed");
+			const reads = getMock.mock.calls.length;
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(getMock).toHaveBeenCalledTimes(reads);
+			unmount();
+		} finally { vi.useRealTimers(); }
+	});
 });
 
 describe("project agent defaults", () => {

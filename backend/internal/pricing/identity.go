@@ -177,6 +177,18 @@ func CanonicalModelID(providerID, raw string) string {
 	return modelID
 }
 
+// catalogModelID is CanonicalModelID for a name a gateway may have written: "x-ai/grok-4.6", "anthropic/claude-haiku-5.5".
+func catalogModelID(providerID, raw string) string {
+	modelID := CanonicalModelID(providerID, raw)
+	if vendor, name, ok := strings.Cut(modelID, "/"); ok && CanonicalProviderID(vendor) == providerID {
+		modelID = name
+	}
+	if providerID == "anthropic" {
+		modelID = strings.ReplaceAll(modelID, ".", "-")
+	}
+	return modelID
+}
+
 // Service tiers the catalog prices apart from a model's standard rates.
 const (
 	ServiceTierPriority  = "priority"

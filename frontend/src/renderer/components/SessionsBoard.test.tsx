@@ -1277,7 +1277,10 @@ describe("SessionsBoard", () => {
 
 	it("opens over any page from a request, without a board or navigation", async () => {
 		workspaceQueryMock.mockReturnValue({
-			data: twoProjectsWithArchives(),
+			data: [
+				...twoProjectsWithArchives(),
+				{ ...workspaceWithSessions([terminatedSession({ id: "cloud-worker", title: "dead cloud worker" })]), kind: "cloud" },
+			],
 			isError: false,
 			isSuccess: true,
 		});
@@ -1297,13 +1300,14 @@ describe("SessionsBoard", () => {
 		document.body.append(opener);
 
 		// What the sidebar's menu and Cmd+K do.
-		act(() => useUiStore.getState().openArchive({ projectId: "p1", query: "dead", returnFocus: opener }));
+		act(() => useUiStore.getState().openArchive({ projectId: "p1", cloudProject: false, query: "dead", returnFocus: opener }));
 
 		const archive = await screen.findByRole("dialog", { name: "Archived sessions" });
 		const search = within(archive).getByRole("combobox");
 		expect(search).toHaveValue("dead");
 		expect(await within(archive).findByText("dead worker")).toBeInTheDocument();
 		expect(within(archive).queryByText("p2 worker")).not.toBeInTheDocument();
+		expect(within(archive).queryByText("dead cloud worker")).not.toBeInTheDocument();
 		expect(search).toHaveFocus();
 
 		await userEvent.keyboard("{Escape}");
@@ -2240,10 +2244,10 @@ describe("SessionsBoard artifacts", () => {
 
 		const list = await screen.findByTestId("board-session-artifacts");
 		const links = within(list).getAllByRole("button", { name: /^Open artifact / });
-		expect(links.map((link) => link.textContent)).toEqual(["newest.html", "middle.md"]);
+		expect(links.map((link) => link.textContent)).toEqual(["Newest", "Middle"]);
 		expect(list).toHaveTextContent("+2 more");
 
-		await userEvent.click(screen.getByRole("button", { name: "Open artifact middle.md" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open artifact Middle" }));
 
 		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({
 			sessionId: "s-art",
@@ -2328,23 +2332,23 @@ describe("SessionsBoard artifacts", () => {
 		});
 		renderBoard("p1");
 		await userEvent.click(await screen.findByRole("button", { name: "+1 more" }));
-		const row = screen.getByRole("button", { name: "Open artifact c.md" });
+		const row = screen.getByRole("button", { name: "Open artifact C" });
 		fireEvent.pointerOver(row, { pointerType: "mouse", clientX: 0, clientY: 0 });
 		fireEvent.pointerMove(row, { pointerType: "mouse", clientX: 0, clientY: 0 });
 		await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
-		expect(screen.queryByRole("status", { name: "c.md" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("status", { name: "C" })).not.toBeInTheDocument();
 
 		if (interaction === "pointer") {
 			fireEvent.pointerMove(row, { pointerType: "mouse", clientX: 10, clientY: 10 });
-			expect(screen.queryByRole("status", { name: "c.md" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("status", { name: "C" })).not.toBeInTheDocument();
 			await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
 			fireEvent.pointerMove(row, { pointerType: "mouse", clientX: 20, clientY: 20 });
 			await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
-			expect(screen.queryByRole("status", { name: "c.md" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("status", { name: "C" })).not.toBeInTheDocument();
 		} else {
 			fireEvent.focus(row);
 		}
-		expect(await screen.findByRole("status", { name: "c.md" })).toBeInTheDocument();
+		expect(await screen.findByRole("status", { name: "C" })).toBeInTheDocument();
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 

@@ -1,11 +1,24 @@
 ---
 name: ao-desktop-dev
-description: Launch, restart, or troubleshoot the real AO Electron desktop app from this repository; run a checkout against isolated or real local AO data; combine PR branches for local UI review; and diagnose stale Electron processes, port conflicts, or preload bridge mismatches. Use whenever asked to run, open, show, or visually verify AO frontend changes in the actual desktop app rather than ao preview, dev:web, or mock data.
+description: Launch, restart, or troubleshoot the real AO Electron desktop app from this repository when a change requires real Electron, native OS behavior, or a live daemon/PTY; run a checkout against isolated or real local AO data; combine PR branches for local UI review; and diagnose stale Electron processes, port conflicts, or preload bridge mismatches. For renderer-only screenshots, GIFs, and visual checks, use `npm run web:capture` / `npm run web:preview` in `frontend/` first and fall back to this skill only when Electron is required.
 ---
 
 # AO Desktop Dev
 
 Run the Electron application from the current checkout and verify it in the native window. Keep the dev daemon, renderer, Electron preload, and selected data mode explicit so the user never reviews a mock or stale build by accident.
+
+## Use the web path first unless Electron is required
+
+For routine frontend screenshots, GIFs, and renderer visual verification, **do not launch Electron** — use `npm run web:capture` or `npm run web:preview` in `frontend/` instead. It starts Vite + headless Chromium on an auto-picked free port with the Rosé Pine dark theme, fixed viewports, sample workspaces (or `--daemon http://127.0.0.1:<isolated-port>` for a read-only snapshot of an isolated daemon, refusing `3001`), zero `AO_*` env leakage, and no writes to `~/.ao`. `web:preview` reuses this worktree's running server; stop it only with `npm run web:preview -- --stop`, never with `pkill` or `kill` by name, which also kills other worktrees' previews. On Windows, stop it with Ctrl+C in its terminal.
+
+Fall back to this skill (the full Electron app) **only** when the change needs:
+
+- **Electron main/preload/IPC:** `src/main.ts`, `src/main/*`, `src/preload.ts`, Forge config, or auto-updater flows.
+- **Native window & OS chrome:** macOS window translucency/vibrancy, traffic lights, titlebar drag regions, fullscreen/zoom, native app menus, tray/dock badges, or OS notifications/sounds.
+- **Native Browser panel:** `WebContentsView` composition, profile menus, page annotations, downloads, or DevTools docking.
+- **Live terminals & agents:** real terminal streaming (`/mux`), shell terminal spawning, or running actual coding agents.
+- **Live daemon & filesystem integration:** mutating REST calls, SQLite migrations/state, SSE event delivery, backend Go API changes, OS file pickers (`chooseDirectory`), editor handoff, `localFile`, `cloudShare`, or `vault`.
+- **Desktop-only auth/hardware:** WorkOS/OAuth Cloud sign-in, native dictation audio/models, or remote host SSH/Tailscale connections.
 
 ## Choose the data mode
 
@@ -16,7 +29,7 @@ Ask only when the request does not make the desired data source clear.
 - Never set `AO_ALLOW_NEWER_SCHEMA` against real data. It is the escape hatch for switching branches on the shared isolated `~/.ao/dev/data`; in real-data mode it would let an older checkout open a database the installed app has already migrated past it, instead of refusing.
 - Never try to attach an unpackaged Electron app directly to a packaged daemon from another checkout. The supervisor intentionally rejects daemon identity mismatches.
 - Warn before actions in real-data mode that create, terminate, rename, or otherwise mutate sessions. Merely opening and inspecting the UI is expected.
-- Real-data mode reads the same database as the installed app, and only one daemon can own a data directory. Quit the packaged app first: while its daemon runs, the dev daemon waits for the data-dir lock (9 x `AO_SHUTDOWN_TIMEOUT` + 18s, 108s by default) and then exits with code 75. The dev window is marked with an `Agent Orchestrator (dev)` title, an orange-badged `DEV` dock icon, and an in-app `dev` badge — verify those markers before acting.
+- Real-data mode reads the same database as the installed app, and only one daemon can own a data directory. Quit the packaged app first: while its daemon runs, the dev daemon waits for the data-dir lock (9 x `AO_SHUTDOWN_TIMEOUT` + 18s, 108s by default) and then exits with code 75. The dev app is named `Orchestrator Dev · <worktree number>` in its window title, Dock tooltip and menu bar, shows an orange Ruto with a `DEV` badge in the Dock, and has an in-app `dev` badge — verify those markers before acting.
 
 ## Preflight
 
@@ -49,8 +62,10 @@ PORT=$(for p in $(seq 3500 3599); do lsof -nP -iTCP:$p -sTCP:LISTEN >/dev/null |
 mkdir -p "$BASE"
 cd frontend
 tmux -L ao-dev new-session -d -s "$NAME" \
-  "env -u AO_SESSION_ID AO_DATA_DIR=$BASE/data AO_RUN_FILE=$BASE/running.json AO_DEV_ELECTRON_DIR=$BASE/electron AO_PORT=$PORT npm run dev 2>&1 | tee $BASE.log"
+  "env -u AO_SESSION_ID AO_DATA_DIR=$BASE/data AO_RUN_FILE=$BASE/running.json AO_DEV_ELECTRON_DIR=$BASE/electron AO_PORT=$PORT AO_DEV_SKIP_INTRO=1 npm run dev 2>&1 | tee $BASE.log"
 ```
+
+`AO_DEV_SKIP_INTRO=1` opens the app without onboarding and without the optional tips, offers and update cards that appear later. It works only in dev builds and records nothing as seen. **Leave it out when you work on or test onboarding or one of those screens.** Errors, permission prompts, confirmations, sign-in and the empty Add Project page still show. The value is read when Vite starts, so changing it needs a relaunch, not `rs`.
 
 Wait for `Launched Electron app` and `daemon listening` on `$PORT` in `$BASE.log` (about 25 s from a warm checkout). Restart the main process with `tmux -L ao-dev send-keys -t "$NAME" rs Enter`. Report the branch, port and data directory.
 
@@ -58,7 +73,7 @@ Without tmux, or on Windows, run Forge in the foreground with the shared isolate
 
 ```bash
 cd frontend
-env -u AO_DATA_DIR -u AO_RUN_FILE -u AO_PORT npm run dev
+env -u AO_DATA_DIR -u AO_RUN_FILE -u AO_PORT AO_DEV_SKIP_INTRO=1 npm run dev
 ```
 
 On PowerShell:
@@ -66,8 +81,11 @@ On PowerShell:
 ```powershell
 Set-Location frontend
 Remove-Item Env:AO_DATA_DIR, Env:AO_RUN_FILE, Env:AO_PORT -ErrorAction SilentlyContinue
+$env:AO_DEV_SKIP_INTRO = "1"
 npm run dev
 ```
+
+PowerShell keeps the variable for later launches in the same window. To see onboarding and tips again, run `Remove-Item Env:AO_DEV_SKIP_INTRO -ErrorAction SilentlyContinue` before relaunching.
 
 ### Real-data mode
 
@@ -85,7 +103,7 @@ PowerShell equivalent:
 ```powershell
 Set-Location frontend
 $realAoData = if ($env:AO_DATA_DIR) { $env:AO_DATA_DIR } else { Join-Path $HOME ".ao/data" }
-Remove-Item Env:AO_RUN_FILE, Env:AO_PORT -ErrorAction SilentlyContinue
+Remove-Item Env:AO_RUN_FILE, Env:AO_PORT, Env:AO_DEV_SKIP_INTRO -ErrorAction SilentlyContinue
 $env:AO_DATA_DIR = $realAoData
 npm run dev
 ```
@@ -106,6 +124,8 @@ If several AO windows exist, identify the newest Electron main process belonging
 ```bash
 osascript -e 'tell application "System Events" to set frontmost of first process whose unix id is <verified-pid> to true'
 ```
+
+Take pictures and recordings at a device pixel ratio of 2. On a display with a ratio of 1, such as Xvfb, start the app with Chromium's `--force-device-scale-factor=2` and use a screen twice as wide and high, or text comes out blurry.
 
 Do not claim real data from appearance alone. Verify the selected data directory and successful API responses. Do not claim visual success from compilation alone; interact with the requested flow in Electron or ask the user for a screenshot when screen capture is unavailable.
 
@@ -133,15 +153,19 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
 
 ## Stop without collateral damage
 
-1. Send Ctrl+C to the dev process (`tmux -L ao-dev send-keys -t "$NAME" C-c` for the default launch) and wait briefly for Electron and its managed daemon to exit. Then kill the tmux session with `tmux -L ao-dev kill-session -t "$NAME"`.
-2. Re-run the checkout-scoped process query. If the exact process group remains, identify the group created by this launch before sending `TERM` to that group.
-3. On Windows, terminate the verified parent tree only. Never use a broad Electron, Node, Go, or port-based kill.
-4. Confirm the captured Electron PID and dev daemon listener are gone. Leave installed AO and other worktrees untouched.
+Quit the dev app gracefully. Never `kill -9`, `pkill` or `killall` Electron, and never kill its tmux session while Electron still runs: a force-killed app can leave a dead Dock tile until the user logs out.
+
+1. From `frontend/`, run `npm run dev:stop`. It finds only this checkout's Electron main process and Forge, sends SIGTERM (a dev build then quits fully instead of hiding to the menu bar tray), waits up to 30 s (`npm run dev:stop -- --timeout <seconds>`), and sends SIGKILL only to what is still running, which it reports.
+2. Only after it returns, end the tmux session with `tmux -L ao-dev kill-session -t "$NAME"`. The `ao-dev` server exits on its own with its last session.
+3. On a branch without `dev:stop`, send `kill -TERM` to the verified Electron main PID from the checkout-scoped process query and wait for it to exit. Older builds hide to the tray on SIGTERM instead of quitting; only then, after 30 s, send `kill -KILL` to that PID.
+4. On Windows, press Ctrl+C in the Forge terminal, or terminate the verified parent tree only. Never use a broad Electron, Node, Go, or port-based kill.
+5. Re-run the checkout-scoped process query and confirm the Electron PID and dev daemon listener are gone. Leave installed AO and other worktrees untouched.
+6. Stop a web preview or capture with `npm run web:preview -- --stop` in `frontend/`. Never `pkill` or `kill` it by script name or port. On Windows, use Ctrl+C in its terminal.
 
 ## Common mistakes
 
 - `ao preview` controls the Orchestrator Browser panel; it does not launch the desktop shell.
-- `npm run dev:web` is useful for browser-only renderer work but does not provide Electron APIs or native chrome.
+- `npm run web:capture` / `npm run web:preview` is the default path for renderer screenshots, GIFs, and UI iteration (free port, Rosé Pine dark theme, sample fixtures, `--sample v2` for Orchestrator V2 bots, workers and a live bot chat, or read-only `--daemon` snapshot). Bare `npm run dev:web` starts Vite alone without the preview bridge or fixed theme/viewport defaults. Neither provides Electron APIs or native chrome.
 - Renderer URLs can move from `5173` when a port is occupied. Trust Forge's printed URL rather than assuming one.
 - Multiple dev instances share `~/.ao/dev/electron` by default, and Chromium's
   singleton lock lives in the profile, so a second checkout's `npm run dev`
@@ -154,10 +178,11 @@ Once one PR merges, prefer rebasing the remaining PR onto current `main`; the no
     AO_DEV_ELECTRON_DIR="$HOME/.ao/dev/<name>/electron" \
     AO_RUN_FILE="$HOME/.ao/dev/<name>/running.json" \
     AO_DATA_DIR="$HOME/.ao/dev/<name>/data" \
+    AO_DEV_SKIP_INTRO=1 \
     npm run dev
   ```
 
-  Without all four the instances still collide, on the profile lock, the run
+  Without the first four the instances still collide, on the profile lock, the run
   file, the daemon's SQLite data, or the daemon port: with `AO_PORT` unset
   every dev instance uses 3002, and the one that starts second shuts down the
   first one's daemon to take the port.

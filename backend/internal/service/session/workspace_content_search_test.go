@@ -26,12 +26,15 @@ func searchContentPaths(t *testing.T, svc *Service, query string) ([]string, []W
 
 func TestSearchWorkspaceContentRanksBestLinePerFile(t *testing.T) {
 	repo := newWorkspaceRepo(t)
+	runGit(t, repo, "config", "--local", "submodule.recurse", "true")
+	runGit(t, repo, "config", "--local", "grep.column", "true")
 	writeWorkspaceFile(t, repo, "src/palette.ts", "import x from 'y';\nexport function closePalette() {}\n")
 	writeWorkspaceFile(t, repo, "src/caller.ts", "// we close the palette here\n")
 	writeWorkspaceFile(t, repo, "src/palette.test.ts", "closePalette();\n")
 	writeWorkspaceFile(t, repo, "notes/untracked.md", "Untracked notes call closePalette too.\n")
 	writeWorkspaceFile(t, repo, "node_modules/pkg/index.js", "closePalette();\n")
 	writeWorkspaceFile(t, repo, "src/image.bin", "closePalette\x00\x01")
+	runGit(t, repo, "add", "src")
 	svc := workspaceReviewService(t, repo)
 
 	// Filler words drop out; the declaration ranks first; ignored, binary and

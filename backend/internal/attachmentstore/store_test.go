@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -676,5 +677,98 @@ func TestStoreRejectsUnsafeNamesAndDoesNotImportSymlinks(t *testing.T) {
 	}
 	if _, _, err := store.Open(context.Background(), "ao-1", "attachment-link.png"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Open symlink import error = %v, want not exist", err)
+	}
+}
+
+func TestReserveUploadRejectsOverflowBeforeWriting(t *testing.T) {
+	store := New(t.TempDir())
+	ctx := context.Background()
+	if _, err := store.ReserveUpload(ctx, []int64{12, 1<<63 - 1}); err == nil || !strings.Contains(err.Error(), "attachment 2") {
+		t.Fatalf("invalid allocation: %v", err)
+	}
+	release, err := store.ReserveUpload(ctx, []int64{12, 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if store.reserved != 0 {
+		t.Fatalf("storage still reserved: %d", store.reserved)
+	}
+}
+
+func TestReserveUploadSweepsBeforeRefusing(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	old, _, err := store.Upload(t.Context(), strings.NewReader("old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, uploadsDir, old)
+	stale := time.Now().Add(-UploadTTL - time.Minute)
+	if err := os.Chtimes(path, stale, stale); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReserveUpload(t.Context(), []int64{1<<63 - 1}); err == nil {
+		t.Fatal("expected reservation refusal")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expired upload remained: %v", err)
+	}
+}
+
+func TestAgentFileCancelledLockWait(t *testing.T) {
+	s := New(t.TempDir())
+	unlock, err := s.LockDelivery(t.Context(), "s1", "same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	second, err := s.LockDelivery(t.Context(), "s2", "same")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.LockDelivery(ctx, "s2", "same"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("already cancelled: %v", err)
+	}
+}
+
+func TestAgentFileCancelWhileWaitingForLock(t *testing.T) {
+	s := New(t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		unlock, err := s.LockDelivery(t.Context(), "s1", "same")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		ctx, cancel := context.WithCancel(t.Context())
+		result := make(chan error, 1)
+		go func() {
+			_, err := s.LockDelivery(ctx, "s1", "same")
+			result <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("waiting for another delivery: %v", err)
+			}
+		default:
+			t.Fatal("canceled waiter still blocked")
+		}
+	})
+}
+
+func TestAppendReferencesOmitsOnlyUnsuitableLabels(t *testing.T) {
+	refs := []string{".ao/attachments/attachment-1.txt", ".ao/attachments/attachment-2.txt"}
+	for _, invalid := range []string{"has\ttab.txt", "../other", "x\\z", ".", "..", "  ", "\uFEFF"} {
+		got := AppendReferences("Read", refs, invalid, "launch.txt")
+		if !strings.HasSuffix(got, "\n- "+refs[0]+"\n- "+refs[1]+` (name "launch.txt")`) {
+			t.Fatalf("label %q: %q", invalid, got)
+		}
 	}
 }

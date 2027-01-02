@@ -11,12 +11,14 @@ import { createListenPortScanner, parseRunFile } from "../shared/daemon-discover
 import { resolveDaemonFromPort, type DaemonProbe, type DaemonProber } from "../shared/daemon-attach";
 import { daemonExitReason } from "../shared/daemon-exit-reason";
 import { bundledDaemonMissingMessage } from "../shared/daemon-launch";
+import { dataDirHeld, refreshSlowDaemonStartupDetails, slowDaemonStartupStatus } from "../shared/daemon-startup-status";
 import { childStdioDrained } from "./child-stdio-drained";
+import { finishUpdateQuit } from "./update-quit";
 import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAliveForReplacement, portHolderPidToReplace, shouldReplaceDaemonForStartup } from "../shared/daemon-takeover";
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
 const functions = new Set([
-	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
+	"appendDaemonOutput", "startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
 	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
 ]);
@@ -70,7 +72,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		return child;
 	});
 	const ipc = new Map<string, () => Promise<unknown> | unknown>();
-	const app = Object.assign(new EventEmitter(), { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
+	const app = Object.assign(new EventEmitter(), { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn(), exit: vi.fn(), getPath: () => "/owned/electron" });
 	const fetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => new Response(null, { status: 204 }));
 	const replace = vi.fn(async () => undefined);
 	const inspect = vi.fn(async (_launch?: unknown, _probe?: DaemonProber): Promise<unknown> => null);
@@ -78,7 +80,6 @@ function setup(platform: "linux" | "win32" = "linux") {
 	const probe = vi.fn(async (_port: number, _endpoint: "healthz" | "readyz", _onTimeout?: () => void): Promise<DaemonProbe | null> => null);
 	const readProcessStartMs = vi.fn(async (_pid: number): Promise<number | null> => null);
 	const kill = vi.fn();
-	const stage = vi.fn(async (): Promise<void> => undefined);
 	const supervisorDisposed = vi.fn();
 	const establishSupervisorLink = vi.fn();
 	const daemonEnv = vi.fn((keep: boolean) => ({ AO_OWNER: keep ? "persistent" : "app" }));
@@ -108,12 +109,13 @@ function setup(platform: "linux" | "win32" = "linux") {
 		resolvedDaemonPort: () => 3001, readDaemonProbe: probe, daemonIdentityError: () => null,
 		runFilePath: () => "/owned/running.json", parseRunFile, readFile: read, rm: unlink,
 		portHolderPidToReplace, readProcessStartMs, processAlive: () => false,
-		existsSync: () => true, ensureBundledTmuxStaged: stage, keepDaemonAlive,
+		existsSync: () => true, keepDaemonAlive,
 		waitForFile: async () => true, BUNDLED_DAEMON_WAIT_MS: 10_000, bundledDaemonMissingMessage, daemonExitReason,
 		childStdioDrained, DAEMON_EXIT_DRAIN_MS: 250,
 		spawn, daemonEnv, browserRuntimeToken: "test-only", createListenPortScanner,
 		RUN_FILE_FRESHNESS_SKEW_MS: 1000, RUN_FILE_POLL_MS: 100, PORT_DISCOVERY_TIMEOUT_MS: 5000, DAEMON_PROBE_TIMEOUT_MS: 2000,
-		DAEMON_RESTART_STOP_TIMEOUT_MS: 5000, appendDaemonOutput: vi.fn(), slowDaemonStartupStatus: () => ({ state: "starting" }),
+		DAEMON_RESTART_STOP_TIMEOUT_MS: 5000, DATA_DIR_HELD_NOTICE_MS: 5000, MAX_DAEMON_OUTPUT_CHARS: 12_000,
+		dataDirHeld, refreshSlowDaemonStartupDetails, slowDaemonStartupStatus,
 		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
 		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftFlushGate: { intercept: () => false }, chatDraftRisks: [], chatDraftQuitConfirmed: false, browserCleanupComplete: true,
 		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
@@ -123,13 +125,13 @@ function setup(platform: "linux" | "win32" = "linux") {
 		remoteRegistry: { closeAll: async () => undefined }, cloudAgentProxy: { close: async () => undefined }, cloudDesktopProxy: { close: async () => undefined },
 		telemetryPolicyController: null,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
-		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
+		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(), finishUpdateQuit,
 		isUpdateRestartRequested: () => updateRestart, preserveAgentsOnQuit: false, systemSessionEnding: false,
 		quitTelemetry,
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {
-		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, stage, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
+		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
 		fetch, app,
 		enableQuitCleanup() {
 			vm.runInContext('browserCleanupComplete = false; daemonStatus = { state: "ready", port: 3001 };', context);
@@ -148,6 +150,9 @@ function setup(platform: "linux" | "win32" = "linux") {
 		scopeLaunchFailed: () => vm.runInContext("daemonScopeLaunchFailed", context),
 		rejectRuntime: () => vm.runInContext('handleBrowserRuntimeRejection("invalid-token")', context),
 		quit: () => app.emit("before-quit", { preventDefault: vi.fn() }),
+		hangBrowserCleanup(mainWindow: { isDestroyed: () => boolean; destroy: () => void }) {
+			Object.assign(context, { mainWindow, browserCleanupComplete: false, disposeAllBrowserViewHosts: () => new Promise<void>(() => {}) });
+		},
 		crash(code: number | null = 1, signal: string | null = null) { children.at(-1)!.emit("exit", code, signal); },
 	};
 }
@@ -168,6 +173,20 @@ describe("main.ts quit telemetry wiring", () => {
 		event.resolve();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
+	});
+
+	it("leaves no window without browser handlers when quit cleanup hangs, and still exits", async () => {
+		const h = setup();
+		const mainWindow = { isDestroyed: () => false, destroy: vi.fn() };
+		h.hangBrowserCleanup(mainWindow);
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.app.quit).toHaveBeenCalledOnce();
+		expect(mainWindow.destroy).not.toHaveBeenCalled();
+		h.quit();
+		expect(mainWindow.destroy).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(h.app.exit).toHaveBeenCalledExactlyOnceWith(0);
 	});
 
 	it("names an update restart and never holds it for the quit event", async () => {
@@ -510,7 +529,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		await h.start();
 		const held = deferred<void>();
 		h.unlink.mockImplementationOnce(() => held.promise);
-		h.stage.mockImplementationOnce(() => held.promise);
+		h.planDaemonSpawnIsolation.mockImplementationOnce(async () => { await held.promise; return { kind: "unchanged", reason: "disabled" }; });
 		h.crash();
 		await vi.advanceTimersByTimeAsync(1000);
 		h.stop();
@@ -540,6 +559,26 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		const respawn = calls.findIndex(([event, fields], index) => index > decisionIndex && event === "daemon_spawn" && fields.trigger === "auto_restart");
 		expect(calls[respawn][1]).toMatchObject({ crashedPid: 42 });
 		expect(h.lifecycleLog.mock.invocationCallOrder[respawn]).toBeLessThan(h.spawn.mock.invocationCallOrder[1]);
+	});
+
+	it("says another process holds the data dir, never signals it, and clears once it lets go", async () => {
+		const h = setup();
+		h.setMarker(Object.assign(new Error("missing"), { code: "ENOENT" }));
+		await h.start();
+		const log = (line: string) => h.children[0].stderr.emit("data", Buffer.from(`${line}\n`));
+		log('time=t level=WARN msg="waiting for another AO process to release the data dir" err="data dir is in use by another Orchestrator process: /owned/data (pid 777)" wait=6m22s');
+		await vi.advanceTimersByTimeAsync(4_900);
+		expect(h.status().dataDirHeld).toBeFalsy();
+		await vi.advanceTimersByTimeAsync(200);
+		expect(h.status()).toMatchObject({ state: "starting", dataDirHeld: true });
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(h.status()).toMatchObject({ state: "starting", dataDirHeld: true });
+		expect(h.kill).not.toHaveBeenCalled();
+		expect(h.spawn).toHaveBeenCalledOnce();
+		log('time=t level=INFO msg="data dir lock acquired" waited=1m5s');
+		expect(h.status().dataDirHeld).toBeFalsy();
+		log('time=t level=INFO msg="daemon listening" addr=127.0.0.1:3001 pid=42');
+		expect(h.status()).toMatchObject({ state: "ready", port: 3001 });
 	});
 
 	it("spawns through the isolation plan and records it", async () => {
@@ -789,7 +828,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		const h = setup();
 		await h.start();
 		const held = deferred<void>();
-		h.stage.mockImplementationOnce(() => held.promise);
+		h.planDaemonSpawnIsolation.mockImplementationOnce(async () => { await held.promise; return { kind: "unchanged", reason: "disabled" }; });
 		h.crash();
 		await vi.advanceTimersByTimeAsync(1000);
 		const manualStart = h.start();
@@ -831,7 +870,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		const h = setup();
 		await h.start();
 		const held = deferred<void>();
-		h.stage.mockImplementationOnce(() => held.promise);
+		h.planDaemonSpawnIsolation.mockImplementationOnce(async () => { await held.promise; return { kind: "unchanged", reason: "disabled" }; });
 		h.crash();
 		await vi.advanceTimersByTimeAsync(1000);
 		h.setMarker(JSON.stringify({ pid: 99, port: 3001 }));
@@ -845,7 +884,7 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		const h = setup();
 		await h.start();
 		const held = deferred<string>();
-		h.stage.mockImplementationOnce(async () => { h.read.mockImplementationOnce(() => held.promise); });
+		h.planDaemonSpawnIsolation.mockImplementationOnce(async () => { h.read.mockImplementationOnce(() => held.promise); return { kind: "unchanged", reason: "disabled" }; });
 		h.crash();
 		await vi.advanceTimersByTimeAsync(1000);
 		await h[action]();
@@ -853,20 +892,6 @@ describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
 		held.resolve(JSON.stringify({ pid: 42, port: 3001 }));
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.spawn).toHaveBeenCalledTimes(count);
-	});
-
-	it("does not overwrite explicit stop with a late preparation failure", async () => {
-		const h = setup();
-		await h.start();
-		const held = deferred<void>();
-		h.stage.mockImplementationOnce(async () => { await held.promise; throw new Error("staging failed"); });
-		h.crash();
-		await vi.advanceTimersByTimeAsync(1000);
-		h.stop();
-		held.resolve();
-		await vi.advanceTimersByTimeAsync(0);
-		expect(h.status()).toEqual({ state: "stopped" });
-		expect(h.spawn).toHaveBeenCalledTimes(1);
 	});
 
 	it("status polling after a crash does not take over a successor", async () => {

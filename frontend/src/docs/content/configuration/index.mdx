@@ -52,6 +52,16 @@ Agents that can load a folder for one session (Antigravity, Claude Code chats, C
 
 A skill that depends on one agent's tools or MCP servers appears in the others but may not work there, and an agent may ask before it reads a skill's files outside the worktree.
 
+### Share skills with remote hosts
+
+Sessions on a remote host see only the skills installed there. Turn on **Settings > Remote hosts > Share my skills with remote hosts** to send this computer's skills, from the same three folders, to every connected host. It is off by default and needs no Orchestrator Cloud library: the desktop sends them over the connection it already has. Share only with hosts you trust, since a skill holds instructions and scripts that sessions there run.
+
+- **Updates:** Orchestrator checks when a host connects and every 10 minutes, and sends only new and changed skills. A skill you delete here is deleted there. Open sessions follow when they next resume.
+- **On the host:** the skills are kept in Orchestrator's own data folder, apart for each computer that sends some. They work for every agent, whether or not **Share skills between agents** is on there. A skill installed on the host, or in the repository, wins over one you share with the same name.
+- **What is left out:** files that look like secrets, such as `.env` and private keys, and links that lead out of a skill. **Skills not shared** on the same page lists each skill that was left out or is not used, and why. A host can keep 500 skills from one computer, at most 64 MB in total (256 MB on a Mac) and 32 MB for each skill.
+- **Turning it off:** the skills you sent are removed from each host, or at its next connection if it is away. Removing a host removes them from it too. If the host is away at that moment, they stay on it until you add it again.
+- **Hosts that cannot take them:** one with an older Orchestrator, or that gives your devices **View only** access, says so in its row. Agent tokens cannot send skills to a machine.
+
 ## Daemon environment
 
 The primary daemon listener is always loopback-only and unauthenticated. Its bind host is not configurable. Useful environment variables include:

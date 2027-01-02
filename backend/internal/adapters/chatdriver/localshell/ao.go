@@ -1,10 +1,22 @@
-// Package localshell holds the desktop ao CLI's commands an Orchestrator V2
-// orchestrator may run, for orchestratorshell's checks.
+// Package localshell is the orchestrator policy (pkg/orchestratorpolicy) as the
+// desktop applies it to a local V2 orchestrator, with the desktop CLI's ao
+// commands it may run. AO Cloud builds the same policy with its own.
 package localshell
 
-import "github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+import (
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorpolicy"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorshell"
+)
 
-// Orchestrator decides the shell commands of a local orchestrator.
+// Policy is what an orchestrator working in workDir, with its own folder at
+// artifacts, may do.
+func Policy(workDir, artifacts string) orchestratorpolicy.Policy {
+	return orchestratorpolicy.Policy{
+		WorkDir: workDir, Artifacts: artifacts, AO: Orchestrator, Merge: "merge pull requests with ao pr merge",
+	}
+}
+
+// Orchestrator holds the ao commands of a local orchestrator.
 var Orchestrator = orchestratorshell.New(aoCommands)
 
 // aoCommands lists the ao commands an orchestrator may run. A nil entry allows
@@ -26,6 +38,7 @@ var aoCommands = map[string][]string{
 	"connectors":   {"list", "ls"},
 	"device":       {"close", "install", "launch", "open", "status"},
 	"doctor":       nil,
+	"folder":       nil,
 	"follow-up":    nil,
 	"help":         nil,
 	"hosts":        nil,
@@ -42,6 +55,7 @@ var aoCommands = map[string][]string{
 	"search":       nil,
 	"send":         nil,
 	"session":      nil,
+	"slack":        {"send"},
 	"spawn":        nil,
 	"status":       nil,
 	"subagent":     nil,

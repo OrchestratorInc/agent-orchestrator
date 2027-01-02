@@ -36,8 +36,10 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		ComputerUse:               row.ComputerUse,
 		ClaudeInChrome:            row.ClaudeInChrome,
 		CommitAttribution:         row.CommitAttribution,
+		MoreArtifacts:             row.MoreArtifacts,
 		SkillSharing:              row.SkillSharing,
-		Canvas:                    row.Canvas,
+		BrowserScripts:            row.BrowserScripts,
+		BackgroundCI:              row.BackgroundCI,
 		NotificationsRevamp:       row.NotificationsRevamp,
 		OrchestratorMode:          row.OrchestratorMode,
 		OrchestratorNotifications: row.OrchestratorNotifications,
@@ -73,6 +75,10 @@ func (s settingsStore) SetCommitAttribution(ctx context.Context, enabled bool, n
 	return s.store.SetCommitAttribution(ctx, enabled, now)
 }
 
+func (s settingsStore) SetMoreArtifacts(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetMoreArtifacts(ctx, enabled, now)
+}
+
 func (s settingsStore) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetArchiveOnMerge(ctx, enabled, now)
 }
@@ -81,8 +87,12 @@ func (s settingsStore) SetSkillSharing(ctx context.Context, enabled bool, now ti
 	return s.store.SetSkillSharing(ctx, enabled, now)
 }
 
-func (s settingsStore) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
-	return s.store.SetCanvas(ctx, enabled, now)
+func (s settingsStore) SetBrowserScripts(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetBrowserScripts(ctx, enabled, now)
+}
+
+func (s settingsStore) SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetBackgroundCI(ctx, enabled, now)
 }
 
 func (s settingsStore) SetNotificationsRevamp(ctx context.Context, enabled bool, now time.Time) error {

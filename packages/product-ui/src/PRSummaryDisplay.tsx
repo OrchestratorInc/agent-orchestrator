@@ -23,6 +23,7 @@ const toneClass: Record<PRDisplayTone, string> = {
 	neutral: "text-muted-foreground",
 	passive: "text-passive",
 	success: "text-success",
+	merged: "text-status-merged",
 	review: "text-status-in-review",
 	warning: "text-warning",
 	error: "text-error",
@@ -626,7 +627,7 @@ function ChecksTally({ tally }: { tally: PRChecksTally }) {
 }
 
 /** Worst first: what is in the way leads, then what is waiting, then what is fine. */
-const factToneRank: Record<PRDisplayTone, number> = { error: 0, warning: 1, review: 2, neutral: 3, success: 4, passive: 5 };
+const factToneRank: Record<PRDisplayTone, number> = { error: 0, warning: 1, review: 2, neutral: 3, success: 4, merged: 4, passive: 5 };
 
 /**
  * What decides the merge, as one aligned list: a muted label column (Review,

@@ -5,15 +5,6 @@ import type { ChatConfigChoice, ChatConfigOption, ChatModel } from "../types/con
 import { agentModelsQueryOptions } from "./useAgentModelsQuery";
 import { useOfferedModels } from "./useOfferedModels";
 
-/**
- * The models and provider options a chat composer offers, for local and cloud chats alike.
- * `liveModelsLoaded` reports whether `controllerModels` is the provider's answer yet;
- * until it is, the agent's saved device catalog is shown so the picker never waits.
- * `runsOnDevice` is false for a chat whose agent runs elsewhere (a cloud worker): the
- * device catalog's availability marks describe this computer's CLI, not that one, and
- * its own list names its models, so the device catalog stands in only while that list
- * is empty.
- */
 export function useChatModelChoices(
 	harness: string | undefined,
 	controllerModels: ChatModel[],
@@ -21,7 +12,7 @@ export function useChatModelChoices(
 	currentModel: string | undefined,
 	hostId?: string,
 	liveModelsLoaded = true,
-	runsOnDevice = true,
+	allowDeviceCatalog = true,
 ) {
 	// Claude's live list is family aliases; the new-task picker's catalog carries the versions.
 	const isClaude = harness === "claude-code";
@@ -30,37 +21,38 @@ export function useChatModelChoices(
 	const providerModelOption = options?.find(
 		(option) => option.type === "select" && (option.category === "model" || option.id === "model"),
 	);
-	// A worker's CLI can run another model than this computer's for the same alias,
-	// so a cloud chat's own list is never named or filtered through this computer's catalog.
-	const ownList = !runsOnDevice && controllerModels.length > 0;
-	// Other agents show their saved catalog until the live list arrives, then the
-	// live list, which reflects this account's entitlements, replaces it.
-	const showSavedCatalog = (isClaude && !ownList) || (!liveModelsLoaded && !providerModelOption);
-	const savedCatalog = useQuery({ ...agentModelsQueryOptions(harness ?? "", "", hostId), enabled: Boolean(harness) && showSavedCatalog }).data;
+	const selectedControllerModel = currentModel
+		? controllerModels.find((model) => model.id === currentModel)
+		: controllerModels.find((model) => model.default);
+	const needCatalogSource = allowDeviceCatalog && !providerModelOption && selectedControllerModel !== undefined && selectedControllerModel.efforts === undefined;
+	const showSavedCatalog = allowDeviceCatalog && (isClaude || (!liveModelsLoaded && !providerModelOption));
+	const saved = useQuery(agentModelsQueryOptions(showSavedCatalog || needCatalogSource ? harness ?? "" : "", "", hostId));
+	const savedCatalog = showSavedCatalog ? saved.data : undefined;
+	const sourceCatalog = allowDeviceCatalog ? saved.data : undefined;
 	const catalogModels = useMemo(() => {
 		// A catalog response may omit models (an older daemon or a mock); treat that
 		// like an empty catalog rather than reading through it.
 		const savedModels = savedCatalog?.models ?? [];
-		if (!showSavedCatalog || savedModels.length === 0) return controllerModels;
+		if (savedModels.length === 0) return controllerModels;
 		return savedModels
 			.filter((model) => typeof model?.id === "string" && model.id.toLowerCase() !== "default")
 			.map((model) => ({
 				id: model.id,
 				displayName: model.label || model.id,
 				default: Boolean(model.isDefault),
-				...(runsOnDevice && model.unavailableReason ? { unavailableReason: model.unavailableReason } : {}),
+				...(model.unavailableReason ? { unavailableReason: model.unavailableReason } : {}),
 			}));
-	}, [showSavedCatalog, savedCatalog, controllerModels, runsOnDevice]);
+	}, [savedCatalog, controllerModels]);
 	// A concrete model id the installed CLI is too old for. Aliases ("opus") are never
 	// marked: each CLI resolves them to a model it can run.
 	const unavailableReasons = useMemo(() => {
-		if (!isClaude || !runsOnDevice) return undefined;
+		if (!isClaude) return undefined;
 		const reasons = new Map<string, string>();
 		for (const model of savedCatalog?.models ?? []) {
 			if (model.unavailableReason) reasons.set(model.id, model.unavailableReason);
 		}
 		return reasons.size > 0 ? reasons : undefined;
-	}, [isClaude, runsOnDevice, savedCatalog]);
+	}, [isClaude, savedCatalog]);
 	const providerModelChoices = useMemo(
 		() => providerModelOption?.choices.map((choice) => ({ id: choice.value, name: choice.name })),
 		[providerModelOption],
@@ -69,8 +61,8 @@ export function useChatModelChoices(
 	// to an older enabled model when the current concrete entry is switched off.
 	// A cloud chat's choices are filtered by their own ids, as New Task filters its Cloud catalog.
 	const resolveClaudeChoice = useMemo(
-		() => isClaude && runsOnDevice && savedCatalog?.models ? claudeChoiceModel(savedCatalog.models) : undefined,
-		[isClaude, runsOnDevice, savedCatalog],
+		() => isClaude && savedCatalog?.models ? claudeChoiceModel(savedCatalog.models) : undefined,
+		[isClaude, savedCatalog],
 	);
 	const currentModels = [currentModel, providerModelOption?.currentValue];
 	const { models } = useOfferedModels(harness, catalogModels, {
@@ -95,5 +87,10 @@ export function useChatModelChoices(
 			? { ...option, choices: option.choices.filter((choice) => offered.has(choice.value)).map(markUnavailable) }
 			: option);
 	}, [options, offeredProviderModels, providerModelOption, unavailableReasons]);
-	return { models, configOptions };
+	return {
+		models,
+		configOptions,
+		catalogSource: sourceCatalog?.source,
+		customEndpointCatalog: Boolean(sourceCatalog?.customEndpoint || sourceCatalog?.source === "configured"),
+	};
 }
