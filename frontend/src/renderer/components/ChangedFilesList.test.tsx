@@ -14,7 +14,7 @@ describe("ChangedFilesList", () => {
 		expect(rows[1]).toHaveAccessibleName(/^src\/b\.ts\s*2 lines added, 1 line deleted\s*, modified$/);
 		expect(rows[1]).toHaveTextContent("src/b.ts+2−1");
 		expect(rows[2]).toHaveAccessibleName("View all changes");
-		expect(screen.getByText("src/")).toHaveClass("min-w-0", "shrink-[100]", "truncate");
+		expect(screen.getByText("src/")).toHaveClass("min-w-0", "shrink-100", "truncate");
 		expect(screen.getByText("b.ts")).toHaveClass("flex-auto", "truncate");
 		await userEvent.click(screen.getByRole("button", { name: /b\.ts/ }));
 		expect(onOpenFile).toHaveBeenCalledWith("src/b.ts");
@@ -30,8 +30,8 @@ describe("ChangedFilesList", () => {
 		for (const path of ["alpha/workspace-test.txt", "beta/workspace-test.txt", "alpha/new-name.txt"]) {
 			expect(screen.getAllByRole("listitem").some((row) => row.textContent?.includes(path))).toBe(true);
 		}
-		expect(screen.getAllByText("alpha/")[0]).toHaveClass("min-w-0", "shrink-[100]", "truncate");
-		expect(screen.getByText("beta/")).toHaveClass("min-w-0", "shrink-[100]", "truncate");
+		expect(screen.getAllByText("alpha/")[0]).toHaveClass("min-w-0", "shrink-100", "truncate");
+		expect(screen.getByText("beta/")).toHaveClass("min-w-0", "shrink-100", "truncate");
 		expect(screen.getByRole("button", { name: /alpha\/new-name\.txt/ })).toHaveAttribute("title", "alpha/old-name.txt → alpha/new-name.txt");
 	});
 
@@ -57,8 +57,8 @@ describe("ChangedFilesList", () => {
 		const row = screen.getByRole("button", { name: /index\.ts/ });
 		expect(row).toHaveAttribute("title", path);
 		const prefix = screen.getByText(firstFolder);
-		expect(prefix).toHaveClass("min-w-0", "shrink-[100]", "truncate");
-		expect(screen.getByText("dir/")).toHaveClass("min-w-0", "shrink-[1000]", "truncate");
+		expect(prefix).toHaveClass("min-w-0", "shrink-100", "truncate");
+		expect(screen.getByText("dir/")).toHaveClass("min-w-0", "shrink-1000", "truncate");
 		expect(screen.getByText("index.ts")).toHaveClass("min-w-0", "flex-auto", "truncate");
 		expect(prefix.parentElement).toHaveClass("min-w-0", "flex-1", "overflow-hidden");
 		expect(row).toHaveTextContent("+12−3");

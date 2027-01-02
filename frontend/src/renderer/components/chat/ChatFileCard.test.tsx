@@ -586,7 +586,7 @@ describe("file cards in the timeline", () => {
 		fireEvent.click(screen.getAllByRole("button")[0]!);
 		const name = document.querySelector("[data-chat-file-card-name]")!;
 		expect(name).toHaveClass("flex", "min-w-0", "overflow-hidden");
-		expect(within(name as HTMLElement).getByText(firstFolder)).toHaveClass("min-w-0", "shrink-[100]", "truncate");
+		expect(within(name as HTMLElement).getByText(firstFolder)).toHaveClass("min-w-0", "shrink-100", "truncate");
 		expect(within(name as HTMLElement).getByText("index.ts")).toHaveClass("min-w-0", "flex-auto", "truncate");
 		expect(screen.getByRole("button", { name: "Copy file" })).toBeInTheDocument();
 	});

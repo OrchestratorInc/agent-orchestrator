@@ -81,8 +81,8 @@ describe("TurnChangedFiles", () => {
 		render(<TurnChangedFiles diff={{ files: [{ path, additions: 1, deletions: 0, status: "added" }] }} onOpenFile={openable ? vi.fn() : undefined} />);
 		const row = within(screen.getByRole("listitem"));
 		expectCardPath(path);
-		expect(row.getByText("packages/")).toHaveClass("shrink-0");
-		expect(row.getByText("product-ui/src/components/forms/")).toHaveClass("shrink-[100]", "truncate");
+		expect(row.getByText("packages/")).toHaveClass("min-w-0", "shrink-100", "truncate");
+		expect(row.getByText("product-ui/src/components/forms/")).toHaveClass("min-w-0", "shrink-1000", "truncate");
 		expect(row.getByText("Button.tsx")).toHaveClass("flex-auto", "truncate");
 		await userEvent.hover(row.getByText("Button.tsx"));
 		expect(await screen.findByRole("tooltip")).toHaveTextContent(path);
