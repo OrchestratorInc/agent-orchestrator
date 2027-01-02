@@ -103,7 +103,7 @@ function toPullRequestFacts(pr: components["schemas"]["SessionPRFacts"]): PullRe
 		updatedAt: pr.updatedAt,
 		...(pr.stackParent ? { stackParent: pr.stackParent } : {}),
 		...(pr.title ? { title: pr.title } : {}),
-		...(pr.changedFiles ? { additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, changedFiles: pr.changedFiles } : {}),
+		...(pr.changedFiles || pr.additions || pr.deletions ? { additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, changedFiles: pr.changedFiles } : {}),
 		...(pr.checks ? { checks: pr.checks } : {}),
 	};
 }

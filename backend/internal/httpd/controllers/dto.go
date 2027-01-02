@@ -1617,6 +1617,13 @@ type SetSessionAutoInjectReviewResponse struct {
 	Session          SessionView      `json:"session"`
 }
 
+// SetSessionParentRequest records which session started this one, for a
+// session created before spawns recorded it. An empty parentSessionId clears
+// the link.
+type SetSessionParentRequest struct {
+	ParentSessionID domain.SessionID `json:"parentSessionId"`
+}
+
 // SetSessionAutoInjectCIRequest updates automatic CI and merge-conflict delivery for a session
 // and every PR currently owned by it.
 type SetSessionAutoInjectCIRequest struct {
@@ -1766,6 +1773,11 @@ type InterfaceTransitionNoticeAckResponse struct {
 type KillSessionRequest struct {
 	DeleteArtifacts     bool              `json:"deleteArtifacts,omitempty"`
 	DeleteArtifactFiles []ArtifactFileRef `json:"deleteArtifactFiles,omitempty" description:"Deletes only these artifact files, with their saved versions, once the session is archived, and keeps its other files. Each is a file of the session's artifactFiles, by its path, id and deleteToken, and a bundle goes only with every file in it named. If any named file is no longer at its path with that id and token, or a bundle holds a file not named, nothing is deleted and artifactsDeleted is false. Sent instead of deleteArtifacts when the session has artifactDeleteKeepsOtherFiles."`
+	// Children says what happens to the live sessions this one started:
+	// "reparent" moves them up to its parent (a session with no parent keeps
+	// them), "archive" archives every live descendant too. Omitted leaves them
+	// linked to it.
+	Children string `json:"children,omitempty" enum:"reparent,archive"`
 	// CallerSessionID is supplied by `ao session kill` inside an AO session.
 	// The session that spawned the killed one shows the termination in its
 	// chat only when it is the caller.
@@ -1787,6 +1799,10 @@ type KillSessionResponse struct {
 	CleanupPending   bool             `json:"cleanupPending,omitempty"`
 	ArtifactsDeleted bool             `json:"artifactsDeleted,omitempty"`
 	KeptArtifactIDs  []string         `json:"keptArtifactIds,omitempty" description:"IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete."`
+	// ChildrenError is set when the session was archived but some of the live
+	// sessions it started could not be archived or moved up as asked: why. Those
+	// sessions stay as they were.
+	ChildrenError string `json:"childrenError,omitempty" description:"Set when the session was archived but some of the live sessions it started could not be archived or moved up as asked; those stay as they were."`
 }
 
 // RollbackSessionResponse is the body of POST /api/v1/sessions/{sessionId}/rollback.

@@ -123,10 +123,10 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// PR update triggers ignore timestamp values. Repair preserves the NULL
 	// status of review_observed_at and never inserts or deletes rows in the
 	// PR, details, review or comment tables.
-	// sessions_cdc_update also watches role_agent, owner_name, reviewer_harness,
-	// and reviewer_agent_config, none of which repair writes, and stamps
-	// CURRENT_TIMESTAMP into change_log.created_at when updated_at is preserved;
-	// repair already removes emitted CDC rows transactionally.
+	// sessions_cdc_update also watches role_agent, owner_name, parent_session_id,
+	// reviewer_harness and reviewer_agent_config. Repair writes none of these.
+	// The trigger uses CURRENT_TIMESTAMP when updated_at is preserved.
+	// Repair removes emitted CDC rows transactionally.
 	// review_cdc_insert and review_cdc_update fire only on inserts or updates OF
 	// non-timestamp review-surface columns, so timestamp repair never fires them.
 	// telemetry_lifetime_work_sessions_* fire on INSERT and on
@@ -148,7 +148,7 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// conversation_activities_settled_session_cdc fires only on status changes, and
 	// conversation_turns_rolled_back_interaction_session_cdc only when rolled_back_at stops being NULL; repair does neither.
 	// sessions_cdc_update and pr_cdc_update also watch auto_inject_conflicts, which repair never writes.
-	const reviewed = "cb77154e9e5a7aeca4c88f83bac4415a0ed0bddb1cda5541ab7d2e17c5f75dfc"
+	const reviewed = "9b7ac9f0205aefccc43c6b701926f707640c28140ad580350a5869a9d9c349b3"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}
