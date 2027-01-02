@@ -108,3 +108,25 @@ test("reads quoted href values even when another attribute contains >", () => {
 		"<p><a title=\"a > b\" href='https://github.com/Untrivial-ai/agent-orchestrator/pull/1'>#1</a></p>",
 	)).toBe("[#1](https://github.com/Untrivial-ai/agent-orchestrator/pull/1)");
 });
+
+test("keeps comparison signs and the bullets next to them", () => {
+	const markdown = "- Node < 24\n- Files > 1 MB\n- Use `n <= 3` or `n <24`\n- Then `m > 1`";
+	expect(normalizeReleaseNotes(markdown)).toBe(markdown);
+	expect(normalizeReleaseNotes("<ul>\n<li>Node &lt; 24</li>\n<li>Files &gt; <strong>1 MB</strong></li>\n</ul>"))
+		.toBe("- Node < 24\n- Files > **1 MB**");
+});
+
+test.each([
+	["a tag over several lines", "a <img\nsrc=x\nonerror=y> c", "a c"],
+	["a closing tag and a comment", "a </script ><!-- hi --> c", "a c"],
+	["a tag left by removing another", "<<b>script>x", "script>x"],
+	["an encoded tag", "<p>a &lt;script&gt;b&lt;/script&gt; c</p>", "a b c"],
+	["a numerically encoded tag", "a &#60;script&#x3E; c, Node &#60; 24", "a c, Node < 24"],
+	["an encoded tag split by another", "&lt;<b>script&gt;x", "x"],
+])("removes %s", (_name, notes, expected) => {
+	expect(normalizeReleaseNotes(notes)).toBe(expected);
+});
+
+test("leaves a twice encoded tag encoded", () => {
+	expect(normalizeReleaseNotes("a &amp;lt;script&amp;gt; c")).toBe("a &lt;script&gt; c");
+});
