@@ -13,9 +13,10 @@
  */
 
 import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
+import { subscribeDocumentVisibility } from "../../lib/document-visibility";
 import { cn } from "../../lib/utils";
 import { ChatImageMenu } from "../MediaContextMenu";
 import { MediaGalleryProvider, useMediaGalleryItem } from "../MediaViewer";
@@ -127,6 +128,16 @@ function ChatImageView({ src, alt, inline, onError: onLoadError }: ChatImageProp
 			: null,
 		triggerRef,
 	);
+
+	useEffect(() => {
+		if (!url || url !== failedSrc) return;
+		const sessionPath = "/api/v1/sessions/";
+		const daemonImage = url.startsWith(sessionPath) || (mediaCrossOrigin(url) && new URL(url).pathname.includes(sessionPath));
+		if (!daemonImage) return;
+		return subscribeDocumentVisibility(() => {
+			if (document.visibilityState === "visible") setFailedSrc(null);
+		});
+	}, [url, failedSrc]);
 
 	if (!url || url === failedSrc)
 		return (

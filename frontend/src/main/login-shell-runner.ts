@@ -1,8 +1,11 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { ShellRunner } from "../shared/shell-env";
 
 type SpawnProcess = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 type KillProcess = (pid: number, signal: NodeJS.Signals) => void;
+
+const STDOUT_DRAIN_MS = 50;
 
 export type LoginShellRunnerOptions = {
 	spawnProcess?: SpawnProcess;
@@ -59,9 +62,9 @@ export function createLoginShellRunner(timeoutMs: number, options: LoginShellRun
 				finish(null);
 			}, timeoutMs);
 			let stdout = "";
-			// stdout may be typed Readable | null under this stdio config; guard it.
+			const decoder = new StringDecoder("utf8");
 			child.stdout?.on("data", (chunk: Buffer) => {
-				stdout += chunk.toString("utf8");
+				stdout += decoder.write(chunk);
 			});
 			child.once("error", () => {
 				clearTimeout(timer);
@@ -69,8 +72,15 @@ export function createLoginShellRunner(timeoutMs: number, options: LoginShellRun
 			});
 			child.once("exit", (code) => {
 				clearTimeout(timer);
+				if (settled) return;
 				const acceptOutput = code === 0 || (code !== null && options.acceptNonZeroExit);
-				finish(acceptOutput ? stdout : null);
+				if (!acceptOutput) return finish(null);
+				// A background process started by the profile can keep stdout open after the shell exits.
+				const drain = setTimeout(() => finish(stdout), STDOUT_DRAIN_MS);
+				child.once("close", () => {
+					clearTimeout(drain);
+					finish(stdout);
+				});
 			});
 		});
 }
