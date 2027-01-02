@@ -101,6 +101,13 @@ type serviceCall struct {
 	args []string
 }
 
+func launchdPrint(args []string) []byte {
+	home, _ := os.UserHomeDir()
+	label := args[len(args)-1]
+	label = label[strings.LastIndex(label, "/")+1:]
+	return []byte("gui/501/" + label + " = {\n\tpath = " + filepath.Join(home, "Library", "LaunchAgents", label+".plist") + "\n}\n")
+}
+
 func serviceTestDeps(calls *[]serviceCall, fail map[string]bool) Deps {
 	now := time.Unix(1000, 0)
 	bootedOut := map[string]bool{}
@@ -145,6 +152,7 @@ func serviceTestDeps(calls *[]serviceCall, fail map[string]bool) Deps {
 					if _, err := os.Stat(filepath.Join(home, "Library", "LaunchAgents", label+".plist")); err != nil || bootedOut[label] {
 						return []byte("Could not find service"), errors.New("exit status 113")
 					}
+					return launchdPrint(args), nil
 				}
 			}
 			return nil, nil
@@ -423,7 +431,7 @@ func TestServiceLaunchdReinstallWaitsForBootout(t *testing.T) {
 							loaded = false
 						}
 					}
-					return nil, nil
+					return launchdPrint(args), nil
 				}
 				return []byte("Could not find service"), errors.New("exit status 113")
 			case "bootout":
@@ -514,7 +522,7 @@ func TestServiceReinstallDoesNotReportItsOwnDaemon(t *testing.T) {
 	deps.ProcessAlive = func(pid int) bool { return pid == 4242 }
 	deps.CommandOutput = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		if args[0] == "print" {
-			return []byte("\tpid = 4242\n"), nil // the old job runs daemon 4242 in process
+			return append(launchdPrint(args), "\tpid = 4242\n"...), nil // the old job runs daemon 4242 in process
 		}
 		return nil, nil
 	}
@@ -1147,6 +1155,48 @@ func TestServiceLaunchdRefusesForeignLoadedLabel(t *testing.T) {
 	}
 }
 
+func TestServiceLaunchdLeavesJobFromAnotherPlistAlone(t *testing.T) {
+	old := serviceGOOS
+	serviceGOOS = "darwin"
+	t.Cleanup(func() { serviceGOOS = old })
+	foreign := filepath.Join(t.TempDir(), "other home", "Library", "LaunchAgents", "x.plist")
+	for _, tc := range []struct{ name, print, want string }{
+		{"another plist", "x = {\n\tpath = " + foreign + "\n}\n", foreign},
+		{"no path", "x = {\n\tstate = running\n\tnested = {\n\t\tpath = " + foreign + "\n\t}\n}\n", "does not say which file"},
+		{"not a file", "x = {\n\tpath = (submitted by launchctl.1)\n}\n", "does not say which file"},
+	} {
+		for _, command := range [][]string{{"service", "install", "--no-wait", "--port", "4200"}, {"service", "uninstall"}} {
+			t.Run(tc.name+" "+command[1], func(t *testing.T) {
+				setConfigEnv(t)
+				setServiceHome(t)
+				var calls []serviceCall
+				deps := serviceTestDeps(&calls, nil)
+				if _, _, err := executeCLI(t, deps, "service", "install", "--no-wait"); err != nil {
+					t.Fatal(err)
+				}
+				spec, _ := (&commandContext{deps: deps.withDefaults()}).currentServiceSpec(0)
+				before, err := os.ReadFile(spec.File)
+				if err != nil {
+					t.Fatal(err)
+				}
+				deps.CommandOutput = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					if args[0] != "print" {
+						t.Errorf("changed the other job: launchctl %v", args)
+					}
+					return []byte(tc.print), nil
+				}
+				_, _, err = executeCLI(t, deps, command...)
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "leaving both alone") {
+					t.Fatalf("err = %v, want a refusal naming %q", err, tc.want)
+				}
+				if after, err := os.ReadFile(spec.File); err != nil || string(after) != string(before) {
+					t.Fatalf("plist changed (err %v):\n%s", err, after)
+				}
+			})
+		}
+	}
+}
+
 // The setup script writes its unit under ~/.config/systemd/user even when
 // XDG_CONFIG_HOME points elsewhere; the conflict check must still find it.
 func TestServiceSystemdFindsSelfHostedUnitOutsideXDG(t *testing.T) {
@@ -1647,7 +1697,7 @@ func TestServiceLaunchdUninstallHonoursCancellation(t *testing.T) {
 		if args[0] == "bootout" {
 			cancel() // the user interrupts right after the bootout
 		}
-		return nil, nil // launchd keeps listing the job
+		return launchdPrint(args), nil // launchd keeps listing the job
 	}
 	c := &commandContext{deps: deps.withDefaults()}
 	_, err := c.serviceUninstall(ctx)

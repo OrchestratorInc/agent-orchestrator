@@ -690,6 +690,11 @@ func (c *commandContext) serviceInstall(ctx context.Context, opts serviceOptions
 			return serviceStatus{}, fmt.Errorf("a launchd job named %s is already loaded, but not from %s; leaving it alone. If it is a leftover of ours, remove it with: launchctl bootout %s/%s", spec.Name, spec.File, launchdDomain(), spec.Name)
 		}
 	}
+	if exists && spec.Manager == serviceManagerLaunchd {
+		if _, err := c.ownLaunchdJobLoaded(ctx, spec); err != nil {
+			return serviceStatus{}, err
+		}
+	}
 	if spec.Manager == serviceManagerScheduler {
 		registered, ours, err := c.scheduledTaskRegistered(ctx, spec)
 		if err != nil {
@@ -1313,18 +1318,44 @@ func (c *commandContext) serviceState(ctx context.Context, spec serviceSpec) (ru
 // launchd does not know (exit 113, "Could not find service") from a query
 // that failed, which it returns as an error.
 func (c *commandContext) launchdJobLoaded(ctx context.Context, spec serviceSpec) (bool, error) {
+	loaded, _, err := c.launchdJob(ctx, spec)
+	return loaded, err
+}
+
+// ownLaunchdJobLoaded fails for a job from another file: homes can share a label.
+func (c *commandContext) ownLaunchdJobLoaded(ctx context.Context, spec serviceSpec) (bool, error) {
+	loaded, path, err := c.launchdJob(ctx, spec)
+	if err != nil || !loaded {
+		return false, err
+	}
+	if !filepath.IsAbs(path) {
+		return false, fmt.Errorf("launchd does not say which file the loaded job %s comes from, so it may not be %s; leaving both alone", spec.Name, spec.File)
+	}
+	if canonicalPath(path) != canonicalPath(spec.File) {
+		return false, fmt.Errorf("launchd loaded %s from %s, not from %s; leaving both alone. If that job is a leftover, stop it first with: launchctl bootout %s/%s", spec.Name, path, spec.File, launchdDomain(), spec.Name)
+	}
+	return true, nil
+}
+
+func (c *commandContext) launchdJob(ctx context.Context, spec serviceSpec) (loaded bool, path string, err error) {
 	out, err := c.deps.CommandOutput(ctx, "launchctl", "print", launchdDomain()+"/"+spec.Name)
 	if err == nil {
-		return true, nil
+		for _, line := range strings.Split(string(out), "\n") {
+			// Nested blocks are indented by more than one tab.
+			if value, ok := strings.CutPrefix(line, "\tpath = "); ok {
+				return true, strings.TrimSpace(value), nil
+			}
+		}
+		return true, "", nil
 	}
 	var exitErr *exec.ExitError
 	if (errors.As(err, &exitErr) && exitErr.ExitCode() == 113) || strings.Contains(err.Error(), "exit status 113") || strings.Contains(string(out), "Could not find service") {
-		return false, nil
+		return false, "", nil
 	}
 	if msg := strings.TrimSpace(string(out)); msg != "" {
-		return false, fmt.Errorf("launchctl print: %w: %s", err, msg)
+		return false, "", fmt.Errorf("launchctl print: %w: %s", err, msg)
 	}
-	return false, fmt.Errorf("launchctl print: %w", err)
+	return false, "", fmt.Errorf("launchctl print: %w", err)
 }
 
 // restorePreviousService puts back the definition a failed reinstall
@@ -1523,7 +1554,7 @@ func (c *commandContext) serviceUninstall(ctx context.Context) (serviceStatus, e
 			}
 		}
 	case serviceManagerLaunchd:
-		loaded, err := c.launchdJobLoaded(ctx, spec)
+		loaded, err := c.ownLaunchdJobLoaded(ctx, spec)
 		if err != nil {
 			// Keep the plist so a retry can still stop the job.
 			return serviceStatus{}, fmt.Errorf("check whether %s is loaded before removing %s: %w", spec.Name, spec.File, err)
