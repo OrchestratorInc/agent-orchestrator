@@ -1,3 +1,5 @@
+import { useLeaveMissingPlace } from "../hooks/useLeaveMissingPlace";
+import { stayOnPlace } from "../lib/recent-places";
 import { ChatPROwners, useChatPROwners } from "../hooks/usePullRequestPreview";
 import { WorkerLabelContext } from "./WorkerLabelContext";
 import type { CloudErrorCopy } from "../lib/cloud-error-copy";
@@ -2063,6 +2065,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			// only in its composer, so their risks are asked about with this one's.
 			const decision = await confirmUnsafeDraftLeave(paneDraftSignature ? (parseChatDraftBoundaryKinds(paneDraftSignature.split(",")) ?? []) : []);
 			if (decision.kind === "cancelled") {
+				stayOnPlace();
 				if (hostId && !remoteHostsEnabled) setRemoteHosts(true);
 				return true;
 			}
@@ -4419,7 +4422,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			});
 		},
 	);
-	if (!session && hostId && refusingHost) {
+	// A Cloud tab may arrive before the paginated workspace cache contains its
+	// row. Keep the session surface (and its switch control) mounted while the
+	// direct control-plane lookup is in flight; only show "not found" after
+	// both sources have settled.
+	// A session that just moved here is missing from the list read before it arrived; wait for the first read after that.
+	const remoteListSettled = !remoteSessionQuery.isFetching || remoteSessionQuery.isFetchedAfterMount;
+	const sessionMissing = !session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving);
+	const leaving = useLeaveMissingPlace(sessionMissing && (Boolean(hostId) || workspaceQuery.isSuccess), sessionId, hostId,
+		!session && !sessionMissing && (Boolean(hostId) || (cloudSessionResolving && workspaceQuery.isSuccess)), projectId);
+	if (!session && hostId && refusingHost && !leaving) {
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
 				<PageTopbar />
@@ -4427,13 +4439,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			</div>
 		);
 	}
-	// A Cloud tab may arrive before the paginated workspace cache contains its
-	// row. Keep the session surface (and its switch control) mounted while the
-	// direct control-plane lookup is in flight; only show "not found" after
-	// both sources have settled.
-	// A session that just moved here is missing from the list read before it arrived; wait for the first read after that.
-	const remoteListSettled = !remoteSessionQuery.isFetching || remoteSessionQuery.isFetchedAfterMount;
-	if (!session && (hostId ? !remoteSessionQuery.isLoading && remoteListSettled : !workspaceQuery.isLoading && !workspaceSessionQuery.isLoading && !cloudSessionResolving)) {
+	if (sessionMissing) {
 		const remoteError = hostId ? t(remoteCode === "BAD_PASSWORD" ? "remote.hostUnauthorized"
 			: remoteCode === "HOST_API_INCOMPATIBLE" ? "remote.hostIncompatible"
 			: hostUnreachable
@@ -4450,12 +4456,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 				(routeError instanceof CloudCpError && routeError.status === 403)
 			))
 		);
-		if (savedRow === "gone") return <SavedRowGone sessionId={sessionId} message={t(noLongerShared ? "session.noLongerShared" : "session.notFound")} />;
+		if (savedRow === "gone" && !leaving) return <SavedRowGone sessionId={sessionId} message={t(noLongerShared ? "session.noLongerShared" : "session.notFound")} />;
 		return (
 			<div className="flex h-full min-h-0 flex-col bg-background" data-testid="session-missing">
 				<PageTopbar />
-				<div className="grid min-h-0 flex-1 place-items-center p-6 text-center font-mono text-xs text-passive" role={remoteError ? "alert" : undefined}>
-					{remoteError ?? t(noLongerShared ? "session.noLongerShared" : "session.notFound")}
+				<div className="grid min-h-0 flex-1 place-items-center p-6 text-center font-mono text-xs text-passive" role={remoteError && !leaving ? "alert" : undefined}>
+					{leaving ? null : remoteError ?? t(noLongerShared ? "session.noLongerShared" : "session.notFound")}
 				</div>
 			</div>
 		);

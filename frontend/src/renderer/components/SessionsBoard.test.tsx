@@ -84,6 +84,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
+	useCloudWorkspacesLoading: () => false,
 	workspaceQueryKey: ["workspaces"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],

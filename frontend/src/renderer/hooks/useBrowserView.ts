@@ -482,7 +482,7 @@ export function useBrowserView({
 		// both trust a frameRef that no longer reflects the pending frame.
 		if (frameRef.current !== null) {
 			if (window.cancelAnimationFrame) window.cancelAnimationFrame(frameRef.current);
-			window.clearTimeout(frameRef.current);
+			else window.clearTimeout(frameRef.current);
 		}
 		frameRef.current = null;
 		const id = viewIdRef.current;
@@ -507,10 +507,8 @@ export function useBrowserView({
 
 	const cancelScheduledMeasure = useCallback(() => {
 		if (frameRef.current === null) return;
-		if (window.cancelAnimationFrame) {
-			window.cancelAnimationFrame(frameRef.current);
-		}
-		window.clearTimeout(frameRef.current);
+		if (window.cancelAnimationFrame) window.cancelAnimationFrame(frameRef.current);
+		else window.clearTimeout(frameRef.current);
 		frameRef.current = null;
 	}, []);
 

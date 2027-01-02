@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -75,6 +75,8 @@ vi.mock("../bots/BotCharacterPicker", () => ({ BotCharacterPicker: () => <span>c
 vi.mock("../bots/BotColorPicker", () => ({ BotColorPicker: () => <span>colours</span> }));
 
 import { useUiStore } from "../../stores/ui-store";
+import { aoBridge } from "../../lib/bridge";
+import { restoreRecentPlaces, trackRecentPlaces } from "../../lib/recent-places";
 import { publishSavedRows, type SidebarSnapshot } from "../../lib/sidebar-snapshot";
 import { ProjectBotView, useProjectWorkspace } from "./ProjectBotView";
 
@@ -117,6 +119,28 @@ describe("ProjectBotView", () => {
 		act(() => publishSavedRows("account", saved, none, () => "ready"));
 		expect(navigate).toHaveBeenCalledWith({ to: "/" });
 		publishSavedRows(undefined, undefined, none, () => "ready");
+	});
+
+	it("only steps back, without going Home too, when a project reopened from the last run is gone from the saved sidebar", async () => {
+		const { createHashHistory } = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+		vi.spyOn(aoBridge.recentPlaces, "read").mockReturnValueOnce({ at: 1, places: [{ at: 0, href: "/usage" }, { at: 1, href: "/projects/ao" }] });
+		window.history.replaceState(null, "", "/");
+		await restoreRecentPlaces();
+		const history = createHashHistory();
+		const stop = trackRecentPlaces(history);
+		state.workspace = undefined;
+		const saved = { workspaces: [{ id: "ao", name: "ao", path: "/code/ao", sessions: [] }], remoteWorkspaces: [], hosts: [] } as unknown as SidebarSnapshot;
+		const none = { workspaces: [], remoteWorkspaces: [] };
+		publishSavedRows("account", saved, none, () => "pending");
+		show();
+		expect(history.location.pathname).toBe("/projects/ao");
+		act(() => publishSavedRows("account", saved, none, () => "ready"));
+		await waitFor(() => expect(history.location.pathname).toBe("/usage"));
+		expect(navigate).not.toHaveBeenCalled();
+		publishSavedRows(undefined, undefined, none, () => "ready");
+		stop();
+		history.destroy();
+		window.history.replaceState(null, "", "/");
 	});
 
 	it("shows the bots' page, setting the orchestrator up until it is ready", () => {

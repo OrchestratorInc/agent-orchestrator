@@ -23,6 +23,8 @@ import { useShellMaybe } from "../../lib/shell-context";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { earlierTerminalOrchestrator, isOrchestratorSession, isProjectBotWorkspace, newestActiveOrchestrator, type WorkspaceSession, type WorkspaceSummary } from "../../types/workspace";
 import { BotChatSurface, BotNotice, BotSettingUp } from "../bots/BotChatSurface";
+import { useLeaveMissingPlace } from "../../hooks/useLeaveMissingPlace";
+import { onRestoredPlace } from "../../lib/recent-places";
 import { useSavedRowState } from "../../lib/sidebar-snapshot";
 import { BotMascot } from "../bots/BotMascot";
 import { BotOpsProvider, projectBotView, useProjectBotOps } from "../bots/bot-ops";
@@ -43,18 +45,16 @@ export function orchestratorTargetOf(workspace: Pick<WorkspaceSummary, "kind" | 
  * The project as this window knows it, from the host's project list, or this
  * machine's with the cloud projects in it.
  */
-export function useProjectWorkspace(projectId: string, hostId?: string): { workspace?: WorkspaceSummary; loading: boolean } {
+export function useProjectWorkspace(projectId: string, hostId?: string): { workspace?: WorkspaceSummary; loading: boolean; searching: boolean } {
 	const local = useWorkspaceQuery({ enabled: !hostId });
 	const connected = useConnectedHosts().includes(hostId ?? "");
 	const remote = useRemoteHostWorkspacesQuery(hostId ?? "", { enabled: Boolean(hostId) && connected });
 	const cloudLoading = useCloudWorkspacesLoading(!hostId);
 	const list = hostId ? remote.data : local.data;
 	const workspace = list?.find((item) => item.id === projectId);
-	return {
-		workspace,
-		// The Cloud projects arrive after this machine's: one not found yet may be among them.
-		loading: hostId ? remote.isLoading || (!workspace && (remote.isFetching || (connected && remote.isPending))) : local.isLoading || (!workspace && cloudLoading),
-	};
+	// The Cloud projects arrive after this machine's: one not found yet may be among them.
+	const loading = hostId ? remote.isLoading || (!workspace && (remote.isFetching || (connected && remote.isPending))) : local.isLoading || (!workspace && cloudLoading);
+	return { workspace, loading, searching: loading && !workspace && (Boolean(hostId) || !local.isLoading) };
 }
 
 function listedCloudHomeKept(session: WorkspaceSession): boolean {
@@ -137,7 +137,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const { workspace, loading } = useProjectWorkspace(projectId, hostId);
+	const { workspace, loading, searching } = useProjectWorkspace(projectId, hostId);
 	// The shell's host list: a second one here would start its own connects, retries and disconnects of the same hosts.
 	const shell = useShellMaybe();
 	const savedHost = shell?.remoteHosts?.find((item) => item.hostId === hostId);
@@ -150,7 +150,8 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const target = orchestratorTargetOf(workspace, hostId);
 	// A guest can't start the orchestrator, only join the one that is running.
 	const guest = Boolean(workspace?.shared);
-	const switchesToV2 = mode === "v2" && workspace?.cloudOrchestratorMode === "v1";
+	// Reopening the app is not the person choosing to open the project, so it never switches it for everyone.
+	const switchesToV2 = mode === "v2" && workspace?.cloudOrchestratorMode === "v1" && !onRestoredPlace(projectId);
 	const setup = useFirstOpenSetup(workspace, offline || guest ? undefined : bot, projectId, target);
 	const pageShown = usePageShown();
 	const guestHomeId = guest ? newestActiveOrchestrator(workspace?.sessions.filter((session) => session.mode === "chat") ?? [])?.id ?? "" : "";
@@ -222,9 +223,10 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const awaitingRow = !workspace && savedRow === "pending";
 	const rowError = workspace || (savedRow !== "unreachable" && savedRow !== "unread") ? undefined : t(savedRow === "unreachable" && !hostId ? "cloudError.unreachable" : "shell.couldNotLoadOrchestrators");
 	const gone = hostUnsaved || (!loading && !workspace && !offline && !awaitingRow && !rowError);
+	const leaving = useLeaveMissingPlace(gone || (!workspace && (offline || savedRow === "unreachable")), projectId, hostId, searching || (awaitingRow && !loading));
 	useEffect(() => {
-		if (gone) void navigate({ to: "/" });
-	}, [gone, navigate]);
+		if (gone && !leaving) void navigate({ to: "/" });
+	}, [gone, leaving, navigate]);
 
 	const terminalDraft = ensure.data?.reasonCode === "TERMINAL_DRAFT";
 	const working = ((terminalDraft || !target.cloudOrgId) && ensure.data?.state === "waiting") || drains;
@@ -233,7 +235,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const terminalBusy = ensure.data?.state === "failed" && TERMINAL_BUSY_CODES.includes(ensure.data.reasonCode ?? "");
 
 	const reconnecting = hostId ? <HostReconnectingEmpty hostId={hostId} description={t("projectBots.hostOffline")} /> : null;
-	if (hostUnsaved) return null;
+	if (hostUnsaved || leaving) return null;
 	if (!workspace) return offline ? reconnecting : rowError ? <BotNotice alert>{rowError}</BotNotice> : loading || awaitingRow ? <BotNotice>{t("projectBots.loading")}</BotNotice> : null;
 	if (!bot) {
 		// A control plane without orchestrators, or a host whose daemon predates

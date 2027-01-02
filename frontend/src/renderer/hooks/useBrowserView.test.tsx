@@ -266,6 +266,19 @@ describe("useBrowserView", () => {
 		resetNativeViewCacheForTest();
 	});
 
+	it("leaves another timer alone when its pending frame has the same id", async () => {
+		setupBridge();
+		const { result, unmount } = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
+		await waitFor(() => expect(result.current.navState.viewId).toBe("42:sess-1"));
+		const retry = vi.fn();
+		const timer = window.setTimeout(retry, 20);
+		vi.spyOn(window, "requestAnimationFrame").mockReturnValue(timer);
+		vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
+		act(() => result.current.slotRef(createSlot()));
+		unmount();
+		await waitFor(() => expect(retry).toHaveBeenCalled());
+	});
+
 	it("ensures a scoped browser view and reports the measured slot bounds", async () => {
 		const bridge = setupBridge();
 		const slot = createSlot();

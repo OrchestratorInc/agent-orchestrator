@@ -484,6 +484,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setAttentionState: () => undefined,
 					onOpenOrchestrator: unsubscribe,
 				},
+				recentPlaces: { read: () => null, save: () => undefined },
 				appState: {
 					firstRunLaunch: () => false,
 					sideBySide: () => false,
@@ -1622,6 +1623,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					keepAlertingInBackground: async () => undefined,
 				},
 				tray: { setAttentionState: () => undefined, onOpenOrchestrator: unsubscribe },
+				recentPlaces: { read: () => null, save: () => undefined },
 				appState: { firstRunLaunch: () => false, sideBySide: () => false, localOnly: () => false, getMigration: async () => ({ status: "completed" }), setMigration: async () => undefined, getExperimentCohort: async () => null, claimFirstRunExperimentExposure: async () => false, getFirstRunProjectPrompt: async () => "seen", markFirstRunProjectPromptSeen: async () => undefined },
 				cliLink: {
 					inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
