@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -196,7 +197,7 @@ func TestBuildProjectConfigDigestOnOff(t *testing.T) {
 
 // TestProjectConfigMirrorsDomainJSONKeys fails when the CLI's hand-written
 // projectConfig drifts from domain.ProjectConfig. A key the CLI does not model
-// is silently dropped by every set-config round trip.
+// is rejected by --config-json and dropped when field flags save the config.
 func TestProjectConfigMirrorsDomainJSONKeys(t *testing.T) {
 	want := map[string]bool{}
 	jsonKeyPaths(reflect.TypeOf(domain.ProjectConfig{}), "", want)
@@ -383,6 +384,31 @@ func TestProjectSetConfig_ConfigJSONKeepsEffortAndPreRemove(t *testing.T) {
 	want := decodeStoredProjectConfig(t)
 	if got := putConfig(t, capture); !reflect.DeepEqual(got, want) {
 		t.Fatalf("PUT config = %+v\nwant %+v", got, want)
+	}
+}
+
+func TestProjectSetConfig_ConfigJSONRejectsBadInputWithoutRequests(t *testing.T) {
+	tests := []struct{ name, input, wantErr string }{
+		{"typo-only object", `{"typoOnly":true}`, `"typoOnly"`},
+		{"nested typo beside valid keys", `{"sessionPrefix":"new","worker":{"agentConfig":{"modelName":"m"}}}`, `"modelName"`},
+		{"data after the object", `{"sessionPrefix":"new"} {}`, "after the JSON object"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			srv, capture := projectConfigServer(t, `{"status":"ok","project":{"id":"demo"}}`)
+			writeRunFileFor(t, cfg, srv)
+
+			_, _, err := executeCLI(t, Deps{
+				ProcessAlive: func(int) bool { return true },
+			}, "project", "set-config", "demo", "--config-json", tt.input)
+			if got := ExitCode(err); got != 2 || !strings.Contains(fmt.Sprint(err), tt.wantErr) {
+				t.Errorf("exit code = %d (err %v), want 2 and an error containing %s", got, err, tt.wantErr)
+			}
+			if len(capture.requests) != 0 {
+				t.Errorf("requests = %q, want none; PUT body = %s", capture.requests, capture.putBody)
+			}
+		})
 	}
 }
 
