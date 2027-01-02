@@ -76,8 +76,8 @@ export function appendReference(draft: SideChatDraft, excerpt: ChatDraftExcerptR
 	return { draft: { ...draft, references: [...draft.references, { ...excerpt, order }] } };
 }
 
-/** What a surface adds to its side composer: `@` file completion, pasting files and the main composer's model picker. */
-export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps; configOptions?: ChatConfigOption[] };
+/** What a surface adds to its side composer: `@` file completion, pasting files, the main composer's model picker, and why sending waits. */
+export type SideComposerOptions = { filePaths?: readonly string[]; onFileQuery?: (query: string | undefined) => void; pasteAsFiles?: boolean; harness?: string; agentSwitch?: AgentSwitchProps; configOptions?: ChatConfigOption[]; sendHeldReason?: string };
 const NO_COMPOSER_OPTIONS: SideComposerOptions = {};
 
 export function SideComposer({
@@ -111,6 +111,7 @@ export function SideComposer({
 	harness,
 	agentSwitch,
 	configOptions,
+	sendHeldReason,
 }: {
 	attachmentSource?: { sessionId: string; apiBaseUrl: string | null };
 	draft: SideChatDraft;
@@ -145,6 +146,8 @@ export function SideComposer({
 	agentSwitch?: AgentSwitchProps;
 	/** The main composer's provider options, which hold Claude's models. */
 	configOptions?: ChatConfigOption[];
+	/** Why sending waits, such as a machine that is not connected; the draft stays. */
+	sendHeldReason?: string;
 }) {
 	const { t } = useTranslation();
 	const unified = Boolean(agentSwitch && models.length > 0);
@@ -227,6 +230,7 @@ export function SideComposer({
 	}, [focusKey, ready]);
 	const canSend =
 		ready &&
+		!sendHeldReason &&
 		!sending &&
 		!deliveryPending &&
 		!dictating &&
@@ -327,7 +331,7 @@ export function SideComposer({
 						dictationStage={dictation.stage}
 						label="Side chat question"
 						placeholder={
-							ready
+							sendHeldReason ? sendHeldReason : ready
 								? sending || running || willQueue
 									? t("sideChat.nextMessageQueued")
 									: DEFAULT_CHAT_PLACEHOLDER
@@ -384,6 +388,7 @@ export function SideComposer({
 							}
 							if (
 								ready &&
+								!sendHeldReason &&
 								!sending &&
 								!deliveryPending &&
 								(next.text.trim() || files.length || draft.attachments.length || draft.references.length)

@@ -846,7 +846,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			sideChat: true,
 		},
 		configOptions: offeredConfigOptions,
-	} : undefined, [hostId, offeredConfigOptions, session.workspaceId, sideHarness]);
+		sendHeldReason: hostSilent ? t("remote.sendWhenConnected") : undefined,
+	} : undefined, [hostId, hostSilent, offeredConfigOptions, session.workspaceId, sideHarness, t]);
 	const sideChats = useIndependentSideChats(
 		session.id, models, skills, stageAttachments, Boolean(snapshot && can(snapshot, "images")), sideEnabled,
 		(annotation) => {
