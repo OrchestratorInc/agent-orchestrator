@@ -53,6 +53,15 @@ describe("shellTaskLabel", () => {
 		// Only the interpreter's own options count; options that take a value skip it.
 		["powershell -NoProfile -ExecutionPolicy Bypass -Command npm run dev", { kind: "devServer" }],
 		["bash -o pipefail -c 'npm run build'", { kind: "build" }],
+		// A POSIX shell reads options after "-c" too, and runs only the first word after them.
+		["bash -c -e 'npm run build'", { kind: "build" }],
+		["bash -co pipefail 'npm run build'", { kind: "build" }],
+		["bash -eo pipefail -c 'npm run build'", { kind: "build" }],
+		["bash -c -- 'npm run build'", { kind: "build" }],
+		["bash -c 'npm run build' extra", { kind: "build" }],
+		// zsh takes an "o" value attached to the bundle.
+		["zsh -coerrexit 'npm run build'", { kind: "build" }],
+		["zsh -co errexit 'npm run build'", { kind: "build" }],
 		// cmd users may capitalise builtins.
 		["Set PORT=3000&& npm run dev", { kind: "devServer", port: "3000" }],
 		["Cd web && npm run dev", { kind: "devServer", dir: "web" }],
@@ -77,6 +86,7 @@ describe("shellTaskLabel", () => {
 		["npm run start:prod > /tmp/prod.log", "npm run start:prod"],
 		// A "-c" after the script is the script's own option.
 		["bash ./watch.sh -c config.yml > /tmp/watch.log", "bash ./watch.sh -c config.yml"],
+		["bash -o pipefail ./build.sh -c x > /tmp/build.log", "bash -o pipefail ./build.sh -c x"],
 		["pwsh ./build.ps1 -c Release > build.log", "pwsh ./build.ps1 -c Release"],
 	])("keeps the words of %s that name the program", (command, text) => {
 		expect(shellTaskLabel(command)).toEqual({ kind: "command", text });
