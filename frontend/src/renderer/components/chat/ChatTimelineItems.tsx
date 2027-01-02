@@ -1091,10 +1091,10 @@ export function formatTurnFailure(error: string | undefined): FormattedTurnFailu
 export type TurnErrorKind = "network" | "rate_limit" | "auth" | "overloaded" | "other";
 
 const TURN_ERROR_PATTERNS: ReadonlyArray<readonly [Exclude<TurnErrorKind, "other">, RegExp]> = [
-	["network", /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b|can(?:'|’)?t reach|cannot reach|could not resolve host|getaddrinfo|fetch failed|socket hang up|network (?:error|is unreachable)|stream disconnected|error sending request|connection (?:refused|reset|error)|\boffline\b/i],
 	["overloaded", /overloaded|\b529\b|\b503\b|service unavailable/i],
 	["rate_limit", /rate[ _-]?limit|too many requests|\b429\b/i],
 	["auth", /\b401\b|unauthori[sz]ed|authentication[ _](?:error|failed)|invalid (?:x-)?api[ _-]?key|api key (?:is )?(?:invalid|missing)|not logged in|\/login\b|token (?:has )?expired|invalid[_ ]grant/i],
+	["network", /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b|can(?:'|’)?t reach|cannot reach|could not resolve host|getaddrinfo|fetch failed|socket hang up|network (?:error|is unreachable)|stream disconnected|error sending request|connection (?:refused|reset|error)|\boffline\b/i],
 ];
 
 /** Which common failure a turn's error is, from its provider's text, for a plain-language title. */
@@ -1134,16 +1134,16 @@ export function TurnErrorNotice({ error, failureCode, retry }: {
 	return (
 		<div data-testid="turn-error" data-turn-error={kind} className="flex min-w-0 flex-col gap-1.5">
 			<div className="flex min-w-0 items-start gap-2">
-				<CircleAlert aria-hidden="true" className="mt-[3px] size-icon-sm shrink-0 text-destructive" />
+				<CircleAlert aria-hidden="true" className="mt-0.75 size-icon-sm shrink-0 text-destructive" />
 				<span className="min-w-0 text-sm font-medium leading-5 text-destructive">{t(copy.title)}</span>
 			</div>
 			{reason ? (
-				<div className="whitespace-pre-wrap wrap-anywhere pl-[22px] text-sm leading-relaxed text-muted-foreground">
+				<div className="whitespace-pre-wrap wrap-anywhere pl-5.5 text-sm leading-relaxed text-muted-foreground">
 					{copy.hint ? reason : linkifiedProviderErrorText(reason)}
 				</div>
 			) : null}
 			{retry ? (
-				<div className="flex min-w-0 flex-col gap-1 pl-[22px]">
+				<div className="flex min-w-0 flex-col gap-1 pl-5.5">
 					<RetryTurnButton retry={retry} labelled />
 					{retry.error ? (
 						<p role="alert" className="text-pretty text-xs leading-snug text-destructive">{retry.error}</p>
@@ -1151,7 +1151,7 @@ export function TurnErrorNotice({ error, failureCode, retry }: {
 				</div>
 			) : null}
 			{details ? (
-				<details className="group/details pl-[22px] text-xs text-passive">
+				<details className="group/details pl-5.5 text-xs text-passive">
 					<summary className="inline-flex list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
 						<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
 						<span>{t("chat.turnError.details")}</span>
@@ -1462,12 +1462,11 @@ function RetryTurnButton({ retry, labelled = false }: { retry: TurnOutcomeRetryC
 			{labelled ? t(retry.pending ? "chat.turnError.retrying" : "chat.turnError.retry") : null}
 		</Button>
 	);
-	// A labelled button says what it does; its tooltip is only for why it can't now.
-	if (labelled && !blocked) return button;
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>{button}</TooltipTrigger>
-			<TooltipContent side="bottom">{tip}</TooltipContent>
+			{/* A labelled button says what it does; its tooltip is only for why it can't now. */}
+			{labelled && !blocked ? null : <TooltipContent side="bottom">{tip}</TooltipContent>}
 		</Tooltip>
 	);
 }

@@ -268,6 +268,9 @@ describe("TurnOutcome", () => {
 			['API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired."}}', "auth"],
 			["Invalid API key · Please run /login", "auth"],
 			['API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}', "overloaded"],
+			["stream disconnected before completion: 503 Service Unavailable", "overloaded"],
+			["stream disconnected before completion: 429 Too Many Requests", "rate_limit"],
+			["stream disconnected before completion: 401 Unauthorized", "auth"],
 			["The model is not supported.", "other"],
 			[undefined, "other"],
 		] as const;
