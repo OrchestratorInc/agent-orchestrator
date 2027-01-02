@@ -6286,6 +6286,14 @@ type SwitchSessionAgentAccountRequest struct {
 	ResumeUsageLimit bool `json:"resumeUsageLimit,omitempty"`
 }
 
+// SetNextAgentAccountRequest picks the account the session uses once it switches
+// to another agent.
+type SetNextAgentAccountRequest struct {
+	// Harness is the agent the session will switch to, not the one it runs now.
+	Harness   string `json:"harness" minLength:"1"`
+	AccountID string `json:"accountId" minLength:"1"`
+}
+
 // SessionImportRequest carries opaque handles returned by the local preview.
 type SessionImportRequest struct {
 	IDs []string `json:"ids" minItems:"1" maxItems:"500"`

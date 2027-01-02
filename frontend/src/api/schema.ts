@@ -794,6 +794,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/accounts/sessions/{sessionId}/next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Pick the account a session uses once it switches to another agent */
+        put: operations["setNextAgentAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/accounts/usage": {
         parameters: {
             query?: never;
@@ -8707,6 +8724,14 @@ export interface components {
             longestTurnSeconds?: null | number;
             peakDailyTokens?: null | number;
         };
+        AgentAccountBalance: {
+            bonus?: components["schemas"]["AgentCreditAllowance"];
+            credits?: null | number;
+            included?: components["schemas"]["AgentIncludedUsage"][];
+            includedUnavailable?: boolean;
+            pool?: components["schemas"]["AgentCreditPool"];
+            seat?: components["schemas"]["AgentCreditAllowance"];
+        };
         AgentAccountExtraUsage: {
             currency?: string;
             enabled: boolean;
@@ -8725,6 +8750,7 @@ export interface components {
             /** @enum {string} */
             sourceKind?: "environment" | "file" | "command" | "keychain";
             usage?: string;
+            usageDetails?: components["schemas"]["AgentAccountBalance"];
         };
         AgentAccountLimitWindow: {
             durationMinutes?: number;
@@ -8854,6 +8880,18 @@ export interface components {
             permissions?: string;
             terminateOnPrMerge?: null | boolean;
         };
+        AgentCreditAllowance: {
+            /** Format: double */
+            total: number;
+            /** Format: double */
+            used: number;
+        };
+        AgentCreditPool: {
+            cap?: null | number;
+            depleted?: boolean;
+            /** Format: double */
+            used: number;
+        };
         AgentEndpointResponse: {
             endpoint: components["schemas"]["AgentEndpointStatus"];
         };
@@ -8870,6 +8908,14 @@ export interface components {
             model?: string;
             models?: string[];
             supportsModel: boolean;
+        };
+        AgentIncludedUsage: {
+            /** @enum {string} */
+            kind: "weekly" | "instant" | "higher_modes";
+            /** Format: date-time */
+            resetsAt?: null | string;
+            /** Format: double */
+            usedPercent: number;
         };
         AgentInfo: {
             /**
@@ -14912,6 +14958,10 @@ export interface components {
         SetConversationTitleResponse: {
             title: string;
         };
+        SetNextAgentAccountRequest: {
+            accountId: string;
+            harness: string;
+        };
         SetOrchestratorIdentityInput: {
             color?: null | string;
             morningBrief?: null | boolean;
@@ -19501,6 +19551,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StartSessionInterfaceTransitionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setNextAgentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description AO session identifier. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetNextAgentAccountRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAgentAccountsResponse"];
                 };
             };
             /** @description Bad Request */

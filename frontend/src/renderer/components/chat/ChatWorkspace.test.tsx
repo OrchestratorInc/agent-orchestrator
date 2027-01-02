@@ -663,6 +663,26 @@ describe("Chat message timestamps", () => {
 });
 
 describe("ChatWorkspace timeline", () => {
+	it("keeps what is typed while the conversation loads, and sends it only once it has", async () => {
+		const onSend = vi.fn();
+		const loaded = chatFixtureLongHistory(2);
+		const loading: ConversationSnapshot = { ...loaded, conversationId: loaded.sessionId, controller: { state: "connecting" }, turns: [], items: [] };
+		const view = render(<ChatWorkspace snapshot={loading} loadingQuietly historyUnread sendBlockedReason="Still loading" onSend={onSend} />);
+		const editor = screen.getByRole("combobox", { name: "Message the agent" });
+		expect(screen.queryByText(/Connecting to the agent/)).not.toBeInTheDocument();
+		await typeInLexicalEditor(editor, "Typed during the load");
+		fireEvent.keyDown(editor, { key: "Enter" });
+		expect(await screen.findByText("Still loading")).toBeVisible();
+
+		view.rerender(<ChatWorkspace snapshot={loaded} onSend={onSend} />);
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).toBe(editor);
+		expect(editor).toHaveTextContent("Typed during the load");
+		expect(onSend).not.toHaveBeenCalled();
+		fireEvent.keyDown(editor, { key: "Enter" });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]![0]).toBe("Typed during the load");
+	});
+
 	it("lands on the sent prompt without gliding after scrolling away", () => {
 		vi.stubEnv("MODE", "production");
 		try {
@@ -6972,7 +6992,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(document.querySelector(".cursor-chat-composer[data-starting]")).toBeNull();
 	});
 
-	it("keeps history readable while a stopped agent resumes after opening", () => {
+	it("holds only sending while a stopped agent resumes after opening", async () => {
+		const onSend = vi.fn();
 		render(
 			<ChatWorkspace
 				snapshot={{
@@ -6980,6 +7001,7 @@ describe("ChatWorkspace timeline", () => {
 					controller: { state: "stopped" },
 				}}
 				agentResuming
+				onSend={onSend}
 				onResumeAgent={vi.fn()}
 				onOpenShell={vi.fn()}
 			/>,
@@ -6988,7 +7010,12 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByTestId("chat-conversation-panel")).not.toHaveAttribute("inert");
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		expect(screen.getByText("Resuming agent")).toBeInTheDocument();
-		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "false");
+		const editor = screen.getByRole("combobox", { name: "Message the agent" });
+		await typeInLexicalEditor(editor, "Typed during the resume");
+		fireEvent.keyDown(editor, { key: "Enter" });
+		expect(await screen.findByText("Resuming agent")).toBeVisible();
+		expect(editor).toHaveTextContent("Typed during the resume");
+		expect(onSend).not.toHaveBeenCalled();
 	});
 
 	it("announces thread failures", () => {
@@ -7273,6 +7300,7 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(screen.getByText("Oldest virtual prompt")).toBeInTheDocument());
 		expect(screen.queryByText("Latest virtual prompt")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+		expect(log).not.toHaveFocus();
 		fireEvent.scroll(log);
 		await waitFor(() => expect(screen.getByText("Latest virtual prompt")).toBeInTheDocument());
 		expect(screen.queryByText("Oldest virtual prompt")).not.toBeInTheDocument();
@@ -8279,11 +8307,13 @@ describe("ChatWorkspace timeline", () => {
 		expect(jump).not.toHaveClass("dark:hover:bg-input/30");
 
 		// Taking the jump re-arms following, so the control retires itself.
-		await user.click(jump);
+		jump.focus();
+		await user.keyboard("{Enter}");
 		expect(log.scrollTop).toBe(4000);
 		await waitFor(() =>
 			expect(screen.queryByRole("button", { name: /jump to latest/i })).not.toBeInTheDocument(),
 		);
+		expect(log).toHaveFocus();
 	});
 
 	it("does not yank a reader who scrolled up when the next poll arrives", async () => {
@@ -10116,6 +10146,18 @@ describe("ChatWorkspace message actions", () => {
 		expect(getChatDraftBoundary(snapshot.sessionId)).toBeUndefined();
 	});
 
+	it("attaches a picture pasted on the saved copy while the conversation loads", async () => {
+		const onStageAttachments = vi.fn().mockResolvedValue([".ao/attachments/shot.png"]);
+		const common = { snapshot: { ...idleSnapshot(), sessionId: "sess-saved-copy-picture" }, onSend: vi.fn(), onStageAttachments };
+		const view = render(<ChatWorkspace {...common} savedCopy newWorkDisabled sendBlockedReason="Still loading" />);
+		fireEvent.paste(screen.getByLabelText("Message the agent"), {
+			clipboardData: { files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })], items: [], getData: () => "", setData: () => undefined },
+		});
+		await waitFor(() => expect(onStageAttachments).toHaveBeenCalledOnce());
+		view.rerender(<ChatWorkspace {...common} />);
+		expect(await screen.findByLabelText("Remove shot.png")).toBeInTheDocument();
+	});
+
 	it("carries pending attachment staging through a same-session remount", async () => {
 		const snapshot = idleSnapshot();
 		let finishStaging!: (paths: string[]) => void;
@@ -11125,7 +11167,7 @@ describe("ChatWorkspace shell tabs", () => {
 		expect(closeShellTerminalShortcutStates).toEqual([]);
 	});
 
-	it("enables the close-shell shortcut and closes the active shell tab", () => {
+	it("enables the close-shell shortcut and closes the active shell tab only when Settings is closed", () => {
 		const onCloseShellTerminal = vi.fn();
 		const view = render(
 			<ChatWorkspace
@@ -11138,6 +11180,15 @@ describe("ChatWorkspace shell tabs", () => {
 		);
 
 		expect(closeShellTerminalShortcutStates.at(-1)).toBe(true);
+
+		act(() => useUiStore.getState().openGlobalSettings());
+		try {
+			act(() => [...closeShellTerminalListeners][0]?.());
+			expect(onCloseShellTerminal).not.toHaveBeenCalled();
+		} finally {
+			act(() => useUiStore.getState().closeSettings());
+		}
+
 		act(() => [...closeShellTerminalListeners][0]?.());
 		expect(onCloseShellTerminal).toHaveBeenCalledWith("shell-2");
 
