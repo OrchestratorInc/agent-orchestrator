@@ -26,6 +26,13 @@ export function offeredCloudAgents(chatHarnesses: readonly string[] | undefined)
 	return CLOUD_AGENTS.filter((agent) => cloudAgentOffered(agent, chatHarnesses));
 }
 
+export type ClaudePlanLogin = "allowed" | "existing_only" | "off";
+
+export function claudeKeyOnly(agent: string, policy: unknown, savedCredentialType?: unknown): boolean {
+	if (agent !== "claude-code" || policy === undefined || policy === "allowed") return false;
+	return policy === "off" || savedCredentialType !== "oauth_token";
+}
+
 /** The agents' names, as product-ui's AGENT_LABELS gives them. */
 export const CLOUD_AGENT_NAMES: Readonly<Record<CloudAgent, string>> = {
 	"claude-code": "Claude Code",

@@ -6,6 +6,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android", Version: 36 },
 	agent: "codex",
+	me: {} as Record<string, unknown> | null,
 	connections: [] as unknown[],
 	chatHarnesses: ["claude-code", "codex", "cursor", "agy"],
 	client: { exchangeAgyGoogleSignIn: vi.fn(), putProviderConnection: vi.fn(), deleteProviderConnection: vi.fn() },
@@ -39,6 +40,7 @@ vi.mock("react-native", () => ({
 	Platform: fixtures.platform,
 	StyleSheet: { create: (styles: object) => styles },
 	View: "View",
+	Text: "Text",
 }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
@@ -53,6 +55,7 @@ vi.mock("./SettingsForm", () => ({
 vi.mock("./cloud/CloudProvider", () => ({
 	useCloud: () => ({
 		status: "ready",
+		me: fixtures.me,
 		error: null,
 		client: fixtures.client,
 		account: { id: "account-1" },
@@ -81,7 +84,7 @@ vi.mock("./cloud/agentLogin", () => ({
 	finishClaudeLogin: vi.fn(),
 	finishCodexBrowserLogin: vi.fn(),
 	finishCodexLogin: vi.fn(),
-	startClaudeLogin: vi.fn(),
+	startClaudeLogin: vi.fn(async () => ({ state: "state", authorizeUrl: "https://example.com/authorize" })),
 	startCodexBrowserLogin: vi.fn(async () => ({ state: "state", authorizeUrl: "https://auth.openai.com/authorize" })),
 	startCodexLogin: vi.fn(async () => ({ deviceAuthId: "device-1", userCode: "ABCD-1234", intervalMs: 5000, verificationUrl: "https://auth.openai.com/codex/device" })),
 	// Approval never arrives in these tests: the page keeps waiting.
@@ -102,6 +105,7 @@ vi.mock("./useToast", () => ({ useToast: () => ({ show: vi.fn() }) }));
 vi.mock("./backNavigation", () => ({ backOr: vi.fn() }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 
+import { Alert } from "react-native";
 import CloudAgentScreen from "../app/settings/cloud/agent/[agent]";
 import { BrowserSignInUnavailable } from "./cloud/browserSignIn";
 
@@ -133,7 +137,83 @@ describe("Cloud coding agent: browser sign-in", () => {
 		fixtures.prepare.mockImplementation(async () => browserSession());
 		fixtures.cancelled.mockReset();
 	});
-	afterEach(() => { act(() => tree?.unmount()); });
+	afterEach(() => {
+		act(() => tree?.unmount());
+		fixtures.me = {};
+		fixtures.agent = "codex";
+		fixtures.connections = [];
+	});
+
+	it("waits for Cloud and offers plan sign-in only for an eligible Claude connection", async () => {
+		fixtures.agent = "claude-code";
+		fixtures.me = null;
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		const methods = () => tree.root.findAll((node) => typeof node.type === "string" && node.props.testID?.startsWith("cloud-agent-method-")).map((node) => node.props.label);
+		expect(methods()).toEqual([]);
+		const refresh = async (me: Record<string, unknown>) => {
+			fixtures.me = me;
+			await act(async () => tree.update(<CloudAgentScreen />));
+			return methods();
+		};
+		expect(await refresh({})).toContain("Sign in with Claude");
+		expect(await refresh({ claudePlanLogin: "existing_only" })).toEqual(["Anthropic API key"]);
+		fixtures.connections = [{ provider: "claude-code", label: "default", validationState: "invalid", config: { credentialType: "oauth_token" } }];
+		expect(await refresh({ claudePlanLogin: "existing_only" })).toContain("Sign in with Claude");
+		expect(await refresh({ claudePlanLogin: "off" })).toEqual(["Anthropic API key"]);
+	});
+
+	it("keeps an open API key field across Claude policy changes", async () => {
+		fixtures.agent = "claude-code";
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-anthropic-api-key").props.onPress(); });
+		await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText("example"); });
+		for (const claudePlanLogin of ["off", "allowed"]) {
+			fixtures.me = { claudePlanLogin };
+			await act(async () => tree.update(<CloudAgentScreen />));
+			expect(row(tree, "cloud-agent-secret").props.value).toBe("example");
+		}
+	});
+
+	it.each(["failure", "success"])("ignores a blocked plan save %s while an API key is saving", async (result) => {
+		fixtures.agent = "claude-code";
+		let finishPlan!: () => void;
+		vi.mocked(Alert.alert).mockClear();
+		fixtures.client.putProviderConnection
+			.mockImplementationOnce(() => new Promise((resolve, reject) => {
+				finishPlan = () => result === "failure"
+					? reject(new Error("Plan unavailable"))
+					: resolve({ providerConnection: { validationState: "valid" } });
+			}))
+			.mockImplementationOnce(() => new Promise(() => {}));
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		const submit = async (method: string) => {
+			await act(async () => { row(tree, "cloud-agent-method-" + method).props.onPress(); });
+			await act(async () => { row(tree, "cloud-agent-secret").props.onChangeText("example"); });
+			await act(async () => { row(tree, "cloud-agent-secret").props.onSubmitEditing(); });
+		};
+		await submit("claude-setup-token");
+		fixtures.me = { claudePlanLogin: "off" };
+		await act(async () => tree.update(<CloudAgentScreen />));
+		await submit("anthropic-api-key");
+		await act(async () => { finishPlan(); });
+		expect(Alert.alert).not.toHaveBeenCalled();
+		const field = row(tree, "cloud-agent-secret");
+		expect(field.props.error).toBeUndefined();
+		expect(field.props.editable).toBe(false);
+		expect(field.props.value).toBe("example");
+	});
+
+	it("cancels a waiting Claude sign-in when Cloud stops offering it", async () => {
+		fixtures.agent = "claude-code";
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-claude-login").props.onPress(); });
+		await settle();
+		expect(row(tree, "cloud-agent-waiting").props.label).toBe("Waiting for the browser");
+		fixtures.me = { claudePlanLogin: "off" };
+		await act(async () => tree.update(<CloudAgentScreen />));
+		expect(fixtures.cancelled).toHaveBeenCalled();
+		expect(row(tree, "cloud-agent-method-anthropic-api-key").props.disabled).toBe(false);
+	});
 
 	it("offers every way to connect again after a cancelled sign-in", async () => {
 		await act(async () => { tree = create(<CloudAgentScreen />); });

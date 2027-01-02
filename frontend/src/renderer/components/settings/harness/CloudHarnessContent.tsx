@@ -11,6 +11,7 @@ import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel } from "../../../lib/agent-options";
+import { claudeKeyOnly } from "../../../../../../packages/shared/cloud/agents";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected } from "../../../lib/cloud-agents";
 import { cloudMeQueryKey } from "../../../lib/cloud-offering";
 import { Button } from "../../ui/button";
@@ -53,7 +54,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	// Each harness can hold several accounts: its Account tab lists them instead of one login.
 	// A custom base URL, as on the local side, for the harnesses that take one, when
 	// the organization's offering lists custom-model-endpoints; never probed otherwise.
-	const { agentAccounts, features, chatHarnesses, source, isError: offeringFailed } = useCloudOffering();
+	const { agentAccounts, claudePlanLogin, features, chatHarnesses, source, isError: offeringFailed } = useCloudOffering();
 	const takesEndpoint = (agentId: CloudHarness) => features.includes(CUSTOM_MODEL_ENDPOINTS_FEATURE) && Boolean(CLOUD_ENDPOINT_PROTOCOLS[agentId]);
 	// With custom model sessions, a harness whose own endpoint can run a session
 	// is ready without a login, as the New Task picker counts it: it is shown
@@ -74,7 +75,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 		cloudAgentOffered(agentId, chatHarnesses) || connections?.some((connection) => connection.provider === agentId));
 	const withdrawn = (agentId: CloudHarness) => source !== undefined && !cloudAgentOffered(agentId, chatHarnesses);
 	// Until Cloud says whether it offers the agent, and which account API it takes, its login stays as it is.
-	const unresolved = (agentId: CloudHarness) => source === undefined && !cloudAgentOffered(agentId, undefined);
+	const unresolved = (agentId: CloudHarness) => source === undefined && (agentId === "claude-code" || !cloudAgentOffered(agentId, undefined));
 	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
 	// A browser login waiting in a harness's accounts list, which keeps its own login state.
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
@@ -112,6 +113,9 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 		highlight(targetAgentId);
 	}, [targetAgentId]);
 
+	const savedType = connections?.find((row) => row.provider === selected && row.label === "default")?.config?.credentialType;
+	const keyOnly = claudeKeyOnly(selected ?? "", claudePlanLogin, savedType);
+	const needsKey = keyOnly && savedType === "oauth_token";
 	const selectedConnected = selected ? isCloudHarnessConnected(connections, selected) : false;
 	const selectedOnEndpoint = selected ? !selectedConnected && endpointHarnesses.has(selected) : false;
 	const selectedVersion = selected ? cloudHarnessVersion(versions.data, selected) : undefined;
@@ -134,22 +138,22 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 			</HarnessDetailRow>
 		</HarnessDetailGroup> : null}
 		{/* With accounts the list logs in: it opens on adding one while there is none. */}
-		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} agent={agentId} addFirst withdrawn={withdrawn(agentId)} endpoint={takesEndpoint(agentId)}
+		{agentAccounts ? <CloudAgentAccountsPanel key={agentId} claudePlanLogin={claudePlanLogin} agent={agentId} addFirst withdrawn={withdrawn(agentId)} endpoint={takesEndpoint(agentId)}
 			onLoginPendingChange={(pending) => setPendingLoginAgent((current) => pending ? agentId : current === agentId ? null : current)} />
 			: unresolved(agentId) ? <UnresolvedLogin connected={selectedConnected} failed={offeringFailed} />
 			: withdrawn(agentId) ? <WithdrawnLogin key={agentId} agentId={agentId} connected={selectedConnected} />
 			// As on the local Account card, the login takes the status row's place while it is open.
 			: <HarnessDetailGroup title={t("settings.harness.account")}>
 				{loginAgent === agentId ? null : takesEndpoint(agentId) ? <CloudEndpointSavedRow agentId={agentId} orgId={orgId} disabled={false} onEdit={() => { setEditEndpoint(true); setLoginAgent(agentId); }} /> : null}
-				{loginAgent === agentId ? <CloudHarnessLoginPanel key={agentId} agent={agentId} endpoint={takesEndpoint(agentId) ? { initiallyOpen: editEndpoint } : undefined} onClose={() => { setEditEndpoint(false); setLoginAgent(null); }} /> : <HarnessDetailRow
+				{loginAgent === agentId ? <CloudHarnessLoginPanel key={keyOnly ? "api_key" : agentId} keyOnly={keyOnly} agent={agentId} endpoint={takesEndpoint(agentId) ? { initiallyOpen: editEndpoint } : undefined} onClose={() => { setEditEndpoint(false); setLoginAgent(null); }} /> : <HarnessDetailRow
 					label={selectedConnected ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.loggedIn")}</span>
 						: selectedOnEndpoint ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{t("settings.harness.cloudEndpointReady")}</span>
 						: t("settings.harness.cloudNotConnected")}
-					description={selectedConnected ? loginDescription(agentId) : undefined}
+					description={needsKey ? t("cloudCredential.planUnavailable") : selectedConnected ? loginDescription(agentId) : undefined}
 				>
 					{/* On its endpoint a login is optional, so it is not the primary action. */}
 					<Button type="button" data-harness-primary-action="" size="default" variant={selectedConnected || selectedOnEndpoint ? "secondary" : undefined} className="min-w-20" onClick={() => { setEditEndpoint(false); setLoginAgent(agentId); }}>
-						{selectedConnected ? t("settings.harness.loginAgain") : t("settings.harness.login")}
+						{needsKey ? t("cloudCredential.addKey") : selectedConnected ? t("settings.harness.loginAgain") : t("settings.harness.login")}
 					</Button>
 				</HarnessDetailRow>}
 			</HarnessDetailGroup>}

@@ -1,3 +1,4 @@
+import { claudeKeyOnly, type ClaudePlanLogin } from "../../../../../../packages/shared/cloud/agents";
 import { Plus, RefreshCw, Trash2 } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,8 +23,9 @@ import { HarnessDetailGroup } from "./harness-ui";
 /** One harness's Cloud accounts, as the local Account tab lists a CLI's: each
  * login or key, the default one new tasks run on, signing one in again, and
  * adding or removing one. A session moves between them in its Summary. */
-export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = false, endpoint = false, onLoginPendingChange }: {
+export function CloudAgentAccountsPanel({ agent, claudePlanLogin, addFirst = false, withdrawn = false, endpoint = false, onLoginPendingChange }: {
 	agent: CloudHarness;
+	claudePlanLogin?: ClaudePlanLogin;
 	addFirst?: boolean;
 	/** Cloud stopped offering the agent: its accounts can be removed, not signed in or added. */
 	withdrawn?: boolean;
@@ -36,16 +38,17 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 	const accounts = useCloudAgentAccounts();
 	const actions = useCloudAgentAccountActions();
 	// "new" adds an account; an account id signs that account in again.
-	const [openLogin, setLogin] = useState<string | null>(null);
-	const login = withdrawn ? null : openLogin;
-	// Adding opens on the custom base URL when its row's Edit asked for it.
-	const [editEndpoint, setEditEndpoint] = useState(false);
+	const [openLogin, setLogin] = useState<{ id: string; method?: "endpoint" | "api_key" } | null>(null);
 	const { org } = useCloudOrg(endpoint);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState("");
 	const [removing, setRemoving] = useState<CloudCpAgentAccount | null>(null);
 	const [editing, setEditing] = useState<CloudCpAgentAccount | null>(null);
 	const rows = (accounts.data ?? []).filter((account) => account.agent === agent);
+	const savedType = rows.find((row) => row.id === openLogin?.id)?.credentialType;
+	const keyOnly = claudeKeyOnly(agent, claudePlanLogin, savedType);
+	const credentialType = keyOnly || openLogin?.method === "api_key" ? "api_key" : savedType;
+	const login = withdrawn ? null : keyOnly && savedType === "oauth_token" ? "new" : openLogin?.id ?? null;
 	const letters = accountLetters(rows.map((account) => ({ ...account, provider: account.agent })));
 	const takenBy = (self: CloudCpAgentAccount) => takenAccountColors(
 		rows.map((account) => ({ ...account, provider: account.agent, color: accountColor(account) })),
@@ -63,7 +66,7 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 	useEffect(() => {
 		if (!addFirst || addFirstHandled.current || !accounts.isSuccess) return;
 		addFirstHandled.current = true;
-		if (empty) setLogin("new");
+		if (empty) setLogin({ id: "new" });
 	}, [accounts.isSuccess, addFirst, empty]);
 
 	const run = async (key: string, action: () => Promise<unknown>) => {
@@ -78,9 +81,9 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 		}
 	};
 	const loginPanel = (id: string) => login === id
-		? <CloudHarnessLoginPanel agent={agent} account={{ id, credentialType: rows.find((row) => row.id === id)?.credentialType }}
+		? <CloudHarnessLoginPanel key={credentialType ?? agent} keyOnly={keyOnly} agent={agent} account={{ id, credentialType }}
 			// Only a new sign-in offers it: signing an account in again keeps to that account.
-			endpoint={endpoint && id === "new" ? { initiallyOpen: editEndpoint } : undefined}
+			endpoint={endpoint && id === "new" ? { initiallyOpen: openLogin?.method === "endpoint" } : undefined}
 			onClose={() => setLogin(null)} onPendingChange={onLoginPendingChange} />
 		: null;
 
@@ -90,12 +93,12 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 			// Refresh and add, as the local Accounts card has them.
 			action={<div className="flex items-center gap-1">
 				<Tooltip><TooltipTrigger asChild><Button loading={busy === "refresh"} type="button" size="icon-sm" variant="ghost" aria-label={t("usage.refresh")} disabled={busy !== null} onClick={() => void run("refresh", showLimits ? actions.refreshLimits : actions.refresh)}><RefreshCw aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("usage.refresh")}</TooltipContent></Tooltip>
-				{withdrawn ? null : <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} disabled={busy !== null || login !== null} onClick={() => { setError(""); setEditEndpoint(false); setLogin("new"); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>}
+				{withdrawn ? null : <Tooltip><TooltipTrigger asChild><Button type="button" size="icon-sm" variant="secondary" aria-label={t("settings.codexAccounts.add")} disabled={busy !== null || login !== null} onClick={() => { setError(""); setLogin({ id: "new" }); }}><Plus aria-hidden="true" /></Button></TooltipTrigger><TooltipContent>{t("settings.codexAccounts.add")}</TooltipContent></Tooltip>}
 			</div>}
 		>
 			{withdrawn ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.cloudAgents.withdrawn", { agent: agentLabel(agent) })}</p> : null}
 			{error ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{error}</p> : null}
-			{endpoint && org?.id ? <CloudEndpointSavedRow agentId={agent} orgId={org.id} disabled={busy !== null || login !== null} onEdit={() => { setError(""); setEditEndpoint(true); setLogin("new"); }} /> : null}
+			{endpoint && org?.id ? <CloudEndpointSavedRow agentId={agent} orgId={org.id} disabled={busy !== null || login !== null} onEdit={() => { setError(""); setLogin({ id: "new", method: "endpoint" }); }} /> : null}
 			{loginPanel("new")}
 			{accounts.isError ? <p role="alert" className="px-3 py-2.5 text-xs text-error">{accounts.error.message}</p> : null}
 			{accounts.isLoading ? <p className="px-3 py-2.5 text-xs text-muted-foreground">{t("settings.agentAccounts.loading")}</p> : null}
@@ -107,7 +110,8 @@ export function CloudAgentAccountsPanel({ agent, addFirst = false, withdrawn = f
 					busy={busy !== null || login !== null}
 					letters={rows.length > 1 ? letters.get(account.id) : undefined}
 					onMakeDefault={() => void run(`default:${account.id}`, () => actions.makeDefault(account.id))}
-					onSignInAgain={withdrawn ? undefined : () => { setError(""); setLogin(account.id); }}
+					needsKey={agent === "claude-code" && claudePlanLogin === "off" && account.credentialType === "oauth_token"}
+					onSignInAgain={withdrawn ? undefined : (addKey) => { setError(""); setLogin(addKey ? { id: "new", method: "api_key" } : { id: account.id }); }}
 					onEdit={() => { setError(""); setEditing(account); }}
 					onRemove={() => { setError(""); setRemoving(account); }}
 				/>
@@ -141,7 +145,7 @@ const meterWindows = (reading: CloudCpAgentAccountLimits, now: Date) => reading.
 
 const accountColor = (account: CloudCpAgentAccount): AccountColor | undefined => account.color || undefined;
 
-function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, onSignInAgain, onEdit, onRemove }: {
+function CloudAccountRow({ account, reading, now, busy, letters, needsKey, onMakeDefault, onSignInAgain, onEdit, onRemove }: {
 	account: CloudCpAgentAccount;
 	reading?: CloudCpAgentAccountLimits;
 	now: Date;
@@ -149,7 +153,8 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 	/** The badge's letters, when the harness has 2 or more accounts. */
 	letters?: string;
 	onMakeDefault: () => void;
-	onSignInAgain?: () => void;
+	needsKey: boolean;
+	onSignInAgain?: (addKey: boolean) => void;
 	onEdit: () => void;
 	onRemove: () => void;
 }) {
@@ -173,7 +178,7 @@ function CloudAccountRow({ account, reading, now, busy, letters, onMakeDefault, 
 			</div>
 			<div className="flex shrink-0 items-center gap-2">
 				{/* A signed-out login, or a subscription login that can be redone in the browser; a working key has nothing to sign in again. */}
-				{onSignInAgain && (invalid || isCloudSubscriptionAccount(account)) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignInAgain}>{t("settings.agentAccounts.signInAgain")}</Button> : null}
+				{onSignInAgain && (invalid || isCloudSubscriptionAccount(account)) ? <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => onSignInAgain(needsKey)}>{needsKey ? t("cloudCredential.addKey") : t("settings.agentAccounts.signInAgain")}</Button> : null}
 				{account.isDefault
 					? <span className="text-xs text-muted-foreground">{t("settings.agentAccounts.default")}</span>
 					: invalid ? null : <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onMakeDefault}>{t("settings.agentAccounts.makeDefault")}</Button>}

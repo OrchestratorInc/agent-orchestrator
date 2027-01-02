@@ -161,6 +161,7 @@ describe("Cloud harness tab", () => {
 
 	it("shows a harness with a saved base URL ready on its endpoint, not as not connected", async () => {
 		offering.features = ["custom-model-endpoints", "custom-model-sessions"];
+		offering.me = { chatHarnesses: [], agentAccounts: false };
 		cp.ready = true;
 		listCustomModelConnections.mockResolvedValue({ connections: [{
 			id: "c-1", orgId: "org-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", apiBase: "", protocol: "anthropic",
@@ -201,6 +202,22 @@ describe("Cloud harness tab", () => {
 		providerConnections.value = [{ id: "g-1", provider: "grok", label: "default", validationState: "valid" }];
 		open();
 		await waitFor(() => expect(document.querySelector('div[data-agent="grok"]')).not.toBeNull());
+	});
+
+	it("waits for Cloud before offering Claude methods and treats an unknown policy as existing only", async () => {
+		cp.ready = true;
+		let resolve = (_: unknown) => {};
+		me.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>);
+		const page = await openHarness("claude-code");
+		expect(within(page).getByText("Checking…")).toBeInTheDocument();
+		expect(within(page).queryByRole("button", { name: "Login" })).toBeNull();
+		resolve({ user: { id: "u-1" }, organizations: [], claudePlanLogin: "future" });
+		await userEvent.click(await within(page).findByRole("button", { name: "Login" }));
+		expect(within(page).getByLabelText("API key")).toBeInTheDocument();
+		expect(within(page).queryByText("Log in with Anthropic")).toBeNull();
+		expect(within(page).queryByText("Setup token")).toBeNull();
 	});
 
 	it("leaves a saved Grok login alone until Cloud says whether it offers Grok, and asks again on Retry", async () => {
@@ -399,6 +416,7 @@ describe("Cloud harness tab", () => {
 	});
 
 	it("labels the account row as the local tab does: a dot, how it is logged in, and Log in again", async () => {
+		offering.me = { chatHarnesses: [], agentAccounts: false };
 		providerConnections.value = [
 			{ id: "cl-1", provider: "claude-code", label: "default", validationState: "valid", config: { credentialType: "oauth_token" } },
 			{ id: "cx-1", provider: "codex", label: "default", validationState: "valid", config: { credentialType: "api_key" } },
@@ -496,6 +514,7 @@ describe("Cloud harness tab", () => {
 	});
 
 	it("asks to log in before listing a harness's Cloud models", async () => {
+		offering.me = { chatHarnesses: [], agentAccounts: false };
 		// Cloud answers any account with its release list; it must not stand in for a login.
 		listUserAgentModels.mockResolvedValue({ source: "release", models: [{ id: "opus", displayName: "Opus", default: true }] });
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");

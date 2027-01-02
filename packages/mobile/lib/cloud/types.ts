@@ -46,6 +46,7 @@ export type CloudMe = {
 	 * transition with `targetHarness`). Absent on a control plane that can't.
 	 */
 	agentSwitchHarnesses?: string[];
+	claudePlanLogin?: import("../../../shared/cloud/agents").ClaudePlanLogin;
 	/** The organization the sign-in token maps to. Absent on an older control plane. */
 	activeOrganizationId?: string;
 	offering?: CloudOffering;

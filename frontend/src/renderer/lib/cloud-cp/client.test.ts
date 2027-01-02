@@ -807,6 +807,13 @@ describe("mentions and the personal inbox", () => {
 		expect(calls()[0][0]).toBe("https://cloud.example.test/api/cloud/v1/orgs/org/sessions/session/mention-candidates?q=pri&limit=20");
 	});
 
+	it("directs a refused Claude chat message to API key setup", async () => {
+		const { client } = recording({ code: "CLAUDE_PLAN_LOGIN_UNSUPPORTED", message: "refused" }, 403);
+		await expect(client.sendSessionMessage("org", "session", { text: "hello" })).rejects.toMatchObject({
+			code: "CLAUDE_PLAN_LOGIN_UNSUPPORTED", message: expect.stringContaining("Anthropic API key"),
+		});
+	});
+
 	it("keeps a validation error's details, so a refused mention says why", async () => {
 		const { client } = recording({ error: "validation_error", code: "validation_error", message: "mentions", requestId: "r", details: { field: "mentions", reason: "outside_session" } }, 422);
 		await expect(client.sendSessionMessage("org", "session", { text: "@Ana hi", mentions: [{ kind: "person", userId: "u-ana" }] }, { idempotencyKey: "k" }))
