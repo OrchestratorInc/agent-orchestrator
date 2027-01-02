@@ -5813,7 +5813,6 @@
 	"sideChat.yourDraftStaysInThisThreadTryLoadingItAgainOrReturnToTheMainChatWhileTheConnectionRetriesAutomatically": "Ваш черновик остаётся в этой ветке. Попробуйте загрузить её снова или вернитесь в основной чат, пока подключение восстанавливается автоматически.",
 	"sideChat.preparingThisSeparateThreadYouCanKeepWorkingInTheMainChat": "Подготовка отдельной ветки. Вы можете продолжать работу в основном чате.",
 	"sideChat.retryLoading": "Повторить загрузку",
-	"sideChat.sideChatsAreAvailableOnlyForLocalDesktopChatSessions": "Дополнительные чаты доступны только в локальных чат-сессиях настольного приложения.",
 	"sideChat.opening": "Открытие…",
 	"inspector.sideChat": "Дополнительный чат",
 	"inspector.subagents": "Субагенты",
