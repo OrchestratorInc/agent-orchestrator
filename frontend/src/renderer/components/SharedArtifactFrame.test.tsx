@@ -31,13 +31,14 @@ describe("SharedArtifactFrame", () => {
 		expect(mocks.view).toHaveBeenCalledWith("q3-report", expect.anything());
 	});
 
-	it("plays a shared video in a video element, not a frame", async () => {
+	it("plays a shared video in the app's player, not a frame", async () => {
 		mocks.view.mockResolvedValue({ linkId: "q3-report", name: "demo.mp4", contentType: "video/mp4", size: 1, updatedAt: "", contentUrl: "https://q3-report.share.test/?vt=token" });
 		renderFrame();
 		const video = await screen.findByLabelText("q3.html");
 		expect(video.tagName).toBe("VIDEO");
 		expect(video).toHaveAttribute("src", "https://q3-report.share.test/?vt=token");
-		expect(video).toHaveAttribute("controls");
+		expect(video).not.toHaveAttribute("controls");
+		expect(screen.getByRole("button", { name: "Play" })).toBeInTheDocument();
 		expect(screen.queryByTitle("q3.html")).not.toBeInTheDocument();
 	});
 

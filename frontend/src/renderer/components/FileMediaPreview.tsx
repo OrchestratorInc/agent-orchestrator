@@ -98,7 +98,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 		);
 	}
 	return (
-		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", !(kind === "video" && source.kind === "artifact") && "p-3")}>
+		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", kind !== "video" && "p-3")}>
 			{kind === "image" && imageZoom.controller ? (
 				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={refreshLink} src={src}>
 					<div className="size-full min-h-0 min-w-0">
@@ -116,7 +116,7 @@ export function FileMediaPreview({ active = true, hostId, kind, mediaUrl, path, 
 				</div>
 			) : kind === "video" ? (
 				// A workspace or snapshot file comes from this machine or the daemon: load it whole, so it plays and seeks without waiting.
-				<VideoPlayer active={active} crossOrigin={crossOrigin} label={path} onError={onError} preload="auto" src={src} />
+				<VideoPlayer active={active} crossOrigin={crossOrigin} label={path} onError={onError} preload="auto" src={src} videoClassName="rounded-none" />
 			) : (
 				<audio crossOrigin={crossOrigin} aria-label={path} className="w-full max-w-lg" controls key={src} onError={onError} preload="metadata" src={src} />
 			)}

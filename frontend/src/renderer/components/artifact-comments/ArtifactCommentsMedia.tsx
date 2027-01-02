@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
-import { Check, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useMainViewVisible } from "../../lib/main-view-visibility";
 import { MediaContextMenu } from "../MediaContextMenu";
-import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "../ui/option-menu";
-import { TooltipProvider } from "../ui/tooltip";
-import { COMPACT_HIDDEN, ControlButton, DEFAULT_VOLUME, handleSeekKey, MediaSlider, PLAYBACK_SPEEDS, VideoStageStatus, VOLUME_STEP } from "../VideoPlayer";
+import { FloatingVideoControls, VideoFrame, type PlaybackPress } from "../FloatingVideoControls";
+import { DEFAULT_VOLUME, formatMediaTime, handleSeekKey, VideoStageStatus } from "../VideoPlayer";
 import { VideoSeekBar } from "../VideoSeekBar";
 import { cn } from "../../lib/utils";
 import {
@@ -166,6 +164,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	// Only a daemon picks the copy; a Cloud address (no crossOrigin) is played as given.
 	const playSrc = kind === "video" && crossOrigin ? playbackUrl(src) : src;
 	const tone = TONES[toneName];
+	const [press, setPress] = useState<PlaybackPress | null>(null);
+	const [ratio, setRatio] = useState(16 / 9);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const imageRef = useRef<HTMLImageElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
@@ -365,7 +365,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 		let next: CommentsSelectionRect | null = null;
 		if (root && target) {
 			const origin = root.getBoundingClientRect();
-			const rect = target.getBoundingClientRect();
+			// The popover keeps clear of the whole floating bar, not only of the badge in it.
+			const rect = (target.closest("[data-video-controls]") ?? target).getBoundingClientRect();
 			next = { top: Math.round(rect.top - origin.top), bottom: Math.round(rect.bottom - origin.top) };
 		}
 		const key = JSON.stringify(next);
@@ -392,6 +393,8 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 	const togglePlay = () => {
 		const video = videoRef.current;
 		if (!video) return;
+		const play = video.paused;
+		setPress((last) => ({ id: (last?.id ?? 0) + 1, play }));
 		if (video.paused) void video.play()?.catch(() => undefined);
 		else video.pause();
 	};
@@ -597,16 +600,32 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 			);
 		})
 		: null;
+	const seekBar = (
+		<VideoSeekBar
+			buffered={buffered}
+			crossOrigin={crossOrigin}
+			duration={duration}
+			formatTime={formatMediaTime}
+			label={t("artifactComments.seek")}
+			markers={timeline}
+			onSeek={seekWithin}
+			src={playSrc}
+			trackRef={seekTrackRef}
+			value={Math.min(time, duration)}
+			valueText={formatArtifactCommentTime(time)}
+		/>
+	);
 	return withMediaMenu(
 		<div
-			className="@container flex h-full w-full flex-col bg-background"
+			className={cn("@container relative flex h-full w-full flex-col", fullscreen ? "bg-black" : "bg-background")}
 			data-video-player=""
 			onKeyDown={onKeyDown}
 			ref={rootRef}
 		>
 			{/* Inset from the edges; the line above the controls below runs the full width. */}
+			<VideoFrame fit ratio={ratio}>
 			<div
-				className="relative mx-3 mt-3 mb-2 min-h-0 flex-1"
+				className={cn("relative aspect-(--video-ratio) min-h-0", ratio < 1 && "bg-black")}
 				data-testid="artifact-comments-video-stage"
 			>
 				<video
@@ -638,6 +657,7 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					onLoadedMetadata={(event) => {
 						const video = event.currentTarget;
 						setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+						if (video.videoHeight > 0) setRatio(video.videoWidth / video.videoHeight);
 						// A video opens where this file's player last was (the viewer's, or the comment workspace's), read as it loads: the other one may have played on meanwhile.
 						if (pendingSeek.current === null && lastTime.current === 0 && positionKeyRef.current) pendingSeek.current = mediaTime(positionKeyRef.current) || null;
 						if (pendingSeek.current !== null) {
@@ -688,71 +708,29 @@ export function ArtifactCommentsMedia({ active = true, autoPlay = false, crossOr
 					src={playSrc}
 				/>
 				{/* A spinner while it loads (a video about to autoplay included); otherwise a play mark when paused, except in comment mode, where the frame stays clear to draw on. */}
-				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && (started || !shouldAutoplay)} waiting={loading} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!onPick && !playing && !started && !shouldAutoplay} waiting={loading} />
 				{overlay}
 			</div>
-			<TooltipProvider>
-				{/* The seek bar, with a badge at each commented moment, over the
-				    app's VideoPlayer controls row. Narrow views (a 300 px inspector)
-				    drop the volume slider; mute still covers it. */}
-				<div className="flex shrink-0 flex-col border-t border-border px-3 py-1.5 text-caption text-muted-foreground" data-testid="artifact-comments-timeline">
-					<VideoSeekBar
-						buffered={buffered}
-						crossOrigin={crossOrigin}
-						duration={duration}
-						formatTime={formatArtifactCommentTime}
-						label={t("artifactComments.seek")}
-						markers={timeline}
-						onSeek={seekWithin}
-						src={playSrc}
-						trackRef={seekTrackRef}
-						value={Math.min(time, duration)}
-						valueText={formatArtifactCommentTime(time)}
-					/>
-					<div className="flex min-w-0 flex-wrap items-center gap-1 @max-[22rem]:gap-0">
-						<ControlButton label={playing ? t("artifactComments.pause") : t("artifactComments.play")} onClick={togglePlay} portal={portal} shortcut="K">
-							{playing ? <Pause className="size-icon-lg" /> : <Play className="size-icon-lg" />}
-						</ControlButton>
-						<ControlButton label={level === 0 ? t("artifactComments.unmute") : t("artifactComments.mute")} onClick={toggleMute} portal={portal} shortcut="M">
-							{level === 0 ? <VolumeX className="size-icon-lg" /> : <Volume2 className="size-icon-lg" />}
-						</ControlButton>
-						<MediaSlider
-							className={cn("w-20 shrink-0", COMPACT_HIDDEN)}
-							label={t("files.video.volume")}
-							max={1}
-							onChange={setLevel}
-							step={VOLUME_STEP}
-							value={level}
-							valueText={`${Math.round(level * 100)}%`}
-							volume
-						/>
-						<span className="mr-auto min-w-0 truncate px-2 text-label tabular-nums @max-[22rem]:px-1 @max-[22rem]:text-caption">{formatArtifactCommentTime(time)} / {formatArtifactCommentTime(duration)}</span>
-						<OptionMenu>
-							<OptionMenuTrigger
-								aria-label={t("files.video.speed")}
-								className="h-control-form min-w-control-form shrink-0 gap-1 rounded-md px-2 font-medium text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground @max-[20rem]:[&_[data-option-caret]]:hidden"
-								variant="ghost"
-							>
-								{t("files.video.speedValue", { speed })}
-							</OptionMenuTrigger>
-							<OptionMenuContent align="end" className="min-w-0 w-28" container={portal} side="top">
-								{PLAYBACK_SPEEDS.map((choice) => (
-									<OptionMenuItem active={choice === speed} key={choice} onSelect={() => setSpeed(choice)} radio>
-										<span className="flex-1 tabular-nums">{t("files.video.speedValue", { speed: choice })}</span>
-										<Check aria-hidden="true" className={cn("size-icon-xs shrink-0", choice !== speed && "invisible")} />
-									</OptionMenuItem>
-								))}
-							</OptionMenuContent>
-						</OptionMenu>
-						<ControlButton label={t("files.video.loop")} onClick={() => setLoop((on) => !on)} portal={portal} pressed={loop}>
-							<Repeat className="size-icon-lg" />
-						</ControlButton>
-						<ControlButton label={fullscreen ? t("artifactComments.exitFullscreen") : t("artifactComments.fullscreen")} onClick={toggleFullscreen} portal={portal} shortcut="F">
-							{fullscreen ? <Minimize2 className="size-icon-lg" /> : <Maximize2 className="size-icon-lg" />}
-						</ControlButton>
-					</div>
-				</div>
-			</TooltipProvider>
+			<FloatingVideoControls
+				fullscreen={fullscreen}
+				held={loading || selected !== null || picked !== null}
+				level={level}
+				loop={loop}
+				onFullscreen={toggleFullscreen}
+				onLevel={setLevel}
+				onLoop={() => setLoop((on) => !on)}
+				onMute={toggleMute}
+				onPlay={togglePlay}
+				onSpeed={setSpeed}
+				playing={playing}
+				portal={portal}
+				press={press}
+				rootRef={rootRef}
+				seekBar={seekBar}
+				speed={speed}
+				timeText={t("files.video.time", { current: formatMediaTime(time), duration: formatMediaTime(duration) })}
+			/>
+			</VideoFrame>
 		</div>
 	);
 }

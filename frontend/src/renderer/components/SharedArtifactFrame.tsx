@@ -8,6 +8,7 @@ import { fileMediaKind } from "../lib/file-media";
 import { readRenderLinkRequest } from "../lib/render-frame";
 import { AppBrowserLinkContext } from "./AppLink";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { VideoPlayer } from "./VideoPlayer";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 
 /**
@@ -26,7 +27,7 @@ import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
  * only right after the reader clicked in it. Someone else's page asks first,
  * naming the site; the link's owner's opens at once.
  *
- * A video plays in a video element, as on the link's web page: its file host
+ * A video plays in the app's player, not a frame, as on the link's web page: its file host
  * redirects to a signed URL on the video host, and a frame would load that as
  * a document, which a video stored without its type turns into a refused
  * download.
@@ -133,9 +134,10 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 	}, [failure]);
 	// A message (sign in, gone, error) is something to see; a page is once it loads.
 	const showsMessage = !ready || view.isError;
+	const showsVideo = !renderMedia && view.data !== undefined && isSharedVideo(view.data.contentType, view.data.name);
 	useEffect(() => {
-		if (showsMessage) onShownRef.current?.();
-	}, [showsMessage]);
+		if (showsMessage || showsVideo) onShownRef.current?.();
+	}, [showsMessage, showsVideo]);
 	if (!ready) return <PanelMessage>{t("artifacts.sharedSignIn")}</PanelMessage>;
 	if (isSharedLinkUnavailable(view.error)) return <PanelMessage action={unavailableAction}>{t("artifacts.sharedUnavailable")}</PanelMessage>;
 	if (view.isError) return <PanelMessage action={<RetryButton onClick={() => { void view.refetch(); }} />}>{t("artifacts.accessError")}</PanelMessage>;
@@ -146,20 +148,10 @@ export function SharedArtifactFrame({ frameRef, linkId, onFailed, onShown, onVie
 			refresh: () => { void view.refetch(); },
 		});
 	}
-	if (isSharedVideo(view.data.contentType, view.data.name)) {
+	if (showsVideo) {
 		return (
-			<div className="flex h-full w-full items-center justify-center bg-background">
-				<video
-					aria-label={title}
-					className="max-h-full max-w-full"
-					controls
-					controlsList="nodownload"
-					key={view.data.contentUrl}
-					onLoadedMetadata={() => onShownRef.current?.()}
-					playsInline
-					preload="metadata"
-					src={view.data.contentUrl}
-				/>
+			<div className="h-full w-full bg-background">
+				<VideoPlayer autoPlay={false} key={view.data.contentUrl} label={title} src={view.data.contentUrl} videoClassName="rounded-none" />
 			</div>
 		);
 	}

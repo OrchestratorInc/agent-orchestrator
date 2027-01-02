@@ -120,8 +120,8 @@ function GitHubVideo({ src, children }: { src: string; children?: ReactNode }) {
 			<VideoPlayer
 				active={visible}
 				autoPlay={false}
+				inline
 				className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
-				controlsClassName="px-2 pb-2 [:fullscreen_&]:p-0 [:fullscreen_&]:pt-2"
 				label={src}
 				onError={() => setFailed(true)}
 				src={src}
