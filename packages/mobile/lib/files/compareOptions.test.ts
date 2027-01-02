@@ -38,6 +38,14 @@ describe("branchOptions", () => {
 		expect(branchOptions(branches, "login", NOW).map((option) => option.id)).toEqual(["pr:https://x/pull/42"]);
 		expect(branchOptions(branches, "#42", NOW)).toHaveLength(1);
 	});
+
+	it("finds a Greek branch whichever lowercase sigma the search uses", () => {
+		const greek = [row({ name: "feature/ΟΣ" }), row({ name: "ΟΣΑ" }), row({ name: "main" })];
+		expect(branchOptions(greek, "feature/οσ", NOW).map((option) => option.title)).toEqual(["feature/ΟΣ"]);
+		expect(branchOptions(greek, "feature/ος", NOW).map((option) => option.title)).toEqual(["feature/ΟΣ"]);
+		// A typed capital Σ ending the query still matches it mid-word.
+		expect(branchOptions(greek, "ΟΣ", NOW).map((option) => option.title)).toEqual(["feature/ΟΣ", "ΟΣΑ"]);
+	});
 });
 
 describe("changesOptions", () => {
