@@ -9,6 +9,13 @@ export const LANES = {
   // The daemon's notification kinds have a parity test that reads the apps' list.
   go: [/^backend\//, /^packages\/shared\/notifications\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/, /^frontend\/src\/renderer\/components\/projectbots\/orchestrator-objectives\.ts$/],
   'cli-e2e': [/^backend\//, /^test\/cli\//],
+  'windows-smoke': [
+    /^backend\/(go\.(mod|sum)$|internal\/(adapters\/(runtime|workspace|agent|chatdriver)\/|service\/(shellterm|agent)\/|agentlaunch\/|agentregistry\/|fspath\/|session_manager\/|windowssmoke\/))/,
+    /^backend\/internal\/httpd\/controllers\/(shell_terminals|sessions)\.go$/,
+    /^frontend\/src\/main\/(terminal-command|daemon-auto-restart|agent-login-ipc)\.ts$/,
+    /^contracts\/session-start-interface\.json$/,
+    /^go\.work(\.sum)?$/,
+  ],
   frontend: [FRONTEND],
   docs: [/^frontend\/src\/docs\//, DOCS_REFERENCE],
   boundary: [FRONTEND, /^backend\/internal\/httpd\//],
