@@ -56,6 +56,7 @@ describe("command palette file search", () => {
 		const exact = commandPaletteExactFileSearchQueryOptions({
 			target: { projectId: "p", sessionId: "s" }, query: "./foo:12", errorMessage: "failed",
 		});
+		expect(exact.queryKey).toEqual(["session-workspace-search", "s", "./foo:12", "exact"]);
 		expect((await exact.queryFn()).results.map((item) => item.path)).toEqual(["z/foo:12"]);
 		expect(localGet).toHaveBeenNthCalledWith(
 			2,
